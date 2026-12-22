@@ -1,0 +1,375 @@
+# Salsa's check settings and area map: which checks a change runs (checks/README.md).
+# `just gate` (tools/checks/run) and tools/checks/discover.py read it.
+
+[checks]
+# How many gates run side by side in one run. A gate's lines run in order, one at a time.
+jobs = 5
+# A check that typically takes longer than this is deep (`[deep]` in gates.toml: `just gate --all`
+# runs it, and a change that touches none of what it pins doesn't wait for it), or has a `ceiling`
+# of its own (the Rust tests and clippy, in discover.py; a gate's line, in gates.toml).
+merge_seconds = 10
+# Checks run in the dev shell.
+wrap = ["nix", "develop", "-c"]
+# Where a run's files go, from the checkout's top (GATE_STATE names another place).
+state = "target/gate"
+
+# ---- Areas ---------------------------------------------------------------------------------------
+# A change runs the quick checks of the areas its paths are in, before it merges (`just gate`).
+# `just gate --all` runs every check, the deep ones too, whatever was touched. A path may be in
+# several areas, and a path in no area runs every check.
+#
+# - `core` is the toolchain and the check tooling that decides what runs and how (gatelib.sh, and
+#   tools/checks/'s run, discover.py, e2e.sh and gate-line.sh): a change there runs every check.
+# - `area-map` is this file. A change to the map changes no product code, so it runs only the
+#   checks that every change runs (`map.lint` among them), not all of them.
+# - `check-map` is tools/checks/gates.toml (each gate's areas, a line's settings, `[deep]`),
+#   deep_pins.py (the deep lines that a change's diff makes its checks) and their tests. Like
+#   `area-map`: its settings choose which checks run and can't change what
+#   one of them finds, so a change there runs what can catch a wrong one (`map.lint`, which
+#   refuses a name that is no check's and a setting that is none, and `scratch.discover`), not
+#   all of them. The checks' README is in `docs`: no check executes it.
+# - `shared` is code that most features lean on (the wire protocol, IPC, the crates' roots and
+#   config, vendored crates). Nearly every feature adds to it, so it doesn't run every check: its
+#   own are the protocol's (`00.swp.vectors`, `00.serve.blackbox`) and `harness.justfile.args`.
+#   The checks that cover a whole tree (lints, every Rust test, the web unit tests) are `rust`'s
+#   and `web`'s, so each path of `shared` is in one of those too: crates/ and web/ by their globs,
+#   Cargo.lock, vendor/ and testdata/ by name (the web unit tests read testdata/ too). `justfile`
+#   is in neither: no Rust or web test reads it. A run of every check covers the rest. A file under
+#   crates/ or web/ that no feature area claims is `shared` too (discover.py adds those).
+# - `e2e-all` is the browser suite's shared setup: a change there runs every spec file.
+# - Each gate file's own scripts are an area of their own (`gate-NN`, also from discover.py).
+#
+# Why `shared` doesn't widen: while the 30 gates before this map were built (27 to 56), the work
+# on every one touched it, so widening would have run everything every time. Of the 108 failures
+# of an earlier gate's check that lasted more than one run, selecting by feature area alone would
+# still have run 99 before the change merged.
+
+[areas.core]
+widens = ["*"]
+paths = [
+  "Cargo.toml", "flake.nix", "flake.lock", "nix/**", "deny.toml", "rust-toolchain.toml", "rustfmt.toml",
+  ".envrc", "web/package.json", "web/package-lock.json", "web/tsconfig.json", "web/.npmrc",
+  "tools/checks/gatelib.sh", "tools/checks/run", "tools/checks/turn", "tools/checks/discover.py", "tools/checks/e2e_pins.py",
+  "tools/checks/e2e.sh", "tools/checks/gate-line.sh",
+  "checks/00-walking-skeleton/gate.sh", "checks/00-walking-skeleton/**",
+]
+
+[areas.area-map]
+paths = ["tools/checks/areas.toml", ".gitattributes"]
+
+[areas.check-map]
+paths = ["tools/checks/gates.toml", "tools/checks/test_discover.py", "tools/checks/deep_pins.py", "tools/checks/test_deep_pins.py",
+  "tools/checks/testdata/pins/deep/**"]  # the changes test_deep_pins.py replays
+
+[areas.shared]
+paths = [
+  "Cargo.lock", "justfile", "vendor/**", "testdata/**",
+  "crates/salsa-proto/**", "crates/salsa-ipc/**", "crates/salsa-web/**", "web/*.config.ts",
+  "crates/salsa-control/src/store.rs", "crates/salsa-control/src/store/migrations/**",  # also `schema`'s: claimed there, they would leave `shared`
+]
+
+[areas.e2e-all]
+paths = [
+  "web/playwright.config.ts", "web/tests/e2e/helpers.ts", "web/tests/e2e/global-*.ts",
+  "web/tests/e2e/auth-accounts.ts", "web/tests/e2e/web-root.ts",
+  "web/tests/e2e/embed-hosts.ts",  # the example hosts global-setup.ts starts (and `just dev-embed`)
+]
+
+[areas.rust]
+paths = [
+  "crates/**", "Cargo.lock", "vendor/**", "testdata/**",  # what the Rust tests build and read
+  ".config/nextest.toml",  # how `00.rust.test` runs them, and when it ends one that hangs
+  "tools/pg-scratch",  # the throwaway Postgres that salsa-control's tests run on a second time (also `store`'s)
+]
+
+[areas.web]
+paths = ["web/**", "testdata/**"]  # testdata/: the web unit tests read its vectors (swp/, rdp/)
+
+[areas.docs]
+paths = ["docs/**", "*.md", ".gitignore", ".gitleaks.toml", "checks/README.md", "LICENSE", ".github/**", "site/**"]
+
+[areas.tools]
+paths = ["tools/**"]
+
+[areas.browsers]  # the browser walk (tools/walk): its own tests; the app's test ids it uses; its quick steps on the app, in the harness's Chromium (browsers.walk, 6 s)
+paths = ["tools/walk/**", "web/app/src/**", "web/packages/elements/src/**"]
+
+[areas.walk-driver]  # checks/walk-driver: the walk's WebDriver server over the harness's browsers, and its page scripts on a fixture page. Not the app's: a change there doesn't run it
+paths = ["tools/walk/**"]
+
+[areas.sweep]  # what keeps a target/ in bounds (tools/sweep); the runner its tests run four at a time on
+paths = ["tools/sweep/**", "tools/checks/unittest_jobs.py"]
+
+[areas.crates]  # checks/crates: the crates' graph where it costs every build (no crate salsa-dev is built from depends on it; one build of each crate whatever a cargo command names: crates/salsa-workspace-hack), read from their manifests
+paths = ["crates/*/Cargo.toml", "Cargo.lock", "Cargo.toml", ".config/hakari.toml"]
+
+[areas.link]  # checks/link: the salsa binary's link order (crates/salsa/build.rs, its link/ linker and order file, tools/idle-order, which writes the file), for gate 00's idle_pss
+paths = ["crates/salsa/build.rs", "crates/salsa/link/**", "tools/idle-order"]
+
+[areas.merge-sdk]  # the merge driver for the generated API clients (tools/merge-sdk): its tests run the real gen.py, and .gitattributes names the driver
+paths = ["tools/merge-sdk/**", "sdk/python/gen.py", ".gitattributes"]
+
+[areas.harness]  # the verification harness (tools/harness): its browser's own test; the runner its unit tests run six at a time on (tools/checks/unittest_jobs.py); the AXE_TAGS its axe command reads; the THEME_KEY its theme command reads; the measure its overflow command runs; the transcripts' builder and the fake vendor its agent-run starts and whose rules it refuses by; the plain example's backend its embed-page serves a page with, and the hosts' [embed] table it adds its origin to
+paths = ["tools/harness/**", "tools/checks/unittest_jobs.py", "tools/checks/test_unittest_jobs.py", "web/tests/e2e/app-helpers.ts", "web/tests/e2e/app-overflow-helpers.ts", "web/app/src/theme.ts", "checks/app/transcript.py", "checks/app/vendor.py", "web/examples/plain/serve.py", "web/tests/e2e/embed-hosts.ts"]
+
+[areas.demo-local]  # the local demo of computer use (`just demo-local`, tools/demo-local): checks/demo-local walks it; the desktop testenv it starts (--home, --vnc-password-file). Not testenv.rs (the sshd's --home): claimed here, it would leave `shared`
+paths = ["tools/demo-local/**", "crates/salsa-devkit/src/rdp.rs", "crates/salsa-devkit/src/vnc.rs"]
+
+[areas.old-page]  # checks/old-page: the old page's tests listed, and their moves to the app
+paths = ["checks/old-page/**"]
+
+[areas.test-ids]  # checks/test-ids: every test id the web tests look for is one web/'s sources have
+paths = ["checks/test-ids/**"]
+
+[areas.cluster]  # a node of the instance (its name, row and beat, what it tidies at its start), salsa node list, and just dev-cluster's nodes and front
+paths = [
+  "crates/salsa-edge/src/cluster.rs", "crates/salsa-control/src/nodes.rs",
+  "crates/salsa/src/node.rs", "tools/harness/cluster",
+  # What one node does for the instance (a lease, a periodic duty).
+  "crates/salsa-control/src/leases.rs", "crates/salsa-edge/src/duty.rs",
+]
+
+[areas.scale]  # checks/scale: what Salsa costs at thousands (salsa-dev fleet, a link's cost, a restart's storm, a fleet on three nodes)
+paths = ["crates/salsa-devkit/src/fleet.rs"]
+
+[areas.schema]  # checks/schema: what the checks that read the store's schema version compare it with (tools/checks/schema_version.py)
+# store.rs and the migrations' SQL (store/migrations) are the version's one source; they stay in `shared` too, where they were as no area's.
+paths = ["tools/checks/schema_version.py", "tools/checks/test_schema_version.py", "crates/salsa-control/src/store.rs",
+  "crates/salsa-control/src/store/migrations/**"]
+
+[areas.store]  # checks/store: the seam that owns the store's connection (crates/salsa-control/src/db), a migration for each store, and tools/pg-scratch, the throwaway Postgres the store's tests run on
+# The gate is in `rust` too (its header): the seam's rule reads every crate, and its tests are the Rust tree's.
+paths = ["checks/store/**", "tools/pg-scratch"]
+
+[areas.line]  # checks/line: tools/checks/line, which runs and times one gate line as `just gate` does; its tests, and what it runs a line through; tools/checks/passes, a check's last passes and what ran beside them, and its tests; tools/checks/advisories, `cargo deny` with its findings a line each, and its tests; tools/checks/e2e-room, the whole browser suite's time against its timeout, and its tests
+paths = ["tools/checks/line", "tools/checks/test_line.py", "tools/checks/gate-line.sh", "tools/vm-pauses",
+  "tools/checks/passes", "tools/checks/test_passes.py", "tools/checks/test_run.py",
+  "tools/checks/advisories", "tools/checks/test_advisories.py", "tools/checks/e2e-room", "tools/checks/test_e2e_room.py"]
+
+[areas.records]  # the commits that the records name (a report's Measured at, a record's measured_at): tools/checks/recorded_commit.py, which the records' checks ask whether one is in the history or from before the repository was published, its tests (line.recorded-commit), and the list of those from before
+paths = ["tools/checks/recorded_commit.py", "tools/checks/test_recorded_commit.py", "checks/pre-publication-commits.txt"]
+
+[areas.bundle-room]  # checks/bundle-room: the tools that show and hold the room of the bundles' budgets, for a change to them or to how web/ is built
+# (`just bundle-size`, which reads both gates' limits and sizes; 53.bundle.room, which builds main's web/ by its package.json's steps).
+paths = [
+  "web/scripts/**", "web/*.config.ts", "web/bundle-room.txt", "checks/53-the-app-shell-design-system/gate.sh",
+  "checks/53-the-app-shell-design-system/bundle.sh",
+  "checks/52-embeddable-viewer-the-client-library/gate.sh",
+  "checks/52-embeddable-viewer-the-client-library/bundle.sh",
+]
+
+[areas.clock]  # checks/clock: the helpers that wait or stop keep their limits on the machine's clock, and the wall clock's readings that stay say why
+paths = ["checks/clock/**"]
+
+[areas.scratch]  # checks/scratch: where the checks' scratch is, the recorder of the host's pauses, what `just e2e` keeps, the clock the checks' waits use, the limit that ends a Rust test that hangs, the Rust tests' list kept between runs, and the deadline that ends an e2e step that hangs (e2e-deadlines.spec.ts)
+paths = ["tools/vm-pauses", "tools/e2e-run/**", ".config/nextest.toml", "web/tests/e2e/e2e-deadlines.spec.ts",
+  "tools/checks/rust-tests-cache", "tools/checks/test_e2e_pins.py",
+  "tools/checks/testdata/pins/README.md", "tools/checks/testdata/pins/e2e/**"]  # the changes test_e2e_pins.py replays
+
+[areas.terminal]
+paths = [
+"web/tests/demo/**",   "crates/salsa/tests/fidelity.rs",
+  "crates/salsa-term/**", "crates/salsa-adapter/src/engine.rs", "crates/salsa-adapter/tests/engine.rs",
+  "crates/salsa-edge/src/hub.rs", "crates/salsa-edge/src/hub_tests.rs",
+  "crates/salsa/tests/ssh.rs", "crates/salsa/tests/term.rs", "crates/salsa-devkit/src/term.rs",
+  "crates/salsa-dev/src/script.rs", "crates/salsa-dev/src/query_probe.rs",
+  "web/packages/client/src/emulator*", "web/packages/client/src/ghostty.ts",
+  "web/packages/client/src/typeahead*", "web/packages/client/src/gaps*",
+  "web/packages/client/src/screen-reader*", "web/packages/client/src/screen-text.ts",
+  "web/packages/client/src/terminal-session.ts", "web/packages/client/src/blink.ts",
+  "web/packages/client/src/cursor*", "web/packages/client/src/escape*", "web/packages/client/src/theme.ts",
+  "web/tests/fuzz/**",
+  "web/tests/e2e/terminal*.spec.ts", "web/tests/e2e/typeahead.spec.ts", "web/tests/e2e/screen-reader.spec.ts",
+  "web/tests/e2e/skeleton.spec.ts", "web/tests/e2e/s4-perf.spec.ts", "web/tests/e2e/t4-perf.spec.ts",
+]
+
+[areas.jobs]  # shell jobs, files and sudo for agents, and the REST API they use
+paths = [
+  "crates/salsa-adapter/tests/sftp.rs",
+  "crates/salsa-adapter/src/exec.rs", "crates/salsa-adapter/src/script.rs", "crates/salsa-adapter/src/window.rs",
+  "crates/salsa-adapter/src/sftp.rs", "crates/salsa-adapter/src/fs.rs", "crates/salsa-adapter/src/mask.rs",
+  "crates/salsa-adapter/src/history.rs", "crates/salsa-adapter/tests/scripts.rs",
+  "crates/salsa/src/fs.rs", "crates/salsa/tests/api.rs", "crates/salsa-edge/src/api.rs",
+  "web/src/history*", "web/tests/e2e/history.spec.ts",
+]
+
+[areas.mcp]  # the agent surface: MCP, agents' sessions and calls, the SDKs
+paths = [
+  "crates/salsa-edge/src/mcp/**", "crates/salsa/src/mcp/**", "crates/salsa/src/agent.rs",
+  "crates/salsa-edge/src/agent.rs", "crates/salsa-edge/src/agents_api.rs", "crates/salsa-edge/src/calls.rs",
+  "crates/salsa-edge/src/request_tests.rs", "crates/salsa-devkit/src/agent.rs", "api/mcp-tools.json",
+  "crates/salsa-dev/src/mcp.rs", "crates/salsa/tests/mcp_call.rs",
+  "web/src/agents*", "web/src/apps.ts", "web/tests/e2e/agents.spec.ts", "web/tests/apps-host/**",
+]
+
+[areas.sdk]  # the Python SDK and the vendors' computer-use adapters; the TypeScript SDK (@salsa/sdk), and the scripts that build and pack it
+paths = ["sdk/**", "web/packages/sdk/**", "web/scripts/build-package.mjs", "web/scripts/pack-packages.mjs"]
+
+[areas.identity]  # sign-in, people and roles, tickets, OAuth, certificates and credentials
+paths = [
+  "crates/salsa/tests/targets.rs",
+  # The Guacamole importer: its people and roles, and the targets and secrets it makes.
+  "crates/salsa-control/src/guacamole.rs", "crates/salsa-control/src/guacamole/**",
+  "crates/salsa-control/testdata/guacamole/**", "crates/salsa/src/import.rs",
+  "crates/salsa/tests/guacamole.rs", "web/tests/e2e/app-guacamole-import.spec.ts",
+  "crates/salsa-control/src/oidc/**", "crates/salsa-control/src/passkey/**", "crates/salsa-control/src/oauth/**",
+  "crates/salsa-control/src/people/**", "crates/salsa-control/src/ticket/**", "crates/salsa-control/src/first_run/**",
+  "crates/salsa-control/src/users.rs", "crates/salsa-control/src/people.rs", "crates/salsa-control/src/principals.rs",
+  "crates/salsa-control/src/pending.rs", "crates/salsa-control/src/replay.rs", "crates/salsa-control/src/keyring.rs",
+  "crates/salsa-control/src/rdp_login.rs", "crates/salsa-control/src/first_run.rs",
+  "crates/salsa-edge/src/auth.rs", "crates/salsa-edge/src/auth_return_tests.rs", "crates/salsa-edge/src/oauth.rs",
+  "crates/salsa-edge/src/oauth/**", "crates/salsa-edge/src/passkeys.rs", "crates/salsa-edge/src/tickets.rs",
+  "crates/salsa-edge/src/tickets/**", "crates/salsa-edge/src/login_tests.rs", "crates/salsa-edge/src/binding_tests.rs",
+  "crates/salsa-edge/src/tls.rs", "crates/salsa-edge/src/certs.rs", "crates/salsa-edge/src/first_run.rs",
+  "crates/salsa-edge/src/first_run_tests.rs", "crates/salsa-edge/src/clean_start_tests.rs",
+  "crates/salsa-keys/**", "crates/salsa-adapter/src/login.rs", "crates/salsa-adapter/src/hostkey.rs",
+  "crates/salsa-adapter/src/certs.rs", "crates/salsa/tests/identity.rs", "crates/salsa/tests/auth.rs",
+  "crates/salsa-dev/src/idp.rs", "crates/salsa-devkit/src/ticket.rs", "crates/salsa-dev/src/ticket_cmd.rs",
+  "crates/salsa-devkit/src/cert.rs", "crates/salsa-devkit/src/authsshd.rs", "crates/salsa-devkit/src/kdc.rs",
+  "crates/salsa-devkit/tests/authsshd.rs",
+  "web/src/passkeys.ts", "web/src/consent*", "web/src/tokens.ts", "web/src/remembered.ts", "web/src/revocable.ts",
+  "web/tests/e2e/identity.spec.ts", "web/tests/e2e/oauth.spec.ts", "web/tests/e2e/passkeys.spec.ts",
+  "web/tests/e2e/tickets.spec.ts", "web/tests/e2e/auth-prompts.spec.ts", "web/tests/e2e/connectors.spec.ts",
+]
+
+[areas.policy]  # per-action policy, confirmation, the kill switch, budgets and limits
+paths = [
+  "crates/salsa-control/src/policy.rs", "crates/salsa-control/src/policy/**", "crates/salsa-control/src/kills.rs",
+  "crates/salsa-edge/src/policy.rs", "crates/salsa-edge/src/policy_tests.rs", "crates/salsa-edge/src/approvals.rs",
+  "crates/salsa-control/src/approvals.rs",  # held confirmations in the store
+  "crates/salsa-edge/src/approve_tests.rs", "crates/salsa-edge/src/kills.rs", "crates/salsa-edge/src/kills_tests.rs",
+  "crates/salsa-edge/src/policy_api.rs", "crates/salsa-edge/src/kills_api.rs", "crates/salsa-edge/src/agents_admin_tests.rs",
+  "crates/salsa-edge/src/limits.rs", "crates/salsa-edge/src/budget.rs", "crates/salsa-edge/src/budget_tests.rs",
+  "crates/salsa/src/kills.rs", "web/src/confirms*", "web/tests/e2e/confirm.spec.ts",
+  # The app's confirmations: their API, views and specs are app's too; a change to how a call is
+  # held (its link) runs them, and a change to them runs gate 21.
+  "crates/salsa-edge/src/me_approvals_api.rs", "web/app/src/confirms/**", "web/tests/e2e/app-inbox*",
+]
+
+[areas.recording]  # recordings, their anchors, playback, and the audit log
+paths = [
+  "crates/salsa/tests/recording.rs",
+  "crates/salsa-rec/**", "crates/salsa-adapter/src/recorder.rs", "crates/salsa-adapter/src/redact.rs",
+  "crates/salsa-adapter/src/tape.rs", "crates/salsa-edge/src/recording.rs", "crates/salsa-edge/src/records.rs",
+  "crates/salsa-edge/src/records_tests.rs", "crates/salsa-edge/src/anchor.rs", "crates/salsa-edge/src/witness.rs",
+  "crates/salsa-edge/src/audit.rs", "crates/salsa-edge/tests/audit.rs", "crates/salsa-control/src/audit.rs",
+  "crates/salsa/src/recording.rs", "crates/salsa/src/anchors.rs", "crates/salsa/tests/anchors.rs",
+  "crates/salsa-dev/src/rec.rs",
+  # Recordings leave the node for a locked bucket.
+  "crates/salsa-edge/src/storage.rs", "crates/salsa-edge/src/storage_tests.rs", "crates/salsa-edge/src/s3.rs",
+  "crates/salsa-devkit/src/s3.rs",
+  # A desktop recording's video, made by salsa replay and served by the edge.
+  "crates/salsa-edge/src/video.rs", "crates/salsa-frame/src/replay.rs", "web/tests/e2e/app-recording-video*",
+  # A recording's trajectory beside its video.
+  "crates/salsa-edge/src/trajectory.rs", "web/app/src/trajectory*",
+  # The audit track recorded at the source.
+  "crates/salsa-frame/src/audit.rs",
+  "web/packages/client/src/player/**", "web/packages/client/src/records*",
+  "web/src/player.ts", "web/src/desktop-player.ts", "web/src/recordings.ts", "web/src/asciicast*",
+  "web/src/playback*", "web/src/timeline*", "web/app/src/recordings/**", "web/app/src/recordings*",
+  "web/tests/e2e/recordings.spec.ts", "web/tests/e2e/desktop-playback*.spec.ts",
+  "web/tests/e2e/app-recordings*", "web/tests/e2e/app-skipped-lines.spec.ts",
+]
+
+[areas.desktop]  # VNC and RDP desktops: the display model, video, input, clipboard, audio, watching
+paths = [
+  "crates/salsa-adapter/src/rdp/**", "crates/salsa-adapter/src/vnc/**", "crates/salsa-adapter/src/ws/**",
+  "crates/salsa-adapter/src/ws.rs", "crates/salsa-adapter/src/clipnote.rs", "crates/salsa-adapter/src/probe.rs",
+  "crates/salsa-frame/**", "crates/salsa-encode/**", "crates/salsa-h264/**", "crates/salsa-codecs/**",
+  "crates/salsa-broker/**", "crates/salsa/src/rdp.rs", "crates/salsa/src/gpu.rs",
+  "crates/salsa-edge/src/desktop*.rs", "crates/salsa-edge/src/display.rs", "crates/salsa-edge/src/hub*.rs",
+  "crates/salsa-edge/src/epochs*.rs", "crates/salsa-edge/src/primary*.rs", "crates/salsa-edge/src/audio*.rs",
+  "crates/salsa-edge/src/clipboard.rs", "crates/salsa-edge/src/settle*.rs", "crates/salsa-edge/src/watch.rs",
+  "crates/salsa-edge/src/lease*.rs", "crates/salsa-edge/src/keyboard_tests.rs",
+  "crates/salsa-edge/src/passthrough_tests.rs", "crates/salsa-edge/src/resize_tests.rs",
+  "crates/salsa-edge/src/suspend_tests.rs", "crates/salsa-edge/src/live_tests.rs",
+  "crates/salsa-edge/src/ephemeral_tests.rs", "crates/salsa-edge/src/sandboxes.rs",
+  "crates/salsa-client/**", "tools/client/**", "crates/salsa-edge/src/salsa_client.rs", "crates/salsa-control/src/salsa_client.rs",
+  "crates/salsa-edge/tests/desktop.rs", "crates/salsa-edge/tests/agent_desktop.rs",
+  "crates/salsa-dev/src/desktop.rs", "crates/salsa-devkit/src/vnc.rs", "crates/salsa-devkit/src/rdp.rs",
+  "crates/salsa-devkit/src/gfx.rs", "crates/salsa-dev/src/picture.rs", "crates/salsa-dev/src/sound.rs",
+  "crates/salsa-dev/src/tone.rs", "crates/salsa-dev/src/watch.rs", "crates/salsa-dev/src/wsproxy.rs",
+  "web/packages/client/src/display/**", "web/packages/client/src/audio/**",
+  "web/packages/client/src/desktop*", "web/packages/client/src/keyboard*", "web/packages/client/src/keysym*",
+  "web/packages/client/src/scancode*", "web/packages/client/src/layouts*", "web/packages/client/src/pointer*",
+  "web/packages/client/src/compose*", "web/packages/client/src/chord*", "web/packages/client/src/keyfilter*",
+  "web/packages/client/src/clipboard*", "web/packages/client/src/fullscreen*", "web/packages/client/src/resize*",
+  "web/packages/client/src/overlay.ts", "web/packages/client/src/watchers*", "web/packages/client/src/stats.ts",
+  "web/src/live-view/**", "web/src/watchers*", "web/src/lease*",
+  "web/tests/e2e/desktop*", "web/tests/e2e/watch.spec.ts", "web/tests/e2e/live-view*",
+  "web/tests/e2e/zz-live-view-states.spec.ts",
+]
+
+[areas.transport]  # SWP over WebTransport and WebSocket: the connection, its sessions, datagrams
+paths = [
+  "crates/salsa/tests/client.rs",
+  "crates/salsa-edge/src/swp.rs", "crates/salsa-edge/src/quic.rs", "crates/salsa-edge/src/quic/**",
+  "crates/salsa-edge/src/http.rs", "crates/salsa-edge/src/session.rs", "crates/salsa-edge/src/dgram.rs",
+  "crates/salsa-edge/src/transport_tests.rs", "crates/salsa/tests/serve.rs", "crates/salsa-devkit/src/client.rs",
+  "web/packages/client/src/net/**", "web/packages/client/src/swp/**", "web/packages/client/src/egress*",
+  "web/packages/client/src/link.ts", "web/packages/client/src/lifecycle*", "web/packages/client/src/session.ts",
+  "web/tests/e2e/transport*.spec.ts",
+]
+
+[areas.sandbox]  # compartments: the supervisor, process sandboxes, the dialer and its policy
+paths = [
+  "crates/salsa-sandbox/**", "crates/salsa-supervisor/**", "crates/salsa-edge/src/dialer/**",
+  "crates/salsa-edge/src/sandbox.rs", "crates/salsa-edge/src/sandbox_tests.rs", "crates/salsa-edge/src/supervisor.rs",
+  "crates/salsa-adapter/src/sandbox.rs", "crates/salsa-adapter/src/policy.rs", "crates/salsa/src/sandbox.rs",
+  "crates/salsa/tests/sandbox_profiles.rs", "crates/salsa-dev/src/sandbox.rs", "crates/salsa-fuzz/**",
+  "crates/salsa-dev/src/fuzz.rs",
+  # The outage model: what a node does while it can't read the store's kill log.
+  "crates/salsa-edge/src/node.rs", "crates/salsa-edge/src/outage.rs", "crates/salsa/tests/outage.rs",
+  # A port held for salsa serve until it takes it (LISTEN_FDS), which the checks start it on.
+  "tools/held_port.py",
+]
+
+[areas.app]  # the web application and the API it uses
+paths = [
+  "web/tests/e2e/app-*/**", "web/tests/e2e/first-run-helpers.ts",
+  "web/app/**", "crates/salsa-edge/src/app_api.rs", "crates/salsa-edge/src/app_api/**",
+  "crates/salsa-edge/src/app_serve_tests.rs", "crates/salsa-edge/src/admin_api.rs",
+  "crates/salsa-edge/src/admin_api/**", "crates/salsa-edge/src/admin_secrets.rs",
+  "crates/salsa-edge/src/users_api.rs", "crates/salsa-edge/src/users_api/**",
+  "crates/salsa-edge/src/passkeys_api.rs", "crates/salsa-edge/src/passkeys_api/**",
+  "crates/salsa-edge/src/prefs_api.rs", "crates/salsa-edge/src/prefs_api/**",
+  "crates/salsa-control/src/preferences.rs", "crates/salsa-control/src/settings.rs",
+  "crates/salsa-control/src/settings/**", "crates/salsa/src/admin.rs",
+  "web/scripts/messages-lint.mjs", "web/tests/e2e/app-*",
+  "crates/salsa-edge/src/live_api.rs", "crates/salsa-edge/src/live_api_tests.rs",
+  "crates/salsa-edge/src/audit_api.rs",
+  "crates/salsa-edge/src/access.rs", "crates/salsa-edge/src/access_tests.rs",  # the access sweep: app.access.api
+  "crates/salsa-edge/src/principals_api.rs", "crates/salsa-edge/src/policy_api.rs",
+  "crates/salsa-edge/src/kills_api.rs", "crates/salsa-edge/src/agents_admin_tests.rs",
+  "crates/salsa-edge/src/me_approvals_api.rs",
+  "crates/salsa-edge/src/host_fetch.rs", "crates/salsa-edge/src/host_fetch_tests.rs",
+  "web/vite.app.config.ts",  # how the app's bundles are built: 53.bundle's budgets
+  "web/scripts/bundle-size.mjs", "web/scripts/bundle-size.test.mjs",  # `just bundle-size`, those budgets measured before a check run
+  "web/scripts/bundle-room.mjs",  # 53.bundle.room: the change that leaves one of them under 2% of room is told
+]
+
+[areas.quick-start]  # README.md's quick start: its command's files, and the spec that follows it as written
+paths = [
+  "README.md", "tools/quick-start/**", "web/tests/e2e/app-quick-start.spec.ts",
+  "web/tests/e2e/app-quick-start-http.spec.ts", "web/tests/e2e/quick-start-helpers.ts",
+]
+
+[areas.container]  # Salsa in a container: the image's builder and compose file (tools/container), the edge's plain HTTP to the container's host alone, and salsa healthcheck, the image's health check; the workflow that publishes it (container.publish holds it to tools/container/publish)
+paths = [
+  "tools/container/**", "crates/salsa-edge/src/container.rs", "crates/salsa/src/health.rs",
+  ".github/workflows/image.yml",
+]
+
+[areas.embed]  # the embeddable packages and the contract they are generated from
+paths = [
+  "web/packages/elements/**", "web/packages/api/**", "web/packages/client/api/**",
+  "web/packages/client/package.json", "web/packages/client/README.md", "web/packages/client/src/index.ts",
+  "web/packages/client/src/internal.ts", "web/packages/client/src/trusted-types*",
+  "web/packages/client/src/assets.ts", "web/scripts/**", "web/examples/**",
+  "crates/salsa-edge/src/embed.rs", "crates/salsa-edge/src/embed/**", "crates/salsa-edge/src/embed_tests.rs",
+  "crates/salsa-edge/src/events.rs", "crates/salsa-control/src/embed_events.rs",
+  "api/openapi.json", "web/tests/e2e/embed*",
+  "api/released/**",  # the last release of the packages and the API, which embed.stability holds the tree to
+  "web/packages/LICENSE.md",  # the packages' licence, which their tarballs carry (embed.packages.install)
+  "web/vite.config.ts",  # how the page's bundle is built: 52.bundle's budgets
+]

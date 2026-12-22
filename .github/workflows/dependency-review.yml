@@ -1,0 +1,34 @@
+# What a pull request does to the dependencies (Cargo.lock, web/package-lock.json, the Python
+# SDK's, the workflows' actions): it fails when it brings in a version with a known vulnerability
+# of moderate severity or worse. The licences of Rust crates are `cargo deny`'s (deny.toml, in ci).
+#
+# The review reads the dependency graph, which a private repository has only with GitHub Advanced
+# Security: in a private copy of this one, the job doesn't run.
+name: dependency review
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: dependency-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: dependency review
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: never

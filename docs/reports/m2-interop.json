@@ -1,0 +1,5224 @@
+{
+  "format": 1,
+  "cells": [
+    {
+      "id": "server2016",
+      "kind": "windows",
+      "lab": "windows-2016",
+      "type": "t3.large",
+      "gpo": false,
+      "gpu": null,
+      "build": "10.0.14393.9688",
+      "measured_at": "3ed5434d73ca40e41bf18775833b3b03a80b4cd4",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2016",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.001,
+          "connect_ms": 590,
+          "first_frame_ms": 592,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 21,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 165,
+            "dropped": 1,
+            "acked": 165,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 875,
+              "progressive": 166,
+              "uncompressed": 27
+            },
+            "codec_bytes": {
+              "clearcodec": 1526946,
+              "progressive": 241906,
+              "uncompressed": 36576
+            },
+            "payload_max": 57290,
+            "commands": {
+              "cache_to_surface": 2292,
+              "delete_encoding_context": 166,
+              "solid_fill": 12,
+              "surface_to_cache": 577,
+              "surface_to_surface": 471
+            },
+            "cache": {
+              "slots": 577,
+              "bytes": 9453568
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 463305,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 875,
+              "p50": 0.009,
+              "p95": 0.104
+            },
+            "progressive": {
+              "n": 166,
+              "p50": 0.241,
+              "p95": 1.145
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "6f9bf8dd3f923414219bf0af6b571fd9766b0f0dfc6e8510f6769488895782bb"
+          }
+        },
+        "video": {
+          "target": "server2016",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.002,
+          "connect_ms": 615,
+          "first_frame_ms": 616,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 281,
+            "dropped": 1,
+            "acked": 281,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 1371,
+              "progressive": 316,
+              "uncompressed": 17
+            },
+            "codec_bytes": {
+              "clearcodec": 2934001,
+              "progressive": 495475,
+              "uncompressed": 34144
+            },
+            "payload_max": 57440,
+            "commands": {
+              "cache_to_surface": 4773,
+              "delete_encoding_context": 316,
+              "solid_fill": 11,
+              "surface_to_cache": 987,
+              "surface_to_surface": 614
+            },
+            "cache": {
+              "slots": 987,
+              "bytes": 16171008
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 843068,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 1000,
+              "p50": 0.01,
+              "p95": 0.129
+            },
+            "progressive": {
+              "n": 316,
+              "p50": 0.265,
+              "p95": 1.407
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "2994ddbe853da9d78c61e1246dacd83b6a8ac853fa4b84bdced1d727b98cfd00"
+          }
+        },
+        "window": {
+          "target": "server2016",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.003,
+          "connect_ms": 3319,
+          "first_frame_ms": 3324,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 21,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 182,
+            "dropped": 1,
+            "acked": 182,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 954,
+              "progressive": 186,
+              "uncompressed": 16
+            },
+            "codec_bytes": {
+              "clearcodec": 1845804,
+              "progressive": 354929,
+              "uncompressed": 23008
+            },
+            "payload_max": 75976,
+            "commands": {
+              "cache_to_surface": 2843,
+              "delete_encoding_context": 186,
+              "solid_fill": 16,
+              "surface_to_cache": 703,
+              "surface_to_surface": 444
+            },
+            "cache": {
+              "slots": 703,
+              "bytes": 11517952
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 618627,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3002.2,
+            "held_ms": 1661.9,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 49.6
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 954,
+              "p50": 0.007,
+              "p95": 0.103
+            },
+            "progressive": {
+              "n": 186,
+              "p50": 0.328,
+              "p95": 1.483
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "084035fbb7a428bd962fdecace3efef52fc3b7149318edd89613cc006d71191f"
+          }
+        },
+        "epoch": {
+          "target": "server2016",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 592,
+          "first_frame_ms": 595,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 21,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 115,
+            "dropped": 1,
+            "acked": 104,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 599,
+              "progressive": 148,
+              "uncompressed": 9
+            },
+            "codec_bytes": {
+              "clearcodec": 1189628,
+              "progressive": 227537,
+              "uncompressed": 11296
+            },
+            "payload_max": 56455,
+            "commands": {
+              "cache_to_surface": 1682,
+              "delete_encoding_context": 148,
+              "solid_fill": 8,
+              "surface_to_cache": 533,
+              "surface_to_surface": 297
+            },
+            "cache": {
+              "slots": 502,
+              "bytes": 8224768
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 385796,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.7,
+            "confirm_ms": null,
+            "caps": null,
+            "reset": null,
+            "repaint_ms": null,
+            "profile": null,
+            "avc": null
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 599,
+              "p50": 0.007,
+              "p95": 0.105
+            },
+            "progressive": {
+              "n": 148,
+              "p50": 0.292,
+              "p95": 1.09
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "0371a3b6f4d5e580f56a19ad5b4367063549a5b0c76b4d9379cbd4fe8f4b9e16"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2016",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 790,
+          "first_frame_ms": 792,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 18,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "video",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 102,
+            "dropped": 1,
+            "acked": 91,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 503,
+              "progressive": 97,
+              "uncompressed": 10
+            },
+            "codec_bytes": {
+              "clearcodec": 966836,
+              "progressive": 170770,
+              "uncompressed": 14440
+            },
+            "payload_max": 56034,
+            "commands": {
+              "cache_to_surface": 1650,
+              "delete_encoding_context": 96,
+              "solid_fill": 8,
+              "surface_to_cache": 464,
+              "surface_to_surface": 265
+            },
+            "cache": {
+              "slots": 412,
+              "bytes": 6750208
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 305973,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.1,
+            "confirm_ms": null,
+            "caps": null,
+            "reset": null,
+            "repaint_ms": null,
+            "profile": null,
+            "avc": null
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 503,
+              "p50": 0.007,
+              "p95": 0.095
+            },
+            "progressive": {
+              "n": 97,
+              "p50": 0.296,
+              "p95": 0.95
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "eeda0fc5281dadfddb305ff99473c6ca340e47488cbaa776fb270484a2981dea"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "pass"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2016-gpo",
+      "kind": "windows",
+      "lab": "windows-2016",
+      "type": "t3.large",
+      "gpo": true,
+      "gpu": null,
+      "build": "10.0.14393.9688",
+      "measured_at": "3ed5434d73ca40e41bf18775833b3b03a80b4cd4",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2016-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.003,
+          "connect_ms": 740,
+          "first_frame_ms": 742,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 187,
+            "dropped": 1,
+            "acked": 187,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 1019,
+              "progressive": 178,
+              "uncompressed": 20
+            },
+            "codec_bytes": {
+              "clearcodec": 1669693,
+              "progressive": 221140,
+              "uncompressed": 30408
+            },
+            "payload_max": 57194,
+            "commands": {
+              "cache_to_surface": 2583,
+              "delete_encoding_context": 178,
+              "solid_fill": 13,
+              "surface_to_cache": 640,
+              "surface_to_surface": 535
+            },
+            "cache": {
+              "slots": 640,
+              "bytes": 10485760
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 461802,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 1000,
+              "p50": 0.008,
+              "p95": 0.108
+            },
+            "progressive": {
+              "n": 178,
+              "p50": 0.253,
+              "p95": 1.021
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "26230a2325ae5bfa65dababf41293e40afda0f83eb35b6a5da0371f2e69806db"
+          }
+        },
+        "video": {
+          "target": "server2016-gpo",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.003,
+          "connect_ms": 920,
+          "first_frame_ms": 924,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 271,
+              "idr": 2,
+              "sps": 2,
+              "codec": "avc1.42c01f",
+              "lc": {
+                "both": 1,
+                "main": 269,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 2
+              }
+            },
+            "frames": 272,
+            "dropped": 2,
+            "acked": 272,
+            "unacked_max": 1,
+            "codecs": {
+              "avc444": 270
+            },
+            "codec_bytes": {
+              "avc444": 647349
+            },
+            "payload_max": 66834,
+            "commands": {},
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 637186,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "h264": {
+              "n": 271,
+              "p50": 2.064,
+              "p95": 3.544
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "19bb6ccbd9794a0080597de1bc886c2b4c6fac42c94c3c6a756500fad2c0362d"
+          }
+        },
+        "window": {
+          "target": "server2016-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 784,
+          "first_frame_ms": 787,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 184,
+            "dropped": 1,
+            "acked": 184,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 1006,
+              "progressive": 193,
+              "uncompressed": 22
+            },
+            "codec_bytes": {
+              "clearcodec": 1622331,
+              "progressive": 328528,
+              "uncompressed": 36168
+            },
+            "payload_max": 57480,
+            "commands": {
+              "cache_to_surface": 2704,
+              "delete_encoding_context": 193,
+              "solid_fill": 14,
+              "surface_to_cache": 623,
+              "surface_to_surface": 536
+            },
+            "cache": {
+              "slots": 623,
+              "bytes": 10207232
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 564956,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3000.9,
+            "held_ms": 1473.9,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 269.7
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 1000,
+              "p50": 0.007,
+              "p95": 0.083
+            },
+            "progressive": {
+              "n": 193,
+              "p50": 0.305,
+              "p95": 1.333
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "8b52c91ced5684dcc4371e927c0917f20773849fe86ea010cab001daafdf3620"
+          }
+        },
+        "epoch": {
+          "target": "server2016-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 1474,
+          "first_frame_ms": 1480,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 46,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 132,
+            "dropped": 1,
+            "acked": 121,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 569,
+              "progressive": 78,
+              "uncompressed": 7
+            },
+            "codec_bytes": {
+              "clearcodec": 1098811,
+              "progressive": 106519,
+              "uncompressed": 10464
+            },
+            "payload_max": 56455,
+            "commands": {
+              "cache_to_surface": 5318,
+              "delete_encoding_context": 78,
+              "solid_fill": 31,
+              "surface_to_cache": 367,
+              "surface_to_surface": 227
+            },
+            "cache": {
+              "slots": 329,
+              "bytes": 5390336
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 355585,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.9,
+            "confirm_ms": null,
+            "caps": null,
+            "reset": null,
+            "repaint_ms": null,
+            "profile": null,
+            "avc": null
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 569,
+              "p50": 0.009,
+              "p95": 0.122
+            },
+            "progressive": {
+              "n": 78,
+              "p50": 0.212,
+              "p95": 1.126
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "75a4745c8378954f53038cb2dede05c820d244585bee9d0758f65b49a5518e00"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2016-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.001,
+          "connect_ms": 750,
+          "first_frame_ms": 751,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 25,
+          "gfx": {
+            "caps": "10.2",
+            "profile": "video",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 119,
+            "dropped": 1,
+            "acked": 108,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 557,
+              "progressive": 101,
+              "uncompressed": 8
+            },
+            "codec_bytes": {
+              "clearcodec": 1072312,
+              "progressive": 163781,
+              "uncompressed": 16928
+            },
+            "payload_max": 55983,
+            "commands": {
+              "cache_to_surface": 2519,
+              "delete_encoding_context": 101,
+              "solid_fill": 13,
+              "surface_to_cache": 480,
+              "surface_to_surface": 282
+            },
+            "cache": {
+              "slots": 430,
+              "bytes": 7045120
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 349682,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6002.2,
+            "confirm_ms": null,
+            "caps": null,
+            "reset": null,
+            "repaint_ms": null,
+            "profile": null,
+            "avc": null
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 557,
+              "p50": 0.011,
+              "p95": 0.123
+            },
+            "progressive": {
+              "n": 101,
+              "p50": 0.278,
+              "p95": 1.147
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "0e3bd52480822b6d06c9a8da55c9a93975157dbb926b494ea63ab2a022ceb8e0"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "pass"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2019",
+      "kind": "windows",
+      "lab": "windows-2019",
+      "type": "t3.large",
+      "gpo": false,
+      "gpu": null,
+      "build": "10.0.17763.9487",
+      "measured_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2019",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.002,
+          "connect_ms": 698,
+          "first_frame_ms": 703,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 160,
+            "dropped": 1,
+            "acked": 160,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 271,
+              "progressive": 276
+            },
+            "codec_bytes": {
+              "clearcodec": 567680,
+              "progressive": 788991
+            },
+            "payload_max": 58810,
+            "commands": {
+              "cache_to_surface": 3986,
+              "delete_encoding_context": 276,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 6,
+              "surface_to_cache": 1005,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 1005,
+              "bytes": 16465920
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 878176,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 271,
+              "p50": 0.024,
+              "p95": 0.092
+            },
+            "progressive": {
+              "n": 276,
+              "p50": 0.571,
+              "p95": 1.84
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "164566091a7c6e7d058ca3fadd1b99a840a8aab56d287daade121e048b8636c7"
+          }
+        },
+        "video": {
+          "target": "server2019",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.002,
+          "connect_ms": 713,
+          "first_frame_ms": 718,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 257,
+            "dropped": 1,
+            "acked": 257,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 347,
+              "progressive": 410,
+              "uncompressed": 1
+            },
+            "codec_bytes": {
+              "clearcodec": 727673,
+              "progressive": 1237458,
+              "uncompressed": 392
+            },
+            "payload_max": 58809,
+            "commands": {
+              "cache_to_surface": 6243,
+              "delete_encoding_context": 410,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 6,
+              "surface_to_cache": 980,
+              "surface_to_surface": 4
+            },
+            "cache": {
+              "slots": 980,
+              "bytes": 16056320
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1335558,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 347,
+              "p50": 0.025,
+              "p95": 0.117
+            },
+            "progressive": {
+              "n": 410,
+              "p50": 0.816,
+              "p95": 2.242
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "ba2c3b49935f07ae3070b3df820f139856e30830ff85f63b4d731c843ca038d6"
+          }
+        },
+        "window": {
+          "target": "server2019",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 752,
+          "first_frame_ms": 753,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 192,
+            "dropped": 1,
+            "acked": 192,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 326,
+              "progressive": 337
+            },
+            "codec_bytes": {
+              "clearcodec": 674508,
+              "progressive": 926602
+            },
+            "payload_max": 61248,
+            "commands": {
+              "cache_to_surface": 4535,
+              "delete_encoding_context": 337,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 8,
+              "surface_to_cache": 961,
+              "surface_to_surface": 4
+            },
+            "cache": {
+              "slots": 961,
+              "bytes": 15745024
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1029042,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3000.7,
+            "held_ms": 1592.7,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 44.1
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 326,
+              "p50": 0.014,
+              "p95": 0.084
+            },
+            "progressive": {
+              "n": 337,
+              "p50": 0.369,
+              "p95": 1.266
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "22eff4793cb2aa504dc05ee08a2ea448fe1cafa70c651f1fd5288fb86fbfe964"
+          }
+        },
+        "epoch": {
+          "target": "server2019",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.237,
+          "connect_ms": 684,
+          "first_frame_ms": 688,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 104,
+            "dropped": 1,
+            "acked": 102,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 172,
+              "progressive": 190
+            },
+            "codec_bytes": {
+              "clearcodec": 496993,
+              "progressive": 505359
+            },
+            "payload_max": 56542,
+            "commands": {
+              "cache_to_surface": 3027,
+              "delete_encoding_context": 190,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 7,
+              "surface_to_cache": 699,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 699,
+              "bytes": 11452416
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 582265,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.2,
+            "confirm_ms": 232.3,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "text",
+            "avc": false
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 171,
+              "p50": 0.032,
+              "p95": 0.153
+            },
+            "progressive": {
+              "n": 190,
+              "p50": 0.729,
+              "p95": 2.129
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "11d54ca787f69fcbfdca8930e3cda2475dea3f4e723806ac18ef29f86f45a461"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2019",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.111,
+          "connect_ms": 810,
+          "first_frame_ms": 812,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 21,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 91,
+            "dropped": 1,
+            "acked": 89,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 144,
+              "progressive": 153
+            },
+            "codec_bytes": {
+              "clearcodec": 460192,
+              "progressive": 430886
+            },
+            "payload_max": 58034,
+            "commands": {
+              "cache_to_surface": 2670,
+              "delete_encoding_context": 153,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 8,
+              "surface_to_cache": 620,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 620,
+              "bytes": 10158080
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 510501,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6002.1,
+            "confirm_ms": 89.0,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 143,
+              "p50": 0.035,
+              "p95": 0.226
+            },
+            "progressive": {
+              "n": 153,
+              "p50": 0.816,
+              "p95": 2.103
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "234cf2fc8f10905bfda495158e6c44386beb43a8f7eac24f0984925bdd98ff4b"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "fail"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2019-gpo",
+      "kind": "windows",
+      "lab": "windows-2019",
+      "type": "t3.large",
+      "gpo": true,
+      "gpu": null,
+      "build": "10.0.17763.9487",
+      "measured_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2019-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.001,
+          "connect_ms": 707,
+          "first_frame_ms": 711,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 24,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 200,
+            "dropped": 1,
+            "acked": 200,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 328,
+              "progressive": 345
+            },
+            "codec_bytes": {
+              "clearcodec": 649170,
+              "progressive": 969625
+            },
+            "payload_max": 33466,
+            "commands": {
+              "cache_to_surface": 4827,
+              "delete_encoding_context": 345,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 9,
+              "surface_to_cache": 1023,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 1023,
+              "bytes": 16760832
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1062155,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 328,
+              "p50": 0.015,
+              "p95": 0.064
+            },
+            "progressive": {
+              "n": 345,
+              "p50": 0.339,
+              "p95": 1.201
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "a8a17376d8bd5c11e875dc8dee3f5f632d507690c05109cfc2d86428861b7b61"
+          }
+        },
+        "video": {
+          "target": "server2019-gpo",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.003,
+          "connect_ms": 567,
+          "first_frame_ms": 569,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 30,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 364,
+              "idr": 2,
+              "sps": 2,
+              "codec": "avc1.4d401f",
+              "lc": {
+                "both": 0,
+                "main": 364,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 2
+              }
+            },
+            "frames": 365,
+            "dropped": 1,
+            "acked": 365,
+            "unacked_max": 1,
+            "codecs": {
+              "avc444v2": 364
+            },
+            "codec_bytes": {
+              "avc444v2": 1970176
+            },
+            "payload_max": 103452,
+            "commands": {
+              "map_surface_to_scaled_output": 2
+            },
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1282046,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "h264": {
+              "n": 364,
+              "p50": 2.387,
+              "p95": 7.352
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "41f1ab6801627b994ecd186f711a0dc505f8dbd83425a6c61e897f4f8d68d7e0"
+          }
+        },
+        "window": {
+          "target": "server2019-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.001,
+          "connect_ms": 567,
+          "first_frame_ms": 568,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 218,
+            "dropped": 1,
+            "acked": 218,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 365,
+              "progressive": 355
+            },
+            "codec_bytes": {
+              "clearcodec": 687113,
+              "progressive": 1025190
+            },
+            "payload_max": 76544,
+            "commands": {
+              "cache_to_surface": 5153,
+              "delete_encoding_context": 355,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 8,
+              "surface_to_cache": 1089,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 1089,
+              "bytes": 17842176
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1130560,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3002.8,
+            "held_ms": 1504.2,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 56.6
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 365,
+              "p50": 0.021,
+              "p95": 0.11
+            },
+            "progressive": {
+              "n": 355,
+              "p50": 0.677,
+              "p95": 2.007
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "49bd5ae8e4daf64df0003eb081a0263dae5f46bad1a85a0951db22099e4a2be9"
+          }
+        },
+        "epoch": {
+          "target": "server2019-gpo",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.141,
+          "connect_ms": 542,
+          "first_frame_ms": 545,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 107,
+            "dropped": 1,
+            "acked": 105,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 158,
+              "progressive": 184
+            },
+            "codec_bytes": {
+              "clearcodec": 470507,
+              "progressive": 499956
+            },
+            "payload_max": 56599,
+            "commands": {
+              "cache_to_surface": 2947,
+              "delete_encoding_context": 184,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 8,
+              "surface_to_cache": 614
+            },
+            "cache": {
+              "slots": 614,
+              "bytes": 10059776
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 575136,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.4,
+            "confirm_ms": 138.7,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "text",
+            "avc": false
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 157,
+              "p50": 0.043,
+              "p95": 0.143
+            },
+            "progressive": {
+              "n": 184,
+              "p50": 0.814,
+              "p95": 2.051
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "2d3b1d8f4d56998ad4ae8e81c32a64d6dda78ff8916515ca703a208346e38994"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2019-gpo",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.17,
+          "connect_ms": 555,
+          "first_frame_ms": 557,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 102,
+            "dropped": 1,
+            "acked": 100,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 177,
+              "progressive": 177
+            },
+            "codec_bytes": {
+              "clearcodec": 542267,
+              "progressive": 498905
+            },
+            "payload_max": 59367,
+            "commands": {
+              "cache_to_surface": 2632,
+              "delete_encoding_context": 177,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 9,
+              "surface_to_cache": 768,
+              "surface_to_surface": 1
+            },
+            "cache": {
+              "slots": 768,
+              "bytes": 12582912
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 584328,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.5,
+            "confirm_ms": 166.1,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 176,
+              "p50": 0.027,
+              "p95": 0.142
+            },
+            "progressive": {
+              "n": 177,
+              "p50": 0.624,
+              "p95": 1.947
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "d7f2078190254be865b0b621dfcb75892b8a44ec8dfc13fb4e11041f599792de"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "fail"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2022",
+      "kind": "windows",
+      "lab": "windows-2022",
+      "type": "t3.large",
+      "gpo": false,
+      "gpu": null,
+      "build": "10.0.20348.5870",
+      "measured_at": "3ed5434d73ca40e41bf18775833b3b03a80b4cd4",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2022",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.002,
+          "connect_ms": 678,
+          "first_frame_ms": 681,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 19,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 135,
+            "dropped": 2,
+            "acked": 135,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 269,
+              "progressive": 235
+            },
+            "codec_bytes": {
+              "clearcodec": 610597,
+              "progressive": 644870
+            },
+            "payload_max": 55403,
+            "commands": {
+              "cache_to_surface": 3340,
+              "delete_encoding_context": 235,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 9,
+              "surface_to_cache": 855,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 855,
+              "bytes": 14008320
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 743873,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 269,
+              "p50": 0.03,
+              "p95": 0.136
+            },
+            "progressive": {
+              "n": 235,
+              "p50": 0.839,
+              "p95": 2.203
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "ae2b946e920cca6767912f3c863c87ba55633763789b4d96ad2a8d8791e6d0ed"
+          }
+        },
+        "video": {
+          "target": "server2022",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.003,
+          "connect_ms": 877,
+          "first_frame_ms": 880,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 21,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 188,
+            "dropped": 2,
+            "acked": 188,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 271,
+              "progressive": 327
+            },
+            "codec_bytes": {
+              "clearcodec": 623779,
+              "progressive": 914106
+            },
+            "payload_max": 55473,
+            "commands": {
+              "cache_to_surface": 4414,
+              "delete_encoding_context": 326,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 6,
+              "surface_to_cache": 990,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 990,
+              "bytes": 16220160
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1016449,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 271,
+              "p50": 0.034,
+              "p95": 0.129
+            },
+            "progressive": {
+              "n": 327,
+              "p50": 0.901,
+              "p95": 2.034
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "d31f06e9717239e96bd9187bb1c248a2c753a127f628c7a7f466a0a22411e547"
+          }
+        },
+        "window": {
+          "target": "server2022",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 814,
+          "first_frame_ms": 816,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 19,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 153,
+            "dropped": 2,
+            "acked": 153,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 246,
+              "progressive": 265
+            },
+            "codec_bytes": {
+              "clearcodec": 588272,
+              "progressive": 740356
+            },
+            "payload_max": 55548,
+            "commands": {
+              "cache_to_surface": 3686,
+              "delete_encoding_context": 265,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 8,
+              "surface_to_cache": 830,
+              "surface_to_surface": 4
+            },
+            "cache": {
+              "slots": 830,
+              "bytes": 13598720
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 835084,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3002.9,
+            "held_ms": 1741.5,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 54.1
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 246,
+              "p50": 0.035,
+              "p95": 0.144
+            },
+            "progressive": {
+              "n": 265,
+              "p50": 0.876,
+              "p95": 2.142
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "88bffe3dee5a87497ed4ee56c65c950366f263a038909c1a348f3e4c3666ee9e"
+          }
+        },
+        "epoch": {
+          "target": "server2022",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.222,
+          "connect_ms": 827,
+          "first_frame_ms": 828,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 22,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 56,
+            "dropped": 2,
+            "acked": 54,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 80,
+              "progressive": 86
+            },
+            "codec_bytes": {
+              "clearcodec": 394701,
+              "progressive": 250815
+            },
+            "payload_max": 55769,
+            "commands": {
+              "cache_to_surface": 1892,
+              "delete_encoding_context": 86,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 9,
+              "surface_to_cache": 398,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 398,
+              "bytes": 6520832
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 317093,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6004.0,
+            "confirm_ms": 174.3,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "text",
+            "avc": false
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 79,
+              "p50": 0.037,
+              "p95": 0.227
+            },
+            "progressive": {
+              "n": 86,
+              "p50": 1.092,
+              "p95": 2.018
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "7b5f71e4899e2d92ed1cdf198dd9edbb371ab635a835815748040ad21142e7ed"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2022",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.281,
+          "connect_ms": 778,
+          "first_frame_ms": 780,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 19,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 73,
+            "dropped": 2,
+            "acked": 71,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 116,
+              "progressive": 128
+            },
+            "codec_bytes": {
+              "clearcodec": 489268,
+              "progressive": 353393
+            },
+            "payload_max": 74372,
+            "commands": {
+              "cache_to_surface": 1638,
+              "delete_encoding_context": 127,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 7,
+              "surface_to_cache": 635,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 635,
+              "bytes": 10403840
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 423992,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.0,
+            "confirm_ms": 236.2,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 115,
+              "p50": 0.049,
+              "p95": 0.254
+            },
+            "progressive": {
+              "n": 128,
+              "p50": 0.986,
+              "p95": 2.095
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "e5f2d078b4e48890788b937d86ab29751a9bcffb96ba47e8609ef10e06c4e634"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "fail"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2022-gpo",
+      "kind": "windows",
+      "lab": "windows-2022",
+      "type": "t3.large",
+      "gpo": true,
+      "gpu": null,
+      "build": "10.0.20348.5870",
+      "measured_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2022-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.001,
+          "connect_ms": 581,
+          "first_frame_ms": 584,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 25,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 187,
+            "dropped": 2,
+            "acked": 187,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 282,
+              "progressive": 347
+            },
+            "codec_bytes": {
+              "clearcodec": 618267,
+              "progressive": 926961
+            },
+            "payload_max": 74432,
+            "commands": {
+              "cache_to_surface": 4049,
+              "delete_encoding_context": 346,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 8,
+              "surface_to_cache": 1039,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 1039,
+              "bytes": 17022976
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1019991,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 282,
+              "p50": 0.02,
+              "p95": 0.109
+            },
+            "progressive": {
+              "n": 347,
+              "p50": 0.478,
+              "p95": 1.997
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "47c133fb414345d9f0cb944a65a060d986b0715f4884843abb64e02e7037d36c"
+          }
+        },
+        "video": {
+          "target": "server2022-gpo",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.002,
+          "connect_ms": 728,
+          "first_frame_ms": 731,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 43,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 276,
+              "idr": 2,
+              "sps": 2,
+              "codec": "avc1.4d401f",
+              "lc": {
+                "both": 0,
+                "main": 276,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 2
+              }
+            },
+            "frames": 278,
+            "dropped": 2,
+            "acked": 278,
+            "unacked_max": 1,
+            "codecs": {
+              "avc444v2": 276
+            },
+            "codec_bytes": {
+              "avc444v2": 839863
+            },
+            "payload_max": 130265,
+            "commands": {
+              "map_surface_to_scaled_output": 2
+            },
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 820423,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "h264": {
+              "n": 276,
+              "p50": 1.28,
+              "p95": 3.746
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "1d529a90605e46deb9892d199bbc89e8a0cf087882a79fa3d8782e13ea366a6e"
+          }
+        },
+        "window": {
+          "target": "server2022-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.001,
+          "connect_ms": 724,
+          "first_frame_ms": 725,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 24,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 213,
+            "dropped": 2,
+            "acked": 213,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 342,
+              "progressive": 374
+            },
+            "codec_bytes": {
+              "clearcodec": 703939,
+              "progressive": 1037818
+            },
+            "payload_max": 74363,
+            "commands": {
+              "cache_to_surface": 4352,
+              "delete_encoding_context": 374,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 6,
+              "surface_to_cache": 1076,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 1076,
+              "bytes": 17629184
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1132084,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3002.2,
+            "held_ms": 1544.7,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 50.0
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 342,
+              "p50": 0.021,
+              "p95": 0.106
+            },
+            "progressive": {
+              "n": 374,
+              "p50": 0.499,
+              "p95": 2.152
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "718d261d93c92591d660eb906f12926ab55c65856c9bcecc91f6afdae005566a"
+          }
+        },
+        "epoch": {
+          "target": "server2022-gpo",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.095,
+          "connect_ms": 625,
+          "first_frame_ms": 626,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 105,
+            "dropped": 2,
+            "acked": 104,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 167,
+              "progressive": 180
+            },
+            "codec_bytes": {
+              "clearcodec": 542170,
+              "progressive": 509454
+            },
+            "payload_max": 74274,
+            "commands": {
+              "cache_to_surface": 2223,
+              "delete_encoding_context": 180,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 7,
+              "surface_to_cache": 754,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 754,
+              "bytes": 12353536
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 599223,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6000.9,
+            "confirm_ms": 70.3,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "text",
+            "avc": false
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 166,
+              "p50": 0.019,
+              "p95": 0.11
+            },
+            "progressive": {
+              "n": 180,
+              "p50": 0.61,
+              "p95": 2.1
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "68271936ed21a1fbd2b3c29caac8deebd49820e4309294daa8f192f06adebe3a"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2022-gpo",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.118,
+          "connect_ms": 757,
+          "first_frame_ms": 758,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 107,
+            "dropped": 2,
+            "acked": 105,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 172,
+              "progressive": 183
+            },
+            "codec_bytes": {
+              "clearcodec": 527823,
+              "progressive": 499258
+            },
+            "payload_max": 73797,
+            "commands": {
+              "cache_to_surface": 2552,
+              "delete_encoding_context": 183,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 7,
+              "surface_to_cache": 682,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 682,
+              "bytes": 11173888
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 588090,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6002.1,
+            "confirm_ms": 111.6,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 171,
+              "p50": 0.018,
+              "p95": 0.133
+            },
+            "progressive": {
+              "n": 183,
+              "p50": 0.436,
+              "p95": 1.784
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "854b8e3fed27e86a51ea552dac29bd7333eb0742619e5ae63042d5742dc77410"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "fail"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2025",
+      "kind": "windows",
+      "lab": "windows",
+      "type": "t3.large",
+      "gpo": false,
+      "gpu": null,
+      "build": "10.0.26100.33822",
+      "measured_at": "30faca3483b1d1ed7844bc8c76aff2d6d1d2e3d0",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2025",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.002,
+          "connect_ms": 1000,
+          "first_frame_ms": 1982,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 161,
+            "dropped": 2,
+            "acked": 161,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 97,
+              "progressive": 311
+            },
+            "codec_bytes": {
+              "clearcodec": 375560,
+              "progressive": 877515
+            },
+            "payload_max": 53054,
+            "commands": {
+              "cache_to_surface": 2980,
+              "delete_encoding_context": 311,
+              "solid_fill": 2,
+              "surface_to_cache": 1041,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 1041,
+              "bytes": 17055744
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 948174,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 97,
+              "p50": 0.032,
+              "p95": 0.221
+            },
+            "progressive": {
+              "n": 311,
+              "p50": 0.834,
+              "p95": 2.29
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "a2bb7483e9c1b1e0f133dd95b0d0dd66b9c5b02b274b7d203809fbfb04b30834"
+          }
+        },
+        "video": {
+          "target": "server2025",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.002,
+          "connect_ms": 1503,
+          "first_frame_ms": 2826,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 24,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 257,
+            "dropped": 3,
+            "acked": 257,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 108,
+              "progressive": 432
+            },
+            "codec_bytes": {
+              "clearcodec": 327308,
+              "progressive": 1378551
+            },
+            "payload_max": 52959,
+            "commands": {
+              "cache_to_surface": 5247,
+              "delete_encoding_context": 430,
+              "solid_fill": 2,
+              "surface_to_cache": 1019,
+              "surface_to_surface": 4
+            },
+            "cache": {
+              "slots": 1019,
+              "bytes": 16695296
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1405158,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 108,
+              "p50": 0.032,
+              "p95": 0.146
+            },
+            "progressive": {
+              "n": 432,
+              "p50": 1.367,
+              "p95": 2.586
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "dcd59f94cf44c6068524ff048703701c9917d7871770a40236d23f363bbae4e0"
+          }
+        },
+        "window": {
+          "target": "server2025",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.003,
+          "connect_ms": 1212,
+          "first_frame_ms": 2138,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 191,
+            "dropped": 3,
+            "acked": 191,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 146,
+              "progressive": 350
+            },
+            "codec_bytes": {
+              "clearcodec": 457504,
+              "progressive": 1053325
+            },
+            "payload_max": 53538,
+            "commands": {
+              "cache_to_surface": 3676,
+              "delete_encoding_context": 348,
+              "solid_fill": 2,
+              "surface_to_cache": 1039,
+              "surface_to_surface": 4
+            },
+            "cache": {
+              "slots": 1039,
+              "bytes": 17022976
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1125621,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3001.1,
+            "held_ms": 1475.6,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 47.0
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 146,
+              "p50": 0.018,
+              "p95": 0.175
+            },
+            "progressive": {
+              "n": 350,
+              "p50": 0.742,
+              "p95": 2.408
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "8248f7f818f1ae1f198325a6548efc9a907f7d33478e1bcfd091b76ff1b3769c"
+          }
+        },
+        "epoch": {
+          "target": "server2025",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x704: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.112,
+          "connect_ms": 864,
+          "first_frame_ms": 1493,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 24,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 99,
+            "dropped": 3,
+            "acked": 97,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 62,
+              "progressive": 178
+            },
+            "codec_bytes": {
+              "clearcodec": 354921,
+              "progressive": 576961
+            },
+            "payload_max": 53012,
+            "commands": {
+              "cache_to_surface": 2080,
+              "delete_encoding_context": 176,
+              "solid_fill": 3,
+              "surface_to_cache": 798,
+              "surface_to_surface": 1
+            },
+            "cache": {
+              "slots": 798,
+              "bytes": 13074432
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 642497,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.1,
+            "confirm_ms": 71.5,
+            "caps": "10.7",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "text",
+            "avc": false
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 61,
+              "p50": 0.036,
+              "p95": 0.13
+            },
+            "progressive": {
+              "n": 178,
+              "p50": 0.699,
+              "p95": 2.215
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "1b6529ab92a9dde88d0d55b07ab2f34f308885d1df2963dae4b46f432fd3529a"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2025",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.075,
+          "connect_ms": 969,
+          "first_frame_ms": 2069,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 81,
+            "dropped": 2,
+            "acked": 80,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 47,
+              "progressive": 155
+            },
+            "codec_bytes": {
+              "clearcodec": 324891,
+              "progressive": 467562
+            },
+            "payload_max": 52515,
+            "commands": {
+              "cache_to_surface": 1539,
+              "delete_encoding_context": 155,
+              "solid_fill": 2,
+              "surface_to_cache": 594
+            },
+            "cache": {
+              "slots": 594,
+              "bytes": 9732096
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 520180,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6002.1,
+            "confirm_ms": 54.0,
+            "caps": "10.7",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 46,
+              "p50": 0.038,
+              "p95": 0.555
+            },
+            "progressive": {
+              "n": 155,
+              "p50": 0.984,
+              "p95": 2.441
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "28c4b17269426f9aea04f04d6b16ede79d7a5bf1742cfa780a4265f82966b459"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "fail"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2025-gpo",
+      "kind": "windows",
+      "lab": "windows",
+      "type": "t3.large",
+      "gpo": true,
+      "gpu": null,
+      "build": "10.0.26100.33822",
+      "measured_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2025-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.001,
+          "connect_ms": 724,
+          "first_frame_ms": 1156,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 38,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 246,
+            "dropped": 3,
+            "acked": 246,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 114,
+              "progressive": 395
+            },
+            "codec_bytes": {
+              "clearcodec": 392108,
+              "progressive": 1085312
+            },
+            "payload_max": 52961,
+            "commands": {
+              "cache_to_surface": 3740,
+              "delete_encoding_context": 335,
+              "solid_fill": 3,
+              "surface_to_cache": 1173,
+              "surface_to_surface": 3
+            },
+            "cache": {
+              "slots": 1173,
+              "bytes": 19218432
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1175747,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 114,
+              "p50": 0.026,
+              "p95": 0.176
+            },
+            "progressive": {
+              "n": 395,
+              "p50": 0.749,
+              "p95": 2.752
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "d0e1a4eddc8f45fd6ff4cfabad49b10d1191b6493183cc7fdf1167c52260a7c2"
+          }
+        },
+        "video": {
+          "target": "server2025-gpo",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.001,
+          "connect_ms": 840,
+          "first_frame_ms": 1308,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 27,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 169,
+              "idr": 2,
+              "sps": 2,
+              "codec": "avc1.4d401f",
+              "lc": {
+                "both": 0,
+                "main": 169,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 2
+              }
+            },
+            "frames": 171,
+            "dropped": 2,
+            "acked": 171,
+            "unacked_max": 1,
+            "codecs": {
+              "avc444v2": 169
+            },
+            "codec_bytes": {
+              "avc444v2": 525682
+            },
+            "payload_max": 104378,
+            "commands": {},
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 505830,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "h264": {
+              "n": 169,
+              "p50": 1.185,
+              "p95": 3.323
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "0b7f9f0a407850e564f4809e8186047875589b980475c8dba397799d61493714"
+          }
+        },
+        "window": {
+          "target": "server2025-gpo",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 841,
+          "first_frame_ms": 1296,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 41,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 282,
+            "dropped": 3,
+            "acked": 282,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 123,
+              "progressive": 434
+            },
+            "codec_bytes": {
+              "clearcodec": 481156,
+              "progressive": 1190245
+            },
+            "payload_max": 52959,
+            "commands": {
+              "cache_to_surface": 4176,
+              "delete_encoding_context": 357,
+              "solid_fill": 3,
+              "surface_to_cache": 1195,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 1195,
+              "bytes": 19578880
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1278199,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3001.9,
+            "held_ms": 1298.4,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 42.0
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 123,
+              "p50": 0.019,
+              "p95": 0.191
+            },
+            "progressive": {
+              "n": 434,
+              "p50": 0.681,
+              "p95": 2.521
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "153c24aec109c3acede8e831919ea3904beb3c398f559011f169b6f31a9b1e5e"
+          }
+        },
+        "epoch": {
+          "target": "server2025-gpo",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.07,
+          "connect_ms": 1271,
+          "first_frame_ms": 2316,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 39,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 123,
+            "dropped": 3,
+            "acked": 122,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 56,
+              "progressive": 192
+            },
+            "codec_bytes": {
+              "clearcodec": 365489,
+              "progressive": 552212
+            },
+            "payload_max": 53538,
+            "commands": {
+              "cache_to_surface": 1693,
+              "delete_encoding_context": 153,
+              "solid_fill": 2,
+              "surface_to_cache": 587
+            },
+            "cache": {
+              "slots": 587,
+              "bytes": 9617408
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 610992,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6002.4,
+            "confirm_ms": 48.0,
+            "caps": "10.7",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "text",
+            "avc": false
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 55,
+              "p50": 0.019,
+              "p95": 0.193
+            },
+            "progressive": {
+              "n": 192,
+              "p50": 0.497,
+              "p95": 2.023
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "2803b701eece817cff33f716036000d79d76266e9a867bcf44aa6d85c763e21e"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2025-gpo",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.111,
+          "connect_ms": 1261,
+          "first_frame_ms": 4131,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 35,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 103,
+            "dropped": 1,
+            "acked": 100,
+            "unacked_max": 3,
+            "codecs": {
+              "clearcodec": 52,
+              "progressive": 164
+            },
+            "codec_bytes": {
+              "clearcodec": 310587,
+              "progressive": 416582
+            },
+            "payload_max": 53340,
+            "commands": {
+              "cache_to_surface": 1172,
+              "delete_encoding_context": 126,
+              "solid_fill": 2,
+              "surface_to_cache": 593
+            },
+            "cache": {
+              "slots": 593,
+              "bytes": 9715712
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 464474,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6002.0,
+            "confirm_ms": 103.3,
+            "caps": "10.7",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 51,
+              "p50": 0.025,
+              "p95": 0.174
+            },
+            "progressive": {
+              "n": 164,
+              "p50": 1.057,
+              "p95": 2.597
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "f7e01093ae1783d189b6648978fa1048a30fa9c14092c31648fe8318aa50888f"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "fail"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "server2022-gpu",
+      "kind": "windows",
+      "lab": "windows-2022",
+      "type": "g4dn.xlarge",
+      "gpo": true,
+      "gpu": "NVIDIA T4",
+      "build": "10.0.20348.5870",
+      "measured_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "fail",
+      "reason": "the video probe ended 'display' (display rule 6: an avc444v2 view on surface 1: a view that doesn't decode: OpenH264 encountered an error. Native:2. Decoding State:0. User Message:None. Backtraces enabled.); the video recording's replay ended 'display'",
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "server2022-gpu",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.002,
+          "connect_ms": 638,
+          "first_frame_ms": 641,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 175,
+            "dropped": 2,
+            "acked": 175,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 280,
+              "progressive": 318
+            },
+            "codec_bytes": {
+              "clearcodec": 625723,
+              "progressive": 845498
+            },
+            "payload_max": 69410,
+            "commands": {
+              "cache_to_surface": 3607,
+              "delete_encoding_context": 318,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 4,
+              "surface_to_cache": 1043,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 1043,
+              "bytes": 17088512
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 956043,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 280,
+              "p50": 0.04,
+              "p95": 0.141
+            },
+            "progressive": {
+              "n": 318,
+              "p50": 0.928,
+              "p95": 2.099
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "4dd22866f857ea4b7e61a17b10d941cbb23e27eabb659c1b94b59b6fd0b62301"
+          }
+        },
+        "video": {
+          "target": "server2022-gpu",
+          "profile": "video",
+          "ended": "display",
+          "detail": "display rule 6: an avc444v2 view on surface 1: a view that doesn't decode: OpenH264 encountered an error. Native:2. Decoding State:0. User Message:None. Backtraces enabled.",
+          "seconds": 2.175,
+          "connect_ms": 683,
+          "first_frame_ms": 687,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 10,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 12,
+              "idr": 1,
+              "sps": 1,
+              "codec": "avc1.4d401f",
+              "lc": {
+                "both": 1,
+                "main": 10,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 1
+              }
+            },
+            "frames": 12,
+            "dropped": 1,
+            "acked": 11,
+            "unacked_max": 1,
+            "codecs": {
+              "avc444v2": 11
+            },
+            "codec_bytes": {
+              "avc444v2": 16129
+            },
+            "payload_max": 7273,
+            "commands": {
+              "map_surface_to_scaled_output": 1
+            },
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 15729,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "h264": {
+              "n": 11,
+              "p50": 2.963,
+              "p95": 12.214
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "b1b8be15d14752fc8c9ffca213db9ba5455fd7d0539a39a87dad6810795da218"
+          }
+        },
+        "window": {
+          "target": "server2022-gpu",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 667,
+          "first_frame_ms": 671,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 23,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 195,
+            "dropped": 2,
+            "acked": 195,
+            "unacked_max": 11,
+            "codecs": {
+              "clearcodec": 323,
+              "progressive": 351
+            },
+            "codec_bytes": {
+              "clearcodec": 642473,
+              "progressive": 973762
+            },
+            "payload_max": 69429,
+            "commands": {
+              "cache_to_surface": 4059,
+              "delete_encoding_context": 350,
+              "map_surface_to_scaled_output": 2,
+              "solid_fill": 4,
+              "surface_to_cache": 1054,
+              "surface_to_surface": 2
+            },
+            "cache": {
+              "slots": 1054,
+              "bytes": 17268736
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1067086,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3001.3,
+            "held_ms": 1482.4,
+            "w": 11,
+            "stalled": true,
+            "resumed_ms": 49.8
+          },
+          "decode_ms": {
+            "clearcodec": {
+              "n": 323,
+              "p50": 0.036,
+              "p95": 0.126
+            },
+            "progressive": {
+              "n": 351,
+              "p50": 1.067,
+              "p95": 2.387
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "b2aa2b4e2807c25eef1ba880643db011073c64976870ca861e1fa6ed8ccc2bd8"
+          }
+        },
+        "epoch": {
+          "target": "server2022-gpu",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 448x768: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.131,
+          "connect_ms": 646,
+          "first_frame_ms": 649,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 26,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 93,
+            "dropped": 2,
+            "acked": 91,
+            "unacked_max": 2,
+            "codecs": {
+              "clearcodec": 131,
+              "progressive": 156
+            },
+            "codec_bytes": {
+              "clearcodec": 511007,
+              "progressive": 414091
+            },
+            "payload_max": 69675,
+            "commands": {
+              "cache_to_surface": 2083,
+              "delete_encoding_context": 156,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 6,
+              "surface_to_cache": 596,
+              "surface_to_surface": 1
+            },
+            "cache": {
+              "slots": 596,
+              "bytes": 9764864
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 495439,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6000.6,
+            "confirm_ms": 110.8,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "text",
+            "avc": false
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 130,
+              "p50": 0.049,
+              "p95": 0.196
+            },
+            "progressive": {
+              "n": 156,
+              "p50": 0.806,
+              "p95": 1.924
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "c7ac16125d307b27ba502cac2ae674753eb83517f5120002131d58853c328419"
+          }
+        },
+        "epoch_flags": {
+          "target": "server2022-gpu",
+          "profile": "text",
+          "ended": "display",
+          "detail": "display rule 6: a clearcodec payload that doesn't decode to 128x192: [ironrdp_graphics::clearcodec::ClearCodecDecoder::resolve_vbar] invalid `shortVBarYOn`: y_on + pixel_count exceeds band height",
+          "seconds": 6.099,
+          "connect_ms": 701,
+          "first_frame_ms": 705,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 25,
+          "gfx": {
+            "caps": "10.6",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 93,
+            "dropped": 2,
+            "acked": 92,
+            "unacked_max": 1,
+            "codecs": {
+              "clearcodec": 134,
+              "progressive": 156
+            },
+            "codec_bytes": {
+              "clearcodec": 472598,
+              "progressive": 440793
+            },
+            "payload_max": 88203,
+            "commands": {
+              "cache_to_surface": 2138,
+              "delete_encoding_context": 156,
+              "map_surface_to_scaled_output": 3,
+              "solid_fill": 4,
+              "surface_to_cache": 569
+            },
+            "cache": {
+              "slots": 569,
+              "bytes": 9322496
+            },
+            "unframed": 0,
+            "replaced": 1,
+            "wire_bytes": 529081,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 1,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.5,
+            "confirm_ms": 94.8,
+            "caps": "10.6",
+            "reset": false,
+            "repaint_ms": null,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "clearcodec": {
+              "n": 131,
+              "p50": 0.039,
+              "p95": 0.212
+            },
+            "progressive": {
+              "n": 156,
+              "p50": 1.0,
+              "p95": 2.295
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "96a12deebdc8a3421e923d2fc00a649326f0b5167b48ffd231941a415777308c"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "fail"
+      },
+      "video_replay": "display"
+    },
+    {
+      "id": "gnome",
+      "kind": "linux",
+      "lab": "linux",
+      "type": "t3.medium",
+      "gpo": false,
+      "gpu": null,
+      "build": "gnome-remote-desktop 46.3",
+      "measured_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "pass",
+      "reason": null,
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "gnome",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 10.003,
+          "connect_ms": 954,
+          "first_frame_ms": 1003,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 13,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 114,
+            "dropped": 0,
+            "acked": 114,
+            "unacked_max": 1,
+            "codecs": {
+              "progressive": 114
+            },
+            "codec_bytes": {
+              "progressive": 2104635
+            },
+            "payload_max": 151347,
+            "commands": {},
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 2110872,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "progressive": {
+              "n": 114,
+              "p50": 1.097,
+              "p95": 1.812
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "d2a3068ce2a6deebc60761050b795b09efd0e0ea73e72d5799bb99ea82ecf844"
+          }
+        },
+        "video": {
+          "target": "gnome",
+          "profile": "video",
+          "ended": "time",
+          "detail": null,
+          "seconds": 15.002,
+          "connect_ms": 901,
+          "first_frame_ms": 1191,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 13,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 170,
+            "dropped": 0,
+            "acked": 170,
+            "unacked_max": 1,
+            "codecs": {
+              "progressive": 170
+            },
+            "codec_bytes": {
+              "progressive": 3085217
+            },
+            "payload_max": 151266,
+            "commands": {},
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 3094310,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": null,
+          "decode_ms": {
+            "progressive": {
+              "n": 170,
+              "p50": 1.048,
+              "p95": 1.805
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "3834ed757e89e497ad35cfecc0902f6441b29419c58f10779af9661b9f73bc1e"
+          }
+        },
+        "window": {
+          "target": "gnome",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.001,
+          "connect_ms": 996,
+          "first_frame_ms": 1760,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 13,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 119,
+            "dropped": 0,
+            "acked": 119,
+            "unacked_max": 6,
+            "codecs": {
+              "progressive": 119
+            },
+            "codec_bytes": {
+              "progressive": 2204508
+            },
+            "payload_max": 151439,
+            "commands": {},
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 2211000,
+            "epochs": 1,
+            "readvertises": 0,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": null,
+          "window": {
+            "held_at_ms": 3001.2,
+            "held_ms": 1542.7,
+            "w": 6,
+            "stalled": true,
+            "resumed_ms": 103.6
+          },
+          "decode_ms": {
+            "progressive": {
+              "n": 119,
+              "p50": 1.089,
+              "p95": 2.18
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "0a9bdd4b67e1db8886efd4be712cf355a02784bb64fed4fd8ee086dec6e7042c"
+          }
+        },
+        "epoch": {
+          "target": "gnome",
+          "profile": "text",
+          "ended": "protocol",
+          "detail": "the RDP server's reactivation: [ConnectionActivation::CapabilitiesExchange] reason: server ended the session with error info: [RDP specific code]: The capabilities received from the client in the Confirm Active PDU were not accepted by the server",
+          "seconds": 6.066,
+          "connect_ms": 940,
+          "first_frame_ms": 1551,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 14,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "text",
+            "avc": false,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 65,
+            "dropped": 0,
+            "acked": 65,
+            "unacked_max": 1,
+            "codecs": {
+              "progressive": 65
+            },
+            "codec_bytes": {
+              "progressive": 1233292
+            },
+            "payload_max": 151124,
+            "commands": {},
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 1237030,
+            "epochs": 1,
+            "readvertises": 1,
+            "resets": 0,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.2,
+            "confirm_ms": null,
+            "caps": null,
+            "reset": null,
+            "repaint_ms": null,
+            "profile": null,
+            "avc": null
+          },
+          "window": null,
+          "decode_ms": {
+            "progressive": {
+              "n": 65,
+              "p50": 0.538,
+              "p95": 1.354
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "1475cb50aa8b0b9a6c8ae7e78433b6218c6ec06eeddb08694b9a45ee9d39dcde"
+          }
+        },
+        "epoch_flags": {
+          "target": "gnome",
+          "profile": "text",
+          "ended": "time",
+          "detail": null,
+          "seconds": 12.002,
+          "connect_ms": 942,
+          "first_frame_ms": 1253,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": {
+            "width": 1024,
+            "height": 768
+          },
+          "fps_max": 14,
+          "gfx": {
+            "caps": "10.7",
+            "profile": "video",
+            "avc": true,
+            "h264": {
+              "views": 0,
+              "idr": 0,
+              "sps": 0,
+              "codec": null,
+              "lc": {
+                "both": 0,
+                "main": 0,
+                "aux": 0
+              },
+              "poc_types": {
+                "0": 0,
+                "1": 0,
+                "2": 0
+              }
+            },
+            "frames": 136,
+            "dropped": 0,
+            "acked": 136,
+            "unacked_max": 1,
+            "codecs": {
+              "progressive": 136
+            },
+            "codec_bytes": {
+              "progressive": 2546526
+            },
+            "payload_max": 151019,
+            "commands": {
+              "delete_encoding_context": 1
+            },
+            "cache": {
+              "slots": 0,
+              "bytes": 0
+            },
+            "unframed": 0,
+            "replaced": 0,
+            "wire_bytes": 2554336,
+            "epochs": 2,
+            "readvertises": 1,
+            "resets": 1,
+            "unreset": 0,
+            "queue_depth": {
+              "last": 0,
+              "max": 0
+            },
+            "suppressed": false,
+            "suppress_outputs": 0
+          },
+          "epoch": {
+            "readvertised_ms": 6001.9,
+            "confirm_ms": 45.3,
+            "caps": "10.7",
+            "reset": true,
+            "repaint_ms": 74.5,
+            "profile": "video",
+            "avc": true
+          },
+          "window": null,
+          "decode_ms": {
+            "progressive": {
+              "n": 136,
+              "p50": 0.769,
+              "p95": 1.644
+            }
+          },
+          "picture": {
+            "width": 1024,
+            "height": 768,
+            "sha256": "810c3541bf886e3a3edafe40126e4592f2bd9368725d7ae5bd90e71454fd59c2"
+          }
+        }
+      },
+      "oracle": {
+        "text": "pass",
+        "epoch": "pass"
+      },
+      "video_replay": "end"
+    },
+    {
+      "id": "xrdp",
+      "kind": "linux",
+      "lab": "linux",
+      "type": "t3.medium",
+      "gpo": false,
+      "gpu": null,
+      "build": "xrdp 0.9.24",
+      "measured_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956",
+      "dirty": false,
+      "date": "2026-11-16",
+      "status": "unsupported",
+      "reason": "xrdp offers no NLA, which Salsa requires (its text probe ended 'target_unsupported')",
+      "hc": null,
+      "probes": {
+        "text": {
+          "target": "xrdp",
+          "profile": "text",
+          "ended": "target_unsupported",
+          "detail": "the RDP server doesn't offer NLA: [Initiation] reason: client advertised HYBRID | HYBRID_EX, but server selected STANDARD_RDP_SECURITY",
+          "seconds": 0.0,
+          "connect_ms": null,
+          "first_frame_ms": null,
+          "requested": [
+            1024,
+            768
+          ],
+          "desktop": null,
+          "fps_max": 0,
+          "gfx": null,
+          "epoch": null,
+          "window": null,
+          "decode_ms": {},
+          "picture": null
+        }
+      },
+      "oracle": {
+        "text": null,
+        "epoch": null
+      },
+      "video_replay": null
+    },
+    {
+      "id": "krdp",
+      "kind": "existing",
+      "lab": null,
+      "type": null,
+      "gpo": false,
+      "gpu": null,
+      "build": null,
+      "measured_at": null,
+      "dirty": null,
+      "date": null,
+      "status": "not_run",
+      "reason": "no KRDP host was available (no Plasma 6 image)",
+      "hc": null,
+      "probes": {},
+      "oracle": {},
+      "video_replay": null
+    },
+    {
+      "id": "windows10",
+      "kind": "existing",
+      "lab": null,
+      "type": null,
+      "gpo": false,
+      "gpu": null,
+      "build": null,
+      "measured_at": null,
+      "dirty": null,
+      "date": null,
+      "status": "not_run",
+      "reason": "no desktop Windows host was available",
+      "hc": null,
+      "probes": {},
+      "oracle": {},
+      "video_replay": null
+    },
+    {
+      "id": "windows11-24h2",
+      "kind": "existing",
+      "lab": null,
+      "type": null,
+      "gpo": false,
+      "gpu": null,
+      "build": null,
+      "measured_at": null,
+      "dirty": null,
+      "date": null,
+      "status": "not_run",
+      "reason": "no desktop Windows host was available",
+      "hc": null,
+      "probes": {},
+      "oracle": {},
+      "video_replay": null
+    },
+    {
+      "id": "windows11-25h2",
+      "kind": "existing",
+      "lab": null,
+      "type": null,
+      "gpo": false,
+      "gpu": null,
+      "build": null,
+      "measured_at": null,
+      "dirty": null,
+      "date": null,
+      "status": "not_run",
+      "reason": "no desktop Windows host was available",
+      "hc": null,
+      "probes": {},
+      "oracle": {},
+      "video_replay": null
+    }
+  ]
+}

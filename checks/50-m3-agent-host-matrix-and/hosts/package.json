@@ -1,0 +1,8 @@
+{
+  "name": "salsa-s8-hosts",
+  "private": true,
+  "description": "The MCP TypeScript SDK's client, pinned for gate 50's S8 checks (lib.sh's hosts_install installs it under target/s8-hosts)",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}

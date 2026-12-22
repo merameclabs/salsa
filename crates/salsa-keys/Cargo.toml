@@ -1,0 +1,34 @@
+[package]
+name = "salsa-keys"
+description = "salsa keys: the keys compartment, the only process that holds Salsa's SSH user CA and signs certificates"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+salsa-ipc.workspace = true
+salsa-sandbox.workspace = true
+signature.workspace = true
+ssh-key.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# A test polls the edge's end of the keys channel, to close it with an answer unread.
+nix.workspace = true
+# The integration tests log in to a real OpenSSH with russh, as the adapter does.
+russh.workspace = true
+# Not salsa-dev, which depends on this crate (salsa-devkit's lib.rs says why).
+salsa-devkit.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

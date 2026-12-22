@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""A Slack stand-in: Slack's Web API as Salsa's Slack app meets it, and the
+Slack people who message the app, on this machine. A test (or a person in the harness) links a Slack
+user to Salsa, sees what Salsa sends to their direct messages with the app, and presses a message's
+buttons, with no workspace at all.
+
+    tools/harness/slack-service --salsa URL [--ca FILE] [--bot-token-file F]
+                                [--signing-secret-file F] [--port N] [--log F] [--json] [--parent PID]
+
+It serves, on 127.0.0.1, what Salsa's `[slack] api = "http://127.0.0.1:PORT"` sends there:
+
+- `POST /api/chat.postMessage`: with the bot token (`Authorization: Bearer`, else `{"ok": false,
+  "error": "invalid_auth"}`), to a channel that is one of its users' direct messages with the app
+  (else `channel_not_found`), with `text`: kept.
+- `GET /api/users.info?user=ID`: with the bot token, `{"ok": true, "user": {id, name, real_name,
+  profile: {display_name}}}`, or `user_not_found`.
+
+And, for the test or the person, its own:
+
+- `POST /users` `{"name"}`: a new Slack user of workspace `T-STAND-IN`, with direct messages with
+  the app: `{id, name, channel}`.
+- `POST /say` `{"user", "text"}`: the user writes to the app in their direct messages (`link
+  CODE`, say). The stand-in POSTs the Events API's `event_callback` (a `message` event, `im`) to
+  Salsa's `URL/slack/events`, signed as Slack signs (`X-Slack-Signature`, `v0=` and the HMAC-SHA256
+  of `v0:TIMESTAMP:BODY` under the signing secret), and answers `{"status"}`, Salsa's.
+- `POST /press` `{"user", "title"}`: the user presses the button `title` (`Confirm`, `Decline`) of
+  the newest message in their direct messages that has one: a `block_actions` payload, form-encoded
+  as Slack sends interactivity, signed. `{"status", "action"}`; 404 when no message has that button.
+- `GET /messages`: every message Salsa sent, oldest first: `{user, channel, text, title, words,
+  buttons, blocks, at}`: `text` the message's text unescaped, `title` its header block's, `words`
+  the texts of its other blocks, `buttons` `[{title, url, action_id, value}]`. `?user=ID` that
+  user's alone.
+
+With `--json` it prints one line, `{"port", "url", "pid", "bot_token_file", "signing_secret_file"}`,
+once it listens. The bot token and the signing secret are the first lines of their files, made (mode
+0600, random) when a file isn't there, so that Salsa's `[slack]` can name them. `--ca` is the
+certificate Salsa's TLS is checked with (a dev server's `tls/cert.pem`). SIGTERM stops it, and so
+does the end of `--parent`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import hmac
+import html
+import json
+import os
+import secrets
+import signal
+import ssl
+import sys
+import time
+import urllib.parse
+
+import aiohttp
+from aiohttp import web
+
+TEAM = "T-STAND-IN"
+
+
+def secret_file(path: str | None, prefix: str) -> str:
+    """The first line of `path`, made when it isn't there; a new secret without one."""
+    if path is None:
+        return prefix + secrets.token_urlsafe(24)
+    if not os.path.exists(path):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(prefix + secrets.token_urlsafe(24) + "\n")
+    with open(path) as f:
+        return f.readline().rstrip("\r\n")
+
+
+def plain(text_object: dict | None) -> str | None:
+    return (text_object or {}).get("text")
+
+
+def shown(message: dict) -> dict:
+    """What a message shows: its title, its words and its buttons."""
+    title, words, buttons = None, [], []
+    for block in message.get("blocks") or []:
+        kind = block.get("type")
+        if kind == "header" and title is None:
+            title = plain(block.get("text"))
+        elif kind == "section":
+            words.append(plain(block.get("text")))
+        elif kind == "rich_text":
+            for element in block.get("elements") or []:
+                words.append("".join(e.get("text", "") for e in element.get("elements") or []))
+        elif kind == "context":
+            words.extend(plain(e) for e in block.get("elements") or [])
+        elif kind == "actions":
+            for e in block.get("elements") or []:
+                buttons.append({"title": plain(e.get("text")), "url": e.get("url"),
+                                "action_id": e.get("action_id"), "value": e.get("value")})
+    return {"title": title, "words": words, "buttons": buttons}
+
+
+class Service:
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.origin = ""
+        self.token = secret_file(args.bot_token_file, "xoxb-")
+        self.signing = secret_file(args.signing_secret_file, "")
+        self.users: dict[str, dict] = {}
+        self.messages: list[dict] = []
+        self.logfile = open(args.log, "a") if args.log else None
+
+    def log(self, what: str, **detail: object) -> None:
+        if self.logfile:
+            self.logfile.write(json.dumps({"at": time.time(), "what": what, **detail}) + "\n")
+            self.logfile.flush()
+
+    def authorized(self, request: web.Request) -> bool:
+        return request.headers.get("Authorization", "") == f"Bearer {self.token}"
+
+    # Slack's side.
+
+    async def post_message(self, request: web.Request) -> web.Response:
+        if not self.authorized(request):
+            self.log("post refused", reason="token")
+            return web.json_response({"ok": False, "error": "invalid_auth"})
+        body = await request.json()
+        channel = body.get("channel")
+        user = next((u for u in self.users.values() if u["channel"] == channel), None)
+        if user is None:
+            self.log("post refused", reason="channel", channel=channel)
+            return web.json_response({"ok": False, "error": "channel_not_found"})
+        if not body.get("text") and not body.get("blocks"):
+            return web.json_response({"ok": False, "error": "no_text"})
+        message = {"user": user["id"], "channel": channel, "text": html.unescape(body.get("text") or ""),
+                   **shown(body), "blocks": body.get("blocks"), "at": time.time()}
+        self.messages.append(message)
+        self.log("message", user=user["id"], blocks=body.get("blocks") is not None)
+        return web.json_response({"ok": True, "channel": channel, "ts": f"{time.time():.6f}"})
+
+    async def users_info(self, request: web.Request) -> web.Response:
+        if not self.authorized(request):
+            return web.json_response({"ok": False, "error": "invalid_auth"})
+        user = self.users.get(request.query.get("user", ""))
+        if user is None:
+            return web.json_response({"ok": False, "error": "user_not_found"})
+        return web.json_response({"ok": True, "user": {"id": user["id"], "name": user["name"].lower().replace(" ", "."),
+                                                       "real_name": user["name"], "profile": {"display_name": user["name"]}}})
+
+    # The people's side.
+
+    async def new_user(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        n = len(self.users) + 1
+        tag = secrets.token_hex(4).upper()
+        user = {"id": f"U{n}{tag}", "name": str(body.get("name") or f"Slack user {n}"), "channel": f"D{n}{tag}"}
+        self.users[user["id"]] = user
+        self.log("user", id=user["id"], name=user["name"])
+        return web.json_response(user, status=201)
+
+    async def deliver(self, body: bytes, content_type: str) -> int:
+        stamp = str(int(time.time()))
+        signature = hmac.new(self.signing.encode(), f"v0:{stamp}:".encode() + body, hashlib.sha256).hexdigest()
+        context = ssl.create_default_context(cafile=self.args.ca) if self.args.ca else ssl.create_default_context()
+        url = self.args.salsa.rstrip("/") + "/slack/events"
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, data=body, ssl=context, headers={
+                "Content-Type": content_type, "X-Slack-Request-Timestamp": stamp,
+                "X-Slack-Signature": f"v0={signature}"}) as answer:
+                return answer.status
+
+    async def say(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        user = self.users.get(body.get("user", ""))
+        if user is None:
+            return web.json_response({"error": "no such user"}, status=404)
+        event = {"type": "event_callback", "team_id": TEAM, "api_app_id": "A-STAND-IN", "event_id": "Ev" + secrets.token_hex(6),
+                 "event_time": int(time.time()), "event": {
+                     "type": "message", "channel_type": "im", "user": user["id"], "channel": user["channel"],
+                     "text": str(body.get("text", "")), "ts": f"{time.time():.6f}"}}
+        status = await self.deliver(json.dumps(event).encode(), "application/json")
+        self.log("said", user=user["id"], status=status)
+        return web.json_response({"status": status})
+
+    async def press(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        user = self.users.get(body.get("user", ""))
+        if user is None:
+            return web.json_response({"error": "no such user"}, status=404)
+        title = body.get("title")
+        for message in reversed(self.messages):
+            if message["user"] != user["id"]:
+                continue
+            for button in message["buttons"]:
+                if button["title"] == title and button["url"] is None:
+                    action = {"type": "button", "action_id": button["action_id"], "value": button["value"],
+                              "text": {"type": "plain_text", "text": title}, "action_ts": f"{time.time():.6f}"}
+                    payload = {"type": "block_actions", "user": {"id": user["id"], "team_id": TEAM}, "team": {"id": TEAM},
+                               "channel": {"id": user["channel"], "name": "directmessage"}, "actions": [action],
+                               "response_url": f"{self.origin}/response", "trigger_id": secrets.token_hex(6)}
+                    form = urllib.parse.urlencode({"payload": json.dumps(payload)}).encode()
+                    status = await self.deliver(form, "application/x-www-form-urlencoded")
+                    self.log("pressed", user=user["id"], title=title, status=status)
+                    return web.json_response({"status": status, "action": action})
+        return web.json_response({"error": f"no message of theirs has a button {title!r}"}, status=404)
+
+    async def list_messages(self, request: web.Request) -> web.Response:
+        user = request.query.get("user")
+        return web.json_response([m for m in self.messages if user is None or m["user"] == user])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--salsa", required=True, help="Salsa's URL: its /slack/events is the app's request URL")
+    ap.add_argument("--ca", help="the certificate Salsa's TLS is checked with")
+    ap.add_argument("--bot-token-file")
+    ap.add_argument("--signing-secret-file")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--log")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--parent", type=int, help="stop once this process has ended")
+    args = ap.parse_args()
+    service = Service(args)
+    app = web.Application()
+    app.add_routes([
+        web.post("/api/chat.postMessage", service.post_message),
+        web.get("/api/users.info", service.users_info),
+        web.post("/users", service.new_user),
+        web.post("/say", service.say),
+        web.post("/press", service.press),
+        web.get("/messages", service.list_messages),
+    ])
+
+    async def start() -> web.AppRunner:
+        runner = web.AppRunner(app, handle_signals=False)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", args.port)
+        await site.start()
+        port = runner.addresses[0][1]
+        service.origin = f"http://127.0.0.1:{port}"
+        if args.json:
+            print(json.dumps({"port": port, "url": service.origin, "pid": os.getpid(),
+                              "bot_token_file": args.bot_token_file, "signing_secret_file": args.signing_secret_file}),
+                  flush=True)
+        service.log("listening", port=port)
+        return runner
+
+    loop = asyncio.new_event_loop()
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    runner = loop.run_until_complete(start())
+
+    async def watch_parent() -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                os.kill(args.parent, 0)
+            except OSError:
+                stop.set()
+                return
+
+    watch = loop.create_task(watch_parent()) if args.parent else None
+    loop.run_until_complete(stop.wait())
+    if watch:
+        watch.cancel()
+        loop.run_until_complete(asyncio.gather(watch, return_exceptions=True))
+    loop.run_until_complete(runner.cleanup())
+    loop.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

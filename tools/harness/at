@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# at: a revision's binaries (and web/dist), built beside this checkout's, for a before/after measure.
+# See README.md in this directory ("Before and after").
+#
+#   at REV --into DIR [--release] [--web]
+#
+# Builds salsa, salsa-dev and salsa-client at REV (a commit, a branch, origin/main…) in one cargo
+# build, and with --web web/dist, then puts them in DIR: DIR/salsa, DIR/salsa-dev,
+# DIR/salsa-client, DIR/dist, and DIR/rev (the commit and the profile). `just dev-restart --bin DIR`
+# restarts `just dev-ssh`'s server on DIR/salsa (and DIR/dist when it is there); `SALSA_BIN` and
+# `SALSA_DEV_BIN` point `just e2e` at them; `tools/checks/line NAME --bin DIR` runs a gate's line on
+# them (a measure, old against new: with --release).
+#
+# REV is checked out in DIR/src, a git worktree of the repository at the current directory
+# (detached, nothing committed there), and built there with DIR/src/target as its own
+# CARGO_TARGET_DIR. A second run into the same DIR checks the new REV out over the first, so cargo
+# and the web build rebuild only what differs: the first build of a DIR is a full one. Each binary
+# goes into DIR by a rename, never written over, so a server running DIR/salsa keeps running and
+# the next restart takes the new one.
+#
+# When REV isn't in HEAD's history (origin/main moved on past the branch's base), at says so in one
+# line before its last: REV's side then holds work that HEAD's lacks, so old against new isn't like
+# for like. It names HEAD's merge-base with REV, the old side that is.
+#
+# DIR is a scratch directory of yours (`~/scratch/slotN-XXXX/old`): at refuses one inside the checkout,
+# and a REV that names no commit. It never writes the checkout's files or its target/. When DIR is
+# deleted, `git worktree prune` forgets its worktree (git does it by itself in time).
+set -euo pipefail
+
+usage() {
+  sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2
+  exit 2
+}
+
+rev="" into="" release="" web=""
+while (($#)); do
+  case $1 in
+    --into)
+      [[ $# -ge 2 ]] || { echo "at: --into needs a directory" >&2; exit 2; }
+      into=$2; shift 2 ;;
+    --into=*) into=${1#--into=}; shift ;;
+    --release) release=1; shift ;;
+    --web) web=1; shift ;;
+    -h | --help) usage ;;
+    -*) echo "at: no flag $1 (at REV --into DIR [--release] [--web])" >&2; exit 2 ;;
+    *)
+      if [[ -n $rev ]]; then echo "at: one REV only ($rev, then $1)" >&2; exit 2; fi
+      rev=$1; shift ;;
+  esac
+done
+if [[ -z $rev || -z $into ]]; then
+  echo "at: at REV --into DIR [--release] [--web] (DIR: a directory in your scratch, not in the checkout)" >&2
+  exit 2
+fi
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "at: $PWD isn't in a git checkout" >&2; exit 2; }
+top=$(realpath "$top")
+if ! sha=$(git rev-parse --verify --quiet "$rev^{commit}"); then
+  echo "at: $rev names no commit here (git fetch first, for a branch of the remote's)" >&2
+  exit 2
+fi
+# Not like for like: REV has commits HEAD lacks (said last, after cargo's output, where it is read).
+like=""
+if ! git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+  base=$(git merge-base "$sha" HEAD 2>/dev/null || true)
+  ahead=$(git rev-list --count "HEAD..$sha")
+  like="at: not like for like: $rev (${sha:0:12}) isn't in HEAD's history: it has $ahead commit(s) HEAD lacks"
+  if [[ -n $base ]]; then
+    like+=" (their merge-base is ${base:0:12}), so its side holds work HEAD's lacks: build at ${base:0:12} for the old side, or merge $rev first"
+  else
+    like+=" and no common history"
+  fi
+fi
+dir=$(realpath -m -- "$into")
+if [[ $dir == "$top" || $dir == "$top"/* ]]; then
+  echo "at: --into $into is inside the checkout ($top): give a directory of your scratch, mktemp -d ~/scratch/slot\${SALSA_SLOT}-XXXX" >&2
+  exit 2
+fi
+if [[ $top == "$dir"/* ]]; then
+  echo "at: --into $into holds the checkout ($top): give a directory of your scratch" >&2
+  exit 2
+fi
+mkdir -p -- "$dir"
+src=$dir/src
+
+# One at a time into a DIR: a second run waits for the first.
+exec 9>"$dir/.lock"
+if ! flock -n 9; then
+  echo "at: another at is building into $dir: waiting for it" >&2
+  flock 9
+fi
+
+if [[ -e $src ]]; then
+  # Absolute paths: a main checkout's git dir is `.git`, relative to the directory git ran in.
+  common() { realpath "$(git "$@" rev-parse --path-format=absolute --git-common-dir)"; }
+  if [[ ! -f $src/.git ]] || [[ $(common -C "$src") != "$(common)" ]]; then
+    echo "at: $src is there and isn't a worktree of $top's repository: give another --into" >&2
+    exit 2
+  fi
+  echo "at: checking $rev (${sha:0:12}) out in $src"
+  git -C "$src" checkout --quiet --detach --force "$sha"
+else
+  echo "at: a worktree of $rev (${sha:0:12}) in $src"
+  git worktree add --quiet --detach "$src" "$sha"
+fi
+
+# put SRC NAME: SRC into DIR/NAME by a rename, never over a running file's bytes.
+put() {
+  rm -rf -- "$dir/.$2.new"
+  cp -a --reflink=auto -- "$1" "$dir/.$2.new"
+  if [[ -d $dir/$2 && ! -L $dir/$2 ]]; then
+    rm -rf -- "$dir/.$2.old"
+    mv -- "$dir/$2" "$dir/.$2.old"
+    mv -- "$dir/.$2.new" "$dir/$2"
+    rm -rf -- "$dir/.$2.old"
+  else
+    mv -fT -- "$dir/.$2.new" "$dir/$2"
+  fi
+}
+
+export CARGO_TARGET_DIR=$src/target
+# The web client first: salsa-web embeds web/dist when cargo builds it (a server given --web-root,
+# as dev-ssh's and the e2e suite's are, serves that instead). Its codecs' wasm build is a cargo
+# build too, before the binaries', never beside them.
+web_s=""
+if [[ -n $web ]]; then
+  start=$SECONDS
+  if [[ ! $src/web/node_modules/.package-lock.json -nt $src/web/package-lock.json ]]; then
+    npm --prefix "$src/web" ci --ignore-scripts --no-audit --no-fund --prefer-offline
+  fi
+  npm --prefix "$src/web" run build
+  web_s=$((SECONDS - start))
+fi
+
+profile=debug
+cargo_args=(build --locked -p salsa -p salsa-dev -p salsa-client)
+if [[ -n $release ]]; then profile=release; cargo_args+=(--release); fi
+start=$SECONDS
+(cd "$src" && cargo "${cargo_args[@]}")
+cargo_s=$((SECONDS - start))
+for bin in salsa salsa-dev salsa-client; do put "$CARGO_TARGET_DIR/$profile/$bin" "$bin"; done
+
+web_note=""
+if [[ -n $web ]]; then
+  put "$src/web/dist" dist
+  web_note=", $dir/dist (web build $web_s s)"
+else
+  # Another REV's web/dist would serve with these binaries: without --web, the checkout's serves.
+  rm -rf -- "$dir/dist"
+fi
+printf '%s %s\n' "$sha" "$profile" >"$dir/.rev.new"
+mv -f -- "$dir/.rev.new" "$dir/rev"
+[[ -z $like ]] || echo "$like"
+echo "at: ${sha:0:12} ($rev, $profile): $dir/salsa, $dir/salsa-dev, $dir/salsa-client$web_note; cargo $cargo_s s"

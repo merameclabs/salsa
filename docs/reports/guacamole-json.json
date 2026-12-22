@@ -1,0 +1,1397 @@
+{
+  "run": "6cba9a",
+  "at": "2026-12-22T04:23:40+00:00",
+  "commit": "d72e61e3a2937395d0d6ce5cd58d18587c0db5ce",
+  "salsa": "salsa 0.1.0 (commit b86fdc7dc5e4d01e09f34c896cc5a26bdaf412de)",
+  "guacamole": "1.6.0 (guacamole/guacamole:1.6.0, guacamole-auth-json)",
+  "pair": "lab",
+  "cases": [
+    {
+      "case": "ssh-pinned",
+      "what": "The SSH host, its `host-key` the Ed25519 key",
+      "json": {
+        "username": "ssh-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "ssh-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "ssh-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"ssh-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "ssh-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Shell": {
+              "target": "gj-e30a9154-shell",
+              "notes": []
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "ssh-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:07.973186Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-7e77d24f3d428bd7cc076fb8 username=ssh-6cba9a key=gk-c47df081 connections=1 refused=0"
+      ],
+      "guac_log": [
+        "04:20:08.749 [http-nio-8080-exec-5] INFO  o.a.g.event.EventLoggingListener - User \"ssh-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "ssh-pinned-ecdsa",
+      "what": "The SSH host, its `host-key` the ECDSA key",
+      "json": {
+        "username": "ecdsa-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ecdsa-sha2-nistp256 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "ecdsa-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "ecdsa-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"ecdsa-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "ecdsa-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Shell": {
+              "target": "gj-8aed5f0d-shell",
+              "notes": []
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "ecdsa-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:10.479021Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-4f11e8b725d9bcde2d29b095 username=ecdsa-6cba9a key=gk-c47df081 connections=1 refused=0"
+      ],
+      "guac_log": [
+        "04:20:11.243 [http-nio-8080-exec-9] INFO  o.a.g.event.EventLoggingListener - User \"ecdsa-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "expired",
+      "what": "`expires` a minute ago",
+      "json": {
+        "username": "expired-6cba9a",
+        "expires": 1797913147215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login."
+      },
+      "guac": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login"
+      },
+      "salsa_reason": "`expired`",
+      "guac_reason": "Authentication has failed for address \"172.18.0.1\" (current total failures: 1/5).",
+      "salsa_answer": {
+        "message": "Invalid login.",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login."
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "type": "INVALID_CREDENTIALS"
+      },
+      "guac_answer": {
+        "message": "Invalid login",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login"
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "patches": null,
+        "type": "INVALID_CREDENTIALS"
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:12.967239Z  WARN salsa_edge::guacamole_json: guacamole json: sign-in refused reason=\"expired\" why=the JSON's expires has passed"
+      ],
+      "guac_log": [
+        "04:20:13.725 [http-nio-8080-exec-4] INFO  o.a.g.a.b.s.InMemoryAuthenticationFailureTracker - Authentication has failed for address \"172.18.0.1\" (current total failures: 1/5)."
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "vnc",
+      "what": "The VNC desktop",
+      "json": {
+        "username": "vnc-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Desk": {
+            "protocol": "vnc",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "5901",
+              "password": "…"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "vnc-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Desk"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "vnc-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Desk"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"vnc-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "vnc-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Desk": {
+              "target": "gj-38e8ee06-desk",
+              "notes": []
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "vnc-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:15.402351Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-5a46314cfa7cc1141713576b username=vnc-6cba9a key=gk-c47df081 connections=1 refused=0"
+      ],
+      "guac_log": [
+        "04:20:16.168 [http-nio-8080-exec-5] INFO  o.a.g.event.EventLoggingListener - User \"vnc-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "tampered",
+      "what": "One bit of the blob changed",
+      "json": {
+        "username": "tampered-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login."
+      },
+      "guac": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login"
+      },
+      "salsa_reason": "`bad_signature`",
+      "guac_reason": "Signature of submitted data is incorrect.",
+      "salsa_answer": {
+        "message": "Invalid login.",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login."
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "type": "INVALID_CREDENTIALS"
+      },
+      "guac_answer": {
+        "message": "Invalid login",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login"
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "patches": null,
+        "type": "INVALID_CREDENTIALS"
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:17.892438Z  WARN salsa_edge::guacamole_json: guacamole json: sign-in refused reason=\"bad_signature\" why=the data isn't signed and encrypted by this server's key"
+      ],
+      "guac_log": [
+        "04:20:18.649 [http-nio-8080-exec-9] WARN  o.a.g.auth.json.user.UserDataService - Signature of submitted data is incorrect.",
+        "04:20:18.649 [http-nio-8080-exec-9] INFO  o.a.g.a.b.s.InMemoryAuthenticationFailureTracker - Authentication has failed for address \"172.18.0.1\" (current total failures: 2/5)."
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "rdp-pinned",
+      "what": "The RDP desktop (NLA), pinned by its `cert-fingerprints`",
+      "json": {
+        "username": "rdp-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Windows": {
+            "protocol": "rdp",
+            "parameters": {
+              "hostname": "10.0.0.20",
+              "port": "3389",
+              "username": "salsa",
+              "password": "…",
+              "security": "nla",
+              "cert-fingerprints": "sha256:…"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "rdp-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Windows"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "rdp-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Windows"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"rdp-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "rdp-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Windows": {
+              "target": "gj-0aff9371-windows",
+              "notes": []
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "rdp-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:20.325969Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-26889dae79626312bf7c9f49 username=rdp-6cba9a key=gk-c47df081 connections=1 refused=0"
+      ],
+      "guac_log": [
+        "04:20:21.091 [http-nio-8080-exec-7] INFO  o.a.g.event.EventLoggingListener - User \"rdp-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "other-key",
+      "what": "Sealed under another key",
+      "json": {
+        "username": "otherkey-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login."
+      },
+      "guac": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login"
+      },
+      "salsa_reason": "`bad_signature`",
+      "guac_reason": "Decryption of received data failed: javax.crypto.BadPaddingException: Given final block not properly padded. Such issues can arise if a bad key is used during d",
+      "salsa_answer": {
+        "message": "Invalid login.",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login."
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "type": "INVALID_CREDENTIALS"
+      },
+      "guac_answer": {
+        "message": "Invalid login",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login"
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "patches": null,
+        "type": "INVALID_CREDENTIALS"
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:22.811023Z  WARN salsa_edge::guacamole_json: guacamole json: sign-in refused reason=\"bad_signature\" why=the data isn't signed and encrypted by this server's key"
+      ],
+      "guac_log": [
+        "04:20:23.568 [http-nio-8080-exec-10] ERROR o.a.g.auth.json.user.UserDataService - Decryption of received data failed: javax.crypto.BadPaddingException: Given final block not properly padded. Such issues can arise if a bad key is used during decryption.",
+        "04:20:23.568 [http-nio-8080-exec-10] INFO  o.a.g.a.b.s.InMemoryAuthenticationFailureTracker - Authentication has failed for address \"172.18.0.1\" (current total failures: 3/5)."
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "all-three",
+      "what": "SSH, VNC and RDP in one blob",
+      "json": {
+        "username": "three-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          },
+          "Desk": {
+            "protocol": "vnc",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "5901",
+              "password": "…"
+            }
+          },
+          "Windows": {
+            "protocol": "rdp",
+            "parameters": {
+              "hostname": "10.0.0.20",
+              "port": "3389",
+              "username": "salsa",
+              "password": "…",
+              "security": "nla",
+              "cert-fingerprints": "sha256:…"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "three-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Desk",
+          "Shell",
+          "Windows"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "three-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Desk",
+          "Shell",
+          "Windows"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"three-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "three-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Desk": {
+              "target": "gj-f66fe5aa-desk",
+              "notes": []
+            },
+            "Shell": {
+              "target": "gj-f66fe5aa-shell",
+              "notes": []
+            },
+            "Windows": {
+              "target": "gj-f66fe5aa-windows",
+              "notes": []
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "three-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:25.267220Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-1e5e3c0a0b464eaea56542bf username=three-6cba9a key=gk-c47df081 connections=3 refused=0"
+      ],
+      "guac_log": [
+        "04:20:26.029 [http-nio-8080-exec-2] INFO  o.a.g.event.EventLoggingListener - User \"three-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "ssh-unpinned",
+      "what": "The SSH host with no `host-key`, beside the pinned VNC one",
+      "json": {
+        "username": "unpinned-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…"
+            }
+          },
+          "Desk": {
+            "protocol": "vnc",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "5901",
+              "password": "…"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "unpinned-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Desk"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "unpinned-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Desk",
+          "Shell"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"unpinned-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "unpinned-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Desk": {
+              "target": "gj-0ff086d6-desk",
+              "notes": []
+            }
+          },
+          "refused": {
+            "Shell": "it has no host-key Salsa can pin (the host's OpenSSH public key, as a known_hosts line has it): Salsa opens a host only by its pin"
+          }
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "unpinned-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:27.760397Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-d6a503c52c27c42d875accd5 username=unpinned-6cba9a key=gk-c47df081 connections=1 refused=1"
+      ],
+      "guac_log": [
+        "04:20:28.521 [http-nio-8080-exec-1] INFO  o.a.g.event.EventLoggingListener - User \"unpinned-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": "Pins.",
+      "differences": [
+        "Salsa refused Shell"
+      ],
+      "verdict": "stricter"
+    },
+    {
+      "case": "no-expires",
+      "what": "No `expires`",
+      "json": {
+        "username": "noexpiry-6cba9a",
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login."
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "noexpiry-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "salsa_reason": "`no_expiry`",
+      "guac_reason": "User \"noexpiry-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "message": "Invalid login.",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login."
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "type": "INVALID_CREDENTIALS"
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "noexpiry-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:30.269860Z  WARN salsa_edge::guacamole_json: guacamole json: sign-in refused reason=\"no_expiry\" why=the JSON has no expires, which this server requires ([guacamole_json] allow_no_expiry)"
+      ],
+      "guac_log": [
+        "04:20:31.034 [http-nio-8080-exec-10] INFO  o.a.g.event.EventLoggingListener - User \"noexpiry-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": "`expires`.",
+      "differences": [
+        "Salsa refused it"
+      ],
+      "verdict": "stricter"
+    },
+    {
+      "case": "outside-cidrs",
+      "what": "An SSH host outside `[guacamole_json]`'s `cidrs`, beside the pinned one",
+      "json": {
+        "username": "outside-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          },
+          "Elsewhere": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "192.0.2.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "outside-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "outside-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Elsewhere",
+          "Shell"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"outside-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "outside-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Shell": {
+              "target": "gj-6a435cd0-shell",
+              "notes": []
+            }
+          },
+          "refused": {
+            "Elsewhere": "the destination policy denies 192.0.2.10 (unlisted): [guacamole_json] domains and cidrs don't list its address"
+          }
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "outside-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:32.763827Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-df7ec26c3711298265630355 username=outside-6cba9a key=gk-c47df081 connections=1 refused=1"
+      ],
+      "guac_log": [
+        "04:20:33.523 [http-nio-8080-exec-8] INFO  o.a.g.event.EventLoggingListener - User \"outside-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": "`domains` and `cidrs`.",
+      "differences": [
+        "Salsa refused Elsewhere"
+      ],
+      "verdict": "stricter"
+    },
+    {
+      "case": "join-first",
+      "what": "A connection with an `id`, for the join below",
+      "json": {
+        "username": "student-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            },
+            "id": "desk-6cba9a"
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "student-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "student-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"student-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "student-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Shell": {
+              "target": "gj-84073259-shell",
+              "notes": []
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "student-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:35.247802Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-69979164a93eadd63cfd8fdf username=student-6cba9a key=gk-c47df081 connections=1 refused=0"
+      ],
+      "guac_log": [
+        "04:20:36.011 [http-nio-8080-exec-3] INFO  o.a.g.event.EventLoggingListener - User \"student-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "join",
+      "what": "A `join` of that `id`, read-only",
+      "json": {
+        "username": "teacher-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Watch": {
+            "join": "desk-6cba9a",
+            "parameters": {
+              "read-only": "true"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "teacher-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Watch"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "teacher-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Watch"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"teacher-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "teacher-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Watch": {
+              "join": "desk-6cba9a",
+              "notes": [
+                "joins the session of \"desk-6cba9a\" as a watcher (read-only)"
+              ]
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "teacher-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:37.731345Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-ffbbf60c4e5a7cf37c36917b username=teacher-6cba9a key=gk-c47df081 connections=1 refused=0"
+      ],
+      "guac_log": [
+        "04:20:38.493 [http-nio-8080-exec-5] INFO  o.a.g.event.EventLoggingListener - User \"teacher-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "untrusted",
+      "what": "Posted from outside the trusted networks",
+      "json": {
+        "username": "untrusted-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            }
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login."
+      },
+      "guac": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login"
+      },
+      "salsa_reason": "`untrusted_network`",
+      "guac_reason": "Authentication has failed for address \"203.0.113.7\" (current total failures: 1/5).",
+      "salsa_answer": {
+        "message": "Invalid login.",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login."
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "type": "INVALID_CREDENTIALS"
+      },
+      "guac_answer": {
+        "message": "Invalid login",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login"
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "patches": null,
+        "type": "INVALID_CREDENTIALS"
+      },
+      "salsa_log": [
+        "2026-12-22T04:23:37.010245Z  WARN salsa_edge::guacamole_json: guacamole json: sign-in refused reason=\"untrusted_network\" why=the request came from outside [guacamole_json] trusted_networks"
+      ],
+      "guac_log": [
+        "04:23:38.169 [http-nio-8080-exec-2] INFO  o.a.g.a.b.s.InMemoryAuthenticationFailureTracker - Authentication has failed for address \"203.0.113.7\" (current total failures: 1/5)."
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "single-use",
+      "what": "A `singleUse` connection, before it is used",
+      "json": {
+        "username": "once-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            },
+            "singleUse": true
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": true,
+        "username": "once-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "once-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "salsa_reason": null,
+      "guac_reason": "User \"once-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "authToken": "…",
+        "username": "once-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "salsa": {
+          "connections": {
+            "Shell": {
+              "target": "gj-548fa99a-shell",
+              "notes": [
+                "single use: it opens once, and its data is refused after, until it expires"
+              ]
+            }
+          },
+          "refused": {}
+        }
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "once-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:20:40.222517Z  INFO salsa_edge::guacamole_json: guacamole json: signed in sign_in=gj-aa9c982343d878deba8bac60 username=once-6cba9a key=gk-c47df081 connections=1 refused=0"
+      ],
+      "guac_log": [
+        "04:20:40.986 [http-nio-8080-exec-9] INFO  o.a.g.event.EventLoggingListener - User \"once-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": null,
+      "differences": [],
+      "verdict": "same"
+    },
+    {
+      "case": "single-use-again",
+      "what": "The same blob again, once its connection was opened",
+      "json": {
+        "username": "once-6cba9a",
+        "expires": 1797914107215,
+        "connections": {
+          "Shell": {
+            "protocol": "ssh",
+            "parameters": {
+              "hostname": "10.0.0.10",
+              "port": "22",
+              "username": "salsa",
+              "password": "…",
+              "host-key": "10.0.0.10 ssh-ed25519 …"
+            },
+            "singleUse": true
+          }
+        }
+      },
+      "salsa": {
+        "signed_in": false,
+        "status": 403,
+        "type": "INVALID_CREDENTIALS",
+        "message": "Invalid login."
+      },
+      "guac": {
+        "signed_in": true,
+        "username": "once-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "json"
+        ],
+        "connections": [
+          "Shell"
+        ]
+      },
+      "salsa_reason": "`single_use_spent`",
+      "guac_reason": "User \"once-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1",
+      "salsa_answer": {
+        "message": "Invalid login.",
+        "translatableMessage": {
+          "key": "APP.TEXT_UNTRANSLATED",
+          "variables": {
+            "MESSAGE": "Invalid login."
+          }
+        },
+        "statusCode": null,
+        "expected": [
+          {
+            "name": "username",
+            "type": "USERNAME"
+          },
+          {
+            "name": "password",
+            "type": "PASSWORD"
+          }
+        ],
+        "type": "INVALID_CREDENTIALS"
+      },
+      "guac_answer": {
+        "authToken": "…",
+        "username": "once-6cba9a",
+        "dataSource": "json",
+        "availableDataSources": [
+          "postgresql",
+          "postgresql-shared",
+          "json"
+        ]
+      },
+      "salsa_log": [
+        "2026-12-22T04:23:33.557318Z  WARN salsa_edge::guacamole_json: guacamole json: sign-in refused reason=\"single_use_spent\" why=the data is singleUse, or holds a singleUse connection, and was used before: it is refused until its expires"
+      ],
+      "guac_log": [
+        "04:23:34.320 [http-nio-8080-exec-5] INFO  o.a.g.event.EventLoggingListener - User \"once-6cba9a\" (authenticated by \"json\") successfully authenticated from 172.18.0.1"
+      ],
+      "documented": "`singleUse` needs `expires`.",
+      "differences": [
+        "Salsa refused it"
+      ],
+      "verdict": "stricter"
+    }
+  ],
+  "browser": [
+    {
+      "case": "ssh-pinned",
+      "what": "The SSH host, its `host-key` the Ed25519 key",
+      "salsa": "opened; the line typed in it ran on the host",
+      "guac": "didn't open: page.waitForFunction: Timeout 45000ms exceeded. (the page: Connection Error An internal error has occurred within the Guacamole server, and the connection has been terminated. If the problem persists, please notify your system administrator, or check your sys)"
+    },
+    {
+      "case": "ssh-pinned-ecdsa",
+      "what": "The SSH host, its `host-key` the ECDSA key",
+      "salsa": "didn't open: page.waitForFunction: Timeout 45000ms exceeded.",
+      "guac": "opened; the line typed in it ran on the host"
+    },
+    {
+      "case": "single-use",
+      "what": "A `singleUse` connection, before it is used",
+      "salsa": "opened; the line typed in it ran on the host",
+      "guac": "didn't open: page.waitForFunction: Timeout 45000ms exceeded. (the page: Connection Error The requested connection does not exist. Please check the connection name and try again. ReconnectLogout)"
+    }
+  ]
+}

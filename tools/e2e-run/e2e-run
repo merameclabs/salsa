@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Runs the browser suite as `just e2e` does, and keeps what a failure needs where the next run can't reach it.
+
+    tools/e2e-run/e2e-run [PLAYWRIGHT ARGS…]
+
+Each run has a directory of its own, web/e2e-runs/YYYYMMDD-HHMMSS-MMM/ (when it began, to the
+millisecond), named as it starts and again in its last line:
+
+    output.log       all the run printed: Playwright's lines, and global setup's servers' logs
+                     (their stderr is the run's)
+    test-results/    Playwright's outputDir: a failed test's error-context.md and trace.zip
+    vm-pauses.log    the host's whole-VM pauses and slow stretches while it ran (tools/vm-pauses record)
+    failures.jsonl   each failed try's test, place, times and directory (reporter.mjs)
+    front-*.jsonl    with SALSA_E2E_NODES (a cluster's servers: global-setup.ts), each front's
+                     connections, each naming the node that took it
+
+When a test fails, its lines at the end name each failed try beside its directory and the pauses
+and slow stretches that overlapped that try, or that none did, and on a cluster the nodes each
+front sent connections to while it ran (other workers' tests' too); a failure outside the tests (global setup, say), the
+pauses of the whole run. It exits as Playwright did.
+
+Why: `npm run e2e` writes to web/test-results/, which Playwright empties as the next run starts, so
+a rerun deleted the failure it was rerun for; and a failure is only understood after it
+happened, too late to start a recorder of the host's pauses. `just gate` keeps both for its own
+tries (tools/checks/e2e.sh); this is the same for a run by hand (`just e2e`).
+
+The newest 5 runs are kept (SALSA_E2E_RUNS_KEEP), and no more than 3000 MB of them
+(SALSA_E2E_RUNS_MB: a 100-repeat run of recorded floods once wrote 9.4 GB): the oldest go first,
+as a run starts and as it ends, and never the run itself. SALSA_E2E_RUNS names another directory
+(the tests'). An `--output` or `--reporter` of the caller's is kept as given: then the output or
+the per-try times are wherever that says, and the pauses are the whole run's.
+
+It ends when the suite does (watch.py, which `just gate`'s e2e.sh runs too): when Playwright's
+runner dies without its teardown (a SIGKILL: an out-of-memory kill), the servers it started live on
+holding the pipe, and a run that waits for the pipe's end never ends. So once npm has exited it reads what comes for 2 s more, then ends what the suite left
+running (SIGTERM, and 3 s later SIGKILL), names each, and says the signal npm ended by. What a
+passing run leaves is ended and named too; its exit stays 0.
+"""
+
+import datetime as dt
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True  # no __pycache__ beside it
+import watch  # (how it ends when the suite does: watch.py, which e2e.sh runs too)
+
+ROOT = os.path.dirname(os.path.dirname(HERE))
+PAUSES = os.path.join(ROOT, "tools", "vm-pauses")
+CLUSTER = os.path.join(ROOT, "tools", "harness", "cluster")
+REPORTER = os.path.join(HERE, "reporter.mjs")
+
+
+def given(args: list[str], *flags: str) -> bool:
+    """Whether args set one of these options (`--opt V`, `--opt=V`, `-o V`)."""
+    return any(a in flags or any(a.startswith(f + "=") for f in flags if f.startswith("--")) for a in args)
+
+
+def size(path: str) -> int:
+    total = 0
+    for top, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(top, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def prune(runs: str, current: str, keep: int, cap: int) -> list[str]:
+    """Removes the oldest runs beyond the newest `keep` or `cap` bytes, never `current`. Returns those removed."""
+    names = sorted((n for n in os.listdir(runs) if os.path.isdir(os.path.join(runs, n))), reverse=True)
+    kept, total, gone = 1, size(os.path.join(runs, current)), []
+    for name in names:
+        if name == current:
+            continue
+        path = os.path.join(runs, name)
+        bytes_ = size(path)
+        if kept < keep and total + bytes_ <= cap:
+            kept, total = kept + 1, total + bytes_
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        gone.append(name)
+    return gone
+
+
+def pauses(log: str, start: float, end: float) -> str:
+    out = subprocess.run([sys.executable, "-I", PAUSES, "during", log, f"{start:.3f}", f"{end:.3f}"],
+                         capture_output=True, text=True)
+    return (out.stdout + out.stderr).rstrip("\n")
+
+
+def fronts(where: str) -> list[str]:
+    """The fronts' logs a cluster's run left in WHERE (global-setup.ts's front-dev.jsonl, front-login.jsonl)."""
+    try:
+        return sorted(os.path.join(where, n) for n in os.listdir(where) if n.startswith("front-") and n.endswith(".jsonl"))
+    except OSError:
+        return []
+
+
+def nodes_during(front: str, start: float, end: float) -> str:
+    """The nodes FRONT sent connections to from START to END (tools/harness/cluster nodes-during)."""
+    out = subprocess.run([sys.executable, "-I", CLUSTER, "nodes-during", front, f"{start:.3f}", f"{end:.3f}"],
+                         capture_output=True, text=True)
+    name = os.path.basename(front)[len("front-"):-len(".jsonl")]
+    return f"the {name} server's front: " + (out.stdout + out.stderr).strip().removeprefix("cluster: ")
+
+
+def main(args: list[str]) -> int:
+    runs = os.path.abspath(os.environ.get("SALSA_E2E_RUNS") or os.path.join(ROOT, "web", "e2e-runs"))
+    keep = max(1, int(os.environ.get("SALSA_E2E_RUNS_KEEP", "5")))
+    cap = int(float(os.environ.get("SALSA_E2E_RUNS_MB", "3000")) * 1e6)
+    os.makedirs(runs, exist_ok=True)
+    while True:  # named by when it started, to the millisecond, so that the names sort as the runs began
+        now = dt.datetime.now()
+        name = f"{now:%Y%m%d-%H%M%S}-{now.microsecond // 1000:03d}"
+        run = os.path.join(runs, name)
+        try:
+            os.mkdir(run)
+            break
+        except FileExistsError:
+            time.sleep(0.002)
+    prior = sorted((n for n in os.listdir(runs) if n != name and os.path.isdir(os.path.join(runs, n))), reverse=True)
+    gone = prune(runs, name, keep, cap)
+    log_path = os.path.join(run, "output.log")
+    pauses_log = os.path.join(run, "vm-pauses.log")
+    failures = os.path.join(run, "failures.jsonl")
+    out_dir = os.path.join(run, "test-results")
+
+    extra, env = [], dict(os.environ)
+    own_output = not given(args, "--output", "-o")
+    if own_output:
+        extra.append(f"--output={out_dir}")
+        # `--last-failed` reads the last run's record in the outputDir: the newest run's that has one.
+        if given(args, "--last-failed"):
+            for p in prior:
+                last = os.path.join(runs, p, "test-results", ".last-run.json")
+                if os.path.isfile(last):
+                    os.makedirs(out_dir, exist_ok=True)
+                    shutil.copy(last, out_dir)
+                    break
+    if not given(args, "--reporter"):
+        extra.append(f"--reporter=list,{REPORTER}")  # the config's own `list`, and the failures' times
+        env["SALSA_E2E_FAILURES"] = failures
+    # A cluster's fronts (SALSA_E2E_NODES) log each connection's node here, for the failures' lines.
+    env.setdefault("SALSA_E2E_FRONT_LOGS", run)
+    if sys.stdout.isatty():  # through the pipe below, Playwright would think it writes to a file
+        env.setdefault("PLAYWRIGHT_FORCE_TTY", "1")
+        env.setdefault("FORCE_COLOR", "1")
+    where = f"{run}/ (output.log, vm-pauses.log{', test-results/' if own_output else ''})"
+    print(f"e2e-run: this run is kept in {where}", flush=True)
+
+    open(pauses_log, "a").close()  # there from the start, though the recorder takes a moment to start
+    # In a session of its own, so that a Ctrl-C to the run leaves it recording the run's teardown;
+    # it ends when this process does, whatever ends it.
+    recorder = subprocess.Popen([sys.executable, "-I", PAUSES, "record", pauses_log], start_new_session=True)
+    since = time.time()
+    # Ctrl-C reaches the suite as it always did (it is in this process group); this waits for it
+    # to end and then says what it left. A SIGTERM for this alone is passed to the suite.
+    ended = watch.run(["npm", "--prefix", "web", "run", "e2e", "--", *args, *extra], log_path, cwd=ROOT, env=env,
+                      keep={recorder.pid}, who="e2e-run")
+    rc = ended.rc if ended.started else 1
+    until = time.time()
+    recorder.terminate()
+    recorder.wait()
+
+    lines = watch.said(ended, "e2e-run", after_kill=": run it again")
+    killed = watch.killed_by(rc) is not None
+    if rc != 0:
+        tries = []
+        try:
+            with open(failures) as f:
+                tries = [json.loads(line) for line in f if line.strip()]
+        except (FileNotFoundError, ValueError):
+            pass
+        lines.append("")
+        lines.append(f"== e2e-run: the suite failed (exit {rc}), {len(tries)} failed tr{'y' if len(tries) == 1 else 'ies'}:")
+        for t in tries:
+            d = t.get("dir")
+            files = " ".join(sorted(os.listdir(d))) if d and os.path.isdir(d) else "no files"
+            lines.append(f"  {t['title']} ({t['place']}, repeat {t['repeat']}, {t['status']}): {d or '-'}/ ({files})")
+            lines.append("    " + pauses(pauses_log, t["start"], t["end"]).replace("\n", "\n    "))
+            for front in fronts(env["SALSA_E2E_FRONT_LOGS"]):
+                lines.append("    " + nodes_during(front, t["start"], t["end"]).replace("\n", "\n    "))
+        if not tries:
+            why = ("the tries' times are your --reporter's" if not own_output or given(args, "--reporter") else
+                   f"no test failed before the suite was killed ({signal.Signals(rc - 128).name}, above)" if killed else
+                   "no test failed: the failure was before or outside the tests (output.log has it)")
+            lines.append(f"  {why}")
+        lines.append("  the whole run: " + pauses(pauses_log, since, until).replace("\n", "\n  "))
+    gone += prune(runs, name, keep, cap)
+    if gone:
+        lines.append(f"e2e-run: removed {len(gone)} older run(s) (the newest {keep}, at most {cap // 1_000_000} MB, are kept)")
+    verdict = "passed" if rc == 0 else f"failed (exit {rc})"
+    lines.append(f"e2e-run: {verdict}; this run is kept in {where}")
+    print("\n".join(lines), flush=True)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

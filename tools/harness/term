@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""term: run interactive programs in real terminals (ptys) and drive them like a person at a
+keyboard. It uses a private tmux server. See README.md in this directory.
+
+  term start NAME [--cwd DIR] [--size COLSxROWS] -- CMD [ARG...]
+  term run NAME TEXT               type TEXT, then Enter
+  term type NAME TEXT              type TEXT literally
+  term keys NAME KEY...            tmux key names: C-c Enter Escape Up M-x F10
+  term screen NAME [--history N] [--ansi]
+  term log NAME [--tail N] [--raw] everything the program wrote, escapes stripped
+  term wait NAME REGEX [--timeout S] [--history N]
+  term status NAME                 `running`, or `exited N`
+  term stop NAME | --all           ends the program and everything it started
+  term list
+
+The pane stays after the program exits, so `status` can report the exit code.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+STATE_DIR = ROOT / ".harness" / "term"
+SOCKET = "salsa-harness-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
+CONF = "set -g remain-on-exit on\nset -g history-limit 50000\nset -g exit-empty off\n"
+ANSI = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[@-Z\\-_])")
+
+
+def die(msg: str):
+    print(f"term: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def tmux(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    conf = STATE_DIR / "tmux.conf"
+    if not conf.exists():
+        conf.write_text(CONF)
+    env = dict(os.environ)
+    env.pop("TMUX", None)
+    try:
+        p = subprocess.run(["tmux", "-L", SOCKET, "-f", str(conf), *args], capture_output=True, text=True, env=env)
+    except FileNotFoundError:
+        die("tmux is not on PATH (it is in the dev shell)")
+    if check and p.returncode != 0:
+        die((p.stderr or p.stdout).strip() or f"tmux {args[0]} failed")
+    return p
+
+
+def exists(name: str) -> bool:
+    return tmux("has-session", "-t", f"={name}", check=False).returncode == 0
+
+
+def need(name: str) -> str:
+    if not exists(name):
+        die(f"no terminal named {name}. `term list` shows the running ones.")
+    return f"={name}:"
+
+
+def pane(name: str, fmt: str) -> str:
+    return tmux("display-message", "-p", "-t", need(name), fmt).stdout.strip()
+
+
+def log_path(name: str) -> Path:
+    return STATE_DIR / f"{name}.log"
+
+
+def cmd_start(a) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", a.name):
+        die("names use letters, digits, '.', '_' and '-'")
+    if exists(a.name):
+        die(f"a terminal named {a.name} is already running; `term stop {a.name}` first")
+    cmd = a.command
+    if not cmd:
+        die("give the command after --, as in `term start dev -- just dev-ssh`")
+    try:
+        cols, rows = (int(v) for v in a.size.lower().split("x"))
+    except ValueError:
+        die("--size takes COLSxROWS, as in 160x48")
+    log = log_path(a.name)
+    log.write_text("")
+    # The launcher gives the pane this process's environment (the dev shell's), whatever
+    # environment the tmux server started with. It is a file because tmux limits command length.
+    launcher = STATE_DIR / f"{a.name}.sh"
+    env_args = [f"{k}={v}" for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")]
+    launcher.write_text(f"exec env -i {shlex.join(env_args)} {shlex.join(cmd)}\n")
+    tmux("new-session", "-d", "-s", a.name, "-x", str(cols), "-y", str(rows), "-c", a.cwd or os.getcwd(),
+         "sh", str(launcher))
+    tmux("pipe-pane", "-t", need(a.name), "-o", f"cat >> '{log}'")
+    print(f"Started {a.name}: {' '.join(cmd)} ({cols}x{rows}). Output log: {log}")
+
+
+def keys(name: str, *args: str) -> None:
+    tmux("send-keys", "-t", need(name), *args)
+
+
+def cmd_run(a) -> None:
+    keys(a.name, "-l", "--", a.text)
+    keys(a.name, "Enter")
+
+
+def cmd_type(a) -> None:
+    keys(a.name, "-l", "--", a.text)
+
+
+def cmd_keys(a) -> None:
+    keys(a.name, *a.keys)
+
+
+def screen(name: str, history: int, ansi: bool = False) -> str:
+    args = ["capture-pane", "-p", "-J", "-t", need(name)]
+    if history:
+        args += ["-S", f"-{history}"]
+    if ansi:
+        args.append("-e")
+    return tmux(*args).stdout.rstrip("\n")
+
+
+def cmd_screen(a) -> None:
+    print(screen(a.name, a.history, a.ansi))
+
+
+def cmd_log(a) -> None:
+    need(a.name)
+    text = log_path(a.name).read_text(errors="replace")
+    if not a.raw:
+        text = ANSI.sub("", text).replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.splitlines()
+    print("\n".join(lines[-a.tail:] if a.tail else lines))
+
+
+def cmd_wait(a) -> None:
+    pattern = re.compile(a.regex, re.M)
+    deadline = time.monotonic() + a.timeout
+    while True:
+        text = screen(a.name, a.history)
+        m = pattern.search(text)
+        if m:
+            print(m.group(0))
+            return
+        if time.monotonic() > deadline:
+            print(text)
+            die(f"timed out after {a.timeout:g} s waiting for /{a.regex}/ in {a.name}")
+        if pane(a.name, "#{pane_dead}") == "1":
+            print(text)
+            die(f"{a.name} exited ({pane(a.name, '#{pane_dead_status}')}) before /{a.regex}/ appeared")
+        time.sleep(0.2)
+
+
+def cmd_status(a) -> None:
+    dead, _, status = pane(a.name, "#{pane_dead} #{pane_dead_status}").partition(" ")
+    print(f"exited {status or '?'}" if dead == "1" else "running")
+
+
+def descendants(pid: int) -> list[int]:
+    children: dict[int, list[int]] = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        children.setdefault(int(fields[1]), []).append(int(stat.parent.name))
+    out, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        out.append(p)
+        todo += children.get(p, [])
+    return out
+
+
+def stop(name: str) -> None:
+    pid = pane(name, "#{pane_pid}")
+    procs = descendants(int(pid)) if pid.isdigit() else []
+    # Programs such as `just dev-ssh` put servers in their own process groups, which a closing
+    # terminal doesn't reach. Signal the whole tree.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        live = [p for p in procs if Path(f"/proc/{p}").exists()]
+        for p in live:
+            try:
+                os.kill(p, sig)
+            except ProcessLookupError:
+                pass
+        for _ in range(30):
+            if not any(Path(f"/proc/{p}").exists() for p in live):
+                break
+            time.sleep(0.1)
+    tmux("kill-session", "-t", f"={name}", check=False)
+
+
+def names() -> list[str]:
+    p = tmux("list-sessions", "-F", "#{session_name}", check=False)
+    return p.stdout.split() if p.returncode == 0 else []
+
+
+def cmd_stop(a) -> None:
+    targets = names() if a.all else [a.name] if a.name else die("name a terminal, or pass --all")
+    for name in targets:
+        if exists(name):
+            stop(name)
+            print(f"Stopped {name}.")
+    if a.all:
+        tmux("kill-server", check=False)
+
+
+def cmd_list(a) -> None:
+    for name in names():
+        dead, status, cmd = (pane(name, "#{pane_dead}"), pane(name, "#{pane_dead_status}"),
+                             pane(name, "#{pane_start_command}"))
+        print(f"{name:<16} {'exited ' + status if dead == '1' else 'running':<10} {cmd[:100]}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="term", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("start")
+    p.add_argument("name")
+    p.add_argument("--cwd")
+    p.add_argument("--size", default="160x48")
+    # The command is everything after the first `--` (main splits it off), so the options may
+    # come before or after NAME, as in `term start NAME --cwd DIR -- CMD`.
+    for name in ("run", "type"):
+        p = sub.add_parser(name)
+        p.add_argument("name")
+        p.add_argument("text")
+    p = sub.add_parser("keys")
+    p.add_argument("name")
+    p.add_argument("keys", nargs="+")
+    p = sub.add_parser("screen")
+    p.add_argument("name")
+    p.add_argument("--history", type=int, default=0)
+    p.add_argument("--ansi", action="store_true")
+    p = sub.add_parser("log")
+    p.add_argument("name")
+    p.add_argument("--tail", type=int, default=0)
+    p.add_argument("--raw", action="store_true")
+    p = sub.add_parser("wait")
+    p.add_argument("name")
+    p.add_argument("regex")
+    p.add_argument("--timeout", type=float, default=30)
+    p.add_argument("--history", type=int, default=2000)
+    p = sub.add_parser("status")
+    p.add_argument("name")
+    p = sub.add_parser("stop")
+    p.add_argument("name", nargs="?")
+    p.add_argument("--all", action="store_true")
+    sub.add_parser("list")
+    argv, command = sys.argv[1:], []
+    if argv[:1] == ["start"] and "--" in argv:
+        at = argv.index("--")
+        argv, command = argv[:at], argv[at + 1:]
+    a = ap.parse_args(argv)
+    if a.cmd == "start":
+        a.command = command
+    globals()[f"cmd_{a.cmd}"](a)
+
+
+if __name__ == "__main__":
+    main()

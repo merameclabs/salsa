@@ -1,0 +1,19 @@
+--- a/lib/krb5/asn.1/asn1_k_encode.c
++++ b/lib/krb5/asn.1/asn1_k_encode.c
+@@ -1130,7 +1130,15 @@
+  * msg_type field of the resulting structure.  This could be simplified and
+  * pushed up into libkrb5.
+  */
+-MAKE_ENCODER(encode_krb5_enc_kdc_rep_part, enc_tgs_rep_part);
++/* Salsa's test KDC: an AS-REP's part as EncASRepPart (tag 25), as AD sends it. */
++krb5_error_code
++encode_krb5_enc_kdc_rep_part(const krb5_enc_kdc_rep_part *rep,
++                             krb5_data **code_out)
++{
++    return k5_asn1_full_encode(rep, rep->msg_type == KRB5_AS_REP ?
++                               &k5_atype_enc_as_rep_part :
++                               &k5_atype_enc_tgs_rep_part, code_out);
++}
+ krb5_error_code
+ decode_krb5_enc_kdc_rep_part(const krb5_data *code,
+                              krb5_enc_kdc_rep_part **rep_out)

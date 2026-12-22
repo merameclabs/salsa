@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""A check's last passes, and what the machine was doing while each ran: what to read first when
+a check takes longer than its ceiling.
+
+    tools/checks/passes NAME… [--last N] [--until TIME]
+
+A check's typical time is the median of its last 5 passes (`TYPICAL`, of its command as it is
+now, in every kind of run: a change's, one of every check, `--only`), in wall-clock seconds. For each
+NAME this prints those passes, newest last, a line each:
+
+- when it ended (its log's last write; a result's `t` is the whole run's end), its run's kind and
+  its seconds;
+- what ran beside it in its run: how many other checks, and the cargo builds and the browser
+  suite among them by name (`BUSY`), which hold every core while they run;
+- what its run's `vm-pauses.log` (tools/vm-pauses) recorded while it ran: the slow stretches
+  (ready work 6 or more times slower than the machine's own speed, the CPUs shared or the host
+  running the vCPUs slower) and the whole-VM pauses. Work 2 to 5 times slower records nothing,
+  so "nothing recorded" is not a quiet machine. A pass whose run is no longer kept says so.
+
+Last, a line a NAME: the typical time, and the median and the quickest of its last 30
+passes (`HISTORY`): a check that grew is slow in all of them, one the machine named only in its
+last few. `--until TIME` (an ISO time) reads the passes there were then, not the newer ones that have
+pushed them out since.
+
+When the passes that named a check ran beside the cargo builds or in slow stretches, and its
+median over 30 is well under its ceiling, the machine was slow, not the check. Then time it
+alone, `tools/checks/line NAME --repeat 3`, before changing it.
+
+It reads the results `just gate` keeps (target/gate/results.jsonl, or GATE_STATE's; `--results`
+names another) and
+exits 1 when a NAME has no pass there.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+TYPICAL = 5  # the passes a check's typical time is the median of (tools/checks/run's `typical`)
+HISTORY = 30  # the longer view: the median and the quickest of this many passes
+# What holds the machine while it runs: the Rust builds (each uses every core) and the browsers.
+BUSY = ["00.build.release", "00.tests.list", "00.rust.clippy", "00.rust.test", "00.web.build", "e2e.changed", "e2e"]
+GAP = re.compile(r"^(\S+) paused ([0-9.]+) s \(real clock (-?[0-9.]+) s\)")
+SLOW = re.compile(r"^(\S+) slow ([0-9.]+) s: ready work ran ([0-9.]+)× slower .*?the host's speed ([0-9.]+)×")
+
+
+def results_file() -> Path:
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+    return Path(os.environ.get("GATE_STATE") or Path(top) / "target/gate") / "results.jsonl"
+
+
+def read_results(path: Path) -> list[dict]:
+    out = []
+    with open(path) as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("check") and r.get("t"):
+                out.append(r)
+    return out
+
+
+def recorded_at(r: dict) -> dt.datetime:
+    """When a result was recorded: its run's end (`t` is the run's, the same for all its checks)."""
+    return dt.datetime.fromisoformat(r["t"])
+
+
+def passes_of(results: list[dict], name: str, until: dt.datetime | None = None) -> list[dict]:
+    """The check's passes (recorded by `until`) of its command as it was then: the key of its
+    newest result. Oldest first."""
+    mine = [r for r in results if r["check"] == name and (until is None or recorded_at(r) <= until)]
+    if not mine:
+        return []
+    key = mine[-1].get("key")
+    return [r for r in mine if r.get("status") == "pass" and r.get("seconds") is not None and r.get("key") == key]
+
+
+def beside(results: list[dict], r: dict) -> list[str]:
+    """The other checks of r's run that ran while it did, by `at` (when each ended, in seconds
+    from the run's start, on one clock) and `seconds`."""
+    if r.get("at") is None or not r.get("run"):
+        return []
+    end, start = float(r["at"]), float(r["at"]) - float(r["seconds"])
+    out = []
+    for x in results:
+        if x.get("run") != r["run"] or x is r or x["check"] == r["check"] or x.get("at") is None:
+            continue
+        x_end = float(x["at"])
+        if x_end > start and x_end - float(x.get("seconds") or 0) < end:
+            out.append(x["check"])
+    return out
+
+
+def recorded(log: Path, start: float, end: float) -> tuple[list[tuple[float, float]], list[float]] | None:
+    """What LOG recorded that overlapped start to end: the slow stretches (each as how many times
+    slower ready work ran, and the host's own factor) and the pauses' seconds. None: no LOG."""
+    try:
+        lines = log.read_text().splitlines()
+    except OSError:
+        return None
+    slow, paused = [], []
+    for line in lines:
+        g, s = GAP.match(line), SLOW.match(line)
+        if not g and not s:
+            continue
+        try:
+            began = dt.datetime.fromisoformat((g or s).group(1)).timestamp()
+        except ValueError:
+            continue
+        secs = max(float(g.group(2)), float(g.group(3))) if g else float(s.group(2))
+        if began < end and began + secs > start:
+            if g:
+                paused.append(float(g.group(2)))
+            else:
+                slow.append((float(s.group(3)), float(s.group(4))))
+    return slow, paused
+
+
+def describe(results: list[dict], r: dict) -> str:
+    """One pass's line."""
+    seconds = float(r["seconds"])
+    others = beside(results, r)
+    busy = [n for n in BUSY if n in others]
+    said = [f"beside {len(others)}" + (f" ({', '.join(busy)})" if busy else "")]
+    log = Path(r.get("log") or "/nonexistent")
+    try:
+        end = log.stat().st_mtime  # a check's log is closed as the check ends
+    except OSError:
+        when = recorded_at(r)
+        said.append(f"not kept (run {r.get('run', '?')})")
+    else:
+        when = dt.datetime.fromtimestamp(end).astimezone()
+        got = recorded(log.parent / "vm-pauses.log", end - seconds - 1, end + 1)  # a second's slack
+        if got is None:
+            said.append("no vm-pauses.log in its run")
+        elif not got[0] and not got[1]:
+            said.append("nothing recorded")
+        else:
+            slow, paused = got
+            if slow:
+                said.append(f"slow: ready work up to {max(x for x, _ in slow):.1f}× slower (the host's speed up to "
+                            f"{max(h for _, h in slow):.1f}×)")
+            if paused:
+                said.append(f"{len(paused)} pause(s) of the VM, {sum(paused):.1f} s")
+    return f"  {when:%Y-%m-%d %H:%M}  {r.get('scope', '?'):<7}{seconds:7.1f} s  " + "; ".join(said)
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="passes", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("names", nargs="+", metavar="NAME", help="a check's name, as `just gate --list` prints it")
+    p.add_argument("--last", type=int, default=TYPICAL, help=f"how many passes to list ({TYPICAL})")
+    p.add_argument("--until", type=dt.datetime.fromisoformat, metavar="TIME",
+                   help="read the passes recorded by TIME (ISO 8601)")
+    p.add_argument("--results", type=Path, help="the results to read (target/gate/results.jsonl)")
+    a = p.parse_args(argv)
+    if a.last < 1:
+        p.error("--last must be 1 or more")
+    if a.until and a.until.tzinfo is None:
+        a.until = a.until.astimezone()  # a time with no offset is the machine's local time
+    path = a.results or results_file()
+    try:
+        results = read_results(path)
+    except OSError as e:
+        print(f"passes: can't read the results: {e}", file=sys.stderr)
+        return 2
+    code = 0
+    for name in a.names:
+        passes = passes_of(results, name, a.until)
+        if not passes:
+            when = f"by {a.until:%Y-%m-%d %H:%M}" if a.until else "as it is now"
+            print(f"{name}: no pass of its command {when} in {path}")
+            code = 1
+            continue
+        last = passes[-a.last:]
+        print(f"{name}: its last {len(last)} pass(es), newest last")
+        for r in last:
+            print(describe(results, r))
+        typical = statistics.median(float(r["seconds"]) for r in passes[-TYPICAL:])
+        history = [float(r["seconds"]) for r in passes[-HISTORY:]]
+        print(f"{name}: median of the last {min(TYPICAL, len(passes))} {typical:.1f} s (its typical time); "
+              f"of the last {len(history)}, median {statistics.median(history):.1f} s, quickest {min(history):.1f} s")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

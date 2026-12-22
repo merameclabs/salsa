@@ -1,0 +1,26 @@
+{
+  "about": [
+    "How a Chromium starts on a desktop target, as a person's would there: a home of its own and none",
+    "of this machine's session. Above all no D-Bus session: with this machine's, Chromium asks its",
+    "desktop portal for the file chooser, which opens nowhere the desktop shows; without one it opens",
+    "GTK's on the desktop. Read by tools/harness/desk (`desk chromium`) and",
+    "web/tests/e2e/app-yardstick.spec.ts. Each adds HOME, DISPLAY, a short TMPDIR (Chromium's",
+    "singleton socket is there), --user-data-dir, --window-size and the URL, and fills",
+    "download.default_directory with HOME/Downloads. A kept variable that is empty is left out:",
+    "FONTCONFIG_FILE= empty draws no text. Its avatar button's sign-in promo counts as shown: else",
+    "its \"Sign in to Chromium?\" pill shows at the start and folds away 20 s later, a change on the",
+    "screen that no act made, which an act's wait after Ctrl+L took for its effect",
+    "(flaky-check-e2e-changed-2)."
+  ],
+  "keep": ["USER", "LOGNAME", "PATH", "TZ", "TZDIR", "LOCALE_ARCHIVE", "FONTCONFIG_FILE", "FONTCONFIG_PATH",
+           "XDG_DATA_DIRS", "SSL_CERT_FILE", "NIX_SSL_CERT_FILE"],
+  "env": { "LANG": "C.UTF-8" },
+  "args": ["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--ozone-platform=x11",
+           "--disable-gpu", "--window-position=0,0"],
+  "preferences": {
+    "credentials_enable_service": false,
+    "signin": { "avatar_button_promo_dict": { "AvatarButtonSigninPromoShownCount": 1000 } },
+    "profile": { "password_manager_enabled": false },
+    "download": { "prompt_for_download": false, "directory_upgrade": true }
+  }
+}

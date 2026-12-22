@@ -1,0 +1,15 @@
+[package]
+name = "salsa-h264"
+description = "H.264 for RDP's AVC codecs: AVC bitmap streams, NAL units, the SPS's parse, limits and rewrite"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Pure Rust and no dependencies: the adapter, salsa frame and the browser (in WebAssembly) read the
+# same structures the same way.
+[dependencies]
+
+[lints]
+workspace = true

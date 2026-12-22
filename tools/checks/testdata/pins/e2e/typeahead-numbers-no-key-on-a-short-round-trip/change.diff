@@ -1,0 +1,37 @@
+diff --git a/web/packages/client/src/typeahead.ts b/web/packages/client/src/typeahead.ts
+--- a/web/packages/client/src/typeahead.ts
++++ b/web/packages/client/src/typeahead.ts
+@@ -14,6 +14,12 @@
+ // - Full diffs, geometry changes, screen switches, scrolling and reconnects drop everything.
+ // - Display turns on above an SRTT of 30 ms and off at 20 ms; underlining above 80 ms and off at
+ //   50 ms. Only the session's controller predicts.
++// - The controller numbers its keys and pastes (`seq`) only while predictions could be shown
++//   soon: above an SRTT of 20 ms, before the first sample, and while a numbered input is still
++//   to be judged. Each numbered input costs a diff that carries only its `echo_ack` 50 ms after
++//   the echo (and that diff's `Ack`): on a short round trip, where nothing is shown, a key costs
++//   its echo alone. An input sent without a number
++//   starts a new epoch, so predicting starts again from a confirmed one once numbers resume.
+ 
+ /** Show predictions above this SRTT… */
+ export const SRTT_TRIGGER_HIGH = 30;
+@@ -142,6 +148,20 @@ export class Typeahead {
+     else if (srtt <= FLAG_TRIGGER_LOW) this.underline = false;
+   }
+ 
++  /** Whether the controller numbers its next key or paste: while predictions could be shown soon
++   * (an SRTT above the display's lower trigger, or none yet), and while a numbered input is still
++   * to be judged. */
++  numbers(): boolean {
++    if (!this.#controller) return false;
++    const srtt = this.srttMs;
++    return srtt === null || srtt > SRTT_TRIGGER_LOW || this.predictions.length > 0 || this.waiting;
++  }
++
++  /** The controller sent a key or paste without a number: a new epoch. */
++  unnumbered(): void {
++    if (this.#controller) this.#newEpoch();
++  }
++
+   /** Whether `p` is shown now. */
+   isShown(p: Prediction): boolean {
+     return this.enabled && p.epoch <= this.confirmedEpoch;

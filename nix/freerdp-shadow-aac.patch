@@ -1,0 +1,48 @@
+FreeRDP's shadow server, made to send AAC as Windows does (AAC passthrough), when asked. With FFmpeg,
+its RDPSND server offers WAVE_FORMAT_AAC_MS, and for a client that takes it, it encodes its 50 ms of
+buffered samples (2,205 frames at 44.1 kHz) into each Wave: two or three raw AAC access units back to
+back, which no client can split without decoding them. Windows Server 2025 sends one raw AAC-LC
+access unit a wave, with no format data (probed on a real host). With SALSA_SHADOW_AAC set, this
+server offers AAC and buffers 1,024 frames for an AAC wave, which FFmpeg's encoder makes one access unit of, so that a
+client that passes AAC through meets Windows' waves on a test host. Without it, the server offers no
+AAC: PCM, as a host without AAC does, for the Opus path's tests. A test target only: the dev shell
+builds it with the patches before it, as SALSA_SHADOW_GFX_RESET's server, never on PATH.
+
+diff -ru a/channels/rdpsnd/server/rdpsnd_main.c b/channels/rdpsnd/server/rdpsnd_main.c
+--- a/channels/rdpsnd/server/rdpsnd_main.c
++++ b/channels/rdpsnd/server/rdpsnd_main.c
+@@ -445,6 +445,11 @@
+ 				context->priv->out_frames = bs;
+ 		}
+ 		break;
++		case WAVE_FORMAT_AAC_MS:
++			/* Salsa (AAC passthrough): one AAC-LC access unit a wave, as Windows sends it. FFmpeg's
++			 * encoder makes one from each 1,024 samples it is given. */
++			context->priv->out_frames = 1024;
++			break;
+ 		default:
+ 			break;
+ 	}
+diff -ru a/server/common/server.c b/server/common/server.c
+--- a/server/common/server.c
++++ b/server/common/server.c
+@@ -19,6 +19,8 @@
+ 
+ #include <freerdp/config.h>
+ 
++#include <stdlib.h>
++
+ #include <winpr/wtypes.h>
+ #include <freerdp/codec/audio.h>
+ #include <freerdp/codec/dsp.h>
+@@ -147,6 +149,10 @@
+ 		{
+ 			const AUDIO_FORMAT* format = &default_supported_audio_formats[x];
+ 
++			/* Salsa (AAC passthrough): AAC only with SALSA_SHADOW_AAC set; PCM alone otherwise. */
++			if ((format->wFormatTag == WAVE_FORMAT_AAC_MS) && !getenv("SALSA_SHADOW_AAC"))
++				continue;
++
+ 			if (freerdp_dsp_supports_format(format, TRUE))
+ 				supported_audio_formats[y++] = *format;
+ 		}

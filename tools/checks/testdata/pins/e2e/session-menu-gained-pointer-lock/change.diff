@@ -1,0 +1,34 @@
+diff --git a/web/app/src/workspace/session.tsx b/web/app/src/workspace/session.tsx
+--- a/web/app/src/workspace/session.tsx
++++ b/web/app/src/workspace/session.tsx
+@@ -595,8 +595,10 @@ function Session({
+     element.current?.close();
+     onClose(tab.key);
+   };
+-  const fullscreen = () => {
+-    element.current?.fullscreen().catch(() => {
++  const fullscreen = (pointerLock = false) => {
++    const el = element.current;
++    const entering = pointerLock ? (el as SalsaDesktopElement | null)?.lockPointer() : el?.fullscreen();
++    entering?.catch(() => {
+       toast({ kind: 'fullscreen', text: noticeText({ kind: 'fullscreen', action: 'failed', detail: null }) ?? '' });
+     });
+   };
+@@ -715,6 +717,8 @@ function Session({
+       { id: 'win', text: t('session.menu.win'), testId: 'app-session-menu-win', onSelect: () => send('Meta') },
+       { id: 'alt-tab', text: t('session.menu.alt-tab'), testId: 'app-session-menu-alt-tab', onSelect: () => send('Alt+Tab') },
+       { id: 'paste', text: t('session.menu.paste'), testId: 'app-session-menu-paste', onSelect: paste },
++      // Pointer lock (design §9): full screen, where a click on the desktop locks the pointer.
++      { id: 'pointer-lock', text: t('session.menu.pointer-lock'), testId: 'app-session-menu-pointer-lock', onSelect: () => fullscreen(true) },
+     );
+   }
+   if (open && kind === 'desktop' && details !== null && details.sound !== 'none') {
+@@ -881,7 +885,7 @@ function Session({
+               <span class="session-action-name">{t('session.agent')}</span>
+             </button>
+           )}
+-          <button type="button" class="ds-button quiet session-action" data-testid="app-session-fullscreen" ref={full} title={hint} onClick={fullscreen}>
++          <button type="button" class="ds-button quiet session-action" data-testid="app-session-fullscreen" ref={full} title={hint} onClick={() => fullscreen()}>
+             <Icon icon={maximize} />
+             <span class="session-action-name">{t('session.fullscreen')}</span>
+           </button>

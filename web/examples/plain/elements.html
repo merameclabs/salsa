@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Salsa, embedded: the plain example, with Salsa's elements</title>
+    <script type="importmap">{"imports": {"@salsa/client": "/vendor/client/salsa-client.js", "@salsa/elements": "/vendor/elements/salsa-elements.js"}}</script>
+    <link rel="stylesheet" href="/host.css">
+    <script type="module" src="/elements.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Salsa, embedded: the plain example, with Salsa's elements</h1>
+      <p>The same four things as <a href="/">the plain example</a>, each drawn by one of Salsa's elements, fed by this
+        page's backend.</p>
+    </header>
+    <main>
+      <section class="host-section" aria-labelledby="els-targets-heading">
+        <h2 id="els-targets-heading">Targets</h2>
+        <salsa-targets data-testid="els-targets"></salsa-targets>
+        <p class="host-bar"><span class="host-status" data-testid="els-session-status">idle</span></p>
+        <salsa-terminal data-testid="els-terminal" assets="/vendor/client/" hidden></salsa-terminal>
+        <salsa-desktop data-testid="els-desktop" assets="/vendor/client/" hidden></salsa-desktop>
+      </section>
+      <!-- Not a landmark of its own: <salsa-recordings>' table is a region named by its caption
+           ("Recordings"), and two landmarks of one name can't be told apart. -->
+      <section class="host-section">
+        <h2>Recordings</h2>
+        <p class="host-bar"><button type="button" data-testid="els-recordings-refresh">Refresh</button></p>
+        <salsa-recordings data-testid="els-recordings" player="els-player"></salsa-recordings>
+        <p class="host-bar"><span class="host-status" data-testid="els-player-status">idle</span></p>
+        <salsa-player id="els-player" data-testid="els-player" assets="/vendor/client/"></salsa-player>
+      </section>
+      <section class="host-section" aria-labelledby="els-confirmations-heading">
+        <h2 id="els-confirmations-heading">Waiting for you</h2>
+        <salsa-confirmations data-testid="els-confirmations" interval="2"></salsa-confirmations>
+      </section>
+      <section class="host-section" aria-label="An agent">
+        <p class="host-bar"><label>On <select data-testid="els-agent-target"></select></label></p>
+        <salsa-agent data-testid="els-agent"></salsa-agent>
+      </section>
+    </main>
+  </body>
+</html>

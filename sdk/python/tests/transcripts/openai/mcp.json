@@ -1,0 +1,129 @@
+{
+ "vendor": "openai",
+ "source": "docs: openai-agents 0.20.0's ComputerTool and openai 2.53.0's Responses types (2026-11-20)",
+ "notes": "Shell through SalsaMCPServer, then the desktop: session_open on dev-ssh, shell_run echo salsa-mcp on its handle ({{handle}}), a computer_call that clicks the image's centre, types salsa and presses Enter; then a message.",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/v1/responses",
+   "status": 200,
+   "response": {
+    "id": "resp_1",
+    "object": "response",
+    "created_at": 1763632801,
+    "model": "gpt-replay",
+    "status": "completed",
+    "parallel_tool_calls": true,
+    "tool_choice": "auto",
+    "tools": [],
+    "output": [
+     {
+      "type": "function_call",
+      "id": "fc_1",
+      "call_id": "call_f1",
+      "name": "session_open",
+      "arguments": "{\"target\": \"dev-ssh\", \"open_key\": \"openai-loop\"}",
+      "status": "completed"
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1/responses",
+   "status": 200,
+   "response": {
+    "id": "resp_2",
+    "object": "response",
+    "created_at": 1763632802,
+    "model": "gpt-replay",
+    "status": "completed",
+    "parallel_tool_calls": true,
+    "tool_choice": "auto",
+    "tools": [],
+    "output": [
+     {
+      "type": "function_call",
+      "id": "fc_2",
+      "call_id": "call_f2",
+      "name": "shell_run",
+      "arguments": "{\"handle\": \"{{handle}}\", \"cmd\": \"echo salsa-mcp\"}",
+      "status": "completed"
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1/responses",
+   "status": 200,
+   "response": {
+    "id": "resp_3",
+    "object": "response",
+    "created_at": 1763632803,
+    "model": "gpt-replay",
+    "status": "completed",
+    "parallel_tool_calls": true,
+    "tool_choice": "auto",
+    "tools": [],
+    "output": [
+     {
+      "type": "computer_call",
+      "id": "cu_3",
+      "call_id": "call_c3",
+      "status": "completed",
+      "actions": [
+       {
+        "type": "click",
+        "button": "left",
+        "x": 683,
+        "y": 384
+       },
+       {
+        "type": "type",
+        "text": "salsa"
+       },
+       {
+        "type": "keypress",
+        "keys": [
+         "ENTER"
+        ]
+       }
+      ],
+      "pending_safety_checks": []
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1/responses",
+   "status": 200,
+   "response": {
+    "id": "resp_4",
+    "object": "response",
+    "created_at": 1763632804,
+    "model": "gpt-replay",
+    "status": "completed",
+    "parallel_tool_calls": true,
+    "tool_choice": "auto",
+    "tools": [],
+    "output": [
+     {
+      "type": "message",
+      "id": "msg_4",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Done.",
+        "annotations": []
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

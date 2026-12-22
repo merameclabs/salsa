@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Writes the salsa binary's link order: `tools/idle-order [--keep]` (or `just idle-order`).
+
+The release build lays the functions the idle server runs out together at the start of its text
+(crates/salsa/build.rs says why: the measure `00.idle_pss`), in the order crates/salsa/link/idle-order.txt
+gives. This writes that file. It builds the salsa binary instrumented (`-Cprofile-generate` with
+LLVM's function-entry coverage: a byte for each function, cleared when it first runs; no
+pre-inlining, so that a function the release build keeps whole has its own byte) into
+target/idle-profile, runs it as checks/00-walking-skeleton/perf.sh does (`salsa serve --dev` on hello.toml and 200
+`salsa-dev probe hello` tickets), and reads each process's bytes from its memory (/proc/PID/mem:
+the processes are this one's children, and that build keeps the keys process dumpable,
+`SALSA_IDLE_PROFILE_BUILD`). The functions are grouped by the processes that ran them (those all
+four ran first, then those of three, of two, of one), so that each process's run of the text is
+as short as it can be.
+
+Run it when 00.perf's idle_pss nears its limit after new code on the idle path: a function the file
+doesn't name is laid out where the compiler put it, so the order goes stale as the code moves on.
+What it reads: functions written in Rust and compiled here. The standard library's (prebuilt) and
+C's (SQLite, ring) aren't instrumented, and stay where they are. The build takes 6 to 15 min; the
+run, seconds. Then compare old and new with a per-process copy of perf.sh, and commit the file.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+TARGET = os.path.join(REPO, "target", "idle-profile")
+ORDER = os.path.join(REPO, "crates", "salsa", "link", "idle-order.txt")
+HELLO = os.path.join(REPO, "checks", "00-walking-skeleton", "hello.toml")
+PROCESSES = ["serve", "keys", "edge", "dialer"]
+HASHES = re.compile(r"\[[0-9a-f]+\]")
+
+
+def build(profdir):
+    triple = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    host = re.search(r"^host: (\S+)", triple, re.M).group(1)
+    var = "CARGO_TARGET_" + host.upper().replace("-", "_") + "_RUSTFLAGS"
+    env = dict(os.environ)
+    env[var] = " ".join(
+        [
+            env.get(var, ""),
+            f"-Cprofile-generate={profdir}",
+            "-Cllvm-args=-pgo-function-entry-coverage",
+            "-Cllvm-args=-disable-preinline",
+        ]
+    )
+    env["CARGO_TARGET_DIR"] = TARGET
+    env["SALSA_IDLE_PROFILE_BUILD"] = "1"
+    # Without LTO, as the check 00.build.perf builds it before a merge: more functions stay whole, so the file
+    # names a superset of those the shipped (thin-local LTO) build keeps.
+    env["CARGO_PROFILE_RELEASE_LTO"] = "off"
+    subprocess.run(["cargo", "build", "--release", "--locked", "-p", "salsa", "-p", "salsa-dev"], env=env, check=True)
+    return os.path.join(TARGET, "release", "salsa"), os.path.join(TARGET, "release", "salsa-dev")
+
+
+def sections(binary):
+    listed = subprocess.run(["readelf", "-SW", binary], capture_output=True, text=True, check=True).stdout
+    found = {}
+    for line in listed.splitlines():
+        m = re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)", line)
+        if m:
+            found[m.group(1)] = tuple(int(m.group(i), 16) for i in (2, 3, 4))
+    return found
+
+
+def uleb(data, i):
+    value = shift = 0
+    while True:
+        byte = data[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, i
+
+
+def functions(binary):
+    """Each instrumented function's name and its counter's offset, in the binary's order."""
+    secs = sections(binary)
+    with open(binary, "rb") as f:
+
+        def read(name):
+            vaddr, offset, size = secs[name]
+            f.seek(offset)
+            return vaddr, f.read(size)
+
+        _, raw = read("__llvm_prf_names")
+        data_va, data = read("__llvm_prf_data")
+    names, i = [], 0
+    while i < len(raw):
+        size, i = uleb(raw, i)
+        packed, i = uleb(raw, i)
+        chunk = zlib.decompress(raw[i : i + packed]) if packed else raw[i : i + size]
+        i += packed or size
+        names += chunk.split(b"\x01")
+        while i < len(raw) and raw[i] == 0:
+            i += 1
+    by_ref = {struct.unpack("<Q", hashlib.md5(n).digest()[:8])[0]: n.decode() for n in names}
+    counters_va, _, counters_size = secs["__llvm_prf_cnts"]
+    # One record per function; its name's MD5 at 0 and its counter, relative to the record, at 16
+    # (LLVM's raw profile, versions 8 on). Function-entry coverage gives each function one byte.
+    record = len(data) // len(names)
+    if record * len(names) != len(data) or counters_size != len(names):
+        sys.exit(f"idle-order: {len(names)} names, {len(data)} B of records and {counters_size} B of counters: not a layout this reads")
+    found = []
+    for k in range(len(names)):
+        ref, _, relative = struct.unpack_from("<QQq", data, k * record)
+        found.append((by_ref[ref].split(";", 1)[-1], data_va + k * record + relative - counters_va))
+    return found, counters_va, counters_size
+
+
+def children(pid):
+    found = []
+    for task in os.listdir(f"/proc/{pid}/task"):
+        with open(f"/proc/{pid}/task/{task}/children") as f:
+            found += [int(c) for c in f.read().split()]
+    return found
+
+
+def counters(pid, binary, counters_va, size):
+    real = os.path.realpath(binary)
+    with open(f"/proc/{pid}/maps") as f:
+        base = next(int(line.split("-")[0], 16) for line in f if line.split()[2:3] == ["00000000"] and line.rstrip().endswith(real))
+    with open(f"/proc/{pid}/mem", "rb") as m:
+        m.seek(base + counters_va)
+        return m.read(size)
+
+
+def run(binary, dev, state):
+    """Starts salsa serve as perf.sh does, and returns each process's counters."""
+    found, counters_va, size = functions(binary)
+    with open(os.path.join(state, "stderr"), "w") as err:
+        serve = subprocess.Popen(
+            [binary, "serve", "--dev", "--listen", "127.0.0.1:0", "--state-dir", state, "--web-root", os.path.join(REPO, "web", "dist"), "--config", HELLO],
+            stdout=subprocess.PIPE,
+            stderr=err,
+            text=True,
+        )
+    try:
+        swp = None
+        for line in serve.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("event") == "listening":
+                swp = event["swp"]
+                break
+        if swp is None:
+            sys.exit(f"idle-order: salsa serve didn't start (its stderr: {state}/stderr)")
+        subprocess.run([dev, "probe", "hello", "--url", swp, "--insecure", "--target", "hello", "--count", "200", "--json"], check=True, stdout=subprocess.DEVNULL)
+        ran = {}
+        for pid in [serve.pid, *children(serve.pid)]:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                name = f.read().split(b"\0")[1].decode()
+            bytes_ = counters(pid, binary, counters_va, size)
+            ran[name] = [n for n, offset in found if bytes_[offset] == 0]
+            print(f"idle-order: {name} ran {len(ran[name])} of {len(found)} functions", file=sys.stderr)
+    finally:
+        serve.send_signal(signal.SIGTERM)
+        serve.wait(timeout=30)
+    missing = set(PROCESSES) - set(ran)
+    if missing:
+        sys.exit(f"idle-order: no counters from {', '.join(sorted(missing))}")
+    return [n for n, _ in found], ran
+
+
+def demangle(names):
+    out = subprocess.run(["c++filt"], input="\n".join(names) + "\n", capture_output=True, text=True, check=True).stdout
+    return [HASHES.sub("", d) for d in out.split("\n")[: len(names)]]
+
+
+def order(names, ran):
+    """The keys of the functions that ran, grouped by the processes that ran them."""
+    who = {}
+    for process, functions in ran.items():
+        for n in functions:
+            who.setdefault(n, set()).add(process)
+    place = {n: i for i, n in enumerate(names)}
+    hot = sorted(who, key=lambda n: (-len(who[n]), sorted(PROCESSES.index(p) for p in who[n]), place[n]))
+    keys, seen = [], set()
+    for d in demangle(hot):
+        k = hashlib.sha256(d.encode()).hexdigest()[:16]
+        if k not in seen:
+            seen.add(k)
+            keys.append(k)
+    return keys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--keep", action="store_true", help="keep the run's state directory")
+    parser.add_argument("--bin", nargs=2, metavar=("SALSA", "SALSA_DEV"), help="run these, built as this builds them, instead of building")
+    args = parser.parse_args()
+    profdir = tempfile.mkdtemp(prefix="idle-order-")
+    state = tempfile.mkdtemp(prefix="idle-order-state-")
+    try:
+        binary, dev = args.bin or build(profdir)
+        names, ran = run(binary, dev, state)
+        keys = order(names, ran)
+        with open(ORDER, "w") as f:
+            f.write("\n".join(keys) + "\n")
+        print(f"idle-order: {len(keys)} functions in {os.path.relpath(ORDER, REPO)}", file=sys.stderr)
+    finally:
+        shutil.rmtree(profdir, ignore_errors=True)
+        if args.keep:
+            print(f"idle-order: the run's state is in {state}", file=sys.stderr)
+        else:
+            shutil.rmtree(state, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

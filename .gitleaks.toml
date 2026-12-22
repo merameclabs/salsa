@@ -1,0 +1,117 @@
+# gitleaks' configuration: its default rules, and the fixtures this repository holds on purpose.
+#
+#   gitleaks dir --no-banner --redact .
+#
+# Each allowlist below names one kind of fixture and says what it is. An entry is as narrow as the
+# fixture: a file, or a file and the text in it. A finding anywhere else is a finding.
+title = "Salsa"
+
+[extend]
+useDefault = true
+
+# Build output, which git ignores and `gitleaks dir` reads all the same: compiled crates carry
+# their dependencies' test keys, and the packages' bundles repeat their sources.
+[[allowlists]]
+description = "Build output (git-ignored)"
+paths = [
+  '''(^|/)target/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)web/dist/''',
+  '''(^|/)web/packages/[^/]+/dist/''',
+]
+
+# PASETO's official v4 test vectors (testdata/paseto/LICENSE): their keys are published.
+[[allowlists]]
+description = "PASETO v4 test vectors"
+paths = ['''(^|/)testdata/paseto/v4\.json$''']
+
+# RFC 9449's example DPoP proofs (testdata/dpop/NOTICE).
+[[allowlists]]
+description = "RFC 9449's example proofs"
+paths = ['''(^|/)testdata/dpop/rfc9449\.json$''']
+
+# The vendored sspi crate's own test identity (its `mod tests`), as upstream publishes it.
+[[allowlists]]
+description = "sspi's upstream test key"
+targetRules = ["private-key"]
+paths = ['''(^|/)vendor/sspi/src/pku2u/mod\.rs$''']
+
+# The Teams tests' token: signed by a key made for the test (`kid` "test-key"), for the audience
+# "app-1"; the file holds that key's public half only.
+[[allowlists]]
+description = "The Teams tests' token"
+targetRules = ["jwt"]
+paths = ['''(^|/)crates/salsa-edge/src/teams/test-token\.json$''']
+
+# The released API's record: SHA-256 hashes of its files.
+[[allowlists]]
+description = "Hashes of the released API's files"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)api/released/release\.json$''']
+
+# RFC 6455's sample Sec-WebSocket-Key ("the sample nonce"), which the checks' hand-made WebSocket
+# handshakes send.
+[[allowlists]]
+description = "RFC 6455's sample Sec-WebSocket-Key"
+targetRules = ["generic-api-key"]
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
+
+# The example host-key fingerprint of the operator guide's `salsa target add`, which the checks
+# and the store's tests use as their pin too. A fingerprint is of a public key.
+[[allowlists]]
+description = "The example host-key fingerprint"
+targetRules = ["generic-api-key"]
+regexes = ['''^R5rP/6FhSz8C0UPf7ZfNM2/KxLPVSQBgzSlJvvO4kIg$''']
+
+# An SSH public key in the Guacamole import's tests (a host-key line to take a pin from).
+[[allowlists]]
+description = "A public host key in a test"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)crates/salsa-control/src/guacamole/tests\.rs$''']
+regexes = ['''^AAAAC3NzaC1lZDI1NTE5AAAAIEaeeM/ilTcbn/RLr9b16yN9PvSW/DW3C0w0m7aBxJS/$''']
+
+# The Guacamole JSON tests' made-up key and password.
+[[allowlists]]
+description = "Made-up credentials in the Guacamole JSON tests"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(^|/)crates/salsa-control/src/guacamole/json/tests\.rs$''',
+  '''(^|/)crates/salsa-edge/src/guacamole_json/tests\.rs$''',
+]
+regexes = ['''^00112233445566778899aabbccddeeff\.$''', '''^rdp-pass-0123456789abcdef$''']
+
+# Guacamole's documented user-mapping.xml example: the MD5 of "password".
+[[allowlists]]
+description = "The MD5 of \"password\" in Guacamole's example user mapping"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)crates/salsa-control/testdata/guacamole/user-mapping\.xml$''']
+regexes = ['''^5f4dcc3b5aa765d61d8327deb882cf99$''']
+
+# Not secrets at all, which the generic rule takes for one because a "key" or "password" is near:
+# a key chord no keyboard has, a check's name, an object store's key layout, and the head of a
+# VAPID header a test looks for (a JWT's header and no more).
+[[allowlists]]
+description = "Words the generic rule takes for a secret"
+targetRules = ["generic-api-key"]
+regexes = [
+  '''^ctrl\+nosuchkey$''',
+  '''^16\.rec\.failclosed$''',
+  '''^PREFIX/(recordings/ID|anchors)/OFFSET$''',
+  '''^eyj0exaioijkv1qilcjhbgcioijfuzi1nij9\.$''',
+]
+
+# Code that looks for a PEM file's first line, with no key after it.
+[[allowlists]]
+description = "A PEM header named in code, with no key"
+condition = "AND"
+targetRules = ["private-key"]
+regexTarget = "match"
+paths = [
+  '''(^|/)crates/salsa-control/src/oauth/client\.rs$''',
+  '''(^|/)sdk/python/src/salsa_sdk/_auth\.py$''',
+  '''(^|/)web/packages/sdk/src/auth\.ts$''',
+]
+regexes = ['''^-----BEGIN PRIVATE KEY-----[`"(]''']

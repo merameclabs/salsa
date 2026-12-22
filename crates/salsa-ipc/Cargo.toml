@@ -1,0 +1,30 @@
+[package]
+name = "salsa-ipc"
+description = "Messages between Salsa's processes: the supervisor, the edge, the dialer and the adapters"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+nix.workspace = true
+postcard.workspace = true
+rustix.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-seqpacket.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# GfxProfile's serde names, as the edge's config and stats write them.
+serde_json.workspace = true
+# `pause`'s tests run on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }

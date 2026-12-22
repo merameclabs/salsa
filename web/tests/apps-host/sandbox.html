@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>apps-host sandbox</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      iframe {
+        border: 0;
+        width: 100%;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      // The sandbox proxy (MCP Apps' web hosts): on its own origin, with the resource's CSP as its
+      // header, it writes the view's HTML into an inner iframe (so the view's origin is this one's)
+      // and relays JSON-RPC messages between the view and the host page, both ways.
+      const inner = document.createElement('iframe');
+      inner.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+      document.body.appendChild(inner);
+      let hostOrigin = null;
+      window.addEventListener('message', (event) => {
+        if (event.source === window.parent) {
+          const m = event.data;
+          if (m && m.method === 'ui/notifications/sandbox-resource-ready') {
+            hostOrigin = event.origin;
+            let html = String(m.params.html);
+            // ?no-webcodecs=1: the view runs where VideoDecoder is missing.
+            if (m.params.noWebcodecs) {
+              const strip = '<script>delete window.VideoDecoder<\/script>';
+              html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => h + strip) : strip + html;
+            }
+            const doc = inner.contentDocument;
+            doc.open();
+            doc.write(html);
+            doc.close();
+            return;
+          }
+          if (inner.contentWindow) inner.contentWindow.postMessage(m, '*');
+        } else if (event.source === inner.contentWindow) {
+          if (event.data && event.data.method === 'ui/notifications/size-changed') {
+            inner.style.height = `${Number(event.data.params?.height) || 0}px`;
+          }
+          window.parent.postMessage(event.data, hostOrigin ?? '*');
+        }
+      });
+      window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/sandbox-proxy-ready', params: {} }, '*');
+    </script>
+  </body>
+</html>

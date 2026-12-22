@@ -1,0 +1,8 @@
+view.ts:5
+view.ts:9
+view.ts:17
+view.tsx:9
+view.tsx:11
+view.tsx:12
+view.tsx:15
+view.tsx:17

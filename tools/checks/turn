@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Runs a command holding the machine's lock, when the machine has one: turn [--alone] --why TEXT -- CMD…
+#
+# An optional lock for a machine that runs several heavy jobs at once. Heavy runs (`just gate`,
+# `just e2e`, a browser walk, a measure) load the whole machine, and two side by side time each
+# other. On a machine that several checkouts share, GATE_TURN names a command that serializes them,
+# with this interface:
+#
+#   $GATE_TURN --why TEXT [--alone] -- CMD…     runs CMD holding the lock, and exits as it does
+#   $GATE_TURN --why TEXT [--alone] --hold      prints `held` once it has the lock, and gives it
+#                                               back when its stdin closes
+#
+# `--alone` asks for the machine to itself (a measure of time). With GATE_TURN unset there is no
+# lock and CMD just runs: that is the default, and right for a machine with one checkout. This
+# script is the first form; a tool that holds the lock for its own life uses the second itself.
+#
+# Under a holder, GATE_TURN_HELD is set, and nothing is taken again: whoever takes the lock sets
+# it for what it runs, as this does.
+set -euo pipefail
+args=()
+while (($#)); do
+  case $1 in
+  --alone) args+=(--alone) ;;
+  --why)
+    args+=(--why "${2:?turn: --why takes a text}")
+    shift
+    ;;
+  --)
+    shift
+    break
+    ;;
+  *)
+    echo "usage: turn [--alone] --why TEXT -- CMD…" >&2
+    exit 2
+    ;;
+  esac
+  shift
+done
+(($#)) || {
+  echo "usage: turn [--alone] --why TEXT -- CMD…" >&2
+  exit 2
+}
+if [[ -z ${GATE_TURN:-} || -n ${GATE_TURN_HELD:-} ]]; then
+  exec "$@"
+fi
+read -r -a hook <<<"$GATE_TURN"
+GATE_TURN_HELD=1 exec "${hook[@]}" "${args[@]}" -- "$@"

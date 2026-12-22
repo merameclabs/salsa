@@ -1,0 +1,45 @@
+FreeRDP's shadow server, made to reset its graphics pipeline in-channel when a client re-advertises
+its GFX capabilities, as Windows does from GFX 10.3 (docs/PLAN.md §5.1). FreeRDP
+3.32.2 confirms a second CapabilitiesAdvertise and repaints on the surface it already has, with no
+ResetGraphics and no CreateSurface. With this patch the next update after a second confirm sends
+ResetGraphics, CreateSurface, MapSurfaceToOutput and a whole frame, which is what a client that
+resets everything at the confirm needs. A test target only: the dev shell exposes it as
+SALSA_SHADOW_GFX_RESET for `salsa-dev testenv rdp --gfx-reset`, never on PATH.
+
+diff -ru a/include/freerdp/server/shadow.h b/include/freerdp/server/shadow.h
+--- a/include/freerdp/server/shadow.h
++++ b/include/freerdp/server/shadow.h
+@@ -141,6 +141,7 @@
+ 		UINT32 resizeHeight;
+ 		BOOL areGfxCapsReady; /** @since version 3.3.0 */
+ 		RDPGFX_CAPSET confirmedCaps; /** @since version 3.25.0 */
++		BOOL gfxResetPending; /* a re-advertise resets the graphics pipeline, as Windows does from 10.3 */
+ 	};
+ 
+ 	struct rdp_shadow_server
+diff -ru a/server/shadow/shadow_client.c b/server/shadow/shadow_client.c
+--- a/server/shadow/shadow_client.c
++++ b/server/shadow/shadow_client.c
+@@ -908,6 +908,9 @@
+ 	WINPR_ASSERT(pdu);
+ 
+ 	WINPR_ASSERT(context->CapsConfirm);
++	/* A second CapsAdvertise resets the pipeline: the next update re-creates the surface. */
++	if (client->areGfxCapsReady)
++		client->gfxResetPending = TRUE;
+ 	UINT rc = context->CapsConfirm(context, pdu);
+ 	client->areGfxCapsReady = (rc == CHANNEL_RC_OK);
+ 	client->confirmedCaps = *pdu->capsSet;
+@@ -2315,6 +2318,12 @@
+ 	{
+ 		if (pStatus->gfxOpened && client->areGfxCapsReady)
+ 		{
++			if (client->gfxResetPending)
++			{
++				pStatus->gfxSurfaceCreated = FALSE;
++				client->gfxResetPending = FALSE;
++			}
++
+ 			/* GFX/h264 always full screen encoded */
+ 			nWidth = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
+ 			nHeight = freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);

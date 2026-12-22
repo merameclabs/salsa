@@ -1,0 +1,316 @@
+# The old page's tests, each spec file and the titles of its tests, as they were when the work of
+# moving them to the app began. checks/old-page/old-page-tests.py fails when a listed test is gone
+# or skipped, and when a file marked `moved` opens the old page.
+#
+# Moving a file: each of its tests opens the app and asks what it asked before, under the same
+# title (no test deleted, skipped, renamed or loosened; no retry and no longer fixed wait). The
+# app's test hook is `window.__salsaAppTest` (web/tests/test-hook.ts): the old page's
+# `__salsaTest` for each session element, which app-helpers.ts's `hookOf(page, which)` reaches, and
+# app-helpers.ts has the rest (`openAppShell`, `typeLine`, `screenText`, `copiedJoinLink`, …). Then
+# add ` moved` after the file's name here, and say in the change which tests ask the old page's
+# layout's promise of the app in another way. A file whose tests never opened the old page (their
+# pages are an embedder's or an MCP Apps host's) is marked ` never-old-page` instead, and held to
+# the same rule. Every file is marked, and the old page is gone: its test ids
+# are kept in old-page-ids.txt, and the check fails if its files, or its hook in a test, come back.
+# A moved file, and the helpers it reaches, use a server's root (`salsaUrl()`, …) only in the app's
+# URL: through `appUrl`, `joinUrl`, `openTarget` or `openAppShell`, as `${root}/app…` or
+# `${root}/api/…`, or as an `origin:` (the check's docstring says why).
+#
+# FILE [moved | never-old-page]
+#   TITLE (a describe's titles first, joined with " › ")
+
+agents.spec.ts moved
+  an agent is killed and lifted from the page
+  a killed agent's confirmation is withdrawn
+auth-prompts.spec.ts moved
+  keyboard-interactive prompts show in a dialog with their echo flags, and the answers open the session
+  each round of prompts gets its own answers
+  a wrong answer fails the session with auth_failed
+  an unanswered prompt times out with auth_timeout
+  cancelling a prompt closes the session
+  prompt text is shown as plain text
+  a vaulted password logs in with no prompt and never reaches the page
+confirm.spec.ts moved
+  a held action is confirmed from the page
+  the confirm view declines an action
+  an agent's text is shown as text
+connectors.spec.ts moved
+  a connector token is shown once and works at /mcp
+  revoking a connector token ends it
+  consent can narrow an app's targets
+desktop-audio-perf.spec.ts moved
+  audio latency, underruns and bitrate @audio-perf
+desktop-audio.spec.ts moved
+  an rdp desktop plays the target's sound over WebTransport datagrams
+  over WSS the sound comes on the main stream with a deeper buffer
+  a lost datagram is rebuilt from the next frame's red copy
+  a sound that stops plays out its last frame, and leaves the buffer empty
+  Mute silences the sound and stays on after a reload
+  a viewer's toolbar holds Mute alone, and a muted viewer can unmute
+  the page's playout delay reaches the adapter's confirms
+  a page that joins at load makes its sound there, and a click into the desktop starts it
+  a vnc desktop shows no sound controls
+  pointer motion goes on datagrams over WebTransport, presses and releases on the stream
+  over WSS every Pointer goes on the stream, numbered from 1
+desktop-broker.spec.ts moved
+  a desktop over V through the GPU broker shows the X screen's colours
+  desktops share one GPU broker, and its surfaces are zeroed before reuse
+desktop-clipboard.spec.ts moved
+  pasting sends the local clipboard to a vnc desktop before the keystroke
+  text selected in the desktop reaches the local clipboard
+  a copy chord takes the desktop's next text
+  where the browser refuses the write, a toast offers the text
+  a to-remote target blocks the desktop's text, with a notice
+  a from-remote target blocks a paste, with a notice
+  an rdp desktop without a clipboard channel says so
+desktop-epochs.spec.ts moved
+  a passthrough primary away past its grace returns to passthrough at the next Epoch
+  a full primary that lost its WebGL context returns to passthrough at the next Epoch
+desktop-h264-perf.spec.ts moved
+  AVC420 passthrough client cost at 1080p @h264-perf
+desktop-h264.spec.ts moved
+  an AVC420 desktop passes H.264 through to the page
+  an AVC444 desktop draws its main view
+  a full primary on H.264 returns to passthrough at the next Epoch with a new decoder
+  a reclaimed H.264 decoder loses the picture, and the primary comes back at the next Epoch
+desktop-hidpi.spec.ts moved
+  at device pixel ratio 2 an rdp desktop is asked for in device pixels, at scale 200
+  at device pixel ratio 2 the canvas shows each desktop pixel on one device pixel (V)
+  at device pixel ratio 2 the canvas shows each desktop pixel on one device pixel (passthrough)
+  at device pixel ratio 2 a click lands on the desktop pixel under it
+  at device pixel ratio 2 the cursor is an image-set at 2x with its hot spot in CSS pixels
+  a vnc desktop at device pixel ratio 2 keeps one CSS pixel a desktop pixel
+desktop-input.spec.ts moved
+  composed text reaches a vnc desktop: accents, CJK and emoji
+  an rdp desktop takes typing in translated mode by default
+  the toolbar sends Ctrl+Alt+Del, Win and Alt+Tab to the X server
+  the escape chord moves focus out of the desktop, and the hint names it
+  a viewer's escape chord moves focus out of the desktop, which has no toolbar
+  the escape chord moves focus out of a terminal
+  a drag holds its button from the press to the release
+  leaving the page with a desktop open asks first
+desktop-interop.spec.ts moved
+  the manifest lists the Windows hosts' fixtures: four or more Text ones, and one or more with H.264
+  the compositor equals salsa frame frame by frame on the Windows hosts' Text fixtures: server2016-text.sgfx
+  the compositor equals salsa frame frame by frame on the Windows hosts' Text fixtures: server2019-text.sgfx
+  the compositor equals salsa frame frame by frame on the Windows hosts' Text fixtures: server2022-text.sgfx
+  the compositor equals salsa frame frame by frame on the Windows hosts' Text fixtures: server2025-drag-text.sgfx
+  the compositor equals salsa frame frame by frame on the Windows hosts' Text fixtures: server2025-text.sgfx
+  the Windows hosts' H.264 fixtures draw within 33 dB of salsa frame in the page: server2016-gpo-video.sgfx
+  the Windows hosts' H.264 fixtures draw within 33 dB of salsa frame in the page: server2022-gpo-video.sgfx
+  the Windows hosts' H.264 fixtures draw within 33 dB of salsa frame in the page: server2025-gpo-video.sgfx
+desktop-kerberos.spec.ts moved
+  a kerberos rdp target opens in the browser, and its login is kerberos
+  a target that asks shows the sign-in dialog and opens with the person's own account
+  a wrong password at the sign-in dialog ends the open with auth_failed
+desktop-keyboard.spec.ts moved
+  a detected layout opens an rdp desktop in physical mode with that layout
+  with no layout detected an rdp desktop stays translated, and the setting overrides detection
+  the lock states reach an rdp desktop when it takes focus
+  a second target clicked while the first opens changes nothing
+  Windows AltGr types its character on a vnc desktop, with no Control
+  with Cmd as Ctrl, Meta+C interrupts a command on a vnc desktop
+  on an Apple platform, a key pressed under Cmd is released with it
+  full screen locks the keyboard, and the escape chord leaves it
+  the Paste button sends the local clipboard, then Shift+Insert
+  without clipboard permission the Paste button says so and sends nothing
+desktop-lifecycle-perf.spec.ts moved
+  client cost while hidden and away on a 1080p Progressive office stream @lifecycle-perf
+desktop-lifecycle.spec.ts moved
+  a passthrough primary that resumes within the replay bound continues over passthrough
+  a lean session resumes over passthrough after a drop
+  a hidden page keeps its picture current and presents it at once when shown
+  a passthrough primary away past its grace comes back over V in full
+  a lean session away past its grace suppresses the target's output and comes back over passthrough
+  a V viewer away past its grace gets a key frame when shown
+  a reclaimed video decoder restarts from a key frame instead of failing the session
+  a lost WebGL context continues over V in full and ends a lean session as display_lost
+desktop-passthrough-perf.spec.ts moved
+  passthrough first frame and key-to-present @pt-perf
+  passthrough client cost on a 1080p Progressive office stream @pt-perf
+desktop-passthrough.spec.ts moved
+  an rdp desktop opens over passthrough and is the X screen exactly
+  the passthrough canvas shows every present, and again after a reopen
+  Progressive over passthrough equals salsa frame's picture
+  the compositor equals salsa frame frame by frame on the fixtures
+  a passthrough primary that resumes without its picture continues over V
+  a viewer who joins a passthrough session gets V while the primary keeps passthrough
+  a lean session runs passthrough alone, refuses a join and ends when its primary closes it
+desktop-perf.spec.ts moved
+  desktop first frame and key-to-present latency @desktop-perf
+desktop-playback-perf.spec.ts moved
+  desktop playback: ready, seeks and presents on a 1080p Progressive office recording @play-perf
+desktop-playback.spec.ts moved
+  a vnc desktop's recording plays back to its last picture, and pauses while the page is hidden
+  seeking shows the picture the recording held at that moment
+  an rdp passthrough recording plays back to the live session's last picture
+  an H.264 recording plays back with its colours
+  a recording's sound plays at 1x to 8x in step with the picture, and not at 16x
+  an agent's desktop recording lists its calls, and a click seeks to one
+  the recorded pointer is drawn where it was
+  a tampered desktop recording shows an error and draws nothing
+desktop-rdp-perf.spec.ts moved
+  RDP first frame and key-to-present over V @rdp-perf
+desktop-rdp.spec.ts moved
+  an rdp desktop opens over V and takes typing as scancodes
+  an rdp desktop that sends Progressive shows over V and takes typing
+  pointer moves, buttons and the wheel reach the rdp desktop at their position
+  keys held when the page loses focus are released in an rdp session
+  a viewer who joins an rdp session sees it over V and can't type into it
+  a dropped connection resumes an rdp session from a key frame
+  an rdp target refuses ?egress=rects
+desktop-resize.spec.ts moved
+  the desktop follows the window once a resize ends
+  full screen resizes the desktop to the screen, and leaving it resizes it back
+  a viewer's page never resizes the session
+  a host without display control keeps its size, and typing still works
+  a vnc desktop follows the window in CSS pixels once a resize ends
+  a vnc session's Resizes are its own, after an rdp one on the same page sent some
+desktop-video-perf.spec.ts moved
+  V first frame, key-to-present against rects, and text legibility @video-perf
+desktop-video.spec.ts moved
+  a vnc desktop opens over V, shows egress: v, and takes typing
+  with ?egress=rects the desktop stays lossless
+  a viewer who joins over V starts from a key frame
+  a dropped connection resumes over V from a key frame
+  the V stream follows the server's resize
+  a browser without H.264 in WebCodecs falls back to rects
+  a desktop larger than H.264 allows is scaled to fit
+desktop-watch.spec.ts moved
+  a viewer who joins sees a still at once, then video, and the opener's stream doesn't restart
+  a viewer with ?egress=stills sees the desktop as stills
+  the opener sees who is watching, and a banner when someone joins
+desktop.spec.ts moved
+  a vnc target opens as a desktop whose pixels equal the X server's screenshot
+  pointer moves, buttons and the wheel reach the X server at their position
+  typing reaches the desktop's shell, and keys held when the page loses focus are released
+  the desktop follows the server's resize
+  a dropped connection resumes and repaints the desktop
+  a viewer who joins sees the desktop and can't type into it
+  a closed desktop session's recording is listed with a Play link
+  input pauses while a desktop session's recording is behind
+embed-perf.spec.ts never-old-page
+  embedded terminals' and desktops' first picture, from connect @embed-perf
+embed.spec.ts never-old-page
+  a page on another origin shows a terminal through the packages, with a ticket from its backend @embed
+  a page on another origin shows a vnc desktop, and its pointer and keys reach the desktop @embed
+  the elements' attributes, events and methods @embed
+  the elements add nothing to the host page: no style, no global, and workers from the assets base @embed
+  a host page's strict CSP and Trusted Types hold with the elements @embed
+  an embedded session that the backend's ticket can't open reports its error @embed
+  a close while connecting, or an assets base that doesn't serve the files, ends the attempt @embed
+  a terminal element on a desktop target ends with wrong_kind, and closes the session @embed
+history.spec.ts moved
+  a gap marker opens the lines it skipped
+  an ended session's gap marker points to its recording
+  an agent session's recording plays as a transcript
+identity.spec.ts moved
+  signs in through the identity provider and opens a permitted target
+  shows each user only the targets their roles allow
+  signs out and back in
+  shows why a sign-in failed
+  a same-site page can't use the session
+  a cross-site page can't frame Salsa
+  trusted types block HTML injection, and the app raises no CSP violations
+  dev mode needs no sign-in
+live-view-perf.spec.ts never-old-page
+  live view first picture and frame rate @live-view-perf
+live-view.spec.ts moved
+  an MCP Apps host shows an agent's desktop live, and Pause stops the agent
+  Take over opens Salsa's page, and the live view is hidden until the hand-back
+  request_human shows the request in the host and in Salsa's page, and the agent hears lease_returned
+  the live view falls back to stills without WebCodecs
+oauth.spec.ts moved
+  a consent request shows the app and returns a code after sign-in
+  denying a consent request returns access_denied
+  connected apps lists a grant and revokes it
+  connected apps follows a consent given in another tab
+passkeys.spec.ts moved
+  registers a passkey and signs in with it alone
+  lists passkeys and removes one, which then can't sign in
+  a passkey sign-in can't be replayed
+  another user can't remove someone's passkey
+  dev mode offers no passkeys
+recordings.spec.ts moved
+  a closed session is listed and plays back
+  seeking shows the screen at that moment
+  a live session is listed as live
+  a tampered recording shows an error and doesn't play
+  input pauses while the recording is behind, and the page says so
+s4-perf.spec.ts moved
+  measures echo and predicted echo in the browser @t3
+  measures main-thread long tasks with screen-reader mode on @sr-perf
+screen-reader.spec.ts moved
+  screen-reader mode is off until the user turns it on
+  screen-reader mirror rows match the terminal
+  screen-reader live region announces new output once
+  screen-reader mirror follows the alternate screen
+skeleton.spec.ts moved
+  connects and shows the negotiated protocol
+  loads with no CSP violations or console errors
+  stays connected across heartbeats
+t4-perf.spec.ts moved
+  an ssh terminal's first paint and a kerberos rdp desktop's first present, from the click @t4-perf
+terminal-client.spec.ts moved
+  programs' colours reach the browser
+  palette black renders black
+  the terminal recovers when its emulator crashes
+terminal-fidelity.spec.ts moved
+  clicks reach a program in mouse mode
+  shift-drag selects locally in mouse mode
+  wheel sends arrow keys on the alternate screen
+  focus changes reach a program that asks for them
+  key releases reach a program in kitty mode
+  a blocked side effect shows a notice
+  an allowed clipboard write reaches the clipboard
+  queries see the browser's theme and cell size
+  blinking text blinks
+  vttest's mouse tracking marks the clicked cell
+  vttest screens match the gateway in the browser
+terminal-sync.spec.ts moved
+  second viewer sees the same screen
+  resumes after a dropped connection without duplicating output
+  seq 1 300 reaches the scrollback whole
+  ctrl-c stops a flood
+  browser screen matches the gateway snapshot
+  viewer input is ignored
+  measures main-thread long tasks during a flood @perf
+terminal.spec.ts moved
+  lists the configured targets
+  runs a command and shows its output
+  resizes the remote pty
+  shows the exit status when the shell exits
+  reports a host key mismatch
+tickets.spec.ts moved
+  the page connects only when it launches, with a ticket from a one-time code
+  the proof-of-possession key can't be exported
+  a dropped connection resumes with a fresh ticket and the same key
+  a join link joins with a ticket of its own
+  a page whose sign-in ended can't launch
+transport-perf.spec.ts moved
+  the race's choice, the fallback's cost and a terminal's open over each transport @transport-perf
+transport.spec.ts moved
+  a terminal opens over WebTransport and takes typing
+  with ?transport=wss the page stays on WSS
+  a vnc desktop opens over WebTransport, over V
+  with ?egress=rects a vnc desktop stays lossless over WebTransport
+  a dropped WebTransport connection resumes its session
+  a viewer on WSS joins a session opened over WebTransport
+  where UDP is dropped the page falls back to WSS
+typeahead.spec.ts moved
+  typeahead shows predictions underlined before the echo
+  typeahead predictions give way to the confirmed echo
+  typeahead rolls back a misprediction
+  typeahead never shows a no-echo password
+  typeahead stays off below 30 ms and for viewers
+watch.spec.ts moved
+  a person watches an agent's desktop, takes over and hands it back
+  a person watches an agent's terminal job, takes over and hands it back
+  a person's own terminal and desktop keep a usable size beside a full Agents box
+  an agent's sessions coming and going never resize a person's terminal
+  a watcher sees where the agent's pointer is
+  another user sees and controls none of an agent's sessions
+zz-live-view-states.spec.ts moved
+  an ssh session's view keeps Pause after a hand-back, and drops a request once its time has run out
+  a failed call shows its error alone
+  a view drops the agent's request when its session ends, and notes one its lost connection can't follow

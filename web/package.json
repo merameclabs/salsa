@@ -1,0 +1,39 @@
+{
+  "name": "salsa-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Salsa browser client",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "codecs": "node scripts/codecs.mjs",
+    "build": "npm run codecs && npm -w @salsa/client run build && npm -w @salsa/elements run build && npm -w @salsa/api run build && npm -w @salsa/sdk run build && node scripts/build-dist.mjs vite.live-view.config.ts:mcp-app vite.app.config.ts:app",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p app && npm -w @salsa/client run typecheck && npm -w @salsa/elements run typecheck && npm -w @salsa/api run typecheck && npm -w @salsa/sdk run typecheck",
+    "test": "node --test \"src/**/*.test.ts\" \"packages/*/src/**/*.test.ts\" \"app/src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "lint:messages": "node scripts/messages-lint.mjs app/src",
+    "e2e": "playwright test",
+    "api": "node scripts/api-report.mjs write packages/client && node scripts/api-report.mjs write packages/elements",
+    "api:check": "node scripts/api-report.mjs check packages/client && node scripts/api-report.mjs check packages/elements"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/node": "24.19.2",
+    "axe-core": "4.14.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.5"
+  },
+  "dependencies": {
+    "@salsa/api": "0.23.0",
+    "@salsa/client": "0.2.0",
+    "@salsa/elements": "0.2.0",
+    "preact": "11.2.0"
+  },
+  "workspaces": [
+    "packages/client",
+    "packages/elements",
+    "packages/api",
+    "packages/sdk"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+ "jwk": {
+  "kty": "RSA",
+  "use": "sig",
+  "kid": "test-key",
+  "n": "4YByRuOY-DU6s5HXZ311YHg-gg1yBFipt2HLA_lsdzlh06aE26Tqj46ChVVlmPpr6FIoGtwkxHNQgFt5Sg485vtvJllkYd8KuM4_8aLVPC5obwKtKrFMe5sEjegiqQtb2Q8Y9rz6nH6SFbgO35PlM8-4m2B7q5h9Lx6uCkqWJNEjvxarwoVxSOhRAePbXPk3epGI65y2SdqcVKn1yDPiCWGj_8uC6SMxNn3NDALnTdzDe47mQBOyMG6_yV-tyI7TLflfc_UBv-b0CmSOB4cYF_x-0MNwHYWMnV3lAqjlcDh2sNjquBZA2OkFPs1WqZiGVhCM65gzCIVw8YKJhxek9Q",
+  "e": "AQAB",
+  "endorsements": [
+   "msteams"
+  ]
+ },
+ "token": "eyJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2V5IiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2FwaS5ib3RmcmFtZXdvcmsuY29tIiwiYXVkIjoiYXBwLTEiLCJleHAiOjIwMDAwMDAwMDAsIm5iZiI6MTcwMDAwMDAwMCwic2VydmljZXVybCI6Imh0dHBzOi8vc21iYS50cmFmZmljbWFuYWdlci5uZXQvYW1lci8ifQ.dKzu9mtGRDIYKBGts4YY70GWP7cVxezkN0wKh7lyyNMjz5KNCNBntmft1qWZtPFkDi-e1f7E2LEk5bfiPRhXM6-OOMU1XRM73_IZjiV4BKlDzJJYGsKPuHbMMOnNUol6BiAjNZ-rVTFzxQQXEo3uldqKyDCiab-ZN6PS4JuRsyGeEwjUC2Ya94odgCTSY6BHzewViqWENDWSnE-gs8ouPPtqpflcs8rUvGynGfxg1oTNaHhqcWnuV-FZA-V7Kb6Ha1_CFlxiIBP5x8r_xzpEMkwrelJ5K4QQWP747QhRySePFwe_DRRejzBvd8mfIHtKvftzT_ogLOnoAsV0VkVDug"
+}

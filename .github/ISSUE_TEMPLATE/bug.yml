@@ -1,0 +1,71 @@
+name: Bug report
+description: Something Salsa does wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security problem doesn't belong here: report it privately (SECURITY.md).
+        Remove passwords, keys, tickets and host names you'd rather keep from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what Salsa did instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that shows it, from a fresh start if you can.
+      placeholder: |
+        1. …
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: What `salsa version` prints (the version and the commit).
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How Salsa is installed
+      options:
+        - The container image
+        - The release binary (quick start)
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where it shows
+      multiple: true
+      options:
+        - SSH and the terminal
+        - RDP
+        - VNC
+        - Sign-in, users and roles
+        - Agents, the API or MCP
+        - Embedding and the SDKs
+        - The Salsa client
+        - Recording and audit
+        - Installing and operating
+        - Something else
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and hosts
+      description: The browser and its version, the server's OS and architecture, and the target's kind (Windows Server 2025, OpenSSH 9.9, TigerVNC…).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The server's log lines around the failure, and the browser's console if the page is involved.
+      render: text

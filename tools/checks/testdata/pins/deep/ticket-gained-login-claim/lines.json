@@ -1,0 +1,5 @@
+{
+ "12.tickets.handoff": [
+  "checks/12-tickets-and-pop/handoff.sh"
+ ]
+}

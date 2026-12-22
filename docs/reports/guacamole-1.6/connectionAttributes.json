@@ -1,0 +1,53 @@
+[
+ {
+  "name": "concurrency",
+  "fields": [
+   {
+    "name": "max-connections",
+    "type": "NUMERIC"
+   },
+   {
+    "name": "max-connections-per-user",
+    "type": "NUMERIC"
+   }
+  ]
+ },
+ {
+  "name": "load-balancing",
+  "fields": [
+   {
+    "name": "weight",
+    "type": "NUMERIC"
+   },
+   {
+    "name": "failover-only",
+    "type": "BOOLEAN",
+    "options": [
+     "true"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "guacd",
+  "fields": [
+   {
+    "name": "guacd-hostname",
+    "type": "TEXT"
+   },
+   {
+    "name": "guacd-port",
+    "type": "NUMERIC"
+   },
+   {
+    "name": "guacd-encryption",
+    "type": "ENUM",
+    "options": [
+     "",
+     "none",
+     "ssl"
+    ]
+   }
+  ]
+ }
+]

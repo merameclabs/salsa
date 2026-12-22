@@ -1,0 +1,22 @@
+[
+ {
+  "name": "concurrency",
+  "fields": [
+   {
+    "name": "max-connections",
+    "type": "NUMERIC"
+   },
+   {
+    "name": "max-connections-per-user",
+    "type": "NUMERIC"
+   },
+   {
+    "name": "enable-session-affinity",
+    "type": "BOOLEAN",
+    "options": [
+     "true"
+    ]
+   }
+  ]
+ }
+]

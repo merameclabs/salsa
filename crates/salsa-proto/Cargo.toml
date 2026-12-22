@@ -1,0 +1,20 @@
+[package]
+name = "salsa-proto"
+description = "Salsa Wire Protocol (SWP): types and codecs, with no I/O"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+zeroize.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

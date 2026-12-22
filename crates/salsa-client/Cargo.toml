@@ -1,0 +1,50 @@
+[package]
+name = "salsa-client"
+description = "The Salsa client: lets a Salsa server reach this computer's desktop, with no inbound port open"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "salsa-client"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+# ZRLE's zlib stream, deflated by the client's own RFB server.
+flate2 = "1.1"
+futures-util.workspace = true
+# The server's signature of a build it offers: rustls's own crypto.
+ring.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+url.workspace = true
+webpki-roots.workspace = true
+
+# The client's own screen on Windows, through safe crates, as the
+# workspace forbids unsafe code: win-screenshot reads the screen (GDI), display-info finds the
+# primary monitor, enigo sends input (SendInput; its default features are X11's). As a service:
+# windows-service talks to the service manager,
+# win-custody starts the helper in the console's session and carries its output on a named pipe,
+# winsafe follows the input desktop (OpenInputDesktop, SetThreadDesktop).
+[target.'cfg(windows)'.dependencies]
+display-info = "0.5.10"
+enigo = { version = "0.6.1", default-features = false }
+win-custody = "0.1.6"
+win-screenshot = "4.0.14"
+windows-service = "0.8.1"
+winsafe = { version = "0.0.29", features = ["user"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

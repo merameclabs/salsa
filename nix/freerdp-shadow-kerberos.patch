@@ -1,0 +1,34 @@
+--- a/winpr/libwinpr/sspi/Negotiate/negotiate.c
++++ b/winpr/libwinpr/sspi/Negotiate/negotiate.c
+@@ -1259,6 +1259,16 @@
+ 			if (status != SEC_E_OK)
+ 				return status;
+ 		}
++		/* Salsa's test server (SALSA_SHADOW_KERBEROS set): the acceptor's mechListMIC goes with
++		 * its last mech token, and accept-completed, as Windows sends them. */
++		else if (output_token.mechToken.cbBuffer > 0 && getenv("SALSA_SHADOW_KERBEROS") &&
++		         getenv("SALSA_SHADOW_KERBEROS")[0])
++		{
++			status = negotiate_mic_exchange(context, &input_token, &output_token, output_buffer);
++			if (status != SEC_E_OK)
++				return status;
++			output_token.negState = ACCEPT_COMPLETED;
++		}
+ 		else
+ 			output_token.negState = ACCEPT_COMPLETED;
+ 	}
+--- a/winpr/libwinpr/sspi/Kerberos/kerberos.c
++++ b/winpr/libwinpr/sspi/Kerberos/kerberos.c
+@@ -1673,7 +1673,11 @@
+ 		if (context->flags & SSPI_GSS_C_INTEG_FLAG)
+ 			*pfContextAttr |= ASC_RET_INTEGRITY;
+ 
+-		if (context->flags & SSPI_GSS_C_SEQUENCE_FLAG)
++		/* Salsa's test server (SALSA_SHADOW_KERBEROS set): the acceptor keeps the AP-REP's sequence
++		 * numbers even when the initiator asked for no sequence detection, so its mechListMIC
++		 * carries the number its AP-REP named, as Windows' does. */
++		if ((context->flags & SSPI_GSS_C_SEQUENCE_FLAG) ||
++		    (getenv("SALSA_SHADOW_KERBEROS") && getenv("SALSA_SHADOW_KERBEROS")[0]))
+ 		{
+ 			if (krb_log_exec(krb5_auth_con_getlocalseqnumber, credentials->ctx, context->auth_ctx,
+ 			                 (INT32*)&context->local_seq))

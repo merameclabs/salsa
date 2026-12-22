@@ -1,0 +1,72 @@
+{
+  "cases": [
+    {
+      "name": "valid",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "GwtPyqJih-BeYqFN6K7XLjLig0FH-UA-9PfmOLjCGYw",
+        "y": "gJctKTvOoyd30qtatFoGtaSQANYlU0vCtQyVlogRUzk"
+      },
+      "jkt": "_TtsGvZyZyOhfvAeEtUA2KE8-s6jNY-RInt1ibFXKcc",
+      "nonce": "WuwPpEAJN42uLTqLqKL_RdNe-XTJyTxmcf20c2Sp5Ng",
+      "ticket": "v4.public.85BB8vcMrQqiUrspKf7-JvRX5m825tIPZAXzQ4Eq_kH0IRodhOeaes7LcQRE-1JirS9OZOXF7ahkxg2UgaCvxiBowbrYyaaF1-mwFX5HuIUXuuj6jWgQH-TFpxrvIu_WDTS3HDDsojwpI5LY404mRuXXDUWWRYIQHNwe_YDqRaKzHW1keXJkrrb5sez6ShbZHT7RA3O9Is1-7OKUQmnYUWFkN7Y2GG-L_O9RiEeda9PEQXMHj_RZMjDpzcftWUJg5L5VH_ChXdZcsrW6e5UBrrUpW3XMv8WpA_GvjxfAzG00E7CDe4hX6jp48qyqUnOUgXL_GzyEdLOh-ZAeYtSLq-Mo7GNNzkYNrC_za3Sm7kxRErISRDLsJ5UgwKiRY9yfZPus2JGSzYzCLFux",
+      "edge": "e-7a2a143ecefb13ca2a82ed0b",
+      "transport": "wss",
+      "input": "salsa-pop-v1\nWuwPpEAJN42uLTqLqKL_RdNe-XTJyTxmcf20c2Sp5Ng\nx6eI-vAWiYWIimm0IOduDGzvlQ1p9Dut0l7b6mqsAQs\ne-7a2a143ecefb13ca2a82ed0b\nwss",
+      "signature": "5r3Rco2YFen1G9Yezx7Yp1P-3XhmHEKzJJseja98T0rBafl0olfkPTCVUlVuIbwl6Uk112TGLn2PfKXsZGc5pQ",
+      "valid": true
+    },
+    {
+      "name": "input-changed",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "GwtPyqJih-BeYqFN6K7XLjLig0FH-UA-9PfmOLjCGYw",
+        "y": "gJctKTvOoyd30qtatFoGtaSQANYlU0vCtQyVlogRUzk"
+      },
+      "jkt": "_TtsGvZyZyOhfvAeEtUA2KE8-s6jNY-RInt1ibFXKcc",
+      "nonce": "MITml1iJjcxE97TIah7M_Ty8kYNbmWvxdQyDHmeIyUQ",
+      "ticket": "v4.public.LCKBoYtay1f3z7df68FRotnUCZi9Hq1zlCqCFp6HmX_ec2hXgv-4mKazZeyoPA2iCYzuK95Gdf5BhDm08MSjwY1HbbgWTgTizq0DjU0PbcW3fLZjA7HkBCGB5jvu-G7_y9_oQB4Q4sYk2nrdf_HlnWmXQUkfZcBYYPGDNCvPqB5H2slm6urk51rkmF68S6OGfJS2UIonAP5s7ZanEsvvIw0hnqjQVbz6q1lJTicEIT-o5FM0gEEIOdVO4m8pK5MDv2H9BFWhffi-6dD9Xikg3q4UWzVNGtCZgCavxGjkAXLQpc5GpMsE5NpNI7oOo5ZhT8frfjp1TS2uWMLV9KA5Fr71LKcyodV2eHVnwyUi2PB6iW8ldZbxW6HawICjhnqJPKj4Y8K8p8Y6w8AO",
+      "edge": "e-6ee1f1c43ee8ec660e1e7ad3",
+      "transport": "wss",
+      "input": "salsa-pop-v1\nMITml1iJjcxE97TIah7M_Ty8kYNbmWvxdQyDHmeIyUQ\nqau-M88VnK-gKfIYUTKTy8s_IPR1lzKnSzals2JhKXI\ne-6ee1f1c43ee8ec660e1e7ad3\nwss",
+      "signature": "SdpFDwBdKJR7DnWyKBc1z1wobkwaeFXy9E_yaB2mS_OcQKF8GHChZ0rByLEQc_bWKPqThlfJ5jApa_v4tBnhrw",
+      "valid": false
+    },
+    {
+      "name": "other-key",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "GwtPyqJih-BeYqFN6K7XLjLig0FH-UA-9PfmOLjCGYw",
+        "y": "gJctKTvOoyd30qtatFoGtaSQANYlU0vCtQyVlogRUzk"
+      },
+      "jkt": "_TtsGvZyZyOhfvAeEtUA2KE8-s6jNY-RInt1ibFXKcc",
+      "nonce": "31HusXIFeGKNrAGSHaIPb5S6A1P4mEPY_sBXJjYfcZg",
+      "ticket": "v4.public.URYFscgQG2Xe8LDA90KhMXf1oyWP-zviM_VsTzGQAf0u7Uul-x1ytyDVw8ncJyCShjHv7OAGgpbNNxdi94mvvgvmQ_PCIqbCeiGxjLG9FBeQGjj-W3nHLGQIrMcgRXfg8w1EVGRbjFPjht9cVLocoZcBkY5kRpInQOWgvNZ2O7MUmuoS8HmXAcW09h8i1iQbtsPuhgno-_mn64kpukXDCvk3Uqm8ElW4k8iN9d5NWstuPLu-gZrrf93cNAXG606YDwNf4mwRxSU0jV4JGbC7fY3lU7sRgTHcSRb17q5EXSt7jNhhM_BS4sG8dORebLaihceCLcg_xTDXz4UTH7LRX0LkFirt09Wl_lSo780zyLVdNdav74R917MdkxWEckk-897b4txMZ7XyuSOM",
+      "edge": "e-30012f363eca0f705021b4ce",
+      "transport": "wss",
+      "input": "salsa-pop-v1\n31HusXIFeGKNrAGSHaIPb5S6A1P4mEPY_sBXJjYfcZg\nv_fdOaEktpf_jFQEZhdtjOgv2TisXExEr-6KVxJIGs8\ne-30012f363eca0f705021b4ce\nwss",
+      "signature": "53-v0TNXb-fBVLIVxNQhT2xrsa9zHpJaaefA-_uaZpGl8N-lrXmVs7EwIvK9j4QpXWjkMHmvrwvBS9opMlWn5w",
+      "valid": false
+    },
+    {
+      "name": "der-signature",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "GwtPyqJih-BeYqFN6K7XLjLig0FH-UA-9PfmOLjCGYw",
+        "y": "gJctKTvOoyd30qtatFoGtaSQANYlU0vCtQyVlogRUzk"
+      },
+      "jkt": "_TtsGvZyZyOhfvAeEtUA2KE8-s6jNY-RInt1ibFXKcc",
+      "nonce": "6oYGm3QvLGbRRinaMz7NL4n1AhV1e6By0H_cihv7DKU",
+      "ticket": "v4.public.kB3AwzeCpKMVBhUUmlaIlJzBmH6lOAHmZnRTrBIKtRgmYWeJb198sdsayi7Gd5X7WeuMNJZYYHacrH8i1orpQo7ntDNgUF0_HKIkTuPhFFwMAuXkC9W-pf9d4HLlilye0zRTSyT6_yec2recSIjuyc8OohUz1SiibdiB4R3fmXXC5SDI0dHKdUNnVyHMKXruvyQ0fDhtREH6Msbw1dbTqowu7mXoOpNTkZIPZhLUnmRvMCHFI2onXj5jACS3fYzTJMxfSGX1esgmcw_hb33BWuolUjTDFhO2HJB80P_MfZtqCPP5QS7bUTDnKUakFzlg6h6cXa9e2zBVBtYOAWGHda3Tp-GPrWqeeR77zOyZbNG2ZXe1uRPzIbmWcWyfaHHqtSGn9QkN5a0kHFJ-",
+      "edge": "e-a356da8180a953c87fbbf264",
+      "transport": "wss",
+      "input": "salsa-pop-v1\n6oYGm3QvLGbRRinaMz7NL4n1AhV1e6By0H_cihv7DKU\noe-BcKH__hjZkUFXN56MLcw6Db10DKCiYCYIE9XbeDw\ne-a356da8180a953c87fbbf264\nwss",
+      "signature": "MEUCIQCMzKVbkvKSfC94G89srsIiXIDaZw6UDd-irRdbmsAQSwIgdj6VKoUsa-a-LEmfyxCMYrxWEL1KOL62ddGoxlvts-g",
+      "valid": false
+    }
+  ]
+}

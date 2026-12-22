@@ -1,0 +1,42 @@
+// The methods of @salsa/api's `Api` the app never calls, which its build leaves out
+// (web/scripts/api-methods.ts): an agent's own calls
+// (sessions, jobs, files, `act`, signed with DPoP, which the app's cookie can't do), a target's
+// registration, an embed ticket and an embedding page's own calls (its events, and the grants of a
+// terminal's files and a recording), the OpenAPI document, and a few calls no view makes yet. The
+// app's `api` (api.ts) is typed without them, so tsc says when the app calls one: take it off this
+// list then.
+
+export const API_LEFT_OUT = [
+  'sessionOpen',
+  'sessionList',
+  'sessionClose',
+  'shellRun',
+  'shellWrite',
+  'fsRead',
+  'fsWrite',
+  'getOpenapi',
+  'act',
+  'observe',
+  'annotate',
+  'targetRegister',
+  'targetRemove',
+  'embedTicket',
+  'embedEvents',
+  'embedFiles',
+  'embedPlayback',
+  'adminSecretDelete',
+  'adminPrincipalGet',
+  'approvalScreen',
+  'skillGet',
+  'approvalList',
+  'adminTargetGroupGet',
+  'adminClientWaitingList',
+  'waitEvent',
+  'requestHuman',
+  'recordingImage',
+  'teamsLinkGet',
+  'teamsLinkCode',
+  'teamsLinkDelete',
+] as const;
+
+export type ApiLeftOut = (typeof API_LEFT_OUT)[number];

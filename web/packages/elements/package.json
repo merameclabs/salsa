@@ -1,0 +1,31 @@
+{
+  "name": "@salsa/elements",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Salsa's custom elements: <salsa-terminal>, <salsa-desktop>, <salsa-player>, <salsa-targets>, <salsa-recordings>, <salsa-confirmations> and <salsa-agent>",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/salsa-elements.js"
+    },
+    "./lists": {
+      "types": "./dist/types/lists.d.ts",
+      "import": "./dist/salsa-lists.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs elements",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@salsa/client": "0.2.0"
+  }
+}

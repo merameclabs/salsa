@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""api: one call of Salsa's API, as a person, as --dev's user or as an agent, so that a session
+checks what the server answers without a script of its own. See README.md in this directory ("The
+API as a person").
+
+  api [--as USER | --agent | --agent-file FILE] [--url URL | --node I|front] [-H 'NAME: VALUE']... METHOD PATH [JSON | @FILE | -]
+  api [--as USER] [--url URL | --node I|front] sessions [TARGET]
+
+PATH is under /api/v1 (`/me`, `/admin/users?q=carol`); one that starts /api/ is taken as it is
+(`/api/v1/me`, and --dev's `/api/dev/sessions/SID/stats`). The body is JSON: given as it is, read
+from FILE (`@FILE`), or from stdin (`-`); it goes as application/json.
+
+Who calls, and where:
+- no flag: `just dev-ssh`'s dev user (--dev: an admin, with no sign-in), at https://127.0.0.1:8443,
+  100 x SALSA_SLOT above in a parallel checkout. It makes every operation the app's page makes.
+- `--as USER`: a person on `just dev-login`, at https://localhost:8444 (the slot's, as above): api
+  signs in as USER through the test IdP, as agent-run --as does (`bob` is bob@example.test), and
+  calls with that session's cookie, same-origin, as the app's own page does.
+- `--agent`: `just dev-ssh`'s dev agent (dev-agent.json in its state directory: $SALSA_STATE_DIR,
+  else ${XDG_STATE_HOME:-~/.local/state}/salsa-slotN), and `--agent-file FILE` any agent file's
+  service principal: a DPoP-bound token and a proof per call (`salsa-dev agent headers`), at the
+  file's server. The agent's operations (`GET /sessions`, `DELETE /sessions/HANDLE`, `POST
+  /targets`) take nothing else: the page never makes them.
+`--node I|front`: `just dev-cluster`'s node I (its URL, and with --agent its dev agent), or its front;
+with --as, `just dev-cluster --login`'s, at the public URL reached on node I's own port (tools/harness/cluster).
+`-H` adds a header, or replaces one of those: `-H 'If-None-Match: *'` for a PUT that creates,
+`-H 'If-Match: *'` (or the ETag a GET answered) for one that replaces, and for a DELETE.
+
+`api sessions [TARGET]` lists the sessions open now (`GET /live-sessions`: an admin's or an
+auditor's), on TARGET alone if given, newest first: a line each of ID, KIND, TARGET, WHO and the
+agent's HANDLE (`-` for a person's), tab-separated. The ID is what `/api/dev/sessions/SID/…`, a
+recording and a watch name. It exits 1 when none is open.
+
+It prints the body on stdout (JSON indented, anything else as it came) and `HTTP STATUS` on stderr,
+so that `api … | jq` reads the body; on a refusal, what api/openapi.json says of the call (no such
+operation, an agent's, a precondition it wants). It exits 0 for a 2xx or 3xx, 1 for any other
+status or no server, and 2 for a call typed wrong (nothing sent).
+
+  tools/harness/api --as bob GET /me
+  tools/harness/api --as frank GET '/admin/users?q=carol'
+  tools/harness/api -H 'If-Match: *' PUT /admin/users/u-… '{"roles": ["lab"], "disabled": false}'
+  tools/harness/api GET /api/dev/sessions/$(tools/harness/api sessions dev-vnc | cut -f1 | head -1)/stats
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SPEC = ROOT / "api/openapi.json"
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
+
+# The person's way to what an agent's operation does, for the hint on a refusal.
+PERSON_WAY = {
+    "session_list": "a person's list of the open sessions is `api sessions` (GET /live-sessions)",
+    "session_close": "an admin ends a session with POST /admin/live-sessions/ID/end (ID from `api sessions`)",
+    "target_register": "an admin adds a target with -H 'If-None-Match: *' PUT /admin/targets/NAME",
+    "target_remove": "an admin removes a target with -H 'If-Match: *' DELETE /admin/targets/NAME",
+}
+
+
+def agent_run():
+    """tools/harness/agent-run, whose sign-in and request this shares."""
+    loader = importlib.machinery.SourceFileLoader("salsa_agent_run", str(HERE / "agent-run"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def usage(p: argparse.ArgumentParser, why: str) -> None:
+    print(f"api: {why}\n{p.format_usage().rstrip()} (api --help says more)", file=sys.stderr)
+    sys.exit(2)
+
+
+def dev_agent_file() -> Path:
+    """The agent file --agent means, found as `salsa-dev mcp call --dev` finds it."""
+    env = lambda name: os.environ.get(name) or None  # noqa: E731
+    if env("SALSA_STATE_DIR"):
+        state = Path(env("SALSA_STATE_DIR"))
+    else:
+        base = Path(env("XDG_STATE_HOME") or Path.home() / ".local/state")
+        state = base / ("salsa" + (f"-slot{env('SALSA_SLOT')}" if env("SALSA_SLOT") else ""))
+    return state / "dev-agent.json"
+
+
+def salsa_dev() -> str | None:
+    """salsa-dev: $SALSA_DEV_BIN, the checkout's build (`just dev-ssh` makes it), or the PATH's."""
+    for c in (os.environ.get("SALSA_DEV_BIN"), ROOT / "target/debug/salsa-dev", shutil.which("salsa-dev")):
+        if c and Path(c).is_file():
+            return str(c)
+    return None
+
+
+def agent_headers(file: Path, method: str, url: str) -> dict[str, str]:
+    """An agent's two headers for one call (a new token, and a proof of `method` `url`)."""
+    exe = salsa_dev()
+    if exe is None:
+        raise RuntimeError("no salsa-dev to sign the agent's call: `cargo build -p salsa-dev` (just dev-ssh builds it), "
+                           "or name one in SALSA_DEV_BIN")
+    p = subprocess.run([exe, "agent", "headers", "--agent-file", str(file), "--insecure", "--method", method,
+                        "--url", url], capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        raise RuntimeError(f"salsa-dev agent headers failed ({p.returncode}): {(p.stderr or p.stdout).strip()[-600:]}")
+    out = {}
+    for line in p.stdout.splitlines():
+        name, colon, value = line.partition(":")
+        if colon:
+            out[name.strip().lower()] = value.strip()
+    return out
+
+
+def operations() -> list[tuple[str, str, re.Pattern, dict]]:
+    """api/openapi.json's operations: (METHOD, template, the template as a pattern, the operation)."""
+    try:
+        doc = json.loads(SPEC.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out, default = [], doc.get("security", [])
+    for template, ops in doc.get("paths", {}).items():
+        pattern = re.compile("^" + re.sub(r"\\\{[^}]*\\\}", "[^/]+", re.escape(template)) + "$")
+        for m, op in ops.items():
+            if m.upper() in METHODS:
+                out.append((m.upper(), template, pattern, {"security": default, **op}))
+    return out
+
+
+def hint(method: str, path: str, status: int, how: str) -> str:
+    """What the spec says of a refused call, for `how` ('person', 'dev' or 'agent'): '' if nothing."""
+    if path.startswith("/api/") and not path.startswith("/api/v1/"):
+        return ""  # --dev's own routes aren't in the spec
+    bare = urllib.parse.urlsplit(path).path  # main took /api/v1 off
+    ops = operations()
+    if not ops:
+        return ""
+    here = [o for o in ops if o[2].match(bare)]
+    op = next((o for o in here if o[0] == method), None)
+    if op is None:
+        # What this path and the paths one segment under it take: a POST to a collection that has
+        # none is usually a PUT of a new one under it (PUT /admin/targets/NAME).
+        under = bare.rstrip("/") + "/"
+        near = [o for o in ops if o[2].match(bare) or (o[1].startswith(under) and "/" not in o[1][len(under):])]
+        takes = {}
+        for o in near:
+            takes.setdefault(o[1], set()).add(o[0])
+        said = "; ".join(f"{t} takes {', '.join(sorted(m))}" for t, m in takes.items())
+        new = " (a PUT of a new one, with -H 'If-None-Match: *')" if any("PUT" in m for t, m in takes.items() if t.startswith(under)) else ""
+        return f"{method} {bare} is no operation of the API" + (f": {said}{new}" if said else "") + " (api/openapi.json)"
+    _, template, _, o = op
+    schemes = {k for s in o.get("security", []) for k in s}
+    name = o.get("operationId", "")
+    if status in (401, 403) and how != "agent" and schemes == {"dpop"}:
+        way = PERSON_WAY.get(name, "the app's page never makes it")
+        return (f"{method} {template} ({name}) is an agent's operation, DPoP alone: {way}; "
+                f"as `just dev-ssh`'s dev agent, api --agent {method} {path}{' …' if method in ('POST', 'PUT', 'PATCH') else ''}")
+    if status == 401 and how == "agent" and "dpop" not in schemes:
+        return f"{method} {template} ({name}) is a person's alone (session): leave out --agent"
+    if status == 401 and how == "dev" and "session" in schemes:
+        return "this server wants a sign-in: --as USER, on `just dev-login`: alice, bob, frank …"
+    if status == 428 and method == "PUT":
+        return "it wants a precondition: -H 'If-None-Match: *' to create, -H 'If-Match: *' (or the ETag a GET answered) to replace"
+    if status == 428:
+        return "it wants a precondition: -H 'If-Match: *', or the ETag a GET answered"
+    return ""
+
+
+def write_body(raw: bytes) -> None:
+    """The body on stdout: JSON indented, anything else as it came (a video's bytes, never decoded)."""
+    try:
+        out = (json.dumps(json.loads(raw), indent=2, ensure_ascii=False) + "\n").encode() if raw else b""
+    except ValueError:
+        out = raw
+    sys.stdout.buffer.write(out)
+    sys.stdout.flush()
+
+
+def live_sessions(A, url: str, who: str | None, target: str | None) -> int:
+    """`api sessions`: the open sessions, a line each."""
+    lines, cursor = [], None
+    while True:
+        q = "?limit=200" + (f"&cursor={urllib.parse.quote(cursor, safe='')}" if cursor else "")
+        status, raw = A.request(url, "GET", f"/live-sessions{q}", None, {}, who)
+        if status != 200:
+            write_body(raw)
+            more = hint("GET", "/live-sessions", status, "person" if who else "dev")
+            print(f"HTTP {status}" + (f" ({more})" if more else ""), file=sys.stderr)
+            return 1
+        doc = json.loads(raw)
+        for s in doc["items"]:
+            if target is None or s["target"] == target:
+                lines.append("\t".join([s["id"], s["kind"], s["target"], s["who"], s.get("handle") or "-"]))
+        cursor = doc.get("next_cursor")
+        if not cursor:
+            break
+    for line in lines:
+        print(line)
+    print(f"{len(lines)} open" + (f" on {target}" if target else "") + " (ID KIND TARGET WHO HANDLE)", file=sys.stderr)
+    return 0 if lines else 1
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="api", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                usage="api [--as USER | --agent | --agent-file FILE] [--url URL] [-H 'NAME: VALUE']... "
+                                      "METHOD PATH [JSON | @FILE | -]\n       api [--as USER] [--url URL] sessions [TARGET]")
+    p.add_argument("--as", dest="who", metavar="USER")
+    p.add_argument("--agent", action="store_true")
+    p.add_argument("--agent-file", type=Path, metavar="FILE")
+    p.add_argument("--url")
+    p.add_argument("--node", metavar="I|front")
+    p.add_argument("-H", "--header", dest="headers", action="append", default=[], metavar="'NAME: VALUE'")
+    p.add_argument("method")
+    p.add_argument("path", nargs="?")
+    p.add_argument("body", nargs="?")
+    a = p.parse_args()
+    if sum([a.who is not None, a.agent, a.agent_file is not None]) > 1:
+        usage(p, "--as, --agent and --agent-file are three callers: give one")
+    A = agent_run()
+    if a.node is not None:
+        if a.url is not None or a.agent_file is not None:
+            usage(p, "--node names the server: give it, or --url or --agent-file")
+        try:
+            at = A.use_node(a.node, a.who is not None)
+        except A.Failed as e:
+            print(f"api: {e}", file=sys.stderr)
+            return 1
+        a.url = at["url"]
+        if a.agent:
+            if not at.get("agent_file"):
+                usage(p, "--agent --node: a dev cluster's node (1…9) has a dev agent; the front and a login cluster's don't")
+            a.agent_file = Path(at["agent_file"])
+    if a.method == "sessions":
+        if a.agent or a.agent_file or a.headers or a.body is not None:
+            usage(p, "sessions takes --as, --url and a TARGET alone")
+        url = (a.url or A.default_url(a.who)).rstrip("/")
+        try:
+            return live_sessions(A, url, A.email_of(a.who) if a.who else None, a.path)
+        except A.Failed as e:
+            print(f"api: {e}", file=sys.stderr)
+            return 1
+    method = a.method.upper()
+    if method not in METHODS:
+        usage(p, f"{a.method} is no method: {', '.join(METHODS)} (or sessions)")
+    if a.path is None:
+        usage(p, "METHOD takes a PATH")
+    path = a.path.removeprefix("/api/v1") if a.path.startswith("/api/v1/") else a.path
+    if not path.startswith("/"):
+        usage(p, f"PATH starts with / (under /api/v1: /me, /admin/users), not {a.path!r}")
+    headers = {}
+    for h in a.headers:
+        name, colon, value = h.partition(":")
+        if not colon or not name.strip():
+            usage(p, f"-H takes 'NAME: VALUE', not {h!r}")
+        headers[name.strip().lower()] = value.strip()
+    data = None
+    if a.body is not None:
+        if a.body == "-":
+            text, where = sys.stdin.read(), "stdin"
+        elif a.body.startswith("@"):
+            try:
+                text, where = Path(a.body[1:]).read_text(encoding="utf-8"), a.body[1:]
+            except OSError as e:
+                usage(p, f"can't read the body's file: {e}")
+        else:
+            text, where = a.body, "the body"
+        try:
+            json.loads(text)
+        except ValueError as e:
+            usage(p, f"{where} isn't JSON ({e})")
+        data = text.encode()
+    who = A.email_of(a.who) if a.who else None
+    how = "person" if who else "dev"
+    if a.agent or a.agent_file:
+        how = "agent"
+        file = a.agent_file or dev_agent_file()
+        try:
+            agent = json.loads(file.read_text(encoding="utf-8"))
+            url = (a.url or agent["url"]).rstrip("/")
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            why = "is `just dev-ssh` running with that state directory? (SALSA_STATE_DIR names another)" if a.agent else ""
+            print(f"api: can't read the agent file {file}: {e} {why}".rstrip(), file=sys.stderr)
+            return 1
+        try:
+            headers = {**agent_headers(file, method, A.full_url(url, path)), **headers}
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            print(f"api: {e}", file=sys.stderr)
+            return 1
+    else:
+        url = (a.url or A.default_url(a.who)).rstrip("/")
+    try:
+        status, raw = A.request(url, method, path, data, headers, who)
+    except A.Failed as e:
+        print(f"api: {e}", file=sys.stderr)
+        return 1
+    write_body(raw)
+    more = hint(method, path, status, how) if not 200 <= status < 400 else ""
+    print(f"HTTP {status}" + (f" ({more})" if more else ""), file=sys.stderr)
+    return 0 if 200 <= status < 400 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

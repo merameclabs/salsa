@@ -1,0 +1,214 @@
+{
+ "format": 1,
+ "measured_at": "f325bc77f17935c95651b0385d28f4eca02b190a",
+ "metrics": [
+  {
+   "phase": "02",
+   "name": "echo_p50",
+   "value": 1.783,
+   "op": "le",
+   "threshold": 3.0,
+   "unit": "ms"
+  },
+  {
+   "phase": "02",
+   "name": "echo_p95",
+   "value": 1.981,
+   "op": "le",
+   "threshold": 6.0,
+   "unit": "ms"
+  },
+  {
+   "phase": "01",
+   "name": "echo_p50",
+   "value": 1.782,
+   "op": "le",
+   "threshold": 3.0,
+   "unit": "ms"
+  },
+  {
+   "phase": "28",
+   "name": "wt_echo_p50",
+   "value": 1.827,
+   "op": "le",
+   "threshold": 3.0,
+   "unit": "ms"
+  },
+  {
+   "phase": "04",
+   "name": "echo_onscreen_p95",
+   "value": 18.1,
+   "op": "le",
+   "threshold": 33,
+   "unit": "ms"
+  },
+  {
+   "phase": "04",
+   "name": "predicted_echo_p95",
+   "value": 15.9,
+   "op": "le",
+   "threshold": 20,
+   "unit": "ms"
+  },
+  {
+   "phase": "04",
+   "name": "predicted_echo_frames",
+   "value": 1,
+   "op": "le",
+   "threshold": 1,
+   "unit": "frames"
+  },
+  {
+   "phase": "01",
+   "name": "open_p50",
+   "value": 30.951,
+   "op": "le",
+   "threshold": 300,
+   "unit": "ms"
+  },
+  {
+   "phase": "12",
+   "name": "ticket_connect_p50",
+   "value": 1.144,
+   "op": "le",
+   "threshold": 10,
+   "unit": "ms"
+  },
+  {
+   "phase": "51",
+   "name": "ssh_first_paint_p50",
+   "value": 130.1,
+   "op": "le",
+   "threshold": 200,
+   "unit": "ms"
+  },
+  {
+   "phase": "51",
+   "name": "ssh_first_paint_p95",
+   "value": 148.8,
+   "op": "le",
+   "threshold": 400,
+   "unit": "ms"
+  },
+  {
+   "phase": "40",
+   "name": "krb_first_frame_p50",
+   "value": 66.85,
+   "op": "le",
+   "threshold": 400,
+   "unit": "ms"
+  },
+  {
+   "phase": "51",
+   "name": "krb_first_present_p50",
+   "value": 129.4,
+   "op": "le",
+   "threshold": 400,
+   "unit": "ms"
+  },
+  {
+   "phase": "51",
+   "name": "krb_first_present_p95",
+   "value": 156.3,
+   "op": "le",
+   "threshold": 800,
+   "unit": "ms"
+  },
+  {
+   "phase": "30",
+   "name": "desk_open_vnc_p50",
+   "value": 629.207,
+   "op": "le",
+   "threshold": 1500,
+   "unit": "ms"
+  },
+  {
+   "phase": "30",
+   "name": "desk_open_vnc_p95",
+   "value": 636.64,
+   "op": "le",
+   "threshold": 3000,
+   "unit": "ms"
+  },
+  {
+   "phase": "30",
+   "name": "desk_open_rdp_p50",
+   "value": 334.781,
+   "op": "le",
+   "threshold": 1500,
+   "unit": "ms"
+  },
+  {
+   "phase": "23",
+   "name": "terminal_pss_p50",
+   "value": 4.062,
+   "op": "le",
+   "threshold": 14,
+   "unit": "MB"
+  },
+  {
+   "phase": "23",
+   "name": "terminal_pss_p99",
+   "value": 4.07,
+   "op": "le",
+   "threshold": 20,
+   "unit": "MB"
+  },
+  {
+   "phase": "23",
+   "name": "agent_pss_p50",
+   "value": 2.851,
+   "op": "le",
+   "threshold": 14,
+   "unit": "MB"
+  },
+  {
+   "phase": "23",
+   "name": "vcpu_per_gbps",
+   "value": 0.654,
+   "op": "le",
+   "threshold": 3.0,
+   "unit": "vCPU/Gbps"
+  },
+  {
+   "phase": "23",
+   "name": "density_sessions",
+   "value": 40,
+   "op": "ge",
+   "threshold": 40,
+   "unit": "sessions"
+  },
+  {
+   "phase": "22",
+   "name": "kill_p50",
+   "value": 44.182,
+   "op": "le",
+   "threshold": 500,
+   "unit": "ms"
+  },
+  {
+   "phase": "22",
+   "name": "kill_p99",
+   "value": 94.598,
+   "op": "le",
+   "threshold": 2000,
+   "unit": "ms"
+  },
+  {
+   "phase": "16",
+   "name": "durable_p95",
+   "value": 256.344,
+   "op": "le",
+   "threshold": 1000,
+   "unit": "ms"
+  },
+  {
+   "phase": "17",
+   "name": "anchor_delay_p95",
+   "value": 4672.9,
+   "op": "le",
+   "threshold": 7000,
+   "unit": "ms"
+  }
+ ]
+}

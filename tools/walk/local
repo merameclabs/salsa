@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""The walk on this machine, in the harness's browsers. README.md
+beside this file says how to use it.
+
+    local [--browser chromium,firefox] [--steps sign_in,ssh,…] [--store sqlite|postgres] [--nodes N] [--out DIR] [--debug-driver]
+
+It starts a signed-in Salsa of its own (as `just dev-login`'s: the test IdP, where frank is the
+admin, and a test sshd) with the targets the walk opens (walk-ssh, walk-vnc, walk-rdp, role lab)
+and the walk's model (its store `salsa.db`, or with `--store postgres` a throwaway Postgres of its
+own: `[store] url`, tools/harness/dev-store), then runs `walk run`, unchanged, in each browser through `driver.mjs`, a
+WebDriver server over Playwright's Chromium and Firefox. With `--nodes N` (2 to 9) the server is N
+nodes of one instance on that store, behind a front at the public URL that sends each new
+connection to the next node in turn (tools/harness/cluster, as `just dev-cluster --login` runs
+them): `cluster.walk` is the whole walk so, on Postgres. A failed step's lines then name the nodes
+the front sent its connections to while it ran, and the server's log has each node's lines as `[nI]`. It prints the records' table and exits 1
+when a step failed. The server, the hosts, the browsers and the copy of web/dist it serves are
+its own and go when it ends, however it ends; its ports are free ones, so it runs beside `just dev-login`
+(browsers.walk is this, in Chromium, for the steps that take seconds). It takes the machine's lock
+when there is one
+(GATE_TURN, class Turn), so it waits while a `just gate` or another browser run has it.
+
+The steps that need a person's desktop browser aren't run here, and the table says so (SKIPPED,
+below); a person's browser on a real system stays the record for those. The standard library only: run it
+in the dev shell, from anywhere.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import platform
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+# tools/held_port.py: salsa serve's port, held from the pick until the server takes it.
+sys.path.insert(0, str(ROOT / "tools"))
+import held_port
+
+BROWSERS = ("chromium", "firefox")
+ADMIN = "frank@example.test"
+PERSON = "bob@example.test"
+ROLE = "lab"
+SSH, VNC, RDP = "walk-ssh", "walk-vnc", "walk-rdp"
+PAUSES = ROOT / "tools/vm-pauses"
+# Steps the harness's browsers can't do, and why: never run here, and named in the table.
+# None now: Firefox runs headed on an Xvfb of its own (HEADED), where Mesa's llvmpipe gives it the
+# WebGL2 an RDP desktop needs.
+SKIPPED: dict[str, dict[str, str]] = {}
+# The browsers that run headed, each on an Xvfb of the walk's: headless Firefox has no GL at all.
+HEADED = {"firefox"}
+# The hosts a step needs beyond the sshd.
+NEEDS_VNC = {"vnc", "agent"}
+NEEDS_RDP = {"rdp", "fullscreen"}
+# A walk's agent step takes two answers of the model: a screenshot, and an end it never gets.
+EXCHANGES = 2 * 16
+
+
+def load_walk():
+    loader = importlib.machinery.SourceFileLoader("walk", str(HERE / "walk"))
+    spec = importlib.util.spec_from_loader("walk", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+walk = load_walk()
+
+
+class Stopped(BaseException):
+    def __init__(self, signum: int):
+        super().__init__(signal.Signals(signum).name)
+        self.signum = signum
+
+
+def on_stop(signum, _frame) -> None:
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, signal.SIG_IGN)
+    raise Stopped(signum)
+
+
+def say(text: str) -> None:
+    print(f"local: {text}", file=sys.stderr, flush=True)
+
+
+def binary(name: str) -> str:
+    """salsa and salsa-dev: $SALSA_BIN and $SALSA_DEV_BIN (the checks' release build), else the
+    debug build `just walk` makes."""
+    given = os.environ.get({"salsa": "SALSA_BIN", "salsa-dev": "SALSA_DEV_BIN"}[name])
+    path = Path(given) if given else ROOT / "target/debug" / name
+    if not path.is_file():
+        raise SystemExit(f"local: no {path}: `just walk` builds it (cargo build -p salsa -p salsa-dev), and web/dist")
+    return str(path)
+
+
+def listening(line: str) -> bool:
+    """Whether LINE is salsa serve's `listening` line, which it prints once it serves."""
+    if not line.startswith("{"):
+        return False
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(event, dict) and event.get("event") == "listening"
+
+
+class Env:
+    """What the walk runs against, and everything started for it."""
+
+    def __init__(self, work: Path, steps: list[str], store: str = "sqlite", nodes: int = 1):
+        self.work = work
+        self.steps = steps
+        self.store = store
+        self.nodes = nodes
+        # With --nodes: the front's line for each connection, naming the node it went to.
+        self.front_log = work / "front.jsonl"
+        self.procs: list[tuple[str, subprocess.Popen]] = []
+        self.lines: dict[str, dict] = {}  # what each program started with json_line said
+        self.secrets: list[Path] = []
+        self.state = work / "state"
+        self.web = work / "web"
+        # The IdP's redirect URI names the port: held until salsa serve takes it (with --nodes, the
+        # cluster's front).
+        self.held = held_port.hold()
+        self.port = self.held.port
+        self.url = f"https://localhost:{self.port}"
+
+    def start(self, name: str, argv: list[str], out: Path | None = None, **kw) -> subprocess.Popen:
+        log = open(out or self.work / f"{name}.log", "wb")
+        popen = kw.pop("popen", subprocess.Popen)
+        proc = popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=kw.pop("stderr", log), cwd=ROOT, **kw)
+        log.close()
+        self.procs.append((name, proc))
+        return proc
+
+    def json_line(self, name: str, argv: list[str], timeout: float = 60) -> dict:
+        """Starts a program that prints one JSON line once it is ready: that line."""
+        out = self.work / f"{name}.json"
+        err = open(self.work / f"{name}.log", "wb")
+        proc = self.start(name, argv, out, stderr=err)
+        err.close()
+        end = time.monotonic() + timeout
+        while True:
+            text = out.read_text()
+            if text.endswith("\n"):
+                self.lines[name] = json.loads(text.splitlines()[0])
+                return self.lines[name]
+            if proc.poll() is not None:
+                raise SystemExit(f"local: {name} failed ({proc.returncode}): {(self.work / f'{name}.log').read_text()[-600:]}")
+            if time.monotonic() > end:
+                raise SystemExit(f"local: {name} printed nothing within {timeout:g} s")
+            time.sleep(0.02)
+
+    def cli(self, *argv: str, stdin: str | None = None) -> str:
+        proc = subprocess.run([binary("salsa"), *argv, "--state-dir", str(self.state)], input=stdin, capture_output=True, text=True, cwd=ROOT)
+        if proc.returncode:
+            raise SystemExit(f"local: salsa {' '.join(argv[:3])} failed: {proc.stderr.strip()[-400:]}")
+        return proc.stdout
+
+    def secret_file(self, name: str, value: str) -> Path:
+        path = self.work / name
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(value + "\n")
+        self.secrets.append(path)
+        return path
+
+    def up(self) -> None:
+        dev = binary("salsa-dev")
+        # The server serves a copy of web/dist taken now: `npm run build` empties web/dist in place,
+        # so a `just web-build` or a dev recipe's build in this checkout would answer the walk with 404s.
+        shutil.copytree(ROOT / "web/dist", self.web)
+        self.state.mkdir(mode=0o700)
+        # The store: salsa.db, or a Postgres of the state directory's own, which the CLIs below
+        # reach through it (dev-store writes its store-path).
+        self.store_toml = self.dev_store("start", str(self.state), "--owner", str(os.getpid()))
+        (self.work / "user-ca.pub").write_text(self.cli("ca", "show"))
+        self.sshd = self.json_line("sshd", [dev, "testenv", "sshd", "--json", "--user-ca", str(self.work / "user-ca.pub"), "--target", SSH])
+        idp = self.json_line("idp", [dev, "testenv", "idp", "--json", "--redirect-uri", f"{self.url}/auth/oidc/callback"])
+        self.cli("target", "add", SSH, "--role", ROLE, "--host", "127.0.0.1", "--port", str(self.sshd["port"]),
+                 "--user", self.sshd["user"], "--host-key", self.sshd["host_key_sha256"])
+        if NEEDS_VNC & set(self.steps):
+            pw = self.secret_file("vnc-password", secrets.token_hex(4))
+            vnc = self.json_line("vnc", [dev, "testenv", "vnc", "--password-file", str(pw), "--json"])
+            self.cli("target", "add", VNC, "--kind", "vnc", "--role", ROLE, "--host", "127.0.0.1", "--port", str(vnc["port"]),
+                     "--password-ref", f"{VNC}-pw")
+            self.cli("secret", "set", f"{VNC}-pw", "--target", VNC, stdin=pw.read_text())
+        if NEEDS_RDP & set(self.steps):
+            pw = self.secret_file("rdp-password", secrets.token_hex(12))
+            rdp = self.json_line("rdp", [dev, "testenv", "rdp", "--password-file", str(pw), "--json"])
+            self.cli("target", "add", RDP, "--kind", "rdp", "--role", ROLE, "--host", "127.0.0.1", "--port", str(rdp["port"]),
+                     "--user", rdp["user"], "--auth", "ntlm", "--cert-sha256", rdp["cert_sha256"], "--password-ref", f"{RDP}-pw")
+            self.cli("secret", "set", f"{RDP}-pw", "--target", RDP, stdin=pw.read_text())
+        self.cli("user", "grant", ADMIN, "admin", ROLE)
+        self.cli("user", "grant", PERSON, ROLE)
+        # The walk's model: a screenshot, then an end
+        # it holds while the walk pauses the run, takes over and stops it.
+        self.key = self.secret_file("provider-key", f"sk-ant-walk-{secrets.token_hex(12)}")
+        steps = ["say", "I will look at the screen.", "screenshot", "say", "Done.", "done"] * (EXCHANGES // 2)
+        subprocess.run([sys.executable, "-I", str(ROOT / "checks/app/transcript.py"), "--out", str(self.work / "transcript.json"), *steps],
+                       check=True, cwd=ROOT)
+        holds = [a for i in range(EXCHANGES // 2) for a in ("--hold", f"{2 * i + 1}:/nonexistent/walk")]
+        sha = hashlib.sha256(self.key.read_text().strip().encode()).hexdigest()
+        self.start("vendor", [sys.executable, "-I", str(ROOT / "checks/app/vendor.py"), str(self.work / "transcript.json"),
+                              "--port-file", str(self.work / "vendor.port"), "--log", str(self.work / "vendor.requests"),
+                              "--key-sha256", sha, *holds])
+        self.provider_url = f"http://127.0.0.1:{self.wait_file('the model', self.work / 'vendor.port')}"
+        (self.work / "salsa.toml").write_text(
+            f'[admin]\nroles = ["admin"]\nstep_up = false\n\n[oidc]\nissuer = {json.dumps(idp["issuer"])}\nclient_id = {json.dumps(idp["client_id"])}\n'
+            f'client_secret_file = {json.dumps(idp["client_secret_file"])}\nca_file = {json.dumps(idp["ca_file"])}\n\n'
+            "[dialer]\nallow_loopback = true\n" + ("\n" + self.store_toml if self.store_toml else ""))
+        if self.nodes == 1:
+            self.start("serve", [binary("salsa"), "serve", "--listen", f"127.0.0.1:{self.port}", "--public-url", self.url,
+                                 "--state-dir", str(self.state), "--web-root", str(self.web), "--config", str(self.work / "salsa.toml")],
+                       popen=self.held.popen)
+        else:
+            # N nodes, node 1 on this state directory and the others joined to it, behind a front on
+            # the public URL's port (tools/harness/cluster; its log is serve.log, each node's lines `[nI]`).
+            # The front takes the held port's socket (LISTEN_FDS); the nodes' ports are the cluster's
+            # own, each held until its node takes it.
+            self.start("serve", [sys.executable, "-I", str(ROOT / "tools/harness/cluster"), "serve", "--nodes", str(self.nodes),
+                                 "--state", str(self.state), "--front", str(self.port),
+                                 "--config", str(self.work / "salsa.toml"), "--public-url", self.url, "--web-root", str(self.web),
+                                 "--front-log", str(self.front_log)],
+                       popen=self.held.popen, env=dict(os.environ, SALSA_BIN=binary("salsa")))
+        self.wait_listening()
+        # Users lists who has signed in: the person whose roles the walk's admin changes, once.
+        proc = subprocess.run([dev, "mcp", "token", "--url", self.url, "--user", PERSON, "--target", SSH], capture_output=True, text=True, cwd=ROOT)
+        if proc.returncode:
+            raise SystemExit(f"local: signing {PERSON} in once failed: {proc.stderr.strip()[-400:]}")
+
+    def dev_store(self, *argv: str) -> str:
+        """tools/harness/dev-store, on this walk's store: what it printed."""
+        proc = subprocess.run([sys.executable, "-I", str(ROOT / "tools/harness/dev-store"), *argv], capture_output=True,
+                              text=True, cwd=ROOT, env=dict(os.environ, SALSA_DEV_STORE=self.store))
+        if proc.returncode:
+            raise SystemExit(f"local: the store ({self.store}): {proc.stderr.strip()[-400:]}")
+        if proc.stderr.strip():
+            say(proc.stderr.strip())
+        return proc.stdout
+
+    def wait_file(self, what: str, path: Path, timeout: float = 30) -> str:
+        end = time.monotonic() + timeout
+        while not (path.is_file() and path.read_text().strip()):
+            if time.monotonic() > end:
+                raise SystemExit(f"local: {what} didn't start within {timeout:g} s: {self.work}")
+            time.sleep(0.02)
+        return path.read_text().strip()
+
+    def wait_listening(self, timeout: float = 60) -> None:
+        """Until salsa serve has said it listens (its `listening` line); with --nodes, until every
+        node has (the cluster's `ready` line). Not until the port accepts a connection: the held
+        socket salsa serve takes listens from before it runs."""
+        serve = next(p for name, p in self.procs if name == "serve")
+        log = self.work / "serve.log"
+        end = time.monotonic() + (timeout if self.nodes == 1 else 2 * timeout)
+        while True:
+            said = log.read_text(errors="replace")
+            if self.nodes == 1 and any(listening(line) for line in said.splitlines()):
+                return
+            if self.nodes > 1 and "cluster: ready:" in said:
+                return
+            if serve.poll() is not None or time.monotonic() > end:
+                what = "salsa serve" if self.nodes == 1 else f"the {self.nodes} nodes"
+                raise SystemExit(f"local: {what} didn't listen on {self.port}: {log.read_text(errors='replace')[-800:]}")
+            time.sleep(0.05)
+
+    def nodes_of(self, record: dict) -> list[str]:
+        """With --nodes: for each failed step of RECORD, the nodes the front sent its connections to
+        while it ran (tools/harness/cluster nodes-during)."""
+        if self.nodes == 1:
+            return []
+        out = []
+        for entry in record.get("steps", []):
+            if entry.get("ok") or "from" not in entry:
+                continue
+            said = subprocess.run([sys.executable, "-I", str(ROOT / "tools/harness/cluster"), "nodes-during", str(self.front_log),
+                                   str(entry["from"]), str(entry["to"])], capture_output=True, text=True)
+            out.append(f"{record.get('browser_name', '?')} {entry['step']}: " + (said.stdout or said.stderr).strip())
+        return out
+
+    def keep_host_logs(self) -> list[str]:
+        """Copies the logs of the hosts (the testenvs: sshd, idp, vnc's x11vnc, rdp's) into the work
+        directory, beside the driver's, as NAME-LOG. They are in each host's own directory, which goes
+        with it in `down`: x11vnc's log, which says why a VNC handshake failed, would go so.
+        Their other files (keys, passwords) aren't copied."""
+        kept = []
+        for name, line in self.lines.items():
+            home = line.get("dir") if isinstance(line, dict) else None
+            if not isinstance(home, str) or not Path(home).is_dir():
+                continue
+            for log in sorted(Path(home).glob("*.log")):
+                try:
+                    if log.is_file():
+                        shutil.copyfile(log, self.work / f"{name}-{log.name}")
+                        kept.append(f"{name}-{log.name}")
+                except OSError as e:
+                    say(f"{log} could not be kept: {e}")
+        return kept
+
+    def down(self, grace: float = 15) -> None:
+        """Stops everything started, newest first (the walk and its browser before the server, the
+        server before its hosts); each stops what it started itself on SIGTERM."""
+        for name, proc in reversed(self.procs):
+            if proc.poll() is None:
+                proc.terminate()
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                say(f"{name} (pid {proc.pid}) didn't stop within {grace:g} s of SIGTERM: SIGKILL")
+                proc.kill()
+                proc.wait()
+        self.procs.clear()
+        # The store's server, once salsa serve is gone (`--store postgres`; nothing for salsa.db).
+        self.dev_store("stop", str(self.state))
+
+
+class Turn:
+    """The machine's lock for this run (`$GATE_TURN --why … --hold`: tools/checks/turn says what
+    GATE_TURN is, and with none set nothing is taken), as `just e2e` and the e2e suite's
+    global-setup.ts take it: the walk's browsers, server and hosts are a browser run's load, so it
+    waits while a `just gate` or another browser run has the lock, and they wait for it. Under a
+    run that holds the lock already (`just walk`, `just gate`'s browsers.walk: GATE_TURN_HELD) it
+    takes nothing. The holder gives the lock back when its stdin closes: when this process ends,
+    however it ends."""
+
+    def __init__(self) -> None:
+        self.holder: subprocess.Popen | None = None
+
+    def take(self) -> None:
+        hook = shlex.split(os.environ.get("GATE_TURN", ""))
+        if os.environ.get("GATE_TURN_HELD") or not hook:
+            return
+        argv = [*hook, "--why", f"tools/walk/local in {ROOT}", "--hold"]
+        try:
+            self.holder = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=ROOT, text=True)
+        except OSError as e:
+            raise SystemExit(f"local: could not start GATE_TURN's command ({hook[0]}): {e}")
+        if self.holder.stdout.readline().strip() != "held":
+            self.give_back()
+            raise SystemExit(f"local: GATE_TURN's command exited ({self.holder.returncode}) before it took the lock")
+
+    def give_back(self) -> None:
+        if self.holder is None:
+            return
+        if self.holder.stdin and not self.holder.stdin.closed:
+            self.holder.stdin.close()
+        try:
+            self.holder.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            self.holder.kill()
+            self.holder.wait()
+        if self.holder.stdout:
+            self.holder.stdout.close()
+
+
+def record_pauses(env: Env) -> Path | None:
+    """Records the host's whole-VM pauses while the walk runs (tools/vm-pauses), into the work
+    directory's vm-pauses.log, and returns that log; a failed walk says which overlapped it. Not
+    under a check run, which records them into its own logs/vm-pauses.log and names them in the
+    failed line's log (tools/checks/gate-line.sh)."""
+    if os.environ.get("GATE_RUN_LOGS"):
+        return None
+    log = env.work / "vm-pauses.log"
+    env.start("vm-pauses", [sys.executable, "-I", str(PAUSES), "record", str(log)], out=Path(os.devnull))
+    return log
+
+
+def system_text(browser: str) -> str:
+    how = "headed on an Xvfb (WebGL2 by Mesa's llvmpipe, H.264 by libavcodec)" if browser in HEADED else "headless"
+    return f"this machine ({platform.system()} {platform.machine()}): Playwright's {browser.title()}, {how}"
+
+
+def xvfb(env: Env, browser: str) -> str:
+    """An X display of the walk's own for a headed browser (never the machine's): its name, `:N`.
+    Bigger than the page's 1280 × 900, so that the browser's window and its full screen fit."""
+    if not shutil.which("Xvfb"):
+        raise SystemExit("local: no Xvfb: run it in the dev shell (nix develop)")
+    out = env.work / f"xvfb-{browser}.display"
+    env.start(f"xvfb-{browser}", ["Xvfb", "-displayfd", "1", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], out,
+              stderr=subprocess.DEVNULL)
+    return ":" + env.wait_file(f"{browser}'s Xvfb", out)
+
+
+def walk_in(env: Env, browser: str, steps: list[str], out: Path, debug: bool, transport: str | None = None) -> tuple[int, dict | None]:
+    """One browser's walk: `walk run`'s exit code, and its record."""
+    skipped = {s: why for s, why in SKIPPED.get(browser, {}).items() if s in steps}
+    run = [s for s in steps if s not in skipped]
+    display = ["--display", xvfb(env, browser)] if browser in HEADED else []
+    driver = env.json_line(f"driver-{browser}", ["node", str(HERE / "driver.mjs"), "--browser", browser, "--parent", str(os.getpid()),
+                                                 *display, *(["--debug", "1"] if debug else [])], timeout=120)
+    record = out / f"{browser}.json"
+    host, port, user, pin = "127.0.0.1", env.sshd["port"], env.sshd["user"], env.sshd["host_key_sha256"]
+    argv = [sys.executable, "-I", str(HERE / "walk"), "run", "--server", env.url, "--webdriver", driver["url"], "--browser", browser,
+            "--system", system_text(browser), "--user", ADMIN, "--password-file", str(env.work / "password"),
+            "--person", PERSON, "--role", ROLE, "--ssh", SSH, "--vnc", VNC, "--rdp", RDP,
+            "--connection", f"{host},{port},{user},{pin}", "--provider-url", env.provider_url, "--provider-key-file", str(env.key),
+            "--steps", ",".join(run), "--out", str(record)]
+    for s, why in skipped.items():
+        argv += ["--skip", f"{s}={why}"]
+    if transport:
+        argv += ["--transport", transport]
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, cwd=ROOT)
+    env.procs.append((f"walk-{browser}", proc))
+    code = proc.wait()
+    # The driver and its browser go before the next one starts.
+    for name, p in reversed(list(env.procs)):
+        if name in (f"walk-{browser}", f"driver-{browser}", f"xvfb-{browser}"):
+            if p.poll() is None:
+                p.terminate()
+                p.wait(timeout=20)
+            env.procs.remove((name, p))
+    return code, (json.loads(record.read_text()) if record.is_file() and record.read_text().strip() else None)
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="local", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--browser", default=",".join(BROWSERS), help=f"comma-separated, of {', '.join(BROWSERS)} (default: both)")
+    p.add_argument("--steps", help=f"only these, comma-separated: {','.join(walk.STEPS)}")
+    p.add_argument("--out", help="where the records go, BROWSER.json and failed steps' screenshots (default: ~/scratch/browsers/local-STAMP)")
+    p.add_argument("--store", choices=("sqlite", "postgres"), default="sqlite",
+                   help="the server's store: salsa.db (the default), or a throwaway Postgres ([store] url)")
+    p.add_argument("--nodes", type=int, default=1,
+                   help="the server as N nodes of one instance behind a front at its URL (2 to 9; tools/harness/cluster)")
+    p.add_argument("--transport", choices=("webtransport", "wss"), help="the page's ?transport= for every session (walk run --transport)")
+    p.add_argument("--keep", action="store_true", help="keep the server's and the hosts' logs and state (it says where)")
+    p.add_argument("--debug-driver", action="store_true", help="the driver's log has a line per WebDriver command")
+    a = p.parse_args(argv)
+    browsers = [b for b in a.browser.split(",") if b]
+    if not browsers or any(b not in BROWSERS for b in browsers):
+        p.error(f"--browser: {a.browser}: of {', '.join(BROWSERS)}")
+    if not 1 <= a.nodes <= 9:
+        p.error(f"--nodes: {a.nodes}: 1 (one server, the default) to 9")
+    steps = [s for s in (a.steps.split(",") if a.steps is not None else walk.STEPS) if s]
+    unknown = [s for s in steps if s not in walk.STEPS]
+    if unknown or not steps:
+        p.error(f"--steps: {', '.join(unknown) or 'none'}: the steps are {','.join(walk.STEPS)}")
+    steps = [s for s in walk.STEPS if s in steps]
+    for b in browsers:  # "0 of 0 steps passed" would read as a pass
+        if all(s in SKIPPED.get(b, {}) for s in steps):
+            p.error(f"--steps: {b} runs none of {','.join(steps)} here: {SKIPPED[b][steps[0]]}")
+    if not (ROOT / "web/dist/app/index.html").is_file():
+        raise SystemExit("local: no web/dist/app: `just walk` builds it (just web-build)")
+    binary("salsa"), binary("salsa-dev")
+    out = Path(a.out).expanduser() if a.out else Path.home() / "scratch/browsers" / f"local-{dt.datetime.now():%Y%m%d-%H%M%S}"
+    out.mkdir(parents=True, exist_ok=True)
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, on_stop)
+    turn = Turn()
+    try:
+        turn.take()
+    except Stopped as e:
+        say(f"stopped ({e}) while it waited for the machine's lock")
+        turn.give_back()
+        return 128 + e.signum
+    try:
+        return walk_all(a, browsers, steps, out)
+    finally:
+        turn.give_back()
+
+
+def walk_all(a: argparse.Namespace, browsers: list[str], steps: list[str], out: Path) -> int:
+    """The walk in each browser, holding the lock: the server and its hosts up, the records' table."""
+    work = Path(tempfile.mkdtemp(prefix="salsa-walk-", dir=os.environ.get("GATE_TMP") or None))
+    # The hosts are those of the steps some browser runs.
+    env = Env(work, [s for s in steps if any(s not in SKIPPED.get(b, {}) for b in browsers)], a.store, a.nodes)
+    records: list[dict] = []
+    failed = False
+    pauses = record_pauses(env)
+    since = time.time()
+    try:
+        env.secret_file("password", "password")  # every user of the test IdP has it
+        nodes = f" on {a.nodes} nodes behind a front" if a.nodes > 1 else ""
+        say(f"a signed-in Salsa at {env.url}{nodes}{' on Postgres' if a.store == 'postgres' else ''} with {SSH}"
+            f"{', ' + VNC if NEEDS_VNC & set(env.steps) else ''}{', ' + RDP if NEEDS_RDP & set(env.steps) else ''} (logs: {work})")
+        env.up()
+        for browser in browsers:
+            code, record = walk_in(env, browser, steps, out, a.debug_driver, a.transport)
+            if record is None:
+                say(f"{browser}: the walk left no record (exit {code})")
+                failed = True
+                continue
+            records.append(record)
+            failed = failed or code != 0
+            for line in env.nodes_of(record):
+                say(line)
+    except Stopped as e:
+        say(f"stopped ({e}): ending the walk, its browser and its server")
+        failed = False  # a walk cut short found nothing: nothing of it is kept
+        return 128 + e.signum
+    except BaseException:  # a host or the server that didn't start: a failed walk, kept as one
+        failed = True
+        raise
+    finally:
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        if a.keep or failed:
+            env.keep_host_logs()
+        env.down()
+        if failed and pauses:
+            said = subprocess.run([sys.executable, "-I", str(PAUSES), "during", str(pauses), str(since), str(time.time())],
+                                  capture_output=True, text=True)
+            say((said.stdout or said.stderr).strip())
+        for secret in env.secrets:  # of hosts and a model that are gone now: not kept with the logs
+            secret.unlink(missing_ok=True)
+        if a.keep or failed:
+            say(f"the server's and the hosts' logs and state are kept: {work}")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+    sys.stdout.write(walk.table(records))
+    passed = sum(walk.summary_of(r)[0] for r in records)
+    run = sum(walk.summary_of(r)[1] for r in records)
+    print(f"walk: {'FAILED: ' if failed else ''}{passed} of {run} steps passed in {', '.join(r['browser_name'] for r in records) or 'no browser'}; "
+          f"the records: {out}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

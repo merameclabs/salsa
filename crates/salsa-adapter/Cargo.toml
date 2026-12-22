@@ -1,0 +1,96 @@
+[package]
+name = "salsa-adapter"
+description = "The per-session adapter process: the only process that holds a session's key and certificate"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Apple Remote Desktop authentication (VNC security type 30): AES-128 under the MD5 of a
+# Diffie-Hellman secret, in Rust inside the sandbox.
+aes = { version = "0.9", features = ["zeroize"] }
+anyhow.workspace = true
+# The Windows window reader's relay goes to PowerShell as -EncodedCommand (winrelay.rs).
+base64.workspace = true
+des.workspace = true
+# ZRLE's zlib stream, inflated in the sandbox: miniz_oxide, in Rust.
+flate2 = "1.1"
+# The WebSocket transport: tungstenite's framing over the adapter's own upgrade.
+futures-util.workspace = true
+getrandom.workspace = true
+# RDP in the adapter's sandbox (D12): no OpenH264. CredSSP is sspi's, through ironrdp-connector:
+# Kerberos with the adapter's own KDC client over the dialer's sockets, or NTLM.
+ironrdp-cliprdr = "=0.9.0"
+ironrdp-connector = "=0.12.0"
+ironrdp-core = "=0.3.1"
+ironrdp-displaycontrol = "=0.10.0"
+ironrdp-dvc = "=0.10.0"
+ironrdp-egfx = "=0.5.0"
+ironrdp-graphics = "=0.11.0"
+ironrdp-pdu = "=0.11.0"
+# RDPSND's static channel: a person's RDP session takes the host's sound.
+ironrdp-rdpdr = "=0.9.0"
+ironrdp-rdpsnd = "=0.11.0"
+ironrdp-session = "=0.13.0"
+ironrdp-svc = "=0.10.0"
+ironrdp-tokio = "=0.12.0"
+md-5 = "0.11"
+memchr.workspace = true
+nix.workspace = true
+# ARD's Diffie-Hellman: the client's half and the shared secret.
+num-bigint = "0.4"
+# libopus (BSD-3-Clause), built from opusic-sys's bundled source: the host's PCM
+# becomes 20 ms Opus frames.
+opus = "=0.4.0"
+# The rich clipboard: a copy's image, CF_DIB ⇄ PNG, decoded and encoded in the sandbox.
+png.workspace = true
+russh.workspace = true
+# RDP's TLS: the server's certificate must match the target's pin. Windows' RDP servers
+# speak TLS 1.2.
+rustls = { workspace = true, features = ["tls12"] }
+salsa-ipc.workspace = true
+salsa-h264.workspace = true
+salsa-proto.workspace = true
+salsa-rec.workspace = true
+salsa-sandbox.workspace = true
+salsa-term.workspace = true
+# The window title's X11 reads, shared with the edge.
+salsa-xwindow = { path = "../salsa-xwindow" }
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+# RFB and SSH over WebSocket: the framing; the upgrade is the adapter's.
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# A Kerberos target's KDC URL, as sspi takes it.
+url.workspace = true
+# A WebSocket target without a pin trusts the web PKI: the roots are compiled in, as the
+# sandbox reads no file.
+webpki-roots.workspace = true
+# CredSSP's server public key, from the RDP server's certificate.
+x509-cert = "0.3"
+zeroize.workspace = true
+zstd.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[dev-dependencies]
+# The AVC relay's tests build their H.264 at test time with OpenH264's encoder.
+openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
+# The WebSocket transport's tests: their servers' certificates.
+rcgen.workspace = true
+# Not salsa-dev, which depends on this crate (salsa-devkit's lib.rs says why).
+salsa-devkit.workspace = true
+# The GFX relay's fuzz smoke test checks what it emits against salsa frame's model.
+salsa-frame.workspace = true
+# The kill's test logs in to a real OpenSSH with a certificate.
+salsa-keys.workspace = true
+tempfile.workspace = true
+# The KDC client's timeout, tested on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""`cargo deny` with its findings a line each, to run on a schedule: an advisory or a yanked crate
+published upstream is then found within hours, not when an unrelated change's checks meet it.
+
+    tools/checks/advisories [--deny SCRIPT]
+
+It runs what `00.rust.deny` runs (checks/00-walking-skeleton/deny.sh: `cargo deny
+--locked check` against its mirror of the RustSec database), unchanged, with its whole output.
+Then one line per finding (`advisories: RUSTSEC-… (vulnerability: p521 0.14.0)`, `advisories:
+yanked serde 1.0.229`), and last one line: `advisories: clean at SHA`, or
+what was found there. It exits as cargo deny did. SHA is GATE_SHA's, else HEAD.
+cargo deny's output is thousands of lines (the duplicate crates' trees): the findings come last,
+where a reader of the log's end finds them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DENY = ROOT / "checks/00-walking-skeleton/deny.sh"
+
+HEAD = re.compile(r"^error\[([\w-]+)\]: (.*)$")
+LOCK = re.compile(r"^\s*\d+\s*│\s*(\S+) (\S+) (?:registry|git)\+")
+ID = re.compile(r"ID: (RUSTSEC-\d{4}-\d{4})")
+STALE = re.compile(r"checking against the copy fetched (\d+) min ago")
+
+
+def findings(lines: list[str]) -> list[str]:
+    """Each `error[KIND]` of cargo deny's output, in one line: its advisory's id and crate."""
+    out, cur = [], None
+
+    def done() -> None:
+        if not cur:
+            return
+        kind, msg, crate, rid = cur["kind"], cur["msg"], cur.get("crate"), cur.get("id")
+        if kind == "yanked" and crate:
+            out.append(f"yanked {crate}")
+        elif rid:
+            out.append(f"{rid} ({kind}: {crate})" if crate else f"{rid} ({kind})")
+        else:
+            out.append(f"{kind}: {msg}" + (f" ({crate})" if crate else ""))
+
+    for line in lines:
+        if m := HEAD.match(line):
+            done()
+            cur = {"kind": m.group(1), "msg": m.group(2).strip()}
+        elif cur is not None:
+            if "crate" not in cur and (m := LOCK.match(line)):
+                cur["crate"] = f"{m.group(1)} {m.group(2)}"
+            elif "id" not in cur and (m := ID.search(line)):
+                cur["id"] = m.group(1)
+    done()
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--deny", default=str(DENY), help="the script that runs cargo deny (tests name a stand-in)")
+    a = ap.parse_args()
+    sha = os.environ.get("GATE_SHA") or subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    sha = sha[:8] or "?"
+
+    lines: list[str] = []
+    with subprocess.Popen(["bash", a.deny], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as p:
+        assert p.stdout
+        for line in p.stdout:
+            sys.stdout.write(line)
+            lines.append(line.rstrip("\n"))
+    rc = p.returncode
+    sys.stdout.flush()
+
+    stale = next((m.group(1) for line in lines if (m := STALE.search(line))), None)
+    note = f" (against the copy of the database fetched {stale} min ago: its fetch failed)" if stale else ""
+    found = findings(lines)
+    print()
+    for f in found:
+        print(f"advisories: {f}")
+    if rc == 0:
+        print(f"advisories: clean at {sha}{note}")
+        return 0
+    if found:
+        print(f"advisories: {len(found)} found at {sha}{note}: {', '.join(found)}")
+    else:
+        said = next((line.strip() for line in reversed(lines) if line.strip()), "no output")
+        print(f"advisories: cargo deny failed at {sha} (exit {rc}){note}: {said}")
+    return rc or 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""The whole browser suite (the `e2e` check: every spec, each test three times) stays well under
+its timeout as specs are added.
+
+    tools/checks/e2e-room [--results PATH] [--timeout S] [--room 0.8]
+
+The suite grows as specs are added (about 300 s a week in 2026-12, its timeout 2400 s), and a run
+cut off by its timeout says nothing of the tests it didn't reach. Nothing else watches a deep
+check that nears its timeout: this does, for `e2e`. Run it after a run of every check, or on a
+schedule.
+
+It reads the results `just gate` keeps (target/gate/results.jsonl, or GATE_STATE's) for the runs
+of `e2e` in a run of every check (`just gate --all`: the scope `main`), and takes each one's first
+try, which is always the whole suite there (a result with `first_seconds` has a second try's
+time, and the first try's there). It prints the
+newest few, a line each, with how fast they grow. When the newest took more than ROOM of the
+timeout (`e2e`'s in discover.py, unless --timeout), or was cut off by it, it prints what to start
+from (the slowest spec files and tests of that run, by their seconds in its log, and the ways
+e2e.sh's comment weighs) and exits 1, while the run still fits. Its last line is
+`e2e room: S s of T s (P%; kept under R%) at SHA, …`, or the same with `OVER:`.
+Only a run of the suite's script as it is now is judged (one whose commit has the last change of
+tools/checks/e2e.sh, which sets its workers): until a run of every check has run it, older runs
+are listed and nothing is judged. Nor is no such run of `e2e` in the results a failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CHECK = "e2e"
+SCRIPT = "tools/checks/e2e.sh"  # the suite's command: its workers, what it runs
+SHOWN = 5  # the newest runs listed
+SLOWEST = 10  # the spec files and the tests listed to start from
+# A test's line in Playwright's list reporter: `  ✓  12 [chromium] › tests/e2e/x.spec.ts:40:1 › title (1.2s)`.
+TEST = re.compile(r"^\s+[✓✘-]\s+\d+ \[\w+\] › (tests/e2e/[^:]+):(\d+):\d+ › (.*) \(([\d.]+)(ms|s|m)\)\s*$")
+WORKERS = re.compile(r"^Running (\d+) tests? using (\d+) workers?")
+WHOLE = "0 spec file(s) named (0 means the whole suite)"
+
+
+def results_file() -> Path:
+    return Path(os.environ.get("GATE_STATE") or ROOT / "target/gate") / "results.jsonl"
+
+
+def timeout_of_check() -> float:
+    """`e2e`'s timeout, as discover.py lists it."""
+    out = subprocess.run([sys.executable, "-I", str(ROOT / "tools/checks/discover.py")],
+                         capture_output=True, text=True, check=True, cwd=ROOT).stdout
+    for check in json.loads(out)["checks"]:
+        if check["name"] == CHECK:
+            return float(check["timeout"])
+    raise SystemExit(f"e2e-room: discover.py lists no `{CHECK}` check")
+
+
+def main_runs(path: Path) -> list[dict]:
+    """The results of `e2e` in runs of every check (the scope `main`), oldest first, each with the first try's seconds and log."""
+    out = []
+    with open(path) as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(r, dict) or r.get("check") != CHECK or r.get("scope") != "main":
+                continue
+            if r.get("status") not in ("pass", "fail", "flaky"):
+                continue
+            first = {"seconds": float(r.get("first_seconds", r.get("seconds", 0)) or 0),
+                     "log": r.get("first_log") or r.get("log") or "",
+                     "message": r.get("first_message") or r.get("message") or ""}
+            out.append({**r, "first": first})
+    out.sort(key=lambda r: r.get("t", ""))
+    return out
+
+
+def git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+
+
+def script_changed() -> str:
+    """The last commit that changed the suite's script, at HEAD ('' when git can't say)."""
+    return git("log", "-1", "--format=%H", "--", SCRIPT).stdout.strip()
+
+
+def runs_it(r: dict, change: str) -> bool:
+    """Whether a run's commit has the script's last change (so ran the suite as it is now)."""
+    sha = str(r.get("sha") or "")
+    return bool(sha) and (not change or git("merge-base", "--is-ancestor", change, sha).returncode == 0)
+
+
+def cut_off(r: dict) -> bool:
+    return "timed out" in r["first"]["message"]
+
+
+def day(r: dict) -> str:
+    try:
+        return dt.datetime.fromisoformat(r["t"]).date().isoformat()
+    except (KeyError, ValueError):
+        return "?"
+
+
+def growth(runs: list[dict]) -> str:
+    """How fast the newest runs grew, a day, over at least two days of them (cut-off runs say only
+    that they reached the timeout, so they aren't in it). The runs are of the script as it is: one
+    from before it changed (other workers, say) isn't the same suite's time."""
+    whole = [r for r in runs if not cut_off(r)]
+    if len(whole) < 2:
+        return ""
+    try:
+        a, b = (dt.datetime.fromisoformat(r["t"]) for r in (whole[0], whole[-1]))
+    except (KeyError, ValueError):
+        return ""
+    days = (b - a).total_seconds() / 86400
+    if days < 2:
+        return ""
+    rate = (whole[-1]["first"]["seconds"] - whole[0]["first"]["seconds"]) / days
+    return f"{rate:+.0f} s a day over the {len(whole)} runs of {whole[0]['first']['seconds']:.0f} s to {whole[-1]['first']['seconds']:.0f} s"
+
+
+def slowest(log: Path) -> list[str]:
+    """The slowest spec files and tests of a run, from its log: each test's tries summed."""
+    files: collections.Counter = collections.Counter()
+    tests: collections.Counter = collections.Counter()
+    total, count, workers, whole = 0.0, 0, "", False
+    with open(log, errors="replace") as f:
+        for line in f:
+            if WHOLE in line:
+                whole = True
+            if m := WORKERS.match(line):
+                workers = m.group(2)
+            if not (m := TEST.match(line)):
+                continue
+            unit = {"ms": 0.001, "s": 1.0, "m": 60.0}[m.group(5)]
+            took = float(m.group(4)) * unit
+            files[m.group(1)] += took
+            tests[f"{m.group(1)}:{m.group(2)} {m.group(3)[:70]}"] += took
+            total += took
+            count += 1
+    if not count:
+        return [f"  its log ({log}) lists no test's time"]
+    lines = [f"Of that run ({log}{'' if whole else ', which did not run the whole suite'}): {count} tests, "
+             f"{total:.0f} test seconds{f' on {workers} workers' if workers else ''}. "
+             f"Its slowest spec files (each test's tries summed, and their share of the test seconds):"]
+    lines += [f"  {s:6.0f} s  {100 * s / total:4.1f}%  {name}" for name, s in files.most_common(SLOWEST)]
+    lines.append("Its slowest tests:")
+    lines += [f"  {s:6.0f} s  {name}" for name, s in tests.most_common(SLOWEST)]
+    return lines
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--results", type=Path, help="the results to read (default: target/gate/results.jsonl)")
+    ap.add_argument("--timeout", type=float, help=f"`{CHECK}`'s timeout in seconds (default: discover.py's)")
+    ap.add_argument("--room", type=float, default=0.8, help="the share of the timeout a run is kept under (0.8)")
+    args = ap.parse_args()
+    path = args.results or results_file()
+    timeout = args.timeout or timeout_of_check()
+    limit = args.room * timeout
+    runs = main_runs(path) if path.exists() else []
+    if not runs:
+        print(f"e2e room: no run of every check with `{CHECK}` in {path} yet: nothing to judge")
+        return 0
+    change = script_changed()
+    shown = runs[-SHOWN:]
+    print(f"e2e-room: `{CHECK}` in the runs of every check (the whole suite, its first try), newest last; "
+          f"its timeout {timeout:.0f} s, kept under {limit:.0f} s ({args.room:.0%}):")
+    for r in shown:
+        s = r["first"]["seconds"]
+        print(f"  {day(r)}  {s:6.0f} s  {100 * s / timeout:3.0f}%  {r.get('status', '?'):5}"
+              f"{'  cut off by its timeout' if cut_off(r) else ''}  {r.get('run', '?')}"
+              f"{'' if runs_it(r, change) else '  (before ' + SCRIPT + ' last changed)'}")
+    if grew := growth([r for r in shown if runs_it(r, change)]):
+        print(f"e2e-room: {grew}")
+    newest = runs[-1]
+    if not runs_it(newest, change):
+        print(f"e2e room: no run of every check has run {SCRIPT} as it is since {change[:8]}: nothing to judge yet")
+        return 0
+    took = newest["first"]["seconds"]
+    where = f"at {str(newest.get('sha', '?'))[:8]}, the run {newest.get('run', '?')}"
+    share = f"{took:.0f} s of {timeout:.0f} s ({100 * took / timeout:.0f}%; kept under {args.room:.0%})"
+    if took <= limit and not cut_off(newest):
+        print(f"e2e room: {share} {where}")
+        return 0
+    print()
+    print(f"e2e-room: the whole suite {'was cut off by its timeout' if cut_off(newest) else 'took ' + share}: "
+          f"bring it back under {limit:.0f} s while it still fits. tools/checks/e2e.sh's comment says "
+          f"what keeps it there and what more workers cost; the slowest spec files may hold most of it.")
+    log = Path(newest["first"]["log"])
+    if newest["first"]["log"] and log.is_file():
+        for line in slowest(log):
+            print(line)
+    else:
+        print(f"Its log ({log or 'none recorded'}) is no longer kept: the next run of every check's will be.")
+    print(f"e2e room: OVER: {share} {where}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

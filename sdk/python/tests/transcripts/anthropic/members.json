@@ -1,0 +1,241 @@
+{
+ "vendor": "anthropic",
+ "source": "docs: https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool.md (2026-11-20)",
+ "notes": "Two turns that use the other members of the computer toolset: zoom, cursor_position, mouse_move, left_mouse_down and up, scroll, hold_key and wait; then right_click with a modifier, left_click_drag, key with repeat, double_click, triple_click, middle_click and screenshot; then the end.",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/v1/messages?beta=true",
+   "status": 200,
+   "response": {
+    "id": "msg_01",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 1500,
+     "output_tokens": 60
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "I'll look closer, then drag the slider."
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03a",
+      "name": "zoom",
+      "toolset_name": "computer",
+      "input": {
+       "region": [
+        0,
+        0,
+        683,
+        384
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03b",
+      "name": "cursor_position",
+      "toolset_name": "computer",
+      "input": {}
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03c",
+      "name": "mouse_move",
+      "toolset_name": "computer",
+      "input": {
+       "coordinate": [
+        100,
+        100
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03d",
+      "name": "left_mouse_down",
+      "toolset_name": "computer",
+      "input": {}
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03e",
+      "name": "mouse_move",
+      "toolset_name": "computer",
+      "input": {
+       "coordinate": [
+        300,
+        100
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03f",
+      "name": "left_mouse_up",
+      "toolset_name": "computer",
+      "input": {}
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03g",
+      "name": "scroll",
+      "toolset_name": "computer",
+      "input": {
+       "coordinate": [
+        683,
+        384
+       ],
+       "scroll_direction": "down",
+       "scroll_amount": 3
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03h",
+      "name": "hold_key",
+      "toolset_name": "computer",
+      "input": {
+       "text": "shift",
+       "duration": 0.5
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03i",
+      "name": "wait",
+      "toolset_name": "computer",
+      "input": {
+       "duration": 0.2
+      }
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1/messages?beta=true",
+   "status": 200,
+   "response": {
+    "id": "msg_02",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 1500,
+     "output_tokens": 60
+    },
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "toolu_03j",
+      "name": "right_click",
+      "toolset_name": "computer",
+      "input": {
+       "coordinate": [
+        10,
+        10
+       ],
+       "text": "ctrl"
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03k",
+      "name": "left_click_drag",
+      "toolset_name": "computer",
+      "input": {
+       "start_coordinate": [
+        10,
+        10
+       ],
+       "coordinate": [
+        20,
+        20
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03l",
+      "name": "key",
+      "toolset_name": "computer",
+      "input": {
+       "text": "ctrl+a",
+       "repeat": 2
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03m",
+      "name": "double_click",
+      "toolset_name": "computer",
+      "input": {
+       "coordinate": [
+        50,
+        50
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03n",
+      "name": "triple_click",
+      "toolset_name": "computer",
+      "input": {
+       "coordinate": [
+        50,
+        50
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03o",
+      "name": "middle_click",
+      "toolset_name": "computer",
+      "input": {}
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_03p",
+      "name": "screenshot",
+      "toolset_name": "computer",
+      "input": {}
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1/messages?beta=true",
+   "status": 200,
+   "response": {
+    "id": "msg_03",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 1500,
+     "output_tokens": 60
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "Done."
+     }
+    ]
+   }
+  }
+ ]
+}

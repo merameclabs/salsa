@@ -1,0 +1,177 @@
+<!doctype html>
+<!--
+  L1T3 on V's watch rung: does this browser's WebCodecs
+  decode the watch rung's stream as the edge sends a congested watcher it, with the middle layer
+  missed? The stream is testdata/h264/watch-l1t3.bin (its README). Its middle layer is a reference
+  layer, so a decoder that misses it sees a gap in frame_num, which the SPS allows. Each kept
+  access unit has to decode, and to the picture the whole stream decodes to: nothing it refers to
+  was missed. In software and, where the browser has one, in hardware.
+
+  - A person: from the repository's root, `python3 -m http.server 8000`, then open
+    http://localhost:8000/tools/walk/watch-layers.html (localhost is a secure context, which
+    WebCodecs needs). The page shows a row per decoder and check.
+  - A test: web/tests/e2e/desktop-watch-layers.spec.ts serves it at an https URL of its own, and
+    reads `window.watchLayers` once `document.title` is `done`. A page with `window.FIXTURE` (the
+    stream's bytes in base64) set before this script takes those, and fetches nothing.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>watch-layers</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; margin: 2em; }
+      td, th { padding: 0.2em 0.8em; text-align: left; }
+      .pass { color: #166534; }
+      .fail { color: #b91c1c; font-weight: bold; }
+    </style>
+  </head>
+  <body>
+    <h1>The watch rung's L1T3, the middle layer missed</h1>
+    <p id="summary">Decoding…</p>
+    <table>
+      <thead><tr><th>Decoder</th><th>Stream</th><th>Result</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <script>
+      'use strict';
+
+      /** The stream's access units: each one's layer, key flag and Annex B bytes. */
+      async function accessUnits() {
+        const bytes = window.FIXTURE
+          ? Uint8Array.from(atob(window.FIXTURE), (c) => c.charCodeAt(0))
+          : new Uint8Array(await (await fetch('/testdata/h264/watch-l1t3.bin')).arrayBuffer());
+        const view = new DataView(bytes.buffer);
+        const aus = [];
+        for (let i = 0; i < bytes.length; ) {
+          const len = view.getUint32(i + 2);
+          aus.push({ layer: bytes[i], key: bytes[i + 1] === 1, data: bytes.subarray(i + 6, i + 6 + len) });
+          i += 6 + len;
+        }
+        return aus;
+      }
+
+      /** The WebCodecs codec string of the IDR's SPS: `avc1.` and the three bytes after its header. */
+      function codecOf(data) {
+        for (let i = 0; i + 6 < data.length; i++) {
+          if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1 && (data[i + 3] & 0x1f) === 7) {
+            return `avc1.${[data[i + 4], data[i + 5], data[i + 6]].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
+          }
+        }
+        throw new Error('no SPS in the first access unit');
+      }
+
+      /** Decodes `kept` (`[index, access unit]`): each picture's index, with its format and a hash of
+       * its bytes (in the decoder's own format, so only the same decoder's pictures compare). */
+      async function decode(config, kept) {
+        const pending = [];
+        const errors = [];
+        const decoder = new VideoDecoder({
+          output: (frame) => {
+            const index = frame.timestamp;
+            const bytes = new Uint8Array(frame.allocationSize());
+            pending.push(
+              frame
+                .copyTo(bytes)
+                .then(() => {
+                  // FNV-1a: the same picture, the same hash.
+                  let h = 0x811c9dc5;
+                  for (const x of bytes) h = Math.imul(h ^ x, 0x01000193);
+                  return [index, `${frame.format}:${(h >>> 0).toString(16)}`];
+                })
+                .finally(() => frame.close()),
+            );
+          },
+          error: (e) => errors.push(String(e)),
+        });
+        decoder.configure(config);
+        for (const [index, au] of kept) {
+          decoder.decode(new EncodedVideoChunk({ type: au.key ? 'key' : 'delta', timestamp: index, data: au.data }));
+        }
+        try {
+          await decoder.flush();
+        } catch (e) {
+          errors.push(String(e));
+        }
+        const pictures = await Promise.all(pending);
+        if (decoder.state !== 'closed') decoder.close();
+        return { pictures, errors };
+      }
+
+      /** What the edge sends a watcher that misses the middle-layer access units of the second,
+       * fourth and fifth groups of four: those, and the top layer's after each until the base
+       * layer's next. */
+      const missed = (i, au) => au.layer > 0 && [1, 3, 4].includes(Math.floor(i / 4)) && i % 4 >= 2;
+
+      async function run() {
+        const aus = await accessUnits();
+        const codec = codecOf(aus[0].data);
+        const layers = aus.map((a) => a.layer).join('');
+        const result = { codec, userAgent: navigator.userAgent, layers, decoders: [] };
+        for (const acceleration of ['prefer-software', 'prefer-hardware']) {
+          const config = { codec, optimizeForLatency: true, hardwareAcceleration: acceleration };
+          const row = { acceleration, supported: false, checks: [] };
+          result.decoders.push(row);
+          try {
+            row.supported = (await VideoDecoder.isConfigSupported(config)).supported === true;
+          } catch (e) {
+            row.checks.push({ stream: 'isConfigSupported', ok: false, detail: String(e) });
+          }
+          if (!row.supported) continue;
+          const keep = (k) => aus.flatMap((a, i) => (k(i, a) ? [[i, a]] : []));
+          const whole = await decode(config, keep(() => true));
+          const picture = new Map(whole.pictures);
+          const wholeOk = whole.errors.length === 0 && whole.pictures.length === aus.length;
+          row.checks.push({ stream: 'the whole stream', ok: wholeOk, detail: `${whole.pictures.length} of ${aus.length} pictures${whole.errors.length ? `; ${whole.errors.join('; ')}` : ''}` });
+          for (const [stream, k] of [
+            ['the base layer alone', (_, a) => a.layer === 0],
+            ['middle layers missed', (i, a) => !missed(i, a)],
+          ]) {
+            const kept = keep(k);
+            const got = await decode(config, kept);
+            const want = kept.map(([i]) => i).join(',');
+            const wrong = got.pictures.filter(([i, h]) => picture.get(i) !== h).map(([i]) => i);
+            const ok = wholeOk && got.errors.length === 0 && got.pictures.map(([i]) => i).join(',') === want && wrong.length === 0;
+            const detail = [
+              `${got.pictures.length} of ${kept.length} pictures`,
+              ...got.errors,
+              ...(wrong.length ? [`another picture than the whole stream's at access units ${wrong.join(', ')}`] : []),
+            ].join('; ');
+            row.checks.push({ stream, ok, detail });
+          }
+        }
+        const checks = result.decoders.flatMap((d) => d.checks);
+        result.ok = result.decoders[0].supported && checks.length > 0 && checks.every((c) => c.ok);
+        return result;
+      }
+
+      function show(result) {
+        const rows = document.getElementById('rows');
+        for (const d of result.decoders) {
+          if (!d.supported) {
+            rows.insertAdjacentHTML('beforeend', `<tr><td>${d.acceleration}</td><td colspan="2">not supported for ${result.codec}</td></tr>`);
+          }
+          for (const c of d.checks) {
+            const tr = document.createElement('tr');
+            for (const [text, cls] of [[d.acceleration], [c.stream], [`${c.ok ? 'pass' : 'FAIL'}: ${c.detail}`, c.ok ? 'pass' : 'fail']]) {
+              const td = document.createElement('td');
+              td.textContent = text;
+              if (cls) td.className = cls;
+              tr.append(td);
+            }
+            rows.append(tr);
+          }
+        }
+        document.getElementById('summary').textContent = `${result.ok ? 'PASS' : 'FAIL'}: ${result.userAgent}`;
+      }
+
+      run()
+        .catch((e) => ({ ok: false, error: String(e), decoders: [] }))
+        .then((result) => {
+          window.watchLayers = result;
+          if (result.error) document.getElementById('summary').textContent = `FAIL: ${result.error}`;
+          else show(result);
+          document.title = 'done';
+        });
+    </script>
+  </body>
+</html>

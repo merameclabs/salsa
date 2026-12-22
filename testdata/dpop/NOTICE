@@ -1,0 +1,6 @@
+rfc9449.json holds example values from RFC 9449, "OAuth 2.0 Demonstrating Proof of Possession
+(DPoP)": the DPoP proofs of its Figures 2 (the same as Figure 5), 7 and 13, Figure 13's access
+token, and the JWK thumbprint of Figures 8 and 9. Copyright (c) 2023 IETF Trust and the persons
+identified as the document authors. All rights reserved. Code Components extracted from IETF
+documents are available under the Revised BSD License: https://trustee.ietf.org/license-info.
+The source is https://www.rfc-editor.org/rfc/rfc9449.txt, whose SHA-256 is source_sha256.

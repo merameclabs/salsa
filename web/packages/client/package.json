@@ -1,0 +1,30 @@
+{
+  "name": "@salsa/client",
+  "version": "0.2.0",
+  "private": true,
+  "description": "The Salsa browser client core: the transport, SWP, the display, sound, the terminal, the keyboard and the clipboard",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/salsa-client.js"
+    },
+    "./internal": "./src/internal.ts",
+    "./internal/*": "./src/*"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs client",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "ghostty-web": "0.4.0",
+    "fzstd": "0.1.1"
+  }
+}

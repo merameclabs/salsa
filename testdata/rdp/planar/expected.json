@@ -1,0 +1,4 @@
+{
+  "shadow_1024x768_idle.bin": {"width": 1024, "height": 768, "rgb_sha256": "eeca8492989bdc7f92dba6f451cda5cdc34db0b05be19acf9b2a09108eeba3a5"},
+  "shadow_800x600_text.bin": {"width": 800, "height": 600, "rgb_sha256": "eae2a7daf476952a8d390b33471caca8ba26161a66a7b7bf544b7f956f01e9a5"}
+}

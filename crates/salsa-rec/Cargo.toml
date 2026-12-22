@@ -1,0 +1,21 @@
+[package]
+name = "salsa-rec"
+description = "Salsa's recording format: sealed, hash-chained segments in the spool, their verifier, and the JSONL, asciicast v2 and trajectory exports"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

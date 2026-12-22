@@ -1,0 +1,554 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    /// Its `aud`: the edge that signed it, which the connection's proof is made for, whichever
+    /// node of the cluster it reaches.
+    pub edge: String,
+}
+
+/// A ticket just minted. No `Debug`: it holds the ticket.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    /// A ticket for `principal` to make `attachment`, bound to `jwk`.
+    pub fn mint(&self, principal: &Principal, attachment: &Attachment, jwk: &Jwk) -> Minted {
+        self.mint_with(principal, attachment, jwk, None)
+    }
+
+    /// An embed ticket: `principal`'s, for the embedder's `user`, to open,
+
+
+
+
+
+
+
+
+
+        if matches!(attachment, Attachment::Join { .. }) || !embed_user(user) {
+            return None;
+        }
+        Some(self.mint_with(principal, attachment, jwk, Some(user)))
+    }
+
+    fn mint_with(
+
+
+        attachment: &Attachment,
+        jwk: &Jwk,
+        embed: Option<&str>,
+    ) -> Minted {
+        let iat = self.clock.now();
+        let exp = iat + TICKET_TTL_S;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        if let Some(user) = embed {
+            object.insert("embed".into(), json!({ "user": user }));
+        }
+        Minted {
+            ticket: Zeroizing::new(self.sign(&claims)),
+            jti,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+            }
+            Some(_) => return None,
+        };
+        let extra = usize::from(embed.is_some());
+        if claims.len() != COMMON.len() + members.len() + extra
+            || !COMMON
+                .iter()
+
+
+
+
+
+
+
+
+
+
+
+
+
+                Principal::Service(id.to_owned())
+            }
+            id if !self.dev && !view && crate::is_id(id, "u-") => Principal::User(id.to_owned()),
+            // A view ticket's principal is the agent's that owns the session: a service
+            // principal's id, or a hosted client's or connector token's composite. It is carried by
+            // its id alone, which is all a live view's connection compares and lists.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                jti: jti.to_owned(),
+                expires_at: exp,
+                embed,
+            },
+            aud,
+        })
+
+
+
+
+
+
+    (1..=MAX_NAME_LEN).contains(&user.len()) && !user.chars().any(char::is_control)
+}
+
+/// An agent principal's id in login mode: `sp-…`, or `mc-…/for:u-…` or `ct-…/for:u-…`.
+fn agent_id(id: &str) -> bool {
+    if crate::is_id(id, "sp-") {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+pub struct Launch {
+    pub principal: Principal,
+    pub attachment: Attachment,
+}
+
+/// Launch codes: 43 base64url characters, single use, for 30 s, at most 10,000 at once.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

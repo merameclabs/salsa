@@ -1,0 +1,68 @@
+diff --git a/checks/app/runs.sh b/checks/app/runs.sh
+--- a/checks/app/runs.sh
++++ b/checks/app/runs.sh
+@@ -316,7 +316,7 @@ PY
+     # What the vendor got: the key, the toolset, the clearing beta, the task and a screenshot.
+     jq -s -e 'length == 2 and all(.[]; .key_ok and .version == "2023-06-01" and .path == "/v1/messages?beta=true"
+       and (.betas | contains("context-management-2025-06-27"))
+-      and (.body.tools | map(.type // .name)) == ["computer_toolset_20260801", "ask_person", "wait_for", "task_done"] and .body.model == "claude-opus-5-5")
++      and (.body.tools | map(.type // .name)) == ["computer_toolset_20260801", "ask_person", "wait_for", "message_person", "task_done"] and .body.model == "claude-opus-5-5")
+       and (.[0].body.messages[0].content[0].text == "Type salsa in the window")
+       and (.[0].body.messages[0].content[1].source.data | startswith("png:"))
+       and (.[1].body.messages | length == 3)
+@@ -827,7 +827,7 @@ PY
+     page_api GET /runs
+     want 200 '.items[0].kind == "terminal" and .items[0].state == "done" and .items[0].tokens == 3120' "the run, a terminal's"
+     jq -s -e 'length == 2 and all(.[]; .key_ok and .path == "/v1/messages" and .betas == null)
+-      and (.[0].body.tools | map(.name) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "task_done"])
++      and (.[0].body.tools | map(.name) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"])
+       and (.[1].body.messages[2].content[0] | .tool_use_id == "toolu_0_0" and (.content[0].text | contains("salsa-run")))' \
+       "$W/v.vlog" >/dev/null || fail "the vendor's requests: $(head -c 2000 "$W/v.vlog")"
+     # The run's session is recorded to its end, its command among the calls with its answer.
+@@ -935,8 +935,8 @@ PY
+     # the check acknowledged.
+     jq -s -e 'length == 2 and all(.[]; .key_ok and .auth == "bearer" and .version == null and .betas == null
+       and .path == "/responses" and .body.model == "gpt-6.2-sol" and .body.store == false
+-      and (.body.tools | map(.type) == ["computer", "function", "function", "function"])
+-      and (.body.tools | map(.name // .type) == ["computer", "ask_person", "wait_for", "task_done"]))
++      and (.body.tools | map(.type) == ["computer", "function", "function", "function", "function"])
++      and (.body.tools | map(.name // .type) == ["computer", "ask_person", "wait_for", "message_person", "task_done"]))
+       and (.[0].body.input[0] | .role == "user" and .content[0].text == "Type salsa in the window"
+         and (.content[1].image_url | startswith("png:")))
+       and (.[1].body.input | map(.type // .role) == ["user", "message", "computer_call", "computer_call_output"])
+@@ -990,7 +990,7 @@ PY
+     page_api GET /runs
+     want 200 '.items[0].kind == "terminal" and .items[0].state == "done" and .items[0].tokens == 3120' "the run, a terminal's"
+     jq -s -e 'length == 2 and all(.[]; .key_ok and .auth == "bearer" and .path == "/responses"
+-        and (.body.tools | all(.type == "function") and map(.name) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "task_done"]))
++        and (.body.tools | all(.type == "function") and map(.name) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"]))
+       and (.[1].body.input | map(.type // .role) == ["user", "message", "function_call", "function_call_output"])
+       and (.[1].body.input[3] | .call_id == "call_0_0" and (.output | contains("salsa-openai")))' \
+       "$W/v.vlog" >/dev/null || fail "the vendor's requests: $(head -c 3000 "$W/v.vlog")"
+@@ -1316,7 +1316,7 @@ PY
+     # shellcheck disable=SC2016  # $c is jq's
+     jq -s -e --arg c "$CODE" 'length == 4
+       and (.[0].betas | contains("context-management-2025-06-27"))
+-      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "ask_person", "wait_for", "task_done"]
++      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"]
+       and (.[0].body.tools[1].input_schema.properties.target.enum == ["box"])
+       and (.[0].body.tools[4].input_schema.properties.target.enum == ["box", "fake"])
+       and (.[0].body.system | endswith("Your targets:\n- box: a shell on an SSH host (tags: prod)\n- fake: a desktop, over VNC"))
+@@ -1423,7 +1423,7 @@ PY
+     # command's output and the screen of the desktop in use.
+     # shellcheck disable=SC2016  # $c is jq's
+     jq -s -e --arg c "$CODE" 'length == 4
+-      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "ask_person", "wait_for", "task_done"]
++      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"]
+       and (.[0].body.tools[5].input_schema | .properties.target.enum == ["box", "fake"] and .required == ["target", "what"])
+       and (.[1].body.messages[1].content[1] | .name == "wait_for" and .input.target == "box")
+       and (.[1].body.messages[2].content[0] | .tool_use_id == "toolu_0_0" and (.is_error | not)
+@@ -1575,7 +1575,7 @@ PY
+     [[ ! -e $W/after-the-ask ]] || fail "the shell call after the ask ran"
+     # The model asked with the tool, and heard what the person did, with the terminal's screen.
+     # shellcheck disable=SC2016  # $j is jq's
+-    jq -s -e --arg j "$J" '((.[0].body.tools | map(.name)) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "task_done"])
++    jq -s -e --arg j "$J" '((.[0].body.tools | map(.name)) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"])
+       and (.[1].body.messages[2].content as $c | ($c | map(.tool_use_id)) == ["toolu_0_0", "toolu_0_1"]
+         and ($c[0] | has("is_error") | not)
+         and ($c[0].content[0].text | startswith("The person took over and has handed the session back (")

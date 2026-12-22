@@ -1,0 +1,235 @@
+FreeRDP's shadow server, made to answer Display Control. FreeRDP 3.32.2's shadow
+server never opens MS-RDPEDISP's channel, so a client can't ask it for another size. With
+SALSA_SHADOW_DISP set and not empty, each client gets FreeRDP's own DISP server (at most one monitor,
+both area factors 8192), opened once DRDYNVC is ready as the graphics pipeline is, and post-connect
+logs the client core data's scale at WARN as `salsa-disp: client scale S device D`. A monitor
+layout logs `salsa-disp: layout WxH scale S` (the primary monitor, else the first) and, unless the
+screen is that size already, resizes the X screen with the xrandr program as TigerVNC's Xvnc takes
+it (--newmode, --addmode VNC-0, --fb WxH --output VNC-0 --mode): `salsa-disp: resized to WxH`, or
+`salsa-disp: resize to WxH failed: REASON`. libXrandr isn't linked into the X11 subsystem (its
+CMake leaves it out), hence the program. The X11 subsystem then follows the root window's new size
+as stock: a DesktopResize (a reactivation) to each client, then ResetGraphics and a new surface.
+Without the variable the server is unchanged. A test target only: the dev shell builds it with the
+three patches before it, as SALSA_SHADOW_GFX_RESET's server, never on PATH.
+
+diff -ru a/include/freerdp/server/shadow.h b/include/freerdp/server/shadow.h
+--- a/include/freerdp/server/shadow.h
++++ b/include/freerdp/server/shadow.h
+@@ -37,6 +37,7 @@
+ #include <freerdp/server/audin.h>
+ #endif
+ #include <freerdp/server/rdpgfx.h>
++#include <freerdp/server/disp.h>
+ 
+ #include <freerdp/codec/color.h>
+ #include <freerdp/codec/region.h>
+@@ -142,6 +143,8 @@
+ 		BOOL areGfxCapsReady; /** @since version 3.3.0 */
+ 		RDPGFX_CAPSET confirmedCaps; /** @since version 3.25.0 */
+ 		BOOL gfxResetPending; /* a re-advertise resets the graphics pipeline, as Windows does from 10.3 */
++		DispServerContext* salsaDisp; /* Salsa: SALSA_SHADOW_DISP's Display Control */
++		BOOL salsaDispOpened;
+ 	};
+ 
+ 	struct rdp_shadow_server
+diff -ru a/server/shadow/shadow_channels.c b/server/shadow/shadow_channels.c
+--- a/server/shadow/shadow_channels.c
++++ b/server/shadow/shadow_channels.c
+@@ -22,6 +22,156 @@
+ 
+ #include "shadow_channels.h"
+ 
++/* Salsa: with SALSA_SHADOW_DISP set and not empty, each client gets FreeRDP's Display
++ * Control server (MS-RDPEDISP), at most one monitor of 8192 x 8192. A monitor layout resizes the X
++ * screen to the layout's primary monitor with the xrandr program, as on TigerVNC's Xvnc (its
++ * output VNC-0); the X11 subsystem then follows the root window's new size as stock: a
++ * DesktopResize to each client, then ResetGraphics and a new surface. Each step is logged at WARN
++ * with the prefix "salsa-disp:" for the tests. */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/wait.h>
++#include <freerdp/log.h>
++
++#define SALSA_DISP_TAG SERVER_TAG("shadow.disp")
++
++static BOOL salsa_disp_enabled(void)
++{
++	const char* v = getenv("SALSA_SHADOW_DISP");
++	return v && *v;
++}
++
++/* Runs one xrandr command line (numbers only, never input text); FALSE with its first line of
++ * output in reason when it fails. */
++static BOOL salsa_disp_xrandr(const char* args, char* reason, size_t size)
++{
++	char cmd[256] = WINPR_C_ARRAY_INIT;
++	(void)_snprintf(cmd, sizeof(cmd), "xrandr %s 2>&1", args);
++	FILE* out = popen(cmd, "r");
++	if (!out)
++	{
++		(void)_snprintf(reason, size, "popen failed");
++		return FALSE;
++	}
++	char line[200] = WINPR_C_ARRAY_INIT;
++	BOOL said = FALSE;
++	while (fgets(line, sizeof(line), out))
++	{
++		if (!said)
++		{
++			line[strcspn(line, "\r\n")] = '\0';
++			(void)_snprintf(reason, size, "%s", line);
++			said = TRUE;
++		}
++	}
++	const int status = pclose(out);
++	if (status == 0)
++		return TRUE;
++	if (!said)
++		(void)_snprintf(reason, size, "xrandr exited with status %d", status);
++	return FALSE;
++}
++
++static UINT salsa_disp_layout(DispServerContext* context,
++                              const DISPLAY_CONTROL_MONITOR_LAYOUT_PDU* pdu)
++{
++	WINPR_ASSERT(context);
++	WINPR_ASSERT(pdu);
++	rdpShadowClient* client = (rdpShadowClient*)context->custom;
++	const DISPLAY_CONTROL_MONITOR_LAYOUT* monitor = nullptr;
++	for (UINT32 i = 0; i < pdu->NumMonitors; i++)
++	{
++		if (pdu->Monitors[i].Flags & DISPLAY_CONTROL_MONITOR_PRIMARY)
++		{
++			monitor = &pdu->Monitors[i];
++			break;
++		}
++	}
++	if (!monitor && pdu->NumMonitors > 0)
++		monitor = &pdu->Monitors[0];
++	if (!monitor || !client)
++		return CHANNEL_RC_OK;
++	const UINT32 w = monitor->Width;
++	const UINT32 h = monitor->Height;
++	WLog_WARN(SALSA_DISP_TAG, "salsa-disp: layout %" PRIu32 "x%" PRIu32 " scale %" PRIu32, w, h,
++	          monitor->DesktopScaleFactor);
++	rdpShadowSurface* surface = client->server ? client->server->surface : nullptr;
++	if (surface && surface->width == w && surface->height == h)
++		return CHANNEL_RC_OK;
++	char args[200] = WINPR_C_ARRAY_INIT;
++	char reason[200] = WINPR_C_ARRAY_INIT;
++	char mode[32] = WINPR_C_ARRAY_INIT;
++	(void)_snprintf(mode, sizeof(mode), "salsa-%" PRIu32 "x%" PRIu32, w, h);
++	/* A mode made before (a size asked for again) makes --newmode and --addmode fail; the --fb
++	 * step alone says whether the screen took the size. */
++	(void)_snprintf(args, sizeof(args),
++	                "--newmode %s 60 %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32
++	                " %" PRIu32 " %" PRIu32 " %" PRIu32,
++	                mode, w, w + 1, w + 2, w + 3, h, h + 1, h + 2, h + 3);
++	(void)salsa_disp_xrandr(args, reason, sizeof(reason));
++	(void)_snprintf(args, sizeof(args), "--addmode VNC-0 %s", mode);
++	(void)salsa_disp_xrandr(args, reason, sizeof(reason));
++	(void)_snprintf(args, sizeof(args), "--fb %" PRIu32 "x%" PRIu32 " --output VNC-0 --mode %s", w,
++	                h, mode);
++	reason[0] = '\0';
++	if (salsa_disp_xrandr(args, reason, sizeof(reason)))
++		WLog_WARN(SALSA_DISP_TAG, "salsa-disp: resized to %" PRIu32 "x%" PRIu32, w, h);
++	else
++		WLog_WARN(SALSA_DISP_TAG, "salsa-disp: resize to %" PRIu32 "x%" PRIu32 " failed: %s", w, h,
++		          reason);
++	return CHANNEL_RC_OK;
++}
++
++/* Logs the client core data's scale, and makes the client's Display Control server; the client
++ * thread opens it once DRDYNVC is ready, as it does the graphics pipeline. */
++static BOOL salsa_disp_init(rdpShadowClient* client)
++{
++	rdpSettings* settings = client->context.settings;
++	WLog_WARN(SALSA_DISP_TAG, "salsa-disp: client scale %" PRIu32 " device %" PRIu32,
++	          freerdp_settings_get_uint32(settings, FreeRDP_DesktopScaleFactor),
++	          freerdp_settings_get_uint32(settings, FreeRDP_DeviceScaleFactor));
++	DispServerContext* disp = disp_server_context_new(client->vcm);
++	if (!disp)
++		return FALSE;
++	disp->custom = client;
++	disp->rdpcontext = &client->context;
++	disp->MaxNumMonitors = 1;
++	disp->MaxMonitorAreaFactorA = 8192;
++	disp->MaxMonitorAreaFactorB = 8192;
++	disp->DispMonitorLayout = salsa_disp_layout;
++	client->salsaDisp = disp;
++	client->salsaDispOpened = FALSE;
++	return TRUE;
++}
++
++/* The client thread, at DRDYNVC_STATE_READY: opens the channel and sends the caps, once. */
++BOOL salsa_disp_open(rdpShadowClient* client)
++{
++	if (!client->salsaDisp || client->salsaDispOpened)
++		return TRUE;
++	client->salsaDispOpened = TRUE;
++	if (client->salsaDisp->Open(client->salsaDisp) != CHANNEL_RC_OK)
++	{
++		WLog_WARN(SALSA_DISP_TAG, "salsa-disp: the channel didn't open");
++		return TRUE;
++	}
++	if (client->salsaDisp->DisplayControlCaps(client->salsaDisp) != CHANNEL_RC_OK)
++		WLog_WARN(SALSA_DISP_TAG, "salsa-disp: the caps didn't go");
++	return TRUE;
++}
++
++static void salsa_disp_uninit(rdpShadowClient* client)
++{
++	if (!client->salsaDisp)
++		return;
++	if (client->salsaDisp->Close(client->salsaDisp) != CHANNEL_RC_OK)
++		WLog_WARN(SALSA_DISP_TAG, "salsa-disp: the channel didn't close");
++	disp_server_context_free(client->salsaDisp);
++	client->salsaDisp = nullptr;
++	client->salsaDispOpened = FALSE;
++}
++
+ UINT shadow_client_channels_post_connect(rdpShadowClient* client)
+ {
+ 	if (WTSVirtualChannelManagerIsChannelJoined(client->vcm, ENCOMSP_SVC_CHANNEL_NAME))
+@@ -48,11 +198,15 @@
+ 	if (shadow_client_rdpgfx_init(client) < 0)
+ 		return ERROR_NOT_READY;
+ 
++	if (salsa_disp_enabled() && !salsa_disp_init(client))
++		return ERROR_NOT_READY;
++
+ 	return CHANNEL_RC_OK;
+ }
+ 
+ void shadow_client_channels_free(rdpShadowClient* client)
+ {
++	salsa_disp_uninit(client);
+ 	shadow_client_rdpgfx_uninit(client);
+ 	shadow_client_audin_uninit(client);
+ 	shadow_client_rdpsnd_uninit(client);
+diff -ru a/server/shadow/shadow_channels.h b/server/shadow/shadow_channels.h
+--- a/server/shadow/shadow_channels.h
++++ b/server/shadow/shadow_channels.h
+@@ -36,6 +36,7 @@
+ #endif
+ 
+ 	WINPR_ATTR_NODISCARD UINT shadow_client_channels_post_connect(rdpShadowClient* client);
++	BOOL salsa_disp_open(rdpShadowClient* client); /* Salsa */
+ 	void shadow_client_channels_free(rdpShadowClient* client);
+ 
+ #ifdef __cplusplus
+diff -ru a/server/shadow/shadow_client.c b/server/shadow/shadow_client.c
+--- a/server/shadow/shadow_client.c
++++ b/server/shadow/shadow_client.c
+@@ -2824,6 +2824,10 @@
+ 					}
+ #endif
+ 
++					/* Salsa: SALSA_SHADOW_DISP's Display Control, once */
++					if (!salsa_disp_open(client))
++						goto fail;
++
+ 					/* Init RDPGFX dynamic channel */
+ 					if (freerdp_settings_get_bool(settings, FreeRDP_SupportGraphicsPipeline) &&
+ 					    client->rdpgfx && !gfxstatus.gfxOpened)

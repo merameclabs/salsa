@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# browser: drive a Chromium from the shell. `browser --help` lists the commands; README.md in this
+# directory explains the harness.
+exec node "$(dirname "$(readlink -f "$0")")/browser.mjs" "$@"

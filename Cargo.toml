@@ -1,0 +1,233 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Vendored crates with a backported fix; not Salsa's code (see each one's SALSA.md).
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "BUSL-1.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[workspace.dependencies]
+salsa-adapter = { path = "crates/salsa-adapter" }
+salsa-broker = { path = "crates/salsa-broker" }
+salsa-codecs = { path = "crates/salsa-codecs" }
+salsa-control = { path = "crates/salsa-control" }
+salsa-dev = { path = "crates/salsa-dev" }
+salsa-devkit = { path = "crates/salsa-devkit" }
+salsa-edge = { path = "crates/salsa-edge" }
+salsa-encode = { path = "crates/salsa-encode" }
+salsa-frame = { path = "crates/salsa-frame" }
+salsa-h264 = { path = "crates/salsa-h264" }
+salsa-ipc = { path = "crates/salsa-ipc" }
+salsa-keys = { path = "crates/salsa-keys" }
+salsa-proto = { path = "crates/salsa-proto" }
+salsa-rec = { path = "crates/salsa-rec" }
+salsa-sandbox = { path = "crates/salsa-sandbox" }
+salsa-supervisor = { path = "crates/salsa-supervisor" }
+salsa-term = { path = "crates/salsa-term" }
+salsa-web = { path = "crates/salsa-web" }
+
+anyhow = "1.0"
+# The GPU broker's CUDA side: the driver API, loaded at run time; no CUDA
+# toolkit or driver is needed to build. Used by salsa-broker alone.
+cudarc = { version = "0.19", default-features = false, features = ["driver", "fallback-dynamic-loading", "cuda-12020"] }
+base64 = "0.22"
+# What postgres-protocol reads and writes its messages with (salsa-control's db/pg.rs): the
+# versions it brings in.
+bytes = "1.12"
+fallible-iterator = "0.2"
+# Per-action policy: the lean build, without the extension types.
+cedar-policy = { version = "4.14.1", default-features = false }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+clap = { version = "4.6.7", features = ["derive", "env"] }
+command-fds = { version = "0.3.3", features = ["tokio"] }
+# VNC authentication's DES: the version ssh-cipher already brings, with its key schedule
+# zeroized on drop.
+des = { version = "0.9.0", features = ["zeroize"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+http-body-util = "0.1.5"
+landlock = "0.4.7"
+libc = "0.2"
+libghostty-vt = { version = "0.2.2", default-features = false }
+# NVENC's bindings for the GPU broker: they dlopen the driver at run time.
+# The workspace patches it with vendor/moq-nvenc.
+moq-nvenc = "=0.1.2"
+# The GPU broker's telemetry: NVML's safe bindings,
+# which load libnvidia-ml.so.1 at run time, as cudarc loads the driver. Used by salsa-broker alone.
+nvml-wrapper = { version = "0.13", default-features = false }
+memchr = "2.8"
+# salsa-dev testenv rdp's SAM file: the NT hash, MD4 of the UTF-16LE password, so the
+# password never reaches winpr-hash's command line.
+md4 = "0.11"
+# Cedar's own: the places of its errors in a policy file.
+miette = "7.6"
+hyper = { version = "1.12.0", features = ["client", "http1", "http2", "server"] }
+hyper-util = { version = "0.1.21", features = ["service", "tokio"] }
+nix = { version = "0.31.3", features = ["dir", "fs", "mount", "net", "poll", "process", "ptrace", "resource", "sched", "signal", "socket", "term", "uio", "user"] }
+postcard = { version = "1.1.3", default-features = false, features = ["use-std"] }
+# The Postgres store's wire protocol: the messages and SCRAM, under a synchronous
+# client of salsa-control's own (crates/salsa-control/src/db/pg.rs). No libpq, and no socket
+# unless `[store] url` names Postgres.
+postgres-protocol = "0.6.13"
+# PNG files: salsa rdp probe's desktop.png, and salsa-dev gfx replay's --png.
+png = "0.18"
+proptest = "1.12.0"
+# WebTransport: QUIC on ring alone, in the edge and the dev tools only.
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# The version quinn brings in, for its keyed connection IDs, which quinn doesn't re-export: an edge
+# restarted in place knows the dead one's for its own (QuicKeys).
+quinn-proto = { version = "0.11.19", default-features = false }
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+ring = "0.17.14"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+russh = { version = "0.65.0", default-features = false, features = ["ring"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+# An existing self-signed certificate's validity, already in the tree
+# (rcgen's and webauthn-rs's).
+x509-parser = { version = "0.18.1", default-features = false }
+# Guacamole's user-mapping.xml (the Guacamole importer): the version xcb already brings in.
+quick-xml = "0.41"
+rustix = { version = "1.1.6", features = ["net", "process", "thread", "time", "std"] }
+seccompiler = "0.5.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11"
+# TCP_NOTSENT_LOWAT on the edge's WSS sockets without `unsafe`: the version
+# tokio already brings in.
+socket2 = { version = "0.6.5", features = ["all"] }
+# The keys process's certificates: the version russh pins, so Cargo.lock
+# keeps one copy. signature is ssh-key's own, for the Signer a KeyStore signs through.
+signature = "=3.0.0"
+# A terminal cell's text, inline up to 23 bytes: the version cedar-policy already
+# brings in.
+smol_str = "0.3.7"
+ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["ed25519", "std"] }
+# salsa store backup and restore's archive: a plain tar, which tar
+# on any machine reads too. No xattrs.
+tar = { version = "0.4", default-features = false }
+tempfile = "3.27"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tokio-seqpacket = "0.9.1"
+tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+tower-http = { version = "0.6.11", features = ["fs", "set-header"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+url = "2.5.8"
+# Passkeys: conditional-ui gives the discoverable sign-in. No danger- feature.
+webauthn-rs = { version = "0.6.2", default-features = false, features = ["conditional-ui"] }
+# WebTransport over quinn: it carries SWP's close codes as session closes.
+web-transport-quinn = { version = "0.13.6", default-features = false, features = ["ring"] }
+webpki-roots = "1.0"
+zeroize = "1.9.1"
+# The desktop's zstd-raw tiles: libzstd, C, called only by the adapter inside its sandbox
+# (D12). No multithreading, so no thread starts in the sandbox.
+zstd = { version = "0.13.4", default-features = false }
+# The browser's codecs: the same version as the flake's wasm-bindgen-cli, which must
+# equal it.
+wasm-bindgen = "=0.2.129"
+
+# Full DWARF made each test binary about 90% debug info (salsa-edge's: 507 MB, now 180 MB), for
+# the gate's parallel links to chew through and target/ to keep, on a machine short of memory and
+# disk. Line tables keep file:line in backtraces. flake.nix picks the linker.
+[profile.dev]
+debug = "line-tables-only"
+
+# What only build scripts and procedural macros use is built as everything else is. Left to
+# cargo's default, such a crate gets no debug info unless a crate of the build also uses it at
+# run time, and which crates a build has depends on the packages the command names: unicode-ident
+# is under every derive macro, and only salsa-codecs' wasm-bindgen uses it at run time, so
+# `cargo test -p salsa-edge` built it, and every macro and all that uses one, a second time after
+# a `--workspace` build (checks/crates/hack.py holds the builds alike).
+[profile.dev.build-override]
+debug = "line-tables-only"
+
+# The checks by hand and `just dev-ssh` run debug binaries: an unoptimized encoder is about ten times
+# slower, and the demo stutters.
+[profile.dev.package.openh264-sys2]
+opt-level = 3
+
+[profile.dev.package.openh264]
+opt-level = 3
+
+[profile.dev.package.zstd-sys]
+opt-level = 3
+
+[profile.dev.package.salsa-frame]
+opt-level = 3
+
+[profile.dev.package.salsa-encode]
+opt-level = 3
+
+# The GPU broker's software stand-in converts and encodes every picture: `just dev-ssh`
+# runs debug binaries, and the demo would stutter without it.
+[profile.dev.package.salsa-broker]
+opt-level = 3
+
+# salsa frame decodes Planar with ironrdp-graphics, in the debug builds `just dev-ssh` runs.
+[profile.dev.package.ironrdp-graphics]
+opt-level = 3
+
+# The browser's WASM codecs: web/scripts/codecs.mjs builds salsa-codecs with
+# it for wasm32-unknown-unknown.
+[profile.wasm]
+inherits = "release"
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.release]
+debug = "line-tables-only"
+
+# salsa-edge in one codegen unit, not 16: the idle server's memory (`00.perf`'s
+# `idle_pss`). On arm64 the kernel reads an executable's pages in 64 kB folios and maps each one
+# whole, so every process pays 64 kB for each stretch of the binary its code runs in. Split 16
+# ways, the edge's idle path ran in ~360 of them: each unit carries its own copies of the drop glue
+# and inlined helpers it uses, scattered through 41 MB of text. In one unit the binary is 14 MB
+# smaller and the idle server holds ~3 MB less (39.5 to 36.5 MB; the edge's pages of the binary
+# 17.3 to 14.7 MB). It costs the edge's compile about 4 min in a plain release build; the checks'
+# incremental build (`00.build.release`) splits it again, except for perf's own step
+# (`00.build.perf`), which measures it as it ships.
+[profile.release.package.salsa-edge]
+codegen-units = 1
+
+# sspi 0.23.0 with one fix from 0.23.1 backported (Devolutions/sspi-rs#772): a Kerberos client
+# takes a Windows acceptor's mechListMIC with sequence number 0 (seen against Windows
+# Server 2025's AD). 0.23.1 itself changes sspi's API in ways IronRDP 0.12's connector doesn't
+# compile against. vendor/sspi/SALSA.md says what differs.
+#
+# ironrdp-graphics 0.11.0 with Progressive's reconstruction in FreeRDP's precision:
+# Windows Server 2019 and 2022 send Progressive in passes at reduced quality, which
+# the stock crate decoded about 47 dB from FreeRDP. It also marks an XOR pointer's inverted pixels
+# for the page's drawn cursor, where the stock crate drew a check pattern (design §9).
+# vendor/ironrdp-graphics/SALSA.md says what differs.
+#
+# openh264 0.9.9 with the temporal-layer count settable: salsa encode's
+# watch rung encodes two layers (L1T2), and the stock crate fixes the count at 1.
+# vendor/openh264/SALSA.md says what differs.
+#
+# moq-nvenc 0.1.2 with safe entry points for the GPU broker: an
+# NV_ENC_CONFIG without unsafe, CUDA device memory as NVENC's input, and whether CUDA is present.
+# The workspace forbids unsafe, and the stock crate's are unsafe or take Vulkan's memory.
+# vendor/moq-nvenc/SALSA.md says what differs.
+[patch.crates-io]
+sspi = { path = "vendor/sspi" }
+ironrdp-graphics = { path = "vendor/ironrdp-graphics" }
+openh264 = { path = "vendor/openh264" }
+moq-nvenc = { path = "vendor/moq-nvenc" }

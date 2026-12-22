@@ -1,0 +1,1381 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import { AgentPanel } from './agent.tsx';
+import { claimAgentFocus, onAgentFocusAsked } from './agent-focus.ts';
+import { endKey, runOfSession, targetOfSession } from './agent-model.ts';
+import { ESCAPE_TWICE_MS, claimTakeOver, handKey, handTakes, leaseButtons, leaseHandle, leaseAsks, leaseKey, leaseRequestView, onTakeOverAsked } from './lease.ts';
+import { Skipped, type SkippedOpen } from './skipped.tsx';
+import { type FilesMode, type Transfer, allows, appFiles, baseName, transferOf, uploadPath } from './files.ts';
+import { type FilesAsk, FilesDialog, Transfers } from './files.tsx';
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/** Where the escape chord's toast is remembered as said. */
+const HINT_KEY = 'salsa.hint.chord';
+/** Where the hand's toast is: a click or a key takes over. */
+const HAND_HINT_KEY = 'salsa.hint.hand';
+
+/** Whether this browser says the hint at `key` now (by default the escape chord's, at the first
+ * session it opens): true once, then never (nor with no storage, whose toast would come every
+ * time). A browser with no keyboard to hold the chord on, a phone's (no fine
+ * pointer), is never told it, and still told on a computer. */
+function firstHint(key = HINT_KEY): boolean {
+  if (!matchMedia('(any-pointer: fine)').matches) return false;
+  try {
+    if (localStorage.getItem(key) !== null) return false;
+    localStorage.setItem(key, '1');
+    return true;
+  } catch {
+    return false;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  const [answers, setAnswers] = useState<string[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [tip, setTip] = useState(false);
+  // The toast, the first time, that a click or a key takes over.
+  const [handTip, setHandTip] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [muted, setMuted] = useState(initial.muted);
+  const [reader, setReader] = useState(initial.screen_reader);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  /** Changes the lease of the watched agent session: a take-over names this attachment's slot,
+   * and gives it the keyboard; a pause or a hand-back keeps the focus in the lease bar, whose
+   * buttons change. */
+  const changeLease = (op: 'pause' | 'take_over' | 'hand_back', moveFocus = true) => {
+    const viewer = status?.viewer ?? null;
+    if (op === 'take_over' && viewer === null) return;
+    setLeaseBusy(true);
+
+
+      () => {
+        setLeaseBusy(false);
+        if (op === 'take_over') element.current?.focus();
+        else if (moveFocus) leaseGroup.current?.focus();
+        // The banner's counts follow at once (they would lag a poll behind the hand-back).
+        refresh();
+      },
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  }, []);
+  useEffect(takeIfAsked, [watching]);
+
+  // On a watched agent's desktop no person holds, the person's press or key
+  // takes over (lease.ts). What it swallowed, the press and the keys down, has its release
+  // swallowed too, so that no half of it reaches the desktop once it is theirs; a press or a key it
+  // lets through forgets a release that never came (let go outside the stage, or the focus gone).
+  const role = status?.role ?? null;
+  const byHand = kind === 'desktop' && lease !== null && handTakes(lease.state, role, watching, preferences.input_takes_over);
+  const swallowed = useRef<{ pointer: number | null; keys: Set<string>; escape: number | null }>({ pointer: null, keys: new Set(), escape: null });
+  const onHandPress = (e: PointerEvent) => {
+    // A touch pans and zooms a phone's view: only a mouse's or a pen's press is a click.
+    if (!byHand || e.target !== element.current || e.pointerType === 'touch') {
+      if (swallowed.current.pointer === e.pointerId) swallowed.current.pointer = null;
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    swallowed.current.pointer = e.pointerId;
+    if (!leaseBusy) changeLease('take_over');
+  };
+  const onHandRelease = (e: PointerEvent) => {
+    if (swallowed.current.pointer !== e.pointerId) return;
+    swallowed.current.pointer = null;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const onHandKey = (e: KeyboardEvent) => {
+    if (!byHand || e.target !== element.current) {
+      swallowed.current.keys.delete(e.code);
+      return;
+    }
+    const what = handKey(e.key, chordOf(e), preferences.escape_chord);
+    if (what === 'pass') {
+      swallowed.current.keys.delete(e.code);
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    swallowed.current.keys.add(e.code);
+    if (e.repeat || leaseBusy) return;
+    if (what === 'take') {
+      swallowed.current.escape = null;
+      changeLease('take_over');
+      return;
+    }
+    const was = swallowed.current.escape;
+    const twice = was !== null && e.timeStamp - was <= ESCAPE_TWICE_MS;
+    swallowed.current.escape = twice ? null : e.timeStamp;
+    // The second Escape pauses; the keyboard stays on the desktop, whose next key takes over.
+    if (twice && lease?.state === 'agent') changeLease('pause', false);
+  };
+  const onHandKeyUp = (e: KeyboardEvent) => {
+    if (!swallowed.current.keys.delete(e.code)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  useEffect(() => {
+    if (byHand && visible && firstHint(HAND_HINT_KEY)) setHandTip(true);
+  }, [byHand, visible]);
+  useEffect(() => {
+    if (!handTip) return undefined;
+    const timer = setTimeout(() => setHandTip(false), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [handTip]);
+
+  const onStatus = (e: CustomEvent<StatusDetail>) => {
+    memory.current?.status(e.detail.status, e.detail.transport);
+    setStatus(e.detail);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    'onsalsa-lease': (e: CustomEvent<LeaseDetail>) => setLease(e.detail),
+    'onsalsa-clipboard': onClipboard,
+  };
+  const offered = lease === null ? null : leaseButtons(lease.state, role);
+  const request = leaseRequestView(lease?.request, state === 'open');
+  const watchersLine = state === 'open' ? watchersText(watchers) : null;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        <div
+          class="session-stage"
+          data-state={state}
+          onPointerDownCapture={onHandPress}
+          onPointerUpCapture={onHandRelease}
+          onKeyDownCapture={onHandKey}
+          onKeyUpCapture={onHandKeyUp}
+          data-dragging={dragging ? 'true' : undefined}
+          onDragOver={(e) => {
+            if (!movesFiles || !(e.dataTransfer?.types.includes('Files') ?? false)) return;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                <Button variant="quiet" size="small" icon={x} iconOnly label={t('toast.dismiss')} testId="app-session-tip-dismiss" onClick={() => setTip(false)} />
+              </div>
+            )}
+            {handTip && (
+              <div class="ds-toast" data-testid="app-session-hand-tip">
+                <span class="ds-toast-text">{t('lease.hand.hint')}</span>
+                <Button variant="quiet" size="small" icon={x} iconOnly label={t('toast.dismiss')} testId="app-session-hand-tip-dismiss" onClick={() => setHandTip(false)} />
+              </div>
+            )}
+          </div>
+          <Details id={`${id}-details`} shown={showDetails} status={status} kind={kind} details={details} onHide={hideDetails} />
+          {dragging && (
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

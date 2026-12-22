@@ -1,0 +1,25 @@
+[package]
+name = "salsa-supervisor"
+description = "salsa serve: the supervisor that holds the listener and starts the edge, the dialer and every adapter, and parses nothing"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+command-fds.workspace = true
+nix.workspace = true
+salsa-ipc.workspace = true
+salsa-sandbox.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Salsa, embedded: the plain example</title>
+    <script type="importmap">{"imports": {"@salsa/client": "/vendor/client/salsa-client.js", "@salsa/elements": "/vendor/elements/salsa-elements.js"}}</script>
+    <link rel="stylesheet" href="/host.css">
+    <script type="module" src="/host.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Salsa, embedded: the plain example</h1>
+      <p>This page is served from <code data-testid="host-origin"></code>, another origin than Salsa's. Its
+        backend asks Salsa for each session's ticket, and for everything else the page shows.</p>
+    </header>
+    <main>
+      <section class="host-section" data-testid="host-targets-section">
+        <h2>Targets</h2>
+        <ul class="host-list" data-testid="host-targets"></ul>
+      </section>
+      <section class="host-section" data-testid="host-terminal-section">
+        <h2>Terminal: <span data-testid="host-terminal-target"></span></h2>
+        <p class="host-bar">
+          <button type="button" data-testid="host-terminal-connect">Connect</button>
+          <button type="button" data-testid="host-terminal-close">Close</button>
+          <button type="button" data-testid="host-terminal-fullscreen">Full screen</button>
+          <span class="host-status" data-testid="host-terminal-status">idle</span>
+        </p>
+        <salsa-terminal data-testid="host-terminal" assets="/vendor/client/"></salsa-terminal>
+        <form class="host-bar" data-testid="host-files">
+          <label>File <input type="file" data-testid="host-files-file"></label>
+          <label>Path on the target <input type="text" data-testid="host-files-path" size="30"></label>
+          <button type="button" data-testid="host-files-upload">Upload</button>
+          <button type="button" data-testid="host-files-download">Download</button>
+        </form>
+        <ul class="host-list" data-testid="host-transfers" aria-live="polite"></ul>
+      </section>
+      <section class="host-section" data-testid="host-desktop-section">
+        <h2>Desktop: <span data-testid="host-desktop-target"></span></h2>
+        <p class="host-bar">
+          <button type="button" data-testid="host-desktop-connect">Connect</button>
+          <button type="button" data-testid="host-desktop-close">Close</button>
+          <button type="button" data-testid="host-desktop-fullscreen">Full screen</button>
+          <button type="button" data-testid="host-desktop-cad">Ctrl+Alt+Delete</button>
+          <span class="host-status" data-testid="host-desktop-status">idle</span>
+        </p>
+        <salsa-desktop data-testid="host-desktop" assets="/vendor/client/"></salsa-desktop>
+      </section>
+      <section class="host-section" data-testid="host-recordings-section">
+        <h2>Recordings</h2>
+        <p class="host-bar">
+          <button type="button" data-testid="host-recordings-refresh">Refresh</button>
+        </p>
+        <ul class="host-list" data-testid="host-recordings"></ul>
+        <p class="host-bar">
+          <button type="button" data-testid="host-player-play">Play</button>
+          <button type="button" data-testid="host-player-pause">Pause</button>
+          <span class="host-status" data-testid="host-player-status">idle</span>
+        </p>
+        <salsa-player data-testid="host-player" assets="/vendor/client/"></salsa-player>
+      </section>
+      <section class="host-section" data-testid="host-agent-section">
+        <h2>Agent</h2>
+        <form class="host-agent-form" data-testid="host-agent-form">
+          <label>Target <select data-testid="host-agent-target"></select></label>
+          <label>Provider <select data-testid="host-agent-provider"></select></label>
+          <label>Task <textarea data-testid="host-agent-task" rows="2" cols="60"></textarea></label>
+          <span class="host-bar">
+            <button type="submit" data-testid="host-agent-start">Start</button>
+            <button type="button" data-testid="host-agent-stop">Stop</button>
+            <span class="host-status" data-testid="host-agent-state">no run</span>
+          </span>
+        </form>
+        <p class="host-bar" data-testid="host-agent-held" hidden>
+          <span data-testid="host-agent-held-text"></span>
+          <button type="button" data-testid="host-agent-confirm">Confirm</button>
+          <button type="button" data-testid="host-agent-decline">Decline</button>
+        </p>
+        <p class="host-status" data-testid="host-agent-trouble" role="status" hidden></p>
+        <div class="host-agent-run">
+          <ol class="host-steps" data-testid="host-agent-steps"></ol>
+          <div class="host-agent-watching" data-testid="host-agent-watching" hidden>
+            <p class="host-bar">
+              <span class="host-status" data-testid="host-agent-watch-status">idle</span>
+              <span class="host-status" data-testid="host-agent-lease" role="status"></span>
+            </p>
+            <salsa-desktop data-testid="host-agent-watch" assets="/vendor/client/"></salsa-desktop>
+          </div>
+        </div>
+      </section>
+      <h2 id="host-events-heading">Events</h2>
+      <!-- It scrolls once it holds more than its height: the keyboard reaches it, by its name. -->
+      <ol class="host-events" data-testid="host-events" tabindex="0" aria-labelledby="host-events-heading"></ol>
+    </main>
+  </body>
+</html>

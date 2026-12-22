@@ -1,0 +1,1285 @@
+[
+  {
+    "name": "session_open",
+    "title": "Open a session",
+    "description": "Open a session on a target: shells and files on ssh, a desktop on vnc or rdp; or, with ephemeral, on a sandbox of its own. The same open_key in the same run returns the same session (created=false); on another target it is precondition_failed. After idle_ttl_ms without calls it suspends (drops its connection, keeps its handle); the next call reconnects it and says resumed=true. session_close ends it; its jobs keep running either way. On vnc or rdp the result has the screen as a PNG image, at most image's size.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "The target's name, such as dev-ssh."
+        },
+        "ephemeral": {
+          "type": "object",
+          "description": "Instead of target: a sandbox for this session alone, removed when it ends.",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ssh",
+                "vnc"
+              ]
+            },
+            "url": {
+              "type": "string",
+              "description": "wss://HOST[:PORT]/PATH (SSH or RFB in WebSocket) or tcp://HOST:PORT."
+            },
+            "user": {
+              "type": "string"
+            },
+            "host_key_sha256": {
+              "type": "string",
+              "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+            },
+            "cert_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^sbx-[a-z0-9][a-z0-9-]{0,58}$"
+            },
+            "ttl_ms": {
+              "type": "integer",
+              "minimum": 10000,
+              "maximum": 604800000,
+              "default": 3600000
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        "open_key": {
+          "type": "string",
+          "description": "Your key for this session; opening again with it returns the same session.",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "idle_ttl_ms": {
+          "type": "integer",
+          "description": "Suspend the session after this long without a call, in milliseconds.",
+          "minimum": 1000,
+          "maximum": 86400000,
+          "default": 600000
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        },
+        "image": {
+          "type": "object",
+          "description": "Desktops: the largest image. Default 1366x768.",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "description": "The image's largest width: 200 to 2000.",
+              "minimum": 200,
+              "maximum": 2000
+            },
+            "height": {
+              "type": "integer",
+              "description": "The image's largest height: 200 to 2000.",
+              "minimum": 200,
+              "maximum": 2000
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "open_key"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "session_close",
+    "title": "Close a session",
+    "description": "Close a session. Its jobs keep running on the target; later calls with the handle are session_expired.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "shell_run",
+    "title": "Run a command",
+    "description": "Run a shell command on the session's target, as `sh -l -c cmd`, in its own session with stdin closed, and wait for it up to yield_ms. The output (stdout and stderr together) comes first, then a line of key=value pairs: job, status, exit_code, next_offset, step and more. A long output keeps its head and tail, and a line in the body names the omitted offsets. Waits are capped at 25 s: if status=running (or queued), the job continues on the target, so continue with wait_event (job, offset=next_offset), and never run the command again. A timeout_ms stops the job itself. A repeat of the same call within 2 s, or with the same call_id, returns the first call's result (replayed=true) instead of running again. Programs that need a terminal take tty: true, and view: \"screen\" shows the screen; send keys with shell_write. sudo: true runs the command as root through the target's sudo. Salsa's policy may hold this call for the user's confirmation: your client may ask them (input_required), or the result is approval_required with an approval; wait with wait_event (approval_id), then make the same call again. policy_denied means no: don't retry it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "cmd": {
+          "type": "string",
+          "description": "The command, run by the shell with -c.",
+          "minLength": 1,
+          "maxLength": 65536,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "workdir": {
+          "type": "string",
+          "description": "The working directory, relative to the account's home (or absolute). Default: the home.",
+          "maxLength": 4096,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "env": {
+          "type": "object",
+          "description": "Environment variables for the command: at most 64 names matching ^[A-Za-z_][A-Za-z0-9_]{0,127}$, each with a string value of at most 32 KiB.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "login": {
+          "type": "boolean",
+          "description": "Run a login shell (-l), which reads the account's profile.",
+          "default": true
+        },
+        "shell": {
+          "type": "string",
+          "description": "The shell, an absolute path.",
+          "maxLength": 4096,
+          "pattern": "^/[^\\u0000]*$",
+          "default": "/bin/sh"
+        },
+        "stdin": {
+          "type": "boolean",
+          "description": "Keep stdin open as a pipe, for shell_write's chars and eof.",
+          "default": false
+        },
+        "tty": {
+          "type": "boolean",
+          "description": "Run on a terminal on the target, for programs that need one (top, vim, a REPL).",
+          "default": false
+        },
+        "cols": {
+          "type": "integer",
+          "description": "The terminal's width: 20 to 500, default 80. Only with tty: true.",
+          "minimum": 20,
+          "maximum": 500
+        },
+        "rows": {
+          "type": "integer",
+          "description": "The terminal's height: 5 to 200, default 24. Only with tty: true.",
+          "minimum": 5,
+          "maximum": 200
+        },
+        "view": {
+          "type": "string",
+          "description": "\"stream\" (the default): the output. \"screen\": the terminal's screen as text; only with tty: true.",
+          "enum": [
+            "stream",
+            "screen"
+          ],
+          "default": "stream"
+        },
+        "yield_ms": {
+          "type": "integer",
+          "description": "How long to wait for the job to end, in milliseconds: 0 to 300,000, default 10,000. Waits are capped at 25,000 ms (less for some hosts); past the cap the result says status=running.",
+          "minimum": 0,
+          "maximum": 300000,
+          "default": 10000
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "description": "Stop the job this long after it starts, in milliseconds: 1000 to 86,400,000 (TERM, then KILL); its result then says timed_out=true.",
+          "minimum": 1000,
+          "maximum": 86400000
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "description": "Cut the output window to about 4 bytes per token: head and tail, with the bytes between omitted (the body names their offsets). 1 to 50,000. Default 5000.",
+          "minimum": 1,
+          "maximum": 50000,
+          "default": 5000
+        },
+        "justification": {
+          "type": "string",
+          "description": "Why the command runs, for the server's log: at most 1000 characters.",
+          "maxLength": 1000
+        },
+        "sudo": {
+          "type": "boolean",
+          "description": "Run the command as root through the target's sudo. Not with tty or stdin.",
+          "default": false
+        },
+        "sudo_secret_ref": {
+          "type": "string",
+          "description": "The name of a secret in the server's config that answers sudo's password prompt. Only with sudo: true.",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,62}(?![\\s\\S])"
+        },
+        "step": {
+          "type": "string",
+          "description": "Optional: an earlier result's step in this lane (\"E.F.S\"); an acting call with the same step, call_id and arguments runs once, its repeats get the first result.",
+          "pattern": "^(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})$"
+        },
+        "call_id": {
+          "type": "string",
+          "description": "Optional: your id for this call; a repeat with the same call_id and arguments within 10 minutes returns the first result without running again (without call_id, only a repeat within 2 s does).",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle",
+        "cmd"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "shell_write",
+    "title": "Write to a job",
+    "description": "Send input to a running job, then wait for it like shell_run and return its output from offset. chars is written to its stdin (a job run with stdin: true) or typed on its terminal (tty: true; Enter is \\r, Ctrl-C is \\u0003). eof: true closes its stdin after chars. signal sends a signal (INT, TERM, KILL, …) to its process group. A call with none of chars, eof and signal writes nothing and only polls: use it, or wait_event, to read more output. A repeat of the same call within 2 s, or with the same call_id, isn't written twice. A job is reachable only through its owner's sessions in its run on its target: another principal's, another run's or another target's handle gets not_found. Salsa's policy may hold this call for the user's confirmation: your client may ask them (input_required), or the result is approval_required with an approval; wait with wait_event (approval_id), then make the same call again. policy_denied means no: don't retry it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "job": {
+          "type": "string",
+          "description": "The job's id (j-…), from shell_run."
+        },
+        "chars": {
+          "type": "string",
+          "description": "Text for the job's input: its stdin pipe, or typed on its terminal. At most 64 KiB.",
+          "maxLength": 65536
+        },
+        "eof": {
+          "type": "boolean",
+          "description": "Close the job's stdin after chars. Not for a tty job: send \\u0004 instead.",
+          "default": false
+        },
+        "signal": {
+          "type": "string",
+          "description": "Send this signal to the job's process group, after chars and eof.",
+          "enum": [
+            "INT",
+            "TERM",
+            "KILL",
+            "HUP",
+            "QUIT",
+            "USR1",
+            "USR2",
+            "STOP",
+            "CONT"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Where the output window starts, in bytes: a result's next_offset reads only what is new. Not with view: \"screen\".",
+          "minimum": 0
+        },
+        "yield_ms": {
+          "type": "integer",
+          "description": "As shell_run's.",
+          "minimum": 0,
+          "maximum": 300000,
+          "default": 10000
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "description": "As shell_run's.",
+          "minimum": 1,
+          "maximum": 50000,
+          "default": 5000
+        },
+        "view": {
+          "type": "string",
+          "description": "\"stream\" (the default) or \"screen\": a tty job's screen as text, without offset.",
+          "enum": [
+            "stream",
+            "screen"
+          ],
+          "default": "stream"
+        },
+        "step": {
+          "type": "string",
+          "description": "Optional: as shell_run's.",
+          "pattern": "^(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})$"
+        },
+        "call_id": {
+          "type": "string",
+          "description": "Optional: as shell_run's.",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle",
+        "job"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "fs_read",
+    "title": "Read a file",
+    "description": "Read a file on the session's target, by absolute path, as the target's account. The body is the content from offset (at most limit bytes): text, or base64 for a file that isn't UTF-8. The line after it gives size, sha256 (of the whole file), next_offset and encoding. Pass the sha256 to fs_write as if_match.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "path": {
+          "type": "string",
+          "description": "The file's absolute path on the target.",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Where to start reading, in bytes.",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The most bytes to read: 0 to 1,048,576. Default 262,144.",
+          "minimum": 0,
+          "maximum": 1048576,
+          "default": 262144
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "fs_write",
+    "title": "Write or edit a file",
+    "description": "Write a whole file, or edit one, on the session's target, atomically. if_match is required: the file's sha256 from fs_read, or \"absent\" to create a file that must not exist yet. If the file changed since, the write fails with precondition_failed: read it again. Give exactly one of content (the whole new file) and edit {old_string, new_string}. An edit replaces old_string, which must occur exactly once in the file (or set replace_all); include enough context to make it unique. A repeat of the same call within 2 s, or with the same call_id, returns the first result instead of writing again. Salsa's policy may hold this call for the user's confirmation: your client may ask them (input_required), or the result is approval_required with an approval; wait with wait_event (approval_id), then make the same call again. policy_denied means no: don't retry it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "path": {
+          "type": "string",
+          "description": "The file's absolute path on the target.",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/[^\\u0000]*$"
+        },
+        "if_match": {
+          "type": "string",
+          "description": "The file's sha256 from fs_read or an earlier fs_write, or \"absent\": the file must not exist.",
+          "pattern": "^([0-9a-f]{64}|absent)(?![\\s\\S])"
+        },
+        "content": {
+          "type": "string",
+          "description": "The whole new content: at most 3 MiB once decoded. Not with edit."
+        },
+        "encoding": {
+          "type": "string",
+          "description": "How content is written: \"utf-8\" (the default) or \"base64\". Only with content.",
+          "enum": [
+            "utf-8",
+            "base64"
+          ]
+        },
+        "edit": {
+          "type": "object",
+          "description": "Replace text in the file's current content. Not with content, and if_match must be a sha256.",
+          "properties": {
+            "old_string": {
+              "type": "string",
+              "description": "The exact text to replace; it must occur exactly once unless replace_all is true.",
+              "minLength": 1,
+              "maxLength": 1048576
+            },
+            "new_string": {
+              "type": "string",
+              "description": "The text to put in its place; may be empty.",
+              "maxLength": 1048576
+            },
+            "replace_all": {
+              "type": "boolean",
+              "description": "Replace every occurrence. Default false.",
+              "default": false
+            }
+          },
+          "required": [
+            "old_string",
+            "new_string"
+          ],
+          "additionalProperties": false
+        },
+        "step": {
+          "type": "string",
+          "description": "Optional: as shell_run's.",
+          "pattern": "^(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})$"
+        },
+        "call_id": {
+          "type": "string",
+          "description": "Optional: as shell_run's.",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle",
+        "path",
+        "if_match"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "wait_event",
+    "title": "Wait for a job",
+    "description": "Wait for a job that shell_run or shell_write left running, and read its output; or, with approval_id instead of job, wait for the user to confirm or decline a held call (event=approval_decided, or event=timeout while it waits). With neither job nor approval_id, it waits while a person has taken over or paused the session: event=lease_returned once you hold it again (what they did, a new screen on a desktop, and the step to use), or event=timeout. It is read-only: it writes nothing, and calling it again is always safe. It returns when the job ends (event=job_ended, with its exit_code), or after timeout_ms (event=timeout, status=running): then call it again. Waits are capped at 25 s. The body is the output from offset: pass the previous result's next_offset to read only what is new.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "job": {
+          "type": "string",
+          "description": "The job's id (j-…), from shell_run. Give at most one of job and approval_id; with neither, wait_event waits for the session's lease."
+        },
+        "approval_id": {
+          "type": "string",
+          "description": "An approval's id (ap-…), from approval_required: wait for the user's decision instead of a job.",
+          "pattern": "^ap-[0-9a-f]{24}$"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "As shell_write's.",
+          "minimum": 0
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "description": "How long to wait for the job to end, in milliseconds: 0 to 300,000, capped at 25,000. Default 10,000.",
+          "minimum": 0,
+          "maximum": 300000,
+          "default": 10000
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "description": "As shell_run's.",
+          "minimum": 1,
+          "maximum": 50000,
+          "default": 5000
+        },
+        "view": {
+          "type": "string",
+          "description": "As shell_write's.",
+          "enum": [
+            "stream",
+            "screen"
+          ],
+          "default": "stream"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "observe",
+    "title": "See the screen",
+    "description": "See a desktop session's screen again, as a PNG image, with a one-line summary: frame, the image's and the screen's sizes, the region, the pointer (cursor) on the whole-screen image. The image is the screen scaled into the session's image profile. region zooms in: part of the screen, at full detail when it fits the profile. A region's image has its own pixels, which act doesn't take: act's coordinates are always the whole-screen image's. if_changed_since=frame (an earlier result's frame) returns no image (omitted=unchanged) while the screen is unchanged since that frame; leave it out when you no longer have that image. max_bytes leaves out a larger PNG (omitted=max_bytes). draw_cursor draws the pointer as an arrow. settle waits for the screen to settle first: until quiet by default (also change_then_quiet, change); what already animates holds it unless in ignore; settled=false at timeout_ms. events: unsolicited_change, display_changed; active_regions: what animates. Read-only, and it never waits for an act.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "region": {
+          "type": "object",
+          "description": "Part of the screen to show, in space; it must lie within it. Default: the whole screen.",
+          "properties": {
+            "x": {
+              "type": "integer",
+              "description": "Left.",
+              "minimum": 0,
+              "maximum": 8191
+            },
+            "y": {
+              "type": "integer",
+              "description": "Top.",
+              "minimum": 0,
+              "maximum": 8191
+            },
+            "width": {
+              "type": "integer",
+              "description": "Width.",
+              "minimum": 1,
+              "maximum": 8192
+            },
+            "height": {
+              "type": "integer",
+              "description": "Height.",
+              "minimum": 1,
+              "maximum": 8192
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        },
+        "space": {
+          "type": "string",
+          "description": "What x, y, width and height count: image (the default) is the whole-screen image's pixels; screen is the desktop's; norm1000 is 0 to 999 on each axis.",
+          "enum": [
+            "image",
+            "screen",
+            "norm1000"
+          ],
+          "default": "image"
+        },
+        "if_changed_since": {
+          "type": "integer",
+          "description": "A frame: no image while the screen is unchanged since it.",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "max_bytes": {
+          "type": "integer",
+          "description": "Leave out a PNG over this many bytes: 16384 to 3145728.",
+          "minimum": 16384,
+          "maximum": 3145728,
+          "default": 3145728
+        },
+        "draw_cursor": {
+          "type": "boolean",
+          "description": "Draw the pointer as an arrow.",
+          "default": false
+        },
+        "settle": {
+          "type": "object",
+          "description": "Settle first, until quiet by default.",
+          "properties": {
+            "until": {
+              "type": "string",
+              "description": "What to wait for.",
+              "enum": [
+                "change_then_quiet",
+                "quiet",
+                "change"
+              ]
+            },
+            "min_ms": {
+              "type": "integer",
+              "description": "The least wait.",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "quiet_ms": {
+              "type": "integer",
+              "description": "Quiet: this long without a change.",
+              "minimum": 50,
+              "maximum": 5000,
+              "default": 300
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "description": "Then answer anyway: settled=false.",
+              "minimum": 100,
+              "maximum": 25000,
+              "default": 2000
+            },
+            "ignore": {
+              "type": "array",
+              "description": "Rectangles whose changes don't count.",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "description": "Left.",
+                    "minimum": 0,
+                    "maximum": 8191
+                  },
+                  "y": {
+                    "type": "integer",
+                    "description": "Top.",
+                    "minimum": 0,
+                    "maximum": 8191
+                  },
+                  "width": {
+                    "type": "integer",
+                    "description": "Width.",
+                    "minimum": 1,
+                    "maximum": 8192
+                  },
+                  "height": {
+                    "type": "integer",
+                    "description": "Height.",
+                    "minimum": 1,
+                    "maximum": 8192
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "act",
+    "title": "Use the pointer and keyboard",
+    "description": "Use a desktop's pointer and keyboard, then see the screen. actions (1 to 32) run in order: move {x, y}; click {x, y, button, count}; down or up {x, y, button}; drag {path, button, dwell_ms}; scroll {x, y, dx, dy}; key {keys}, a chord like ctrl+shift+t; key_down or key_up {key}; type {text}; type_secret {ref, region}; wait {ms}. x and y are in space: by default the pixels of the whole-screen image from session_open, observe or act (not a region's). Without x and y a pointer action acts where the pointer is. A key name is one character, or ctrl, shift, alt, super, return, tab, escape, backspace, space, delete, insert, home, end, pageup, pagedown, left, up, right, down, f1 to f12, menu, print, pause, capslock, numlock, scrolllock or plus (for +). What it still holds at its end is released. If any action is invalid, none runs. return: screenshot (the default) returns the screen once it settles (settle: by default a change, then 300 ms without one; animations already running don't hold it; at its timeout, settled=false). crop returns the area around the pointer at full detail; none, no image. The first act after you see the screen runs only if the screen under its targets is as you saw it; otherwise it runs nothing and fails with stale_observation and the new screen: look, then act again. A repeat with the same step within 2 s, or the same call_id, runs nothing and returns the first result with the screen now. Salsa's policy may hold this call for the user's confirmation, and model_safety (your model's safety checks) always does: your client may ask (input_required), or the result is approval_required; wait with wait_event (approval_id), then make the same call again. A confirmed act runs only if its step and the screen under it are as when it was held; else stale_observation, and acting again asks again. Its result's acknowledged returns your checks. policy_denied means no: don't retry it. If its window changes part-way, the policy may stop it there: stopped says why.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "actions": {
+          "type": "array",
+          "description": "The actions, in order.",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "description": "One action: type, and the fields that type takes (see the tool's description).",
+            "properties": {
+              "type": {
+                "type": "string",
+                "description": "What it does.",
+                "enum": [
+                  "move",
+                  "click",
+                  "down",
+                  "up",
+                  "drag",
+                  "scroll",
+                  "key",
+                  "key_down",
+                  "key_up",
+                  "type",
+                  "type_secret",
+                  "wait"
+                ]
+              },
+              "x": {
+                "type": "integer",
+                "description": "Where, in space; with y.",
+                "minimum": 0,
+                "maximum": 8191
+              },
+              "y": {
+                "type": "integer",
+                "description": "Where, in space; with x.",
+                "minimum": 0,
+                "maximum": 8191
+              },
+              "button": {
+                "type": "string",
+                "description": "Default left.",
+                "enum": [
+                  "left",
+                  "middle",
+                  "right"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "description": "Clicks: 1 to 3. Default 1.",
+                "minimum": 1,
+                "maximum": 3
+              },
+              "path": {
+                "type": "array",
+                "description": "A drag's points, in space.",
+                "minItems": 2,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "integer",
+                      "description": "x.",
+                      "minimum": 0,
+                      "maximum": 8191
+                    },
+                    "y": {
+                      "type": "integer",
+                      "description": "y.",
+                      "minimum": 0,
+                      "maximum": 8191
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "dwell_ms": {
+                "type": "integer",
+                "description": "A drag's pause at each point. Default 50.",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "dx": {
+                "type": "integer",
+                "description": "Wheel notches right (negative: left).",
+                "minimum": -20,
+                "maximum": 20
+              },
+              "dy": {
+                "type": "integer",
+                "description": "Wheel notches down (negative: up).",
+                "minimum": -20,
+                "maximum": 20
+              },
+              "keys": {
+                "type": "string",
+                "description": "A chord: key names joined by +.",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "key": {
+                "type": "string",
+                "description": "One key name.",
+                "minLength": 1,
+                "maxLength": 16
+              },
+              "text": {
+                "type": "string",
+                "description": "Text to type.",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "ms": {
+                "type": "integer",
+                "description": "How long to wait.",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "ref": {
+                "type": "string",
+                "description": "type_secret: a typeable vault secret, typed alone into region once confirmed; you never see it."
+              },
+              "region": {
+                "type": "object",
+                "description": "type_secret: the field; grey after.",
+                "properties": {
+                  "x": {
+                    "type": "integer"
+                  },
+                  "y": {
+                    "type": "integer"
+                  },
+                  "width": {
+                    "type": "integer"
+                  },
+                  "height": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "space": {
+          "type": "string",
+          "description": "As observe's.",
+          "enum": [
+            "image",
+            "screen",
+            "norm1000"
+          ],
+          "default": "image"
+        },
+        "return": {
+          "type": "string",
+          "description": "What to see afterwards.",
+          "enum": [
+            "screenshot",
+            "crop",
+            "none"
+          ],
+          "default": "screenshot"
+        },
+        "justification": {
+          "type": "string",
+          "description": "Why, in a sentence: the user sees it when asked to confirm.",
+          "maxLength": 1000
+        },
+        "model_safety": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "description": "Optional: your model's safety checks on this act, as it gave them; they hold it for the user's confirmation.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "The check's id."
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "Its code, such as malicious_instructions."
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "What it says, which the user sees."
+              }
+            },
+            "required": [
+              "id",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "settle": {
+          "type": "object",
+          "description": "Settle until change_then_quiet by default.",
+          "properties": {
+            "until": {
+              "type": "string",
+              "description": "What to wait for.",
+              "enum": [
+                "change_then_quiet",
+                "quiet",
+                "change"
+              ]
+            },
+            "min_ms": {
+              "type": "integer",
+              "description": "The least wait.",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "quiet_ms": {
+              "type": "integer",
+              "description": "Quiet: this long without a change.",
+              "minimum": 50,
+              "maximum": 5000,
+              "default": 300
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "description": "Then answer anyway: settled=false.",
+              "minimum": 100,
+              "maximum": 25000,
+              "default": 2000
+            },
+            "ignore": {
+              "type": "array",
+              "description": "Rectangles whose changes don't count.",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "description": "Left.",
+                    "minimum": 0,
+                    "maximum": 8191
+                  },
+                  "y": {
+                    "type": "integer",
+                    "description": "Top.",
+                    "minimum": 0,
+                    "maximum": 8191
+                  },
+                  "width": {
+                    "type": "integer",
+                    "description": "Width.",
+                    "minimum": 1,
+                    "maximum": 8192
+                  },
+                  "height": {
+                    "type": "integer",
+                    "description": "Height.",
+                    "minimum": 1,
+                    "maximum": 8192
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "step": {
+          "type": "string",
+          "description": "Optional: as shell_run's.",
+          "pattern": "^(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})\\.(0|[1-9][0-9]{0,9})$"
+        },
+        "call_id": {
+          "type": "string",
+          "description": "Optional: as shell_run's.",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle",
+        "actions"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "request_human",
+    "title": "Ask for a person",
+    "description": "Ask the user to take over this session for what you must not or can't do yourself: sign in (kind login), a second factor (2fa), a CAPTCHA (captcha), an approval (approval) or anything else (other). It pauses the session, so your acting calls get paused; shows the user your reason in Salsa (and a live view of the desktop in hosts that show apps); and returns at once with the request. Then call wait_event with only the handle: it says lease_returned once they hand the session back, or once no one has taken it over within timeout_ms (if a person had paused the session before you asked, only their hand-back does), with what they did (by=null: no one came), the screen and the step to use. While a request is open, asking again returns it. Never put a secret in reason.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle",
+          "description": "From session_open."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "captcha",
+            "2fa",
+            "login",
+            "approval",
+            "other"
+          ],
+          "description": "What the person is needed for."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "What you need them to do, in a sentence or two: at most 500 bytes, no control characters. They see it as your words."
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 10000,
+          "maximum": 3600000,
+          "default": 600000,
+          "description": "How long it waits for someone to take over. Default 600,000 (10 minutes)."
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle",
+        "kind",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "annotate",
+    "title": "Draw on the person's view",
+    "description": "Draw on the person's view, never on the desktop (observe never sees it): mark what to look at or do, even while they hold the session after request_human. marks: point {at}, box or circle {rect}, note {at, text}, each with an optional label, in space. Each lasts ttl_ms, until clear or the session closes; past 16 the oldest go. Your words show as yours.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "From session_open.",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle"
+        },
+        "marks": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "point",
+                  "box",
+                  "circle",
+                  "note"
+                ]
+              },
+              "at": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "rect": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 280
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "space": {
+          "type": "string",
+          "description": "As act's.",
+          "enum": [
+            "image",
+            "screen",
+            "norm1000"
+          ]
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Remove your marks first."
+        },
+        "ttl_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600000,
+          "default": 30000
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Optional: LANE or RUN/LANE. An unguessable RUN (a UUID) keeps the session to your run; a LANE's acting calls run in order, one at a time.",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$"
+        }
+      },
+      "required": [
+        "handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

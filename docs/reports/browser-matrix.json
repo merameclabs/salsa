@@ -1,0 +1,498 @@
+[
+  {
+    "browser": "chrome",
+    "browser_name": "Chrome",
+    "browser_version": "158.0.8127.89",
+    "platform": "windows",
+    "system": "Windows Server 2025 (10.0.26100.33822)",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "window": {
+      "width": 1280,
+      "height": 900
+    },
+    "server": "https://salsa.example.com:8443",
+    "server_commit": "15aeac292b92517d92288e100e540977d3568b60",
+    "started": "2026-11-28T21:25:52+00:00",
+    "steps": [
+      {
+        "step": "sign_in",
+        "ok": true,
+        "detail": "as admin@example.test",
+        "seconds": 5.5
+      },
+      {
+        "step": "ssh",
+        "ok": true,
+        "detail": "typed 'echo walk-$((4540+1993))', read walk-6533",
+        "seconds": 13.6
+      },
+      {
+        "step": "copy",
+        "ok": true,
+        "detail": "selected walk-6533 with the mouse; pasted it here",
+        "seconds": 2.8
+      },
+      {
+        "step": "paste",
+        "ok": true,
+        "detail": "pasted pasted-561989 into echo",
+        "seconds": 2.9
+      },
+      {
+        "step": "vnc",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 7.8
+      },
+      {
+        "step": "rdp",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 11.4
+      },
+      {
+        "step": "fullscreen",
+        "ok": true,
+        "detail": "keyboard lock: keyboard",
+        "seconds": 9.1
+      },
+      {
+        "step": "recording",
+        "ok": true,
+        "detail": "played at 16×; it shows walk-6533",
+        "seconds": 10.5
+      },
+      {
+        "step": "admin_target",
+        "ok": true,
+        "detail": "added walk-chrome-16d0 (SSH), saw it on home, deleted it",
+        "seconds": 13.0
+      },
+      {
+        "step": "admin_roles",
+        "ok": true,
+        "detail": "gave pat@example.test walk-chrome, and took it back",
+        "seconds": 6.2
+      },
+      {
+        "step": "agent",
+        "ok": true,
+        "detail": "ran on pair-vnc, paused, took over (typed), handed back, stopped",
+        "seconds": 19.1
+      }
+    ],
+    "paths": {
+      "ssh": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport"
+      },
+      "vnc": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport",
+        "egress": "v",
+        "mode": {
+          "h264": true,
+          "pool": 1,
+          "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+          "wasm": true,
+          "webgl2": true
+        },
+        "surface": [
+          1600,
+          900
+        ]
+      },
+      "rdp": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport",
+        "egress": "passthrough",
+        "mode": {
+          "h264": true,
+          "pool": 1,
+          "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+          "wasm": true,
+          "webgl2": true
+        },
+        "surface": [
+          1216,
+          480
+        ],
+        "codecs": {
+          "clearcodec": 371,
+          "progressive": 7
+        }
+      }
+    }
+  },
+  {
+    "browser": "edge",
+    "browser_name": "Edge",
+    "browser_version": "157.0.4341.57",
+    "platform": "windows",
+    "system": "Windows Server 2025 (10.0.26100.33822)",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+    "window": {
+      "width": 1280,
+      "height": 900
+    },
+    "server": "https://salsa.example.com:8443",
+    "server_commit": "15aeac292b92517d92288e100e540977d3568b60",
+    "started": "2026-11-28T21:27:39+00:00",
+    "steps": [
+      {
+        "step": "sign_in",
+        "ok": true,
+        "detail": "as admin@example.test",
+        "seconds": 4.5
+      },
+      {
+        "step": "ssh",
+        "ok": true,
+        "detail": "typed 'echo walk-$((2982+1307))', read walk-4289",
+        "seconds": 6.0
+      },
+      {
+        "step": "copy",
+        "ok": true,
+        "detail": "selected walk-4289 with the mouse; pasted it here",
+        "seconds": 2.8
+      },
+      {
+        "step": "paste",
+        "ok": true,
+        "detail": "pasted pasted-0b87a2 into echo",
+        "seconds": 3.2
+      },
+      {
+        "step": "vnc",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 9.0
+      },
+      {
+        "step": "rdp",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 9.0
+      },
+      {
+        "step": "fullscreen",
+        "ok": true,
+        "detail": "keyboard lock: keyboard",
+        "seconds": 2.4
+      },
+      {
+        "step": "recording",
+        "ok": true,
+        "detail": "played at 16×; it shows walk-4289",
+        "seconds": 5.8
+      },
+      {
+        "step": "admin_target",
+        "ok": true,
+        "detail": "added walk-edge-c5d8 (SSH), saw it on home, deleted it",
+        "seconds": 12.0
+      },
+      {
+        "step": "admin_roles",
+        "ok": true,
+        "detail": "gave pat@example.test walk-edge, and took it back",
+        "seconds": 6.7
+      },
+      {
+        "step": "agent",
+        "ok": true,
+        "detail": "ran on pair-vnc, paused, took over (typed), handed back, stopped",
+        "seconds": 12.7
+      }
+    ],
+    "paths": {
+      "ssh": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport"
+      },
+      "vnc": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport",
+        "egress": "v",
+        "mode": {
+          "h264": true,
+          "pool": 1,
+          "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+          "wasm": true,
+          "webgl2": true
+        },
+        "surface": [
+          1600,
+          900
+        ]
+      },
+      "rdp": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport",
+        "egress": "passthrough",
+        "mode": {
+          "h264": true,
+          "pool": 1,
+          "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+          "wasm": true,
+          "webgl2": true
+        },
+        "surface": [
+          1208,
+          492
+        ],
+        "codecs": {
+          "clearcodec": 88,
+          "progressive": 6
+        }
+      }
+    }
+  },
+  {
+    "browser": "firefox",
+    "browser_name": "Firefox",
+    "browser_version": "161.0",
+    "platform": "windows",
+    "system": "Windows Server 2025 (10.0.26100.33822)",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0",
+    "window": {
+      "width": 1280,
+      "height": 900
+    },
+    "server": "https://salsa.example.com:8443",
+    "server_commit": "15aeac292b92517d92288e100e540977d3568b60",
+    "started": "2026-11-28T21:29:00+00:00",
+    "steps": [
+      {
+        "step": "sign_in",
+        "ok": true,
+        "detail": "as admin@example.test",
+        "seconds": 5.6
+      },
+      {
+        "step": "ssh",
+        "ok": true,
+        "detail": "typed 'echo walk-$((1801+4573))', read walk-6374",
+        "seconds": 5.0
+      },
+      {
+        "step": "copy",
+        "ok": true,
+        "detail": "selected walk-6374 with the mouse; pasted it here",
+        "seconds": 2.3
+      },
+      {
+        "step": "paste",
+        "ok": true,
+        "detail": "pasted pasted-caba11 into echo",
+        "seconds": 2.2
+      },
+      {
+        "step": "vnc",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 5.8
+      },
+      {
+        "step": "rdp",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 7.0
+      },
+      {
+        "step": "fullscreen",
+        "ok": true,
+        "detail": "keyboard lock: fullscreen",
+        "seconds": 2.9
+      },
+      {
+        "step": "recording",
+        "ok": true,
+        "detail": "played at 16×; it shows walk-6374",
+        "seconds": 5.1
+      },
+      {
+        "step": "admin_target",
+        "ok": true,
+        "detail": "added walk-firefox-103e (SSH), saw it on home, deleted it",
+        "seconds": 9.3
+      },
+      {
+        "step": "admin_roles",
+        "ok": true,
+        "detail": "gave pat@example.test walk-firefox, and took it back",
+        "seconds": 6.3
+      },
+      {
+        "step": "agent",
+        "ok": true,
+        "detail": "ran on pair-vnc, paused, took over (typed), handed back, stopped",
+        "seconds": 10.7
+      }
+    ],
+    "paths": {
+      "ssh": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport"
+      },
+      "vnc": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport",
+        "egress": "v",
+        "mode": {
+          "h264": true,
+          "pool": 1,
+          "renderer": null,
+          "wasm": true,
+          "webgl2": false
+        },
+        "surface": [
+          1600,
+          900
+        ]
+      },
+      "rdp": {
+        "transport": "webtransport",
+        "details_transport": "WebTransport",
+        "egress": "v",
+        "mode": {
+          "h264": true,
+          "pool": 1,
+          "renderer": null,
+          "wasm": true,
+          "webgl2": false
+        },
+        "surface": [
+          1216,
+          538
+        ]
+      }
+    }
+  },
+  {
+    "browser": "safari",
+    "browser_name": "Safari",
+    "browser_version": "27.2",
+    "platform": "macOS",
+    "system": "macOS 15.8.3 (24H241)",
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+    "window": {
+      "width": 1280,
+      "height": 900
+    },
+    "server": "https://salsa.example.com:8443",
+    "server_commit": "f6c314d2ee3d983feb8bf1d1c01d5bbfc92e2448",
+    "started": "2026-12-01T10:39:40+00:00",
+    "steps": [
+      {
+        "step": "sign_in",
+        "ok": true,
+        "detail": "as admin@example.test",
+        "seconds": 3.9
+      },
+      {
+        "step": "ssh",
+        "ok": true,
+        "detail": "typed 'echo walk-$((4862+4607))', read walk-9469",
+        "seconds": 4.5
+      },
+      {
+        "step": "copy",
+        "ok": true,
+        "detail": "selected walk-9469 with the mouse; pasted it here",
+        "seconds": 1.9
+      },
+      {
+        "step": "paste",
+        "ok": true,
+        "detail": "pasted pasted-ae65ab into echo",
+        "seconds": 3.2
+      },
+      {
+        "step": "vnc",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 5.4
+      },
+      {
+        "step": "rdp",
+        "ok": true,
+        "detail": "keys and a paste sent",
+        "seconds": 6.9
+      },
+      {
+        "step": "fullscreen",
+        "ok": true,
+        "detail": "keyboard lock: fullscreen",
+        "seconds": 2.0
+      },
+      {
+        "step": "recording",
+        "ok": true,
+        "detail": "played at 16×; it shows walk-9469",
+        "seconds": 2.8
+      },
+      {
+        "step": "admin_target",
+        "ok": true,
+        "detail": "added walk-safari-9f29 (SSH), saw it on home, deleted it",
+        "seconds": 8.3
+      },
+      {
+        "step": "admin_roles",
+        "ok": true,
+        "detail": "gave pat@example.test walk-safari, and took it back",
+        "seconds": 3.7
+      },
+      {
+        "step": "agent",
+        "ok": true,
+        "detail": "ran on pair-vnc, paused, took over (typed), handed back, stopped",
+        "seconds": 12.4
+      }
+    ],
+    "paths": {
+      "ssh": {
+        "transport": "wss",
+        "details_transport": "WSS"
+      },
+      "vnc": {
+        "transport": "wss",
+        "details_transport": "WSS",
+        "egress": "v",
+        "mode": {
+          "wasm": true,
+          "pool": 4,
+          "webgl2": true,
+          "renderer": "Apple GPU",
+          "h264": true
+        },
+        "surface": [
+          1600,
+          900
+        ]
+      },
+      "rdp": {
+        "transport": "wss",
+        "details_transport": "WSS",
+        "egress": "passthrough",
+        "mode": {
+          "wasm": true,
+          "pool": 4,
+          "webgl2": true,
+          "renderer": "Apple GPU",
+          "h264": true
+        },
+        "surface": [
+          1192,
+          759
+        ],
+        "codecs": {
+          "progressive": 6,
+          "clearcodec": 120
+        }
+      }
+    }
+  }
+]

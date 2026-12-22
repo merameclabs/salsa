@@ -1,0 +1,4562 @@
+/* The app's base styles, the components' and the shell's, on the
+   tokens alone. The look (docs/design/web-app.md, "The look"): the page, a
+   raised surface for what groups (cards, panels, tables) and a sunken one for what is typed or
+   quoted (fields, code); one accent, for the main action and the current place; a shadow only for
+   what floats (menus, dialogs, toasts); links underlined only in running text. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--salsa-color-bg);
+  color: var(--salsa-color-text);
+  font-family: var(--salsa-font-family);
+  font-size: 100%;
+  line-height: var(--salsa-line-height);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: var(--salsa-font-weight-strong);
+  line-height: var(--salsa-line-height-tight);
+  letter-spacing: -0.01em;
+}
+
+/* A heading that is a name (a target's, a watched session's with whose it is) wraps wherever it
+   must, so that the longest one doesn't widen the page. */
+h1 {
+  font-size: var(--salsa-font-size-4);
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: var(--salsa-font-size-3);
+}
+
+h3 {
+  font-size: var(--salsa-font-size-2);
+}
+
+h1:focus {
+  outline: none;
+}
+
+h1:focus-visible {
+  outline: 2px solid var(--salsa-color-focus);
+  outline-offset: 2px;
+}
+
+/* A link is underlined where it stands in running text (a sentence, a list's line), and when the
+   pointer is on it anywhere. Navigation, buttons, tabs and a table's names aren't. */
+a {
+  color: var(--salsa-color-accent);
+  text-decoration: none;
+  text-underline-offset: 0.15em;
+}
+
+a:hover,
+p a,
+li a,
+dd a {
+  text-decoration: underline;
+}
+
+/* What is an id, an address or a command is in the mono font. */
+code,
+pre {
+  font-family: var(--salsa-font-family-mono);
+  font-size: 0.875em;
+}
+
+/* Numbers that line up, in tables and counts. */
+table,
+.ds-badge,
+.shell-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--salsa-color-focus);
+  outline-offset: 2px;
+}
+
+/* Motion is short and says where something came from; none of it under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* What opens (a menu, a dialog, a toast) slides in from where it came. It doesn't fade: its text
+   has its full contrast from the first frame. */
+@keyframes ds-pop {
+  from {
+    transform: translateY(-6px);
+  }
+}
+
+/* -- Icon -------------------------------------------------------------------------------- */
+
+.ds-icon {
+  flex: none;
+  width: 1.125em;
+  height: 1.125em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* -- Button ------------------------------------------------------------------------------ */
+
+.ds-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--salsa-space-2);
+  min-height: 2.25rem;
+  padding: var(--salsa-space-1) var(--salsa-space-3);
+  border: 1px solid var(--salsa-color-border);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-surface);
+  color: var(--salsa-color-text);
+  font: inherit;
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+  line-height: var(--salsa-line-height-tight);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--salsa-motion) ease, border-color var(--salsa-motion) ease;
+}
+
+a.ds-button {
+  width: max-content;
+}
+
+a.ds-button:hover {
+  text-decoration: none;
+}
+
+.ds-button:hover {
+  background: var(--salsa-color-sunken);
+}
+
+.ds-button.primary {
+  border-color: var(--salsa-color-accent);
+  background: var(--salsa-color-accent);
+  color: var(--salsa-color-accent-text);
+}
+
+.ds-button.danger {
+  border-color: var(--salsa-color-danger);
+  background: var(--salsa-color-danger);
+  color: var(--salsa-color-danger-text);
+}
+
+/* The filled buttons darken (lighten, in the dark theme) towards the text's colour. */
+.ds-button.primary:hover {
+  background: color-mix(in srgb, var(--salsa-color-accent), var(--salsa-color-text) 14%);
+}
+
+.ds-button.danger:hover {
+  background: color-mix(in srgb, var(--salsa-color-danger), var(--salsa-color-text) 14%);
+}
+
+.ds-button.quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ds-button.quiet:hover {
+  background: var(--salsa-color-sunken);
+}
+
+.ds-button.small {
+  min-height: 1.75rem;
+  padding: 0 var(--salsa-space-2);
+  font-size: 0.8125rem;
+}
+
+.ds-button.icon {
+  min-width: 2.25rem;
+  padding: 0;
+}
+
+.ds-button.icon.small {
+  min-width: 1.75rem;
+}
+
+.ds-button:disabled,
+.ds-button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.ds-button[aria-busy="true"]::before {
+  content: "";
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ds-spin 800ms linear infinite;
+}
+
+@keyframes ds-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* -- Status pill, badge, card ------------------------------------------------------------ */
+
+.ds-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  padding: 0.125rem var(--salsa-space-2);
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: var(--salsa-font-weight-medium);
+  line-height: var(--salsa-line-height-tight);
+  white-space: nowrap;
+}
+
+.ds-pill::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ds-pill[data-tone="success"] {
+  background: var(--salsa-color-success-subtle);
+  color: var(--salsa-color-success);
+}
+
+.ds-pill[data-tone="warning"] {
+  background: var(--salsa-color-warning-subtle);
+  color: var(--salsa-color-warning);
+}
+
+.ds-pill[data-tone="danger"] {
+  background: var(--salsa-color-danger-subtle);
+  color: var(--salsa-color-danger);
+}
+
+.ds-pill[data-tone="info"] {
+  background: var(--salsa-color-info-subtle);
+  color: var(--salsa-color-info);
+}
+
+.ds-badge,
+.shell-badge {
+  display: inline-block;
+  min-width: 1.5rem;
+  padding: 0 0.375rem;
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.75rem;
+  font-weight: var(--salsa-font-weight-strong);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.ds-badge.accent,
+.shell-badge {
+  background: var(--salsa-color-accent);
+  color: var(--salsa-color-accent-text);
+}
+
+.ds-card,
+.confirm-card,
+.checklist,
+.agents-files,
+.session-request,
+.session-details,
+.session-transfers {
+  padding: var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+}
+
+.ds-card.needs,
+.run-card-needs {
+  border-inline-start: 3px solid var(--salsa-color-accent);
+}
+
+/* -- Page header, empty state, skeleton -------------------------------------------------- */
+
+.ds-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--salsa-space-3) var(--salsa-space-4);
+}
+
+/* The words take the room the action leaves, and their line wraps there: the action goes under
+   them only where they would have less than 20rem. */
+.ds-page-header-words {
+  display: grid;
+  flex: 1 1 20rem;
+  gap: var(--salsa-space-1);
+  min-width: 0;
+}
+
+.ds-page-title {
+  font-size: var(--salsa-font-size-4);
+}
+
+.ds-page-header p,
+.view-text {
+  color: var(--salsa-color-text-muted);
+}
+
+.ds-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-6) var(--salsa-space-4);
+  border: 1px dashed var(--salsa-color-border);
+  border-radius: var(--salsa-radius-lg);
+  text-align: center;
+}
+
+.ds-empty > .ds-icon {
+  width: 2rem;
+  height: 2rem;
+  color: var(--salsa-color-text-muted);
+  stroke-width: 1.5;
+}
+
+.ds-empty-text {
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.ds-empty-hint {
+  max-width: 28rem;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.ds-skeleton {
+  display: grid;
+  gap: var(--salsa-space-3);
+}
+
+.ds-skeleton span {
+  height: 2.5rem;
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-border-subtle);
+  animation: ds-pulse 1.2s ease-in-out infinite alternate;
+}
+
+.ds-skeleton span:last-child {
+  width: 60%;
+}
+
+@keyframes ds-pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* -- Field ------------------------------------------------------------------------------- */
+
+/* Its one column is the field's width, never its content's: a select whose longest choice is a
+   name with no space in it (a skill's, a target's) doesn't widen a phone's page. */
+.ds-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--salsa-space-1);
+  max-width: 32rem;
+}
+
+.ds-field label,
+.ds-radio-group legend,
+.ds-form fieldset.ds-radio-group legend {
+  padding: 0;
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.ds-field input,
+.ds-field select,
+.ds-field textarea {
+  min-height: 2.25rem;
+  padding: var(--salsa-space-1) var(--salsa-space-3);
+  border: 1px solid var(--salsa-color-border);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text);
+  font: inherit;
+}
+
+.ds-field input:disabled,
+.ds-field select:disabled,
+.ds-field input[readonly] {
+  border-style: dashed;
+  color: var(--salsa-color-text-muted);
+  cursor: not-allowed;
+}
+
+.ds-field input[aria-invalid="true"],
+.ds-field select[aria-invalid="true"],
+.ds-field textarea[aria-invalid="true"] {
+  border: 2px solid var(--salsa-color-danger);
+}
+
+.ds-field .ds-description,
+.ds-radio-group .ds-description {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.ds-field .ds-error,
+.ds-radio-group .ds-error {
+  color: var(--salsa-color-danger);
+  font-size: var(--salsa-font-size-1);
+}
+
+/* A multi-line field (the policy) is as wide as the view, its text monospaced. */
+.ds-field-wide {
+  max-width: none;
+}
+
+.ds-field textarea {
+  padding-block: var(--salsa-space-2);
+  font-family: var(--salsa-font-family-mono);
+  font-size: var(--salsa-font-size-1);
+  resize: vertical;
+}
+
+/* -- Radio group ------------------------------------------------------------------------- */
+
+.ds-radio-group,
+.ds-form fieldset.ds-radio-group {
+  display: grid;
+  gap: var(--salsa-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ds-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--salsa-space-5);
+}
+
+.ds-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  min-height: 2.25rem;
+  cursor: pointer;
+}
+
+.ds-radio input {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  accent-color: var(--salsa-color-accent);
+}
+
+/* A segmented radio group (a form's variants, a user's account): its
+   choices side by side in one box, the chosen one filled. Each radio covers its choice, unseen, so a
+   click anywhere on the choice is the radio's and its focus ring is the choice's. */
+.ds-radio-group.segmented .ds-radios {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--salsa-color-border);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+}
+
+.ds-radio-group.segmented .ds-radio {
+  position: relative;
+  min-height: 2rem;
+  padding: 0 var(--salsa-space-3);
+  border-radius: var(--salsa-radius-sm);
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.ds-radio-group.segmented .ds-radio input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+
+.ds-radio-group.segmented .ds-radio:has(input:checked) {
+  background: var(--salsa-color-accent);
+  color: var(--salsa-color-accent-text);
+}
+
+.ds-radio-group.segmented .ds-radio input:focus-visible {
+  outline: 2px solid var(--salsa-color-focus);
+  outline-offset: 2px;
+}
+
+.ds-radio-group.segmented .ds-radio input:disabled {
+  cursor: not-allowed;
+}
+
+/* -- Form -------------------------------------------------------------------------------- */
+
+.ds-form {
+  display: grid;
+  gap: var(--salsa-space-4);
+  min-width: 0;
+}
+
+.ds-form fieldset {
+  display: grid;
+  gap: var(--salsa-space-4);
+  min-width: 0;
+  margin: 0;
+  padding: var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+}
+
+.ds-form fieldset.ds-plain {
+  padding: 0;
+  border: 0;
+}
+
+.ds-form legend {
+  padding: 0 var(--salsa-space-2);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.ds-summary,
+.state-error {
+  display: grid;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-danger);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-danger-subtle);
+}
+
+.ds-summary h2 {
+  font-size: var(--salsa-font-size-2);
+}
+
+.ds-summary a {
+  color: inherit;
+}
+
+.ds-summary ul {
+  display: grid;
+  gap: var(--salsa-space-1);
+  margin: 0;
+  padding-inline-start: var(--salsa-space-5);
+}
+
+.ds-summary:focus {
+  outline: none;
+}
+
+.ds-summary:focus-visible {
+  outline: 2px solid var(--salsa-color-focus);
+  outline-offset: 2px;
+}
+
+.ds-form-actions,
+.ds-dialog-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+}
+
+/* -- Table: a raised surface, its head quiet, its lines light ---------------------------- */
+
+.ds-table {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+}
+
+.ds-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--salsa-font-size-1);
+}
+
+.ds-table caption {
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  font-size: var(--salsa-font-size-2);
+  font-weight: var(--salsa-font-weight-strong);
+  text-align: start;
+}
+
+/* A row's cells are on one line, a step apart (beside the navigation a page has a
+   thousand pixels at 1280, and a table of eight columns has to fit them); the first and the last
+   stand a card's padding from the table's edges, under its caption. */
+.ds-table th,
+.ds-table td {
+  padding: var(--salsa-space-2);
+  border-top: 1px solid var(--salsa-color-border-subtle);
+  text-align: start;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.ds-table th:first-child,
+.ds-table td:first-child {
+  padding-inline-start: var(--salsa-space-4);
+}
+
+.ds-table th:last-child,
+.ds-table td:last-child {
+  padding-inline-end: var(--salsa-space-4);
+}
+
+/* A column's heading is words, and wraps as they do before it widens its column. */
+.ds-table thead th {
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: var(--salsa-font-weight-strong);
+  white-space: normal;
+}
+
+.ds-table tbody th {
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.ds-table tbody tr:hover {
+  background: color-mix(in srgb, var(--salsa-color-sunken) 50%, transparent);
+}
+
+.ds-table-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--salsa-space-3);
+}
+
+/* A table of people's values: its cells wrap between words, a long
+   word where Table's `<wbr>`s let it, and a part of it still too long anywhere (words.ts), so the
+   table is never wider than the page and a short word ("admin") never breaks. `break-word` breaks
+   only what still overflows, and doesn't let the table narrow a column below a whole word, as
+   `anywhere` does. */
+.ds-table.wraps tbody th,
+.ds-table.wraps tbody td {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.ds-table.wraps .ds-table-long {
+  overflow-wrap: anywhere;
+}
+
+/* A row's name keeps room for a word of it before the other cells take the width. */
+.ds-table.wraps tbody th {
+  min-width: 7rem;
+}
+
+.ds-table.wraps .ds-table-actions {
+  gap: var(--salsa-space-1);
+  white-space: nowrap;
+}
+
+/* A table of people's values is a container: where it has less room than its columns' whole words
+   want (a tablet's width, beside the navigation), its cells stand closer and what is there twice
+   (`.ds-table-spare`: Connections' Duplicate, also in the row's menu) goes, so the row's menu stays
+   in the table and the table in the page; what is there only then (`.ds-table-narrow`: a row's
+   menu that holds its one button) shows. */
+.ds-table.wraps {
+  container-type: inline-size;
+}
+
+/* A group of a row's actions in one wrapper (one that goes, or shows, as a whole): its actions
+   stand as the others do. */
+.ds-table-group {
+  display: contents;
+}
+
+.ds-table-narrow {
+  display: none;
+}
+
+/* Its region's width, which table.tsx's fold watches: an empty line. */
+.ds-table-width {
+  height: 0;
+}
+
+/* Folded wherever its rows would scroll sideways (table.tsx's `data-fold`), as under 44rem. */
+.ds-table.wraps[data-fold] th,
+.ds-table.wraps[data-fold] td {
+  padding-inline: var(--salsa-space-1);
+}
+
+.ds-table.wraps[data-fold] th:first-child,
+.ds-table.wraps[data-fold] td:first-child {
+  padding-inline-start: var(--salsa-space-3);
+}
+
+.ds-table.wraps[data-fold] th:last-child,
+.ds-table.wraps[data-fold] td:last-child {
+  padding-inline-end: var(--salsa-space-3);
+}
+
+.ds-table.wraps[data-fold] .ds-table-spare {
+  display: none;
+}
+
+.ds-table.wraps[data-fold] .ds-table-narrow {
+  display: inline-flex;
+}
+
+@container (max-width: 44rem) {
+  .ds-table.wraps th,
+  .ds-table.wraps td {
+    padding-inline: var(--salsa-space-1);
+  }
+
+  .ds-table.wraps th:first-child,
+  .ds-table.wraps td:first-child {
+    padding-inline-start: var(--salsa-space-3);
+  }
+
+  .ds-table.wraps th:last-child,
+  .ds-table.wraps td:last-child {
+    padding-inline-end: var(--salsa-space-3);
+  }
+
+  .ds-table-spare {
+    display: none;
+  }
+
+  .ds-table-narrow {
+    display: inline-flex;
+  }
+}
+
+/* -- Dialog ------------------------------------------------------------------------------ */
+
+.ds-dialog {
+  width: min(32rem, calc(100vw - 2 * var(--salsa-space-4)));
+  padding: var(--salsa-space-5);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  color: var(--salsa-color-text);
+  box-shadow: var(--salsa-shadow-lg);
+  /* A title or a message naming a long word (an email, a name) wraps inside the dialog. */
+  overflow-wrap: anywhere;
+}
+
+.ds-dialog[open] {
+  display: grid;
+  gap: var(--salsa-space-4);
+  animation: ds-pop var(--salsa-motion) ease-out;
+}
+
+.ds-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.ds-dialog h2 {
+  font-size: var(--salsa-font-size-3);
+}
+
+.ds-dialog form {
+  display: grid;
+  gap: var(--salsa-space-4);
+}
+
+/* -- Menu -------------------------------------------------------------------------------- */
+
+.ds-menu {
+  position: relative;
+  display: inline-block;
+}
+
+/* The open list is a popover in the top layer, placed in the window by menu.tsx (left and top
+   from its button's box), so that no box around its button clips it. */
+.ds-menu [role="menu"] {
+  position: fixed;
+  inset: auto;
+  min-width: 12rem;
+  max-height: calc(100vh - 2 * var(--salsa-space-1));
+  margin: 0;
+  overflow: auto;
+  color: inherit;
+  padding: var(--salsa-space-1);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  box-shadow: var(--salsa-shadow);
+  font-size: var(--salsa-font-size-1);
+  animation: ds-pop var(--salsa-motion) ease-out;
+}
+
+.ds-menu [role="menu"][hidden] {
+  display: none;
+}
+
+.ds-menu [role="menuitem"],
+.ds-menu [role="menuitemradio"],
+.ds-menu [role="menuitemcheckbox"] {
+  display: flex;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-radius: var(--salsa-radius-sm);
+  cursor: pointer;
+}
+
+.ds-menu [role="menuitem"]:hover,
+.ds-menu [role="menuitemradio"]:hover,
+.ds-menu [role="menuitemcheckbox"]:hover {
+  background: var(--salsa-color-sunken);
+}
+
+.ds-menu [role="menuitemradio"]::before,
+.ds-menu [role="menuitemcheckbox"]::before {
+  content: "";
+  width: 1em;
+}
+
+.ds-menu [role="menuitemradio"][aria-checked="true"]::before,
+.ds-menu [role="menuitemcheckbox"][aria-checked="true"]::before {
+  content: "✓";
+  color: var(--salsa-color-accent);
+}
+
+.ds-menu [role="menuitem"]:focus-visible,
+.ds-menu [role="menuitemradio"]:focus-visible,
+.ds-menu [role="menuitemcheckbox"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.ds-menu [role="separator"] {
+  margin: var(--salsa-space-1) 0;
+  border-top: 1px solid var(--salsa-color-border-subtle);
+}
+
+.ds-menu .ds-group-label {
+  padding: var(--salsa-space-1) var(--salsa-space-3);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.ds-menu .ds-menu-note {
+  max-width: 18rem;
+  margin: var(--salsa-space-1) 0 0;
+  padding: var(--salsa-space-2) var(--salsa-space-3) var(--salsa-space-1);
+  border-top: 1px solid var(--salsa-color-border-subtle);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.ds-menu > .ds-button .ds-icon {
+  color: var(--salsa-color-text-muted);
+}
+
+/* -- The shell -----------------------------------------------------------------------------
+   The navigation beside `main` (views/nav.tsx): a column, whole (`data-nav="full"`) or collapsed
+   to its icons (`rail`), which stays while the page scrolls. `data-layout` is the window's
+   (nav.ts): `wide`; `narrow`, always the rail, whose button opens the whole navigation over the
+   page (`data-over`); `phone`, a bar across the top whose button opens the navigation under it,
+   over the page; and `bare`, a page with no user yet: the mark alone. */
+
+.shell {
+  --shell-whole: 13rem;
+  --shell-rail: 3.5rem;
+  --shell-side: var(--shell-whole);
+  display: grid;
+  grid-template-columns: var(--shell-side) minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.shell[data-nav="rail"],
+.shell[data-layout="narrow"] {
+  --shell-side: var(--shell-rail);
+}
+
+.shell[data-layout="phone"],
+.shell[data-layout="bare"] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The skip link: seen only while it has the focus. */
+.shell-skip {
+  position: absolute;
+  inset-block-start: var(--salsa-space-2);
+  inset-inline-start: var(--salsa-space-2);
+  z-index: 30;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-surface);
+  box-shadow: var(--salsa-shadow);
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.shell-skip:not(:focus) {
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell-banner {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--salsa-space-3);
+  block-size: 100vh;
+  block-size: 100dvh;
+  padding: var(--salsa-space-3) var(--salsa-space-2);
+  border-inline-end: 1px solid var(--salsa-color-border-subtle);
+  background: var(--salsa-color-surface);
+}
+
+/* Opened over the page in a narrow window: it floats, and the rail's column stays under it. */
+.shell[data-over] .shell-banner {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--shell-whole);
+  box-shadow: var(--salsa-shadow-lg);
+}
+
+.shell[data-layout="phone"] .shell-banner,
+.shell[data-layout="bare"] .shell-banner {
+  position: sticky;
+  inset: 0 auto auto;
+  flex-direction: row;
+  align-items: center;
+  inline-size: auto;
+  block-size: auto;
+  padding: var(--salsa-space-2) var(--salsa-space-4);
+  border-inline-end: 0;
+  border-block-end: 1px solid var(--salsa-color-border-subtle);
+  box-shadow: none;
+}
+
+.shell[data-layout="bare"] .shell-banner {
+  position: static;
+}
+
+/* The head: the button first, then the mark. The button is in the one place whole, collapsed and
+   opened over the page (where the rail's column centres it: its width less its padding and its
+   edge's 1px), so that a second press where the first was undoes it, and never lands on a place
+   that moved under the pointer. */
+.shell-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  min-block-size: 2.25rem;
+}
+
+.shell-toggle {
+  flex: none;
+  margin-inline-start: calc((var(--shell-rail) - 2 * var(--salsa-space-2) - 1px - 2.25rem) / 2);
+}
+
+.shell[data-layout="phone"] .shell-head,
+.shell[data-layout="bare"] .shell-head {
+  flex: 1;
+}
+
+.shell[data-layout="phone"] .shell-toggle,
+.shell[data-nav="rail"] .shell-toggle {
+  margin-inline-start: 0;
+}
+
+.shell[data-nav="rail"] .shell-head {
+  flex-direction: column;
+}
+
+.shell-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  min-inline-size: 0;
+  border-radius: var(--salsa-radius);
+  color: var(--salsa-color-text);
+  font-size: var(--salsa-font-size-3);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: var(--salsa-line-height-tight);
+  text-decoration: none;
+}
+
+.shell-brand:hover {
+  text-decoration: none;
+}
+
+.shell-mark {
+  flex: none;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+}
+
+.shell-mark circle {
+  fill: var(--salsa-color-accent);
+}
+
+.shell-mark path {
+  fill: none;
+  stroke: var(--salsa-color-accent-text);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.shell-toggle .ds-icon {
+  color: var(--salsa-color-text-muted);
+}
+
+/* The navigation and the user's menu under it: the navigation scrolls when the window is short,
+   and the menu stays at the foot. */
+.shell-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--salsa-space-3);
+  min-block-size: 0;
+}
+
+.shell-panel[hidden] {
+  display: none;
+}
+
+.shell[data-layout="phone"] .shell-panel {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  max-block-size: calc(100vh - 3.5rem);
+  max-block-size: calc(100dvh - 3.5rem);
+  padding: var(--salsa-space-3);
+  border-block-end: 1px solid var(--salsa-color-border-subtle);
+  background: var(--salsa-color-surface);
+  box-shadow: var(--salsa-shadow-lg);
+}
+
+.shell-nav {
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden auto;
+}
+
+.shell-nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A group's name; collapsed, a line in its place (the name stays for a screen reader). */
+.shell-nav-group {
+  margin-block: var(--salsa-space-4) var(--salsa-space-1);
+  padding-inline: var(--salsa-space-3);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.75rem;
+  font-weight: var(--salsa-font-weight-strong);
+  letter-spacing: 0.02em;
+}
+
+.shell[data-nav="rail"] .shell-nav-group {
+  block-size: 1px;
+  margin-block: var(--salsa-space-3);
+  margin-inline: var(--salsa-space-2);
+  padding: 0;
+  background: var(--salsa-color-border-subtle);
+}
+
+.shell-nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-3);
+  min-block-size: 2.25rem;
+  padding: 0 var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--salsa-motion) ease;
+}
+
+/* The ring inside the link's box: the navigation's own scrolling would cut one outside it. */
+.shell-nav a:focus-visible {
+  outline-offset: -2px;
+}
+
+.shell-nav .ds-icon,
+.shell-user .ds-icon:first-child,
+.shell-toggle .ds-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.shell-nav-name,
+.shell-user-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-nav a:hover {
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text);
+  text-decoration: none;
+}
+
+/* The current place: the accent, a stronger weight, and a bar at its start edge. */
+.shell-nav a[aria-current="page"] {
+  background: var(--salsa-color-accent-subtle);
+  color: var(--salsa-color-accent);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.shell-nav a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.5rem;
+  inset-inline-start: 0;
+  inline-size: 3px;
+  border-radius: var(--salsa-radius-full);
+  background: currentColor;
+}
+
+.shell-user {
+  flex: none;
+}
+
+.shell-user .ds-menu {
+  display: block;
+}
+
+.shell-user .ds-menu > .ds-button {
+  justify-content: flex-start;
+  inline-size: 100%;
+  border-color: transparent;
+  background: transparent;
+}
+
+.shell-user .ds-menu > .ds-button:hover {
+  background: var(--salsa-color-sunken);
+}
+
+/* Collapsed: each place its icon in a square, its name out of sight (the link's name still, and
+   its tooltip), its count at the icon's corner. */
+.shell[data-nav="rail"] .shell-nav a,
+.shell[data-nav="rail"] .shell-user .ds-menu > .ds-button {
+  justify-content: center;
+  min-block-size: 2.5rem;
+  padding: 0;
+}
+
+.shell[data-nav="rail"] .shell-brand-name,
+.shell[data-nav="rail"] .shell-nav-name,
+.shell[data-nav="rail"] .shell-nav-group span,
+.shell[data-nav="rail"] .shell-user-name {
+  position: absolute;
+  flex: none;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell[data-nav="rail"] .shell-user .ds-icon:last-child {
+  display: none;
+}
+
+.shell[data-nav="rail"] .shell-badge {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 1px;
+  inline-size: auto;
+  min-inline-size: 1.125rem;
+  padding: 0 0.25rem;
+  font-size: 0.625rem;
+  line-height: 1.125rem;
+}
+
+/* The Inbox's count: one size whether it shows a number or not, so
+   that the navigation, and a session beside it, never move when a confirmation comes or goes. */
+.shell-badge {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 2.25em;
+  padding: 0;
+}
+
+.shell-badge:empty {
+  visibility: hidden;
+}
+
+/* The command palette's button: at the head of the places, a field's look
+   with its key beside the word; collapsed, its icon in a square as a place's. */
+.shell-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--salsa-space-3);
+  min-block-size: 2.25rem;
+  padding: 0 var(--salsa-space-3);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text-muted);
+  font: inherit;
+  font-size: var(--salsa-font-size-1);
+  cursor: pointer;
+}
+
+.shell-search:hover {
+  border-color: var(--salsa-color-border);
+  color: var(--salsa-color-text);
+}
+
+.shell-search .ds-icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.shell-search-key {
+  flex: none;
+  font-family: var(--salsa-font-family-mono);
+  font-size: 0.75rem;
+}
+
+.shell[data-nav="rail"] .shell-search {
+  justify-content: center;
+  min-block-size: 2.5rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+.shell[data-nav="rail"] .shell-search-key {
+  display: none;
+}
+
+.shell-search-failed {
+  color: var(--salsa-color-danger);
+  font-size: var(--salsa-font-size-1);
+}
+
+/* The palette: a dialog near the top, the field across it and the results under it, the active
+   one marked by its background and a bar at its start edge. */
+.palette.ds-dialog {
+  align-self: start;
+  margin-block-start: 12vh;
+  width: min(36rem, calc(100vw - 2 * var(--salsa-space-4)));
+  padding: var(--salsa-space-3);
+}
+
+.palette.ds-dialog[open] {
+  /* One column no wider than the dialog: a long line in it wraps or is cut short, and never
+     widens the column past the dialog's edge (a grid item's least width is its content's). */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--salsa-space-2);
+}
+
+.palette h2 {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.palette-field {
+  min-block-size: 2.75rem;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border: 1px solid var(--salsa-color-border);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text);
+  font: inherit;
+  font-size: var(--salsa-font-size-2);
+}
+
+.palette-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-block-size: min(24rem, 50vh);
+  margin: 0;
+  padding: 0;
+  overflow: hidden auto;
+  list-style: none;
+}
+
+.palette-list [role="option"] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-3);
+  min-block-size: 2.25rem;
+  padding: var(--salsa-space-1) var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  cursor: pointer;
+}
+
+.palette-list [aria-selected="true"] {
+  background: var(--salsa-color-accent-subtle);
+}
+
+.palette-list [aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.5rem;
+  inset-inline-start: 0;
+  inline-size: 3px;
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-accent);
+}
+
+.palette-list .ds-icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--salsa-color-text-muted);
+}
+
+.palette-text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-kind {
+  flex: none;
+  max-inline-size: 40%;
+  overflow: hidden;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-status,
+.palette-error {
+  padding-inline: var(--salsa-space-3);
+  /* What was typed (or the server's words) with no space in it still wraps. */
+  overflow-wrap: anywhere;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.palette-error {
+  color: var(--salsa-color-danger);
+}
+
+/* The target picker (runs/target-picker.tsx): its list under the field, in the flow, so that a
+   dialog never clips it; a name with no space in it wraps anywhere. */
+.target-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-block-size: 16rem;
+  margin: 0;
+  padding: var(--salsa-space-1);
+  overflow: hidden auto;
+  border: 1px solid var(--salsa-color-border);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-surface);
+  list-style: none;
+}
+
+.target-picker-list[hidden] {
+  display: none;
+}
+
+.target-picker-list [role="option"] {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  /* As tall as its words: a column that scrolls would shrink it under them otherwise. */
+  flex: none;
+  gap: 0 var(--salsa-space-3);
+  min-block-size: 2.25rem;
+  padding: var(--salsa-space-1) var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  cursor: pointer;
+}
+
+.target-picker-list [aria-selected="true"] {
+  background: var(--salsa-color-accent-subtle);
+}
+
+.target-picker-list [aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.5rem;
+  inset-inline-start: 0;
+  inline-size: 3px;
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-accent);
+}
+
+.target-picker-name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.target-picker-about {
+  min-inline-size: 0;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  /* A folder's path may be long, and have no space. */
+  overflow-wrap: anywhere;
+}
+
+.target-picker-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.target-picker-chosen li {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding-inline-start: var(--salsa-space-2);
+  border: 1px solid var(--salsa-color-border);
+  border-radius: var(--salsa-radius);
+}
+
+.target-picker-chosen .target-picker-name {
+  flex: 1 1 auto;
+}
+
+.target-picker-chosen button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* A name longer than the field ends in an ellipsis while the field isn't being typed in. */
+.target-picker input {
+  text-overflow: ellipsis;
+}
+
+/* With no option to show (none matches, a search under way), what the status says is seen too. */
+.target-picker-status {
+  margin: 0;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.target-picker-group {
+  display: grid;
+  gap: var(--salsa-space-2);
+  min-inline-size: 0;
+}
+
+/* Words for a screen reader alone: out of the layout, so they never move anything. */
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The inbox and a confirmation. */
+.inbox-section {
+  margin-block-end: var(--salsa-space-6);
+}
+
+/* An agent's request in the Inbox's list of sessions: on a line of its own under who is in
+   control, wrapping as words do (a table's cells are on one line), so that the row's buttons stay
+   on the page. Its width never drops below a readable measure; the agent's words break anywhere,
+   so that no long word widens the table. A suspended session's line is laid out the same. */
+.inbox-session-request,
+.inbox-session-suspended {
+  display: block;
+  min-inline-size: 12rem;
+  white-space: normal;
+}
+
+.inbox-session-suspended {
+  color: var(--salsa-color-text-muted);
+}
+
+.inbox-session-request-reason {
+  overflow-wrap: anywhere;
+}
+
+.confirm-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--salsa-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.confirm-card,
+.confirm-remember {
+  max-inline-size: 60rem;
+}
+
+/* The runs view: each run a row of a list. Its first line is
+   its pill, its task on one line (whole in its title on hover, and wrapped while the keyboard's
+   focus is in the row), and how long it has run or waited; then its targets with their kinds'
+   icons and its provider; its last step on one line; what it needs or its state; its actions. A
+   run that needs the person is marked by its edge (.run-row-needs, with the card's above), beside
+   the list it is in, which says so in words. */
+.run-list {
+  display: flex;
+  flex-direction: column;
+  max-inline-size: 60rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  list-style: none;
+}
+
+.run-list > li + li {
+  border-block-start: 1px solid var(--salsa-color-border-subtle);
+}
+
+/* Under the Ended list's newest few, the button that shows the rest. */
+.runs-more {
+  margin: var(--salsa-space-3) 0 0;
+}
+
+.run-row {
+  display: grid;
+  gap: var(--salsa-space-1);
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border-inline-start: 3px solid transparent;
+}
+
+.run-row.run-row-needs {
+  border-inline-start-color: var(--salsa-color-accent);
+}
+
+.run-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-3);
+  min-inline-size: 0;
+}
+
+.run-row .run-task {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  font-size: var(--salsa-font-size-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-row:has(:focus-visible) .run-task {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.run-time {
+  flex: none;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A phone (under 640 px): no room for the task beside the pill and the time, and no hover to read
+   its title, so the task is a line of its own under them, wrapped whole. */
+@media (max-width: 39.99rem) {
+  .run-row-head {
+    flex-wrap: wrap;
+    row-gap: var(--salsa-space-1);
+  }
+
+  .run-row .run-task {
+    order: 1;
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .run-time {
+    margin-inline-start: auto;
+  }
+}
+
+.run-meta,
+.run-line {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+.run-target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-1);
+  color: var(--salsa-color-text);
+  font-weight: var(--salsa-font-weight-medium);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-target .ds-icon {
+  color: var(--salsa-color-text-muted);
+}
+
+.run-step,
+.run-held-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-step {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.run-row .run-state {
+  overflow-wrap: anywhere;
+}
+
+/* A row kept in place while the person is on the lists (its run ended) says why on one line, the
+   whole in its title, so that nothing under it moves under the pointer.
+   While the keyboard is in the row, and on a phone,
+   there is no pointer to read a title with: its first lines, as many as its card has in Ended at
+   a phone's width (why, a person's four lines there, its summary's three, and one to spare). */
+.run-row .run-state-kept {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-row:has(:focus-visible) .run-state-kept {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  line-clamp: 8;
+  white-space: normal;
+}
+
+@media (max-width: 39.99rem) {
+  .run-row .run-state-kept {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 8;
+    line-clamp: 8;
+    white-space: normal;
+  }
+}
+
+.run-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--salsa-space-2);
+  min-inline-size: 0;
+}
+
+.run-held .confirm-label {
+  margin: 0;
+}
+
+.run-held-detail {
+  display: block;
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 0 var(--salsa-space-2);
+  border-radius: var(--salsa-radius-sm);
+  background: var(--salsa-color-sunken);
+  font-family: var(--salsa-font-family-mono);
+  font-size: var(--salsa-font-size-1);
+}
+
+.run-row .confirm-buttons {
+  margin-block-start: var(--salsa-space-2);
+}
+
+/* Nothing needs the person: said calmly, with how many runs are at work. */
+.runs-calm {
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+/* A card's lines (the Inbox's runs': their targets; a skill's: its description, its inputs',
+   targets' and roles' names, its writer) and an admin's form's notes (a person's name) wrap: a
+   name, a path or a URL may have no space in it. */
+.run-card .view-text,
+.skill-card .view-text,
+.admin-section .view-text {
+  overflow-wrap: anywhere;
+}
+
+/* A run over several targets: its sessions, one a line. */
+.run-sessions {
+  margin-block: var(--salsa-space-1) 0;
+  padding-inline-start: var(--salsa-space-4);
+  overflow-wrap: anywhere;
+}
+
+/* The page header of a view whose heading is the shell's (Runs, with New task). */
+.view-header > h1 {
+  min-inline-size: 0;
+}
+
+/* An empty state's links, side by side. */
+.ds-empty-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--salsa-space-4);
+}
+
+/* A confirmation's agent and action as the policy names them, under its plain words. */
+.confirm-who {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+.confirm-run,
+.confirm-window {
+  margin-block-start: var(--salsa-space-1);
+  overflow-wrap: anywhere;
+}
+
+.confirm-run .confirm-label,
+.confirm-window .confirm-label {
+  display: inline;
+}
+
+.runs-count {
+  font-weight: 400;
+  color: var(--salsa-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.confirm-card h2,
+.confirm-card h3 {
+  margin-block: 0 var(--salsa-space-2);
+  font-size: var(--salsa-font-size-2);
+  overflow-wrap: anywhere;
+}
+
+.confirm-detail {
+  margin-block: var(--salsa-space-2);
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  overflow-x: auto;
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirm-label {
+  margin-block: var(--salsa-space-2) 0;
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.confirm-words,
+.confirm-safety li {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.confirm-screen {
+  position: relative;
+  display: inline-block;
+  max-inline-size: 100%;
+  margin: var(--salsa-space-2) 0;
+}
+
+.confirm-screen img {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius);
+}
+
+/* A type_secret's field: the box the secret is typed into, under the click's marker. */
+.confirm-field {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--salsa-color-accent);
+  outline: 2px solid var(--salsa-color-accent-text);
+  pointer-events: none;
+}
+
+.confirm-target {
+  position: absolute;
+  min-inline-size: 1.5em;
+  padding: 0 0.25em;
+  border: 2px solid var(--salsa-color-accent-text);
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-accent);
+  color: var(--salsa-color-accent-text);
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.confirm-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+  margin-block-start: var(--salsa-space-3);
+}
+
+.confirm-state {
+  font-weight: 700;
+}
+
+.shell-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  grid-column: 2;
+  min-width: 0;
+  padding: var(--salsa-space-5);
+}
+
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--salsa-space-4);
+  min-width: 0;
+}
+
+.view-text {
+  max-width: 60rem;
+}
+
+.state-error {
+  justify-items: start;
+  gap: var(--salsa-space-3);
+}
+
+/* -- Home: its picker is <salsa-targets>, styled in its shadow root by the tokens; Recent (recent.tsx)
+   is the app's own list, in the picker's slot `above`, and "All targets" its slot `heading`. -- */
+
+.targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--salsa-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.targets li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  transition: border-color var(--salsa-motion) ease;
+}
+
+.targets li:hover {
+  border-color: var(--salsa-color-accent);
+}
+
+.targets a {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-3);
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border-radius: inherit;
+  color: var(--salsa-color-text);
+  font-weight: var(--salsa-font-weight-medium);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.targets a .ds-icon {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--salsa-color-text-muted);
+}
+
+.target-words {
+  display: grid;
+  min-width: 0;
+}
+
+.target-task {
+  align-self: flex-start;
+  margin: calc(-1 * var(--salsa-space-1)) var(--salsa-space-4) var(--salsa-space-3);
+}
+
+/* Folders (views/folders.tsx): where the list is, a breadcrumb, and the folders in it, on home (in
+   the picker's slot `above`) and in Connections. A long path wraps between its folders, and a long
+   name anywhere. */
+
+.folders {
+  display: grid;
+  gap: var(--salsa-space-3);
+  margin-bottom: var(--salsa-space-4);
+}
+
+.folder-path ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--salsa-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.folder-path li {
+  min-width: 0;
+}
+
+.folder-path li + li::before {
+  content: "/";
+  margin-inline-end: var(--salsa-space-1);
+  color: var(--salsa-color-text-muted);
+}
+
+.folder-path [aria-current] {
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.folder-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folder-list li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.folder-list a {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  color: var(--salsa-color-text);
+  font-weight: var(--salsa-font-weight-medium);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.folder-list a:hover {
+  border-color: var(--salsa-color-accent);
+}
+
+.folder-list .ds-icon {
+  flex: none;
+  color: var(--salsa-color-text-muted);
+}
+
+.folders p {
+  margin: 0;
+}
+
+/* A folder's row in Connections: its icon and its name, a link that wraps anywhere. */
+.admin-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-folder .ds-icon {
+  flex: none;
+  color: var(--salsa-color-text-muted);
+}
+
+/* Home's task box and what needs the person (home-agents.tsx), above the targets. */
+
+.home-task,
+.home-now {
+  margin-block-end: var(--salsa-space-4);
+  padding: var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+}
+
+.home-task h2,
+.home-now h2 {
+  margin: 0 0 var(--salsa-space-2);
+  font-size: var(--salsa-font-size-2);
+}
+
+.home-task-form {
+  max-width: none;
+}
+
+.home-now.quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+  padding-block: var(--salsa-space-3);
+}
+
+.home-now.quiet h2,
+.home-now.quiet p {
+  margin: 0;
+}
+
+.home-now.quiet .admin-status:empty {
+  display: none;
+}
+
+.home-now-sub {
+  margin: var(--salsa-space-3) 0 var(--salsa-space-2);
+  font-size: var(--salsa-font-size-1);
+}
+
+.home-running {
+  display: grid;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.home-need-task {
+  margin: 0 0 var(--salsa-space-2);
+  font-weight: var(--salsa-font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.home-muted {
+  color: var(--salsa-color-text-muted);
+}
+
+.home-run-task {
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+/* A run that ended unfinished, on home: why, then what its
+   provider or its model said. */
+.home-unfinished-why {
+  margin: var(--salsa-space-1) 0 0;
+}
+
+.home-unfinished .run-words {
+  margin: var(--salsa-space-1) 0 0;
+}
+
+.home-unfinished-more {
+  margin: var(--salsa-space-2) 0 0;
+}
+
+.home-see-all {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+  margin: var(--salsa-space-3) 0 0;
+}
+
+.home-now.quiet .home-see-all {
+  margin: 0 0 0 auto;
+}
+
+.home-add-target {
+  margin: 0;
+}
+
+.targets-title {
+  margin: 0;
+  font-size: var(--salsa-font-size-2);
+}
+
+.target-kind {
+  color: var(--salsa-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+/* -- The session ------------------------------------------------------------------------- */
+
+.session-screen {
+  display: block;
+  flex: 1;
+  min-height: 20rem;
+  height: auto;
+  /* The terminal's text has room from the app's frame on every side (the Product sign-off). */
+  --salsa-terminal-padding: var(--salsa-space-3);
+}
+
+/* -- The agent panel (Agents in the app) ------------------------------------------------------------ */
+
+.session-main {
+  display: flex;
+  flex: 1;
+  gap: var(--salsa-space-3);
+  align-items: stretch;
+  min-height: 20rem;
+}
+
+/* The panel comes before the session in the page's order (the session keeps Tab) and sits after
+   it on the screen. `contain: size` takes its content out of the row's height: it is as tall as
+   the session beside it, whatever its steps, and the session is never resized by them. What is
+   in it is @salsa/elements' <salsa-agent>, as tall as the
+   panel: its steps scroll in their own list, which takes the height the panel has left, and the
+   panel itself scrolls only when what is above the steps leaves them less than their least. */
+.agent-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 22rem;
+  order: 1;
+  contain: size;
+  max-width: 40%;
+  padding: var(--salsa-space-3);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  overflow-y: auto;
+}
+
+.agent-panel > salsa-agent {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* The panel is the steps' box: their list has no border of its own in it, and room at its sides
+   for the focus ring of what is in it (Confirm, the message box). */
+.agent-panel > salsa-agent::part(log) {
+  padding: 0 var(--salsa-space-1);
+  border: 0;
+  border-radius: 0;
+}
+
+/* A narrow window: the panel under the session, at a height of its own. */
+@media (max-width: 48rem) {
+  .session-main {
+    flex-direction: column;
+  }
+
+  .agent-panel {
+    flex-basis: 20rem;
+    max-width: none;
+  }
+}
+
+.agent-panel[hidden] {
+  display: none;
+}
+
+/* The Runs view's form for a new run (runs/views.tsx), spaced as the panel's task form. */
+.agent-form {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+/* A microphone while it listens (@salsa/client's `microphone` sets
+   `data-state` and `--level`): the danger colour, and a ring as wide as the voice is loud. */
+.ds-button[data-state="listening"] {
+  border-color: var(--salsa-color-danger);
+  color: var(--salsa-color-danger);
+  box-shadow: 0 0 0 calc(1px + var(--level, 0) * 5px) color-mix(in srgb, var(--salsa-color-danger) 35%, transparent);
+}
+
+/* A run over several targets: its other sessions (the element's slot `details`). */
+.agent-others {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+/* Read aloud (the panel's slot `actions`), while it is on: pressed, as a session's open action is. */
+.agent-aloud[aria-pressed="true"],
+.session-follow[aria-pressed="true"] {
+  border-color: var(--salsa-color-accent);
+  background: var(--salsa-color-accent-subtle);
+}
+
+/* Talk (the panel's slot `actions`): what it says, beside its toggle (which, on, is a microphone
+   that listens: `data-state`). It wraps in a narrow panel, its words on lines of their own. */
+.agent-talk {
+  flex: 0 1 auto;
+  min-width: 0;
+  align-self: center;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+/* -- The gallery ------------------------------------------------------------------------- */
+
+.gallery-section {
+  display: grid;
+  gap: var(--salsa-space-3);
+}
+
+.gallery-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--salsa-space-4);
+}
+
+.gallery-row:has(> .ds-button) {
+  align-items: center;
+}
+
+.swatch {
+  display: grid;
+  gap: var(--salsa-space-1);
+  width: 9rem;
+  font-size: var(--salsa-font-size-1);
+}
+
+.swatch-chip {
+  height: 2.5rem;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius);
+}
+
+.swatch-status {
+  display: grid;
+  place-items: center;
+  height: 2rem;
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.swatch-shape {
+  width: 5rem;
+  height: 3rem;
+  border-color: var(--salsa-color-border);
+  background: var(--salsa-color-surface);
+}
+
+.gallery-icons {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gallery-icons li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.gallery-icons .ds-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.space-bar {
+  height: var(--salsa-space-4);
+  background: var(--salsa-color-accent);
+}
+
+/* -- The admin's views ------------------------------------------------------------------- */
+
+.admin-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--salsa-space-4);
+}
+
+.admin-top [role="search"] {
+  flex: 1 1 16rem;
+  max-width: 32rem;
+}
+
+/* Connections' Enrolment keys and New folder: side by side, wrapping. */
+.admin-top-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+}
+
+/* What a status line names may be a long word (a 200-character email): it wraps anywhere. */
+.admin-status {
+  font-weight: var(--salsa-font-weight-strong);
+  overflow-wrap: anywhere;
+}
+
+/* A warning under a choice, before Save (a user turned off): a live region, empty and taking no
+   room until the choice needs it, then consent's warning box (.consent-warning). A long name with
+   no space wraps. */
+.admin-warning {
+  overflow-wrap: anywhere;
+}
+
+.admin-warning:not(:empty) {
+  margin-top: var(--salsa-space-3);
+}
+
+/* A client target's client version and build, under its pill. */
+.admin-client-build {
+  display: block;
+  margin-top: var(--salsa-space-1);
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+/* A connection's kind, its icon and its word in one piece. */
+.admin-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-1);
+  white-space: nowrap;
+}
+
+/* A form's section: a card with its heading and a line on what it
+   holds, then its fields. */
+.admin-section {
+  display: grid;
+  gap: var(--salsa-space-4);
+  padding: var(--salsa-space-4) var(--salsa-space-5);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  min-width: 0;
+}
+
+.admin-section-head {
+  display: grid;
+  gap: var(--salsa-space-1);
+}
+
+.admin-section-head h2 {
+  font-size: var(--salsa-font-size-2);
+}
+
+.admin-section-head p {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+/* A section's nested group (an address, a login) is a quiet inset, not a second card. */
+.admin-section fieldset:not(.ds-radio-group) {
+  background: var(--salsa-color-bg);
+}
+
+/* Invitations, under the users. */
+.admin-invitations {
+  display: grid;
+  gap: var(--salsa-space-3);
+}
+
+.admin-standing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-1) var(--salsa-space-2);
+}
+
+.admin-standing-line {
+  color: var(--salsa-color-text-muted);
+}
+
+.admin-secret {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+/* A pin's field (a host key's, a certificate's): monospaced, so a pin's width is its length's, not
+   its letters' (a proportional font cut off a host key pin with enough wide letters), and as wide
+   as the longest (64 characters, with its padding and an invalid field's 2 px border), so that none
+   is cut off where the view has the room. Its label and notes keep the field's measure. */
+.admin-pin .ds-field {
+  max-width: none;
+}
+
+.admin-pin .ds-field input {
+  justify-self: start;
+  width: 100%;
+  max-width: calc(64ch + 2 * var(--salsa-space-3) + 4px);
+  font-family: var(--salsa-font-family-mono);
+  font-size: var(--salsa-font-size-1);
+}
+
+.admin-pin .ds-field label,
+.admin-pin .ds-field .ds-description,
+.admin-pin .ds-field .ds-error {
+  max-width: 32rem;
+}
+
+/* A read-only form's pin: its text, monospaced, wrapping anywhere where the view is narrower than
+   the pin, and selectable, so that the whole pin can be read and compared at any width. */
+.admin-pin-shown {
+  max-width: none;
+}
+
+.admin-pin-shown .ds-description {
+  max-width: 32rem;
+}
+
+.admin-pin-shown .admin-pin-label {
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.admin-pin-shown code {
+  font-family: var(--salsa-font-family-mono);
+  font-size: var(--salsa-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+.admin-secret-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+}
+
+.admin-secret-note {
+  max-width: 32rem;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.admin-fetch {
+  display: grid;
+  gap: var(--salsa-space-2);
+  max-width: 40rem;
+}
+
+.admin-fetch-result {
+  display: grid;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border-inline-start: 3px solid var(--salsa-color-accent);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-surface);
+}
+
+/* A connection test's result: its edge says, beside its words, whether it passed. */
+.admin-fetch-result[data-ok="true"] {
+  border-inline-start-color: var(--salsa-color-success);
+}
+
+.admin-fetch-result[data-ok="false"] {
+  border-inline-start-color: var(--salsa-color-danger);
+}
+
+.admin-fetch-result dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--salsa-space-1) var(--salsa-space-3);
+  margin: 0;
+}
+
+.admin-fetch-result dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-fetch-error {
+  max-width: 40rem;
+  color: var(--salsa-color-danger, inherit);
+}
+
+/* A client target's computer: its code's steps, and the command, which wraps
+   anywhere (a URL, a code and a 64-digit pin have no spaces to break at) rather than scroll. */
+.admin-client-code h3 {
+  font-size: var(--salsa-font-size-1);
+}
+
+/* What saving a client target with an address does: its sessions end and its client stops. */
+.admin-client-leaving {
+  max-width: 40rem;
+  color: var(--salsa-color-danger, inherit);
+}
+
+/* The code is read and typed as one: it doesn't break at its dashes. */
+.admin-client-code-value {
+  white-space: nowrap;
+}
+
+.admin-client-downloads {
+  margin: 0;
+  padding-inline-start: var(--salsa-space-5);
+}
+
+.admin-client-command {
+  margin: 0;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-bg);
+  font-family: var(--salsa-font-family-mono);
+  font-size: var(--salsa-font-size-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-note {
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border-inline-start: 3px solid var(--salsa-color-accent);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-surface);
+}
+
+/* Tabs: the selected tab marked by its underline and its weight; each
+   with its kind's icon, its name cut short (its whole in the tooltip), a dot for its state, and
+   its close button. */
+.ds-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-1);
+  border-bottom: 1px solid var(--salsa-color-border-subtle);
+}
+
+.ds-tab {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--salsa-radius) var(--salsa-radius) 0 0;
+  transition: background-color var(--salsa-motion) ease;
+}
+
+.ds-tab:hover {
+  background: var(--salsa-color-sunken);
+}
+
+.ds-tab[data-selected] {
+  border-bottom-color: var(--salsa-color-accent);
+}
+
+/* `position`: the hidden status word's box is the tab's, so a list that scrolls clips it (placed
+   by a box outside it, a tab scrolled away would widen the page). */
+.ds-tabs [role="tab"] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  min-width: 0;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border: 0;
+  border-radius: var(--salsa-radius) var(--salsa-radius) 0 0;
+  background: transparent;
+  color: var(--salsa-color-text-muted);
+  font: inherit;
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-tab:has(.ds-tab-close) [role="tab"] {
+  padding-inline-end: var(--salsa-space-1);
+}
+
+.ds-tabs [role="tab"]:hover,
+.ds-tabs [role="tab"][aria-selected="true"] {
+  color: var(--salsa-color-text);
+}
+
+.ds-tabs [role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.ds-tab-text {
+  overflow: hidden;
+  max-width: 14rem;
+  text-overflow: ellipsis;
+}
+
+.ds-tab-status {
+  color: var(--salsa-color-accent);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+/* The state's dot: hollow while it connects, green open, amber reconnecting, grey closed, red
+   failed; the accent while it waits for an answer. */
+.ds-tab-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: 1.5px solid var(--salsa-color-text-muted);
+  border-radius: var(--salsa-radius-full);
+}
+
+[data-status="open"] > .ds-tab-dot {
+  border-color: var(--salsa-color-success);
+  background: var(--salsa-color-success);
+}
+
+[data-status="reconnecting"] > .ds-tab-dot {
+  border-color: var(--salsa-color-warning);
+  background: var(--salsa-color-warning);
+  animation: ds-pulse 600ms ease-in-out infinite alternate;
+}
+
+[data-status="idle"] > .ds-tab-dot,
+[data-status="connecting"] > .ds-tab-dot {
+  animation: ds-pulse 600ms ease-in-out infinite alternate;
+}
+
+[data-status="prompt"] > .ds-tab-dot {
+  border-color: var(--salsa-color-accent);
+  background: var(--salsa-color-accent);
+}
+
+[data-status="closed"] > .ds-tab-dot {
+  background: var(--salsa-color-text-muted);
+}
+
+[data-status="error"] > .ds-tab-dot {
+  border-color: var(--salsa-color-danger);
+  background: var(--salsa-color-danger);
+}
+
+.ds-tab-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-inline-end: var(--salsa-space-1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--salsa-radius-sm);
+  background: transparent;
+  color: var(--salsa-color-text-muted);
+  cursor: pointer;
+}
+
+.ds-tab-close:hover {
+  background: var(--salsa-color-border-subtle);
+  color: var(--salsa-color-text);
+}
+
+.ds-tabpanel[hidden] {
+  display: none;
+}
+
+/* Toasts: at the end of their region, newest last. */
+.ds-toasts [role="status"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--salsa-space-2);
+}
+
+.ds-toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-2) var(--salsa-space-2) var(--salsa-space-2) var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  color: var(--salsa-color-text);
+  box-shadow: var(--salsa-shadow);
+  font-size: var(--salsa-font-size-1);
+  animation: ds-pop var(--salsa-motion) ease-out;
+}
+
+.ds-toast-text {
+  flex: 1 1 12rem;
+  overflow-wrap: anywhere;
+}
+
+/* -- The workspace ------------------------------------------------------------------------ */
+
+.workspace-layer,
+.workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.workspace-layer[hidden] {
+  display: none;
+}
+
+/* A session's screen takes the window: `main`'s margin is a step smaller around it. */
+.shell-main:has(> .workspace-layer:not([hidden])) {
+  padding: var(--salsa-space-3) var(--salsa-space-4) var(--salsa-space-4);
+}
+
+.workspace-layer > .view {
+  gap: 0;
+}
+
+/* The bar: the heading, the tabs, and the room at its end for the shown panel's
+   actions (`--ws-actions`, their width), which the panel draws there. One line: the tabs keep
+   their names (up to their label's width) and scroll sideways when there are more than it holds,
+   the selected one scrolled into view. */
+.workspace {
+  --ws-bar: 3rem;
+  position: relative;
+}
+
+.workspace-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--salsa-space-3);
+  min-height: var(--ws-bar);
+  padding-inline-end: calc(var(--ws-actions, 7rem) + var(--salsa-space-3));
+  box-shadow: inset 0 -1px 0 var(--salsa-color-border-subtle);
+}
+
+/* The heading keeps to one line, cut short as the tabs cut theirs: a session an agent run opened
+   is named by its target and the run's whole task, a sentence or three, which wrapped made the
+   heading five lines and the screen that much lower. The whole is
+   its text, read by a screen reader, and its title. So too the shell's heading while the workspace
+   loads, or the session is not found (views/shell.tsx), which is the view's, not the bar's. */
+.workspace-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* In the bar, up to 40% of it. */
+.workspace-bar > .workspace-title {
+  align-self: center;
+  flex: 0 1 auto;
+  min-width: 6rem;
+  max-width: 40%;
+  padding-block: var(--salsa-space-1);
+  font-size: var(--salsa-font-size-2);
+}
+
+/* Its width is the bar's room, never its tabs' (`contain`): wider tabs scroll in it, and don't
+   widen the page. With no scrollbar: where one takes room on the page (Chromium on Linux and
+   Windows), it would make the bar taller as the tabs start to scroll, and so resize the screen.
+   The wheel, the keys and a swipe scroll it, and the selected tab is kept in view (ds/tabs.tsx). */
+.workspace-bar .ds-tabs {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  min-width: 0;
+  contain: inline-size;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 0;
+  scrollbar-width: none;
+}
+
+.workspace-bar .ds-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.workspace-bar .ds-tab {
+  flex: none;
+  margin-bottom: 0;
+}
+
+.session-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-3);
+  height: var(--ws-bar);
+}
+
+.session-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-1);
+}
+
+/* Who watches, and the recording's paused input: a line of the bar, cut short (its whole in the
+   tooltip), so that neither moves the screen as it comes and goes. */
+.session-actions > p {
+  overflow: hidden;
+  max-width: 18rem;
+  margin: 0;
+  font-size: var(--salsa-font-size-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-actions[hidden] {
+  display: none;
+}
+
+.session-action {
+  min-width: 2.25rem;
+}
+
+.session-action .ds-icon {
+  color: var(--salsa-color-text-muted);
+}
+
+.session-action[aria-expanded="true"] {
+  background: var(--salsa-color-accent-subtle);
+}
+
+/* A narrow window: the actions' icons alone, their names read, and who watches cut shorter. */
+@media (max-width: 63.99rem) {
+  .session-actions > p {
+    max-width: 9rem;
+  }
+
+  .session-action {
+    padding: 0;
+  }
+
+  .session-action-name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.workspace .ds-tabpanel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--salsa-space-2);
+  min-width: 0;
+  padding-top: var(--salsa-space-3);
+}
+
+/* What the session says beside its screen, when it has something to say. */
+.session-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+  font-size: var(--salsa-font-size-1);
+}
+
+.session-strip p {
+  margin: 0;
+}
+
+.session-strip:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+/* The screen, with its state over it. */
+.session-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 20rem;
+}
+
+.session-stage > .session-screen {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A phone (the shell's `phone` layout, under 640 px): the session gives up height to the agent
+   panel under it, so that a run's chat, its reply box and Stop are on a 740 px screen with no
+   scrolling. With no panel, the session still takes the screen. */
+@media (max-width: 39.99rem) {
+  .session-main,
+  .session-stage,
+  .session-stage > .session-screen {
+    min-height: 12rem;
+  }
+}
+
+.session-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-5);
+  background: linear-gradient(100deg, var(--salsa-color-sunken) 40%, var(--salsa-color-surface) 50%, var(--salsa-color-sunken) 60%) 0 0 / 300% 100%
+    var(--salsa-color-sunken);
+  animation: session-shimmer 1.6s linear infinite;
+}
+
+@keyframes session-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: 0 0;
+  }
+}
+
+.session-skeleton p {
+  margin: 0;
+}
+
+.session-skeleton-name {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: var(--salsa-font-size-3);
+  font-weight: var(--salsa-font-weight-strong);
+  text-align: center;
+}
+
+.session-skeleton-state,
+.session-reconnecting {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.session-skeleton-state {
+  color: var(--salsa-color-text-muted);
+}
+
+.session-spinner {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ds-spin 800ms linear infinite;
+}
+
+.session-reconnecting {
+  position: absolute;
+  top: var(--salsa-space-3);
+  left: 50%;
+  z-index: 2;
+  margin: 0;
+  padding: var(--salsa-space-2) var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-warning);
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-warning-subtle);
+  color: var(--salsa-color-text);
+  box-shadow: var(--salsa-shadow);
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+/* Ended: a card over the screen's top, which stays there, dimmed, to be read, selected and
+   scrolled (its skipped lines' markers too). */
+.session-ended {
+  position: absolute;
+  top: var(--salsa-space-4);
+  left: 50%;
+  z-index: 2;
+  max-width: calc(100% - 2 * var(--salsa-space-4));
+  transform: translateX(-50%);
+}
+
+.session-stage[data-state="closed"] > .session-screen,
+.session-stage[data-state="error"] > .session-screen {
+  opacity: 0.6;
+}
+
+.session-ended-card {
+  display: grid;
+  justify-items: start;
+  gap: var(--salsa-space-3);
+  width: max-content;
+  max-width: 30rem;
+  padding: var(--salsa-space-4) var(--salsa-space-5);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  box-shadow: var(--salsa-shadow-lg);
+}
+
+.session-ended-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-ended-title {
+  font-size: var(--salsa-font-size-2);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+/* The escape chord's toast, once, and a watched agent's desktop's that a click takes over: at the
+   screen's top end, under Full screen. */
+.session-tip {
+  position: absolute;
+  top: var(--salsa-space-3);
+  right: var(--salsa-space-3);
+  z-index: 3;
+  display: grid;
+  gap: var(--salsa-space-2);
+  max-width: min(24rem, calc(100% - 2 * var(--salsa-space-3)));
+}
+
+/* An error while the session is still up: over the screen's top, as reconnecting is. */
+.session-float {
+  position: absolute;
+  top: var(--salsa-space-3);
+  right: var(--salsa-space-3);
+  left: var(--salsa-space-3);
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.session-float > .session-error {
+  margin: 0;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-danger-subtle);
+  box-shadow: var(--salsa-shadow);
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.session-float > [hidden] {
+  display: none;
+}
+
+.session-watchers,
+.session-recording {
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.session-recording {
+  color: var(--salsa-color-warning);
+  font-weight: 600;
+}
+
+/* Who acts on a watched agent's session, with its buttons; and the agent's
+   request for a person, its words wrapping wherever they must. */
+.session-lease {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.session-lease-state,
+.session-request-what {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* An Ask's picture: the screen it sends, within the dialog. */
+.ask-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 40vh;
+  margin-block: var(--salsa-space-2);
+  border: 1px solid var(--salsa-color-border-subtle);
+}
+
+.ask-send {
+  display: flex;
+  gap: var(--salsa-space-2);
+  align-items: center;
+}
+
+/* Teach a skill's steps: a typed text with no space wraps. */
+.teach-step {
+  overflow-wrap: anywhere;
+}
+
+.session-request {
+  flex-basis: 100%;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+}
+
+.session-request p {
+  margin: 0;
+}
+
+.session-request-reason {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The details, over the screen's corner. */
+.session-details {
+  position: absolute;
+  top: var(--salsa-space-3);
+  right: var(--salsa-space-3);
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--salsa-space-3);
+  max-width: min(36rem, calc(100% - 2 * var(--salsa-space-3)));
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  box-shadow: var(--salsa-shadow-lg);
+}
+
+.session-details dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2) var(--salsa-space-5);
+  margin: 0;
+}
+
+.session-details[hidden] {
+  display: none;
+}
+
+.session-details dt {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.session-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-prompt-instruction {
+  white-space: pre-wrap;
+}
+
+/* A terminal's file transfers, over the screen's bottom corner: each row's
+   words wrap (a name with no space in it too), its progress and its button beside them. */
+.session-transfers {
+  position: absolute;
+  right: var(--salsa-space-3);
+  bottom: var(--salsa-space-3);
+  z-index: 3;
+  width: min(28rem, calc(100% - 2 * var(--salsa-space-3)));
+  max-height: calc(100% - 2 * var(--salsa-space-3));
+  overflow-y: auto;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  box-shadow: var(--salsa-shadow-lg);
+}
+
+.session-transfers ul {
+  display: grid;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-transfer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.session-transfer-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-transfer-progress {
+  flex: 1 1 6rem;
+}
+
+/* Files dragged over a terminal that takes them. */
+.session-stage[data-dragging] {
+  outline: 2px dashed var(--salsa-color-accent);
+  outline-offset: -2px;
+}
+
+.session-drop {
+  position: absolute;
+  inset: auto var(--salsa-space-3) 50% var(--salsa-space-3);
+  z-index: 3;
+  margin: 0;
+  padding: var(--salsa-space-3);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  box-shadow: var(--salsa-shadow-lg);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* A panel's toasts, above its session at the window's end. */
+.workspace .ds-toasts {
+  position: fixed;
+  right: var(--salsa-space-4);
+  bottom: var(--salsa-space-4);
+  z-index: 10;
+  width: min(28rem, calc(100vw - 2 * var(--salsa-space-4)));
+}
+
+.workspace-full {
+  margin: 0;
+}
+
+.prefs-chord-buttons {
+  display: flex;
+  gap: var(--salsa-space-2);
+}
+
+/* -- Sign-in, first run, an invitation and the checklist ------
+   The pages someone sees before they are signed in are a card in the window's middle (views/
+   states.tsx's Welcome): the mark and the name, the heading, then the page. Its actions take its
+   width, one under another, the primary one first. */
+
+.welcome {
+  align-items: center;
+  justify-content: center;
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--salsa-space-4);
+  inline-size: 100%;
+  max-inline-size: 28rem;
+  padding: var(--salsa-space-6);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+  box-shadow: var(--salsa-shadow);
+  overflow-wrap: anywhere;
+}
+
+.welcome-card > h1 {
+  margin: 0;
+  font-size: var(--salsa-font-size-4);
+}
+
+.welcome-card p {
+  margin: 0;
+}
+
+.welcome-card .view {
+  gap: var(--salsa-space-3);
+}
+
+.welcome-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  font-size: var(--salsa-font-size-3);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: var(--salsa-line-height-tight);
+}
+
+.welcome-mark {
+  flex: none;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+}
+
+.welcome-mark circle {
+  fill: var(--salsa-color-accent);
+}
+
+.welcome-mark path {
+  fill: none;
+  stroke: var(--salsa-color-accent-text);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.welcome-lead {
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.welcome-note {
+  font-size: var(--salsa-font-size-1);
+}
+
+.welcome-problem {
+  display: grid;
+  justify-items: start;
+  gap: var(--salsa-space-2);
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-danger);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-danger-subtle);
+}
+
+.sign-in-methods {
+  display: grid;
+  gap: var(--salsa-space-3);
+}
+
+.sign-in-methods > .ds-button,
+.welcome-action > .ds-button {
+  width: 100%;
+}
+
+/* A window under a phone's width: the card is the page, with less room around it. */
+@media (max-width: 30rem) {
+  .shell[data-layout="bare"] > .shell-main:has(> .welcome) {
+    padding: var(--salsa-space-3);
+  }
+
+  .welcome-card {
+    padding: var(--salsa-space-5) var(--salsa-space-4);
+  }
+}
+
+/* First run's steps: each a number in a circle and its name, the current one in the accent. */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.steps-n {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border: 1px solid var(--salsa-color-border);
+  border-radius: var(--salsa-radius-full);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.steps [aria-current="step"] {
+  color: var(--salsa-color-text);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.steps [aria-current="step"] .steps-n {
+  border-color: var(--salsa-color-accent);
+  background: var(--salsa-color-accent);
+  color: var(--salsa-color-accent-text);
+}
+
+.checklist {
+  display: grid;
+  gap: var(--salsa-space-3);
+}
+
+.recent {
+  display: grid;
+  gap: var(--salsa-space-3);
+  /* In the picker's slot, after its search: the view's gap, before the list's heading. */
+  margin-bottom: var(--salsa-space-4);
+}
+
+.checklist h2,
+.recent h2,
+.prefs-passkeys h2 {
+  margin: 0;
+  font-size: var(--salsa-font-size-2);
+}
+
+.checklist ul {
+  display: grid;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist p {
+  margin: 0;
+}
+
+.checklist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+}
+
+.checklist-progress {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.checklist-bar {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 0.375rem;
+  border: 0;
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-sunken);
+  overflow: hidden;
+}
+
+.checklist-bar::-webkit-progress-bar {
+  background: var(--salsa-color-sunken);
+}
+
+.checklist-bar::-webkit-progress-value {
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-accent);
+}
+
+.checklist-bar::-moz-progress-bar {
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-accent);
+}
+
+.checklist-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-1);
+  min-width: 4.5rem;
+  font-weight: 600;
+}
+
+.checklist li[data-done="true"] .checklist-status {
+  color: var(--salsa-color-success);
+}
+
+/* -- The states (views/states.tsx): not found, forbidden, an error and
+   offline, each an icon, a sentence and the way on, in the middle of the room it has. -- */
+
+.state {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--salsa-space-3);
+  padding: var(--salsa-space-6) var(--salsa-space-4);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.state p {
+  margin: 0;
+}
+
+.state > .ds-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  color: var(--salsa-color-text-muted);
+  stroke-width: 1.5;
+}
+
+.state[role="alert"] > .ds-icon {
+  color: var(--salsa-color-danger);
+}
+
+.state-text {
+  max-width: 32rem;
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+/* -- Passkeys, users and roles ----------------------------------------------------------- */
+
+.prefs-passkeys {
+  display: grid;
+  gap: var(--salsa-space-3);
+  margin-top: var(--salsa-space-5);
+}
+
+.passkeys {
+  display: grid;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.passkeys li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--salsa-space-3);
+}
+
+.people-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-1);
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--salsa-color-border-subtle);
+  list-style: none;
+}
+
+/* A view's own navigation (People's, Agents'): its links look as tabs do. */
+.people-nav a {
+  display: block;
+  margin-bottom: -1px;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-bottom: 2px solid transparent;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+  text-decoration: none;
+}
+
+.people-nav a:hover {
+  color: var(--salsa-color-text);
+}
+
+.people-nav a[aria-current="page"] {
+  border-bottom-color: var(--salsa-color-accent);
+  color: var(--salsa-color-text);
+}
+
+.user-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+  margin: 0;
+}
+
+.user-details dt {
+  font-weight: 600;
+}
+
+.user-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.roles-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-1) var(--salsa-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each connection a target a finger or a pointer finds (24 px at least, WCAG 2.5.8), however many
+   lines the list takes. */
+.roles-targets a {
+  display: inline-block;
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+}
+
+/* Recordings: the filters in a wrapping row, a recording's details, its
+   player's box and toolbar, and the calls beside it, each a button. */
+/* The filters' fields line up at their tops: label beside label and input beside input, with a
+   field's hint or error under its own input (at their bottoms, a field with a hint stood higher
+   than one without). */
+.recordings-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--salsa-space-3);
+}
+
+.recordings-filters .ds-field {
+  flex: 1 1 10rem;
+  max-width: 16rem;
+}
+
+/* Live sessions' search and what to show: side by side, each as wide as it
+   needs up to 20rem, one above the other on a phone. The page's root has no box of its own: its
+   parts are laid out as the view's. */
+.live {
+  display: contents;
+}
+
+.live-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--salsa-space-3);
+}
+
+.live-filters .ds-field {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
+
+.live-more {
+  margin: 0;
+}
+
+/* Live sessions and the audit log: a bar over the list, its count at its start and
+   its choice (Live's Cards or Table) or action (the audit's Export) at its end. */
+.live-bar,
+.audit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+}
+
+.live-bar p,
+.audit-bar p {
+  margin: 0;
+}
+
+/* Live's ask for the passkey that other people's screens wait for: its words and Confirm it's
+   you, on a line. */
+.live-step-up {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2) var(--salsa-space-3);
+}
+
+.live-step-up p {
+  margin: 0;
+}
+
+/* Live's choice: its legend beside its two choices (a floated legend is laid out as the
+   fieldset's other children are). */
+.live-bar .ds-radio-group {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.live-bar .ds-radio-group legend {
+  float: left;
+  color: var(--salsa-color-text-muted);
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+/* The cards: as many columns as have 17rem each (three beside the navigation at 1280, two on a
+   tablet), one on a phone. */
+.live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--salsa-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One column of the card's width: an `auto` one would grow to its content's widest, a terminal's
+   text laid out before it is zoomed (thumbnail.tsx), so that the zoom then fitted it to itself. */
+.live-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  gap: var(--salsa-space-3);
+  min-width: 0;
+  padding: var(--salsa-space-3);
+}
+
+/* A card's screen fills its width, 16:10, with how old it is in its corner. */
+.live-card .live-thumb {
+  position: relative;
+  width: auto;
+}
+
+.live-card .live-thumb figcaption {
+  position: absolute;
+  inset-inline-end: var(--salsa-space-2);
+  inset-block-end: var(--salsa-space-2);
+  padding: 0 var(--salsa-space-2);
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-surface);
+  color: var(--salsa-color-text-muted);
+  box-shadow: var(--salsa-shadow);
+}
+
+.live-card .live-thumb img,
+.live-card .live-thumb-text,
+.live-card .live-thumb-none,
+.live-card .live-thumb-wait {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+}
+
+/* The frame's size is the card's alone: the text it zooms to fit never widens it. */
+.live-card .live-thumb-text {
+  contain: inline-size;
+}
+
+.live-card-words {
+  display: grid;
+  align-content: start;
+  gap: var(--salsa-space-1);
+  min-width: 0;
+}
+
+.live-card-words p,
+.live-people p {
+  margin: 0;
+}
+
+/* Who: a name or an id with no space (an agent run's) wraps inside the card. */
+.live-card-who {
+  margin: 0;
+  font-size: var(--salsa-font-size-3);
+  overflow-wrap: anywhere;
+}
+
+.live-card-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--salsa-space-2);
+  min-width: 0;
+}
+
+.live-card-where .ds-icon {
+  flex: none;
+  color: var(--salsa-color-text-muted);
+}
+
+.live-card-target {
+  min-width: 0;
+  font-weight: var(--salsa-font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.live-card-kind,
+.live-card-since,
+.live-people {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.live-people {
+  overflow-wrap: anywhere;
+}
+
+.live-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+}
+
+/* The audit log's filters: one row of fields at one height, Find and Clear at its end beside the
+   inputs, and the fields' hints and To's error in a line under the row. */
+.audit-filters {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+.audit-filters p {
+  margin: 0;
+}
+
+.audit-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--salsa-space-3);
+}
+
+.audit-filter-row .ds-field {
+  flex: 1 1 9rem;
+  max-width: 16rem;
+}
+
+/* An invalid input's second pixel of border is drawn inside it, so that it stands as high as the
+   others (a 2 px border made it 2 px taller). */
+.audit-filter-row .ds-field input[aria-invalid="true"] {
+  border-width: 1px;
+  box-shadow: inset 0 0 0 1px var(--salsa-color-danger);
+}
+
+.audit-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-3);
+}
+
+.audit-filter-notes,
+.audit-filters .ds-error {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.audit-filters .ds-error {
+  color: var(--salsa-color-danger);
+}
+
+/* An entry's action: its family's icon, then its phrase. */
+.audit-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.audit-action .ds-icon {
+  flex: none;
+  color: var(--salsa-color-text-muted);
+}
+
+/* A live session's thumbnail: a desktop's still or a terminal's text, in a 16:10 frame. */
+.live-thumb {
+  margin: 0;
+  width: 10rem;
+}
+
+.live-thumb img,
+.live-thumb-text,
+.live-thumb-none,
+.live-thumb-wait {
+  display: block;
+  width: 10rem;
+  height: 6.25rem;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+}
+
+.live-thumb img {
+  object-fit: contain;
+}
+
+.live-thumb-text {
+  overflow: hidden;
+}
+
+/* A terminal's screen is laid out at a readable size and zoomed to fit (thumbnail.tsx): the whole
+   of it, every row and the widest line, shows in the frame, and nothing is hidden past its edge. */
+.live-thumb-text pre {
+  width: max-content;
+  margin: 0;
+  padding: 0.125rem;
+  font-family: var(--salsa-font-family-mono);
+  font-size: 10px;
+  line-height: 1.15;
+  color: var(--salsa-color-text);
+}
+
+.live-thumb-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  white-space: normal;
+  text-align: center;
+}
+
+.live-thumb figcaption {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+/* The Inbox's agents (a run's, `Agent run ru-…`) are names and ids (a run's, with whom it is for):
+   each keeps its own width up to a measure, and breaks past it, so that the table fits beside the
+   navigation. So do the Inbox's Watch of a terminal's job, which names its command
+   (`Watch exec "${SHELL:-/bin/sh}" -l`), and its Nothing to watch yet. (The audit log's Who and
+   Subject are its table's `wraps`.) */
+.inbox-session-agent,
+.inbox-session-watch,
+.inbox-session-no-watch {
+  display: block;
+  inline-size: max-content;
+  max-inline-size: 12rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The Inbox's sessions table has six columns, and a run's agent session fills each (its agent
+   `Agent run ru-…`, a request for a person, Nothing to watch yet and Pause): at these measures it
+   fits the 1,022 pixels a page has beside the navigation at 1280. */
+.inbox-session-agent,
+.inbox-session-watch {
+  max-inline-size: 10rem;
+}
+
+.inbox-session-no-watch {
+  max-inline-size: 6rem;
+}
+
+/* A run's agent is its task, a sentence or three: its first two lines, cut short, and the whole in
+   its title and its text, which a screen reader reads. */
+.inbox-session-agent {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* The audit log's Detail wraps, so that a long one doesn't widen the table past the page. */
+.ds-table td .audit-detail {
+  display: block;
+  min-width: 12rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Find and Clear have the row under the fields, at any width: beside them they would stand at the
+   labels' height, not the inputs'. */
+.recordings-filter-actions {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: var(--salsa-space-3);
+}
+
+.consent {
+  display: grid;
+  justify-items: start;
+  gap: var(--salsa-space-4);
+}
+
+.consent-warning,
+.admin-warning:not(:empty) {
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border-inline-start: 3px solid var(--salsa-color-warning);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-warning-subtle);
+}
+
+.consent-actions {
+  display: flex;
+  gap: var(--salsa-space-3);
+}
+
+/* A recording's details: one strip of pairs, each its name small over its value,
+   wrapping between pairs; the kind's icon before its word, the state a pill. */
+.recording-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-3) var(--salsa-space-6);
+  margin: 0;
+  padding: var(--salsa-space-3) var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+}
+
+.recording-details > div {
+  display: grid;
+  align-content: start;
+  gap: var(--salsa-space-1);
+  min-width: 0;
+}
+
+.recording-details dt {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.recording-details dd {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  font-weight: var(--salsa-font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.recording-details dd > .ds-icon {
+  flex: none;
+  color: var(--salsa-color-text-muted);
+}
+
+.recording-verified {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  color: var(--salsa-color-text-muted);
+}
+
+.recording-verified > .ds-icon {
+  flex: none;
+  color: var(--salsa-color-success);
+}
+
+.recording-invalid,
+.player-error {
+  color: var(--salsa-color-danger);
+  font-weight: 600;
+}
+
+.player {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+/* A failure's reason, and the button that tries again beside it (wrapping under it when narrow). */
+.player-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.player-failed > .player-error {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The screen and its bar are one frame: the bar's controls stand on one line, centred on it, the
+   position taking the room the others leave (wrapping only where the page is too narrow for them). */
+.player-frame {
+  overflow: hidden;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+}
+
+/* As tall as leaves its bar on a laptop's screen under the page's header and details (1280 × 800),
+   up to 28rem, and never under 16rem. */
+.player-element {
+  display: block;
+  --salsa-terminal-padding: var(--salsa-space-3);
+  max-width: 100%;
+  height: clamp(16rem, 100vh - 23rem, 28rem);
+}
+
+/* A desktop recording's video: as wide as the frame, its picture fitted in it. */
+.video-element {
+  width: 100%;
+  object-fit: contain;
+}
+
+/* Where an act's pointer went: over the video's
+   picture (the box it is fitted in, set by the page), a ring at each place, filled for a press. They
+   take no pointer, so the video's own controls under them keep it. */
+.video-frame {
+  position: relative;
+}
+
+.video-marks {
+  position: absolute;
+  pointer-events: none;
+}
+
+.video-mark {
+  position: absolute;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--salsa-color-accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--salsa-color-surface);
+  transform: translate(-50%, -50%);
+}
+
+.video-mark[data-press="true"] {
+  background: var(--salsa-color-accent-subtle);
+}
+
+/* The screen takes the focus, and its own ring is outside it, where the frame clips it (and one
+   inside it is under its picture): the frame shows the ring. */
+.player-frame:has(> .player-element:focus-within) {
+  outline: 2px solid var(--salsa-color-focus);
+  outline-offset: 2px;
+}
+
+.player-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2) var(--salsa-space-3);
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-top: 1px solid var(--salsa-color-border-subtle);
+}
+
+.player-seek {
+  position: relative;
+  flex: 1 1 8rem;
+  max-width: none;
+}
+
+/* The seek bar's thumbnail: above the pointer, the
+   checkpoint at its time and the time; it takes no pointer, so the bar under it keeps the drag. */
+.player-thumb {
+  position: absolute;
+  bottom: calc(100% + var(--salsa-space-2));
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: var(--salsa-space-1);
+  padding: var(--salsa-space-1);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-sm);
+  background: var(--salsa-color-surface);
+  box-shadow: var(--salsa-shadow-lg);
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.player-thumb[hidden],
+.player-thumb canvas[hidden] {
+  display: none;
+}
+
+.player-thumb canvas {
+  display: block;
+  width: 160px;
+  max-width: 40vw;
+  height: auto;
+}
+
+.player-seek input {
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--salsa-color-accent);
+}
+
+.player-time {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Speed's label stands before its choice, on the bar's line. */
+.player-speed .ds-field {
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.player-speed label {
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.player-state {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.recording-calls {
+  display: grid;
+  gap: var(--salsa-space-1);
+  margin: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.recording-call {
+  padding: var(--salsa-space-1) var(--salsa-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--salsa-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-family: var(--salsa-font-family-mono);
+  font-size: var(--salsa-font-size-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.recording-calls [aria-current="true"] .recording-call {
+  border-color: var(--salsa-color-accent);
+  background: var(--salsa-color-accent-subtle);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+/* What the agent did, under its desktop's video: each entry a seek, its body under it when opened,
+   its JSON quoted on the sunken surface, wrapping (a long value never widens the page), and its
+   images as thumbnails, each opening whole. */
+.trajectory {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+.trajectory h2 {
+  margin: 0;
+  font-size: var(--salsa-font-size-3);
+}
+
+.trajectory-entries > li {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+
+.trajectory-body {
+  margin-inline-start: var(--salsa-space-2);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--salsa-font-size-1);
+}
+
+.trajectory-body > summary {
+  min-height: 1.5rem;
+  padding-block: var(--salsa-space-1);
+  color: var(--salsa-color-text-muted);
+  cursor: pointer;
+}
+
+.trajectory-body[open] {
+  display: grid;
+  gap: var(--salsa-space-2);
+  width: 100%;
+  padding-block: var(--salsa-space-1) var(--salsa-space-2);
+}
+
+.trajectory-part {
+  display: grid;
+  gap: var(--salsa-space-1);
+  min-width: 0;
+}
+
+.trajectory-part h3 {
+  margin: 0;
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+.trajectory-part pre {
+  max-height: 20rem;
+  margin: 0;
+  overflow: auto;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+  font-family: var(--salsa-font-family-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.trajectory-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+}
+
+.trajectory-image img {
+  display: block;
+  max-width: min(20rem, 100%);
+  height: auto;
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-sm);
+}
+
+.trajectory-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--salsa-space-1) var(--salsa-space-3);
+  margin: 0;
+}
+
+.trajectory-facts > div {
+  display: contents;
+}
+
+.trajectory-facts dt {
+  color: var(--salsa-color-text-muted);
+}
+
+.trajectory-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The skipped lines: numbered, as the terminal printed them, scrolling in the dialog.
+ * The numbers are outside markers, so the gutter is sized to the widest of them (`--skipped-digits`,
+ * set by the dialog), in the list's monospace `ch`, with room for the marker's ". ": the scroll box
+ * clips anything left of it, and a line of the session's 250,000th would otherwise read "00.". */
+.skipped-lines {
+  max-height: 50vh;
+  margin: 0;
+  padding-inline-start: calc((var(--skipped-digits, 6) + 2) * 1ch + var(--salsa-space-1));
+  overflow: auto;
+  font-family: var(--salsa-font-family-mono);
+  white-space: pre;
+}
+
+/* Agents' access (Agents' access): the sub-navigation as People's; a new principal's files, and the
+   commands to run, in their own box; the policy's schema and problems as preformatted text. */
+.agents-files {
+  display: grid;
+  gap: var(--salsa-space-3);
+}
+
+.agents-files .agents-buttons,
+.policy-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-3);
+}
+
+/* An agent's state (and a provider's key's) in the Agents pages' tables:
+   its pill whole, and when under it, so that the column is no wider than a date. */
+.agents-state {
+  display: inline-grid;
+  justify-items: start;
+  gap: var(--salsa-space-1);
+}
+
+.agents-state-when {
+  color: var(--salsa-color-text-muted);
+}
+
+.agents-command,
+.policy-schema pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--salsa-font-family-mono);
+}
+
+/* A command to copy, and the schema: quoted, on the sunken surface. */
+p.agents-command,
+.policy-schema pre {
+  margin: 0;
+  padding: var(--salsa-space-2) var(--salsa-space-3);
+  border-radius: var(--salsa-radius);
+  background: var(--salsa-color-sunken);
+  font-size: var(--salsa-font-size-1);
+}
+
+.policy-problems {
+  color: var(--salsa-color-danger);
+}
+
+/* The service principals and the kills in force (their
+ * tables wrap as Table's `wraps` does). A kill's reason (up to 200
+ * characters) takes the width its table has left, never under a readable measure, and a long
+ * unbroken word in it breaks anywhere. An agent's name (up to 63 characters with no space) and who
+ * killed it wrap past a measure, after their punctuation, as the table's other cells do. */
+.agents-kill-reason,
+.agents-name {
+  display: block;
+}
+
+.agents-kill-reason {
+  min-inline-size: 13rem;
+  overflow-wrap: anywhere;
+}
+
+.agents-name {
+  max-inline-size: 10rem;
+}
+
+/* Service principals' word that the server has no LLM provider yet:
+ * the sentence, and Set up a provider beside it, under it where the page is narrow. */
+.agents-no-provider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--salsa-space-3);
+}
+
+.agents-no-provider > p {
+  margin: 0;
+}
+
+/* A time breaks only between its day and its hour. */
+.agents-when > span {
+  white-space: nowrap;
+}
+
+/* A key's thumbprint, and a model's name of a word's length, are one line. */
+.agents-key,
+.agents-whole {
+  white-space: nowrap;
+}
+
+/* At a tablet's width (the table's container query, base.css's `.ds-table.wraps`), a reason and a
+   name take less before they wrap, so that the kills' row and its Lift fit. */
+@container (max-width: 44rem) {
+  .agents-kill-reason {
+    min-inline-size: 8rem;
+  }
+
+  .agents-name {
+    max-inline-size: 8rem;
+  }
+}
+
+/* The settings: one table per section, their columns lined up, each
+ * apart from the last; a long value (a path, a URL) wraps instead of scrolling. */
+.agents-settings .ds-table {
+  margin-block-end: var(--salsa-space-4);
+}
+
+.agents-settings table {
+  table-layout: fixed;
+}
+
+.agents-settings thead th:first-child {
+  width: 16rem;
+}
+
+.agents-settings td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A run's model's words on its card: its answer while it waits,
+   its summary once it ended, their first lines. */
+.run-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  font-size: var(--salsa-font-size-1);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.run-answer {
+  padding: var(--salsa-space-1) var(--salsa-space-2);
+  border-inline-start: 2px solid var(--salsa-color-border);
+  background: var(--salsa-color-sunken);
+}
+
+.run-words-label {
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+/* The mail server's form on the settings page: its
+   fields one under another at a readable width, its buttons in a row; a refusal in the danger
+   colour, and nothing where nothing was said. */
+.mail-server form {
+  display: grid;
+  gap: var(--salsa-space-3);
+  max-inline-size: 36rem;
+}
+
+.mail-server .admin-status:empty {
+  display: none;
+}
+
+.mail-refused {
+  color: var(--salsa-color-danger);
+}
+
+.mail-server {
+  margin-block-end: var(--salsa-space-5);
+}
+
+/* The in-use line names the host, which can be 253 characters with no space: it wraps. */
+.mail-in-use {
+  overflow-wrap: anywhere;
+}
+
+/* A held act's countdown, on its card and over its watched desktop. */
+.confirm-grace {
+  margin-block-start: var(--salsa-space-1);
+  color: var(--salsa-color-text);
+  font-weight: var(--salsa-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* The bar's box, there while no hold waits so that the focus can be followed out of it: no box of
+   its own. */
+.grace-bars {
+  display: contents;
+}
+
+.grace-bar {
+  position: absolute;
+  top: var(--salsa-space-3);
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--salsa-space-2);
+  max-width: calc(100% - 2 * var(--salsa-space-3));
+  transform: translateX(-50%);
+}
+
+.grace-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2) var(--salsa-space-4);
+  padding: var(--salsa-space-2) var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-warning);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-warning-subtle);
+  box-shadow: var(--salsa-shadow);
+}
+
+.grace-item .confirm-grace {
+  margin: 0;
+}
+
+.grace-item .confirm-buttons {
+  margin: 0;
+}

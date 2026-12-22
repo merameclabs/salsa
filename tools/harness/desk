@@ -1,0 +1,819 @@
+#!/usr/bin/env python3
+"""desk: a virtual X display for computer use. It takes screenshots and drives the real mouse,
+keyboard and clipboard, the way a person at the machine would. See README.md in this directory.
+
+  desk start [--size WxH]          start the display (default 1280x800); prints DISPLAY
+  desk stop | status | env
+  desk screenshot [PATH]           PNG of the whole screen; prints the path
+  desk click X Y [--button left|middle|right] [--double] [--mod shift,ctrl,alt]
+  desk move X Y
+  desk drag X1 Y1 X2 Y2 [--button B] [--mod M] [--hold SECONDS]
+  desk scroll X Y up|down|left|right [--clicks N] [--mod shift,ctrl,alt]
+  desk type TEXT
+  desk key KEY...                  xdotool key names: ctrl+a Escape Return shift+Tab
+                                   (both first make sure the keys reach a window: see desk focus)
+  desk focus [WINDOW]              give the keyboard focus to a top-level window (an id from desk
+                                   windows, or a regex of its name or class), or to the display's only one
+  desk clipboard [--primary] [--set TEXT]
+  desk windows                     visible windows and their geometry
+  desk chromium [URL] [--spki SPKI] [--home DIR] [--stop]
+                                   a Chromium on the display as on a desktop target: a home of its
+                                   own, no D-Bus session (desktop-chromium.json, as the yardstick spec)
+  desk video [--size WxH] [--at X,Y] [--stop]
+                                   ffplay's testsrc2 at 30 fps (every picture changes) on the display,
+                                   until --stop: moving video for a desktop session (ffplay: the dev shell).
+                                   It leaves the keyboard focus where it found it, while it plays and after
+
+Every command but start and stop takes --display WHERE: another program's X display, such as a
+testenv's, given as :N, N, or a file holding the testenv's --json line ("display": ":N").
+
+Coordinates are screen pixels, with the origin at the top left. Xvfb, xdotool, ImageMagick and
+xclip come from the flake's pinned nixpkgs, built once and cached in .harness/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+STATE_DIR = ROOT / ".harness"
+STATE = STATE_DIR / "desk.json"
+# nixpkgs attribute -> the binaries the harness uses from it.
+PACKAGES = {"xvfb": ["Xvfb"], "xdotool": ["xdotool"], "imagemagick": ["import"], "xclip": ["xclip"]}
+BUTTONS = {"left": 1, "middle": 2, "right": 3, "1": 1, "2": 2, "3": 3}
+WHEEL = {"up": 4, "down": 5, "left": 6, "right": 7}
+
+
+def die(msg: str):
+    print(f"desk: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def tools() -> dict[str, str]:
+    """Binary name -> path, from the flake's pinned nixpkgs."""
+    lock = ROOT / "flake.lock"
+    key = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else "registry"
+    cache = STATE_DIR / "tools.json"
+    try:
+        cached = json.loads(cache.read_text())
+        if cached["key"] == key and all(Path(p).exists() for p in cached["bins"].values()):
+            return cached["bins"]
+    except (OSError, ValueError, KeyError):
+        pass
+    attrs = list(PACKAGES)
+    cmd = ["nix", "build", "--no-link", "--print-out-paths", *[f"nixpkgs#{a}" for a in attrs]]
+    if lock.exists():
+        cmd[2:2] = ["--inputs-from", str(ROOT)]
+    print("desk: fetching Xvfb, xdotool, ImageMagick and xclip from nixpkgs (once) …", file=sys.stderr)
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    outs = p.stdout.split()
+    if p.returncode != 0 or len(outs) != len(attrs):
+        die(f"`{' '.join(cmd)}` failed:\n{p.stderr.strip()}")
+    bins = {b: f"{out}/bin/{b}" for a, out in zip(attrs, outs) for b in PACKAGES[a]}
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({"key": key, "bins": bins}, indent=2) + "\n")
+    return bins
+
+
+def state() -> dict | None:
+    try:
+        s = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return None
+    if not Path(f"/proc/{s['pid']}").exists():
+        STATE.unlink(missing_ok=True)
+        return None
+    return s
+
+
+# The display `--display` names, when it names one: then every command acts there, not on the desk.
+OTHER: dict | None = None
+
+
+def display_exists(n: int) -> bool:
+    return Path(f"/tmp/.X11-unix/X{n}").exists()
+
+
+def other_display(where: str) -> dict:
+    """`--display WHERE`: `:N`, `N`, or a file whose first JSON line (a testenv's `--json`) names
+    the display. The display must exist."""
+    spec = where.strip()
+    if not re.fullmatch(r":?\d+(\.\d+)?", spec):
+        try:
+            text = Path(spec).read_text()
+        except OSError as e:
+            die(f"--display {where}: neither :N nor a readable file ({e.strerror})")
+        line = next((ln for ln in text.splitlines() if ln.strip().startswith("{")), "")
+        try:
+            spec = str(json.loads(line)["display"])
+        except (ValueError, KeyError, TypeError):
+            die(f"--display {where}: the file has no JSON line with a \"display\" (a testenv's --json)")
+    n = int(spec.lstrip(":").split(".")[0])
+    if not display_exists(n):
+        die(f"no X display :{n} is running (no /tmp/.X11-unix/X{n})")
+    return {"display": n, "other": True}
+
+
+def need() -> dict:
+    return OTHER or state() or die("no display is running. Start one with `desk start`, or give one with --display.")
+
+
+def x_env(s: dict) -> dict:
+    env = dict(os.environ, DISPLAY=f":{s['display']}")
+    # Never draw on the user's own desktop, nor take its X authority (a testenv's display has none).
+    for k in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XAUTHORITY"):
+        env.pop(k, None)
+    return env
+
+
+def x(s: dict, tool: str, *args: str, input: str | None = None, check: bool = True) -> str:
+    p = subprocess.run([tools()[tool], *args], env=x_env(s), capture_output=True, text=True, input=input)
+    if check and p.returncode != 0:
+        die(f"{tool} {' '.join(args)} failed: {(p.stderr or p.stdout).strip()}")
+    return p.stdout
+
+
+def free_display() -> int:
+    for n in range(90, 200):
+        if not Path(f"/tmp/.X11-unix/X{n}").exists() and not Path(f"/tmp/.X{n}-lock").exists():
+            return n
+    die("no free X display number between :90 and :199")
+
+
+def xvfb_args(xvfb: str, where: str, w: int, h: int) -> list[str]:
+    """Xvfb on display WHERE (`:N`, or `-displayfd FD` for the first free one), as the desk's own.
+    At 96 dpi a headed Firefox draws a CSS pixel as one of the screen's: at Xvfb's own, 3.5% more,
+    and `browser screen-xy` would miss (Chromium is held at its --scale either way). -noreset: Xvfb
+    otherwise resets each time its last client goes (between two xdotool calls, before a browser
+    connects) and drops or refuses the connections that come meanwhile: an xdotool call fails, or
+    a Chromium or an ffplay starting then exits with no display."""
+    return [xvfb, *where.split(), "-screen", "0", f"{w}x{h}x24", "-dpi", "96", "-nolisten", "tcp", "-noreset"]
+
+
+def cmd_start(a) -> None:
+    if OTHER:
+        die("start is for the desk's own display; one given with --display is its owner's to start")
+    s = state()
+    if s:
+        print(f"DISPLAY=:{s['display']} ({s['size']}, already running)")
+        return
+    try:
+        w, h = (int(v) for v in a.size.lower().split("x"))
+    except ValueError:
+        die("--size takes WIDTHxHEIGHT, as in 1280x800")
+    xvfb = tools()["Xvfb"]
+    n = free_display()
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "xvfb.log", "w") as log:
+        proc = subprocess.Popen(xvfb_args(xvfb, f":{n}", w, h), stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                                start_new_session=True)
+    for _ in range(100):
+        if Path(f"/tmp/.X11-unix/X{n}").exists():
+            break
+        if proc.poll() is not None:
+            die(f"Xvfb exited {proc.returncode}; see {STATE_DIR / 'xvfb.log'}")
+        time.sleep(0.05)
+    else:
+        proc.kill()
+        die("Xvfb didn't start within 5 s")
+    STATE.write_text(json.dumps({"display": n, "pid": proc.pid, "size": f"{w}x{h}"}) + "\n")
+    print(f"DISPLAY=:{n} ({w}x{h})")
+
+
+def cmd_stop(a) -> None:
+    if OTHER:
+        die("stop is for the desk's own display; one given with --display is its owner's to stop "
+            "(`desk --display :N chromium --stop` stops the Chromium desk started there)")
+    s = state()
+    if not s:
+        print("No display is running.")
+        return
+    chromium_stop(s["display"], quiet=True)
+    os.kill(s["pid"], signal.SIGTERM)
+    for _ in range(50):
+        if not Path(f"/proc/{s['pid']}").exists():
+            break
+        time.sleep(0.05)
+    STATE.unlink(missing_ok=True)
+    print(f"Stopped :{s['display']}.")
+
+
+def cmd_status(a) -> None:
+    if OTHER:
+        w, h = screen_size(OTHER)
+        print(f"running: DISPLAY=:{OTHER['display']} ({w}x{h}), not the desk's")
+        return
+    s = state()
+    print(f"running: DISPLAY=:{s['display']} ({s['size']}), pid {s['pid']}" if s else "stopped")
+
+
+def cmd_env(a) -> None:
+    print(f"DISPLAY=:{need()['display']}")
+
+
+def shot_path(arg: str | None) -> Path:
+    if arg:
+        return Path(arg).resolve()
+    base = Path(os.environ.get("HARNESS_EVIDENCE") or STATE_DIR / "shots")
+    base.mkdir(parents=True, exist_ok=True)
+    return base / f"desk-{dt.datetime.now():%H%M%S-%f}.png"
+
+
+def cmd_screenshot(a) -> None:
+    s = need()
+    path = shot_path(a.path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    x(s, "import", "-window", "root", str(path))
+    print(path)
+
+
+def mods(spec: str | None) -> list[str]:
+    names = {"shift": "shift", "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "super": "super"}
+    out = []
+    for m in filter(None, (spec or "").lower().split(",")):
+        if m not in names:
+            die(f"unknown modifier {m}; use shift, ctrl, alt or super")
+        out.append(names[m])
+    return out
+
+
+def with_mods(ms: list[str], actions: list[str]) -> list[str]:
+    return [*(w for m in ms for w in ("keydown", m)), *actions, *(w for m in ms for w in ("keyup", m))]
+
+
+def coords(tokens: list[str], count: int) -> list[int]:
+    """Numbers given as `X Y`, `"X Y"` or `X,Y`, so `browser term-cell` output can be pasted."""
+    parts = [t for tok in tokens for t in re.split(r"[\s,]+", tok.strip()) if t]
+    if len(parts) != count or not all(re.fullmatch(r"-?\d+", t) for t in parts):
+        die(f"expected {count} integer coordinates, got {' '.join(tokens) or 'none'}")
+    return [int(t) for t in parts]
+
+
+def button(name: str) -> str:
+    if name not in BUTTONS:
+        die("--button is left, middle or right")
+    return str(BUTTONS[name])
+
+
+def cmd_click(a) -> None:
+    s = need()
+    x0, y0 = coords(a.xy, 2)
+    actions = ["mousemove", "--sync", str(x0), str(y0), "click"]
+    actions += ["--repeat", "2", "--delay", "80"] if a.double else []
+    x(s, "xdotool", *with_mods(mods(a.mod), actions + [button(a.button)]))
+
+
+def cmd_move(a) -> None:
+    x0, y0 = coords(a.xy, 2)
+    x(need(), "xdotool", "mousemove", "--sync", str(x0), str(y0))
+
+
+def cmd_drag(a) -> None:
+    s = need()
+    b = button(a.button)
+    x1, y1, x2, y2 = coords(a.xy, 4)
+    actions = ["mousemove", "--sync", str(x1), str(y1), "mousedown", b]
+    # Intermediate motion, so programs see a drag rather than a jump.
+    steps = 12
+    for i in range(1, steps + 1):
+        px = x1 + (x2 - x1) * i // steps
+        py = y1 + (y2 - y1) * i // steps
+        actions += ["sleep", "0.02", "mousemove", "--sync", str(px), str(py)]
+    # Held still at the end before the release (--hold): a person stops before letting go.
+    actions += ["sleep", str(a.hold), "mouseup", b]
+    x(s, "xdotool", *with_mods(mods(a.mod), actions))
+
+
+def cmd_scroll(a) -> None:
+    s = need()
+    *where, direction = a.args or [""]
+    if direction not in WHEEL:
+        die("usage: desk scroll X Y up|down|left|right [--clicks N] [--mod shift,ctrl,alt]")
+    x0, y0 = coords(where, 2)
+    # With --mod the keys are held down across the wheel's clicks (Shift+wheel: sideways in a browser).
+    x(s, "xdotool", *with_mods(mods(a.mod), ["mousemove", "--sync", str(x0), str(y0), "click", "--repeat",
+                                            str(a.clicks), "--delay", "60", str(WHEEL[direction])]))
+
+
+# The keyboard focus, as X has it. A display with no window manager (a testenv's, the desk's) keeps
+# whatever a program last set: PointerRoot at the start (keys go to the window under the pointer),
+# a window, or what a window that had the focus leaves when it closes: None (keys go nowhere) when it
+# took it with RevertToNone, as SDL's (ffplay's) does, or the root window (as PointerRoot) with
+# RevertToParent.
+NONE, POINTER_ROOT = 0, 1
+
+
+def focus_of(s: dict) -> int:
+    """The focused window's id, or NONE or POINTER_ROOT."""
+    out = x(s, "xdotool", "getwindowfocus", "-f").split()
+    if not out or not out[-1].isdigit():
+        die(f"xdotool getwindowfocus printed {' '.join(out)!r}, not a window id")
+    return int(out[-1])
+
+
+def root_of(s: dict) -> int:
+    out = x(s, "xdotool", "search", "--maxdepth", "0", "", check=False).split()
+    return int(out[0]) if out else -1
+
+
+def focus_name(s: dict, focus: int) -> str:
+    if focus == NONE:
+        return "None"
+    if focus in (POINTER_ROOT, root_of(s)):
+        return "PointerRoot (the window under the pointer)"
+    name = x(s, "xdotool", "getwindowname", str(focus), check=False).strip()
+    return f"{focus} {name or '(no name)'}"
+
+
+def top_windows(s: dict) -> list[dict]:
+    """The display's visible top-level windows: id, geometry, name and class (WM_CLASS's)."""
+    root = str(root_of(s))
+    out = []
+    for wid in x(s, "xdotool", "search", "--onlyvisible", "--maxdepth", "1", "", check=False).split():
+        if wid == root:
+            continue
+        geo = x(s, "xdotool", "getwindowgeometry", "--shell", wid, check=False)
+        g = dict(line.split("=", 1) for line in geo.splitlines() if "=" in line)
+        try:
+            box = [int(g[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")]
+        except (KeyError, ValueError):
+            continue  # gone meanwhile
+        out.append({"id": int(wid), "box": box, "name": x(s, "xdotool", "getwindowname", wid, check=False).strip(),
+                    "class": x(s, "xdotool", "getwindowclassname", wid, check=False).strip()})
+    return out
+
+
+def window_line(w: dict) -> str:
+    x0, y0, wd, ht = w["box"]
+    kind = f" ({w['class']})" if w.get("class") and w["class"] != "(null)" else ""
+    return f"{w['id']}  {x0},{y0} {wd}x{ht}  {w['name'] or '(no name)'}{kind}"
+
+
+def pointer(s: dict) -> tuple[int, int]:
+    loc = dict(line.split("=", 1) for line in x(s, "xdotool", "getmouselocation", "--shell").splitlines() if "=" in line)
+    return int(loc["X"]), int(loc["Y"])
+
+
+def under(w: dict, xy: tuple[int, int]) -> bool:
+    x0, y0, wd, ht = w["box"]
+    return x0 <= xy[0] < x0 + wd and y0 <= xy[1] < y0 + ht
+
+
+def keys_go(focus: int, xy: tuple[int, int], windows: list[dict]) -> str | None:
+    """Why keys typed now would reach no window, or None when they reach one. (xdotool's
+    getmouselocation can't say what is under the pointer with no window manager: it looks for a
+    window manager's WM_STATE. The top-level windows' boxes can.)"""
+    if focus == NONE:
+        return "its keyboard focus is None"
+    if focus == POINTER_ROOT and not any(under(w, xy) for w in windows):
+        return f"its keyboard focus follows the pointer, and no window is under it at {xy[0]},{xy[1]}"
+    return None
+
+
+def set_focus(s: dict, focus: int) -> bool:
+    """Gives the focus to a window, or PointerRoot. False when it didn't take (the window is gone)."""
+    x(s, "xdotool", "windowfocus", str(focus), check=False)
+    return focus_of(s) == focus
+
+
+def flag(s: dict) -> str:
+    return f" --display :{s['display']}" if s.get("other") else ""
+
+
+def keys_reach_a_window(s: dict) -> None:
+    """Before `type` and `key`: on a display where the keys would reach no window, give the focus
+    to its only top-level window (and say so), or refuse, naming `desk focus`."""
+    focus = focus_of(s)
+    if focus == root_of(s):
+        focus = POINTER_ROOT  # as PointerRoot: the keys go to the window under the pointer
+    if focus not in (NONE, POINTER_ROOT):
+        return
+    windows = top_windows(s)
+    why = keys_go(focus, pointer(s), windows)
+    if why is None:
+        return
+    if len(windows) == 1 and set_focus(s, windows[0]["id"]):
+        print(f"desk: the keys would have reached no window on :{s['display']} ({why}): "
+              f"gave the focus to {window_line(windows[0])}", file=sys.stderr)
+        return
+    if not windows:
+        die(f"the keys would reach no window on :{s['display']}: it shows none")
+    die(f"the keys would reach no window on :{s['display']} ({why}), and it shows {len(windows)}: give one "
+        f"the focus with `desk{flag(s)} focus WINDOW` (an id or a name below), or move the pointer over one\n  "
+        + "\n  ".join(window_line(w) for w in windows))
+
+
+def cmd_focus(a) -> None:
+    s = need()
+    windows = top_windows(s)
+    if a.window is None:
+        picked = windows
+    elif re.fullmatch(r"\d+|0x[0-9a-fA-F]+", a.window):
+        picked = [w for w in windows if w["id"] == int(a.window, 0)]
+    else:
+        try:
+            pattern = re.compile(a.window, re.IGNORECASE)
+        except re.error as e:
+            die(f"{a.window!r} is neither a window id nor a regex of a name: {e}")
+        picked = [w for w in windows if pattern.search(w["name"]) or pattern.search(w.get("class", ""))]
+    listing = "\n  ".join(window_line(w) for w in windows) or "(none)"
+    if len(picked) != 1:
+        what = "the display's only window" if a.window is None else repr(a.window)
+        die(f"{what}: {len(picked)} of the top-level windows on :{s['display']} match; name one:\n  {listing}")
+    if not set_focus(s, picked[0]["id"]):
+        die(f"{window_line(picked[0])} didn't take the focus (it closed?)")
+    print(f"Focus on :{s['display']}: {window_line(picked[0])}")
+
+
+def cmd_type(a) -> None:
+    s = need()
+    keys_reach_a_window(s)
+    x(s, "xdotool", "type", "--delay", "25", "--", a.text)
+
+
+# xdotool presses a right-hand modifier's keysym (Alt_R in `Alt_R+q`, alone or in a chord) together
+# with its left twin (Alt_L), as it sets the modifier's mask: a page then sees AltLeft and AltRight
+# both down, which no person's AltGr does. By keycode (Xvfb's evdev keymap) it presses that key alone.
+RIGHT_MODIFIERS = {"alt_r": "108", "control_r": "105", "shift_r": "62", "super_r": "134"}
+
+
+def right_alone(key: str) -> str:
+    """A `desk key` argument with each right-hand modifier as its keycode."""
+    return "+".join(RIGHT_MODIFIERS.get(part.lower(), part) for part in key.split("+"))
+
+
+def cmd_key(a) -> None:
+    s = need()
+    keys_reach_a_window(s)
+    x(s, "xdotool", "key", "--delay", "60", "--", *(right_alone(k) for k in a.keys))
+
+
+def cmd_clipboard(a) -> None:
+    s = need()
+    sel = "primary" if a.primary else "clipboard"
+    if a.set is not None:
+        # xclip stays in the background to serve the selection, as a clipboard owner must.
+        subprocess.Popen([tools()["xclip"], "-selection", sel, "-i"], env=x_env(s), stdin=subprocess.PIPE,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True).communicate(a.set.encode(), timeout=5)
+        return
+    p = subprocess.run([tools()["xclip"], "-selection", sel, "-o"], env=x_env(s), capture_output=True, text=True)
+    if p.returncode != 0:
+        die(f"the {sel} selection is empty" if "target" in p.stderr.lower() or not p.stderr
+            else p.stderr.strip())
+    sys.stdout.write(p.stdout)
+
+
+def cmd_windows(a) -> None:
+    s = need()
+    ids = x(s, "xdotool", "search", "--onlyvisible", "--name", ".*", check=False).split()
+    for wid in ids:
+        name = x(s, "xdotool", "getwindowname", wid, check=False).strip()
+        geo = x(s, "xdotool", "getwindowgeometry", "--shell", wid, check=False)
+        g = dict(line.split("=", 1) for line in geo.splitlines() if "=" in line)
+        if not name:
+            continue
+        print(f"{wid}  {g.get('X', '?')},{g.get('Y', '?')} {g.get('WIDTH', '?')}x{g.get('HEIGHT', '?')}  {name}")
+
+
+def screen_size(s: dict) -> tuple[int, int]:
+    w, h = x(s, "xdotool", "getdisplaygeometry").split()
+    return int(w), int(h)
+
+
+# How a Chromium starts on a desktop target: shared with web/tests/e2e/app-yardstick.spec.ts.
+DESKTOP_CHROMIUM = Path(__file__).resolve().parent / "desktop-chromium.json"
+
+
+def alive(pid: int) -> bool:
+    """The process runs (a zombie, ended but not yet reaped by its parent, doesn't)."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def chromium_state_file(display: int) -> Path:
+    return STATE_DIR / f"chromium-{display}.json"
+
+
+def chromium_state(display: int) -> dict | None:
+    f = chromium_state_file(display)
+    try:
+        c = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+    if not alive(c["pid"]):
+        shutil.rmtree(c.get("tmp", ""), ignore_errors=True)
+        f.unlink(missing_ok=True)
+        return None
+    return c
+
+
+def chromium_env(display: int, home: Path, tmp: str, config: dict, environ: dict) -> dict[str, str]:
+    """Chromium's whole environment: the config's own variables, of `environ` only those it keeps
+    (and not empty), and the desktop's display, home and TMPDIR. Nothing else of this machine's
+    session: no D-Bus, no XDG_RUNTIME_DIR or XDG_CONFIG_HOME, no Wayland."""
+    env = {**config["env"], "HOME": str(home), "DISPLAY": f":{display}", "TMPDIR": tmp}
+    env.update({k: environ[k] for k in config["keep"] if environ.get(k)})
+    return env
+
+
+def chromium_args(exe: str, profile: Path, size: tuple[int, int], config: dict, spki: str | None,
+                  url: str | None) -> list[str]:
+    args = [exe, f"--user-data-dir={profile}", *config["args"], f"--window-size={size[0]},{size[1]}"]
+    if spki:
+        args.append(f"--ignore-certificate-errors-spki-list={spki}")
+    return [*args, url or "about:blank"]
+
+
+def chromium_preferences(config: dict, downloads: Path) -> dict:
+    prefs = json.loads(json.dumps(config["preferences"]))
+    prefs.setdefault("download", {})["default_directory"] = str(downloads)
+    return prefs
+
+
+def chromium_executable() -> str:
+    """$SALSA_CHROMIUM, else Playwright's Chromium (web/node_modules), the one the e2e suite runs."""
+    if os.environ.get("SALSA_CHROMIUM"):
+        return os.environ["SALSA_CHROMIUM"]
+    pw = ROOT / "web" / "node_modules" / "playwright-core"
+    p = subprocess.run(["node", "-e", "console.log(require(process.argv[1]).chromium.executablePath())", str(pw)],
+                       capture_output=True, text=True, check=False)
+    exe = p.stdout.strip()
+    if p.returncode != 0 or not Path(exe).exists():
+        die(f"no Playwright Chromium (run `just web-install`, in the dev shell): {(p.stderr or exe).strip()[-400:]}")
+    return exe
+
+
+def chromium_stop(display: int, quiet: bool = False) -> None:
+    c = chromium_state(display)
+    if not c:
+        if not quiet:
+            print(f"No Chromium of desk's is running on :{display}.")
+        return
+    try:
+        os.killpg(c["pid"], signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    for _ in range(100):
+        if not alive(c["pid"]):
+            break
+        time.sleep(0.05)
+    else:
+        os.killpg(c["pid"], signal.SIGKILL)
+    shutil.rmtree(c["tmp"], ignore_errors=True)
+    chromium_state_file(display).unlink(missing_ok=True)
+    print(f"Stopped Chromium on :{display}.")
+
+
+def chromium_window(s: dict, pid: int) -> str:
+    return x(s, "xdotool", "search", "--onlyvisible", "--pid", str(pid), check=False).strip()
+
+
+def cmd_chromium(a) -> None:
+    s = need()
+    n = s["display"]
+    if a.stop:
+        chromium_stop(n)
+        return
+    config = json.loads(DESKTOP_CHROMIUM.read_text())
+    running = chromium_state(n)
+    if running:
+        if not a.url:
+            print(f"Chromium on :{n}, pid {running['pid']} (already running); home {running['home']}")
+            return
+        # Chromium's singleton hands the URL to the running browser, as a person's second launch does.
+        env = chromium_env(n, Path(running["home"]), running["tmp"], config, os.environ)
+        p = subprocess.run([chromium_executable(), f"--user-data-dir={running['profile']}", a.url], env=env,
+                           cwd=running["home"], capture_output=True, text=True, timeout=30, check=False)
+        if p.returncode != 0:
+            die(f"Chromium didn't take {a.url}: {p.stderr.strip()[-400:]}")
+        print(f"Chromium on :{n}, pid {running['pid']}: opened {a.url}")
+        return
+    base = STATE_DIR / f"chromium-{n}"
+    shutil.rmtree(base / "profile", ignore_errors=True)
+    profile = base / "profile"
+    home = Path(a.home).resolve() if a.home else base / "home"
+    downloads = home / "Downloads"
+    (profile / "Default").mkdir(parents=True, exist_ok=True)
+    downloads.mkdir(parents=True, exist_ok=True)
+    (profile / "Default" / "Preferences").write_text(json.dumps(chromium_preferences(config, downloads)))
+    # Chromium's singleton socket is in TMPDIR, whose path must be short (a socket's path holds 107 bytes).
+    tmp = tempfile.mkdtemp(prefix="desk-chromium-", dir="/tmp")
+    log = STATE_DIR / f"chromium-{n}.log"
+    args = chromium_args(chromium_executable(), profile, screen_size(s), config, a.spki, a.url)
+    with open(log, "w") as out:
+        proc = subprocess.Popen(args, env=chromium_env(n, home, tmp, config, os.environ), cwd=home,
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+    info = {"pid": proc.pid, "display": n, "home": str(home), "profile": str(profile), "tmp": tmp, "log": str(log)}
+    chromium_state_file(n).write_text(json.dumps(info) + "\n")
+    deadline = time.monotonic() + 30
+    while not (windows := chromium_window(s, proc.pid).split()):
+        if proc.poll() is not None or time.monotonic() > deadline:
+            why = f"exited {proc.returncode}" if proc.poll() is not None else "showed no window within 30 s"
+            chromium_stop(n, quiet=True)
+            die(f"Chromium {why}: {log.read_text()[-1500:]}")
+        time.sleep(0.2)
+    # With no window manager Chromium sizes its window by the screen's dpi, past the screen's edge at
+    # Xvfb's own (a testenv's: 1072x804 for 1024x768), and one pixel short of a screen it would fill
+    # at 96 (1279x799): fit it to the screen, as a maximised one.
+    # A fit that fails says so (unchecked, it left the window larger than the screen and said
+    # nothing), and leaves nothing, as a start that fails before it.
+    try:
+        size = screen_size(s)
+        for wid in windows:
+            x(s, "xdotool", "windowsize", wid, *map(str, size))
+    except SystemExit:
+        chromium_stop(n, quiet=True)
+        raise
+    where = f" --display :{n}" if s.get("other") else ""
+    print(f"Chromium on :{n}, pid {proc.pid} (stop: desk{where} chromium --stop); home {home} "
+          f"(downloads in ~/Downloads); log {log}")
+
+
+def video_state_file(display: int) -> Path:
+    return STATE_DIR / f"video-{display}.json"
+
+
+def video_record(display: int) -> dict:
+    try:
+        return json.loads(video_state_file(display).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def video_stop(display: int) -> bool:
+    f = video_state_file(display)
+    pid = video_record(display).get("pid")
+    f.unlink(missing_ok=True)
+    # The pid of a video that ended unstopped may be another process's by now: signal only ffplay
+    # with desk's window title.
+    try:
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:  # no such process, or no pid recorded (/proc/None)
+        return False
+    if b"desk video" not in args or not alive(pid):
+        return False
+    # ffplay ends on SIGTERM in hundredths of a second, its window closed before it is gone. But its
+    # handler calls exit() inside the signal handler, which deadlocks about one time in a hundred
+    # (every thread on a futex, for good): a second on, SIGKILL.
+    try:
+        os.killpg(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 1
+        while alive(pid):
+            if time.monotonic() > deadline:
+                os.killpg(pid, signal.SIGKILL)
+                deadline = math.inf
+            time.sleep(0.02)
+    except ProcessLookupError:
+        pass
+    # A killed ffplay's window goes when the X server reads its connection's end, a moment after
+    # the process: until then the next start would take it for its own, and a focus given back
+    # would be lost with it.
+    s, deadline = {"display": display}, time.monotonic() + 5
+    while x(s, "xdotool", "search", "--onlyvisible", "--name", "^desk video$", check=False).split() \
+            and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return True
+
+
+def focus_back(s: dict, earlier: int, video_window: int | None) -> str | None:
+    """Puts the focus back where the video found it, when the video has it or left it at None (SDL
+    takes it with RevertToNone; the root window, with RevertToParent): that window if it still
+    shows, else PointerRoot, never None. A focus someone gave meanwhile stays. Says where it went,
+    or None when it stayed."""
+    now = focus_of(s)
+    if now == earlier or now not in (NONE, root_of(s), video_window):
+        return None
+    if earlier not in (NONE, POINTER_ROOT) and set_focus(s, earlier):
+        return focus_name(s, earlier)
+    if not set_focus(s, POINTER_ROOT):
+        die(f"the keyboard focus on :{s['display']} is {focus_name(s, focus_of(s))}, and PointerRoot didn't take")
+    return focus_name(s, POINTER_ROOT)
+
+
+def video_args(ffplay: str, size: str, at: str) -> list[str]:
+    if not re.fullmatch(r"\d+x\d+", size):
+        die(f"--size {size!r} is not WxH")
+    m = re.fullmatch(r"(\d+),(\d+)", at)
+    if not m:
+        die(f"--at {at!r} is not X,Y")
+    return [ffplay, "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
+            "-left", m[1], "-top", m[2], "-window_title", "desk video"]
+
+
+def cmd_video(a) -> None:
+    s = need()
+    n = s["display"]
+    where = flag(s)
+    record = video_record(n)
+    if a.stop:
+        stopped = video_stop(n)
+        said = f"Stopped the video on :{n}" if stopped else f"No video of desk's is playing on :{n}"
+        back = focus_back(s, record["focus"], record.get("window")) if "focus" in record else None
+        print(said + (f"; the keyboard focus is back on {back}." if back else "."))
+        return
+    ffplay = shutil.which("ffplay") or die("ffplay is not on PATH (it is in the dev shell: nix develop)")
+    args = video_args(ffplay, a.size, a.at)
+    # A second start replaces the first: the focus to give back is the one the first found.
+    earlier = record["focus"] if "focus" in record and alive(record.get("pid", 0)) else focus_of(s)
+    video_stop(n)
+    log = STATE_DIR / f"video-{n}.log"
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    # With no D-Bus address SDL (sdl2-compat over SDL3) has libdbus autolaunch a bus, which fails as
+    # "x11 not available" where the session has none (no XDG_RUNTIME_DIR/bus). ffplay needs none.
+    env = {**x_env(s), "SDL_VIDEODRIVER": "x11", "SDL_AUDIODRIVER": "dummy", "DBUS_SESSION_BUS_ADDRESS": "disabled:"}
+    with open(log, "w") as out:
+        proc = subprocess.Popen(args, env=env,
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+    info = {"pid": proc.pid, "display": n, "log": str(log), "focus": earlier}
+    video_state_file(n).write_text(json.dumps(info) + "\n")
+    # It is playing once its window shows (as the e2e suite's playVideo waits for it to stay up).
+    deadline = time.monotonic() + 15
+    while not (window := x(s, "xdotool", "search", "--onlyvisible", "--name", "^desk video$", check=False).split()):
+        if proc.poll() is not None or time.monotonic() > deadline:
+            why = f"exited {proc.returncode}" if proc.poll() is not None else "showed no window within 15 s"
+            video_stop(n)
+            die(f"ffplay {why}: {log.read_text()[-800:]}")
+        time.sleep(0.1)
+    info["window"] = int(window[0])
+    video_state_file(n).write_text(json.dumps(info) + "\n")
+    # SDL gives its new window the focus: the keys typed meanwhile (a person's through the session,
+    # `desk type`) would go to ffplay, whose q quits. They go where they went before.
+    focus_back(s, earlier, info["window"])
+    print(f"Video on :{n} at {a.at}, {a.size}, 30 fps; pid {proc.pid} (stop: desk{where} video --stop); log {log}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="desk", description=__doc__.split("\n\n")[0])
+    # --display before or after the command: `desk --display :93 screenshot`, `desk screenshot --display :93`.
+    ap.add_argument("--display", metavar="WHERE", help=":N, N, or a testenv's --json file: act on that X display")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--display", metavar="WHERE", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def add(name: str) -> argparse.ArgumentParser:
+        return sub.add_parser(name, parents=[common])
+
+    p = add("start")
+    p.add_argument("--size", default="1280x800")
+    for name in ("stop", "status", "env", "windows"):
+        add(name)
+    p = add("focus")
+    p.add_argument("window", nargs="?", help="an id from `desk windows`, or a regex of its name or class")
+    p = add("screenshot")
+    p.add_argument("path", nargs="?")
+    p = add("click")
+    p.add_argument("xy", nargs="+", metavar="X Y")
+    p.add_argument("--button", default="left")
+    p.add_argument("--double", action="store_true")
+    p.add_argument("--mod")
+    p = add("move")
+    p.add_argument("xy", nargs="+", metavar="X Y")
+    p = add("drag")
+    p.add_argument("xy", nargs="+", metavar="X1 Y1 X2 Y2")
+    p.add_argument("--button", default="left")
+    p.add_argument("--mod")
+    p.add_argument("--hold", type=float, default=0.05, metavar="SECONDS")
+    p = add("scroll")
+    p.add_argument("args", nargs="+", metavar="X Y DIRECTION")
+    p.add_argument("--clicks", type=int, default=3)
+    p.add_argument("--mod")
+    p = add("type")
+    p.add_argument("text")
+    p = add("key")
+    p.add_argument("keys", nargs="+")
+    p = add("clipboard")
+    p.add_argument("--primary", action="store_true")
+    p.add_argument("--set")
+    p = add("chromium")
+    p.add_argument("url", nargs="?")
+    p.add_argument("--spki", help="trust the certificate with this SPKI hash (yardstick-systems' --json spki)")
+    p.add_argument("--home", help="its HOME (default .harness/chromium-N/home)")
+    p.add_argument("--stop", action="store_true")
+    p = add("video")
+    p.add_argument("--size", default="640x360", help="the picture's WxH (default 640x360)")
+    p.add_argument("--at", default="200,150", metavar="X,Y", help="its window's top left (default 200,150)")
+    p.add_argument("--stop", action="store_true")
+    a = ap.parse_args()
+    global OTHER
+    OTHER = other_display(a.display) if a.display else None
+    globals()[f"cmd_{a.cmd}"](a)
+
+
+if __name__ == "__main__":
+    main()

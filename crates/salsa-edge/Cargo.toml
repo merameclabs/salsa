@@ -1,0 +1,72 @@
+[package]
+name = "salsa-edge"
+description = "The Salsa edge: HTTPS, WSS, static assets and SWP connection handling"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+axum.workspace = true
+command-fds.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+nix.workspace = true
+quinn.workspace = true
+quinn-proto.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+rustls.workspace = true
+salsa-control.workspace = true
+# The NAL headers' reading, for the watch rung's droppable access units.
+salsa-h264.workspace = true
+salsa-ipc.workspace = true
+salsa-proto.workspace = true
+salsa-rec.workspace = true
+salsa-sandbox.workspace = true
+# The window title's X11 reads, shared with the adapter.
+salsa-xwindow = { path = "../salsa-xwindow" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+# The relay's WebSocket client end: an SWP connection carried to another node.
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+# The flight recorder's layer, which `salsa edge` installs beside its log.
+tracing-subscriber.workspace = true
+url.workspace = true
+web-transport-quinn.workspace = true
+x509-parser.workspace = true
+zeroize.workspace = true
+# A viewer's packed display stream (`pack.rs`): compression of what the adapter checked.
+zstd.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[dev-dependencies]
+# The display processes' stand-ins decode what the edge sends them.
+postcard.workspace = true
+salsa-control = { workspace = true, features = ["test-support"] }
+# Not salsa-dev, which depends on this crate (salsa-devkit's lib.rs says why).
+salsa-devkit.workspace = true
+# The keys process's service and certificates, for in-process tests: never in the edge's own tree.
+salsa-keys.workspace = true
+salsa-supervisor.workspace = true
+ssh-key.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

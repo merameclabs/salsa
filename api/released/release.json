@@ -1,0 +1,15 @@
+{
+  "packages": {
+    "version": "0.1.0",
+    "files": {
+      "client.api.d.ts": "1c5f65b8dcfb9f17b4af4422dbaca3d98c13c3ef4c609fd6fbb73f279ee04131",
+      "elements.api.d.ts": "d63b1d58832dc73983b154d80c28d8ffa15a521fc8cb322a875625593e37665e"
+    }
+  },
+  "api": {
+    "version": "0.22.0",
+    "files": {
+      "openapi.json": "8e00d47e025fa5075f7b60496033791ad845b9d7b6595df5be723bb5b9052bed"
+    }
+  }
+}

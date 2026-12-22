@@ -1,0 +1,4 @@
+-- The first schema version whose salsa runs beside the next on one store.
+-- It changes no table: it tells the salsa apart. A salsa of an earlier version refuses any newer
+-- store, so a store is brought to this one, as before, with every node of an earlier one stopped
+-- (store.rs, ROLLING_AFTER); from here, a migration keeps the salsa before it running.

@@ -1,0 +1,123 @@
+diff --git a/crates/salsa-control/src/ticket/mod.rs b/crates/salsa-control/src/ticket/mod.rs
+--- a/crates/salsa-control/src/ticket/mod.rs
++++ b/crates/salsa-control/src/ticket/mod.rs
+@@ -147,6 +147,10 @@ pub struct Ticket {
+     /// Its `aud`: the edge that signed it, which the connection's proof is made for, whichever
+     /// node of the cluster it reaches.
+     pub edge: String,
++    /// Its `login`: the id of the sign-in (`ls-…`, [`crate::sessions::login_session_id`]) whose
++    /// launch made it, in a person's ticket from the app. Its connection lasts as long as that
++    /// sign-in does. None for every other ticket.
++    pub login: Option<String>,
+ }
+ 
+ /// A ticket just minted. No `Debug`: it holds the ticket.
+@@ -225,7 +229,17 @@ impl Tickets {
+ 
+     /// A ticket for `principal` to make `attachment`, bound to `jwk`.
+     pub fn mint(&self, principal: &Principal, attachment: &Attachment, jwk: &Jwk) -> Minted {
+-        self.mint_with(principal, attachment, jwk, None)
++        self.mint_with(principal, attachment, jwk, None, None)
++    }
++
++    /// A ticket a launch made: [`Self::mint`]'s, with the launch's sign-in as its `login` when it
++    /// has one (a person's, in login mode; [`login_id`]'s form).
++    pub fn mint_launched(&self, launch: &Launch, jwk: &Jwk) -> Minted {
++        let login = launch
++            .login
++            .as_deref()
++            .filter(|l| login_id(l) && matches!(launch.principal, Principal::User(_)));
++        self.mint_with(&launch.principal, &launch.attachment, jwk, None, login)
+     }
+ 
+     /// An embed ticket: `principal`'s, for the embedder's `user`, to open,
+@@ -241,7 +255,7 @@ impl Tickets {
+         if matches!(attachment, Attachment::Join { .. }) || !embed_user(user) {
+             return None;
+         }
+-        Some(self.mint_with(principal, attachment, jwk, Some(user)))
++        Some(self.mint_with(principal, attachment, jwk, Some(user), None))
+     }
+ 
+     fn mint_with(
+@@ -250,6 +264,7 @@ impl Tickets {
+         attachment: &Attachment,
+         jwk: &Jwk,
+         embed: Option<&str>,
++        login: Option<&str>,
+     ) -> Minted {
+         let iat = self.clock.now();
+         let exp = iat + TICKET_TTL_S;
+@@ -279,6 +294,9 @@ impl Tickets {
+         if let Some(user) = embed {
+             object.insert("embed".into(), json!({ "user": user }));
+         }
++        if let Some(login) = login {
++            object.insert("login".into(), login.into());
++        }
+         Minted {
+             ticket: Zeroizing::new(self.sign(&claims)),
+             jti,
+@@ -412,7 +430,16 @@ impl Tickets {
+             }
+             Some(_) => return None,
+         };
+-        let extra = usize::from(embed.is_some());
++        // A person's ticket from the app has one more,
++        // `login`, the sign-in that launched it (`ls-` and 16 hex digits); no other ticket has it.
++        let login = match claims.get("login") {
++            None => None,
++            Some(Value::String(login)) if login_id(login) && embed.is_none() && !self.dev => {
++                Some(login.clone())
++            }
++            Some(_) => return None,
++        };
++        let extra = usize::from(embed.is_some()) + usize::from(login.is_some());
+         if claims.len() != COMMON.len() + members.len() + extra
+             || !COMMON
+                 .iter()
+@@ -432,6 +459,8 @@ impl Tickets {
+                 Principal::Service(id.to_owned())
+             }
+             id if !self.dev && !view && crate::is_id(id, "u-") => Principal::User(id.to_owned()),
++            // Only a person's ticket names a sign-in.
++            _ if login.is_some() => return None,
+             // A view ticket's principal is the agent's that owns the session: a service
+             // principal's id, or a hosted client's or connector token's composite. It is carried by
+             // its id alone, which is all a live view's connection compares and lists.
+@@ -461,6 +490,7 @@ impl Tickets {
+                 jti: jti.to_owned(),
+                 expires_at: exp,
+                 embed,
++                login,
+             },
+             aud,
+         })
+@@ -473,6 +503,16 @@ pub fn embed_user(user: &str) -> bool {
+     (1..=MAX_NAME_LEN).contains(&user.len()) && !user.chars().any(char::is_control)
+ }
+ 
++/// A sign-in's id as a ticket's `login` names it: `ls-` and 16 lowercase hex digits
++/// ([`crate::sessions::login_session_id`]).
++pub fn login_id(login: &str) -> bool {
++    login.len() == 19
++        && login.starts_with("ls-")
++        && login[3..]
++            .bytes()
++            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++}
++
+ /// An agent principal's id in login mode: `sp-…`, or `mc-…/for:u-…` or `ct-…/for:u-…`.
+ fn agent_id(id: &str) -> bool {
+     if crate::is_id(id, "sp-") {
+@@ -513,6 +553,10 @@ pub fn name_in(fields: &Map<String, Value>, member: &str) -> Option<String> {
+ pub struct Launch {
+     pub principal: Principal,
+     pub attachment: Attachment,
++    /// The sign-in (`ls-…`) of the request that made it, when a person's browser did: its ticket
++    /// carries it. None for any other launch.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub login: Option<String>,
+ }
+ 
+ /// Launch codes: 43 base64url characters, single use, for 30 s, at most 10,000 at once.

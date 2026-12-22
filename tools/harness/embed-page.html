@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- A page to start from, for tools/harness/embed-page (README.md, "A page of your own on an embed
+     origin"): copy it to DIR/index.html. It takes Salsa's packages from DIR/node_modules, where
+     `npm install` put the tarballs; for the checkout's build with no install, map the two names to
+     /vendor/client/salsa-client.js and /vendor/elements/salsa-elements.js, and set assets="/vendor/client/". -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>A page of my own</title>
+    <script type="importmap">{"imports": {"@salsa/client": "/node_modules/@salsa/client/dist/salsa-client.js", "@salsa/elements": "/node_modules/@salsa/elements/dist/salsa-elements.js"}}</script>
+    <style>body { font-family: sans-serif; max-width: 60rem; margin: 1rem auto; }</style>
+  </head>
+  <body>
+    <h1>A page of my own</h1>
+    <salsa-agent data-testid="my-agent" target="dev-ssh"></salsa-agent>
+    <p data-testid="my-status">idle</p>
+    <salsa-terminal data-testid="my-terminal" target="dev-ssh" assets="/node_modules/@salsa/client/dist/"></salsa-terminal>
+    <script type="module">
+      import '@salsa/elements';
+      // The page's backend (embed-page's: the plain example's routes), the only caller of Salsa.
+      const backend = async (path, body) => {
+        const init = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+        const response = await fetch(path, init);
+        const answer = await response.json();
+        if (!response.ok) throw Object.assign(new Error(answer.error.message), answer.error);
+        return answer;
+      };
+      const run = (id) => `/api/runs/${encodeURIComponent(id)}`;
+      document.querySelector('salsa-agent').source = {
+        providers: () => backend('/api/providers'),
+        start: (request) => backend('/api/runs', request),
+        events: (id, after) => backend(`${run(id)}/events${after === null ? '' : `?after=${after}`}`),
+        stop: (id) => backend(`${run(id)}/stop`, {}),
+        decide: (id, approval, decision) => backend(`${run(id)}/confirmations/${encodeURIComponent(approval)}`, { decision }),
+      };
+      const terminal = document.querySelector('salsa-terminal');
+      const status = document.querySelector('[data-testid=my-status]');
+      terminal.tickets = (request) => backend('/tickets', request);
+      terminal.addEventListener('salsa-status', (e) => {
+        status.textContent = `${terminal.target} ${e.detail.status}${e.detail.error === null ? '' : ` ${e.detail.error}`}`;
+      });
+      terminal.connect();
+    </script>
+  </body>
+</html>

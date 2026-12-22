@@ -1,0 +1,24 @@
+diff --git a/api/openapi.json b/api/openapi.json
+--- a/api/openapi.json
++++ b/api/openapi.json
+@@ -15994,7 +15994,8 @@
+           "lease",
+           "watch",
+           "jobs",
+-          "request"
++          "request",
++          "suspended"
+         ],
+         "description": "An open session of one of the caller's agents.",
+         "properties": {
+@@ -16116,6 +16117,10 @@
+               }
+             ],
+             "description": "The agent's open request for a person, or null."
++          },
++          "suspended": {
++            "type": "boolean",
++            "description": "Whether it is suspended: it idled out and its connection to the target was closed. A watch's join or the agent's next call reconnects it first; it ends after a day suspended."
+           }
+         }
+       },

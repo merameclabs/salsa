@@ -1,0 +1,86 @@
+# The documentation site (site/: VitePress over docs/), built on every pull request and every push
+# to main, and published with GitHub Pages from main.
+#
+# The build is the check: it fails on a link to a page, an anchor or a file of the repository that
+# isn't there (site/.vitepress/config.mts). It runs for every change, not only docs/: a page's
+# link to a source file dies when that file is moved.
+#
+# Set in the repository, once: Settings, Pages, Build and deployment, Source: "GitHub Actions".
+# Until then the build job passes and the deploy job fails. The site is then at
+# https://OWNER.github.io/REPO/ (or the custom domain set there: the build takes its base path
+# from Pages' own settings).
+name: docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # A newer push to a pull request replaces its build; main's builds each finish.
+    concurrency:
+      group: docs-build-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      # actions/configure-pages reads the site's address.
+      pages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      # Only where the site is published from: a pull request's build needs no Pages (a fork has
+      # none), and is built for `/`.
+      - name: Read the site's address
+        id: pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Install the site's tools
+        run: npm --prefix site ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build the site
+        env:
+          # `/salsa` on OWNER.github.io, empty on a domain of its own.
+          DOCS_BASE: ${{ steps.pages.outputs.base_path }}/
+        run: npm --prefix site run build
+
+      - name: Keep the site for the deploy
+        if: steps.pages.outcome == 'success'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site/.vitepress/dist
+
+  deploy:
+    needs: build
+    # A private repository has no site: the build above still holds the links.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One deploy at a time, and none cut short: the next waits for it.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

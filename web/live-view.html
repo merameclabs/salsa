@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Salsa live view</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 14px/1.4 system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+      }
+      .live {
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .stage {
+        position: relative;
+        line-height: 0;
+        background: #111;
+      }
+      /* No strip where there is no picture: before the first, and for an ssh session. */
+      .stage:has(canvas[width='0']) {
+        display: none;
+      }
+      canvas {
+        width: 100%;
+        height: auto;
+        transition: opacity 0.2s;
+      }
+      .pointer {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 12px;
+        height: 19px;
+        pointer-events: none;
+      }
+      p,
+      blockquote {
+        margin: 0;
+      }
+      .request {
+        border-left: 3px solid #c80;
+        padding-left: 8px;
+      }
+      .label {
+        font-size: 12px;
+        opacity: 0.75;
+      }
+      blockquote {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font-style: italic;
+      }
+      .buttons {
+        display: flex;
+        gap: 6px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .error {
+        color: #c33;
+        overflow-wrap: anywhere;
+      }
+      .link {
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="live">
+      <div class="stage">
+        <canvas data-testid="live-canvas" width="0" height="0"></canvas>
+        <svg class="pointer" data-testid="live-pointer" viewBox="0 0 12 19" aria-hidden="true" hidden>
+          <path d="M0.5 0.5v16l4-4 3 6 2.5-1.2-3-5.8h5.5z" fill="#fff" stroke="#000" stroke-width="1" />
+        </svg>
+      </div>
+      <p data-testid="live-status" role="status"></p>
+      <div class="request" data-testid="live-request" hidden>
+        <p data-testid="live-request-what"></p>
+        <p class="label" data-part="request-label"></p>
+        <blockquote data-testid="live-request-reason"></blockquote>
+        <p class="label" data-testid="live-request-note" hidden></p>
+      </div>
+      <div class="buttons">
+        <button type="button" data-testid="live-pause" hidden>Pause</button>
+        <button type="button" data-testid="live-take-over" hidden>Take over in Salsa</button>
+        <button type="button" data-testid="live-reconnect" hidden>Reconnect</button>
+      </div>
+      <p class="link" data-testid="live-link" hidden></p>
+      <p class="error" data-testid="live-error" role="alert" hidden></p>
+    </div>
+    <script type="module" src="./src/live-view/main.ts"></script>
+  </body>
+</html>

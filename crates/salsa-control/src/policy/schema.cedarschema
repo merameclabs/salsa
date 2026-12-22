@@ -1,0 +1,79 @@
+// Salsa's policy schema: what a decision knows.
+namespace Salsa {
+  // The agent. The entity's id is its principal id: dev, sp-…, mc-…/for:u-…, ct-…/for:u-…, or
+  // a run's ru-…/for:u-… (Agents in the app).
+  entity Agent = {
+    // "dev", "service", "client", "connector" or "run".
+    kind: String,
+    // The service principal's name, the client's client_id, the connector token's name, the
+    // run's provider, or "dev".
+    name: String,
+    // The email of the user it acts for; "" for dev and service principals.
+    user: String,
+    // A hosted client's actor assurance: "cimd", "registered" or "loopback"; "" otherwise.
+    assurance: String,
+  };
+
+  // The target. The entity's id is its name.
+  entity Target = {
+    // "ssh", "vnc" or "rdp".
+    kind: String,
+    // Its tags (salsa target add --tag), sorted.
+    tags: Set<String>,
+    // The folder it is in (salsa target add --group), its path, such as "floor-3/east"; "" for
+    // none.
+    group: String,
+    // That folder and each folder above it ("floor-3/east", "floor-3"), so that a policy names a
+    // folder with everything below it: resource.groups.contains("floor-3").
+    groups: Set<String>,
+  };
+
+  // The call. Members that don't apply to the action are "" (or false).
+  type Call = {
+    // shell.run and secret.sudo: the command, as shell_run's cmd. pointer and keyboard: the act's
+    // summary, its actions in screen pixels, such as "click 960,540 left x1; type \"ls\\n\"".
+    // person.message: the message, "to EMAIL: TEXT". annotate: the marks in screen pixels, such
+    // as "circle 100,200 80x40 \"Sign in\"; note 190,210 \"Click here\"" ("clear" first when it
+    // clears the agent's marks). guide.ask: the person's question.
+    command: String,
+    // file.read and file.write: the absolute path.
+    path: String,
+    // secret.sudo: the vault secret sudo_secret_ref names; secret.type: the one an act's
+    // type_secret types; or "".
+    secret_ref: String,
+    // shell.write: the signal it sends, such as "INT", or "" when it writes input.
+    signal: String,
+    // shell.run: whether the job runs on a terminal.
+    tty: Bool,
+    // pointer and keyboard: the title of the window the act is in as it is decided, such as
+    // "CHG0001 · Change desk - Chromium": the window at its first point when it starts with the
+    // pointer (the one a click clicks in), else the window with the focus. Where the server can
+    // read it (a desktop whose X display [x_displays] names, on this machine or on the machine an
+    // SSH target reaches); "" otherwise, and for a title it can't read as text, so a hold by title
+    // holds "" too when it must never miss. Where an act's window may have changed part-way (after
+    // a click, a key or a wait), the rest of the act is decided again as an act in the window
+    // then, and stops there unless it is allowed.
+    window: String,
+    // secret.type: the field type_secret types into, in screen pixels (x and y its top left
+    // corner), such as {x: 400, y: 300, width: 240, height: 32}; all 0 for every other action.
+    region: { x: Long, y: Long, width: Long, height: Long },
+    // secret.type: the name of the target's field template (the admin API's
+    // admin_field_template_put) whose field holds the region and whose tiles the screen shows as
+    // it is decided, such as "login-otp"; "" when none does, and for every other action. The act
+    // types only if they still do at its turn. A policy may allow secret.type without a hold where
+    // one matched, never elsewhere: Salsa types a secret no permit holds only under a template.
+    template: String,
+  };
+
+  // observe sees a desktop's screen; pointer and keyboard are an act's classes: keyboard
+  // when it presses a key or types, else pointer. person.message is a run's message to a person
+  // in their chat, from the session on its target: its command is the message,
+  // "to EMAIL: TEXT", with its link on a line of its own. secret.type is an act that types a vault
+  // secret into a desktop's field (type_secret, its only action): its command is the act's summary,
+  // which names the secret and never holds its value. annotate draws the agent's marks (a point, a
+  // box, a circle, a note) over a desktop for the person who watches it, never in its pixels.
+  // guide.ask is a person's Ask about their own desktop's screen: an agent that sees only the
+  // pictures they send, and answers in words and marks; its command is the question.
+  action "session.open", "shell.run", "secret.sudo", "shell.write", "file.read", "file.write", "observe", "pointer", "keyboard", "person.message", "secret.type", "annotate", "guide.ask"
+    appliesTo { principal: [Agent], resource: [Target], context: Call };
+}

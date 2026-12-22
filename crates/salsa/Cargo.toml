@@ -1,0 +1,69 @@
+[package]
+name = "salsa"
+description = "The salsa binary: the CLI entry point"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "salsa"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+# salsa recording export --format mp4 hands salsa replay its socket as fd 3.
+command-fds.workspace = true
+# salsa mcp's front: a URL elicitation's elicitationId.
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+nix.workspace = true
+# salsa rdp probe's desktop.png.
+png.workspace = true
+# salsa store backup's digest of what it holds, which its restore checks.
+ring.workspace = true
+rustls.workspace = true
+salsa-adapter.workspace = true
+salsa-broker.workspace = true
+salsa-control.workspace = true
+salsa-edge.workspace = true
+salsa-encode.workspace = true
+salsa-frame.workspace = true
+salsa-ipc.workspace = true
+salsa-rec.workspace = true
+salsa-keys.workspace = true
+salsa-proto.workspace = true
+# salsa rdp probe applies the adapter's profile to itself.
+salsa-sandbox.workspace = true
+salsa-supervisor.workspace = true
+# The web client, built in. Only this crate depends on salsa-web.
+salsa-web.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# salsa store backup and restore's archive.
+tar.workspace = true
+# salsa recording export --format mp4's scratch file for the video's samples.
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+tokio-rustls.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+webpki-roots.workspace = true
+zeroize.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[dev-dependencies]
+rcgen.workspace = true
+# The audit tests change salsa.db behind the CLIs' backs, as someone with the file would.
+rusqlite.workspace = true
+salsa-dev.workspace = true
+salsa-term.workspace = true
+
+[lints]
+workspace = true

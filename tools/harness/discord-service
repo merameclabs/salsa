@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""A Discord stand-in: Discord's API as Salsa's Discord application meets it,
+and the Discord people who use the application's bot, on this machine. A test (or a person in the
+harness) links a Discord user to Salsa with the `/link` command, sees what Salsa sends to their
+direct messages with the bot, and presses a message's buttons, with no server at all.
+
+    tools/harness/discord-service --salsa URL [--ca FILE] [--application-id ID]
+                                  [--bot-token-file F] [--port N] [--log F] [--json] [--parent PID]
+
+It serves, on 127.0.0.1, what Salsa's `[discord] api = "http://127.0.0.1:PORT"` sends there:
+
+- `PUT /api/v10/applications/{id}/commands`: with the bot's token (`Authorization: Bot TOKEN`,
+  else 401) and the application's id (else 403), the application's commands, kept: what `/say`
+  can run.
+- `POST /api/v10/channels/{id}/messages`: with the bot's token, to a channel that is one of its
+  users' direct messages with the bot (else 404), with `content` or `embeds`: kept.
+
+And, for the test or the person, its own:
+
+- `POST /users` `{"name"}`: a new Discord user, with direct messages with the bot: `{id, name,
+  channel}`.
+- `POST /say` `{"user", "text"}`: the user runs a command in their direct messages with the bot, as
+  they type it (`/link CODE`): an application command interaction (type 2) with the command's first
+  option, POSTed to Salsa's `URL/discord/interactions` and signed as Discord signs
+  (`X-Signature-Ed25519` over `X-Signature-Timestamp` and the body, with the application's key,
+  made at start). 404 when the application registered no such command. Salsa's answer (the
+  interaction's response) is kept as the bot's message. `{"status", "answer"}`.
+- `POST /press` `{"user", "title"}`: the user presses the button `title` (`Confirm`, `Decline`) of
+  the newest message in their direct messages that has one: a component interaction (type 3), signed.
+  `{"status", "answer"}`; 404 when no message has that button.
+- `GET /messages`: every message the bot sent, oldest first, the interactions' answers too:
+  `{user, channel, text, title, words, buttons, at}`: `text` the content, `title` the embed's
+  title, `words` its description and footer, `buttons` `[{title, url, custom_id}]`. `?user=ID` that
+  user's alone.
+- `GET /commands`: the commands the application registered.
+
+With `--json` it prints one line, `{"port", "url", "pid", "application_id", "public_key",
+"bot_token_file"}`, once it listens: `public_key` the application's (hex), what `[discord]
+public_key` names. The bot's token is the first line of `--bot-token-file`, made (mode 0600, random)
+when the file isn't there. `--ca` is the certificate Salsa's TLS is checked with (a dev server's
+`tls/cert.pem`). SIGTERM stops it, and so does the end of `--parent`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import secrets
+import signal
+import ssl
+import sys
+import time
+
+import aiohttp
+from aiohttp import web
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+
+def secret_file(path: str | None) -> str:
+    """The first line of `path`, made when it isn't there; a new secret without one."""
+    if path is None:
+        return secrets.token_urlsafe(32)
+    if not os.path.exists(path):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(32) + "\n")
+    with open(path) as f:
+        return f.readline().rstrip("\r\n")
+
+
+def snowflake() -> str:
+    return str(secrets.randbits(60) | (1 << 60))
+
+
+def shown(message: dict) -> dict:
+    """What a message shows: its text, title, words and buttons."""
+    embed = (message.get("embeds") or [{}])[0]
+    words = [w for w in (embed.get("description"), (embed.get("footer") or {}).get("text")) if w]
+    buttons = [{"title": c.get("label"), "url": c.get("url"), "custom_id": c.get("custom_id")}
+               for row in message.get("components") or [] for c in row.get("components") or []]
+    return {"text": message.get("content"), "title": embed.get("title"), "words": words, "buttons": buttons}
+
+
+class Service:
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.origin = ""
+        self.key = Ed25519PrivateKey.generate()
+        self.public = self.key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+        self.token = secret_file(args.bot_token_file)
+        self.users: dict[str, dict] = {}
+        self.commands: list[dict] = []
+        self.messages: list[dict] = []
+        self.logfile = open(args.log, "a") if args.log else None
+
+    def log(self, what: str, **detail: object) -> None:
+        if self.logfile:
+            self.logfile.write(json.dumps({"at": time.time(), "what": what, **detail}) + "\n")
+            self.logfile.flush()
+
+    def authorized(self, request: web.Request) -> bool:
+        return request.headers.get("Authorization", "") == f"Bot {self.token}"
+
+    # Discord's side.
+
+    async def put_commands(self, request: web.Request) -> web.Response:
+        if not self.authorized(request):
+            return web.json_response({"message": "401: Unauthorized", "code": 0}, status=401)
+        if request.match_info["id"] != self.args.application_id:
+            return web.json_response({"message": "Missing Access", "code": 50001}, status=403)
+        commands = await request.json()
+        self.commands = [dict(c, id=snowflake(), application_id=self.args.application_id) for c in commands]
+        self.log("commands", names=[c.get("name") for c in commands])
+        return web.json_response(self.commands)
+
+    async def post_message(self, request: web.Request) -> web.Response:
+        if not self.authorized(request):
+            self.log("message refused", reason="token")
+            return web.json_response({"message": "401: Unauthorized", "code": 0}, status=401)
+        channel = request.match_info["id"]
+        user = next((u for u in self.users.values() if u["channel"] == channel), None)
+        if user is None:
+            self.log("message refused", reason="channel", channel=channel)
+            return web.json_response({"message": "Unknown Channel", "code": 10003}, status=404)
+        body = await request.json()
+        if not body.get("content") and not body.get("embeds"):
+            return web.json_response({"message": "Cannot send an empty message", "code": 50006}, status=400)
+        self.keep(user, body)
+        return web.json_response({"id": snowflake(), "channel_id": channel})
+
+    def keep(self, user: dict, body: dict) -> None:
+        self.messages.append({"user": user["id"], "channel": user["channel"], **shown(body), "at": time.time()})
+        self.log("message", user=user["id"], embeds=bool(body.get("embeds")))
+
+    # The people's side.
+
+    async def new_user(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        user = {"id": snowflake(), "name": str(body.get("name") or f"Discord user {len(self.users) + 1}"), "channel": snowflake()}
+        self.users[user["id"]] = user
+        self.log("user", id=user["id"], name=user["name"])
+        return web.json_response(user, status=201)
+
+    async def deliver(self, user: dict, kind: int, data: dict) -> tuple[int, dict | None]:
+        interaction = {"id": snowflake(), "application_id": self.args.application_id, "type": kind, "data": data,
+                       "channel_id": user["channel"], "channel": {"id": user["channel"], "type": 1}, "context": 1,
+                       "user": {"id": user["id"], "username": user["name"].lower().replace(" ", "."), "global_name": user["name"]},
+                       "token": secrets.token_urlsafe(16), "version": 1}
+        body = json.dumps(interaction).encode()
+        stamp = str(int(time.time()))
+        signature = self.key.sign(stamp.encode() + body).hex()
+        context = ssl.create_default_context(cafile=self.args.ca) if self.args.ca else ssl.create_default_context()
+        url = self.args.salsa.rstrip("/") + "/discord/interactions"
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, data=body, ssl=context, headers={
+                "Content-Type": "application/json", "X-Signature-Ed25519": signature,
+                "X-Signature-Timestamp": stamp}) as answer:
+                status = answer.status
+                reply = await answer.json() if status == 200 else None
+        if reply and reply.get("type") == 4:
+            self.keep(user, reply.get("data") or {})
+        self.log("interaction", user=user["id"], kind=kind, status=status)
+        return status, reply
+
+    async def say(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        user = self.users.get(body.get("user", ""))
+        if user is None:
+            return web.json_response({"error": "no such user"}, status=404)
+        words = str(body.get("text", "")).split()
+        if not words or not words[0].startswith("/"):
+            return web.json_response({"error": "a bot hears a command alone: /NAME VALUE"}, status=400)
+        command = next((c for c in self.commands if c.get("name") == words[0][1:]), None)
+        if command is None:
+            return web.json_response({"error": f"the application has no command {words[0]}"}, status=404)
+        options = []
+        if command.get("options") and len(words) > 1:
+            first = command["options"][0]
+            options.append({"name": first["name"], "type": first.get("type", 3), "value": " ".join(words[1:])})
+        status, answer = await self.deliver(user, 2, {"id": command["id"], "name": command["name"], "type": 1, "options": options})
+        return web.json_response({"status": status, "answer": answer})
+
+    async def press(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        user = self.users.get(body.get("user", ""))
+        if user is None:
+            return web.json_response({"error": "no such user"}, status=404)
+        title = body.get("title")
+        for message in reversed(self.messages):
+            if message["user"] != user["id"]:
+                continue
+            for button in message["buttons"]:
+                if button["title"] == title and button["custom_id"]:
+                    status, answer = await self.deliver(user, 3, {"custom_id": button["custom_id"], "component_type": 2})
+                    return web.json_response({"status": status, "answer": answer})
+        return web.json_response({"error": f"no message of theirs has a button {title!r}"}, status=404)
+
+    async def list_messages(self, request: web.Request) -> web.Response:
+        user = request.query.get("user")
+        return web.json_response([m for m in self.messages if user is None or m["user"] == user])
+
+    async def list_commands(self, _request: web.Request) -> web.Response:
+        return web.json_response(self.commands)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--salsa", required=True, help="Salsa's URL: its /discord/interactions is the interactions endpoint")
+    ap.add_argument("--ca", help="the certificate Salsa's TLS is checked with")
+    ap.add_argument("--application-id", default="1100000000000000001")
+    ap.add_argument("--bot-token-file")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--log")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--parent", type=int, help="stop once this process has ended")
+    args = ap.parse_args()
+    service = Service(args)
+    app = web.Application()
+    app.add_routes([
+        web.put("/api/v10/applications/{id}/commands", service.put_commands),
+        web.post("/api/v10/channels/{id}/messages", service.post_message),
+        web.post("/users", service.new_user),
+        web.post("/say", service.say),
+        web.post("/press", service.press),
+        web.get("/messages", service.list_messages),
+        web.get("/commands", service.list_commands),
+    ])
+
+    async def start() -> web.AppRunner:
+        runner = web.AppRunner(app, handle_signals=False)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", args.port)
+        await site.start()
+        port = runner.addresses[0][1]
+        service.origin = f"http://127.0.0.1:{port}"
+        if args.json:
+            print(json.dumps({"port": port, "url": service.origin, "pid": os.getpid(), "application_id": args.application_id,
+                              "public_key": service.public, "bot_token_file": args.bot_token_file}), flush=True)
+        service.log("listening", port=port)
+        return runner
+
+    loop = asyncio.new_event_loop()
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    runner = loop.run_until_complete(start())
+
+    async def watch_parent() -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                os.kill(args.parent, 0)
+            except OSError:
+                stop.set()
+                return
+
+    watch = loop.create_task(watch_parent()) if args.parent else None
+    loop.run_until_complete(stop.wait())
+    if watch:
+        watch.cancel()
+        loop.run_until_complete(asyncio.gather(watch, return_exceptions=True))
+    loop.run_until_complete(runner.cleanup())
+    loop.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

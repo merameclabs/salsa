@@ -1,0 +1,157 @@
+FreeRDP's shadow server, made to play sound. FreeRDP 3.32.2's X11 subsystem
+negotiates RDPSND with a client but never has samples to send. With SALSA_SHADOW_AUDIO naming a
+FIFO, a thread reads signed 16-bit stereo PCM at 44.1 kHz from it, 20 ms at a time, paced to real
+time, and sends each piece to every client's RDPSND channel, as a desktop playing sound would. It
+logs each onset (sound after 100 ms or more of silence) at WARN, as `salsa-audio: onset at <unix
+microseconds> us`, for latency measures. Without the variable the server is unchanged.
+The hunk in dsp_ffmpeg.c fixes FreeRDP's FFmpeg DSP, which encodes 16-bit WAVE_FORMAT_PCM as unsigned
+(pcm_u16le) and so flips every sample's sign bit for a client that takes PCM: WAVE_FORMAT_PCM's
+16-bit samples are signed. A test target only: the dev shell builds it with the two patches
+before it, as SALSA_SHADOW_GFX_RESET's server, never on PATH.
+
+diff -ru a/libfreerdp/codec/dsp_ffmpeg.c b/libfreerdp/codec/dsp_ffmpeg.c
+--- a/libfreerdp/codec/dsp_ffmpeg.c
++++ b/libfreerdp/codec/dsp_ffmpeg.c
+@@ -102,7 +102,8 @@
+ 			switch (format->wBitsPerSample)
+ 			{
+ 				case 16:
+-					return AV_CODEC_ID_PCM_U16LE;
++					/* Salsa: WAVE_FORMAT_PCM's 16-bit samples are signed. */
++					return AV_CODEC_ID_PCM_S16LE;
+ 
+ 				case 8:
+ 					return AV_CODEC_ID_PCM_U8;
+diff -ru a/server/shadow/X11/x11_shadow.c b/server/shadow/X11/x11_shadow.c
+--- a/server/shadow/X11/x11_shadow.c
++++ b/server/shadow/X11/x11_shadow.c
+@@ -1574,6 +1574,114 @@
+ 	return 1;
+ }
+ 
++/* Salsa: a test audio source. With SALSA_SHADOW_AUDIO naming a FIFO, a thread reads
++ * signed 16-bit stereo PCM at 44.1 kHz from it, 20 ms at a time, paced to real time, and sends each
++ * piece to every client's RDPSND channel, as a desktop playing sound would. It logs the time of
++ * each onset (sound after 100 ms or more of silence) at WARN, for latency measures. */
++#include <fcntl.h>
++#include <time.h>
++#include <pthread.h>
++
++#define SALSA_AUDIO_FRAMES 882 /* 20 ms at 44.1 kHz */
++#define SALSA_AUDIO_BYTES (SALSA_AUDIO_FRAMES * 4)
++
++static AUDIO_FORMAT salsa_audio_format = { WAVE_FORMAT_PCM, 2, 44100, 176400, 4, 16, 0, nullptr };
++
++static void salsa_audio_free(WINPR_ATTR_UNUSED UINT32 id, SHADOW_MSG_OUT* msg)
++{
++	free(((SHADOW_MSG_OUT_AUDIO_OUT_SAMPLES*)msg)->buf);
++	free(msg);
++}
++
++static UINT64 salsa_ns(clockid_t clock)
++{
++	struct timespec t = { 0 };
++	(void)clock_gettime(clock, &t);
++	return (UINT64)t.tv_sec * 1000000000ull + (UINT64)t.tv_nsec;
++}
++
++static void* salsa_audio_thread(void* arg)
++{
++	rdpShadowServer* server = ((x11ShadowSubsystem*)arg)->common.server;
++	const char* path = getenv("SALSA_SHADOW_AUDIO");
++	BYTE buf[SALSA_AUDIO_BYTES];
++	UINT64 due = 0;
++	UINT64 silent_ns = UINT64_MAX / 2;
++	for (;;)
++	{
++		const int fd = open(path, O_RDONLY);
++		if (fd < 0)
++		{
++			(void)usleep(100000);
++			continue;
++		}
++		for (;;)
++		{
++			size_t got = 0;
++			while (got < sizeof(buf))
++			{
++				const ssize_t n = read(fd, buf + got, sizeof(buf) - got);
++				if (n <= 0)
++					break;
++				got += (size_t)n;
++			}
++			if (got == 0)
++				break;
++			memset(buf + got, 0, sizeof(buf) - got);
++			/* Paced to real time; after a pause, from now. */
++			UINT64 now = salsa_ns(CLOCK_MONOTONIC);
++			if (now > due + 100000000ull)
++				due = now;
++			while (now < due)
++			{
++				const UINT64 wait = due - now;
++				struct timespec ts = { (time_t)(wait / 1000000000ull), (long)(wait % 1000000000ull) };
++				(void)nanosleep(&ts, nullptr);
++				now = salsa_ns(CLOCK_MONOTONIC);
++			}
++			const INT16* samples = (const INT16*)buf;
++			size_t first = SIZE_MAX;
++			for (size_t i = 0; i < SALSA_AUDIO_FRAMES * 2; i++)
++			{
++				if (samples[i] != 0)
++				{
++					first = i;
++					break;
++				}
++			}
++			if (first != SIZE_MAX && silent_ns >= 100000000ull)
++			{
++				const UINT64 at = salsa_ns(CLOCK_REALTIME) / 1000ull + (first / 2) * 1000000ull / 44100ull;
++				WLog_WARN(TAG, "salsa-audio: onset at %" PRIu64 " us", at);
++			}
++			silent_ns = (first == SIZE_MAX) ? silent_ns + 20000000ull : 0;
++			SHADOW_MSG_OUT_AUDIO_OUT_SAMPLES* msg = calloc(1, sizeof(*msg));
++			if (msg)
++			{
++				msg->buf = malloc(sizeof(buf));
++				if (msg->buf)
++				{
++					memcpy(msg->buf, buf, sizeof(buf));
++					msg->nFrames = SALSA_AUDIO_FRAMES;
++					msg->audio_format = &salsa_audio_format;
++					msg->wTimestamp = (UINT16)(now / 1000000ull);
++					msg->common.Free = salsa_audio_free;
++					(void)shadow_client_boardcast_msg(server, nullptr,
++					                                  SHADOW_MSG_OUT_AUDIO_OUT_SAMPLES_ID,
++					                                  (SHADOW_MSG_OUT*)msg, nullptr);
++				}
++				else
++					free(msg);
++			}
++			due += 20000000ull;
++			if (got < sizeof(buf))
++				break;
++		}
++		(void)close(fd);
++	}
++	return nullptr;
++}
++
+ WINPR_ATTR_NODISCARD
+ static int x11_shadow_subsystem_start(rdpShadowSubsystem* sub)
+ {
+@@ -1589,6 +1697,14 @@
+ 		return -1;
+ 	}
+ 
++	if (getenv("SALSA_SHADOW_AUDIO"))
++	{
++		pthread_t audio;
++		if (pthread_create(&audio, nullptr, salsa_audio_thread, subsystem) != 0)
++			return -1;
++		(void)pthread_detach(audio);
++	}
++
+ 	return 1;
+ }
+ 

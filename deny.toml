@@ -1,0 +1,62 @@
+# cargo-deny policy (design/security.md §12). The gate runs `cargo deny --locked check`, against
+# a RustSec advisory database fetched within the day (checks/00-walking-skeleton/deny.sh).
+
+[graph]
+targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+yanked = "deny"
+ignore = [
+  # RUSTSEC-2023-0071 (Marvin): rsa's private-key operations leak timing. rsa reaches the tree
+  # through webauthn-rs (crypto-glue), which uses public keys to verify RS256 passkey signatures
+  # and attestation chains, and through IronRDP's sspi and picky in the adapter,
+  # which parse RDP servers' certificates; NTLM, the only login, uses no RSA key, and the smart
+  # card and Kerberos paths that would are off. Salsa holds no RSA private key, so there is no
+  # secret to leak. The gate's deps.webauthn keeps rsa reachable only those ways.
+  # Remove this when an rsa release fixes the advisory and both take it.
+  { id = "RUSTSEC-2023-0071", reason = "Salsa holds no RSA private key: rsa only verifies signatures and parses certificates here, through webauthn-rs and IronRDP" },
+  # RUSTSEC-2026-0543: chrono is unmaintained (a notice, not a vulnerability; no version is
+  # patched). chrono reaches the tree only through cedar-policy-core, which uses it for Cedar's
+  # datetime extension; cedar-policy 4.15.0, the newest, still depends on it. Salsa calls chrono
+  # nowhere. Remove this when a cedar-policy release drops chrono, and take that release.
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained notice with no fix; only cedar-policy-core depends on chrono, and its newest release (4.15.0) still does" },
+]
+
+[licenses]
+# Permissive licenses only. MPL-2.0 is allowed if a dependency needs it.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.93
+# The workspace's own crates are unpublished and carry no license field.
+private = { ignore = true }
+unused-allowed-license = "allow"
+# libFuzzer's driver: libfuzzer-sys compiles LLVM's libFuzzer, whose licence
+# is NCSA, a permissive BSD-style licence. Only crates/salsa-fuzz's fuzz binaries link it, which
+# Salsa never ships; NCSA stays off the allow list for every other crate.
+exceptions = [{ allow = ["NCSA"], crate = "libfuzzer-sys" }]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  # rustls only: no OpenSSL anywhere in the tree.
+  { crate = "openssl-sys" },
+  { crate = "openssl" },
+  { crate = "native-tls" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

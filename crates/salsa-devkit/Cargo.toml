@@ -1,0 +1,59 @@
+[package]
+name = "salsa-devkit"
+description = "The developer tools' clients, probes and test servers that don't need the edge; never shipped"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Never salsa-edge, not even as a dev-dependency: its tests depend on this crate (lib.rs says why).
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+# The stand-in S3 bucket's server (s3.rs).
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+# testenv rdp-broker's stand-in broker: IronRDP's server side.
+ironrdp-acceptor = "=0.12.0"
+ironrdp-connector = "=0.12.0"
+ironrdp-core = "=0.3.1"
+# gfx replay decompresses ZGFX with the adapter's own decoder.
+ironrdp-graphics = "=0.11.0"
+ironrdp-pdu = "=0.11.0"
+ironrdp-tokio = "=0.12.0"
+md4.workspace = true
+nix.workspace = true
+# gfx replay --png.
+png.workspace = true
+quinn.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+russh.workspace = true
+rustls.workspace = true
+# gfx replay runs a recorded graphics stream through the adapter's relay code.
+salsa-adapter.workspace = true
+salsa-frame.workspace = true
+salsa-ipc.workspace = true
+salsa-proto.workspace = true
+salsa-rec.workspace = true
+salsa-term.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+url.workspace = true
+web-transport-quinn.workspace = true
+webpki-roots.workspace = true
+zeroize.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[lints]
+workspace = true

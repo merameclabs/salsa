@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Salsa stand-in MCP Apps host</title>
+    <style>
+      body {
+        font: 14px/1.4 system-ui, sans-serif;
+        margin: 1rem;
+      }
+      #args {
+        width: 100%;
+        max-width: 60rem;
+        height: 5rem;
+        font-family: monospace;
+      }
+      li.call {
+        margin: 0.75rem 0;
+        padding: 0.5rem;
+        border: 1px solid #ccc;
+        list-style: none;
+      }
+      .call-line {
+        font-family: monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .call-json {
+        max-height: 12rem;
+        overflow: auto;
+        background: #f6f8fa;
+        font-size: 12px;
+      }
+      iframe.call-view {
+        width: 100%;
+        max-width: 60rem;
+        border: 1px solid #888;
+        height: 200px;
+        display: block;
+      }
+    </style>
+  </head>
+  <body data-proxy-origin="__PROXY_ORIGIN__">
+    <h1>Stand-in MCP Apps host</h1>
+    <p id="error" role="alert" hidden></p>
+    <p>
+      <label>Tool <select id="tool"></select></label>
+      <button type="button" id="call">Call</button>
+    </p>
+    <p><textarea id="args" aria-label="arguments">{}</textarea></p>
+    <h2>Opened links</h2>
+    <ul id="opened"></ul>
+    <h2>Calls</h2>
+    <ul id="calls"></ul>
+    <script type="module" src="/host.js"></script>
+  </body>
+</html>

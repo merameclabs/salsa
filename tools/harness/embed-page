@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""embed-page: a page of your own on an origin `just dev-embed`'s `[embed]` lists, so that embed
+work is tried on a host page without taking an example host's place. See README.md in this
+directory ("A page of your own on an embed origin").
+
+  embed-page DIR [--target NAME]... [--user USER] [--state-dir STATE]
+
+`just dev-embed` lists one origin more than its three example hosts, with no host on it, and prints
+it (`embed: a page of your own: …`, http://localhost:8473, 100 x SALSA_SLOT above in a parallel checkout).
+embed-page serves DIR there until it is stopped (Ctrl-C or SIGTERM: exit 0), with the plain
+example's backend (web/examples/plain/serve.py, whose routes these are: `POST /tickets`,
+`/api/targets`, `/api/providers`, `/api/runs`…) as the dev principal:
+
+- Every file of DIR, read at each request, so an edit shows at the next reload: `/` is
+  DIR/index.html, `/a/b.js` is DIR/a/b.js, `/NAME` is DIR/NAME.html, and a directory is its
+  index.html. A file in DIR comes before the backend's of that path; `/api/…` is the backend's.
+- `/vendor/client/FILE` and `/vendor/elements/FILE` are the two packages as this checkout built
+  them (web/packages/*/dist), as on the example hosts. A page that uses the tarballs has them in
+  DIR (`npm install` there: `/node_modules/@salsa/elements/dist/salsa-elements.js`).
+- An HTML file goes with the plain example's Content-Security-Policy and Trusted Types, and each of
+  its own inline `<script>` and `<style>` blocks allowed by its hash, so a page can be one file. An
+  inline handler (`onclick=`) or `style=` attribute is refused, as on a strict host.
+- `--target` is what the page may open (a NAME ending in `*` matches by prefix; the default is the
+  example hosts': `dev-*`, `embed-*` and prod-ssh), and `--user` whom its sessions are for.
+- `just dev-restart` leaves it serving: the backend reads the dev principal's new key by itself
+  (the SDK does, at the server's first 401).
+
+STATE is `just dev-embed`'s state directory (the default: SALSA_STATE_DIR, else the slot's
+`~/.local/state/salsa[-slotN]`, under XDG_STATE_HOME when that is set). embed-page fails, serving
+nothing, when DIR has no index.html, when no `just dev-embed` runs on STATE (plain `just dev-ssh`
+lists no origin), or when the origin's port is taken. It prints `embed-page: URL …` once it
+listens, then a line per ticket request, as the plain example does.
+
+  embed-page --list-origin PORT    (the recipe's: stdin's `[embed]` table, with
+                                    http://localhost:PORT added to its origins)
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import importlib.machinery
+import importlib.util
+import os
+import re
+import signal
+import socket
+import sys
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+HERE = Path(__file__).resolve().parent
+SERVE = HERE.parents[1] / "web" / "examples" / "plain" / "serve.py"
+# The file in the state directory that holds the origin `just dev-embed` listed for a page.
+ORIGIN_FILE = "dev-embed-page"
+# The example hosts' targets on `just dev-embed`.
+TARGETS = ["dev-*", "embed-*", "prod-ssh"]
+TYPES = {
+    ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
+    ".json": "application/json", ".map": "application/json", ".wasm": "application/wasm", ".svg": "image/svg+xml",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+    ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2",
+}
+ORIGINS = re.compile(r"^origins = \[(.+)\]$", re.M)
+INLINE = {
+    "script-src": re.compile(r"<script\b([^>]*)>(.*?)</script>", re.S | re.I),
+    "style-src": re.compile(r"<style\b([^>]*)>(.*?)</style>", re.S | re.I),
+}
+ATTR = re.compile(r"""\b(src|type)\s*=\s*["']?([^"'\s>]*)""", re.I)
+
+
+class Refused(Exception):
+    """What embed-page can't do, in a line for the person who ran it."""
+
+
+def plain():
+    """web/examples/plain/serve.py: the backend this serves a page with."""
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("salsa_plain_serve", str(SERVE))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        loader.exec_module(module)
+    except ImportError as e:
+        raise Refused(f"the plain example's backend ({SERVE}) doesn't load: {e} (run embed-page in the dev shell: nix develop -c …)") from e
+    return module
+
+
+def list_origin(table: str, port: int) -> str:
+    """`[embed]`'s table with http://localhost:PORT among its origins: for `just dev-embed`."""
+    if len(ORIGINS.findall(table)) != 1:
+        raise Refused("--list-origin: stdin has no one `origins = [...]` line (embed-hosts.ts toml's [embed] table)")
+    origin = f'"http://localhost:{port}"'
+    return ORIGINS.sub(lambda m: m.group(0) if origin in m.group(1).split(", ") else f"origins = [{m.group(1)}, {origin}]", table)
+
+
+def state_dir(given: str | None) -> Path:
+    """`just dev-embed`'s state directory: --state-dir, SALSA_STATE_DIR, or the slot's default."""
+    if given or os.environ.get("SALSA_STATE_DIR"):
+        return Path(given or os.environ["SALSA_STATE_DIR"])
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    slot = os.environ.get("SALSA_SLOT", "")
+    return base / (f"salsa-slot{slot}" if slot else "salsa")
+
+
+def listed_port(state: Path) -> int:
+    """The port of the origin `just dev-embed` on `state` listed for a page."""
+    try:
+        origin = (state / ORIGIN_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        raise Refused(
+            f"no just dev-embed runs on {state} (it has no {ORIGIN_FILE}): start it (tools/harness/term start emb -- just dev-embed), "
+            "or name its state directory, which it prints (--state-dir, or SALSA_STATE_DIR)"
+        ) from None
+    url = urlsplit(origin)
+    if url.scheme != "http" or url.hostname != "localhost" or url.port is None or url.path:
+        raise Refused(f"{state / ORIGIN_FILE} holds {origin!r}, not an origin http://localhost:PORT")
+    return url.port
+
+
+def page_csp(serve, html: str, authority: str) -> str:
+    """The plain example's policy for `html`, with the page's own inline scripts and styles allowed
+    by their hashes (the example allows its import map so)."""
+    policy = serve.csp(html, authority)
+    for directive, block in INLINE.items():
+        hashes = []
+        for attrs, text in block.findall(html):
+            attr = {name.lower(): value.lower() for name, value in ATTR.findall(attrs)}
+            if "src" in attr or attr.get("type") == "importmap" or not text.strip():
+                continue
+            hashes.append(f"'sha256-{base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()}'")
+        if hashes:
+            had = policy
+            policy = policy.replace(f"{directive} 'self'", f"{directive} 'self' {' '.join(dict.fromkeys(hashes))}", 1)
+            if policy == had:
+                raise Refused(f"the plain example's policy has no `{directive} 'self'` to add the page's inline blocks to: {had}")
+    return policy
+
+
+def page_host(serve):
+    class PageHost(serve.Host):
+        """The plain example's host for a directory read at each request."""
+
+        def __init__(self, agent_file: str, port: int, targets: list[str], user: str, page: Path) -> None:
+            super().__init__(agent_file, port, targets, user, page)
+            self.url = self.clients[0].url
+            self.authority = urlsplit(self.url).netloc
+
+        def file(self, path: str) -> Path | None:
+            """The file of the page's directory that `path` names, as it is now."""
+            parts = [unquote(p) for p in path.split("/") if p]
+            if parts[:1] == ["api"] or any(p in (".", "..") or "/" in p or "\\" in p or "\0" in p for p in parts):
+                return None
+            f = self.page.joinpath(*parts)
+            if f.is_dir():
+                f = f / "index.html"
+            elif not f.is_file() and parts and not f.suffix:
+                f = f.with_name(f.name + ".html")
+            return f if f.is_file() else None
+
+    return PageHost
+
+
+def page_handler(serve, host):
+    class Handler(serve.handler(host)):
+        server_version = "embed-page"
+
+        def do_GET(self) -> None:  # noqa: N802
+            path = urlsplit(self.path).path
+            f = host.file(path)
+            if f is None and path != "/":
+                super().do_GET()  # the packages' files and the backend's routes
+                return
+            try:
+                if f is None:
+                    raise FileNotFoundError(f"{host.page} has no index.html now")
+                body = f.read_bytes()
+                kind = TYPES.get(f.suffix.lower(), "application/octet-stream")
+                headers = {"Content-Security-Policy": page_csp(serve, body.decode("utf-8", "replace"), host.authority)} if f.suffix.lower() == ".html" else None
+            except OSError as e:
+                self.json(404, serve.error("not_found", str(e)))
+                return
+            self.send(200, body, kind, headers)
+
+    return Handler
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="embed-page", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                usage="embed-page DIR [--target NAME]... [--user USER] [--state-dir STATE]")
+    p.add_argument("dir", nargs="?", metavar="DIR")
+    p.add_argument("--target", action="append", metavar="NAME")
+    p.add_argument("--user", default="demo@page.example")
+    p.add_argument("--state-dir", metavar="STATE")
+    p.add_argument("--list-origin", type=int, metavar="PORT", help=argparse.SUPPRESS)
+    a = p.parse_args()
+    try:
+        if a.list_origin is not None:
+            if a.dir is not None or not 0 < a.list_origin < 65536:
+                raise Refused("--list-origin takes a TCP port, and nothing else")
+            sys.stdout.write(list_origin(sys.stdin.read(), a.list_origin))
+            return 0
+        if a.dir is None:
+            print(f"embed-page: which directory? \n{p.format_usage().rstrip()} (embed-page --help says more)", file=sys.stderr)
+            return 2
+        return serve_page(Path(a.dir), a.target or TARGETS, a.user, state_dir(a.state_dir))
+    except Refused as e:
+        print(f"embed-page: {e}", file=sys.stderr)
+        return 1
+
+
+def serve_page(page: Path, targets: list[str], user: str, state: Path) -> int:
+    if not (page / "index.html").is_file():
+        raise Refused(f"{page} has no index.html: it serves a directory, whose index.html is the page")
+    page = page.resolve()
+    port = listed_port(state)
+    agent_file = state / "dev-agent.json"
+    serve = plain()
+    try:
+        host = page_host(serve)(str(agent_file), port, targets, user, page)
+    except serve.SalsaError as e:
+        raise Refused(f"the dev principal's agent file can't be used ({e}): is just dev-embed running on {state}?") from e
+    try:
+        url = urlsplit(host.url)
+        try:
+            socket.create_connection((url.hostname, url.port), timeout=5).close()
+        except OSError as e:
+            raise Refused(f"no server answers at {host.url} ({e}): {state / ORIGIN_FILE} is left from a just dev-embed that was killed; start it again") from e
+        try:
+            server = serve.ThreadingHTTPServer(("127.0.0.1", port), page_handler(serve, host))
+        except OSError as e:
+            raise Refused(f"{host.origin} can't be served ({e}): is an embed-page running on it already? (ss -ltnp 'sport = :{port}' names who)") from e
+        server.daemon_threads = True
+
+        def stop(*_: object) -> None:
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, stop)
+        print(f"embed-page: {host.origin}/ is {page}, read at each request, as the dev principal of {host.url} (targets {' '.join(targets)})", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+    finally:
+        host.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

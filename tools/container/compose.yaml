@@ -1,0 +1,30 @@
+# Salsa in one container (docs/guides/operator.md, "Salsa in a container"): in this file's
+# directory, `docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json` once, then
+# `docker compose up -d --wait`, then `docker compose logs salsa | grep 'first run: open'` for the
+# first-run link.
+services:
+  salsa:
+    image: merameclabs/salsa:latest
+    restart: unless-stopped
+    # A read-only root, no capability and no new privileges: Salsa writes only its volume, and
+    # needs none of what these take away ("The full sandbox").
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Docker's default seccomp profile, and unshare for the sandbox's own user and network
+      # namespaces ("The full sandbox"). Without this line Salsa runs all the same, with less.
+      - seccomp=salsa-seccomp.json
+    environment:
+      # The URL browsers use. For another port, change it here and the host's port (the first
+      # number) below; for others, see "For others".
+      SALSA_PUBLIC_URL: http://localhost:8443
+    ports:
+      # The Docker host's loopback alone: Salsa serves http://localhost to the host, and refuses
+      # a connection from the network. For a server others use, see "For others".
+      - "127.0.0.1:8443:8443/tcp"
+      - "127.0.0.1:8443:8443/udp"
+    volumes:
+      - salsa:/var/lib/salsa
+volumes:
+  salsa:

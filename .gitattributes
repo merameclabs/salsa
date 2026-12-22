@@ -1,0 +1,7 @@
+# The REST clients that sdk/python/gen.py writes from api/openapi.json (`just sdk-gen`) merge by
+# regenerating them: where two branches both change the spec and it merges cleanly, the merge writes
+# the clients from the merged spec, as `just sdk-gen` would, instead of stopping on a conflict. The
+# driver is tools/merge-sdk/merge-sdk; git's config defines it (`tools/merge-sdk/merge-sdk
+# --install`, run once in a clone), and a clone without it merges the clients as text.
+sdk/python/src/salsa_sdk/api.py merge=salsa-sdk
+web/packages/api/src/api.ts merge=salsa-sdk

@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+"""Keeps a checkout's cargo `target/` in bounds. Run it before a build, or between two pieces of
+work in a checkout; `just gate` runs it before its builds (the check `00.target.sweep`).
+
+    tools/sweep/sweep-target [--dry-run] [--cap-gb N] [TARGET]   # TARGET: ./target
+
+Cargo never deletes what it built under an old hash: a change to Cargo.lock, the toolchain or a
+feature set leaves a whole new copy of every crate above it, and the old ones stay. Left alone,
+a long-lived checkout's target/ grows without bound, most of it such copies.
+
+1. **Stale test binaries:** an executable in a `deps/` directory more than 6 hours older than the
+   newest one of the same name. A new hash means a new change (its own Cargo.lock and
+   features), and a change is worked on for a few hours, so an older copy is an earlier change's.
+   A binary is a leaf: if one was still wanted, only it is linked again. The binaries one build
+   makes are minutes apart, so they all stay.
+2. **Stale incremental caches** (`incremental/<crate>-<hash>/`: debug's, and release's, which
+   `00.build.release` makes before a merge), by the same rule. Without one, the
+   next compile of that crate is a full one, and nothing else is rebuilt.
+3. **The cap:** if target/ is still over `--cap-gb` (60), it is
+   brought under it by the step that costs least, each only when the one before wasn't enough:
+   - **What the newest builds don't read** (`unread`) goes, libraries too, and nothing is built
+     again for it.
+     Cargo records each thing it builds (a unit: a library, a binary, a test, a build script) in
+     `.fingerprint/<package>-<hash>/`, with the units it was built from. A unit that nothing was
+     built from is a root: a test, a binary, a crate that clippy checked. Two units are twins
+     when they are the same package, target, profile and features under two hashes. A root is
+     replaced when a twin of it was built after it: the same test or binary, built again from
+     other units. So is a root that shares a unit with a replaced root, when that unit has a
+     twin built more than 6 hours after the root was: it is left over from an earlier change's
+     build (a test that is no more, a dev recipe's binary that no later change built), and would
+     be built again before it is used. What no root that is left was built from, directly or
+     through others, goes: its files in `deps/`, its `build/` directory, its fingerprint and
+     its incremental cache (the one of its crate that was written as it was built). With the
+     workspace's one build (crates/salsa-workspace-hack) a change to Cargo.lock is a new hash
+     for every crate of the workspace, so an earlier change's copies are whole trees of libraries
+     that no test binary's age shows.
+     Two builds that take turns in one tree are not each other's replacement: the tests' and the
+     dev recipes', or `--workspace`'s and `-p salsa-dev`'s, each build salsa-edge and what is
+     above it for themselves (salsa-control's `test-support` is on where salsa-edge's tests are
+     built, and nowhere else). Only what both build is a twin there: `salsa`, which cargo
+     builds for the tests that run it, and a test that both commands name. Of those the older
+     is replaced, and stays all the same when what it was built from is all still read, one of
+     those units beside a twin that is read too: the tests' `salsa` does beside a dev recipe's
+     newer one. A dev recipe's binaries that the tests' were built after go with their own four
+     libraries (1.5 GB), and the next dev recipe builds those again. Nor are two units of one
+     key twins when they were built the same way from the same units: they are one build under
+     two hashes, as clippy's wrapper makes of a workspace crate's build script. A change that
+     shows only in a hash (a workspace crate's own version) looks like that, and its old copies
+     stay for the steps below.
+   - The test binaries and incremental caches that aren't the newest of their name (`older
+     copies`) go, whatever their age: the oldest first, and only until target/ is under the cap.
+     A build that needs one finds its libraries there, links its binary again and compiles that
+     crate in full once. (What the newest builds read is 25 to 32 GB of a checkout, 9 to 14 of it
+     incremental caches, a crate's library, its tests and clippy's check of each having one:
+     at a cap of 32 this step is what a build with more of them than usual needs.)
+   - Every incremental cache goes, the newest too: without them the next compile of each of the
+     workspace's crates is a full one, while what it depends on stays built.
+   - It is removed whole, and the next build is a full one.
+
+It sweeps only while no cargo builds in target/: it holds cargo's own locks of each build directory
+(`.cargo-lock`, `.cargo-build-lock`, `.cargo-artifact-lock`) while it reads and removes, and with
+one of them held it says so and removes nothing. So it can run while a checkout is being worked on:
+`00.target.sweep`, the first step of a `just gate` that builds, sweeps the checkout, so
+that work that builds the workspace again loses the copy before it at its next check.
+
+It prints one line: over the cap, how far it had to go, what is free on the disk after it
+(`… GB free on the disk`), then what each step freed (`unread`, `older copies`, `every cache`,
+`the rest`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+GRACE = 6 * 3600  # seconds: how much older than the newest of its name a stale copy is
+NEAR = 60  # seconds: how far an incremental cache's last write may be from its unit's build
+CAP_GB = 60
+EXE = re.compile(r"^(.+)-[0-9a-f]{16}$")
+HASHED = re.compile(r"-([0-9a-f]{16})(?:\.|$)")
+# A unit's file in its fingerprint directory, as cargo names it: what rustc compiled (`lib-NAME`,
+# `test-integration-test-NAME`, `build-script-build-script-build`), or a build script's run.
+UNIT = re.compile(r"^(test-|doc-|run-)?(?:lib|bin|integration-test|example|bench|build-script)-(.+)$")
+# deps/ and incremental/ sit under a profile, a target triple's profile, or cargo-fuzz's.
+DEPTHS = ("*", "*/*", "*/*/*")
+# The locks cargo holds (flock) in a build directory while it builds there: `.cargo-lock` shared,
+# the other two exclusive (cargo 1.99).
+LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
+
+
+def size(path: Path) -> int:
+    """Bytes on disk under `path`, each hard-linked file once."""
+    seen, total = set(), 0
+    for top, _, files in os.walk(path):
+        for name in files:
+            try:
+                st = os.lstat(os.path.join(top, name))
+            except OSError:
+                continue
+            if (st.st_dev, st.st_ino) not in seen:
+                seen.add((st.st_dev, st.st_ino))
+                total += st.st_blocks * 512
+    return total
+
+
+def stale(entries: list[tuple[str, float, Path]], grace: float = GRACE) -> list[Path]:
+    """Of (name, mtime, path) entries, those more than `grace` older than the newest of their name."""
+    newest: dict[str, float] = {}
+    for name, mtime, _ in entries:
+        newest[name] = max(newest.get(name, mtime), mtime)
+    return [path for name, mtime, path in entries if mtime < newest[name] - grace]
+
+
+def binaries(target: Path, grace: float = GRACE) -> list[Path]:
+    out = []
+    for depth in DEPTHS:
+        for deps in target.glob(f"{depth}/deps"):
+            entries = []
+            for e in os.scandir(deps):
+                m = EXE.match(e.name)
+                if m and e.is_file(follow_symlinks=False):
+                    st = e.stat(follow_symlinks=False)
+                    if st.st_mode & 0o111:
+                        entries.append((m.group(1), st.st_mtime, Path(e.path)))
+            out += stale(entries, grace)
+    return out
+
+
+def caches_of(inc: Path) -> list[tuple[str, float, Path]]:
+    """The incremental caches in an `incremental/` directory: (crate, mtime, path)."""
+    return [(e.name.rsplit("-", 1)[0], e.stat(follow_symlinks=False).st_mtime, Path(e.path))
+            for e in os.scandir(inc) if "-" in e.name and e.is_dir(follow_symlinks=False)]
+
+
+def incremental(target: Path, grace: float = GRACE) -> list[Path]:
+    out = []
+    for depth in DEPTHS:
+        for inc in target.glob(f"{depth}/incremental"):
+            out += stale(caches_of(inc), grace)
+    return out
+
+
+class Unit:
+    """One thing cargo built, as its fingerprint records it."""
+
+    def __init__(self, profile: Path, home: Path, name: str, key: tuple, how: tuple, built: float,
+                 print_: str | None, wants: list[tuple]):
+        self.profile, self.home, self.name, self.key, self.how, self.built = profile, home, name, key, how, built
+        self.print, self.wants = print_, wants  # its fingerprint; (which dependency, its fingerprint) for each
+        self.reads: list[Unit] = []
+        self.read = False  # something on disk was built from it
+        self.twin = float("-inf")  # when the newest other build of its key was built
+
+
+class Unreadable(Exception):
+    """Cargo's fingerprints aren't as this reads them: the step that needs them is left out."""
+
+
+class Units:
+    """Every unit under a target/, each with the units it was built from (`reads`)."""
+
+    def __init__(self, target: Path):
+        self.all: list[Unit] = []
+        try:
+            for depth in DEPTHS:
+                for prints in target.glob(f"{depth}/.fingerprint"):
+                    for home in os.scandir(prints):
+                        if home.is_dir(follow_symlinks=False):
+                            self.all += [self.unit(prints, home, f) for f in os.scandir(home.path)
+                                         if f.name.endswith(".json")]
+        except (OSError, ValueError, LookupError, TypeError, OverflowError) as e:
+            raise Unreadable(f"{type(e).__name__}: {e}") from e
+        self.by_print: dict[str, list[Unit]] = {}
+        for u in self.all:
+            if u.print:
+                self.by_print.setdefault(u.print, []).append(u)
+        found = wanted = 0
+        for u in self.all:
+            for _, want in u.wants:
+                wanted += 1
+                found += want in self.by_print
+                for dep in self.by_print.get(want, ()):
+                    u.reads.append(dep)
+                    dep.read = True
+        # A unit built again leaves the record of what was built from it behind: a few don't resolve.
+        # When most don't, the records aren't what this takes them for.
+        if found * 2 < wanted:
+            raise Unreadable(f"{wanted - found} of {wanted} units that others were built from aren't found")
+        self.sames: dict[tuple[int, int], bool] = {}
+
+    @staticmethod
+    def unit(prints: Path, home: os.DirEntry, f: os.DirEntry) -> Unit:
+        j = json.loads(Path(f.path).read_text())
+        # What it is (twins share it), and how it was built besides what it was built from.
+        key = (prints, home.name.rpartition("-")[0], f.name[:-5],
+               *(json.dumps(j[n], sort_keys=True) for n in ("target", "profile", "path", "features")))
+        how = tuple(json.dumps(j.get(n), sort_keys=True)
+                    for n in ("rustc", "rustflags", "config", "compile_kind", "declared_features"))
+        wants = [((dep[0], dep[1]), int(dep[3]).to_bytes(8, "little").hex()) for dep in j["deps"]]
+        try:
+            # The unit's own fingerprint, written when its build ended. Cargo removes it before it
+            # builds the unit again: one whose build failed has none, and is a root as old as its record.
+            built, print_ = os.stat(f.path[:-5]).st_mtime, Path(f.path[:-5]).read_text().strip()
+        except FileNotFoundError:
+            built, print_ = f.stat().st_mtime, None
+        return Unit(prints.parent, Path(home.path), f.name[:-5], key, how, built, print_, wants)
+
+    def same(self, a: Unit, b: Unit) -> bool:
+        """Whether two units of one key are one build under two hashes, as clippy's wrapper makes of a
+        workspace crate's build script and proc macro beside the tests' build of them: each was
+        built the same way from the same units, or from units that are the same in this sense."""
+        if a is b:
+            return True
+        pair = (id(a), id(b)) if id(a) < id(b) else (id(b), id(a))
+        if pair not in self.sames:
+            self.sames[pair] = a.key == b.key and a.how == b.how and len(a.wants) == len(b.wants) and all(
+                dep_a == dep_b and (want_a == want_b or any(
+                    self.same(x, y) for x in self.by_print.get(want_a, ()) for y in self.by_print.get(want_b, ())))
+                for (dep_a, want_a), (dep_b, want_b) in zip(a.wants, b.wants))
+        return self.sames[pair]
+
+    def current(self) -> set[Unit]:
+        """The units the newest builds read: the roots that no later build has replaced, and what
+        they were built from."""
+        by_key: dict[tuple, list[Unit]] = {}
+        for u in self.all:
+            by_key.setdefault(u.key, []).append(u)
+        replaced: list[Unit] = []
+        for twins in by_key.values():
+            for u in twins:
+                others = [v for v in twins if not self.same(u, v)]
+                u.twin = max((v.built for v in others), default=float("-inf"))
+                if not u.read and u.twin > u.built:
+                    replaced.append(u)  # the same test or binary was built again, from other units
+
+        def closure(roots: list[Unit]) -> set[Unit]:
+            seen: set[Unit] = set()
+            todo = list(roots)
+            while todo:
+                u = todo.pop()
+                if u not in seen:
+                    seen.add(u)
+                    todo += u.reads
+            return seen
+
+        # A root is left over from a build that was replaced when it shares a unit with a replaced
+        # root, and that unit has a twin built more than GRACE after the root: an earlier change's.
+        doubt = {r: [u for u in closure([r]) if u.twin > r.built + GRACE]
+                 for r in self.all if not r.read and r not in replaced}
+        old: set[Unit] = set()
+        more = replaced
+        while more:
+            for r in more:
+                doubt.pop(r, None)
+            old |= closure(more)
+            more = [r for r, units in doubt.items() if any(u in old for u in units)]
+        live = closure(list(doubt))
+        # A replaced root is the other of two builds that take turns (the `salsa` the tests run,
+        # beside a dev recipe's) when what it was built from is all still read, and one of those
+        # units beside a twin of it that is read too: it needs nothing but itself, and stays.
+        turns = lambda u: any(v in live and not self.same(u, v) for v in by_key[u.key])
+        return live | {r for r in self.all if not r.read and all(u in live for u in r.reads) and any(map(turns, r.reads))}
+
+
+def unread(target: Path) -> tuple[list[Path], list[Path], int]:
+    """What the current units don't need: files, directories, and how many units' they are."""
+    units = Units(target)
+    all_, live = units.all, units.current()
+    alive = {u.home for u in live}
+    dead = {u.home for u in all_} - alive
+    files: list[Path] = []
+    dirs: list[Path] = sorted(dead)
+    for profile in sorted({u.profile for u in all_}):
+        # A hash is one unit's: the files in deps/ that carry it, and its directory in build/.
+        keep = {e.name.rpartition("-")[2] for e in os.scandir(profile / ".fingerprint")
+                if Path(e.path) not in dead}
+        gone = {home.name.rpartition("-")[2]: home.name for home in dead if home.parent.parent == profile}
+        for name, hashed in gone.items():
+            if name not in keep and (profile / "build" / hashed).is_dir():
+                dirs.append(profile / "build" / hashed)
+        for sub in ("deps", "examples"):
+            if (profile / sub).is_dir():
+                for e in os.scandir(profile / sub):
+                    m = HASHED.search(e.name)
+                    if m and m.group(1) in gone and m.group(1) not in keep and e.is_file(follow_symlinks=False):
+                        files.append(Path(e.path))
+        # An incremental cache is the unit's that rustc compiled into it: the one of its crate built
+        # at the cache's last write (the 233 caches of one whole build were written 0 to 8 s
+        # before their unit's fingerprint). It goes with a unit that isn't current, and one
+        # with no unit near it stays: a build that failed wrote it last.
+        if (profile / "incremental").is_dir():
+            of_crate: dict[str, list[Unit]] = {}
+            for u in all_:
+                m = UNIT.match(u.name)
+                if u.profile == profile and m and m.group(1) in (None, "test-"):
+                    of_crate.setdefault(m.group(2).replace("-", "_"), []).append(u)
+            for crate, mtime, path in caches_of(profile / "incremental"):
+                unit = min(of_crate.get(crate, ()), key=lambda u: abs(u.built - mtime), default=None)
+                if unit and unit not in live and abs(unit.built - mtime) <= NEAR:
+                    dirs.append(path)
+    return files, dirs, len(dead)
+
+
+def hold(target: Path) -> tuple[list[int], str]:
+    """Takes cargo's locks of every build directory under target/, as a build of its own would, so
+    that no cargo builds there while they are held (a cargo that starts meanwhile waits for them).
+    Returns the open locks (they are let go when the process ends), and the first that another
+    holds ('' when none is: then it holds none)."""
+    held: list[int] = []
+    for depth in DEPTHS:
+        for name in LOCKS:
+            for path in sorted(target.glob(f"{depth}/{name}")):
+                fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+                held.append(fd)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    for fd in held:
+                        os.close(fd)
+                    return [], str(path.relative_to(target))
+    return held, ""
+
+
+def gb(n: int) -> str:
+    return f"{n / 1e9:.1f} GB"
+
+
+def disk(target: Path) -> str:
+    """What is free on target/'s disk, after the sweep (parallel checkouts share it)."""
+    where = target if target.exists() else target.parent
+    return f"{shutil.disk_usage(where).free / 1e9:.0f} GB free on the disk"
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("target", nargs="?", default="target")
+    ap.add_argument("--cap-gb", type=float, default=CAP_GB)
+    ap.add_argument("--dry-run", action="store_true", help="say what would go, and remove nothing")
+    args = ap.parse_args(argv)
+    target = Path(args.target)
+    if not target.is_dir():
+        print(f"{target}/: none yet")
+        return 0
+    _held, busy = hold(target)
+    if busy:
+        print(f"{target}/: cargo is building in it ({busy} is held): nothing swept; {disk(target)}")
+        return 0
+    would = "would free" if args.dry_run else "freed"
+    gone: set[Path] = set()  # what has gone, or would have
+    inside: dict[Path, int] = {}  # a directory's bytes that have
+
+    def remove(files: list[Path], dirs: list[Path]) -> int:
+        """Removes these files (a binary's dep-info with it) and directories, and returns their
+        bytes. With --dry-run it removes nothing."""
+        freed = 0
+        for path in files + dirs:
+            above = list(path.parents)
+            if path in gone or any(p in gone for p in above):
+                continue
+            try:
+                st = path.lstat()
+            except FileNotFoundError:  # a binary's dep-info, which went with it
+                continue
+            if path.is_dir() and not path.is_symlink():
+                # In a dry run, what went from inside it before is still there: it isn't counted twice.
+                bytes_ = size(path) - (inside.get(path, 0) if args.dry_run else 0)
+                if not args.dry_run:
+                    shutil.rmtree(path, ignore_errors=True)
+            else:
+                bytes_ = st.st_blocks * 512 if st.st_nlink == 1 else 0  # a binary cargo linked beside deps/ stays
+                if not args.dry_run:
+                    path.unlink(missing_ok=True)
+                    path.with_name(path.name + ".d").unlink(missing_ok=True)
+            gone.add(path)
+            for p in above:
+                inside[p] = inside.get(p, 0) + bytes_
+            freed += bytes_
+        return freed
+
+    cap = args.cap_gb * 1e9
+    exes, caches = binaries(target), incremental(target)
+    stale_ = remove(exes, caches)
+    left = size(target) - (stale_ if args.dry_run else 0)
+    if left <= cap:
+        if exes or caches:
+            print(f"{target}/: {would} {gb(stale_)} ({len(exes)} stale test binaries, {len(caches)} stale incremental "
+                  f"caches); {gb(left)} left; {disk(target)}")
+        else:
+            print(f"{target}/: nothing stale; {gb(left)}; {disk(target)}")
+        return 0
+    # Over the cap. The line says first how far it had to go, then what each step freed.
+    was = left + stale_
+    steps = [f"stale {gb(stale_)} ({len(exes)} binaries, {len(caches)} caches)"] if exes or caches else []
+
+    def say(how: str) -> int:
+        print(f"{target}/: {gb(was)}, over the {args.cap_gb:g} GB cap: {would} {gb(was - left)}{how}; {disk(target)}: "
+              f"{', '.join(steps)}")
+        return 0
+
+    # First what the newest builds don't read, which costs no build.
+    try:
+        files, dirs, count = unread(target)
+        freed = remove(files, dirs)
+        left -= freed
+        steps.append(f"unread {gb(freed)} ({count} units)")
+    except Unreadable as e:
+        steps.append(f"unread: cargo's fingerprints aren't read ({str(e)[:60]})")
+    if left <= cap:
+        return say(f" that the newest builds don't read; {gb(left)} left")
+    # Then the copies that aren't the newest of their name (rules 1 and 2 with no grace), the
+    # oldest first and only until it fits: what is left by now is mostly what the newest builds
+    # read, a crate's caches for its library, its tests and clippy's check of each among it.
+    older = sorted((p.lstat().st_mtime, str(p), cache) for cache, found in ((False, binaries(target, 0)), (True, incremental(target, 0)))
+                   for p in found if p not in gone)
+    freed, count = 0, [0, 0]
+    for _, path, cache in older:
+        if left - freed <= cap:
+            break
+        freed += remove([], [Path(path)]) if cache else remove([Path(path)], [])
+        count[cache] += 1
+    left -= freed
+    steps.append(f"older copies {gb(freed)} ({count[0]} binaries, {count[1]} caches)")
+    if left <= cap:
+        return say(f", older copies too; {gb(left)} left")
+    # Then every incremental cache that is left.
+    freed = remove([], [p for depth in DEPTHS for p in target.glob(f"{depth}/incremental") if p.is_dir()])
+    left -= freed
+    steps.append(f"every cache {gb(freed)}")
+    if left <= cap:
+        return say(f", every incremental cache too; {gb(left)} left, and the next compile of each crate is a full one")
+    if not args.dry_run:
+        shutil.rmtree(target, ignore_errors=True)
+    steps.append(f"the rest {gb(left)}")
+    left = 0
+    return say(", all of it: the next build is a full one")
+
+
+if __name__ == "__main__":
+    sys.exit(main(argv=sys.argv[1:]))

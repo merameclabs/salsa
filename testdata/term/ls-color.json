@@ -1,0 +1,5 @@
+{
+  "cols": 80,
+  "rows": 24,
+  "description": "ls -la --color=always over files, directories, links and a fifo"
+}

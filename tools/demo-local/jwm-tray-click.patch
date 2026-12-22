@@ -1,0 +1,17 @@
+The local demo's window manager (tools/demo-local/jwm.nix applies this to nixpkgs' jwm 2.4.6).
+
+A press on the bar (the tray) discards every button event queued behind it, the release too. A
+tray button runs its command on the release, so a click whose release arrives with its press
+(an agent's left_click over VNC or RDP, xdotool's click) mostly opened nothing. Without the
+discard, the press grabs the pointer as before, and the release that follows reaches the button.
+
+--- a/src/tray.c
++++ b/src/tray.c
+@@ -739,7 +739,6 @@
+       const int x = event->x - cp->x;
+       const int y = event->y - cp->y;
+       const int mask = event->button;
+-      DiscardButtonEvents();
+       (cp->ProcessButtonPress)(cp, x, y, mask);
+    }
+ }

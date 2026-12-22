@@ -1,0 +1,359 @@
+//! The edge ⇄ `salsa encode` channel ([`Channel::Encode`](crate::Channel::Encode)): `salsa
+//! encode`'s fd 3. The edge sends only these fixed messages: `salsa encode`
+//! never receives a byte the target sent. Its access units go to the edge, never through
+//! `salsa frame`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Message;
+
+/// The edge ⇄ `salsa encode` channel's version. Version 2 added the rungs: [`Rung`],
+/// [`Level`], [`ToEncode::Start`] and [`ToEncode::Stop`], and `rung` on every per-rung message.
+/// Version 3 added [`FromEncode::Config`]'s `color` ([`VideoColor`]). Version 4
+/// added [`ToEncode::Input`]. Version 5
+/// added [`ToEncode::Rate`]. Version 6 added
+/// [`FromEncode::Frame`]'s `layer`. The GPU encode broker
+/// speaks this channel too, one per attached session.
+pub const ENCODE_IPC_VERSION: u32 = 6;
+
+/// How a stream's YUV maps to RGB, which the edge copies into each slot's
+/// SWP `VideoConfig.color`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VideoColor {
+    /// BT.709 at full range, sRGB's VUI: `salsa encode`'s.
+    #[default]
+    Bt709Full,
+    /// BT.601 (SMPTE 170M) at limited range: NVENC's conversion of RGB input, and the GPU
+    /// broker's software stand-in's.
+    Bt601Limited,
+}
+
+impl VideoColor {
+    /// Its name in SWP and the stats: `bt709-full` or `bt601-limited`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bt709Full => "bt709-full",
+            Self::Bt601Limited => "bt601-limited",
+        }
+    }
+}
+
+/// A desktop session's encoders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Rung {
+    /// The opener's own: fitted into [`NATIVE_BOX`], one temporal layer, every picture while a
+    /// person gives input ([`ToEncode::Input`]), else at most 15 access units a second of text;
+    /// on a link its `Rate` holds under the rule, `salsa encode` may make fewer pictures, then a
+    /// smaller one (a new `Config`).
+    Native,
+    /// Shared by every other V viewer: fitted into [`WATCH_BOX`], at most 30 access units a
+    /// second (15 at [`Level::HalfRate`]), three temporal layers (two on NVENC).
+    Watch,
+}
+
+impl Rung {
+    pub const ALL: [Rung; 2] = [Rung::Native, Rung::Watch];
+
+    /// Its place in [`Rung::ALL`], for per-rung arrays.
+    pub fn index(self) -> usize {
+        match self {
+            Self::Native => 0,
+            Self::Watch => 1,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Watch => "watch",
+        }
+    }
+
+    /// The box its picture is fitted into, landscape.
+    pub fn fit_box(self) -> (u16, u16) {
+        match self {
+            Self::Native => NATIVE_BOX,
+            Self::Watch => WATCH_BOX,
+        }
+    }
+}
+
+/// A started rung's rate. The native rung runs at [`Level::Full`] only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Level {
+    /// The watch rung: at most 30 access units a second, at the bitrate rule's rate for its size.
+    Full,
+    /// The watch rung: at most 15 a second, at half that bitrate.
+    HalfRate,
+}
+
+impl Level {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::HalfRate => "half_rate",
+        }
+    }
+
+    /// The watch rung's access units a second at this level.
+    pub const fn fps(self) -> u32 {
+        match self {
+            Self::Full => 30,
+            Self::HalfRate => 15,
+        }
+    }
+}
+
+/// The pixels a second one encode unit stands for: 640 × 360 at 30 frames a second.
+pub const UNIT: u64 = 640 * 360 * 30;
+
+/// The encode units a stream costs: cost(w, h, fps) = max(1, ⌈w · h · fps /
+/// 6,912,000⌉). The edge's frame budget counts them, and `salsa gpu bench` reports them.
+pub fn cost(width: u16, height: u16, fps: u32) -> u32 {
+    let pixels = u64::from(width) * u64::from(height) * u64::from(fps);
+    pixels.div_ceil(UNIT).max(1) as u32
+}
+
+/// The native rung's box: H.264's largest picture, 3840 × 2160.
+pub const NATIVE_BOX: (u16, u16) = (3840, 2160);
+/// The watch rung's box: 1920 × 1080.
+pub const WATCH_BOX: (u16, u16) = (1920, 1080);
+
+/// How a surface becomes an encoded picture (the whole-factor fit; it is here, with
+/// the box a parameter, so that the edge's frame budget knows a rung's picture before the rung
+/// starts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Geometry {
+    /// The surface.
+    pub width: u16,
+    pub height: u16,
+    /// The scale: each picture pixel is the mean of an f × f block.
+    pub scale: u16,
+    /// The picture: ⌈W / f⌉ × ⌈H / f⌉.
+    pub picture_width: u16,
+    pub picture_height: u16,
+    /// The encoded frame: the picture padded to even sides, and to at least 16 × 16.
+    pub coded_width: u16,
+    pub coded_height: u16,
+}
+
+impl Geometry {
+    /// A `width` × `height` surface's on the native rung: fitted into [`NATIVE_BOX`].
+    pub fn of(width: u16, height: u16) -> Self {
+        Self::fit(width, height, NATIVE_BOX)
+    }
+
+    /// A `width` × `height` surface's in `fit_box` (landscape; upright, W < H, takes it turned):
+    /// the smallest integer f ≥ 1 that fits ⌈W / f⌉ × ⌈H / f⌉ in it.
+    pub fn fit(width: u16, height: u16, fit_box: (u16, u16)) -> Self {
+        let (long, short) = (u32::from(fit_box.0), u32::from(fit_box.1));
+        let (bw, bh) = if width >= height {
+            (long, short)
+        } else {
+            (short, long)
+        };
+        let (w, h) = (u32::from(width), u32::from(height));
+        let scale = (1..)
+            .find(|f| w.div_ceil(*f) <= bw && h.div_ceil(*f) <= bh)
+            .expect("f = W fits");
+        let (pw, ph) = (w.div_ceil(scale), h.div_ceil(scale));
+        let coded = |side: u32| side.next_multiple_of(2).max(16) as u16;
+        Self {
+            width,
+            height,
+            scale: scale as u16,
+            picture_width: pw as u16,
+            picture_height: ph as u16,
+            coded_width: coded(pw),
+            coded_height: coded(ph),
+        }
+    }
+}
+
+/// The largest access unit `salsa encode` sends. A bigger one is never sent: the encoder is
+/// rebuilt with a higher QP floor and the picture encoded again.
+pub const MAX_ACCESS_UNIT: usize = 3 * 1024 * 1024;
+
+/// Edge → `salsa encode`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToEncode {
+    /// Start `rung` at `level`, or change a started rung's level. The native
+    /// rung takes [`Level::Full`] only.
+    Start {
+        rung: Rung,
+        level: Level,
+    },
+    /// Drop `rung`'s encoder: nothing more from it until a `Start`.
+    Stop {
+        rung: Rung,
+    },
+    /// `rung`'s next access unit is an IDR.
+    Keyframe {
+        rung: Rung,
+    },
+    /// true: make no access unit on `rung` (it isn't wanted, or its one viewer is congested);
+    /// false: go on.
+    Hold {
+        rung: Rung,
+        held: bool,
+    },
+    /// The dev stats: `salsa encode` answers [`FromEncode::Reply`] with the same `id`.
+    Query {
+        id: u64,
+    },
+    Shutdown,
+    /// A person's key or pointer event went to the target just now: the native rung's pictures go
+    /// at once for a while after it, unpaced. The edge
+    /// sends at most one per 50 ms.
+    Input,
+    /// The edge's rate control: `rung`'s encoder targets at most `bps` from its next
+    /// access unit (and never more than the bitrate rule), retargeted as it goes, with no
+    /// IDR. The edge sends it for the native rung, from its viewer's link.
+    Rate {
+        rung: Rung,
+        bps: u32,
+    },
+}
+
+/// `salsa encode` → edge.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FromEncode {
+    /// A rung's new stream, sent at each new encoder of a new geometry (or a start) before its
+    /// first IDR. `color` is how its YUV maps to RGB.
+    Config {
+        rung: Rung,
+        codec: String,
+        width: u16,
+        height: u16,
+        picture_width: u16,
+        picture_height: u16,
+        color: VideoColor,
+    },
+    /// One access unit of `rung`'s, Annex B, 1..=[`MAX_ACCESS_UNIT`] bytes. `frame` counts from 1
+    /// per session, across both rungs; `source` is the newest display `FrameEnd.frame` in the
+    /// picture; `layer` is its temporal layer (its temporal id, 0 for a key frame and the base
+    /// layer): the edge drops a congested watcher's upper layers by it.
+    Frame {
+        rung: Rung,
+        frame: u64,
+        source: u64,
+        key: bool,
+        layer: u8,
+        refine: bool,
+        data: Vec<u8>,
+    },
+    /// The answer to `Query{id}`: a JSON object.
+    Reply { id: u64, json: String },
+}
+
+impl std::fmt::Debug for FromEncode {
+    // An access unit is an encoded picture: its size is enough.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Config {
+                rung,
+                codec,
+                width,
+                height,
+                picture_width,
+                picture_height,
+                color,
+            } => f
+                .debug_struct("Config")
+                .field("rung", rung)
+                .field("codec", codec)
+                .field("width", width)
+                .field("height", height)
+                .field("picture_width", picture_width)
+                .field("picture_height", picture_height)
+                .field("color", color)
+                .finish(),
+            Self::Frame {
+                rung,
+                frame,
+                source,
+                key,
+                layer,
+                refine,
+                data,
+            } => f
+                .debug_struct("Frame")
+                .field("rung", rung)
+                .field("frame", frame)
+                .field("source", source)
+                .field("key", key)
+                .field("layer", layer)
+                .field("refine", refine)
+                .field("data_len", &data.len())
+                .finish(),
+            Self::Reply { id, json } => f
+                .debug_struct("Reply")
+                .field("id", id)
+                .field("json", json)
+                .finish(),
+        }
+    }
+}
+
+impl Message for ToEncode {}
+impl Message for FromEncode {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rungs_fit_their_boxes_by_whole_factors() {
+        let g = |w, h, rung: Rung| {
+            let g = Geometry::fit(w, h, rung.fit_box());
+            (g.scale, g.picture_width, g.picture_height)
+        };
+        // Native: the whole-factor fit.
+        assert_eq!(g(2560, 1440, Rung::Native), (1, 2560, 1440));
+        assert_eq!(g(3840, 2160, Rung::Native), (1, 3840, 2160));
+        assert_eq!(g(4096, 2160, Rung::Native), (2, 2048, 1080));
+        assert_eq!(
+            Geometry::of(4096, 2160),
+            Geometry::fit(4096, 2160, NATIVE_BOX)
+        );
+        // Watch: 1920 × 1080, upright turned.
+        assert_eq!(g(2560, 1440, Rung::Watch), (2, 1280, 720));
+        assert_eq!(g(1920, 1080, Rung::Watch), (1, 1920, 1080));
+        assert_eq!(g(1024, 768, Rung::Watch), (1, 1024, 768));
+        assert_eq!(g(1080, 1920, Rung::Watch), (1, 1080, 1920));
+        assert_eq!(g(3840, 2160, Rung::Watch), (2, 1920, 1080));
+        assert_eq!(g(1921, 1080, Rung::Watch), (2, 961, 540));
+        // Coded sides: even, at least 16.
+        let tiny = Geometry::fit(7, 3, WATCH_BOX);
+        assert_eq!((tiny.coded_width, tiny.coded_height), (16, 16));
+        assert_eq!(Rung::Watch.name(), "watch");
+        assert_eq!(Level::HalfRate.name(), "half_rate");
+        assert_eq!((Level::Full.fps(), Level::HalfRate.fps()), (30, 15));
+    }
+
+    #[tokio::test]
+    async fn encode_config_carries_its_color() {
+        // Config says how its stream's YUV maps to RGB, since version 3.
+        // (`ipc_channels_check_versions` pins the version itself.)
+        const { assert!(ENCODE_IPC_VERSION >= 3) };
+        assert_eq!(VideoColor::default(), VideoColor::Bt709Full);
+        assert_eq!(VideoColor::Bt709Full.name(), "bt709-full");
+        assert_eq!(VideoColor::Bt601Limited.name(), "bt601-limited");
+        let (a, b) = crate::IpcSocket::pair().unwrap();
+        let b = crate::IpcSocket::from_owned(b).unwrap();
+        for color in [VideoColor::Bt709Full, VideoColor::Bt601Limited] {
+            let config = FromEncode::Config {
+                rung: Rung::Watch,
+                codec: "avc1.640028".into(),
+                width: 1920,
+                height: 1080,
+                picture_width: 1920,
+                picture_height: 1080,
+                color,
+            };
+            a.send(&config).await.unwrap();
+            assert_eq!(b.recv::<FromEncode>().await.unwrap(), Some(config.clone()));
+            assert!(format!("{config:?}").contains(&format!("color: {color:?}")));
+        }
+    }
+}

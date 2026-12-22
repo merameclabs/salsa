@@ -1,0 +1,28 @@
+total 4
+drwxr-xr-x 4 dev dev 460 Oct 30 21:14 [0m[01;34m.[0m
+drwx------ 3 dev dev  80 Oct 30 21:14 [01;34m..[0m
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 archive.tar.gz
+lrwxrwxrwx 1 dev dev   7 Oct 30 21:14 [01;36mbroken[0m -> missing
+drwxr-xr-x 2 dev dev  40 Oct 30 21:14 [01;34mdir[0m
+prw-r--r-- 1 dev dev   0 Oct 30 21:14 [33mfifo[0m
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-1.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-10.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-11.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-12.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-2.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-3.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-4.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-5.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-6.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-7.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-8.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 file-9.log
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 image.png
+lrwxrwxrwx 1 dev dev   9 Oct 30 21:14 [01;36mlink[0m -> plain.txt
+-rw-r--r-- 1 dev dev   0 Oct 30 21:14 plain.txt
+-rwxr-xr-x 1 dev dev  10 Oct 30 21:14 [01;32mrun.sh[0m
+drwxr-xr-t 2 dev dev  40 Oct 30 21:14 [37;44msticky[0m
+archive.tar.gz  file-1.log   file-2.log  file-6.log  image.png  [0m[37;44msticky[0m/
+[01;36mbroken[0m@         file-10.log  file-3.log  file-7.log  [01;36mlink[0m@
+[01;34mdir[0m/            file-11.log  file-4.log  file-8.log  plain.txt
+[33mfifo[0m|           file-12.log  file-5.log  file-9.log  [01;32mrun.sh[0m*

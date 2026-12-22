@@ -1,0 +1,29 @@
+{
+  "name": "@salsa/api",
+  "version": "0.23.0",
+  "private": true,
+  "description": "Salsa's API client for TypeScript, generated from api/openapi.json",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/types/index.d.ts",
+        "import": "./dist/salsa-api.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs api",
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

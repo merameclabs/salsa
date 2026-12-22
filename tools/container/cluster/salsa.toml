@@ -1,0 +1,9 @@
+# The nodes' config (tools/container/cluster/compose.yaml): the store on the compose file's
+# Postgres, and the instance's certificate. Each path is a config or a secret the nodes mount.
+[store]
+url = "postgres://salsa@postgres:5432/salsa"
+password_file = "/run/secrets/store-password"
+
+[tls]
+cert_file = "/etc/salsa/salsa.crt"
+key_file = "/run/secrets/tls-key"

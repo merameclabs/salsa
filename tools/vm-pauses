@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""Records the times the host stopped the whole VM, the stretches it ran slow and the times part of it
+stood still, and says which of them overlapped a stretch of time.
+
+    vm-pauses record LOG [--gap SECONDS] [--tick SECONDS]
+    vm-pauses during LOG FROM TO
+
+`record` ticks every 0.1 s (--tick) on the monotonic clock and on the real one. When a tick comes
+2 s (--gap) or more after the one before, by either clock, it appends a line to LOG:
+
+    2026-11-30T14:26:48.312-06:00 paused 15.2 s (real clock 15.2 s): the whole VM stopped, no other task ran
+
+The time is when the gap began (the last tick before it), real clock. What follows the colon is
+which kind of gap it was, read from every task's `se.exec_start` in /proc (when it last ran, on
+the scheduler's clock): no other task ran inside it (the host stopped the whole VM: nothing in
+any log, only a gap), or other tasks ran and only the recorder stood still (`kill -STOP` of it,
+or a machine too loaded to run it), with how many and which.
+
+Several recorders may share one LOG: each takes an flock on it first, so that one ticks and the
+others wait, asleep, to take over when it ends. That is how a check run has one record: each of
+its checks starts a recorder for its own life (`tools/checks/gate-line.sh`, `e2e.sh`), whichever
+holds the lock records for all, and the run's log is `<run>/logs/vm-pauses.log`. A recorder ends
+on SIGTERM or SIGINT, or when its parent exits. The first to hold an empty LOG writes its header.
+
+It also reads, once a second (--every), how much slower than its own speed the machine runs
+work that is ready to run, as two factors whose product it is:
+
+- the waits for a CPU: 1 + the time ready tasks waited for one over the time tasks ran, from the
+  scheduler's own account (/proc/schedstat). The CPUs shared: 4 tasks ready for each CPU read 4.
+- the host's speed: the CPU time a fixed piece of work (a counting loop of about half a millisecond,
+  after the recorder's sleep) takes, over the least it has taken this recorder. The host running
+  the vCPUs slower: the same work takes more CPU time. A short piece
+  of work after a sleep doesn't wait for a CPU (the scheduler favours a task that wakes), so it
+  reads the host alone. A recorder that starts while the host is slow takes that for its least.
+
+A stretch of 10 s or more (--slow-for) in which the median of the last five readings is 6 (--slow)
+or more is a slow stretch, and gets a line like this one (an e2e try of 2 workers, passing, read 2
+to 3.8 a second, and a check's 3 a little more: 6 is twice that, and the try below ran 5 to 10
+times slower than a usual one):
+
+    2026-12-03T08:04:10.512-06:00 slow 30.0 s: ready work ran 14.8× slower (the waits for a CPU 13.5×, the host's speed 1.1×); the CPUs 99 % busy; the most CPU: chrome-headless 1.92 cores, salsa 0.81, rustc 0.70
+
+The most CPU is by command, over the stretch (read at each reading in it: a task that starts and
+ends between two readings isn't counted). A long stretch is written in pieces of 30 s (--chunk),
+so that a check that fails inside it finds the part before; what is open when the recorder ends is
+written as it ends.
+
+It also starts a process that only exits, at each of those readings, and looks at each tick
+whether it has: a new task that is ready to run. One that waits 2 s (--gap) or more for a CPU
+while the recorder ticks on time gets a line, once it has run or as the recorder ends:
+
+    2026-12-06T09:42:27.344-06:00 stalled 7.4 s: a new process waited that long to run while the recorder ticked; on CPU 3, which did 0.0 s of work in the last 5.4 s of that, the other CPUs 5.1 s each
+
+Part of the machine stood still. The kernel starts a new task on the CPU that looks least busy,
+and a CPU the host doesn't run looks idle: what starts a process then (a shell script's every
+command, the supervisor's start of an adapter) waits, while what already runs elsewhere goes on,
+its timeouts too. The CPU is the one the task was on when it was first seen late, and the work is
+each CPU's time not idle (/proc/stat) from then on: a CPU that did none while a task was ready on
+it wasn't run. In the run above the start of `salsa frame` took the supervisor 7.4 s and two other
+checks stood still for 15 s from the same moment, while the recorder's own ticks came on time.
+
+And at each of those readings it looks for the threads that wait in the kernel and can't be woken
+(state D, kernel threads aside): for the disk, most often, as a page fault or a read of a file
+does. The same wait at readings 2 s (--gap) or more apart (the thread's count of switches hasn't
+moved: one wait, not a writer's many short ones), and once none of its process's threads waits any
+more, the process gets a line, its longest thread's, with the share of that time some task, and
+every task at once, waited for the disk (/proc/pressure/io):
+
+    2026-12-19T17:33:31.150-06:00 blocked 29.0 s: chrome-headless-shell (pid 2602197), and 3 more of its threads waited that long in the kernel and couldn't run; tasks waited for the disk 97 % of that time, all of them at once 12 %
+
+Nothing else here shows such a wait: the task uses no CPU, no pause is recorded, and the machine
+isn't slow. In the run above an e2e test's new page took Chromium 29 s, its browser used
+0.26 s of CPU in them, and the check's log said no pause and no slow stretch;
+the disk's I/O timeouts of 30 s (`nvme ... timeout, completion
+polled` in the kernel's log) are one cause it can name. The readings are once a second, so a wait
+is seen up to a second short; a pause of the whole VM is the pause's, and a wait through one is
+counted from the pause's end. A reading looks at every thread: 5 to 20 ms of CPU on this machine.
+
+`during` prints the pauses of LOG that overlapped FROM to TO (seconds since the epoch, as
+`date +%s.%N` prints them), or that none did, the slow stretches that did, and the stalls that
+did, and the waits in the kernel that did, if any: what a failed check's log ends with. Stop the
+recorder first (SIGTERM, and wait for it): a stretch or a wait still open is written as it ends.
+
+Why: a VM's host may stop the whole VM, on one machine often for about 15 s, with no process
+running at all. A check that fails in such a pause leaves only a gap in its logs, and its timeouts
+read it as a peer's silence. And for minutes at a time such a machine runs everything several
+times slower, with no pause: every e2e test of one try ran 5 to 10 times its usual (a terminal's
+page alike), three of them past their 30 s, and the next try at once passed. With nothing
+recorded, that reads as three flaky tests.
+"""
+
+import os
+import signal
+import sys
+
+# A recorder that is told to end while it writes a pause's line ends once the line is written: the
+# check whose end stops it may well be one that failed for that pause.
+_busy = False
+_stop = False
+
+
+def _on_stop(*_):
+    global _stop
+    _stop = True
+    if not _busy:
+        raise SystemExit(0)
+
+
+signal.signal(signal.SIGTERM, _on_stop)
+signal.signal(signal.SIGINT, _on_stop)
+
+import argparse  # noqa: E402  (after the handlers: a recorder stopped as it starts says nothing)
+import collections  # noqa: E402
+import datetime as dt  # noqa: E402
+import fcntl  # noqa: E402
+import re  # noqa: E402
+import time  # noqa: E402
+
+HEADER = "# vm-pauses: a line for each gap of {gap:g} s or more between ticks of {tick:g} s (tools/vm-pauses)\n"
+LINE = re.compile(r"^(\S+) paused ([0-9.]+) s \(real clock (-?[0-9.]+) s\)")
+SLOW_LINE = re.compile(r"^(\S+) slow ([0-9.]+) s:")
+STALL_LINE = re.compile(r"^(\S+) stalled ([0-9.]+) s:")
+BLOCKED_LINE = re.compile(r"^(\S+) blocked ([0-9.]+) s:")
+MARGIN_MS = 50.0  # what ran this close to the gap's ends ran before it began or after it ended
+WINDOW = 5  # the last readings whose median says slow or not
+UNIT = 30_000  # the work's count: about half a millisecond at full speed
+
+
+def work() -> float:
+    """The fixed piece of work, timed in this thread's CPU time (seconds)."""
+    cpu = time.thread_time()
+    x = 0
+    for i in range(UNIT):
+        x += i
+    return time.thread_time() - cpu
+
+
+def waits(proc: str) -> tuple[int, int] | None:
+    """The time tasks have run on the CPUs so far and the time ready tasks have waited for one
+    (ns, all CPUs: /proc/schedstat's cpu lines)."""
+    ran = waited = 0
+    try:
+        with open(f"{proc}/schedstat") as f:
+            for line in f:
+                if line.startswith("cpu"):
+                    fields = line.split()
+                    ran += int(fields[7])
+                    waited += int(fields[8])
+    except (OSError, ValueError, IndexError):
+        return None
+    return ran, waited
+
+
+def cpu_ticks(proc: str) -> tuple[int, int] | None:
+    """All of the CPUs' time and their idle time so far, in clock ticks (/proc/stat's first line)."""
+    try:
+        with open(f"{proc}/stat") as f:
+            fields = [int(v) for v in f.readline().split()[1:]]
+    except (OSError, ValueError):
+        return None
+    if len(fields) < 5:
+        return None
+    return sum(fields[:8]), fields[3] + fields[4]
+
+
+def task_cpu(proc: str, me: int) -> dict[int, tuple[str, int]]:
+    """Each process's command and CPU time so far, in clock ticks, but this one's."""
+    found = {}
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit() and int(p) != me]
+    except OSError:
+        return found
+    for pid in pids:
+        try:
+            with open(f"{proc}/{pid}/stat") as f:
+                text = f.read()
+            end = text.rindex(")")
+            fields = text[end + 2:].split()
+            found[int(pid)] = (text[text.index("(") + 1:end], int(fields[11]) + int(fields[12]))
+        except (OSError, ValueError, IndexError):
+            continue
+    return found
+
+
+def cpu_work(proc: str) -> dict[int, int] | None:
+    """Each CPU's time not idle so far, in clock ticks (/proc/stat's cpuN lines)."""
+    found = {}
+    try:
+        with open(f"{proc}/stat") as f:
+            for line in f:
+                name, *rest = line.split()
+                if name.startswith("cpu") and name[3:].isdigit():
+                    v = [int(x) for x in rest[:8]]
+                    found[int(name[3:])] = sum(v) - v[3] - v[4]
+    except (OSError, ValueError, IndexError):
+        return None
+    return found or None
+
+
+def task_on(proc: str, pid: int) -> int | None:
+    """The CPU a task is on, or ran on last (/proc/PID/stat's `processor`)."""
+    try:
+        with open(f"{proc}/{pid}/stat") as f:
+            text = f.read()
+        return int(text[text.rindex(")") + 2:].split()[36])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+class NewTask:
+    """A process that only exits, started now: how long a new task that is ready waits to run.
+    `sleeps` is the tests' stand-in for a CPU that doesn't run it."""
+
+    def __init__(self, mono: float, real: float, sleeps: float = 0.0):
+        self.mono, self.real = mono, real
+        # When it was first seen late, the CPU it was on then, and each CPU's work by then.
+        self.late: tuple[float, int | None, dict[int, int] | None] | None = None
+        # No handler of the recorder's runs in the child: it would write the recorder's lines.
+        ours = {signal.SIGTERM, signal.SIGINT}
+        signal.pthread_sigmask(signal.SIG_BLOCK, ours)
+        try:
+            self.pid = os.fork()
+            if self.pid == 0:
+                if sleeps:
+                    for s in ours:
+                        signal.signal(s, signal.SIG_DFL)
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, ours)
+                    time.sleep(sleeps)
+                os._exit(0)
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, ours)
+
+    def ran(self) -> bool:
+        try:
+            return os.waitpid(self.pid, os.WNOHANG)[0] != 0
+        except ChildProcessError:
+            return True
+
+    def look(self, mono: float, gap: float, proc: str) -> None:
+        """A tick at which it hasn't run: `gap` after its start, it is late."""
+        if self.late is None and mono - self.mono >= gap:
+            self.late = (mono, task_on(proc, self.pid), cpu_work(proc))
+
+    def line(self, mono: float, proc: str, ran: bool = True) -> str:
+        """The line of one that was late, as it runs at last or as the recorder ends."""
+        seen, cpu, before = self.late
+        where = ""
+        now = cpu_work(proc)
+        if cpu is not None and before is not None and now is not None and cpu in before and cpu in now and mono - seen >= 0.2:
+            hz = os.sysconf("SC_CLK_TCK")
+            others = [(now[c] - before[c]) / hz for c in now if c != cpu and c in before]
+            rest = f", the other CPUs {median(others):.1f} s each" if others else ""
+            where = f"; on CPU {cpu}, which did {(now[cpu] - before[cpu]) / hz:.1f} s of work in the last {mono - seen:.1f} s of that{rest}"
+        elif cpu is not None:
+            where = f"; on CPU {cpu}"
+        how = "waited that long to run" if ran else "hadn't run after that long, as the recorder ended,"
+        return f"{stamp(self.real)} stalled {mono - self.mono:.1f} s: a new process {how} while the recorder ticked{where}\n"
+
+
+PF_KTHREAD = 0x00200000  # /proc/PID/stat's flags: a kernel thread
+
+
+def io_stalled(proc: str) -> tuple[int, int] | None:
+    """The time some task, and every task, waited for the disk so far (µs, /proc/pressure/io)."""
+    found = {}
+    try:
+        with open(f"{proc}/pressure/io") as f:
+            for line in f:
+                kind, *fields = line.split()
+                found[kind] = int(dict(v.split("=", 1) for v in fields)["total"])
+        return found["some"], found["full"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def uninterruptible(proc: str, me: int) -> dict[tuple[int, int], int]:
+    """Each user task's thread that waits in the kernel and can't be woken (state D), but this
+    process's: by (pid, tid), how many times it has stopped running so far. A count that hasn't
+    moved between two readings is one wait; many short ones (a writer's every write) move it."""
+    found = {}
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit() and int(p) != me]
+    except OSError:
+        return found
+    for pid in pids:
+        try:
+            tids = [t for t in os.listdir(f"{proc}/{pid}/task") if t.isdigit()]
+        except OSError:
+            continue
+        for tid in tids:
+            base = f"{proc}/{pid}/task/{tid}"
+            try:
+                # Read raw, the state before the rest is parsed: this runs for every thread at
+                # every reading, and almost none is in D.
+                fd = os.open(f"{base}/stat", os.O_RDONLY)
+                try:
+                    text = os.read(fd, 4096)
+                finally:
+                    os.close(fd)
+                end = text.rindex(b")")
+                if text[end + 2:end + 3] != b"D" or int(text[end + 2:].split()[6]) & PF_KTHREAD:
+                    continue
+                switches = 0
+                with open(f"{base}/status") as f:
+                    for line in f:
+                        if "ctxt_switches:" in line:  # voluntary and nonvoluntary
+                            switches += int(line.split()[-1])
+            except (OSError, ValueError, IndexError):
+                continue
+            found[(int(pid), int(tid))] = switches
+    return found
+
+
+def comm(path: str) -> str:
+    try:
+        with open(path) as f:
+            return f.read().strip() or "?"
+    except OSError:
+        return "?"
+
+
+class Wait:
+    """A thread seen waiting in the kernel, the same wait, at readings from `mono` to `last`: who
+    it is, read as it is first seen (a process may end as its wait does), and the disk's pressure
+    (io_stalled) as it was first seen and as it ended (`io_end`, `ended`)."""
+
+    def __init__(self, mono: float, real: float, switches: int, io: tuple[int, int] | None, name: str, thread: str):
+        self.mono = self.last = mono
+        self.real, self.switches, self.io, self.name, self.thread = real, switches, io, name, thread
+        self.ended = False
+        self.io_end: tuple[int, int] | None = None
+
+
+class Blocked:
+    """The threads that wait in the kernel, unable to run, at each reading. Once none of a
+    process's threads waits any more, the process gets a line if one waited `gap` or more: the
+    longest one's, with how many more of its threads waited that long."""
+
+    def __init__(self, proc: str, gap: float):
+        self.proc, self.gap = proc, gap
+        self.waits: dict[tuple[int, int], Wait] = {}
+        self.done: dict[int, list[tuple[int, Wait]]] = collections.defaultdict(list)
+
+    def read(self, mono: float, real: float) -> list[str]:
+        now = uninterruptible(self.proc, os.getpid())
+        io = None
+        for key, w in list(self.waits.items()):
+            if now.get(key) == w.switches:
+                w.last = mono
+                continue
+            del self.waits[key]
+            if w.last - w.mono >= self.gap:
+                io = io or io_stalled(self.proc)
+                w.ended, w.io_end = True, io
+                self.done[key[0]].append((key[1], w))
+        for key, switches in now.items():
+            if key not in self.waits:
+                io = io or io_stalled(self.proc)
+                pid, tid = key
+                self.waits[key] = Wait(mono, real, switches, io, comm(f"{self.proc}/{pid}/comm"),
+                                       comm(f"{self.proc}/{pid}/task/{tid}/comm"))
+        waiting = {pid for pid, _ in self.waits}
+        return self.lines([pid for pid in self.done if pid not in waiting])
+
+    def restart(self, mono: float, real: float) -> None:
+        """After a pause of the whole VM: what was waiting is seen from now, the pause isn't its."""
+        for w in self.waits.values():
+            w.mono = w.last = mono
+            w.real = real
+            w.io = io_stalled(self.proc)
+
+    def end(self) -> list[str]:
+        """The lines as the recorder ends: what still waits, if long enough, as it is."""
+        io = io_stalled(self.proc)
+        for (pid, tid), w in self.waits.items():
+            if w.last - w.mono >= self.gap:
+                w.io_end = io
+                self.done[pid].append((tid, w))
+        self.waits = {}
+        return self.lines(list(self.done))
+
+    def lines(self, pids: list[int]) -> list[str]:
+        out = []
+        for pid in sorted(pids, key=lambda p: min(w.mono for _, w in self.done[p])):
+            waits = self.done.pop(pid)
+            tid, w = max(waits, key=lambda tw: tw[1].last - tw[1].mono)
+            who = w.name if tid == pid or w.thread in ("?", w.name) else f"{w.name}'s thread {w.thread}"
+            more = f", and {len(waits) - 1} more of its threads" if len(waits) > 1 else ""
+            how = "waited that long in the kernel and couldn't run" if w.ended else \
+                "had waited that long in the kernel, and couldn't run yet, as the recorder ended"
+            disk = ""
+            if w.io is not None and w.io_end is not None and w.last > w.mono:
+                span = (w.last - w.mono) * 1e6
+                some = min(100.0, 100 * (w.io_end[0] - w.io[0]) / span)
+                full = min(100.0, 100 * (w.io_end[1] - w.io[1]) / span)
+                disk = f"; tasks waited for the disk {some:.0f} % of that time, all of them at once {full:.0f} %"
+            out.append(f"{stamp(w.real)} blocked {w.last - w.mono:.1f} s: {who} (pid {pid}){more} {how}{disk}\n")
+        return out
+
+
+class Stretch:
+    """A slow stretch, from the reading that began it: its readings (the waits' factor and the
+    host's), and what the CPUs and the tasks had used by its start."""
+
+    def __init__(self, real: float, mono: float, proc: str, continued: bool = False):
+        self.real, self.mono, self.proc, self.continued = real, mono, proc, continued
+        self.waits: list[float] = []
+        self.hosts: list[float] = []
+        self.ticks = cpu_ticks(proc)
+        self.tasks = task_cpu(proc, os.getpid())
+        self.used: collections.Counter = collections.Counter()
+
+    def read(self, wait_x: float, host_x: float) -> None:
+        """A reading in the stretch, and what each task used since the last: a task that ends
+        inside the stretch keeps what it used until the reading before."""
+        self.waits.append(wait_x)
+        self.hosts.append(host_x)
+        now = task_cpu(self.proc, os.getpid())
+        for pid, (name, ticks) in now.items():
+            before = self.tasks.get(pid)
+            # A kworker renames itself as it works: a pid seen before counts what it added.
+            self.used[name] += ticks - (before[1] if before is not None else 0)
+        self.tasks = now
+
+    def line(self, mono: float) -> str:
+        secs = mono - self.mono
+        wait_x = median(self.waits) if self.waits else 1.0
+        host_x = median(self.hosts) if self.hosts else 1.0
+        slower = median([w * h for w, h in zip(self.waits, self.hosts)]) if self.waits else 1.0
+        busy = ""
+        now = cpu_ticks(self.proc)
+        if self.ticks is not None and now is not None and now[0] > self.ticks[0]:
+            share = 1 - (now[1] - self.ticks[1]) / (now[0] - self.ticks[0])
+            busy = f"; the CPUs {100 * share:.0f} % busy"
+        hz = os.sysconf("SC_CLK_TCK")
+        top = ", ".join(f"{name} {n / hz / max(secs, 1e-3):.2f}{' cores' if i == 0 else ''}"
+                        for i, (name, n) in enumerate((name, n) for name, n in self.used.most_common(4) if n > 0))
+        return (f"{stamp(self.real)} slow {secs:.1f} s: ready work ran {slower:.1f}× slower (the waits for a "
+                f"CPU {wait_x:.1f}×, the host's speed {host_x:.1f}×){busy}; the most CPU: {top or 'none counted'}\n")
+
+
+def median(v: list[float]) -> float:
+    s = sorted(v)
+    return s[len(s) // 2]
+
+
+def exec_start(fd: int) -> float | None:
+    """`se.exec_start` of a /proc sched file (milliseconds, the scheduler's clock)."""
+    try:
+        text = os.pread(fd, 512, 0).decode(errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("se.exec_start"):
+            try:
+                return float(line.split(":", 1)[1])
+            except ValueError:
+                return None
+    return None
+
+
+def ran_between(lo: float, hi: float, proc: str = "/proc", me: int | None = None) -> collections.Counter:
+    """The tasks other than this process's that last started running between lo and hi (the
+    scheduler's clock, ms): by their command's name."""
+    me = os.getpid() if me is None else me
+    found: collections.Counter = collections.Counter()
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit() and int(p) != me]
+    except OSError:
+        return found
+    for pid in pids:
+        try:
+            tids = [t for t in os.listdir(f"{proc}/{pid}/task") if t.isdigit()]
+        except OSError:
+            continue
+        for tid in tids:
+            try:
+                fd = os.open(f"{proc}/{pid}/task/{tid}/sched", os.O_RDONLY)
+            except OSError:
+                continue
+            try:
+                at = exec_start(fd)
+            finally:
+                os.close(fd)
+            if at is not None and lo < at < hi:
+                try:
+                    with open(f"{proc}/{pid}/task/{tid}/comm") as f:
+                        found[f.read().strip() or "?"] += 1
+                except OSError:
+                    found["?"] += 1
+    return found
+
+
+def verdict(ran: collections.Counter) -> str:
+    if not ran:
+        return "the whole VM stopped, no other task ran"
+    names = ", ".join(f"{name} {n}" for name, n in ran.most_common(4))
+    return f"only the recorder stood still, {sum(ran.values())} other tasks ran ({names})"
+
+
+def stamp(t: float) -> str:
+    return dt.datetime.fromtimestamp(t).astimezone().isoformat(timespec="milliseconds")
+
+
+def record(log: str, gap: float, tick: float, proc: str = "/proc", every: float = 1.0, slow: float = 6.0,
+           slow_for: float = 10.0, chunk: float = 30.0, timed: bool = True, sleeps: float = 0.0) -> int:
+    global _busy
+    parent = os.getppid()
+    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)  # the others wait here, asleep, until this one ends
+    if os.getppid() != parent:
+        return 0
+    if os.fstat(fd).st_size == 0:
+        os.write(fd, HEADER.format(gap=gap, tick=tick).encode())
+    me = os.open("/proc/thread-self/sched", os.O_RDONLY)
+    last_mono, last_real, last_sched = time.monotonic(), time.time(), exec_start(me)
+    last_work = last_mono
+    last_waits = waits(proc)
+    recent: collections.deque = collections.deque(maxlen=WINDOW)
+    least = float("inf")
+    stretch: Stretch | None = None
+    born: NewTask | None = None
+    blocked = Blocked(proc, gap)
+
+    def close(mono: float) -> None:
+        """Writes the open stretch, if it is long enough or the rest of one that was."""
+        if stretch is not None and (stretch.continued or mono - stretch.mono >= slow_for):
+            os.write(fd, stretch.line(mono).encode())
+
+    try:
+        while not _stop and os.getppid() == parent:
+            time.sleep(tick)
+            mono, real = time.monotonic(), time.time()
+            now_sched = exec_start(me)  # when this thread woke, on the clock exec_start is on
+            if max(mono - last_mono, real - last_real) >= gap:
+                _busy = True
+                # The gap began no earlier than the tick that didn't come, and ended as this one woke.
+                ran = (ran_between(last_sched + tick * 1000 + MARGIN_MS, now_sched - MARGIN_MS, proc)
+                       if last_sched is not None and now_sched is not None else None)
+                what = verdict(ran) if ran is not None else "no exec_start to tell which kind"
+                os.write(fd, f"{stamp(last_real)} paused {mono - last_mono:.1f} s (real clock {real - last_real:.1f} s): {what}\n".encode())
+                _busy = False
+                if _stop:
+                    break
+                if born is not None:  # the recorder's own gap isn't the new task's wait
+                    born.mono, born.real, born.late = mono, real, None
+                blocked.restart(mono, real)
+            last_mono, last_real, last_sched = mono, real, now_sched
+            if born is not None:
+                if born.ran():
+                    if born.late is not None:
+                        _busy = True
+                        os.write(fd, born.line(mono, proc).encode())
+                        _busy = False
+                        if _stop:
+                            break
+                    born = None
+                else:
+                    born.look(mono, gap, proc)
+            if mono - last_work < every:
+                continue
+            last_work = mono
+            if born is None:
+                born = NewTask(mono, real, sleeps)
+            host_x = 1.0
+            if timed:
+                cpu = work()
+                least = min(least, cpu)
+                host_x = cpu / least if least > 0 else 1.0
+            now_waits = waits(proc)
+            wait_x = 1.0
+            if last_waits is not None and now_waits is not None and now_waits[0] > last_waits[0]:
+                wait_x = 1 + max(0, now_waits[1] - last_waits[1]) / (now_waits[0] - last_waits[0])
+            last_waits = now_waits
+            recent.append(wait_x * host_x)
+            slow_now = len(recent) >= 3 and median(list(recent)) >= slow
+            _busy = True
+            if slow_now and stretch is None:
+                stretch = Stretch(real, mono, proc)
+            elif not slow_now and stretch is not None:
+                close(mono)
+                stretch = None
+            if stretch is not None:
+                stretch.read(wait_x, host_x)
+                if mono - stretch.mono >= chunk:
+                    close(mono)
+                    stretch = Stretch(time.time(), time.monotonic(), proc, continued=True)
+            for line in blocked.read(mono, real):
+                os.write(fd, line.encode())
+            _busy = False
+            if _stop:
+                break
+    finally:
+        _busy = True  # a stop that comes now waits for the open stretch's line
+        close(time.monotonic())
+        for line in blocked.end():
+            os.write(fd, line.encode())
+        if born is not None and born.late is not None:
+            os.write(fd, born.line(time.monotonic(), proc, born.ran()).encode())
+        # A new task that hasn't run yet holds the log's lock with us: let the next recorder in.
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    return 0
+
+
+def during(log: str, start: float, end: float) -> int:
+    span = f"{dt.datetime.fromtimestamp(start):%H:%M:%S} to {dt.datetime.fromtimestamp(end):%H:%M:%S}"
+    try:
+        with open(log) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        print(f"vm-pauses: nothing recorded from {span}: no {log}")
+        return 0
+    hits, slow, stalls, blocked = [], [], [], []
+    for line in lines:
+        m = LINE.match(line)
+        s = SLOW_LINE.match(line) or STALL_LINE.match(line) or BLOCKED_LINE.match(line)
+        if not m and not s:
+            continue
+        try:
+            began = dt.datetime.fromisoformat((m or s).group(1)).timestamp()
+        except ValueError:
+            continue
+        secs = max(float(m.group(2)), float(m.group(3))) if m else float(s.group(2))
+        if began < end and began + secs > start:
+            (hits if m else stalls if STALL_LINE.match(line) else blocked if BLOCKED_LINE.match(line) else slow).append(line)
+    if not hits:
+        print(f"vm-pauses: no pause while this ran ({span}; {log})")
+    else:
+        print(f"vm-pauses: {len(hits)} pause(s) while this ran ({span}; {log}):")
+        for line in hits:
+            print(f"  {line}")
+    if slow:
+        print(f"vm-pauses: the machine ran slow while this ran, {len(slow)} line(s):")
+        for line in slow:
+            print(f"  {line}")
+    else:
+        print("vm-pauses: no slow stretch while this ran")
+    if stalls:
+        print(f"vm-pauses: part of the machine stood still while this ran, {len(stalls)} line(s):")
+        for line in stalls:
+            print(f"  {line}")
+    if blocked:
+        print(f"vm-pauses: tasks waited in the kernel, unable to run, while this ran, {len(blocked)} line(s):")
+        for line in blocked:
+            print(f"  {line}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="vm-pauses", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("record", help="record the gaps and the slow stretches into LOG until stopped, or until the parent exits")
+    r.add_argument("log")
+    r.add_argument("--gap", type=float, default=2.0, help="the shortest gap recorded, in seconds (2)")
+    r.add_argument("--tick", type=float, default=0.1, help="seconds between ticks (0.1)")
+    r.add_argument("--proc", default="/proc", help=argparse.SUPPRESS)  # the tests' made-up /proc
+    r.add_argument("--every", type=float, default=1.0, help="seconds between timings of the work (1)")
+    r.add_argument("--slow", type=float, default=6.0, help="how many times slower than its own speed the machine runs ready work in a slow stretch (6)")
+    r.add_argument("--slow-for", type=float, default=10.0, help="the shortest slow stretch recorded, in seconds (10)")
+    r.add_argument("--untimed", action="store_true", help=argparse.SUPPRESS)  # the tests': the waits alone
+    r.add_argument("--chunk", type=float, default=30.0, help="the longest piece of a slow stretch in one line, in seconds (30)")
+    r.add_argument("--new-task-sleeps", type=float, default=0.0, help=argparse.SUPPRESS)  # the tests': a new task that doesn't run for so long
+    d = sub.add_parser("during", help="the pauses of LOG that overlapped FROM to TO (seconds since the epoch)")
+    d.add_argument("log")
+    d.add_argument("start", type=float, metavar="FROM")
+    d.add_argument("end", type=float, metavar="TO")
+    a = p.parse_args(argv)
+    if a.cmd == "record":
+        if not (0 < a.tick < a.gap):
+            p.error("--tick must be above 0 and below --gap")
+        if not (0 < a.every and 1 < a.slow and 0 < a.slow_for <= a.chunk):
+            p.error("--every must be above 0, --slow above 1, and --slow-for above 0 and at most --chunk")
+        return record(a.log, a.gap, a.tick, a.proc, a.every, a.slow, a.slow_for, a.chunk, not a.untimed, a.new_task_sleeps)
+    return during(a.log, a.start, a.end)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

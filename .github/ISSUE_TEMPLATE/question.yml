@@ -1,0 +1,27 @@
+name: Question or licensing
+description: A question about Salsa, or about licensing it under other terms
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. For a security problem, use the private report instead (SECURITY.md).
+        For licensing, say only what you are comfortable saying in public: the maintainers will
+        answer here and arrange a private conversation.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is this about?
+      options:
+        - A question about using or running Salsa
+        - Licensing Salsa under other terms
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you want to know, and what you have already read or tried.
+    validations:
+      required: true

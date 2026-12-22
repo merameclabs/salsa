@@ -1,0 +1,52 @@
+diff --git a/crates/salsa-edge/src/hub.rs b/crates/salsa-edge/src/hub.rs
+--- a/crates/salsa-edge/src/hub.rs
++++ b/crates/salsa-edge/src/hub.rs
+@@ -318,19 +318,34 @@ pub(crate) struct Link {
+ pub(crate) const AUDIO_QUEUE_FRAMES: u64 = 50;
+ 
+ /// The transport a connection runs over.
+-#[derive(Debug, Clone, Default)]
++#[derive(Debug, Clone)]
+ pub(crate) enum Transport {
+-    #[default]
+-    Wss,
++    /// A WebSocket, with what its writer and the hub share of its link: the hub's rate for it
++    /// ([`link::wss_rates`](HubTask::wss_rates)).
++    Wss { link: Arc<crate::wss::WssLink> },
+     /// WebTransport, with the QUIC connection's current send window.
+     WebTransport { send_window: Arc<AtomicU64> },
+ }
+ 
++impl Default for Transport {
++    fn default() -> Self {
++        Self::Wss {
++            link: Arc::default(),
++        }
++    }
++}
++
+ impl Transport {
+-    /// The dev stats' `link`: `{"transport", "send_window"}`, the window null over WSS.
++    /// The dev stats' `link`: `{"transport", "send_window"}`, the window null over WSS, where
++    /// `rate`, `chunk` and `notsent_lowat` say how its writer sends ([`crate::wss::WssLink::json`]).
+     pub(crate) fn json(&self) -> serde_json::Value {
+         match self {
+-            Self::Wss => serde_json::json!({"transport": "wss", "send_window": null}),
++            Self::Wss { link } => {
++                let mut json = link.json();
++                json["transport"] = "wss".into();
++                json["send_window"] = serde_json::Value::Null;
++                json
++            }
+             Self::WebTransport { send_window } => serde_json::json!({
+                 "transport": "webtransport",
+                 "send_window": send_window.load(Ordering::Relaxed),
+@@ -2436,6 +2451,8 @@ impl HubTask {
+             self.epoch_rules().await;
+             // Item 77: the link a person's rdp target is answered from, when it changed.
+             self.tell_link().await;
++            // And the rate each WSS viewer's writer sends at.
++            self.wss_rates();
+             // VNC pacing: whether the opener's link is full, when that changed.
+             self.tell_full_link().await;
+         };

@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""A mail server stand-in: what an organisation's SMTP server is to Salsa, on
+this machine, so that a test (or a person in the harness) sees the e-mail a person with no browser
+subscribed to notifications gets.
+
+    tools/harness/smtp-service [--port N] [--http-port N] [--port-file F] [--log F] [--json] [--parent PID]
+
+It serves, on 127.0.0.1:
+
+- `PORT` plain SMTP (RFC 5321): `EHLO`/`HELO`, `MAIL FROM`, `RCPT TO`, `DATA`, `RSET`, `NOOP`,
+  `QUIT`. It offers no `STARTTLS` (454 if asked) and no sign-in (503 to `AUTH`), so Salsa's
+  `[smtp]` names it with `security = "none"` and no user. It takes every message for every
+  recipient, and delivers none.
+- `http://127.0.0.1:HTTP_PORT/messages` every message it took, oldest first, as JSON: `{from, to,
+  subject, date, message_id, content_type, text}`, `to` the envelope's recipients and `text` the
+  body decoded (base64 or quoted-printable, its charset), its lines ending `\n`. `DELETE /messages` forgets them.
+
+Salsa's config names it so:
+
+```toml
+[smtp]
+host = "127.0.0.1"
+port = PORT
+security = "none"
+from = "salsa@localhost"
+```
+
+With `--json` it prints one line, `{"port", "http_port", "url", "pid"}`, once it listens, and
+`--port-file` gets the same line. It writes a line to `--log` for each thing it does. SIGTERM stops
+it, and so does the end of `--parent`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import email
+import email.policy
+import json
+import os
+import signal
+import sys
+import time
+
+from aiohttp import web
+
+MAX_MESSAGE = 1024 * 1024
+
+
+class Service:
+    def __init__(self, log_path: str | None) -> None:
+        self.log_path = log_path
+        self.messages: list[dict] = []
+
+    def log(self, what: str, **fields) -> None:
+        if not self.log_path:
+            return
+        with open(self.log_path, "a") as f:
+            f.write(json.dumps({"t": round(time.time(), 3), "event": what, **fields}) + "\n")
+
+    async def smtp(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        async def say(line: str) -> None:
+            writer.write(line.encode() + b"\r\n")
+            await writer.drain()
+
+        sender: str | None = None
+        recipients: list[str] = []
+        try:
+            await say("220 smtp-service ESMTP")
+            while True:
+                raw = await reader.readline()
+                if not raw:
+                    return
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                verb, _, rest = line.partition(" ")
+                verb = verb.upper()
+                self.log("command", verb=verb)
+                if verb == "EHLO":
+                    await say("250-smtp-service")
+                    await say(f"250-SIZE {MAX_MESSAGE}")
+                    await say("250 8BITMIME")
+                elif verb == "HELO":
+                    await say("250 smtp-service")
+                elif verb == "MAIL" and rest.upper().startswith("FROM:"):
+                    sender = address(rest[5:])
+                    recipients = []
+                    await say("250 ok")
+                elif verb == "RCPT" and rest.upper().startswith("TO:"):
+                    if sender is None:
+                        await say("503 MAIL first")
+                        continue
+                    recipients.append(address(rest[3:]))
+                    await say("250 ok")
+                elif verb == "DATA":
+                    if sender is None or not recipients:
+                        await say("503 MAIL and RCPT first")
+                        continue
+                    await say("354 end with <CRLF>.<CRLF>")
+                    data = bytearray()
+                    while True:
+                        part = await reader.readline()
+                        if not part:
+                            return
+                        if part in (b".\r\n", b".\n"):
+                            break
+                        if part.startswith(b"."):
+                            part = part[1:]
+                        data += part
+                        if len(data) > MAX_MESSAGE:
+                            await say("552 too big")
+                            return
+                    self.take(sender, recipients, bytes(data))
+                    sender, recipients = None, []
+                    await say("250 queued")
+                elif verb == "RSET":
+                    sender, recipients = None, []
+                    await say("250 ok")
+                elif verb == "NOOP":
+                    await say("250 ok")
+                elif verb == "STARTTLS":
+                    await say("454 TLS not available")
+                elif verb == "AUTH":
+                    await say("503 no sign-in here")
+                elif verb == "QUIT":
+                    await say("221 bye")
+                    return
+                else:
+                    await say("500 unknown command")
+        except (ConnectionError, asyncio.IncompleteReadError):
+            return
+        finally:
+            writer.close()
+
+    def take(self, sender: str, recipients: list[str], data: bytes) -> None:
+        msg = email.message_from_bytes(data, policy=email.policy.default)
+        try:
+            text = msg.get_content() if msg.get_content_maintype() == "text" else ""
+        except (LookupError, ValueError) as e:
+            text = f"(undecodable: {e})"
+        # The wire's CRLF line ends, as text has them.
+        text = text.replace("\r\n", "\n")
+        record = {
+            "from": sender,
+            "to": recipients,
+            "subject": str(msg.get("Subject", "")),
+            "date": str(msg.get("Date", "")),
+            "message_id": str(msg.get("Message-ID", "")),
+            "content_type": msg.get_content_type(),
+            "text": text,
+        }
+        self.messages.append(record)
+        self.log("message", to=recipients, subject=record["subject"])
+
+    async def list_messages(self, _request: web.Request) -> web.StreamResponse:
+        return web.json_response(self.messages)
+
+    async def forget(self, _request: web.Request) -> web.StreamResponse:
+        self.messages.clear()
+        return web.Response(status=204)
+
+
+def address(text: str) -> str:
+    """`<a@b>` (and any parameters after it) as `a@b`."""
+    text = text.strip()
+    if text.startswith("<") and ">" in text:
+        return text[1 : text.index(">")]
+    return text.split(" ")[0]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--port", type=int, default=0, help="the SMTP port")
+    ap.add_argument("--http-port", type=int, default=0, help="the port of /messages")
+    ap.add_argument("--port-file")
+    ap.add_argument("--log")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--parent", type=int, help="stop once this process has ended")
+    args = ap.parse_args()
+    service = Service(args.log)
+    app = web.Application()
+    app.add_routes([web.get("/messages", service.list_messages), web.delete("/messages", service.forget)])
+
+    async def start() -> tuple[asyncio.Server, web.AppRunner]:
+        smtp = await asyncio.start_server(service.smtp, "127.0.0.1", args.port)
+        port = smtp.sockets[0].getsockname()[1]
+        runner = web.AppRunner(app, handle_signals=False)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", args.http_port)
+        await site.start()
+        http_port = runner.addresses[0][1]
+        line = json.dumps({"port": port, "http_port": http_port, "url": f"http://127.0.0.1:{http_port}", "pid": os.getpid()})
+        if args.port_file:
+            tmp = args.port_file + ".tmp"
+            with open(tmp, "w") as f:
+                f.write(line + "\n")
+            os.replace(tmp, args.port_file)
+        if args.json:
+            print(line, flush=True)
+        service.log("listening", port=port, http_port=http_port)
+        return smtp, runner
+
+    loop = asyncio.new_event_loop()
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    smtp, runner = loop.run_until_complete(start())
+
+    async def watch_parent() -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                os.kill(args.parent, 0)
+            except OSError:
+                stop.set()
+                return
+
+    watch = loop.create_task(watch_parent()) if args.parent else None
+    loop.run_until_complete(stop.wait())
+    if watch:
+        watch.cancel()
+        loop.run_until_complete(asyncio.gather(watch, return_exceptions=True))
+    smtp.close()
+    loop.run_until_complete(runner.cleanup())
+    loop.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

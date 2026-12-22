@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Salsa's container image from a release binary: `just image`'s work, and the container checks'
+# (checks/container). Resolves the CA certificates from the flake's nixpkgs (its cacert), then
+# runs image.py, whose docstring says what the image holds, with the commit's hash and time.
+#
+#   tools/container/image --bin target/release/salsa --out target/image
+#
+# Run it in the dev shell (nix develop -c): it needs nix, objcopy, patchelf and readelf.
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+cacert=$(nix build --no-link --print-out-paths --inputs-from "$ROOT" nixpkgs#cacert)
+exec python3 -I "$HERE/image.py" --ca-bundle "$cacert/etc/ssl/certs/ca-bundle.crt" \
+  --revision "$(git -C "$ROOT" rev-parse HEAD)" --epoch "$(git -C "$ROOT" log -1 --format=%ct)" "$@"

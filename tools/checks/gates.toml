@@ -1,0 +1,893 @@
+# The areas of each numbered gate (checks/NN-<name>/gate.sh). A gate's checks run before a merge
+# when the change touches one of its areas, and always in a run of every check. Each list began as
+# the areas the gate's own change touched most, then was corrected by hand. When a run of every
+# check catches a failure that a change's checks missed, the fix widens the list here (or the paths
+# of an area in tools/checks/areas.toml). Gate 00 is the global bar: discover.py lists its lines by
+# hand.
+
+[gates]
+"01" = ["terminal", "transport"]
+"02" = ["terminal", "transport"]
+"03" = ["terminal"]
+"04" = ["sandbox", "terminal"]
+"05" = ["jobs", "mcp"]
+"06" = ["embed", "jobs"]
+"07" = ["embed", "jobs"]
+"08" = ["mcp"]
+"09" = ["sandbox", "transport"]
+"10" = ["identity", "transport"]
+"11" = ["identity", "transport"]
+"12" = ["identity", "transport"]
+"13" = ["identity", "mcp"]
+"14" = ["identity"]
+"15" = ["identity"]
+"16" = ["recording", "terminal"]
+"17" = ["recording"]
+"18" = ["jobs", "mcp", "recording"]
+"19" = ["identity", "sandbox"]
+"20" = ["identity"]
+"21" = ["mcp", "policy"]
+"22" = ["jobs", "mcp", "policy"]
+"23" = ["sandbox"]
+"24" = ["desktop"]
+"25" = ["desktop", "sandbox"]
+"26" = ["desktop"]
+"27" = ["desktop"]
+"28" = ["desktop", "transport"]
+"29" = ["desktop"]
+"30" = ["desktop", "mcp"]
+"31" = ["desktop", "mcp"]
+"32" = ["desktop", "mcp", "terminal", "transport"]
+"33" = ["desktop"]
+"34" = ["desktop"]
+"35" = ["desktop"]
+"36" = ["desktop"]
+"37" = ["desktop"]
+"38" = ["desktop", "transport"]
+"39" = ["desktop"]
+"40" = ["desktop", "identity"]
+"41" = ["desktop", "recording"]
+"42" = ["desktop"]
+"43" = ["desktop", "mcp"]
+"44" = ["desktop", "mcp", "policy", "recording"]
+"45" = ["desktop", "policy"]
+"46" = ["desktop", "mcp"]
+"47" = ["desktop", "mcp", "sandbox"]
+"48" = ["desktop", "mcp", "sdk"]
+"49" = ["desktop", "sandbox"]
+"50" = ["mcp", "sdk"]
+"51" = ["desktop", "identity", "recording", "sandbox", "terminal"]
+"52" = ["desktop", "embed", "terminal", "transport"]
+"53" = ["app", "embed"]
+"54" = ["app", "embed"]
+"55" = ["app", "embed"]
+"56" = ["app", "embed", "identity"]
+"57" = ["app", "embed", "recording"]
+
+# What one line has of its own, `[lines."GATE.LINE"]` (a numbered gate's line or an area gate's):
+# - `areas` are added to its gate's, for a line that reads more than those cover;
+# - `build = false` when it needs no release build (so a change to the docs alone builds none);
+# - `reads` is a command that prints every path the line reads, which map.lint holds inside the
+#   line's areas;
+# - `ceiling = SECONDS` for a line that typically takes over 10 s (`[checks] merge_seconds`) and
+#   has to stay before a merge all the same, with the reason beside it.
+#   A line that needn't stay goes to `[deep]`, below;
+# - `serial = true` for a line that can't run beside other checks: it runs alone, after them.
+# - `merge_paths = [GLOB, …]` for a line of `[deep]` that a change runs all the same when it
+#   touches one of those paths (one file that is the line's whole contract): they are its areas
+#   before a merge, in place of its gate's, and it needs a `ceiling`. A run of every check has it
+#   whatever changed.
+# `map.lint` fails on a name here that is no gate's line, on any other setting, and on a value
+# that isn't one. A change to this file runs it and discover.py's tests (the area `check-map` in
+# tools/checks/areas.toml), not every check: the settings choose which checks run and how, and the
+# run of every check shows what a wrong choice breaks.
+
+# It starts three nodes from the instance's file on Postgres, as the compose file does: a change to
+# how a node joins or starts in a cluster runs it too.
+[lines."container.cluster"]
+areas = ["cluster"]
+
+# It runs two salsa serve on one store, and starts an agent run through the harness's agent-run (and
+# its fake vendor).
+[lines."sandbox.cluster.nodes"]
+areas = ["cluster", "harness"]
+
+[lines."sandbox.cluster.nodes.postgres"]
+areas = ["cluster", "harness"]
+
+# Two salsa serve on one store, an agent run through the harness's agent-run, and held calls: a
+# change to how a call is held (policy) runs it too.
+[lines."sandbox.cluster.held"]
+areas = ["cluster", "harness", "policy"]
+
+[lines."sandbox.cluster.held.postgres"]
+areas = ["cluster", "harness", "policy"]
+
+# Two salsa serve on one store with URLs of their own, a session's join straight to its node over
+# WebTransport and through the relay at the fallback URL, the nodes' counters read from an OTLP
+# collector. About 8 s.
+[lines."sandbox.cluster.direct"]
+areas = ["cluster", "transport", "identity"]
+
+# Three salsa serve on one store, an agent's calls through each. About 13 s: a sandbox target's
+# shortest TTL is 10 s, and its expiry once is waited for. It stays before a merge: it is the one
+# check of an agent's calls carried between nodes.
+[lines."sandbox.cluster.agents"]
+areas = ["cluster", "mcp", "jobs", "transport"]
+ceiling = 30
+
+[lines."sandbox.cluster.agents.postgres"]
+areas = ["cluster", "mcp", "jobs", "transport"]
+
+# Two salsa serve on one store, agent runs listed, followed and steered through the other node, a
+# person's 16 counted across both, and a sleep over a node's restart. About 11 s: a run's wait of 6
+# s is waited for. The runs' code is no feature area's (shared), and this is the one check of runs
+# across nodes before a merge.
+[lines."sandbox.cluster.runs"]
+areas = ["cluster", "shared", "app"]
+ceiling = 30
+
+[lines."sandbox.cluster.runs.postgres"]
+areas = ["cluster", "shared", "app"]
+
+# Three salsa serve on one store and a front, the build's salsa-client linked, reached, replaced,
+# stopped and moved by a node's death. It stays before a merge: it is the one check of a client's
+# link across nodes.
+[lines."sandbox.cluster.clients"]
+areas = ["cluster", "desktop"]
+ceiling = 30
+
+[lines."sandbox.cluster.clients.postgres"]
+areas = ["cluster", "desktop"]
+
+# An agent run whose client target's link is lost (the client stopped, or on three nodes the link's
+# node killed) waits for the link and goes on, and one whose session ended opens it again. The runs'
+# code is no feature area's (shared).
+[lines."sandbox.client.reopen"]
+areas = ["desktop", "shared", "app"]
+
+[lines."sandbox.cluster.reopen"]
+areas = ["cluster", "desktop", "shared", "app"]
+
+# Three salsa serve on one store and the build's salsa-client; a node drained, its carried stream
+# and its link moved, stopped, started again and undrained. About 20 s (two terminals' sleeps). It
+# stays before a merge: it is the one check that a drain cuts no session.
+[lines."sandbox.cluster.drain"]
+areas = ["cluster", "desktop"]
+ceiling = 45
+
+[lines."sandbox.cluster.drain.postgres"]
+areas = ["cluster", "desktop"]
+
+# Two salsa serve on one store, [embed] listing dev, and its events stream followed at both nodes in
+# turn, over a run held on node 1 and node 1's restart. The one check of the stream across nodes
+# before a merge.
+[lines."sandbox.cluster.events"]
+areas = ["cluster", "embed"]
+ceiling = 30
+
+[lines."sandbox.cluster.events.postgres"]
+areas = ["cluster", "embed"]
+
+# Three salsa serve on one store, each with room for 2 desktops: desktops, an agent run's and an
+# agent's limits placed and counted across them, and a gone node given none. The one check of
+# placement and of an agent's limits across nodes before a merge.
+[lines."sandbox.cluster.placement"]
+areas = ["cluster", "policy", "transport", "desktop", "shared"]
+ceiling = 30
+
+[lines."sandbox.cluster.placement.postgres"]
+areas = ["cluster", "policy", "transport", "desktop", "shared"]
+
+# Two salsa serve on one store, a terminal's and a desktop's recordings made on one read, verified
+# and exported through the other (its API, its CLI over a link, a playback grant), and the first
+# node away and back. About 7 s: node 1's anchoring (every 5 s) is waited for. The one check of a
+# recording across nodes before a merge.
+[lines."sandbox.cluster.recordings"]
+areas = ["cluster", "recording", "embed"]
+ceiling = 30
+
+[lines."sandbox.cluster.recordings.postgres"]
+areas = ["cluster", "recording", "embed"]
+
+# Three salsa serve on one store, a node's death (its runs, held calls, sessions, agents' sessions
+# and sandbox targets carried on or ended once by another node), and its return. About 20 s: a run's
+# wait of 12 s, over the 4 s a node waits to give another up. The one check of a node's loss before
+# a merge; its pause (SIGSTOP of a node, then of all three) is left to a run of every check.
+[lines."sandbox.cluster.loss"]
+areas = ["cluster", "shared", "harness", "policy"]
+ceiling = 40
+
+[lines."sandbox.cluster.loss.pause"]
+areas = ["cluster", "shared"]
+
+[lines."sandbox.cluster.loss.postgres"]
+areas = ["cluster", "shared"]
+
+# Three salsa serve on one store, with a SIEM, a collector and a webhook witness: the audit log, the
+# SIEM's export and its handover, every node's anchors and each node's telemetry. About 15 s: the
+# anchoring's 5 s and the SIEM's 3 s lease are waited for. The one check of the audit log's export
+# and anchors across nodes before a merge.
+[lines."sandbox.cluster.audit"]
+areas = ["cluster", "recording", "shared"]
+ceiling = 40
+
+[lines."sandbox.cluster.audit.postgres"]
+areas = ["cluster", "recording", "shared"]
+
+# discover.py's own tests read only the repository's files: this one and the map in
+# tools/checks/areas.toml among them, so a change to either runs them.
+[lines."scratch.discover"]
+areas = ["check-map", "area-map"]
+build = false
+
+# deep_pins.py's tests: its rules, and the merges whose deep lines it would have run (recorded in
+# tools/checks/testdata/pins/deep/).
+[lines."scratch.deep-pins"]
+areas = ["check-map"]
+build = false
+
+# It reads the crates' Rust and the docs that name their tests (named-tests.py says which): a test
+# moved or renamed in a crate, or a doc's command edited, runs it.
+[lines."crates.named-tests"]
+areas = ["rust", "docs"]
+build = false
+reads = "python3 -I checks/crates/named-tests.py paths"
+
+# It runs gate 00's two scripts with a cargo of its own.
+[lines."scratch.tests-list"]
+build = false
+
+# It runs gate 00's two web unit scripts on a web/ of its own.
+[lines."scratch.web-unit-report"]
+build = false
+
+# It builds a scratch crate of its own with cargo, in a target/ of its own.
+[lines."scratch.test-hang"]
+build = false
+
+# The fuzz build and its type-check run cargo fuzz in target/fuzz, and no release binary.
+[lines."51.fuzz.check"]
+build = false
+
+[lines."51.fuzz.build"]
+build = false
+
+# The smoke and its measure run the four binaries 51.fuzz.build makes, and no release binary. So
+# the build is a step: it runs first wherever one of them is to run (a run of every check, a
+# `just gate --only`), and nowhere else.
+# Optimizing and linking the four with two jobs took 46 s on 2026-11-29, after a change to a crate
+# the targets use; 51.fuzz.check, its type-check, is what a change runs: incremental (fuzz.sh),
+# 5.5 to 7 s at a load of 8 after a change to salsa-proto, where it took 11 to 17 (2026-12-03).
+[lines."51.fuzz.smoke"]
+build = false
+needs = ["51.fuzz.build"]
+
+[lines."51.fuzz.rate"]
+build = false
+needs = ["51.fuzz.build"]
+
+# bundle-room.mjs's tests build a small repository of their own, and read no build of Salsa's.
+[lines."bundle-room.unit"]
+build = false
+
+# The link order's tests read the linker, the tool and the order file: no binary.
+[lines."link.unit"]
+build = false
+
+# The merge driver's tests build a small repository of their own with git and gen.py.
+[lines."merge-sdk.unit"]
+build = false
+
+# tools/checks/line's tests run stand-ins of the binaries, in a repository of their own.
+[lines."line.unit"]
+build = false
+
+# tools/checks/run's tests run stand-ins of the checks, in a repository of their own.
+[lines."line.run"]
+build = false
+
+# tools/checks/passes's tests read a results.jsonl of their own, and run no binary.
+[lines."line.passes"]
+build = false
+
+# tools/checks/advisories's tests run stand-ins for deny.sh, and no binary.
+[lines."line.advisories"]
+build = false
+
+# tools/checks/e2e-room's tests read results and a log of their own, and run no binary.
+[lines."line.e2e-room"]
+build = false
+
+# tools/checks/recorded_commit.py's tests make a repository of their own and read the list of
+# the commits from before the repository was published, and run no binary.
+[lines."line.recorded-commit"]
+build = false
+areas = ["records"]
+
+# The lines that hold a record's commit to the history ask tools/checks/recorded_commit.py, which
+# reads checks/pre-publication-commits.txt: a change to either runs them before it merges.
+[lines."04.s4.report"]
+areas = ["records"]
+
+[lines."42.s1.fixtures"]
+areas = ["records"]
+
+[lines."49.s9.record"]
+areas = ["records"]
+
+[lines."desktop.t9.record"]
+areas = ["records"]
+
+# The schema version's helper reads store.rs, and runs no binary.
+[lines."schema.helper"]
+build = false
+
+# The helpers' stand-ins run no binary. wall-clock.py reads every check's scripts: tools/checks/,
+# and each gate's under checks/.
+[lines."clock.stops"]
+build = false
+
+[lines."clock.wall-clock"]
+build = false
+areas = [
+  "tools", "gate-app", "gate-browsers", "gate-bundle-room", "gate-demo-local",
+  "gate-desktop", "gate-docs", "gate-embed", "gate-harness", "gate-merge-sdk", "gate-old-page",
+  "gate-schema", "gate-sweep", "gate-test-ids", "gate-walk-driver", "gate-crates",
+]
+
+[lines."clock.unit"]
+build = false
+
+[lines."scratch.clock"]
+build = false
+
+# checks/store: the seam's rule reads the crates' sources and manifests and nothing built; its
+# tests read seam.py, versions.py and the schema's files; the helper's check runs tools/pg-scratch and the
+# dev shell's Postgres, and no binary of Salsa's.
+[lines."store.seam"]
+build = false
+reads = "python3 -I checks/store/seam.py paths"
+
+[lines."store.seam.unit"]
+build = false
+
+# A migration keeps the salsa before it running: the rule reads store.rs and the migrations' SQL.
+[lines."store.rolling"]
+build = false
+reads = "python3 -I checks/store/rolling.py paths"
+
+# A migration takes no number of its own: the lint reads crates/' Rust and SQL (area rust) and
+# every gate's scripts under checks/ (each gate's own area, as clock.wall-clock's: `reads` checks
+# config.toml's areas only), where a gate line could write a store's version.
+[lines."store.versions"]
+build = false
+areas = [
+  "rust", "gate-app", "gate-browsers", "gate-bundle-room", "gate-clock", "gate-crates", "gate-demo-local",
+  "gate-desktop", "gate-docs", "gate-embed", "gate-harness", "gate-line",
+  "gate-merge-sdk", "gate-old-page", "gate-sandbox", "gate-schema", "gate-scratch", "gate-sdk", "gate-sweep",
+  "gate-test-ids", "gate-walk-driver",
+]
+
+[lines."store.pg-scratch"]
+build = false
+
+# A sync that stalls for 6 s, which has to outlast the store's 5 s wait for its lock to show
+# anything, and the server's start and stop around it.
+[lines."store.burst.stall"]
+ceiling = 20
+
+# The lines that compare a store's version (and tables) with the build's read it, with
+# tools/checks/schema_version.py, from store.rs: a change to either runs them before it merges.
+[lines."11.store.migrate"]
+areas = ["schema"]
+
+[lines."13.agent.principals"]
+areas = ["schema"]
+
+[lines."14.static.gone"]
+areas = ["schema"]
+
+[lines."17.audit.log"]
+areas = ["schema"]
+
+[lines."21.policy.cli"]
+areas = ["schema"]
+
+[lines."22.kill.cli"]
+areas = ["schema"]
+
+[lines."40.krb.targets"]
+areas = ["schema"]
+
+# The local demo's walk (checks/demo-local): a start stopped by Ctrl-C part-way,
+# three starts of the demo and nine agent runs, about 23 s. It stays before a merge: it is the one check that starts the demo, and
+# only a change to the demo's own files (or the testenvs it runs) runs it.
+[lines."demo-local.walk"]
+ceiling = 40
+
+# app-overflow.spec.ts once (checks/app/overflow.sh): every route of the app at 1280 and 768, on the
+# e2e suite's servers, about 20 s with their start. It stays before a merge: a change to the layout
+# broke pages its own spec files didn't cover, and the whole suite was the first to see it, three
+# times in one week. Alone, as the e2e checks run: three browser workers and the suite's servers.
+# A desktop run waits for its screen to change on a scene desktop. About 15 s: three checks 2 s
+# apart of a picture that stays, then the one that sees it change. It stays before a merge: it is
+# the one check that a desktop's wait sees its screen change, and that a wait's checks share one
+# session.
+[lines."app.runs.wait-screen"]
+ceiling = 30
+
+[lines."app.overflow"]
+ceiling = 60
+serial = true
+
+# The walk's three quick steps in the harness's Chromium (checks/browsers/gate.sh): sign in, a
+# terminal, an agent's run paused, taken over and handed back. About 5 s on a quiet machine (7
+# before its waits looked again sooner than every quarter-second). It stays before a merge: it is
+# the one check there in which a browser signs in and uses the app as it is built, whatever spec
+# files the change edits, and it caught the agent panel that drew empty in the app's build before
+# that change merged. Its seconds are a browser's work, so they grow with the machine's load as a
+# script's waits don't: 10 to 16 s on the evening of 2026-12-01, beside another project's browser
+# suite (a load of 15 to 30 on the 4 cores), with no change to it. The ceiling names it when it
+# takes twice that evening's typical time, four times a quiet one's.
+[lines."browsers.walk"]
+ceiling = 20
+
+# checks/cluster/e2e.sh: the e2e specs on three nodes on Postgres. Alone, as the e2e checks run:
+# three browser workers and two clusters of three nodes, with their Postgres.
+[lines."cluster.e2e"]
+serial = true
+
+# 06.openapi.live (12 to 28 s, deep) holds every operation and status of api/openapi.json to a live
+# flow that reaches it, so the change that adds one to the contract is the one to run it: a change
+# to the contract (or the line's own scripts) runs it, and one that changes embed or jobs
+# code alone doesn't. When a run of every check finds it red after a change that left these paths
+# alone, fix what broke it, and leave its areas as they are (they would run it for every embed and
+# jobs change).
+# Its flows also write rows into the store as another node or an earlier session would have (a
+# user, an invitation, a run a gone node drives), so a change to the store's tables runs it too
+# (a change that merged `run_nodes` and `run_cards` into `run_heads` reached main with the line
+# red). About one change in fifty changes a migration.
+[lines."06.openapi.live"]
+merge_paths = ["api/openapi.json", "checks/06-interactive-jobs/openapi.*",
+  "crates/salsa-control/src/store/migrations/**"]
+ceiling = 45
+
+# sandbox.resolver-replaced (deep: 10.4 s, of which 10 s are salsa serve's least time between two
+# starts of its tree for the resolver's files) holds the supervisor's restart when a plain
+# /etc/resolv.conf is renamed over: the restart and the grants it compares are in these two files,
+# so a change to them (or to its script) runs it before it merges. One elsewhere that breaks the
+# restart (the edge, the dialer or the keys process failing to start a second time on the same
+# listener) is caught on main.
+[lines."sandbox.resolver-replaced"]
+merge_paths = ["crates/salsa-supervisor/src/lib.rs", "crates/salsa-sandbox/src/lib.rs", "checks/sandbox/resolver.py"]
+ceiling = 20
+
+# desktop.degraded.link (deep: 95.5 s, the median of its passes on 2026-12-19, nearly all of it the
+# product's clock and the probe's hold: 10 s of a 300 kbit/s link, the 30 s a link stays healthy
+# before the return, and the probe's 90 s) holds a full primary going to V on a weak link and back
+# to passthrough. Its rules are in degraded.rs, so a change to them (or to its script) runs it
+# before it merges; the hub's tests (desktop.degraded.tests-required) hold the rules for every other
+# change, and one elsewhere that breaks the round trip (the hub's wiring, the probe, the Epoch) is
+# caught on main.
+[lines."desktop.degraded.link"]
+merge_paths = ["crates/salsa-edge/src/degraded.rs", "checks/desktop/degraded-link.sh"]
+ceiling = 120
+
+# desktop.vnc.jpeg-video (deep: 81.4 s, the median of its passes on 2026-12-21, 70 s of it the
+# video it holds the session through, and the probe's last 10 s) holds a passthrough primary on
+# TigerVNC taking Tight's JPEG of a playing video, its pointer moving, for 70 s. What it caught,
+# TigerVNC's LastRect after an update of 0 rects, is read in rfb.rs (the update's rects, Tight's
+# JPEG in tight.rs), so a change to those (or to its script) runs it before it merges; the adapter's
+# tests (desktop.vnc.tests-required: rfb_last_rect_ends_an_update, rfb_tight_jpeg_passes_through_once_asked)
+# and desktop.vnc.jpeg's black-box hold JPEG for every other desktop change
+[lines."desktop.vnc.jpeg-video"]
+merge_paths = ["crates/salsa-adapter/src/vnc/rfb.rs", "crates/salsa-adapter/src/vnc/tight.rs",
+  "checks/desktop/tight-jpeg-video.sh"]
+ceiling = 100
+
+# The deep checks: lines that run in a run of every check (`just gate --all`) and not before a
+# merge. A change waits only for checks that typically take 10 seconds or less (`[checks]
+# merge_seconds` in tools/checks/areas.toml); these took longer, by the median of each one's last
+# 5 passes, noted beside it. Together they were 61% of the time the checks took. What it costs: a
+# change that breaks one of them reaches main, and is caught by the next run of every check.
+#
+# A line leaves this list when it is made quick, and joins it when it typically takes over the
+# ceiling (tools/checks/passes shows a check's last passes). The measures need no entry: only a
+# run of every check has them already. `map.lint` fails on a name here that is no check's.
+# A line here with `merge_paths` (`[lines]`, above) runs before a merge too, for a change to those.
+#
+# Before a line joins, look at what its seconds are: a line that waits for something another
+# check holds is quick once it stops waiting. Five `tests.required` lines were here for 14 to 20 s
+# that were cargo's build lock, and left when the tests were listed once a run (`00.tests.list`).
+[deep]
+lines = [
+  "03.term.esctest",  # 47 s
+  "03.term.input",  # 38 s
+  "03.term.vttest",  # 40 s
+  "05.jobs.signals",  # 11 s
+  "06.jobs.queue",  # 14 s
+  "06.openapi.live",  # 12 s; and before a merge that changes the contract (`merge_paths`)
+  "07.sudo.run",  # 11 s
+  "08.mcp.cancel",  # 18 s
+  "08.mcp.lanes",  # 11 s
+  "08.mcp.retry",  # 12 s
+  "08.mcp.stdio",  # 14 s
+  "08.mcp.waits",  # 54 s
+  "10.access.roles",  # 14 s
+  "12.tickets.handoff",  # 32 s
+  "12.tickets.handshake",  # 64 s
+  "14.certs.renewal",  # 30 s
+  "14.keys.hygiene",  # 10 s
+  "15.auth.prompts",  # 10 s
+  "16.rec.failclosed",  # 64 s
+  "17.anchor.log",  # 35 s
+  "17.anchor.tamper",  # 15 s
+  "17.anchor.witness",  # 78 s
+  "18.agent.failclosed",  # 25 s
+  "18.agent.record",  # 10 s
+  "19.oauth.cimd",  # 12 s
+  "21.confirm.mrtr",  # 18 s
+  "21.policy.edge",  # 19 s
+  "24.vnc.recording",  # 16 s
+  "25.video.cgroups",  # 16 s
+  "25.video.open",  # 28 s
+  "25.video.processes",  # 21 s
+  "26.rdp.open",  # 18 s
+  "27.rdp.differential",  # 12 s
+  "27.rdp.progressive",  # 18 s
+  "28.wt.sessions",  # 20 s
+  "29.kc.clipboard",  # 53 s
+  "29.kc.keyboard",  # 49 s
+  "30.desk.act",  # 21 s
+  "31.watch.lease",  # 16 s
+  "31.watch.terminal",  # 26 s
+  "32.demo.walk",  # 13 s
+  "33.pt.lean",  # 28 s
+  "33.pt.open",  # 30 s
+  "34.pt.acks",  # 31 s
+  "34.pt.resume",  # 65 s
+  "34.pt.visibility",  # 50 s
+  "35.probe.epoch",  # 24 s
+  "35.pt.frame_lag",  # 53 s
+  "35.pt.returns",  # 52 s
+  "36.probe.h264",  # 28 s
+  "36.pt.h264",  # 47 s
+  "37.kb.layouts",  # 82 s
+  "37.kb.sync",  # 25 s
+  "38.audio.rdp",  # 27 s
+  "38.dgram.pointer",  # 29 s
+  "39.resize.rdp",  # 29 s
+  "40.krb.prompt",  # 11 s
+  "41.play.act",  # 12 s
+  "42.s1.epochs",  # 26 s
+  "42.s1.probe",  # 33 s
+  "43.settle.corpus",  # 139 s
+  "43.settle.modes",  # 26 s
+  "44.approve.stale",  # 21 s
+  "45.budget.admit",  # 44 s
+  "45.rungs.drops",  # 122 s
+  "45.rungs.native",  # 92 s
+  "45.rungs.rdp",  # 30 s
+  "45.stills.egress",  # 15 s
+  "45.watchers.list",  # 32 s
+  "46.human.request",  # 12 s
+  "46.live.hold",  # 20 s
+  "47.idle.suspend",  # 18 s
+  "47.sandbox.ephemeral",  # 15 s
+  "47.sandbox.register",  # 16 s
+  "48.loops.confirm",  # 10 s
+  "49.broker.processes",  # 24 s
+  "50.s8.agents-sdk",  # 19 s
+  "50.s8.claude-code",  # 42 s
+  "50.s8.ts-sdk",  # 14 s
+  "51.fuzz.smoke",  # 124 s, and the fuzz build before it (a step: `[lines."51.fuzz.smoke"]`)
+  "51.kill9.session",  # 15 s
+  "51.kill9.tree",  # 57 s
+  "app.runs.ask-expiry",  # 12 s with the take-over half (runs.ask) on 2026-11-29: request_human's least wait is 10 s
+  "app.runs.ask-terminal-expiry",  # request_human's least wait is 10 s
+  # 13 s with the rest of runs.provider-trouble on 2026-11-30, 9 s of it the limit's: [limits]
+  # run_provider_wait_s's least is 10 s. runs.provider-trouble, the rest (4 s), stays before a
+  # merge, and the Rust test a_provider_s_passing_trouble_is_asked_again_and_said holds the
+  # limit (3 s) there too.
+  "app.runs.provider-limit",
+  "app.runs.wait",  # three runs' waits of 2 s checks and a restart of salsa serve
+  # 10 s on 2026-11-29, 7 s of it the product's clock (a thumbnail's read asks for stills 5 s, then
+  # two times 30 frames): live.thumbs, its reads (3 s), stays before a merge, and the hub's unit
+  # test thumbnails_ask_for_stills_while_read_and_say_their_age holds the idle rule there too.
+  "app.live.thumbs-idle",
+  # 13 s on 2026-12-05: a shadow server, an open, 3 s for the animation to start, 4 s of
+  # the floor, a 3 s settle at full rate, an act and 1.5 s under the floor. The hub's and the desk's
+  # unit tests (floor.tests-required) hold the floor's rules before a merge.
+  "desktop.ack-floor.rdp",
+  # 174 s on 2026-12-12: three runs of the lab's hour under the floor (an open's 10 s settle on a
+  # moving screen each; 30 s of observes and the acts at the end, twice, the second with a failed
+  # call; then a minute of failed observes after its server is killed). It holds the lab's scripts,
+  # not the floor: floor.tests-required does before a merge.
+  "desktop.ack-floor.hour",
+  # 32 s on 2026-12-05: two testenvs, two readiness probes, a joiner's video and the 10 s hold-down.
+  # The hub's and the supervisor's tests (desktop.lean-watched.tests-required) hold promotion and
+  # demotion before a merge.
+  "desktop.lean.watched",
+  # About 30 s: two testenvs, a readiness probe, a full session held 12 s while the lean one opens
+  # and a joiner is refused, then a joiner's promotion and video. The edge's and the hub's tests
+  # (desktop.lean-launch.tests-required) hold the launch and the promotion before a merge.
+  "desktop.lean.launch",
+  # 35 s on 2026-12-05: a vnc desktop of moving video held 16 s over each transport, the
+  # rate control settling for 12 s of each. The rate control's unit tests (desktop.rate.tests-required,
+  # a simulated bloated link) hold its rules before a merge.
+  "desktop.rate.links",
+  # About 95 s: a vnc desktop of full-screen video held 46 s on a page that reads 300 kbit/s for 30
+  # s, then lifts, over WSS; then 30 s at 300 kbit/s over WebTransport from the open, on a restarted
+  # server. The steps' unit tests and their tests on OpenH264 against a simulated link
+  # (desktop.constraint.tests-required) hold them before a merge.
+  "desktop.constraint.links",
+  # About 25 s on 2026-12-13: a vnc desktop of full-screen video held 16 s on an 800 kbit/s line.
+  # The writer's unit tests (desktop.wss.tests-required: a cursor behind one chunk, the scheduler's
+  # order, the socket's unsent bytes) hold it before a merge.
+  "desktop.wss.control",
+  # About 30 s: a vnc desktop of full-screen video held 20 s on an 800 kbit/s line, a key frame
+  # every 2 s. The CBR's unit tests and its tests on OpenH264 against a simulated link
+  # (desktop.cbr.tests-required) hold it before a merge.
+  "desktop.cbr.links",
+  # About 35 s: a vnc desktop of moving video held 30 s at most, three watchers. The edge's, the
+  # hub's and the page's tests (desktop.watch-frames.tests-required, .web.unit-required) hold the
+  # frame streams before a merge.
+  "desktop.watch-frames",
+  # About 45 s: a vnc desktop of moving video, a watcher's 6 s and a slow one's 15 s. The encoder's
+  # and the hub's tests (desktop.watch-layers.tests-required) hold the layers and the drops before a
+  # merge.
+  "desktop.watch-layers",
+  # About 50 s: a vnc desktop of moving video, a watcher's 6 s and a slow one's 20 s. The hub's test
+  # against a simulated link (desktop.watch-link.tests-required) holds the link's drops before a
+  # merge.
+  "desktop.watch-link",
+  # VNC pacing: two testenvs of moving video, four sessions, each slow one up to 30 s for its link
+  # to fill. The adapter's and the hub's unit tests (desktop.vnc.pacing.tests-required) hold the
+  # rules before a merge, and desktop.vnc.pacing the two extensions against TigerVNC.
+  "desktop.vnc.pacing.link",
+  # 95.5 s on 2026-12-19: a 300 kbit/s link for 10 s, then 30 s of a healthy one before the return,
+  # in a probe held 90 s. The hub's tests (desktop.degraded.tests-required) hold the rules before a
+  # merge, and a change to degraded.rs runs it too (`merge_paths`).
+  "desktop.degraded.link",
+  # 81.4 s on 2026-12-21: 70 s of video on TigerVNC with JPEG on and the pointer moving, in a probe
+  # held 80 s. The adapter's tests (desktop.vnc.tests-required) and desktop.vnc.jpeg hold JPEG and
+  # LastRect before a merge, and a change to rfb.rs or tight.rs runs it too (`merge_paths`).
+  "desktop.vnc.jpeg-video",
+  "browsers.walk.all",  # about 30 s on a quiet machine: the whole walk, both browsers
+  # The cluster lines again, on a Postgres store. The SQLite lines (cluster.nodes, .join, .file,
+  # .trust) stay before a merge, and the store's tests run on both stores there
+  # (every_test_of_this_crate_passes_on_postgres).
+  "sandbox.cluster.nodes.postgres",
+  "sandbox.cluster.join.postgres",
+  "sandbox.cluster.file.postgres",
+  "sandbox.cluster.trust.postgres",
+  "sandbox.cluster.relay.postgres",
+  "sandbox.cluster.held.postgres",
+  "sandbox.cluster.agents.postgres",
+  "sandbox.cluster.runs.postgres",
+  "sandbox.cluster.clients.postgres",
+  "sandbox.cluster.drain.postgres",
+  "sandbox.cluster.events.postgres",
+  "sandbox.cluster.placement.postgres",
+  "sandbox.cluster.recordings.postgres",
+  # A node stopped (SIGSTOP) past the others' wait and continued, then all three paused together:
+  # about 40 s, its pauses the product's clock. sandbox.cluster.loss (a node's death) stays before a
+  # merge, and the edge's tests hold the awake time and the fence there.
+  "sandbox.cluster.loss.pause",
+  # 1,500 simulated clients on three nodes, one killed (about 10 s at a load of 8).
+  # sandbox.cluster.clients (one real client's link across nodes) stays before a merge.
+  "scale.clients.cluster",
+  "sandbox.cluster.loss.postgres",
+  "sandbox.cluster.audit.postgres",
+  # Postgres stopped for 30 s under open terminals, and back (about 45 s).
+  "store.away",
+  # The app used on three nodes on Postgres behind a front (checks/cluster/gate.sh). The whole walk,
+  # both browsers (cluster.walk), and the e2e specs of sign-in, a terminal, a desktop, watching and
+  # taking over, a run, the Inbox and a recording, three times each (cluster.e2e,
+  # checks/cluster/e2e.sh): about 7 min of a run of every check together (44 s and 355 s on
+  # 2026-12-10, at a load of 13 to 16 beside another run). cluster.small (one server on SQLite,
+  # about 2 s) stays before a merge.
+  "cluster.walk",
+  "cluster.e2e",
+  # 10.4 s on 2026-12-12, as the serve stage of
+  # sandbox.resolver-rewritten, which stays before a merge (0.2 s): a real salsa serve restarting for
+  # a plain resolv.conf renamed over, which waits out RESTART_MIN (10 s). And before a merge that
+  # changes the supervisor's or the sandbox's lib.rs, or its script (`merge_paths`).
+  "sandbox.resolver-replaced",
+]
+
+# It reads the justfile (shared), and runs its recipes against stand-ins: no build of Salsa's.
+[lines."harness.justfile.args"]
+areas = ["shared"]
+build = false
+
+# Lines that read the tree and need no release build (`build = false`), one a line. Each passed in a
+# checkout of main with no build output at all (no target/, web/dist, node_modules or codecs) and,
+# traced (strace), never opened one: tools/checks/line --plan runs them before a first `just gate`,
+# and a change that runs only these builds nothing. A new line that needs no build says so here, or
+# with a `[lines."NAME"]` table of its own. Those that need `00.web.install` (Playwright or tsc from
+# node_modules) passed the same way with node_modules and nothing else built; `52.api.reports` needs
+# `00.web.build` for the codecs alone (tsc reads their types), with no web/dist or package's dist. A
+# line names web.build here only when the codecs are all it reads of it: --plan runs it when they
+# are current.
+[lines]
+"01.e2e.required" = { needs = ["00.web.install"] }
+"01.swp.vectors" = { build = false }
+"01.toolchain.ssh" = { build = false }
+"02.e2e.required" = { needs = ["00.web.install"] }
+"02.swp.vectors" = { build = false }
+"02.term.fixtures" = { build = false }
+"02.toolchain.zig" = { build = false }
+"03.e2e.required" = { needs = ["00.web.install"] }
+"03.swp.vector-fields" = { build = false }
+"03.swp.vectors" = { build = false }
+"03.toolchain.conformance" = { build = false }
+"04.e2e.required" = { needs = ["00.web.install"] }
+"04.swp.vector-fields" = { build = false }
+"04.swp.vectors" = { build = false }
+"05.toolchain.jobs" = { build = false }
+"06.openapi.valid" = { build = false }
+"06.toolchain.tty" = { build = false }
+"07.toolchain.fs" = { build = false }
+"08.toolchain.mcp" = { build = false }
+"09.supervisor.deps" = { build = false }
+"09.toolchain.sandbox" = { build = false }
+"10.control.deps" = { build = false }
+"10.e2e.required" = { needs = ["00.web.install"] }
+"10.toolchain.idp" = { build = false }
+"11.deps.webauthn" = { build = false }
+"11.docs.homelab" = { build = false }
+"11.e2e.required" = { needs = ["00.web.install"] }
+"11.toolchain.netns" = { build = false }
+"12.e2e.required" = { needs = ["00.web.install"] }
+"12.tickets.vectors" = { build = false }
+"13.agent.vectors" = { build = false }
+"14.keys.deps" = { build = false }
+"15.e2e.required" = { needs = ["00.web.install"] }
+"15.swp.vectors" = { build = false }
+"16.e2e.required" = { needs = ["00.web.install"] }
+"16.rec.deps" = { build = false }
+"16.swp.vectors" = { build = false }
+"18.e2e.required" = { needs = ["00.web.install"] }
+"18.history.deps" = { build = false }
+"19.e2e.required" = { needs = ["00.web.install"] }
+"20.e2e.required" = { needs = ["00.web.install"] }
+"21.e2e.required" = { needs = ["00.web.install"] }
+"21.policy.deps" = { build = false }
+"22.e2e.required" = { needs = ["00.web.install"] }
+"24.e2e.required" = { needs = ["00.web.install"] }
+"24.swp.vector-cases" = { build = false }
+"24.swp.vectors" = { build = false }
+"25.e2e.required" = { needs = ["00.web.install"] }
+"25.swp.vector-cases" = { build = false }
+"25.swp.vectors" = { build = false }
+"26.e2e.required" = { needs = ["00.web.install"] }
+"26.swp.vector-cases" = { build = false }
+"26.swp.vectors" = { build = false }
+"27.e2e.required" = { needs = ["00.web.install"] }
+"27.swp.vector-cases" = { build = false }
+"27.swp.vectors" = { build = false }
+"28.e2e.required" = { needs = ["00.web.install"] }
+"28.wt.deps" = { build = false }
+"29.e2e.required" = { needs = ["00.web.install"] }
+"29.kc.deps" = { build = false }
+"29.swp.cases" = { build = false }
+"29.swp.vectors" = { build = false }
+"30.desk.deps" = { build = false }
+"31.e2e.required" = { needs = ["00.web.install"] }
+"31.swp.vectors" = { build = false }
+"32.e2e.required" = { needs = ["00.web.install"] }
+"32.vision.report" = { build = false, areas = ["records"] }
+"33.e2e.required" = { needs = ["00.web.install"] }
+"33.swp.vector-cases" = { build = false }
+"33.swp.vectors" = { build = false }
+"34.e2e.required" = { needs = ["00.web.install"] }
+"34.swp.vector-cases" = { build = false }
+"34.swp.vectors" = { build = false }
+"35.e2e.required" = { needs = ["00.web.install"] }
+"35.swp.vector-cases" = { build = false }
+"35.swp.vectors" = { build = false }
+"36.e2e.required" = { needs = ["00.web.install"] }
+"36.swp.vector-cases" = { build = false }
+"36.swp.vectors" = { build = false }
+"37.e2e.required" = { needs = ["00.web.install"] }
+"37.swp.cases" = { build = false }
+"37.swp.vectors" = { build = false }
+"38.audio.deps" = { build = false }
+"38.e2e.required" = { needs = ["00.web.install"] }
+"38.swp.cases" = { build = false }
+"38.swp.vectors" = { build = false }
+"39.e2e.required" = { needs = ["00.web.install"] }
+"39.resize.deps" = { build = false }
+"39.swp.cases" = { build = false }
+"39.swp.vectors" = { build = false }
+"40.e2e.required" = { needs = ["00.web.install"] }
+"40.krb.deps" = { build = false }
+"41.e2e.required" = { needs = ["00.web.install"] }
+"42.e2e.required" = { needs = ["00.web.install"] }
+"42.m2.docs-agree" = { build = false }
+"42.m2.records" = { build = false, areas = ["records"] }
+"42.m2.report" = { build = false, areas = ["records"] }
+"45.e2e.required" = { needs = ["00.web.install"] }
+"45.swp.vectors" = { build = false }
+"45.vectors.cases" = { build = false }
+"46.e2e.required" = { needs = ["00.web.install"] }
+"46.swp.vectors" = { build = false }
+"46.vectors.cases" = { build = false }
+"48.sdk.env" = { build = false }
+"48.sdk.generated" = { build = false }
+"48.sdk.lint" = { build = false }
+"48.sdk.package" = { build = false }
+"48.sdk.tests" = { build = false }
+"48.sdk.types" = { build = false }
+"49.e2e.required" = { needs = ["00.web.install"] }
+"49.swp.vector-cases" = { build = false }
+"49.swp.vectors" = { build = false }
+"50.m3.report" = { build = false }
+"50.s8.hosts-env" = { build = false }
+"50.s8.record" = { build = false, areas = ["records"] }
+"51.e2e.required" = { needs = ["00.web.install"] }
+"51.fuzz.corpus" = { build = false }
+"51.fuzz.isolated" = { build = false }
+"51.m1.report" = { build = false, areas = ["records"] }
+"52.api.reports" = { needs = ["00.web.build"] }
+"52.e2e.required" = { needs = ["00.web.install"] }
+"52.packages.imports" = { build = false }
+"52.packages.layout" = { build = false }
+"52.packages.units" = { build = false }
+"52.page.uses-client" = { build = false }
+"53.api.generated" = { build = false }
+"53.app.layout" = { build = false }
+"53.app.messages" = { build = false }
+"53.app.rules" = { build = false }
+"53.e2e.required" = { needs = ["00.web.install"] }
+"54.e2e.required" = { needs = ["00.web.install"] }
+"55.e2e.required" = { needs = ["00.web.install"] }
+"55.elements.surface" = { build = false }
+"56.e2e.required" = { needs = ["00.web.install"] }
+"56.swp.revoked" = { build = false }
+"57.binary.contract" = { build = false }
+"57.e2e.required" = { needs = ["00.web.install"] }
+"57.player.surface" = { build = false }
+"app.budgets.land" = { build = false }
+"app.bundle-size.unit" = { build = false }
+"app.transcript.unit" = { build = false }
+"browsers.unit" = { build = false }
+"container.guide" = { build = false }
+"demo-local.providers-env" = { build = false }
+"docs.design.nodes" = { build = false }
+"docs.guides.audit" = { build = false }
+"docs.guides.linked" = { build = false }
+"docs.measures" = { build = false }
+"docs.parity.table" = { build = false }
+"docs.parity.unit" = { build = false }
+"docs.product.report" = { build = false }
+"docs.ui-words" = { build = false }
+"embed.elements.surface" = { build = false }
+"embed.guide.shots" = { build = false }
+"embed.guide.snippets" = { build = false }
+"embed.guide.theme" = { build = false }
+"embed.guide.unit" = { build = false }
+"embed.stability.breaks" = { build = false }
+"embed.stability.released" = { build = false }
+"harness.agent-run.unit" = { needs = ["00.web.install"] }
+"harness.browser" = { needs = ["00.web.install"] }
+"harness.unittest-jobs" = { build = false }
+"old-page.tests.listed" = { needs = ["00.web.install"] }
+"crates.dev-deps" = { build = false }
+"old-page.unit" = { build = false }
+"scratch.e2e-check" = { build = false }
+"scratch.e2e-pins" = { build = false }
+"scratch.e2e-run" = { build = false }
+"scratch.gate-line" = { build = false }
+"scratch.ram" = { build = false }
+"scratch.vm-pauses" = { build = false }
+"scratch.vm-pauses.stall" = { build = false }
+"scratch.vm-pauses.blocked" = { build = false }
+"sdk.ts.package" = { needs = ["00.web.build"] }
+"sweep.unit" = { build = false }
+"test-ids.known" = { build = false }
+"test-ids.unit" = { build = false }
+"walk-driver.chromium" = { needs = ["00.web.install"] }
+"walk-driver.firefox" = { needs = ["00.web.install"] }

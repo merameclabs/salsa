@@ -1,0 +1,346 @@
+{
+ "components": {
+  "responses": {
+   "ProblemAdminForbidden": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`forbidden`: the request's `Origin` names another origin; or, for a browser's request in login mode, `Sec-Fetch-Site` isn't `same-origin` (or `none`, for a `GET`), a missing header included; or the caller isn't an admin of this server (\"you aren't an admin of this server\"), or is a sysadmin whose change gives or takes away a role that makes a kind of admin. Or `agent_killed`, for a DPoP principal a person stopped."
+   },
+   "ProblemBadRequest": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`invalid_request`: a parameter or a body member breaks its rule; `errors` names each one."
+   },
+   "ProblemInternal": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`internal`: the server failed."
+   },
+   "ProblemNotFound": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`not_found`: nothing the caller may use is there, exactly as if it didn't exist."
+   },
+   "ProblemPreconditionRequired": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`precondition_required`: an edit without its precondition: a `PUT` needs `If-Match` (replace) or `If-None-Match: *` (create), a `DELETE` `If-Match`. A missing header is never read as `*`."
+   },
+   "ProblemRateLimited": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`rate_limited` (retryable), for a DPoP principal over one of its `[limits]`: `Retry-After` gives the seconds, and `detail` ends with them."
+   },
+   "ProblemStale": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`stale`: `If-Match` isn't the resource's current tag (a weak tag or a list never is); read it again."
+   },
+   "ProblemTooLarge": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`invalid_request`: the body is over 4,096 bytes; `errors` names the whole body (`\"\"`)."
+   },
+   "ProblemUnauthenticated": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`unauthenticated`: no credentials the operation takes, or refused ones: no live sign-in session (the session scheme), or a DPoP token or proof that is missing or refused (`WWW-Authenticate` says which, as for the agent operations), or an `Authorization` header on an operation that doesn't take `dpop`."
+   },
+   "ProblemUserForbidden": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`forbidden`: the request's `Origin` names another origin; or, for a browser's request in login mode, `Sec-Fetch-Site` isn't `same-origin` (or `none`, for a `GET`), a missing header included; or the caller isn't an admin of this server (\"you aren't an admin of this server\"); or the self rule: a user can't turn off their own account, or take away their own last admin role (\"you can't turn off your own account or take away your own admin role\"). Or `agent_killed`, for a DPoP principal a person stopped."
+   },
+   "ProblemUserPreconditionFailed": {
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      }
+     }
+    },
+    "description": "`stale`: `If-Match` isn't the user's current tag (a weak tag or a list never is); read them again. Or `exists`: `If-None-Match: *` names a user that exists (a `PUT` never makes a user)."
+   }
+  }
+ },
+ "paths": {
+  "/admin/users/{id}": {
+   "delete": {
+    "description": "Removes the user's account, if `If-Match` is `*` or the tag the caller read, in one transaction: their verified email's roles are revoked, and their passkeys, sign-in sessions, connected apps and connector tokens go with the account, as do their preferences, push subscriptions, chat links and recent targets. Then every session they and their agents have open ends, as when a user is turned off (a person's terminal or desktop gets SWP's `Closed` `revoked`), and the agent runs Salsa started for them stop. A person removed who signs in again through the identity provider is a new user, with no roles; turning a user off (`admin_user_put`) keeps the account and its roles instead. The audit log and their recordings stay, naming them by their id from then on, and so do their skills and their runs' records.\n\nAudited as the caller: `role.revoked` (subject the email, detail `{\"roles\"}`) when they held roles; `user.removed`, subject the user's id, detail `{\"email\", \"passkeys\", \"apps\", \"tokens\"}`, how many passkeys, connected apps and connector tokens went with the account; and a `login.ended` with reason `removed` for each of their sign-in sessions.\n\n- **The self rule:** a user can't remove their own account, or another with the same verified email while it holds their admin role: 403. Another admin or a service principal can.\n- **A sysadmin** (a role of `[admin] sysadmin_roles`) can't remove a user who holds a role that makes an admin, a sysadmin or an auditor: 403, as for every change that gives or takes away such a role (`Role.kind`).\n\n**Order of the checks**, each answering the first failure: every request's; the admin check (403); the path's id (404) and the query (400); the precondition (428); the user (404) and the tag (412 `stale`); a sysadmin's rule (403); the self rule (403); then the removal.\n\n**Errors.** 400 `invalid_request`: the request has a query. 401 `unauthenticated`. 403 `forbidden`: not an admin, a sysadmin's removal of a user who holds a role that makes a kind of admin, the self rule, a foreign `Origin` or a browser's `Sec-Fetch-Site`; or `agent_killed`. 404 `not_found`: no such user. 412 `stale`: the tag isn't the current one. 428 `precondition_required`: no `If-Match`. 429 `rate_limited` (DPoP only). 500 `internal`.",
+    "operationId": "admin_user_delete",
+    "parameters": [
+     {
+      "description": "The user's id (`u-` and 24 hex digits).",
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The tag you read (`\"\u2026\"`, quotes included), or `*`: remove them only if it is still the current one, else 412 `stale`. A weak tag or a list never matches.",
+      "in": "header",
+      "name": "If-Match",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Removed."
+     },
+     "400": {
+      "$ref": "#/components/responses/ProblemBadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/ProblemUnauthenticated"
+     },
+     "403": {
+      "$ref": "#/components/responses/ProblemAdminForbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/ProblemNotFound"
+     },
+     "412": {
+      "$ref": "#/components/responses/ProblemStale"
+     },
+     "428": {
+      "$ref": "#/components/responses/ProblemPreconditionRequired"
+     },
+     "429": {
+      "$ref": "#/components/responses/ProblemRateLimited"
+     },
+     "500": {
+      "$ref": "#/components/responses/ProblemInternal"
+     }
+    },
+    "security": [
+     {
+      "dpop": []
+     },
+     {
+      "session": []
+     }
+    ],
+    "summary": "Remove a user"
+   },
+   "get": {
+    "description": "One user, with their settings and their tag.\n\n**Errors.** 400 `invalid_request`: the request has a query. 404 `not_found`: no user has the id (or it isn't `u-` and 24 hex digits). 401 `unauthenticated`. 403 `forbidden`: not an admin, a foreign `Origin` or a browser's `Sec-Fetch-Site`; or `agent_killed`. 429 `rate_limited` (DPoP only). 500 `internal`.",
+    "operationId": "admin_user_get",
+    "parameters": [
+     {
+      "description": "The user's id (`u-` and 24 hex digits).",
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminUser"
+        }
+       }
+      },
+      "description": "The user.",
+      "headers": {
+       "ETag": {
+        "description": "The representation's tag, equal to its `etag` member, quotes included.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/ProblemBadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/ProblemUnauthenticated"
+     },
+     "403": {
+      "$ref": "#/components/responses/ProblemAdminForbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/ProblemNotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/ProblemRateLimited"
+     },
+     "500": {
+      "$ref": "#/components/responses/ProblemInternal"
+     }
+    },
+    "security": [
+     {
+      "dpop": []
+     },
+     {
+      "session": []
+     }
+    ],
+    "summary": "A user"
+   },
+   "put": {
+    "description": "Replaces the user's settings, if `If-Match` is `*` or the tag the caller read; the check and the write are one transaction, so of two writers with one tag one wins and the other is 412 `stale`. A `PUT` never makes a user (people sign in, or first run makes one), so `If-None-Match: *` is 404 for an unknown id and 412 `exists` for a user.\n\n- **Roles** go to the user's verified email: its grants become exactly `roles`, which `salsa user grant` and `salsa user revoke` change too, and anyone who signs in with that email holds them. Each change is audited as the caller: `role.granted` and `role.revoked`, subject the email, detail `{\"roles\"}` with the roles added or removed; a set that doesn't change audits nothing. A user without a verified email can be given no roles. A session of theirs, or of their agents, on a target their roles no longer let them use ends within about a second, a person's with SWP's `Closed` `access_revoked`, an agent's with `session.closed` `access_revoked` (its handle then answers `session_expired`, saying why).\n- **Turning a user off** (`disabled` true) ends their sign-in sessions and every session they and their agents have open (a person's terminal or desktop gets SWP's `Closed` `revoked`), and from then on refuses their sign-ins, gives them no roles (so no target and no admin rights), and refuses their hosted MCP clients' and connector tokens' calls. Audited as `user.disabled`, subject the user's id, detail `{\"email\"}`. Turning them on (`user.enabled`) undoes only the refusal: their grants were never removed, so their roles come back.\n- **The self rule:** a user can't turn off their own account, or take away their own last admin role (a role of `[admin] roles`), also through another user with the same verified email: 403. Another admin, a service principal or the CLI can.\n- **A sysadmin's edit** (a role of `[admin] sysadmin_roles`) gives or takes away no role that makes an admin, a sysadmin or an auditor (`Role.kind`), and turns off or on no user who holds one: 403. Only an admin's does.\n\n**Order of the checks**, each answering the first failure: every request's; the admin check (403); the path's id (404) and the query (400); the body (413 over 4,096 bytes; 400 naming each member that breaks `UserSettings`); the precondition (428); the user (404), `If-None-Match: *` (412 `exists`) and the tag (412 `stale`); roles for a user without a verified email (400 naming `/roles`); a sysadmin's rule (403); the self rule (403); then the write.\n\n**Errors.** 400 `invalid_request`: a query, a body that isn't JSON or breaks `UserSettings` (`errors` names each member by JSON Pointer, as `/roles/0` or `/disabled`), or roles for a user without a verified email (`/roles`). 401 `unauthenticated`. 403 `forbidden`: not an admin, a sysadmin's change of a role that makes a kind of admin or of the account of a user who holds one, the self rule, a foreign `Origin` or a browser's `Sec-Fetch-Site`; or `agent_killed`. 404 `not_found`: no such user. 412 `stale` or `exists`. 413 `invalid_request`: the body is over 4,096 bytes. 428 `precondition_required`: neither `If-Match` nor `If-None-Match: *`. 429 `rate_limited` (DPoP only). 500 `internal`.",
+    "operationId": "admin_user_put",
+    "parameters": [
+     {
+      "description": "The user's id (`u-` and 24 hex digits).",
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The tag you read (`\"\u2026\"`, quotes included), or `*`: replace only if it is still the current one, else 412 `stale`. A weak tag or a list never matches. Without it (and without `If-None-Match: *`) the write is 428.",
+      "in": "header",
+      "name": "If-Match",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "`*` alone asks to create, which a `PUT` here never does: 412 `exists` for a user, 404 for an unknown id. Ignored when `If-Match` comes too.",
+      "in": "header",
+      "name": "If-None-Match",
+      "required": false,
+      "schema": {
+       "enum": [
+        "*"
+       ],
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UserSettings"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminUser"
+        }
+       }
+      },
+      "description": "Replaced: the user as they are now.",
+      "headers": {
+       "ETag": {
+        "description": "The representation's tag, equal to its `etag` member, quotes included.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/ProblemBadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/ProblemUnauthenticated"
+     },
+     "403": {
+      "$ref": "#/components/responses/ProblemUserForbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/ProblemNotFound"
+     },
+     "412": {
+      "$ref": "#/components/responses/ProblemUserPreconditionFailed"
+     },
+     "413": {
+      "$ref": "#/components/responses/ProblemTooLarge"
+     },
+     "428": {
+      "$ref": "#/components/responses/ProblemPreconditionRequired"
+     },
+     "429": {
+      "$ref": "#/components/responses/ProblemRateLimited"
+     },
+     "500": {
+      "$ref": "#/components/responses/ProblemInternal"
+     }
+    },
+    "security": [
+     {
+      "dpop": []
+     },
+     {
+      "session": []
+     }
+    ],
+    "summary": "Change a user's roles, or turn them off or on"
+   }
+  }
+ }
+}

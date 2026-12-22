@@ -1,0 +1,37 @@
+# cargo-hakari's settings: how crates/salsa-workspace-hack is written (`cargo hakari generate`)
+# and which crates depend on it (`cargo hakari manage-deps`). checks/crates's `hack` holds both.
+#
+# Why there is such a crate: cargo picks a dependency's features by the packages a command names,
+# so `cargo test -p salsa-edge`, a dev recipe's `cargo build -p salsa -p salsa-dev` and the checks'
+# `--workspace` each built tokio with other features, and with it nearly every crate, again (five
+# builds of the workspace in one checkout, 69 GB of target/ in five hours). The
+# workspace-hack crate names each such dependency with the union of its features, and every
+# crate here depends on it, so whatever a command names, it gets the one build.
+hakari-package = "salsa-workspace-hack"
+dep-format-version = "4"
+resolver = "2"
+
+# What Salsa is built for natively (deny.toml's targets): arm64 and x86_64 Linux.
+platforms = [
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+]
+
+# Counted, but without the dependency on it. Every member is counted: a crate that is left out of
+# the count still takes part in every `--workspace` build, and what it alone asks of a shared
+# dependency (a procedural macro's syn, say) would make that build differ from each `-p` build.
+# Built by a command that names only one of these, such a crate may get other features than in
+# the workspace's build.
+# - salsa-client: cross-built for Windows (cargo zigbuild), with a dependency rule of its own (30.desk.deps).
+# - salsa-codecs: built for wasm32, where tokio's net and process don't exist; salsa-h264 is what
+#   it is built from.
+# - salsa-fuzz: built by cargo fuzz into target/fuzz.
+# - salsa-supervisor, salsa-keys, salsa-rec: each has a list of what it may depend on, or of what
+#   its tree must not hold (09.supervisor.deps, 14.keys.deps, 16.rec.deps): a process that holds
+#   keys or starts the others links no HTTP stack. salsa-ipc and salsa-sandbox are what the first
+#   two are built from.
+[final-excludes]
+workspace-members = [
+    "salsa-client", "salsa-codecs", "salsa-h264", "salsa-fuzz",
+    "salsa-supervisor", "salsa-keys", "salsa-rec", "salsa-ipc", "salsa-sandbox",
+]

@@ -1,0 +1,84 @@
+diff --git a/web/app/src/workspace/session.tsx b/web/app/src/workspace/session.tsx
+--- a/web/app/src/workspace/session.tsx
++++ b/web/app/src/workspace/session.tsx
+@@ -69,7 +69,7 @@ import { saveAs } from '../download.ts';
+ import { Button } from '../ds/button.tsx';
+ import { Dialog } from '../ds/dialog.tsx';
+ import { Icon } from '../ds/icon.tsx';
+-import { bot, ellipsis, maximize, rotateCw, x } from '../ds/icons.ts';
++import { bot, circle, ellipsis, maximize, rotateCw, x } from '../ds/icons.ts';
+ import { Menu, type MenuItem } from '../ds/menu.tsx';
+ import { safeId } from '../ds/tabs.tsx';
+ import { addToast, TOAST_MS, type ToastItem, Toasts } from '../ds/toast.tsx';
+@@ -95,6 +95,7 @@ import { Skipped, type SkippedOpen } from './skipped.tsx';
+ import { type FilesMode, type Transfer, allows, appFiles, baseName, transferOf, uploadPath } from './files.ts';
+ import { type FilesAsk, FilesDialog, Transfers } from './files.tsx';
+ import { type Demonstrated, TeachDialog, TeachStrip } from './teach.tsx';
++import { AskDialog } from './ask.tsx';
+ import { pageEgress, pageTransport, withPageLatency } from './page-params.ts';
+ import { type RememberingTickets, pageStorage, rememberingTickets } from './transport-memory.ts';
+ import { watchersText } from './watchers.ts';
+@@ -349,6 +350,10 @@ function Session({
+   const [leaseBusy, setLeaseBusy] = useState(false);
+   const [leaseError, setLeaseError] = useState<string | null>(null);
+   const leaseGroup = useRef<HTMLDivElement>(null);
++  // Whether the policy lets the person ask about their own desktop's screen,
++  // and the Ask's dialog.
++  const [askable, setAskable] = useState(false);
++  const [asking, setAsking] = useState(false);
+   // Teach a skill, while the person teaches; then what they did.
+   const [teaching, setTeaching] = useState(false);
+   const [taught, setTaught] = useState<Demonstrated | null>(null);
+@@ -787,6 +792,13 @@ function Session({
+   };
+ 
+   const open = state === 'open';
++  // Ask: only on a person's own desktop, while the policy allows it there.
++  const ownDesktop = status?.session ?? null;
++  useEffect(() => {
++    setAskable(false);
++    if (!open || kind !== 'desktop' || tab.kind !== 'target' || ownDesktop === null) return;
++    api.liveSessionAskGet(ownDesktop).then((ask) => setAskable(ask.allowed), () => {});
++  }, [open, ownDesktop]);
+   const ended = state === 'closed' || state === 'error';
+   // A sign-out in another tab, or the sign-in's expiry,
+   // detached the session; its resume waits for the browser's next sign-in, here or in another tab.
+@@ -970,6 +982,12 @@ function Session({
+               <span class="session-action-name">{t('session.agent')}</span>
+             </button>
+           )}
++          {askable && open && (
++            <button type="button" class="ds-button quiet session-action" data-testid="app-session-ask" title={t('session.ask')} onClick={() => setAsking(true)}>
++              <Icon icon={circle} />
++              <span class="session-action-name">{t('session.ask')}</span>
++            </button>
++          )}
+           <button type="button" class="ds-button quiet session-action" data-testid="app-session-fullscreen" ref={full} title={hint} onClick={() => fullscreen()}>
+             <Icon icon={maximize} />
+             <span class="session-action-name">{t('session.fullscreen')}</span>
+@@ -1256,6 +1274,25 @@ function Session({
+           returnFocus={() => element.current}
+         />
+       )}
++      {askable && ownDesktop !== null && (
++        <AskDialog
++          open={asking && visible}
++          session={ownDesktop}
++          element={element}
++          onAsked={(run) => {
++            setAsking(false);
++            setAgentRun(run);
++            setAgentShown(true);
++            setAgentFocus((n) => n + 1);
++          }}
++          onClose={() => {
++            setAsking(false);
++            back();
++          }}
++          onSignedOut={onSignedOut}
++          returnFocus={() => element.current}
++        />
++      )}
+       {kind === 'desktop' && (
+         <TeachDialog
+           shown={visible ? taught : null}

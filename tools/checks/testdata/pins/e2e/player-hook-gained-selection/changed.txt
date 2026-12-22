@@ -1,0 +1,5 @@
+web/packages/client/src/player/cast-engine.ts
+web/packages/client/src/player/recording-player.ts
+web/tests/e2e/app-helpers.ts
+web/tests/e2e/app-recordings-selection.spec.ts
+web/tests/test-hook.ts

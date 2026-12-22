@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Runs Salsa's checks: `just gate`.
+
+    tools/checks/run [--base REF]     the checks that the change's paths affect, before a merge
+    tools/checks/run --all            every check, the deep ones and the measures too
+    tools/checks/run --only NAME…     these checks, and the setup steps they need
+    tools/checks/run --list           every check's name, a line each
+    tools/checks/run --plan           what a run would run, and why, without running it
+
+The checks are the lines of the gate files and the browser suite, as tools/checks/discover.py lists
+them (its text says what each field of a check means). tools/checks/areas.toml maps paths to
+areas: a change runs the checks of the areas its paths are in, and a path in no area runs every
+check. The change is the working tree against where it left main (the merge base of HEAD and
+`origin/main`, or `main`; `--base REF` names another), uncommitted and untracked files included.
+
+A run first runs the setup steps its checks need, in order (the builds). Then the gates run side
+by side (`[checks] jobs`), each gate's lines in order; then the `serial` checks, one at a time;
+then, last, those that want the machine to themselves (`alone`: the measures, the whole browser
+suite). A check passes when its command exits 0 within its timeout. A check whose setup step
+failed isn't run, and fails. The run exits 0 when every check passed.
+
+Each check runs at the checkout's top, in the dev shell (`[checks] wrap`), with:
+
+    GATE_ROOT       the checkout
+    GATE_SCOPE      `merge` (a change's checks), `main` (--all) or `only` (--only)
+    GATE_CHANGED    a file of the change's paths, one a line
+    GATE_AREAS      the change's areas, space-separated (`*`: all of them)
+    GATE_CHECK      the check's name
+    GATE_RUN_DIR    the run's directory, kept: <state>/checks/<time>-<commit or `dirty`>/
+    GATE_RUN_LOGS   its logs/: each check's output as <name>.log
+    TMPDIR          a directory of the run's own, in RAM when the machine has one, removed after
+    SALSA_SLOT      passed on when set: the number of a parallel checkout (ports are 100 × it above)
+
+<state> is target/gate (`[checks] state`, or GATE_STATE). Each result is appended to
+<state>/results.jsonl (tools/checks/passes and tools/checks/e2e-room read it), and the run's
+summary is its summary.json. Nothing prunes <state>: delete old runs when they are in the way.
+
+It runs each check once: there is no second try for a failure, and a pass isn't remembered for
+the next run. With GATE_TURN set (tools/checks/turn: an optional lock for a machine that
+runs several heavy jobs at once), the run takes that lock first.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOL = Path(__file__).resolve()
+_print = threading.Lock()
+
+
+def say(text: str) -> None:
+    with _print:
+        print(f"gate: {text}", flush=True)
+
+
+def git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def glob_re(pattern: str) -> re.Pattern:
+    """A path glob of the area map: `**` crosses directories, `*` and `?` don't (as discover.py's)."""
+    if pattern.endswith("/"):
+        pattern += "**"
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+class Suite:
+    """The checks, and the area map: areas.toml's, with what discover.py adds to it."""
+
+    def __init__(self) -> None:
+        config = tomllib.loads((ROOT / "tools/checks/areas.toml").read_text())
+        self.settings = config["checks"]
+        found = subprocess.run([sys.executable, "-I", str(ROOT / "tools/checks/discover.py")], cwd=ROOT,
+                               capture_output=True, text=True)
+        if found.returncode:
+            sys.exit(f"gate: tools/checks/discover.py failed:\n{(found.stderr or found.stdout).strip()[-2000:]}")
+        listed = json.loads(found.stdout)
+        self.checks: list[dict] = listed["checks"]
+        self.by_name = {c["name"]: c for c in self.checks}
+        self.areas: dict[str, dict] = {}
+        for name, spec in config["areas"].items():
+            self.areas[name] = {"paths": list(spec.get("paths", [])), "widens": list(spec.get("widens", []))}
+        for name, paths in listed["areas"].items():  # an area of both (`shared`) has the paths of both
+            self.areas.setdefault(name, {"paths": [], "widens": []})["paths"] += paths
+        for spec in self.areas.values():
+            spec["match"] = re.compile("|".join(f"(?:{glob_re(p).pattern})" for p in spec["paths"]) or r"(?!)")
+
+    def areas_of(self, files: list[str]) -> tuple[set[str], list[str]]:
+        """The areas these paths touch (`*`: all of them), and the paths that no area claims."""
+        touched: set[str] = set()
+        unmapped = []
+        for path in files:
+            mine = [name for name, spec in self.areas.items() if spec["match"].match(path)]
+            touched.update(mine)
+            if not mine:
+                unmapped.append(path)
+        todo = list(touched)
+        while todo:  # an area may widen into others
+            for wide in self.areas[todo.pop()]["widens"]:
+                if wide not in touched:
+                    touched.add(wide)
+                    if wide != "*":
+                        todo.append(wide)
+        if unmapped:
+            touched.add("*")
+        return touched, unmapped
+
+    def select(self, files: list[str], everything: bool, only: list[str]) -> dict:
+        areas, unmapped = self.areas_of(files)
+        run = []
+        for check in self.checks:
+            if check.get("setup") or (only and check["name"] not in only):
+                continue
+            mine = check.get("areas", ["*"])
+            affected = bool(areas) and ("*" in areas or "*" in mine or bool(areas.intersection(mine)))
+            if everything or only or (check.get("when", "merge") != "main" and affected):
+                run.append(check)
+        needed, todo = set(), [n for c in run for n in c.get("needs", [])]
+        while todo:
+            name = todo.pop()
+            if name in self.by_name and name not in needed:
+                needed.add(name)
+                todo += self.by_name[name].get("needs", [])
+        return {"files": files, "areas": sorted(areas), "unmapped": unmapped, "run": run,
+                "setups": [c for c in self.checks if c["name"] in needed]}
+
+
+def changed_files(base_ref: str | None) -> list[str]:
+    """The change's paths: the working tree against where it left main, and what is untracked."""
+    refs = [base_ref] if base_ref else ["origin/main", "main"]
+    ref = next((r for r in refs if git("rev-parse", "-q", "--verify", f"{r}^{{commit}}").returncode == 0), None)
+    if ref is None:
+        sys.exit(f"gate: no {' or '.join(refs)} to compare the change with (`--all` runs every check)")
+    base = git("merge-base", ref, "HEAD").stdout.strip() or ref
+    diff = git("diff", "--name-only", "--no-renames", base)
+    if diff.returncode:
+        sys.exit(f"gate: can't compare the checkout with {base[:12]}: {diff.stderr.strip()}")
+    untracked = git("ls-files", "--others", "--exclude-standard").stdout
+    return sorted({*diff.stdout.splitlines(), *untracked.splitlines()} - {""})
+
+
+def tags(check: dict) -> str:
+    found = [t for t in ("setup", "serial", "alone") if check.get(t)] + (["main"] if check.get("when") == "main" else [])
+    return f"  [{', '.join(found)}]" if found else ""
+
+
+def typical(state: Path) -> dict[str, float]:
+    """Each check's typical seconds: the median of its last 5 passes in <state>/results.jsonl."""
+    passes: dict[str, list[float]] = {}
+    try:
+        rows = [json.loads(line) for line in (state / "results.jsonl").read_text().splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return {}
+    for r in rows:
+        if r.get("status") == "pass" and r.get("seconds") is not None:
+            passes.setdefault(r["check"], []).append(float(r["seconds"]))
+    return {name: sorted(took[-5:])[len(took[-5:]) // 2] for name, took in passes.items()}
+
+
+def describe(selection: dict, took: dict[str, float]) -> str:
+    """What a selection would run, each check with its typical seconds (`?`: no pass recorded yet).
+    (tools/checks/line --plan reads the `to run` line and the rows.)"""
+    lines = [f"Changed paths: {len(selection['files'])} · areas: {', '.join(selection['areas']) or 'none'}"]
+    if selection["unmapped"]:
+        some = ", ".join(selection["unmapped"][:5]) + (" …" if len(selection["unmapped"]) > 5 else "")
+        lines.append(f"In no area, so every check is affected: {some}")
+    lines.append(f"Checks to run: {len(selection['run'])} (+{len(selection['setups'])} setup)")
+    for c in [*selection["setups"], *selection["run"]]:
+        seconds = f"{took[c['name']]:.0f} s" if c["name"] in took else "?"
+        lines.append(f"  {c['name']}  {seconds}{tags(c)}")
+    return "\n".join(lines)
+
+
+def scratch_parent() -> str | None:
+    """Where the run's TMPDIR goes: the system's, or /dev/shm when that one isn't in RAM (a check's
+    scratch is kept off the disk: tools/checks/gate-line.sh says why)."""
+    here = tempfile.gettempdir()
+    kind = subprocess.run(["stat", "-f", "-c", "%T", here], capture_output=True, text=True).stdout.strip()
+    if kind not in ("tmpfs", "ramfs") and os.access("/dev/shm", os.W_OK):
+        return "/dev/shm"
+    return None
+
+
+def stop_tree(pid: int) -> None:
+    """Ends what a check left running: its process group."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        time.sleep(0.5)
+
+
+def run_one(check: dict, logdir: Path, env: dict, t0: float) -> dict:
+    """One check, once: its seconds on the monotonic clock, and `at`, when it ended since the run's start."""
+    log = logdir / f"{check['name'].replace('/', '_')}.log"
+    timeout = int(check.get("timeout", 900))
+    started = time.monotonic()
+    with open(log, "w") as out:
+        proc = subprocess.Popen(["bash", "-c", check["run"]], cwd=ROOT, env={**env, "GATE_CHECK": check["name"]},
+                                stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            rc: int | str = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            rc = "timeout"
+        finally:
+            ended = time.monotonic()
+            stop_tree(proc.pid)
+            proc.wait()
+        if rc == "timeout":
+            out.write(f"\ngate: timed out after {timeout} s ({ended - started:.1f} s); killed\n")
+    message = "" if rc == 0 else f"timed out after {timeout} s" if rc == "timeout" else f"exit {rc}"
+    return {"check": check["name"], "key": hashlib.sha1(check["run"].encode()).hexdigest()[:12],
+            "status": "pass" if rc == 0 else "fail", "seconds": round(ended - started, 1), "message": message,
+            "log": str(log), "at": round(ended - t0, 1)}
+
+
+def run_checks(suite: Suite, selection: dict, scope: str, state: Path) -> bool:
+    dirty = bool(git("status", "--porcelain").stdout.strip())
+    sha = None if dirty else git("rev-parse", "HEAD").stdout.strip() or None
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")  # wall clock: the run's name says when it was
+    name, n = f"{stamp}-{sha[:8] if sha else 'dirty'}", 1
+    (state / "checks").mkdir(parents=True, exist_ok=True)
+    while True:  # two runs of one second, of one commit: the later is `.2`
+        run_dir = state / "checks" / (name if n == 1 else f"{name}.{n}")
+        try:
+            run_dir.mkdir()
+            break
+        except FileExistsError:
+            n += 1
+    logdir = run_dir / "logs"
+    logdir.mkdir()
+    changed = run_dir / "changed.txt"
+    changed.write_text("\n".join(selection["files"]) + "\n")
+    tmp = Path(tempfile.mkdtemp(prefix="gate-run-", dir=scratch_parent()))
+    env = dict(os.environ, GATE_ROOT=str(ROOT), GATE_SCOPE=scope, GATE_CHANGED=str(changed),
+               GATE_AREAS=" ".join(selection["areas"]), GATE_RUN_LOGS=str(logdir), GATE_RUN_DIR=str(run_dir),
+               TMPDIR=str(tmp))
+    began = dt.datetime.now().astimezone().isoformat(timespec="seconds")  # wall clock: a result says when
+    t0 = time.monotonic()
+    failed_setups: set[str] = set()
+    out: list[dict] = []
+
+    def one(check: dict) -> dict:
+        broken = failed_setups.intersection(check.get("needs", []))
+        if broken:
+            result = {"check": check["name"], "status": "fail", "seconds": 0.0, "log": "", "at": None,
+                      "message": f"not run: setup `{sorted(broken)[0]}` failed"}
+        else:
+            result = run_one(check, logdir, env, t0)
+        why = f" ({result['message']})" if result["message"] else ""
+        say(f"{'pass' if result['status'] == 'pass' else 'FAIL'}  {result['check']}  {result['seconds']:.1f} s{why}"
+            + (f"  {result['log']}" if result["status"] != "pass" and result["log"] else ""))
+        return result
+
+    try:
+        # A run keeps an flock on `running` for as long as it goes: gate-line.sh leaves the RAM
+        # scratch of a run that holds one alone.
+        with open(run_dir / "running", "w") as running:
+            fcntl.flock(running, fcntl.LOCK_EX)
+            setups, todo = selection["setups"], selection["run"]
+            say(f"{len(todo)} check(s), {len(setups)} setup step(s); the run's files: {run_dir}")
+            for check in setups:
+                result = one(check)
+                out.append(result)
+                if result["status"] == "fail":
+                    failed_setups.add(check["name"])
+            groups: dict[str, list[dict]] = {}  # a group's checks run in order; groups run side by side
+            for check in todo:
+                if not check.get("serial") and not check.get("alone"):
+                    groups.setdefault(check.get("group") or check["name"], []).append(check)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, int(suite.settings.get("jobs", 4)))) as pool:
+                for results in pool.map(lambda group: [one(c) for c in group], groups.values()):
+                    out += results
+            out += [one(c) for c in todo if c.get("serial") and not c.get("alone")]
+            out += [one(c) for c in todo if c.get("alone")]
+        (run_dir / "running").unlink(missing_ok=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    t = dt.datetime.now().astimezone().isoformat(timespec="seconds")  # wall clock: a result says when
+    for result in out:
+        result.update(t=t, began=began, sha=sha, scope=scope, run=run_dir.name)
+    with open(state / "results.jsonl", "a") as f:
+        for result in out:
+            f.write(json.dumps(result) + "\n")
+    failed = [r for r in out if r["status"] != "pass"]
+    (run_dir / "summary.json").write_text(json.dumps(
+        {"t": t, "sha": sha, "scope": scope, "dir": str(run_dir), "seconds": round(time.monotonic() - t0, 1),
+         "passed": not failed, "ran": len(out), "failed": failed, "areas": selection["areas"],
+         "unmapped": selection["unmapped"], "results": out}, indent=1))
+    say(f"{len(out) - len(failed)} of {len(out)} passed in {time.monotonic() - t0:.0f} s"
+        + (f"; FAILED: {' '.join(r['check'] for r in failed)}" if failed else "") + f"; {run_dir}")
+    return not failed
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], usage="just gate [--all | --only NAME… | --list | --plan] [--base REF]")
+    p.add_argument("--all", action="store_true", help="every check, the deep ones and the measures too")
+    p.add_argument("--only", nargs="+", metavar="NAME", default=[], help="these checks, and the setup steps they need")
+    p.add_argument("--list", action="store_true", help="every check's name")
+    p.add_argument("--plan", action="store_true", help="what would run, without running it")
+    p.add_argument("--base", metavar="REF", help="what the change is compared with (default: origin/main, or main)")
+    a = p.parse_args(argv)
+    if a.all and a.only:
+        p.error("--all and --only don't go together")
+    suite = Suite()
+    if a.list:
+        for check in suite.checks:
+            print(f"{check['name']}{tags(check)}")
+        return 0
+    for name in a.only:
+        if name not in suite.by_name:
+            sys.exit(f"gate: no check `{name}` (`just gate --list` has the names)")
+    files = [] if a.all or a.only else changed_files(a.base)
+    selection = suite.select(files, a.all, a.only)
+    state = Path(os.environ.get("GATE_STATE") or ROOT / suite.settings.get("state", "target/gate"))
+    if a.plan:
+        print(describe(selection, typical(state)))
+        return 0
+    if not selection["run"]:
+        say("the change's paths affect no check: nothing to run" if files else "no change against main: nothing to run")
+        return 0
+    # The machine's lock, when there is one to take (tools/checks/turn), then the dev shell.
+    if os.environ.get("GATE_TURN") and not os.environ.get("GATE_TURN_HELD"):
+        turn = [str(ROOT / "tools/checks/turn"), *(["--alone"] if a.all else []), "--why", f"just gate in {ROOT}", "--"]
+        os.execv(turn[0], [*turn, sys.executable, str(TOOL), *argv])
+    wrap = suite.settings.get("wrap", [])
+    if wrap and not os.environ.get("IN_NIX_SHELL"):
+        if shutil.which(wrap[0]):
+            os.execvp(wrap[0], [*wrap, sys.executable, str(TOOL), *argv])
+        say(f"no `{wrap[0]}` on PATH: running outside the dev shell, with the tools this shell has")
+    scope = "main" if a.all else "only" if a.only else "merge"
+    return 0 if run_checks(suite, selection, scope, state) else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -1,0 +1,55 @@
+[
+ {
+  "name": "profile",
+  "fields": [
+   {
+    "name": "guac-full-name",
+    "type": "TEXT"
+   },
+   {
+    "name": "guac-email-address",
+    "type": "EMAIL"
+   },
+   {
+    "name": "guac-organization",
+    "type": "TEXT"
+   },
+   {
+    "name": "guac-organizational-role",
+    "type": "TEXT"
+   }
+  ]
+ },
+ {
+  "name": "restrictions",
+  "fields": [
+   {
+    "name": "expired",
+    "type": "BOOLEAN",
+    "options": [
+     "true"
+    ]
+   },
+   {
+    "name": "access-window-start",
+    "type": "TIME"
+   },
+   {
+    "name": "access-window-end",
+    "type": "TIME"
+   },
+   {
+    "name": "valid-from",
+    "type": "DATE"
+   },
+   {
+    "name": "valid-until",
+    "type": "DATE"
+   },
+   {
+    "name": "timezone",
+    "type": "TIMEZONE"
+   }
+  ]
+ }
+]

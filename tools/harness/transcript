@@ -1,0 +1,5 @@
+#!/bin/sh
+# transcript: a transcript for the fake LLM provider, from short steps (checks/app/transcript.py,
+# the one builder the checks, the e2e helpers and the harness share; its --help lists the steps).
+#   tools/harness/transcript shell 'printf "X-%s\n" DONE' ask_person login 'Sign in, please' done >t.json
+exec python3 -I "$(dirname "$0")/../../checks/app/transcript.py" "$@"

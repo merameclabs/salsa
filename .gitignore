@@ -1,0 +1,40 @@
+# Rust
+/target/
+
+# Web client
+node_modules/
+/web/dist/
+# web/dist as it is built, before web/dist is synced from it (web/scripts/build-dist.mjs).
+/web/.dist-*/
+# The browser's WASM codecs and their glue, made by `npm run codecs`.
+/web/packages/client/src/display/codecs/
+# The packages' builds, made by `npm --prefix web run build`.
+/web/packages/*/dist/
+/web/packages/*/.dist-*/
+/web/test-results/
+/web/test-results-demo/
+/web/playwright-report/
+# Each run of `just e2e`: its output, its tests' traces and the host's pauses while it ran (tools/e2e-run).
+/web/e2e-runs/
+
+# Nix and direnv
+/.direnv/
+/result
+
+# The verification harness's state (tools/harness/)
+/.harness/
+
+# Python
+__pycache__/
+
+# The fuzz targets' artifacts and coverage: libFuzzer's crash-*, timeout-* and oom-*.
+/crates/salsa-fuzz/artifacts/
+/crates/salsa-fuzz/coverage/
+
+# The documentation site's build (site/: VitePress)
+/site/.vitepress/dist/
+/site/.vitepress/cache/
+/site/.vitepress/.temp/
+
+# A private lab's tooling, kept out of the repository.
+/tools/lab/

@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Keeps every CPU awake while a measure reads CPU time: `keep-awake [SECONDS]` (default 300).
+`keep-awake --probe` instead measures what it guards against, and starts no loop.
+
+It runs one busy loop on each CPU it may use, in the idle scheduling class (SCHED_IDLE), so
+anything else that wants the CPU gets it at once and no CPU ever goes idle. It prints `awake N`
+(N loops) once they run, and ends when it is signalled, when its parent exits, or after SECONDS.
+The loops end with it, and on their own if it is killed.
+
+Why: on a VM, a host may for periods run a vCPU several times slower for the first milliseconds
+after it wakes from idle. A process that wakes many times a second, as an encoder does at 20 frames a second, then reads three to six times the CPU time for
+the same work, while a loop that never sleeps reads the same as ever. A measure of such a
+process's CPU time says what the code costs only if the CPUs stay awake while it runs.
+
+`--probe` times one unit of work (a counting loop of about a millisecond) 100 times back to back,
+then 40 times each after a 33 ms sleep, and prints `{"back_to_back_ms", "after_sleep_ms",
+"wake_penalty"}`: the medians, and their ratio. About 1 is a host that wakes at full speed; one
+VM read 6 while the measure `25.v_encode_cpu` read 14.7 % unguarded and 2.7 % guarded.
+"""
+
+import json
+import os
+import signal
+import sys
+import time
+
+
+def spin(cpu: int, parent: int, until: float) -> None:
+    os.sched_setaffinity(0, {cpu})
+    while os.getppid() == parent and time.monotonic() < until:
+        for _ in range(200_000):  # a few milliseconds between looks at the parent and the clock
+            pass
+    os._exit(0)
+
+
+def probe() -> int:
+    def unit() -> float:
+        t = time.perf_counter()
+        x = 0
+        for i in range(60_000):
+            x += i
+        return (time.perf_counter() - t) * 1000
+
+    def median(v: list[float]) -> float:
+        return sorted(v)[len(v) // 2]
+
+    together = median([unit() for _ in range(100)])
+    woken = []
+    for _ in range(40):
+        time.sleep(0.033)
+        woken.append(unit())
+    after = median(woken)
+    print(json.dumps({"back_to_back_ms": round(together, 2), "after_sleep_ms": round(after, 2),
+                      "wake_penalty": round(after / together, 1)}))
+    return 0
+
+
+def main() -> int:
+    if sys.argv[1:] == ["--probe"]:
+        return probe()
+    if len(sys.argv) > 2 or (len(sys.argv) == 2 and not sys.argv[1].replace(".", "", 1).isdigit()):
+        print("usage: keep-awake [SECONDS] | keep-awake --probe", file=sys.stderr)
+        return 2
+    until = time.monotonic() + (float(sys.argv[1]) if len(sys.argv) == 2 else 300.0)
+    me, owner = os.getpid(), os.getppid()
+    # Before the loops exist, so that a kernel that refuses the idle class fails here, with no
+    # `awake` line, and never leaves loops that compete with what is measured. They inherit it.
+    os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+    loops = []
+    for cpu in sorted(os.sched_getaffinity(0)):
+        pid = os.fork()
+        if pid == 0:
+            spin(cpu, me, until)
+        loops.append(pid)
+
+    def stop(*_) -> None:
+        for pid in loops:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        os._exit(0)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, stop)
+    print(f"awake {len(loops)}", flush=True)
+    while os.getppid() == owner and time.monotonic() < until:
+        time.sleep(0.2)
+    stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,35 @@
+[package]
+name = "salsa-broker"
+description = "salsa broker: the GPU encode broker, which encodes people's desktop sessions' V from surfaces on the GPU with NVENC, or with its software stand-in, and never parses a byte the target sent"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# NVENC: the CUDA driver API and NVENC's bindings, both loaded at run time.
+cudarc.workspace = true
+moq-nvenc.workspace = true
+nix.workspace = true
+# The GPU's encoder and memory use, for the telemetry: NVML, loaded at run time.
+nvml-wrapper.workspace = true
+# C inside the broker's sandbox (D12): the software stand-in's encoder, OpenH264 from source, as
+# salsa encode has it (the workspace patches it with vendor/openh264).
+openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
+# The stream logic, the serve loop and the picture's reads: salsa encode's.
+salsa-encode.workspace = true
+salsa-h264.workspace = true
+salsa-ipc.workspace = true
+salsa-sandbox.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

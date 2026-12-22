@@ -1,0 +1,804 @@
+#!/usr/bin/env python3
+"""agent-run: an agent run on the fake LLM provider, started as the app starts one, so that a
+session goes straight to the part it is testing. See README.md in this directory ("An agent's LLM:
+the fake provider").
+
+  agent-run TARGET[,TARGET...] [TASK] [--target NAME]... [--as USER [--admin USER]]
+            [--skill NAME [--input NAME=VALUE]...] [--url URL | --node I|front] [--provider NAME] [--hold N:FILE]...
+            [--pace S] [--tokens N] [--wait S] [--as-is] [--vendor openai|gemini] (--transcript FILE | -- STEP...)
+  agent-run --no-run [--as USER [--admin USER]] [--url URL] [--provider NAME] [--hold N:FILE]...
+            [--as-is] (--transcript FILE | -- STEP...)
+  agent-run --stop JSON [--rm] [--url URL]
+  agent-run --stop-all [--rm]
+
+It starts the fake vendor (checks/app/vendor.py) on the transcript (a file, or the steps of
+checks/app/transcript.py: `-- say 'I run it.' shell 'printf X' done`; with `--vendor openai`, as OpenAI's
+Responses API answers, with `--vendor gemini` as Gemini's Interactions API's, and a transcript
+file's `vendor` says whose it is), sets up a provider of the
+run's own on it through the admin API, of that vendor's kind (`fake-` and 8 random hex digits, or NAME, replacing an
+earlier one of that name), and starts the run (`run_create`, as the agent panel and the Runs view
+do): on TARGET, or over several targets (`a,b`, or `--target` repeated: `targets`, the first being
+the run's `target`). `--skill NAME` starts it from a skill the person sees, `--input NAME=VALUE`
+filling in each of its inputs; TASK is then the person's own words, and may be left out. Each run
+has its own vendor and provider, so runs started one after another
+each keep theirs across a wake or a server restart. It prints, as JSON: `run` (its id), `target`,
+`targets` (with several), `skill` (with one), `provider`, `app` (the target's page, where its
+panel shows the run; with several, the Runs view), and the vendor's `pid` (its process group),
+`port`, `log` (a line per request) and `dir`. With `--wait S` it follows the run's events until it
+ends (at most S seconds),
+adds `state` and `events` (a file, one event a line), stops the vendor and removes the provider
+(`"removed": true`; its files stay). With `--no-run` it starts no run: the vendor and the provider,
+for a run started from the app. `--stop JSON` (the JSON it printed, or a file holding it) stops
+that run (`run_stop`: an ended one stays as it ended) and its vendor, and removes its provider:
+what a run without `--wait` leaves, on the server the JSON names (`url`). Its files stay, or with
+`--rm` go too (`dir`, when it is a directory agent-run made: `"files": "removed"`). It prints
+`"stopped": PID`, or `"gone": PID` when the vendor had ended already (a second --stop). The vendor is
+stopped, and the files removed, even when stopping the run or removing the provider fails: then it
+says what failed and exits 1, and `--stop` again finishes the rest. `--stop-all` stops every vendor
+that this slot's run directories (~/scratch/slotN-agent-run-*) still have running, found by the
+directory each one's files are in, never by a name; with `--rm` it removes those directories too.
+It prints `{"stopped": [{"pid", "dir"}], "dirs": N}`. The providers on its vendors go at the next
+agent-run, which removes those whose vendors are gone.
+
+Before it starts anything it refuses a transcript with a call the runner would answer with an
+error, which only the model would hear (`faults` in checks/app/transcript.py): in a run over
+several targets, a step with no target of the run's (`shell CMD on TARGET`, `wait_for WHAT on
+TARGET`); an `ask_person` whose kind is none; a `wait_for` that isn't one (beside other calls, a
+check_every under 2, on an SSH host no command, on a desktop one). It asks the
+server what the run's targets are for that (`admin_target_get`, when the run has several or
+waits), and warns, in one line, of a wait with a command on a target tagged prod: the built-in
+policy holds the command, so that wait ends at its first check. `--as-is` starts the run all the same, to see
+what the product does with a model's wrong call.
+
+The server is `just dev-ssh`'s (--dev: the dev user is an admin, with no sign-in), at
+https://127.0.0.1:8443, 100 × SALSA_SLOT above in a parallel checkout, or URL. With `--as USER` it is `just
+dev-login`'s, a signed-in server, at https://localhost:8444 (100 × SALSA_SLOT above in a parallel checkout, or
+URL): agent-run signs in as USER through the test IdP (`bob` is bob@example.test; the password is
+`password`) and starts the run as that person, on a target of theirs. The provider is set up by an
+admin, signed in the same way (`--admin USER`: frank, `just dev-login`'s admin, or USER when USER
+is one), for USER's roles: a provider is usable by the people who hold one of its roles, so a
+person with no role can have none. The JSON then has `as`, `admin` and `url` too, and `--stop`
+signs in again as both.
+
+`--node I|front` takes `just dev-cluster`'s node I, or its front, for URL (with --as, `just dev-cluster
+--login`'s: the public URL, reached on node I's own port; tools/harness/cluster), and the JSON keeps it
+(`node`) for --stop.
+
+Before it sets its provider up it removes the providers whose vendors are gone (a base URL on
+this machine's loopback that refuses a connection: what a run left without `--stop` keeps in the
+server's state), naming each on stderr, so that the Runs form and the agent panel offer live ones.
+
+`--hold N:FILE` keeps the
+vendor's answer N (from 0) until FILE exists, at most 300 s; an answer held when the server
+goes away (a restart while the model thinks) is the next request's, the resumed run's. `--pace S`
+has the vendor wait S seconds before each answer, so that the run's turns come S seconds apart (a
+model that thinks: the scale measure's runs). `--tokens` is the provider's budget
+per run (2000000). On a failure, or stopped part-way itself (SIGTERM, Ctrl-C), it says what failed,
+stops the run it started and the vendor, removes the provider it set up, and exits 1.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import http.client
+import importlib.util
+import json
+import os
+import secrets
+import shutil
+import re
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+VENDOR = ROOT / "checks/app/vendor.py"
+BUILDER = ROOT / "checks/app/transcript.py"
+TLS = ssl.create_default_context()
+TLS.check_hostname = False
+TLS.verify_mode = ssl.CERT_NONE  # the dev server's certificate is its own
+
+# `--node I` on `just dev-cluster --login`: a connection to the public URL's (HOST, PORT) goes to
+# the node's own port, its Host and TLS name still the public URL's (tools/harness/cluster).
+CONNECT_TO: dict[tuple[str, int], tuple[str, int]] = {}
+_create_connection = socket.create_connection
+
+
+def _connect(address, *args, **kwargs):
+    host, port = address[0], int(address[1])
+    return _create_connection(CONNECT_TO.get((host, port), address), *args, **kwargs)
+
+
+socket.create_connection = _connect
+
+
+def use_node(node: str, login: bool) -> dict:
+    """`just dev-cluster`'s node NODE (1…9, or `front`; `login`: `--login`'s), as `tools/harness/cluster
+    where` says: its URL, and on a login cluster the public URL reached on the node's own port."""
+    p = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve().parent / "cluster"), "where"]
+                       + (["--login"] if login else []) + [node], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Failed(p.stderr.strip() or f"--node {node}: cluster where failed")
+    at = json.loads(p.stdout)
+    if at.get("resolve"):
+        authority, address = at["resolve"].split("=", 1)
+        h, _, port = authority.rpartition(":")
+        ah, _, aport = address.rpartition(":")
+        CONNECT_TO[(h, int(port))] = (ah, int(aport))
+    return at
+
+
+class Failed(Exception):
+    pass
+
+
+DOMAIN = "example.test"  # salsa-dev testenv idp's users (crates/salsa-dev/src/idp.rs)
+PASSWORD = "password"
+ADMIN = f"frank@{DOMAIN}"  # the admin `just dev-login` names
+SESSIONS: dict[tuple[str, str], str] = {}  # (the server's URL, an email): its session's Cookie header
+
+
+def email_of(user: str) -> str:
+    return user if "@" in user else f"{user}@{DOMAIN}"
+
+
+def server_hint(who: str | None) -> str:
+    return "just dev-login" if who else "just dev-ssh"
+
+
+def fetch(method: str, url: str, headers: dict, body: bytes | None, jar: dict[str, dict[str, str]]):
+    """One request with no redirect followed, with the jar's cookies for its host and port, taking
+    the ones it sets: (status, headers, body). Any certificate is accepted (a dev server's is self-signed)."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme == "https":
+        conn: http.client.HTTPConnection = http.client.HTTPSConnection(u.hostname, u.port, timeout=30, context=TLS)
+    else:
+        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=30)
+    h = dict(headers)
+    cookies = jar.get(u.netloc)
+    if cookies:
+        h["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    try:
+        conn.request(method, (u.path or "/") + (f"?{u.query}" if u.query else ""), body=body, headers=h)
+        r = conn.getresponse()
+        data = r.read()
+    finally:
+        conn.close()
+    for line in r.headers.get_all("set-cookie") or []:
+        first, *attributes = line.split(";")
+        name, _, value = first.partition("=")
+        ages = [a.strip().lower() for a in attributes]
+        gone = any(a == "max-age=0" or a.startswith("max-age=-") for a in ages)
+        if gone or not value.strip():
+            jar.get(u.netloc, {}).pop(name.strip(), None)
+        else:
+            jar.setdefault(u.netloc, {})[name.strip()] = value.strip()
+    return r.status, r.headers, data
+
+
+def sign_in(url: str, email: str) -> str:
+    """Signs in to the login-mode server at `url` as `email`, as a person does (the server's
+    /auth/oidc/start, the test IdP's password page, the callback, as `salsa-dev mcp token`): the
+    session's Cookie header, kept for this process."""
+    if (url, email) in SESSIONS:
+        return SESSIONS[(url, email)]
+    jar: dict[str, dict[str, str]] = {}
+    callback = f"{url}/auth/oidc/callback"
+    try:
+        status, headers, data = fetch("GET", f"{url}/auth/oidc/start", {"Sec-Fetch-Site": "same-origin"}, None, jar)
+        if status == 421:  # not the name the server goes by: its cookies and its IdP's callback are that name's
+            raise Failed(f"signing in as {email}: {url} isn't the server's public URL (421): give --url the one "
+                         f"`just dev-login` prints (https://localhost:PORT, not 127.0.0.1)")
+        if not 300 <= status < 400 or not headers.get("location"):
+            raise Failed(f"signing in as {email}: GET {url}/auth/oidc/start answered {status}, not a redirect to an IdP: "
+                         f"--as is for a signed-in server (`just dev-login`, which prints its URL); on `just dev-ssh` "
+                         f"the dev user starts the run, with no --as")
+        at = urllib.parse.urljoin(url, headers["location"])
+        for _ in range(10):  # the IdP, to its password form
+            status, headers, data = fetch("GET", at, {}, None, jar)
+            if not 300 <= status < 400:
+                break
+            at = urllib.parse.urljoin(at, headers.get("location") or "")
+        form = re.search(r'<form\b[^>]*\baction="([^"]*)"', data.decode("utf-8", "replace")) if status == 200 else None
+        if form is None:
+            raise Failed(f"signing in as {email}: the IdP's page at {at} ({status}) has no form")
+        post = urllib.parse.urljoin(at, html.unescape(form.group(1)))
+        status, headers, data = fetch("POST", post, {"Content-Type": "application/x-www-form-urlencoded"},
+                                      urllib.parse.urlencode({"login": email, "password": PASSWORD}).encode(), jar)
+        if not 300 <= status < 400 or not headers.get("location"):
+            raise Failed(f"signing in as {email}: the IdP refused them ({status}): its users are salsa-dev testenv idp's "
+                         f"(alice, bob, carol … @{DOMAIN}; tools/harness/README.md, \"The users\")")
+        at = urllib.parse.urljoin(post, headers["location"])
+        for _ in range(10):  # its redirects, to the server's callback
+            if at.startswith(callback):
+                break
+            status, headers, data = fetch("GET", at, {}, None, jar)
+            if not 300 <= status < 400 or not headers.get("location"):
+                raise Failed(f"signing in as {email}: the IdP answered {at} with {status} before the callback")
+            at = urllib.parse.urljoin(at, headers["location"])
+        if not at.startswith(callback):
+            raise Failed(f"signing in as {email}: the IdP redirected to {at}, not to {callback}: give --url the "
+                         f"server's public URL, the one `just dev-login` prints")
+        status, headers, data = fetch("GET", at, {"Sec-Fetch-Site": "cross-site"}, None, jar)
+    except (http.client.HTTPException, OSError) as e:
+        raise Failed(f"signing in as {email} at {url}: {e} (is `just dev-login` running, on {url}?)") from None
+    cookies = jar.get(urllib.parse.urlsplit(url).netloc) or {}
+    if not 300 <= status < 400 or not cookies:
+        raise Failed(f"signing in as {email}: the callback answered {status} and no session: {data[:300].decode('utf-8', 'replace')}")
+    SESSIONS[(url, email)] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    return SESSIONS[(url, email)]
+
+
+def full_url(url: str, path: str) -> str:
+    """`path`'s URL on `url`: under /api/v1, or one that starts /api/ as it is (--dev's /api/dev/…)."""
+    return f"{url}{path}" if path.startswith("/api/") else f"{url}/api/v1{path}"
+
+
+def request(url: str, method: str, path: str, data: bytes | None = None, headers: dict | None = None,
+            who: str | None = None) -> tuple[int, bytes]:
+    """One operation of the API (`path` under /api/v1, or one that starts /api/ as it is: --dev's
+    /api/dev/…), as `who` (an email, signed in first) or, with None, as --dev's user, sent as the
+    app's own page sends it: its status and body as they came (tools/harness/api prints them)."""
+    h = {"sec-fetch-site": "same-origin"}
+    if who is not None:
+        h["cookie"] = sign_in(url, who)
+        h["origin"] = url
+    if data is not None:
+        h["content-type"] = "application/json"
+    h.update(headers or {})
+    full = full_url(url, path)
+    req = urllib.request.Request(full, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, context=TLS, timeout=60) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except (urllib.error.URLError, OSError) as e:
+        raise Failed(f"{method} {full}: {e} (is `{server_hint(who)}` running, on {url}?)") from None
+
+
+def api(url: str, method: str, path: str, body: dict | None = None, headers: dict | None = None,
+        who: str | None = None) -> tuple[int, dict]:
+    """One operation of the API, as `who` (an email, signed in first) or, with None, as --dev's user."""
+    status, raw = request(url, method, path, None if body is None else json.dumps(body).encode(), headers, who)
+    try:
+        doc = json.loads(raw) if raw else {}
+    except ValueError:
+        doc = {"text": raw[:500].decode("utf-8", "replace")}
+    if status == 401 and who is None:
+        raise Failed(f"{method} {url}/api/v1{path}: 401, this server wants a sign-in: say who starts the run, "
+                     f"--as USER (on `just dev-login`: bob, alice …; tools/harness/README.md, \"The users\")")
+    return status, doc
+
+
+def builder():
+    """checks/app/transcript.py, the one place that knows what a model's answer holds."""
+    spec = importlib.util.spec_from_file_location("salsa_transcript", BUILDER)
+    if spec is None or spec.loader is None:
+        raise Failed(f"no {BUILDER}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def refuse(faults: list[str]) -> None:
+    """No run on a transcript with calls the runner answers with an error: who starts it would
+    find them only in the vendor's log, as what the model was told."""
+    if faults:
+        calls = "a call" if len(faults) == 1 else f"{len(faults)} calls"
+        raise Failed(f"the transcript has {calls} the runner would answer with an error, which only the model would hear, "
+                     f"so nothing is started:\n" + "".join(f"  {f}\n" for f in faults) +
+                     "  (--as-is starts the run all the same: to see what the product does with a model's wrong call)")
+
+
+def describe(url: str, targets: list[str], admin: str | None) -> list[tuple[str, bool | None, list[str]]]:
+    """Each of the run's targets as the server has it (`admin_target_get`, as the admin who sets the
+    provider up): its name, whether it is a desktop, and its tags. A target the server doesn't
+    describe (no such target, a sandbox's) is not known: the run's own refusal says what is wrong."""
+    out: list[tuple[str, bool | None, list[str]]] = []
+    for name in targets:
+        status, doc = api(url, "GET", f"/admin/targets/{urllib.parse.quote(name, safe='')}", None, None, admin)
+        settings = doc.get("settings") if status == 200 and isinstance(doc, dict) else None
+        settings = settings if isinstance(settings, dict) else {}
+        kind, tags = settings.get("kind"), settings.get("tags")
+        desktop = False if kind == "ssh" else True if kind in ("vnc", "rdp") else None
+        out.append((name, desktop, [str(t) for t in tags] if isinstance(tags, list) else []))
+    return out
+
+
+def held_wait(T, doc: dict, described: list[tuple[str, bool | None, list[str]]]) -> str | None:
+    """The warning for a wait that can't sleep: one with a command, on an SSH host tagged prod (the
+    run's one target, or in a run over several the one the wait names)."""
+    held = {name for name, desktop, tags in described if desktop is False and "prod" in tags}
+    waits = [(n, c["input"].get("target") if len(described) > 1 else described[0][0])
+             for n, calls in enumerate(T.turns(doc)) for c in calls
+             if c.get("name") == T.WAIT_TOOL and isinstance(c.get("input"), dict) and c["input"].get("command") is not None]
+    waits = [(n, on) for n, on in waits if on in held]
+    if not waits:
+        return None
+    return (f"warning: {waits[0][1]} is tagged prod, where the built-in policy holds an agent's command: answer {waits[0][0]}'s "
+            f"wait_for ends at its first check (`woke`, refused: the model hears \"Salsa can't check for you\", and goes on), "
+            f"so the run doesn't stay asleep. A wait that sleeps is on a target with no such tag: `just dev-ssh`'s dev-ssh "
+            f"without SALSA_DEV_TAGS=prod, `just dev-login`'s lab-ssh")
+
+
+AGENT_RUN_DIR = re.compile(r"(slot\d*-|salsa-)?agent-run-[a-z0-9_]{8}")  # scratch()'s names
+
+
+def remove_files(d: str) -> None:
+    """--stop --rm: a run's directory, gone. Only one agent-run made (scratch()'s name, with its
+    vendor's `err` in it) is removed: the JSON is whatever it was given."""
+    path = Path(d)
+    if not path.exists() and not path.is_symlink():
+        return  # removed already: a second time is safe
+    if path.is_symlink() or not path.is_dir() or AGENT_RUN_DIR.fullmatch(path.name) is None or not (path / "err").is_file():
+        raise Failed(f"--rm: {d} isn't a directory agent-run made (…agent-run-XXXXXXXX, holding its vendor's files): not removed")
+    shutil.rmtree(path)
+    if path.exists():
+        raise Failed(f"--rm: {d} is still there")
+
+
+def scratch_base() -> tuple[Path, str]:
+    """Where this slot's run directories are, and their names' prefix."""
+    slot = os.environ.get("SALSA_SLOT", "")
+    base = Path.home() / "scratch"
+    if base.is_dir():
+        return base, f"slot{slot}-agent-run-" if slot else "agent-run-"
+    return Path(tempfile.gettempdir()), "salsa-agent-run-"
+
+
+def scratch() -> str:
+    base, prefix = scratch_base()
+    return tempfile.mkdtemp(prefix=prefix, dir=base)
+
+
+def start_vendor(transcript: str, holds: list[str], d: str, key: str,
+                 pace: float | None = None) -> tuple[subprocess.Popen, int]:
+    port_file = os.path.join(d, "port")
+    # One run's vendor: a held answer the server dropped (a restart while the model thinks) is the
+    # resumed run's.
+    args = [sys.executable, "-I", str(VENDOR), transcript, "--port-file", port_file, "--log", os.path.join(d, "log"),
+            "--key-sha256", hashlib.sha256(key.encode()).hexdigest(), "--redo-dropped"]
+    for h in holds:
+        args += ["--hold", h]
+    if pace:
+        args += ["--pace", str(pace)]
+    with open(os.path.join(d, "err"), "w", encoding="utf-8") as err:
+        p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=err, stderr=err, start_new_session=True)
+    deadline = time.monotonic() + 10
+    try:
+        while not os.path.exists(port_file):
+            if p.poll() is not None:
+                raise Failed(f"the fake vendor exited ({p.returncode}): {Path(d, 'err').read_text()[-600:]}")
+            if time.monotonic() > deadline:
+                raise Failed("the fake vendor wrote no port within 10 s")
+            time.sleep(0.02)
+    except Failed:  # or agent-run itself was stopped meanwhile: no vendor is left behind
+        stop_vendor(p.pid)
+        raise
+    return p, int(Path(port_file).read_text())
+
+
+# Each vendor's provider: its kind and the model it asks for (transcript.py's).
+PROVIDER_OF = {"anthropic": ("anthropic", "claude-opus-5-5"), "openai": ("openai", "gpt-6.2-sol"),
+               "gemini": ("gemini", "gemini-3.8-flash")}
+
+
+def set_up_provider(url: str, name: str, port: int, key: str, tokens: int, roles: list[str], admin: str | None,
+                    vendor: str = "anthropic") -> None:
+    kind, model = PROVIDER_OF[vendor]
+    body = {"kind": kind, "model": model, "base_url": f"http://127.0.0.1:{port}",
+            "roles": roles, "run_tokens": tokens, "key": key}
+    path = f"/admin/providers/{urllib.parse.quote(name, safe='')}"
+    status, doc = api(url, "PUT", path, body, {"if-none-match": "*"}, admin)
+    if status not in (200, 201):  # an earlier one of that name: replaced, its key too
+        status, doc = api(url, "PUT", path, body, {"if-match": "*"}, admin)
+    if status not in (200, 201):
+        raise Failed(f"setting up the provider {name}{as_admin(admin)}: {status} {json.dumps(doc)[:600]}")
+
+
+def remove_provider(url: str, name: str, admin: str | None) -> None:
+    status, doc = api(url, "DELETE", f"/admin/providers/{urllib.parse.quote(name, safe='')}", None, {"if-match": "*"}, admin)
+    if status not in (204, 404):  # 404: gone already
+        raise Failed(f"removing the provider {name}{as_admin(admin)}: {status} {json.dumps(doc)[:600]}")
+
+
+def as_admin(admin: str | None) -> str:
+    return f" as {admin}" if admin else ""
+
+
+def remove_gone(url: str, admin: str | None) -> list[str]:
+    """Removes the providers whose vendors are gone: a base URL on this machine's loopback that
+    refuses a connection, which a run left without --stop keeps in the server's state. The Runs
+    form and the agent panel start on the first provider, so a dead one there fails the run."""
+    status, doc = api(url, "GET", "/admin/providers", None, None, admin)
+    if status != 200:
+        hint = f": {admin} isn't an admin there (--admin USER names one)" if status == 403 and admin else ""
+        raise Failed(f"listing the providers{as_admin(admin)}: {status} {json.dumps(doc)[:600]}{hint}")
+    gone = []
+    for item in doc.get("items", []):
+        base = urllib.parse.urlsplit(str((item.get("settings") or {}).get("base_url") or ""))
+        try:
+            port = base.port
+        except ValueError:
+            continue
+        if base.scheme != "http" or base.hostname not in ("127.0.0.1", "localhost", "::1") or port is None:
+            continue
+        try:
+            socket.create_connection((base.hostname, port), timeout=5).close()
+        except ConnectionRefusedError:
+            remove_provider(url, item["name"], admin)
+            print(f"agent-run: removed the provider {item['name']}: its vendor at {base.netloc} is gone", file=sys.stderr)
+            gone.append(item["name"])
+        except OSError:
+            pass  # not known to be gone
+    return gone
+
+
+def stop_vendor(pid: int, d: str | None = None) -> bool:
+    """SIGTERM to the vendor's process group, then waits for it to go (SIGKILL after 10 s). With
+    `d` (its directory: --stop's JSON), only while `pid` is still that vendor. Whether there was
+    one to stop (False: it was gone already)."""
+    if d is not None and not vendor_in(pid, d):
+        return False  # gone already: its pid may be another's
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return True
+        except ChildProcessError:  # not ours (--stop): wait for its group to empty
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                return True
+        time.sleep(0.02)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return True
+
+
+def port_file(pid: int) -> bytes | None:
+    """The `--port-file` the process `pid` was started with, if any (a vendor agent-run started has
+    `--port-file DIR/port`, DIR its files' directory)."""
+    try:
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    return next((b for a, b in zip(args, args[1:]) if a == b"--port-file"), None)
+
+
+def vendor_in(pid: int, d: str) -> bool:
+    """Whether the process `pid` is the vendor agent-run started with its files in `d`: a pid of a
+    vendor gone long ago may be another process's by now."""
+    return port_file(pid) == os.fsencode(os.path.join(d, "port"))
+
+
+def vendors() -> dict[bytes, list[int]]:
+    """The running processes with a `--port-file`, by it: found by the directory agent-run made,
+    never by a name. One pass over /proc."""
+    found: dict[bytes, list[int]] = {}
+    for e in os.scandir("/proc"):
+        if e.name.isdigit() and (f := port_file(int(e.name))) is not None:
+            found.setdefault(f, []).append(int(e.name))
+    return found
+
+
+def stop_all(rm: bool) -> int:
+    """--stop-all: the vendors this slot's agent-run directories have running (what a run left
+    without --stop, or whose --stop failed, keeps), each stopped; with --rm the directories too."""
+    base, prefix = scratch_base()
+    dirs = sorted(str(e.path) for e in os.scandir(base) if e.is_dir(follow_symlinks=False)
+                  and e.name.startswith(prefix) and AGENT_RUN_DIR.fullmatch(e.name)) if base.is_dir() else []
+    running = vendors()
+    stopped, removed, failed = [], [], []
+    for d in dirs:
+        pids = sorted(running.get(os.fsencode(os.path.join(d, "port")), []))
+        for pid in pids:
+            if stop_vendor(pid, d):  # not one that ended meanwhile
+                stopped.append({"pid": pid, "dir": d})
+        if any(vendor_in(pid, d) for pid in pids):
+            failed.append(f"the vendor in {d} is still running")
+        elif rm:
+            try:
+                remove_files(d)
+                removed.append(d)
+            except Failed as e:
+                failed.append(str(e))
+    for f in failed:
+        print(f"agent-run: --stop-all: {f}", file=sys.stderr)
+    print(json.dumps({"stopped": stopped, "dirs": len(dirs), **({"removed": len(removed)} if rm else {})}))
+    return 1 if failed else 0
+
+
+def stop(url: str | None, given: str, rm: bool = False) -> int:
+    """--stop: the run, the vendor and the provider of an earlier agent-run's JSON, as the people
+    it names (`as`, `admin`: a run on a signed-in server) at the server it names. The vendor is
+    stopped (and with --rm the files removed) whatever else fails: then it says what, and exits 1."""
+    text = Path(given).read_text() if not given.lstrip().startswith("{") and os.path.isfile(given) else given
+    try:
+        out = json.loads(text)
+        pid, provider = int(out["pid"]), str(out["provider"])
+    except (ValueError, KeyError, TypeError):
+        print(f"agent-run: --stop takes the JSON agent-run printed (with pid and provider), or a file holding it: {given[:200]!r}",
+              file=sys.stderr)
+        return 2
+    who, admin = out.get("as"), out.get("admin")
+    if out.get("node") and url is None:
+        try:
+            use_node(str(out["node"]), who is not None)
+        except Failed as e:
+            print(f"agent-run: --stop: {e}", file=sys.stderr)
+    url = (url or out.get("url") or default_url(who)).rstrip("/")
+    done: dict = {}
+    failed: list[str] = []
+    if out.get("run"):  # first the run (an ended one is answered as it is), then what it asked
+        try:
+            status, doc = api(url, "POST", f"/runs/{urllib.parse.quote(str(out['run']), safe='')}/stop", {}, None, who)
+            if status not in (200, 404):  # 404: no such run any more
+                raise Failed(f"stopping the run {out['run']}: {status} {json.dumps(doc)[:600]}")
+            done = {"run": out["run"], "state": doc.get("state") if status == 200 else None}
+        except Failed as e:
+            failed.append(str(e))
+    # Whatever the server said. `stopped` when this stopped it, `gone` when it had ended already
+    # (a second --stop, a vendor of a --wait run).
+    vendor = "stopped" if stop_vendor(pid, str(out["dir"]) if out.get("dir") else None) else "gone"
+    try:
+        remove_provider(url, provider, admin)
+    except Failed as e:
+        failed.append(str(e))
+    if rm and out.get("dir"):
+        try:
+            remove_files(str(out["dir"]))
+            done["files"] = "removed"
+        except Failed as e:
+            failed.append(str(e))
+    if failed:
+        for f in failed:
+            print(f"agent-run: {f}", file=sys.stderr)
+        print(f"agent-run: the vendor (pid {pid}) is {'stopped' if vendor == 'stopped' else 'gone already'}"
+              f"{' and its files removed' if done.get('files') else ''}; "
+              f"--stop again once the server answers", file=sys.stderr)
+        return 1
+    print(json.dumps({**done, vendor: pid, "provider": provider, "removed": True, "dir": out.get("dir")}))
+    return 0
+
+
+def follow(url: str, run: str, seconds: float, events: str, who: str | None) -> str:
+    deadline, after, state = time.monotonic() + seconds, None, "starting"
+    with open(events, "w", encoding="utf-8") as out:
+        while time.monotonic() < deadline:
+            q = "?wait_ms=2000" + ("" if after is None else f"&after={after}")
+            status, doc = api(url, "GET", f"/runs/{run}/events{q}", None, None, who)
+            if status != 200:
+                raise Failed(f"reading run {run}'s events: {status} {json.dumps(doc)[:600]}")
+            for e in doc.get("events", []):
+                out.write(json.dumps(e) + "\n")
+            out.flush()
+            after, state = doc.get("after", after), doc.get("run", {}).get("state", state)
+            if any(e.get("kind") == "ended" for e in doc.get("events", [])):
+                return state
+    raise Failed(f"run {run} didn't end within {seconds:g} s (it is {state}; its events: {events})")
+
+
+def default_url(who: str | None) -> str:
+    """`just dev-login`'s URL for a run as a person, `just dev-ssh`'s otherwise: the slot's."""
+    slot = 100 * int(os.environ.get("SALSA_SLOT") or 0)
+    return f"https://localhost:{8444 + slot}" if who else f"https://127.0.0.1:{8443 + slot}"
+
+
+def people(url: str, user: str, admin: str | None) -> tuple[str, str, list[str]]:
+    """--as USER: the person (signed in), the admin who sets the provider up, and the person's roles."""
+    who = email_of(user)
+    status, me = api(url, "GET", "/me", None, None, who)
+    if status != 200:
+        raise Failed(f"reading who {who} is: {status} {json.dumps(me)[:600]}")
+    roles = [str(r) for r in me.get("roles") or []]
+    if not roles:
+        raise Failed(f"{who} has no role there, and a provider is usable by the people who hold one of its roles: grant "
+                     f"one (`tools/harness/api --as frank POST /admin/grants '{{\"email\": \"{who}\", \"roles\": [\"ROLE\"]}}'`), or "
+                     f"start the run as someone who has one (bob has lab, alice ops)")
+    if admin is not None:
+        return who, email_of(admin), roles
+    return who, who if me.get("admin") else ADMIN, roles
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    steps: list[str] | None = None
+    if "--" in argv:
+        k = argv.index("--")
+        argv, steps = argv[:k], argv[k + 1:]
+    p = argparse.ArgumentParser(prog="agent-run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("target", nargs="?")
+    p.add_argument("task", nargs="?")
+    p.add_argument("--target", dest="more", action="append", default=[], metavar="NAME")
+    p.add_argument("--no-run", action="store_true")
+    p.add_argument("--stop", metavar="JSON")
+    p.add_argument("--rm", action="store_true")
+    p.add_argument("--stop-all", action="store_true")
+    p.add_argument("--as-is", action="store_true")
+    p.add_argument("--transcript")
+    p.add_argument("--url")
+    p.add_argument("--node", metavar="I|front")
+    p.add_argument("--as", dest="who", metavar="USER")
+    p.add_argument("--admin", metavar="USER")
+    p.add_argument("--skill", metavar="NAME")
+    p.add_argument("--input", dest="inputs", action="append", default=[], metavar="NAME=VALUE")
+    p.add_argument("--provider")
+    p.add_argument("--vendor", choices=sorted(PROVIDER_OF), default=None)
+    p.add_argument("--hold", action="append", default=[])
+    p.add_argument("--pace", type=float, metavar="S")
+    p.add_argument("--tokens", type=int, default=2_000_000)
+    p.add_argument("--wait", type=float)
+    a = p.parse_args(argv)
+    if a.stop_all:
+        if (a.stop is not None or a.target is not None or a.no_run or steps is not None or a.transcript is not None
+                or a.who is not None or a.admin is not None or a.skill is not None or a.inputs or a.as_is or a.url is not None):
+            p.error("--stop-all takes only --rm")
+        return stop_all(a.rm)
+    if a.stop is not None:
+        if (a.target is not None or a.no_run or steps is not None or a.transcript is not None or a.who is not None
+                or a.admin is not None or a.skill is not None or a.inputs or a.as_is):
+            p.error("--stop takes only agent-run's JSON (and --rm, --url)")
+        return stop(a.url, a.stop, a.rm)
+    if a.node is not None:
+        if a.url is not None:
+            p.error("--node names the server: give it or --url, not both")
+        try:
+            a.url = use_node(a.node, a.who is not None)["url"]
+        except Failed as e:
+            print(f"agent-run: {e}", file=sys.stderr)
+            return 1
+    if a.rm:
+        p.error("--rm removes a stopped run's files: with --stop JSON (or --stop-all)")
+    url = (a.url or default_url(a.who)).rstrip("/")
+    if (a.transcript is None) == (steps is None):
+        p.error("give the transcript: --transcript FILE, or -- STEP... (checks/app/transcript.py's steps)")
+    runs = a.target is not None and (a.task is not None or a.skill is not None)
+    if a.no_run == runs or (a.no_run and (a.target is not None or a.wait is not None or a.more or a.skill is not None)):
+        p.error("give TARGET and TASK (or --skill NAME), or --no-run (and no --wait, --target or --skill) for the vendor "
+                "and the provider alone")
+    if a.admin is not None and a.who is None:
+        p.error("--admin names who sets the provider up on a signed-in server: say who starts the run too, --as USER")
+    if a.inputs and a.skill is None:
+        p.error("--input fills in a skill's input: name the skill, --skill NAME")
+    inputs: dict[str, str] = {}
+    for given in a.inputs:
+        name, eq, value = given.partition("=")
+        if not name or not eq or name in inputs:
+            p.error(f"--input takes NAME=VALUE, each name once: {given!r}")
+        inputs[name] = value
+    targets: list[str] = []
+    for t in ([] if a.target is None else a.target.split(",")) + a.more:
+        if not t:
+            p.error(f"an empty target in {a.target!r}")
+        if t not in targets:
+            targets.append(t)
+    d = scratch()
+    vendor = None
+    provider = a.provider or f"fake-{secrets.token_hex(4)}"
+    made = False  # whether the server has the provider, which a failure removes
+    who: str | None = None  # the person the run is (--as), and the admin who sets its provider up
+    admin: str | None = None
+    run: str | None = None  # the run it started, which a failure stops
+
+    def stopped(signum, _frame):  # agent-run stopped part-way (kill -TERM, Ctrl-C): a failure, cleaned up as one
+        raise Failed(f"stopped by {signal.Signals(signum).name}")
+
+    signal.signal(signal.SIGTERM, stopped)
+    signal.signal(signal.SIGINT, stopped)
+    try:
+        transcript = a.transcript
+        T = builder()
+        if steps is not None:
+            transcript = os.path.join(d, "transcript.json")
+            try:
+                doc = T.build(steps, a.vendor or "anthropic")
+            except T.StepError as e:
+                raise Failed(f"transcript.py: {e}") from None
+            Path(transcript).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        elif not os.path.isfile(transcript):
+            raise Failed(f"no transcript {transcript}")
+        else:
+            try:
+                doc = json.loads(Path(transcript).read_text(encoding="utf-8"))
+            except ValueError as e:
+                raise Failed(f"the transcript {transcript} isn't JSON ({e})") from None
+            if not isinstance(doc, dict):
+                raise Failed(f"the transcript {transcript} isn't vendor.py's: a JSON object with `exchanges`")
+            if a.vendor is not None and doc.get("vendor", "anthropic") != a.vendor:
+                raise Failed(f"the transcript {transcript} is {doc.get('vendor', 'anthropic')}'s answers, not {a.vendor}'s")
+        vendor_of = a.vendor or (doc.get("vendor") if doc.get("vendor") in PROVIDER_OF else "anthropic")
+        if not a.as_is:  # what is wrong whatever the targets are, before the server is asked anything
+            refuse(T.faults(doc, [(t, None) for t in targets]))
+        key = f"sk-ant-dev-{secrets.token_hex(12)}"
+        roles: list[str] = []
+        if a.who is not None:
+            who, admin, roles = people(url, a.who, a.admin)
+        remove_gone(url, admin)
+        waits = any(c.get("name") == T.WAIT_TOOL for calls in T.turns(doc) for c in calls)
+        if targets and (len(targets) > 1 or waits):  # what the rules are by the target's kind, and its tags
+            described = describe(url, targets, admin)
+            if not a.as_is:
+                refuse(T.faults(doc, [(name, desktop) for name, desktop, _ in described]))
+            warning = held_wait(T, doc, described)
+            if warning:
+                print(f"agent-run: {warning}", file=sys.stderr)
+        vendor, port = start_vendor(os.path.abspath(transcript), a.hold, d, key, a.pace)
+        set_up_provider(url, provider, port, key, a.tokens, roles, admin, vendor_of)
+        made = True
+        # `url` always: --stop goes to the server the run is on, whichever it was.
+        out: dict = {"provider": provider, "pid": vendor.pid, "port": port, "log": os.path.join(d, "log"), "dir": d, "url": url}
+        if a.node is not None:
+            out["node"] = a.node
+        if who is not None:
+            out = {**out, "as": who, "admin": admin}
+        if not a.no_run:
+            body: dict = {"provider": provider}
+            if a.task is not None:
+                body["task"] = a.task
+            if a.skill is not None:
+                body["skill"] = a.skill
+                if inputs:
+                    body["inputs"] = inputs
+            if len(targets) == 1:
+                body["target"] = targets[0]
+            else:
+                body["targets"] = targets
+            status, doc = api(url, "POST", "/runs", body, None, who)
+            if status != 201:
+                raise Failed(f"starting the run{f' as {who}' if who else ''}: {status} {json.dumps(doc)[:600]}")
+            run = str(doc["id"])
+            app = f"{url}/app/targets/{urllib.parse.quote(targets[0], safe='')}" if len(targets) == 1 else f"{url}/app/runs"
+            out = {"run": run, "target": targets[0], **({"targets": targets} if len(targets) > 1 else {}),
+                   **({"skill": a.skill} if a.skill is not None else {}), "app": app, **out}
+        if a.wait is not None and run is not None:
+            out["events"] = os.path.join(d, "events")
+            out["state"] = follow(url, run, a.wait, out["events"], who)
+            stop_vendor(vendor.pid)  # the run has ended: nothing more to answer
+            remove_provider(url, provider, admin)
+            out["removed"] = True
+    except Failed as e:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the clean-up runs to its end
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        print(f"agent-run: {e}", file=sys.stderr)
+        if run is not None:  # a run with no vendor to ask would only fail later: stopped, as the app's Stop
+            try:
+                status, doc = api(url, "POST", f"/runs/{urllib.parse.quote(run, safe='')}/stop", {}, None, who)
+                print(f"agent-run: stopped the run {run} ({doc.get('state') if status == 200 else status})", file=sys.stderr)
+            except Failed as e2:
+                print(f"agent-run: {e2}", file=sys.stderr)
+        if vendor is not None:
+            stop_vendor(vendor.pid)
+        if made:
+            try:
+                remove_provider(url, provider, admin)
+                print(f"agent-run: removed the provider {provider}", file=sys.stderr)
+            except Failed as e2:
+                print(f"agent-run: {e2}", file=sys.stderr)
+        if vendor is not None:
+            print(f"agent-run: the vendor's files are in {d}", file=sys.stderr)
+        else:  # nothing ran: nothing to read
+            shutil.rmtree(d, ignore_errors=True)
+        return 1
+    print(json.dumps(out))
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

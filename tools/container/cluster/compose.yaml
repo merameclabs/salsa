@@ -1,0 +1,127 @@
+# Salsa as several containers, one instance (docs/guides/operator.md, "Several containers as one
+# instance"): three nodes on Postgres, behind a front. Beside this file: salsa.toml (the one beside
+# it here), .env (SALSA_NAME, and SALSA_PORT if not 8443), salsa.crt, salsa-seccomp.json, and
+# secrets/ (instance, store-password, tls-key), as the guide makes them. Then `docker compose up
+# -d`.
+name: salsa
+
+# Each node: the image's own command, set up from its environment: the instance's URL, and its
+# file. Its name and the address the other nodes reach it at come from its hostname, its service's
+# name.
+x-node: &node
+  image: merameclabs/salsa:latest
+  restart: unless-stopped
+  # A read-only root, no capability and no new privileges; and Docker's default seccomp profile,
+  # with unshare for the sandbox's own user and network namespaces ("The full sandbox": `docker
+  # run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json`).
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true, seccomp=salsa-seccomp.json]
+  environment:
+    SALSA_PUBLIC_URL: https://${SALSA_NAME:?set SALSA_NAME in .env}:${SALSA_PORT:-8443}
+    # A path: the file itself is a secret, never a variable.
+    SALSA_INSTANCE_FILE: /run/secrets/instance
+    # The front carries TCP alone: pages reach the nodes over WSS.
+    SALSA_WEBTRANSPORT: "off"
+  configs:
+    - source: salsa.toml
+      target: /etc/salsa/salsa.toml
+    - source: salsa.crt
+      target: /etc/salsa/salsa.crt
+  secrets: [instance, store-password, tls-key]
+  networks:
+    front:
+      aliases: [nodes] # the front finds every node by this name
+    store: {}
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  node-1:
+    <<: *node
+    hostname: node-1
+    volumes: [node-1:/var/lib/salsa]
+  node-2:
+    <<: *node
+    hostname: node-2
+    volumes: [node-2:/var/lib/salsa]
+  node-3:
+    <<: *node
+    hostname: node-3
+    volumes: [node-3:/var/lib/salsa]
+
+  # The front: each new TCP connection to a node that is ready (its /readyz), TLS and all.
+  front:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    ports:
+      - "${SALSA_PORT:-8443}:8443"
+    configs:
+      - source: haproxy.cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+    networks: [front]
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: salsa
+      POSTGRES_DB: salsa
+      POSTGRES_PASSWORD_FILE: /run/secrets/store-password
+    secrets: [store-password]
+    volumes: [postgres:/var/lib/postgresql/data]
+    networks: [store]
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "salsa", "--dbname", "salsa"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  front: {}
+  store:
+    internal: true # the nodes and Postgres alone
+
+volumes:
+  node-1:
+  node-2:
+  node-3:
+  postgres:
+
+secrets:
+  instance:
+    file: ./secrets/instance
+  store-password:
+    file: ./secrets/store-password
+  tls-key:
+    file: ./secrets/tls-key
+
+configs:
+  salsa.crt:
+    file: ./salsa.crt
+  # A file, as the certificate is: Compose gives a read-only service no inline (content:) config.
+  salsa.toml:
+    file: ./salsa.toml
+  haproxy.cfg:
+    content: |
+      defaults
+        mode tcp
+        timeout connect 5s
+        timeout client 1h
+        timeout server 1h
+
+      resolvers docker
+        nameserver dns 127.0.0.11:53
+        hold valid 5s
+
+      frontend salsa
+        bind :8443
+        default_backend nodes
+
+      backend nodes
+        balance leastconn
+        option httpchk GET /readyz
+        http-check expect status 200
+        default-server check check-ssl verify none inter 2s fall 2 rise 1 resolvers docker init-addr none
+        server-template node 1-16 nodes:8443

@@ -1,0 +1,76 @@
+FreeRDP's shadow server, made to send AVC420 to a GFX 10 client and to start a new H.264 stream at
+each new surface, as Windows does (docs/PLAN.md §5.2). FreeRDP 3.32.2 decides
+AVC420 at the confirm from AVC420_ENABLED, a GFX 8.1 flag, so a 10.x client that leaves
+AVC_DISABLED clear gets AVC444 or nothing; and after an in-channel reset (freerdp-shadow-gfx-reset.patch) it goes on
+with the old H.264 stream, so the new surface's first frame is a P-frame its client can't decode.
+With this patch a 10.x confirm without AVC_DISABLED keeps the server's /gfx-avc420 choice, and the
+H.264 encoder is reset with the surface, so each surface's stream begins with an IDR.
+
+Two more hunks: the first frame on a surface made
+again after a ResetGraphics is a first frame (so the encoder reset above runs at every new surface,
+not at the connection's first frame only), and a reset H.264 context forgets its change detection
+(firstLumaFrameDone), so that the new stream's first frame is the whole screen, an IDR, even when
+nothing on the screen changed. Without them the host sent nothing after a reset on a still screen.
+
+Applied after freerdp-shadow-gfx-reset.patch, in the same test-only build: the dev shell exposes it
+as SALSA_SHADOW_GFX_RESET for `salsa-dev testenv rdp --gfx-reset`, never on PATH.
+
+diff -ru a/libfreerdp/codec/h264.c b/libfreerdp/codec/h264.c
+--- a/libfreerdp/codec/h264.c
++++ b/libfreerdp/codec/h264.c
+@@ -800,6 +800,9 @@
+ 
+ 	h264->width = width;
+ 	h264->height = height;
++	/* A reset stream's first frame is whole: no change detection against the old one. */
++	h264->firstLumaFrameDone = FALSE;
++	h264->firstChromaFrameDone = FALSE;
+ 
+ 	if (h264->subsystem && h264->subsystem->Uninit)
+ 		h264->subsystem->Uninit(h264);
+diff -ru a/server/shadow/shadow_client.c b/server/shadow/shadow_client.c
+--- a/server/shadow/shadow_client.c
++++ b/server/shadow/shadow_client.c
+@@ -937,9 +937,14 @@
+ 		                                                               FREERDP_CODEC_AVC444) >= 0);
+ 		if (h264)
+ 		{
+-			if (!freerdp_settings_set_bool(
+-			        clientSettings, FreeRDP_GfxH264,
+-			        (pdu->capsSet->flags & RDPGFX_CAPS_FLAG_AVC420_ENABLED) != 0))
++			/* From 10.0 a client allows AVC420 by leaving AVC_DISABLED clear: AVC420_ENABLED is
++			 * 8.1's flag. Keep the server's own choice (/gfx-avc420) made at the advertise. */
++			const BOOL avc420 =
++			    (pdu->capsSet->version == RDPGFX_CAPVERSION_81)
++			        ? ((pdu->capsSet->flags & RDPGFX_CAPS_FLAG_AVC420_ENABLED) != 0)
++			        : (freerdp_settings_get_bool(clientSettings, FreeRDP_GfxH264) &&
++			           ((pdu->capsSet->flags & RDPGFX_CAPS_FLAG_AVC_DISABLED) == 0));
++			if (!freerdp_settings_set_bool(clientSettings, FreeRDP_GfxH264, avc420))
+ 				return rc;
+ 		}
+ 		else
+@@ -1721,6 +1726,15 @@
+ 			if (!rfx_context_reset(encoder->rfx, nWidth, nHeight))
+ 				return FALSE;
+ 		}
++#ifdef WITH_GFX_H264
++		/* A new surface (the first, or one after ResetGraphics) starts a new H.264 stream, with an
++		 * IDR: the client dropped every codec context at the ResetGraphics. */
++		if (encoder->h264)
++		{
++			if (!h264_context_reset(encoder->h264, nWidth, nHeight))
++				return FALSE;
++		}
++#endif
+ 		client->first_frame = FALSE;
+ 	}
+ 
+@@ -2339,6 +2353,8 @@
+ 					goto out;
+ 
+ 				pStatus->gfxSurfaceCreated = TRUE;
++				/* Its first frame is a first frame: the codecs start again on the new surface. */
++				client->first_frame = TRUE;
+ 			}
+ 
+ 			WINPR_ASSERT(nWidth >= 0);

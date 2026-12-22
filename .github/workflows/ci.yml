@@ -1,0 +1,309 @@
+# What every pull request and every commit on main must pass: the quick bar of
+# docs/development.md (`just check`, `just test`, `just sdk-test`), `cargo deny`, and the workflows'
+# own lint. The gate's deeper checks and the browser suite aren't run here.
+#
+# The commands are the justfile's, run in the flake's dev shell (.github/actions/dev-shell), so a
+# failure here is one `nix develop -c …` reproduces. Tools no build needs (actionlint, zizmor,
+# shellcheck) come from the flake's nixpkgs alone, with `nix shell --inputs-from .`.
+#
+# `changes` sorts a pull request's files into areas, and a job runs when its area changed: a
+# pull request of documents alone builds nothing. A push to main runs every job. `ci ok` is the one
+# check to require (Settings, Rules): it passes when every job passed or had nothing to run.
+#
+# cargo's registry and target directories are cached by job, lockfile and toolchain. Only main's
+# runs save them, and a pull request restores main's: a pull request can't write what main reads.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # A runner builds each crate once: incremental state would only make the cache larger.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # the pull request's list of files
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      web: ${{ steps.areas.outputs.web }}
+      sdk: ${{ steps.areas.outputs.sdk }}
+      workflows: ${{ steps.areas.outputs.workflows }}
+    steps:
+      # The files come from the API, not a checkout. A list the API cut short (3000 files), or one
+      # that names the dev shell, the justfile or this workflow, runs everything.
+      - name: Sort the changed files into areas
+        id: areas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          areas=(rust web sdk workflows)
+          declare -A on
+          for a in "${areas[@]}"; do on[$a]=false; done
+          all() { for a in "${areas[@]}"; do on[$a]=true; done; }
+          if [[ $EVENT != pull_request ]]; then
+            all
+          else
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            if (($(wc -l <<<"$files") >= 3000)); then all; fi
+            while IFS= read -r f; do
+              case $f in
+                flake.nix | flake.lock | nix/* | justfile | .envrc | .github/workflows/ci.yml | .github/actions/*)
+                  all ;;
+              esac
+              case $f in
+                crates/* | vendor/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml | deny.toml | \
+                  .config/* | api/* | testdata/* | tools/*)
+                  on[rust]=true ;;
+              esac
+              case $f in
+                web/* | api/* | crates/salsa-codecs/* | Cargo.toml | Cargo.lock | rust-toolchain.toml)
+                  on[web]=true ;;
+              esac
+              case $f in
+                sdk/python/* | api/*)
+                  on[sdk]=true ;;
+              esac
+              case $f in
+                .github/*)
+                  on[workflows]=true ;;
+              esac
+            done <<<"$files"
+          fi
+          for a in "${areas[@]}"; do
+            echo "$a=${on[$a]}" | tee -a "$GITHUB_OUTPUT"
+          done
+
+  # `just check`'s Rust half, and `cargo deny` as the gate runs it (deny.toml).
+  rust-lint:
+    name: rust lint
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/dev-shell
+        with:
+          free-disk: "true"
+
+      - name: Restore cargo's cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-
+
+      - name: cargo fmt
+        run: nix develop -c cargo fmt --all --check
+
+      - name: cargo clippy
+        if: success() || failure()
+        run: nix develop -c cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo deny
+        if: success() || failure()
+        run: nix develop -c cargo deny --locked check
+
+      - name: Save cargo's cache
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # `just test`'s Rust half: every Rust test, no retries (.config/nextest.toml).
+  rust-test:
+    name: rust test
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/dev-shell
+        with:
+          free-disk: "true"
+
+      # Ubuntu 24.04 keeps unprivileged user namespaces from programs with no AppArmor profile of
+      # their own (docs/guides/operator.md): the sandbox's tests make them, as Salsa does.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Restore cargo's cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-
+
+      - name: cargo nextest
+        run: nix develop -c cargo nextest run --workspace --locked --retries 0
+
+      - name: Save cargo's cache
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The web client: its build (the WASM codecs, which the typecheck and the unit tests read, then
+  # the packages and the app), `just check`'s typecheck, `just test`'s unit tests, and the
+  # packages' committed API reports.
+  web:
+    name: web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/dev-shell
+
+      - name: Build the web client
+        run: nix develop -c just web-build
+
+      - name: Typecheck
+        run: nix develop -c npm --prefix web run typecheck
+
+      - name: Unit tests
+        if: success() || failure()
+        run: nix develop -c npm --prefix web test
+
+      - name: The app's messages
+        if: success() || failure()
+        run: nix develop -c npm --prefix web run lint:messages
+
+      - name: The packages' API reports
+        if: success() || failure()
+        run: nix develop -c npm --prefix web run api:check
+
+  # `just sdk-test`: the generated client is current, ruff, mypy, pytest.
+  sdk-python:
+    name: sdk (python)
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/dev-shell
+
+      - name: just sdk-test
+        run: nix develop -c just sdk-test
+
+  # The workflows themselves: actionlint (with shellcheck, for their scripts) and zizmor, which
+  # with a token also checks that each pinned commit is one of the action's own.
+  workflows:
+    name: workflows
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: actionlint
+        run: nix shell --inputs-from . nixpkgs#actionlint nixpkgs#shellcheck -c actionlint -color
+
+      - name: zizmor
+        if: success() || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: nix run --inputs-from . nixpkgs#zizmor -- --format=github .
+
+  gate-map:
+    name: gate map
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every gate and spec file has an area, and the map names only real checks (checks/README.md).
+      - name: The checks' map
+        run: python3 -I tools/checks/discover.py --lint
+
+  ok:
+    name: ci ok
+    if: always()
+    needs: [changes, rust-lint, rust-test, web, sdk-python, workflows, gate-map]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed, or had nothing to run
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS" >/dev/null || {
+            echo "::error::a job failed or was cancelled"
+            exit 1
+          }

@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""The store `just dev-ssh`, `dev-embed`, `dev-login` and `dev-cluster` run on: SALSA_DEV_STORE
+(tools/harness/README.md, "The store on Postgres").
+
+    tools/harness/dev-store check                             SALSA_DEV_STORE is a store's name, before anything builds
+    tools/harness/dev-store start STATE --owner PID [--fresh] the config's [store] table on stdout
+    tools/harness/dev-store stop STATE                        stops STATE's Postgres, when one runs
+
+- Unset, empty or `sqlite`: `salsa.db` in STATE, as always (`dev-cluster`: every node's, `[store]
+  path`). `start` prints nothing, and removes STATE/store-path, so that the CLIs given STATE find
+  `salsa.db` again after a run on Postgres.
+- `postgres`: a throwaway Postgres of STATE's own (tools/pg-scratch's, in STATE/postgres, on a Unix
+  socket: no port), whose data outlives a run as `salsa.db` does; `--fresh` empties it first
+  (`dev-login`'s, unless SALSA_DEV_KEEP_DB=1). `start` starts it, prints `[store]` with its `url`,
+  and writes STATE/store-path with the URL, as `salsa serve` does at its start, so that the
+  recipe's CLIs (and yours: SALSA_STATE_DIR=STATE) reach it before the server starts.
+- `postgres-tls`: the same Postgres, reached over TCP with TLS (pg-scratch's
+  `--tls`: `localhost` on a free port, a certificate its own CA signed): `[store]` has `url` with
+  `sslmode=verify-full`, `password_file` (STATE/postgres/password) and `ca_file`
+  (STATE/postgres/tls/ca.pem), and STATE/store-path names all three. Switching between the two
+  restarts the one server on its data.
+
+`stop` stops it, and the recipe's end does. The server runs detached (pg_ctl's), so a recipe
+killed before its end (SIGKILL, `term stop` past its grace) can't: a watcher of its own session,
+started by `start`, stops it once the process PID (the recipe's own) has ended.
+
+It needs the dev shell's `initdb`, `postgres` and `pg_ctl`, as tools/pg-scratch does.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PG_SCRATCH = HERE.parents[1] / "tools/pg-scratch"
+STORES = ("sqlite", "postgres", "postgres-tls")
+# salsa_control::store::STORE_PATH_FILE: the store a state directory's CLIs open.
+POINTER = "store-path"
+# Whose run the Postgres is now: the process and its start time a watcher waits for.
+OWNER = "dev-store-owner"
+
+
+def store() -> str:
+    value = os.environ.get("SALSA_DEV_STORE", "") or "sqlite"
+    if value not in STORES:
+        sys.exit(f"dev-store: SALSA_DEV_STORE is {value!r}: it may be sqlite (the default), postgres or "
+                 "postgres-tls")
+    return value
+
+
+def pg_scratch(*args: str) -> str:
+    done = subprocess.run([sys.executable, "-I", str(PG_SCRATCH), *args], capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"dev-store: tools/pg-scratch {' '.join(args)}: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout.strip()
+
+
+def started_at(pid: int) -> str | None:
+    """PID's start time (/proc/PID/stat's 22nd field), so that a pid used again isn't taken for it."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def watch(state: Path, owner: int, since: str) -> int:
+    """Stops STATE's Postgres once OWNER (started at SINCE) has ended, unless a later `start` has
+    taken it over (STATE/dev-store-owner names that one's owner): run detached by `start`."""
+    while started_at(owner) == since:
+        time.sleep(0.2)  # a read of /proc: a stop soon after the owner's end costs nothing more
+    if (state / OWNER).exists() and (state / OWNER).read_text().split() != [str(owner), since]:
+        return 0
+    return stop(state)
+
+
+def start(state: Path, fresh: bool, owner: int) -> int:
+    pointer = state / POINTER
+    if store() == "sqlite":
+        pointer.unlink(missing_ok=True)
+        return 0
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    data = state / "postgres"
+    if fresh and data.exists():
+        pg_scratch("stop", str(data), "--rm")
+    since = started_at(owner)
+    if since is None:
+        sys.exit(f"dev-store: --owner {owner} is no process")
+    tls = store() == "postgres-tls"
+    mode = data / "mode"
+    if mode.exists() and mode.read_text().strip() != ("tls" if tls else "plain"):
+        stop(state)  # the other store's server, on the same data: started again as this one
+    url = pg_scratch("start", str(data), *(["--tls"] if tls else []))
+    (state / OWNER).write_text(f"{owner} {since}\n")
+    # The watcher: a session of its own, and a grandchild, so that it outlives the recipe's tree.
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork() == 0:
+            devnull = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(devnull, fd)
+            os.execv(sys.executable, [sys.executable, "-I", str(Path(__file__).resolve()), "watch", str(state),
+                                      str(owner), since])
+        os._exit(0)
+    os.wait()
+    new = state / f"{POINTER}.new"
+    toml = f"[store]\nurl = {json.dumps(url)}\n"
+    if tls:
+        password, ca = data / "password", data / "tls/ca.pem"
+        new.write_text(f"{url}\n{password}\n{ca}\n")
+        toml += f"password_file = {json.dumps(str(password))}\nca_file = {json.dumps(str(ca))}\n"
+        psql = f"PGPASSWORD=$(cat {password}) psql \"{url}&sslrootcert={ca}\""
+    else:
+        new.write_text(url + "\n")
+        psql = f"psql \"{url}\""
+    new.replace(pointer)
+    print(toml)
+    print(f"store: Postgres at {url} (tools/pg-scratch in {data}; {psql}; SALSA_DEV_STORE={store()})",
+          file=sys.stderr)
+    return 0
+
+
+def stop(state: Path) -> int:
+    """A fast shutdown, not pg-scratch's immediate one: what was committed is kept for the next run
+    (pg-scratch's server commits asynchronously, so an immediate stop can lose the last moment's)."""
+    data = state / "postgres/data"
+    if (data / "postmaster.pid").exists():
+        done = subprocess.run(["pg_ctl", "-D", str(data), "-m", "fast", "-w", "stop"], capture_output=True, text=True)
+        if done.returncode:
+            sys.exit(f"dev-store: pg_ctl stop: {done.stderr.strip() or done.stdout.strip()}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["check"]:
+        store()
+        return 0
+    if len(argv) in (4, 5) and argv[0] == "start" and argv[2] == "--owner" and argv[3].isdigit() \
+            and argv[4:] in ([], ["--fresh"]):
+        return start(Path(argv[1]), fresh=len(argv) == 5, owner=int(argv[3]))
+    if len(argv) == 4 and argv[0] == "watch" and argv[2].isdigit():
+        return watch(Path(argv[1]), int(argv[2]), argv[3])
+    if len(argv) == 2 and argv[0] == "stop":
+        return stop(Path(argv[1]))
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

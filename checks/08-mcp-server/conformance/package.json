@@ -1,0 +1,8 @@
+{
+  "name": "salsa-mcp-conformance",
+  "private": true,
+  "description": "The MCP conformance suite, pinned for gate 08 (conformance.sh installs it under target/)",
+  "dependencies": {
+    "@modelcontextprotocol/conformance": "0.2.0-alpha.12"
+  }
+}

@@ -1,0 +1,5173 @@
+{
+ "terminals_9000": {
+  "count": 2,
+  "seconds": 2.4,
+  "spread": {
+   "n1": 1,
+   "n3": 1
+  }
+ },
+ "seed": {
+  "seconds": 95.5,
+  "targets": 5000,
+  "people": 500,
+  "folders": 200,
+  "recordings": 50000,
+  "live": 2000,
+  "runs": 1000
+ },
+ "window_idle": {
+  "name": "idle",
+  "seconds": 61.5,
+  "at": "05:56:14",
+  "machines": {
+   "n1": {
+    "cpu_pct": 0.8,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 121.2,
+    "rss_mb": 163.2,
+    "by_role": {
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 94.9
+     },
+     "salsa adapter": {
+      "n": 1,
+      "pss_mb": 8.9
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 6.6
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 6.3
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 4.5
+     }
+    },
+    "processes": 5,
+    "load": 0.1,
+    "mem_used_gb": 1.1,
+    "net_in_mbit": 0.0,
+    "net_out_mbit": 0.1
+   },
+   "n2": {
+    "cpu_pct": 0.2,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 36.9,
+    "rss_mb": 67.4,
+    "by_role": {
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 19.5
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 6.6
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 5.7
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 5.1
+     }
+    },
+    "processes": 4,
+    "load": 0.0,
+    "mem_used_gb": 0.9,
+    "net_in_mbit": 0.0,
+    "net_out_mbit": 0.0
+   },
+   "n3": {
+    "cpu_pct": 0.2,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 46.1,
+    "rss_mb": 86.6,
+    "by_role": {
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 20.2
+     },
+     "salsa adapter": {
+      "n": 1,
+      "pss_mb": 9.0
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 6.4
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.9
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 4.5
+     }
+    },
+    "processes": 5,
+    "load": 0.0,
+    "mem_used_gb": 0.9,
+    "net_in_mbit": 0.0,
+    "net_out_mbit": 0.1
+   },
+   "pg": {
+    "cpu_pct": 0.6,
+    "box_cpu_pct": 0.5,
+    "pss_mb": 1666.6,
+    "rss_mb": 2866.9,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1367.6
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 62.7
+     },
+     "main: salsa salsa 10.0.0.12(28644) idle": {
+      "n": 1,
+      "pss_mb": 26.8
+     },
+     "main: salsa salsa 10.0.0.12(28600) idle": {
+      "n": 1,
+      "pss_mb": 18.8
+     },
+     "main: salsa salsa 10.0.0.11(49654) idle": {
+      "n": 1,
+      "pss_mb": 16.6
+     },
+     "main: salsa salsa 10.0.0.13(54990) idle": {
+      "n": 1,
+      "pss_mb": 15.8
+     },
+     "main: salsa salsa 10.0.0.12(28608) idle": {
+      "n": 1,
+      "pss_mb": 15.7
+     },
+     "main: salsa salsa 10.0.0.11(49626) idle": {
+      "n": 1,
+      "pss_mb": 14.6
+     }
+    },
+    "processes": 26,
+    "load": 0.2,
+    "mem_used_gb": 2.4,
+    "net_in_mbit": 0.1,
+    "net_out_mbit": 0.1
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.0,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.0,
+    "mem_used_gb": 1.0,
+    "net_in_mbit": 0.0,
+    "net_out_mbit": 0.0
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 57.3,
+   "queries_per_s": 82.6,
+   "exec_ms_per_s": 2.4,
+   "rows_read_per_s": 3755,
+   "busiest": {
+    "runs": 1825,
+    "run_nodes": 1825,
+    "login_sessions": 64,
+    "nodes": 14,
+    "signing_keys": 8,
+    "node_keys": 5
+   },
+   "top": [
+    {
+     "per_s": 30.7,
+     "q": "SELECT seq, principal, action, at, by, reason, done_at, outcome FROM kills WHERE seq > $1 ORDER BY seq"
+    },
+    {
+     "per_s": 5.0,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 5.0,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 5.0,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 3.9,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 3.9,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 0.6,
+     "q": "SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT $1"
+    }
+   ],
+   "backends": 21,
+   "cpu_pct": 0.6
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:51:56Z",
+    "seen_at": "2026-12-11T11:56:13Z",
+    "seen_ago_ms": 1528,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "1 session"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 1,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T11:56:13Z",
+    "seen_ago_ms": 1528,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 0,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T11:56:13Z",
+    "seen_ago_ms": 1529,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "1 session"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 1,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 2,
+    "running": 2,
+    "ended": {}
+   },
+   "fleet": {},
+   "runs": 0
+  }
+ },
+ "fleet": {
+  "clients": 5000,
+  "linked_s": 35.2,
+  "spread": {
+   "n1": 1689,
+   "n2": 1667,
+   "n3": 1644
+  },
+  "last": {
+   "t": 34.0,
+   "done": false,
+   "clients": 5000,
+   "enrolled": 5000,
+   "linked": 5000,
+   "down": 0,
+   "longest_down_ms": 0,
+   "worst_down_ms": 32179,
+   "links_made": 5000,
+   "reconnects": 0,
+   "moved": 0,
+   "dropped": 0,
+   "tries_failed": 10,
+   "worst_tries": 1,
+   "opens": 0,
+   "answered": 0,
+   "open_failed": 0,
+   "removed": 0,
+   "replaced": 0,
+   "errors": {
+    "http_503": {
+     "count": 10,
+     "last": "fleet-3272: answered 503"
+    }
+   },
+   "last_drop": ""
+  }
+ },
+ "window_links": {
+  "name": "links",
+  "seconds": 61.2,
+  "at": "05:58:13",
+  "machines": {
+   "n1": {
+    "cpu_pct": 1.1,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 156.3,
+    "rss_mb": 198.4,
+    "by_role": {
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 130.1
+     },
+     "salsa adapter": {
+      "n": 1,
+      "pss_mb": 8.9
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 6.6
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 6.3
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 4.5
+     }
+    },
+    "processes": 5,
+    "load": 0.0,
+    "mem_used_gb": 1.1,
+    "net_in_mbit": 0.1,
+    "net_out_mbit": 0.2
+   },
+   "n2": {
+    "cpu_pct": 0.5,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 90.9,
+    "rss_mb": 121.4,
+    "by_role": {
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 73.6
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 6.6
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 5.7
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 5.1
+     }
+    },
+    "processes": 4,
+    "load": 0.0,
+    "mem_used_gb": 1.0,
+    "net_in_mbit": 0.1,
+    "net_out_mbit": 0.2
+   },
+   "n3": {
+    "cpu_pct": 0.6,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 99.2,
+    "rss_mb": 139.8,
+    "by_role": {
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 73.3
+     },
+     "salsa adapter": {
+      "n": 1,
+      "pss_mb": 9.0
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 6.4
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.9
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 4.5
+     }
+    },
+    "processes": 5,
+    "load": 0.0,
+    "mem_used_gb": 1.0,
+    "net_in_mbit": 0.1,
+    "net_out_mbit": 0.2
+   },
+   "pg": {
+    "cpu_pct": 0.8,
+    "box_cpu_pct": 0.5,
+    "pss_mb": 1692.2,
+    "rss_mb": 3958.4,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1242.6
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 57.9
+     },
+     "main: salsa salsa 10.0.0.12(28644) idle": {
+      "n": 1,
+      "pss_mb": 35.2
+     },
+     "main: salsa salsa 10.0.0.12(28600) idle": {
+      "n": 1,
+      "pss_mb": 26.3
+     },
+     "main: salsa salsa 10.0.0.11(49654) idle": {
+      "n": 1,
+      "pss_mb": 25.7
+     },
+     "main: salsa salsa 10.0.0.11(49626) idle": {
+      "n": 1,
+      "pss_mb": 24.5
+     },
+     "main: salsa salsa 10.0.0.12(28608) idle": {
+      "n": 1,
+      "pss_mb": 24.1
+     },
+     "main: salsa salsa 10.0.0.13(54990) idle": {
+      "n": 1,
+      "pss_mb": 22.8
+     }
+    },
+    "processes": 26,
+    "load": 0.1,
+    "mem_used_gb": 2.4,
+    "net_in_mbit": 0.1,
+    "net_out_mbit": 0.1
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.0,
+    "mem_used_gb": 1.2,
+    "net_in_mbit": 0.3,
+    "net_out_mbit": 0.2
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 58.3,
+   "queries_per_s": 82.6,
+   "exec_ms_per_s": 3.8,
+   "rows_read_per_s": 12625,
+   "busiest": {
+    "client_links": 7705,
+    "runs": 1849,
+    "run_nodes": 1849,
+    "client_events": 1116,
+    "login_sessions": 65,
+    "nodes": 14
+   },
+   "top": [
+    {
+     "per_s": 30.6,
+     "q": "SELECT seq, principal, action, at, by, reason, done_at, outcome FROM kills WHERE seq > $1 ORDER BY seq"
+    },
+    {
+     "per_s": 5.1,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 5.1,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 5.1,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 3.9,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 3.9,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 0.6,
+     "q": "SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT $1"
+    }
+   ],
+   "backends": 21,
+   "cpu_pct": 0.8
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:51:56Z",
+    "seen_at": "2026-12-11T11:58:13Z",
+    "seen_ago_ms": 194,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 1689,
+    "carried_streams": null,
+    "holding": [
+     "1 session",
+     "1689 client links"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 1,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T11:58:13Z",
+    "seen_ago_ms": 193,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 1667,
+    "carried_streams": null,
+    "holding": [
+     "1667 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 0,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T11:58:13Z",
+    "seen_ago_ms": 194,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 1644,
+    "carried_streams": null,
+    "holding": [
+     "1 session",
+     "1644 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 1,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 2,
+    "running": 2,
+    "ended": {}
+   },
+   "fleet": {
+    "t": 114.0,
+    "done": false,
+    "clients": 5000,
+    "enrolled": 5000,
+    "linked": 5000,
+    "down": 0,
+    "longest_down_ms": 0,
+    "worst_down_ms": 32179,
+    "links_made": 5000,
+    "reconnects": 0,
+    "moved": 0,
+    "dropped": 0,
+    "tries_failed": 10,
+    "worst_tries": 1,
+    "opens": 0,
+    "answered": 0,
+    "open_failed": 0,
+    "removed": 0,
+    "replaced": 0,
+    "errors": {
+     "http_503": {
+      "count": 10,
+      "last": "fleet-3272: answered 503"
+     }
+    },
+    "last_drop": ""
+   },
+   "runs": 0
+  }
+ },
+ "terminals_0": {
+  "count": 600,
+  "seconds": 17.5,
+  "spread": {
+   "n1": 217,
+   "n2": 187,
+   "n3": 198,
+   "seed.invalid": 2000
+  }
+ },
+ "window_terminals": {
+  "name": "terminals",
+  "seconds": 61.3,
+  "at": "05:59:55",
+  "machines": {
+   "n1": {
+    "cpu_pct": 4.8,
+    "box_cpu_pct": 0.3,
+    "pss_mb": 804.4,
+    "rss_mb": 3473.6,
+    "by_role": {
+     "salsa adapter": {
+      "n": 217,
+      "pss_mb": 622.0
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 169.0
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.4
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 5.1
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.9
+     }
+    },
+    "processes": 221,
+    "load": 0.0,
+    "mem_used_gb": 1.9,
+    "net_in_mbit": 0.3,
+    "net_out_mbit": 0.5
+   },
+   "n2": {
+    "cpu_pct": 3.6,
+    "box_cpu_pct": 0.3,
+    "pss_mb": 664.8,
+    "rss_mb": 2967.9,
+    "by_role": {
+     "salsa adapter": {
+      "n": 187,
+      "pss_mb": 537.7
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 114.1
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 5.1
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.9
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 3.0
+     }
+    },
+    "processes": 191,
+    "load": 0.2,
+    "mem_used_gb": 1.7,
+    "net_in_mbit": 0.3,
+    "net_out_mbit": 0.5
+   },
+   "n3": {
+    "cpu_pct": 4.1,
+    "box_cpu_pct": 0.3,
+    "pss_mb": 701.0,
+    "rss_mb": 3138.1,
+    "by_role": {
+     "salsa adapter": {
+      "n": 198,
+      "pss_mb": 568.7
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 119.3
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 5.2
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.9
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 3.0
+     }
+    },
+    "processes": 202,
+    "load": 0.1,
+    "mem_used_gb": 1.7,
+    "net_in_mbit": 0.3,
+    "net_out_mbit": 0.5
+   },
+   "pg": {
+    "cpu_pct": 1.7,
+    "box_cpu_pct": 0.7,
+    "pss_mb": 1708.1,
+    "rss_mb": 4196.0,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1238.2
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 57.5
+     },
+     "main: salsa salsa 10.0.0.12(28644) idle": {
+      "n": 1,
+      "pss_mb": 35.9
+     },
+     "main: salsa salsa 10.0.0.12(28600) idle": {
+      "n": 1,
+      "pss_mb": 26.9
+     },
+     "main: salsa salsa 10.0.0.11(49654) idle": {
+      "n": 1,
+      "pss_mb": 26.2
+     },
+     "main: salsa salsa 10.0.0.11(49626) idle": {
+      "n": 1,
+      "pss_mb": 25.1
+     },
+     "main: salsa salsa 10.0.0.12(28608) idle": {
+      "n": 1,
+      "pss_mb": 24.8
+     },
+     "main: salsa salsa 10.0.0.13(54990) idle": {
+      "n": 1,
+      "pss_mb": 24.6
+     }
+    },
+    "processes": 27,
+    "load": 0.1,
+    "mem_used_gb": 2.4,
+    "net_in_mbit": 0.2,
+    "net_out_mbit": 0.4
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.4,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.1,
+    "mem_used_gb": 5.8,
+    "net_in_mbit": 1.0,
+    "net_out_mbit": 0.7
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 151.3,
+   "queries_per_s": 172.6,
+   "exec_ms_per_s": 6.9,
+   "rows_read_per_s": 12290,
+   "busiest": {
+    "client_links": 7623,
+    "runs": 1829,
+    "run_nodes": 1829,
+    "spent_once": 494,
+    "login_sessions": 101,
+    "targets": 94
+   },
+   "top": [
+    {
+     "per_s": 139.9,
+     "q": "SELECT t.name, t.kind, t.host, t.port, t.\"user\", t.host_key_sha256, t.host_ca, t.max_sessions, t.sudo_path, t.osc52, t.osc8_schemes, t.password_ref, t.tags, t.c"
+    },
+    {
+     "per_s": 30.6,
+     "q": "SELECT seq, principal, action, at, by, reason, done_at, outcome FROM kills WHERE seq > $1 ORDER BY seq"
+    },
+    {
+     "per_s": 5.0,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 5.0,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 5.0,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 3.8,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 3.8,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 0.6,
+     "q": "SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT $1"
+    }
+   ],
+   "backends": 22,
+   "cpu_pct": 1.7
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:51:56Z",
+    "seen_at": "2026-12-11T11:59:55Z",
+    "seen_ago_ms": 549,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 1689,
+    "carried_streams": null,
+    "holding": [
+     "217 sessions",
+     "1689 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 217,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T11:59:55Z",
+    "seen_ago_ms": 550,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 1667,
+    "carried_streams": null,
+    "holding": [
+     "187 sessions",
+     "1667 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 187,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T11:59:55Z",
+    "seen_ago_ms": 550,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 1644,
+    "carried_streams": null,
+    "holding": [
+     "198 sessions",
+     "1644 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 198,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 602,
+    "running": 602,
+    "ended": {}
+   },
+   "fleet": {
+    "t": 216.0,
+    "done": false,
+    "clients": 5000,
+    "enrolled": 5000,
+    "linked": 5000,
+    "down": 0,
+    "longest_down_ms": 0,
+    "worst_down_ms": 32179,
+    "links_made": 5000,
+    "reconnects": 0,
+    "moved": 0,
+    "dropped": 0,
+    "tries_failed": 10,
+    "worst_tries": 1,
+    "opens": 0,
+    "answered": 0,
+    "open_failed": 0,
+    "removed": 0,
+    "replaced": 0,
+    "errors": {
+     "http_503": {
+      "count": 10,
+      "last": "fleet-3272: answered 503"
+     }
+    },
+    "last_drop": ""
+   },
+   "runs": 0
+  }
+ },
+ "runs": {
+  "count": 150,
+  "seconds": 1.1,
+  "spread": {
+   "n1": 56,
+   "n2": 128,
+   "n4": 26,
+   "seed.invalid": 1200
+  }
+ },
+ "window_runs": {
+  "name": "runs",
+  "seconds": 61.3,
+  "at": "06:01:32",
+  "machines": {
+   "n1": {
+    "cpu_pct": 10.1,
+    "box_cpu_pct": 0.6,
+    "pss_mb": 1223.1,
+    "rss_mb": 5288.0,
+    "by_role": {
+     "salsa adapter": {
+      "n": 257,
+      "pss_mb": 723.2
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 209.2
+     },
+     "salsa frame": {
+      "n": 40,
+      "pss_mb": 93.9
+     },
+     "salsa agent-run": {
+      "n": 40,
+      "pss_mb": 92.6
+     },
+     "salsa encode": {
+      "n": 40,
+      "pss_mb": 92.5
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.0
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 381,
+    "load": 0.0,
+    "mem_used_gb": 2.4,
+    "net_in_mbit": 0.7,
+    "net_out_mbit": 1.1
+   },
+   "n2": {
+    "cpu_pct": 10.4,
+    "box_cpu_pct": 0.7,
+    "pss_mb": 1202.9,
+    "rss_mb": 5320.2,
+    "by_role": {
+     "salsa adapter": {
+      "n": 239,
+      "pss_mb": 669.6
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 160.5
+     },
+     "salsa frame": {
+      "n": 52,
+      "pss_mb": 121.6
+     },
+     "salsa encode": {
+      "n": 52,
+      "pss_mb": 120.1
+     },
+     "salsa agent-run": {
+      "n": 52,
+      "pss_mb": 119.5
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.6
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 399,
+    "load": 0.0,
+    "mem_used_gb": 2.3,
+    "net_in_mbit": 0.8,
+    "net_out_mbit": 1.3
+   },
+   "n3": {
+    "cpu_pct": 11.4,
+    "box_cpu_pct": 0.7,
+    "pss_mb": 1301.2,
+    "rss_mb": 5762.1,
+    "by_role": {
+     "salsa adapter": {
+      "n": 256,
+      "pss_mb": 716.0
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 171.5
+     },
+     "salsa frame": {
+      "n": 58,
+      "pss_mb": 135.4
+     },
+     "salsa encode": {
+      "n": 58,
+      "pss_mb": 133.8
+     },
+     "salsa agent-run": {
+      "n": 58,
+      "pss_mb": 133.0
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.7
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.4
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 434,
+    "load": 0.1,
+    "mem_used_gb": 2.4,
+    "net_in_mbit": 0.9,
+    "net_out_mbit": 1.3
+   },
+   "pg": {
+    "cpu_pct": 7.3,
+    "box_cpu_pct": 2.1,
+    "pss_mb": 1727.4,
+    "rss_mb": 4357.6,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1237.8
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 57.4
+     },
+     "main: salsa salsa 10.0.0.12(28644) idle": {
+      "n": 1,
+      "pss_mb": 36.9
+     },
+     "main: salsa salsa 10.0.0.12(28600) idle": {
+      "n": 1,
+      "pss_mb": 27.7
+     },
+     "main: salsa salsa 10.0.0.11(49654) idle": {
+      "n": 1,
+      "pss_mb": 27.0
+     },
+     "main: salsa salsa 10.0.0.11(49626) idle": {
+      "n": 1,
+      "pss_mb": 26.2
+     },
+     "main: salsa salsa 10.0.0.12(28608) idle": {
+      "n": 1,
+      "pss_mb": 25.7
+     },
+     "main: salsa salsa 10.0.0.13(54990) idle": {
+      "n": 1,
+      "pss_mb": 25.2
+     }
+    },
+    "processes": 27,
+    "load": 0.0,
+    "mem_used_gb": 2.5,
+    "net_in_mbit": 1.6,
+    "net_out_mbit": 1.8
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.5,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.1,
+    "mem_used_gb": 5.9,
+    "net_in_mbit": 1.7,
+    "net_out_mbit": 0.8
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 516.7,
+   "queries_per_s": 1401.3,
+   "exec_ms_per_s": 57.9,
+   "rows_read_per_s": 15720,
+   "busiest": {
+    "client_links": 7555,
+    "runs": 2169,
+    "run_nodes": 2127,
+    "run_events": 1251,
+    "users": 452,
+    "role_grants": 444
+   },
+   "top": [
+    {
+     "per_s": 260.4,
+     "q": "SELECT t.name, t.kind, t.host, t.port, t.\"user\", t.host_key_sha256, t.host_ca, t.max_sessions, t.sudo_path, t.osc52, t.osc8_schemes, t.password_ref, t.tags, t.c"
+    },
+    {
+     "per_s": 251.4,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 251.4,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 54.6,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 54.6,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 54.6,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 30.6,
+     "q": "SELECT seq, principal, action, at, by, reason, done_at, outcome FROM kills WHERE seq > $1 ORDER BY seq"
+    },
+    {
+     "per_s": 8.9,
+     "q": "SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT $1"
+    }
+   ],
+   "backends": 22,
+   "cpu_pct": 7.3
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:51:56Z",
+    "seen_at": "2026-12-11T12:01:31Z",
+    "seen_ago_ms": 1509,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 40,
+    "client_links": 1689,
+    "carried_streams": null,
+    "holding": [
+     "257 sessions",
+     "40 runs",
+     "1689 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 257,
+    "room": {
+     "desktops": 206,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:01:31Z",
+    "seen_ago_ms": 1549,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 52,
+    "client_links": 1667,
+    "carried_streams": null,
+    "holding": [
+     "239 sessions",
+     "52 runs",
+     "1667 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 239,
+    "room": {
+     "desktops": 194,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:01:31Z",
+    "seen_ago_ms": 1549,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 58,
+    "client_links": 1644,
+    "carried_streams": null,
+    "holding": [
+     "256 sessions",
+     "58 runs",
+     "1644 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 256,
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 602,
+    "running": 602,
+    "ended": {}
+   },
+   "fleet": {
+    "t": 314.0,
+    "done": false,
+    "clients": 5000,
+    "enrolled": 5000,
+    "linked": 5000,
+    "down": 0,
+    "longest_down_ms": 0,
+    "worst_down_ms": 32179,
+    "links_made": 5000,
+    "reconnects": 0,
+    "moved": 0,
+    "dropped": 0,
+    "tries_failed": 10,
+    "worst_tries": 1,
+    "opens": 150,
+    "answered": 150,
+    "open_failed": 0,
+    "removed": 0,
+    "replaced": 0,
+    "errors": {
+     "http_503": {
+      "count": 10,
+      "last": "fleet-3272: answered 503"
+     }
+    },
+    "last_drop": ""
+   },
+   "runs": 150
+  }
+ },
+ "relay": {
+  "direct": "n1",
+  "via": "n2",
+  "terminal": {
+   "direct_ms": {
+    "p50": 1.449,
+    "p95": 1.497,
+    "n": 120
+   },
+   "relayed_ms": {
+    "p50": 1.555,
+    "p95": 1.632,
+    "n": 120
+   },
+   "added_p50_ms": 0.106,
+   "session": "s-8968e8332a3d946cef8407c4"
+  },
+  "observe": {
+   "direct_ms": {
+    "p50": 4.009,
+    "p95": 4.353,
+    "n": 120
+   },
+   "relayed_ms": {
+    "p50": 7.595,
+    "p95": 7.987,
+    "n": 120
+   },
+   "added_p50_ms": 3.586
+  },
+  "resumed": 5,
+  "load": [
+   0.12,
+   0.12
+  ]
+ },
+ "webtransport": {
+  "webtransport-0": {
+   "exit": 1,
+   "echoed": false,
+   "seconds": 0.01,
+   "out": "",
+   "err": "salsa-dev: the server's certificate (sha256 adbc0c4e00f7ab810053e5f58070b8ce59a31190d0b9d80db7f255f832738ec5) isn't one of the pinned ones\n"
+  },
+  "webtransport-1": {
+   "exit": 0,
+   "echoed": true,
+   "seconds": 1.23,
+   "out": "{\"opened_ms\":178.75,\"diffs\":2,\"bytes\":105,\"transport\":\"webtransport\"}\n",
+   "err": ""
+  },
+  "webtransport-2": {
+   "exit": 0,
+   "echoed": true,
+   "seconds": 1.23,
+   "out": "{\"opened_ms\":176.042,\"diffs\":2,\"bytes\":105,\"transport\":\"webtransport\"}\n",
+   "err": ""
+  },
+  "webtransport-3": {
+   "exit": 0,
+   "echoed": true,
+   "seconds": 1.23,
+   "out": "{\"opened_ms\":176.535,\"diffs\":2,\"bytes\":105,\"transport\":\"webtransport\"}\n",
+   "err": ""
+  },
+  "webtransport-4": {
+   "exit": 1,
+   "echoed": false,
+   "seconds": 0.02,
+   "out": "",
+   "err": "salsa-dev: the server's certificate (sha256 adbc0c4e00f7ab810053e5f58070b8ce59a31190d0b9d80db7f255f832738ec5) isn't one of the pinned ones\n"
+  },
+  "webtransport-5": {
+   "exit": 0,
+   "echoed": true,
+   "seconds": 1.23,
+   "out": "{\"opened_ms\":178.276,\"diffs\":2,\"bytes\":105,\"transport\":\"webtransport\"}\n",
+   "err": ""
+  },
+  "webtransport-6": {
+   "exit": 0,
+   "echoed": true,
+   "seconds": 1.23,
+   "out": "{\"opened_ms\":176.386,\"diffs\":2,\"bytes\":105,\"transport\":\"webtransport\"}\n",
+   "err": ""
+  },
+  "webtransport-7": {
+   "exit": 1,
+   "echoed": false,
+   "seconds": 0.01,
+   "out": "",
+   "err": "salsa-dev: the server's certificate (sha256 b337ff47a7f789d107a6c593da96fd81740b911e565a6ebcdbd17cecccbac3d3) isn't one of the pinned ones\n"
+  },
+  "webtransport-8": {
+   "exit": 1,
+   "echoed": false,
+   "seconds": 0.01,
+   "out": "",
+   "err": "salsa-dev: the server's certificate (sha256 b337ff47a7f789d107a6c593da96fd81740b911e565a6ebcdbd17cecccbac3d3) isn't one of the pinned ones\n"
+  },
+  "wss-9": {
+   "exit": 0,
+   "echoed": true,
+   "seconds": 1.23,
+   "out": "{\"opened_ms\":176.063,\"diffs\":2,\"bytes\":105,\"transport\":\"wss\"}\n",
+   "err": ""
+  }
+ },
+ "join_n4": {
+  "started_s": 2.3,
+  "healthy_s": 32.1,
+  "before": {
+   "n1": {
+    "state": "serving",
+    "room": {
+     "desktops": 206,
+     "encode_units": 144
+    },
+    "sessions": 263,
+    "runs": 40,
+    "links": 1689,
+    "started": "2026-12-11T11:51:56Z",
+    "version": "0.1.0"
+   },
+   "n2": {
+    "state": "serving",
+    "room": {
+     "desktops": 194,
+     "encode_units": 144
+    },
+    "sessions": 242,
+    "runs": 52,
+    "links": 1667,
+    "started": "2026-12-11T11:52:01Z",
+    "version": "0.1.0"
+   },
+   "n3": {
+    "state": "serving",
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "sessions": 259,
+    "runs": 58,
+    "links": 1644,
+    "started": "2026-12-11T11:52:01Z",
+    "version": "0.1.0"
+   }
+  },
+  "after": {
+   "n1": {
+    "state": "serving",
+    "room": {
+     "desktops": 206,
+     "encode_units": 144
+    },
+    "sessions": 257,
+    "runs": 40,
+    "links": 1689,
+    "started": "2026-12-11T11:51:56Z",
+    "version": "0.1.0"
+   },
+   "n2": {
+    "state": "serving",
+    "room": {
+     "desktops": 194,
+     "encode_units": 144
+    },
+    "sessions": 239,
+    "runs": 52,
+    "links": 1667,
+    "started": "2026-12-11T11:52:01Z",
+    "version": "0.1.0"
+   },
+   "n3": {
+    "state": "serving",
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "sessions": 256,
+    "runs": 58,
+    "links": 1644,
+    "started": "2026-12-11T11:52:01Z",
+    "version": "0.1.0"
+   },
+   "n4": {
+    "state": "serving",
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "sessions": 0,
+    "runs": 0,
+    "links": 0,
+    "started": "2026-12-11T12:07:46Z",
+    "version": "0.1.0"
+   }
+  },
+  "at": 1796990901.1451643
+ },
+ "terminals_1000": {
+  "count": 60,
+  "seconds": 4.0,
+  "spread": {
+   "n1": 272,
+   "n2": 249,
+   "n3": 274,
+   "n4": 17,
+   "seed.invalid": 2000
+  }
+ },
+ "window_joined": {
+  "name": "joined",
+  "seconds": 61.5,
+  "at": "06:09:48",
+  "machines": {
+   "n1": {
+    "cpu_pct": 10.1,
+    "box_cpu_pct": 0.7,
+    "pss_mb": 1300.0,
+    "rss_mb": 5547.3,
+    "by_role": {
+     "salsa adapter": {
+      "n": 272,
+      "pss_mb": 767.2
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 229.8
+     },
+     "salsa agent-run": {
+      "n": 40,
+      "pss_mb": 104.2
+     },
+     "salsa frame": {
+      "n": 40,
+      "pss_mb": 94.3
+     },
+     "salsa encode": {
+      "n": 40,
+      "pss_mb": 92.4
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.1
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 396,
+    "load": 0.3,
+    "mem_used_gb": 2.5,
+    "net_in_mbit": 0.7,
+    "net_out_mbit": 1.4
+   },
+   "n2": {
+    "cpu_pct": 11.0,
+    "box_cpu_pct": 0.7,
+    "pss_mb": 1271.5,
+    "rss_mb": 5510.3,
+    "by_role": {
+     "salsa adapter": {
+      "n": 249,
+      "pss_mb": 699.8
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 183.2
+     },
+     "salsa agent-run": {
+      "n": 52,
+      "pss_mb": 134.6
+     },
+     "salsa frame": {
+      "n": 52,
+      "pss_mb": 122.2
+     },
+     "salsa encode": {
+      "n": 52,
+      "pss_mb": 120.1
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.8
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 409,
+    "load": 0.1,
+    "mem_used_gb": 2.4,
+    "net_in_mbit": 0.8,
+    "net_out_mbit": 1.6
+   },
+   "n3": {
+    "cpu_pct": 11.9,
+    "box_cpu_pct": 0.7,
+    "pss_mb": 1396.6,
+    "rss_mb": 6076.2,
+    "by_role": {
+     "salsa adapter": {
+      "n": 274,
+      "pss_mb": 768.8
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 196.5
+     },
+     "salsa agent-run": {
+      "n": 58,
+      "pss_mb": 149.7
+     },
+     "salsa frame": {
+      "n": 58,
+      "pss_mb": 136.1
+     },
+     "salsa encode": {
+      "n": 58,
+      "pss_mb": 133.8
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.9
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.4
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 452,
+    "load": 0.2,
+    "mem_used_gb": 2.6,
+    "net_in_mbit": 0.8,
+    "net_out_mbit": 1.8
+   },
+   "n4": {
+    "cpu_pct": 0.6,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 110.4,
+    "rss_mb": 345.5,
+    "by_role": {
+     "salsa adapter": {
+      "n": 17,
+      "pss_mb": 58.6
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 38.2
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 5.5
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.9
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 3.3
+     }
+    },
+    "processes": 21,
+    "load": 0.1,
+    "mem_used_gb": 1.0,
+    "net_in_mbit": 0.2,
+    "net_out_mbit": 0.2
+   },
+   "pg": {
+    "cpu_pct": 7.1,
+    "box_cpu_pct": 2.1,
+    "pss_mb": 2000.6,
+    "rss_mb": 5226.6,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1466.0
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 55.3
+     },
+     "main: salsa salsa 10.0.0.12(28644) idle": {
+      "n": 1,
+      "pss_mb": 33.1
+     },
+     "main: salsa salsa 10.0.0.12(28600) idle": {
+      "n": 1,
+      "pss_mb": 27.7
+     },
+     "main: salsa salsa 10.0.0.14(14254) idle": {
+      "n": 1,
+      "pss_mb": 27.7
+     },
+     "main: salsa salsa 10.0.0.13(54990) idle": {
+      "n": 1,
+      "pss_mb": 25.3
+     },
+     "main: salsa salsa 10.0.0.11(49626) idle": {
+      "n": 1,
+      "pss_mb": 25.2
+     },
+     "main: salsa salsa 10.0.0.12(28608) idle": {
+      "n": 1,
+      "pss_mb": 24.9
+     }
+    },
+    "processes": 34,
+    "load": 0.1,
+    "mem_used_gb": 2.5,
+    "net_in_mbit": 2.1,
+    "net_out_mbit": 1.8
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.6,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.0,
+    "mem_used_gb": 6.4,
+    "net_in_mbit": 2.5,
+    "net_out_mbit": 0.9
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 555.6,
+   "queries_per_s": 1443.5,
+   "exec_ms_per_s": 60.2,
+   "rows_read_per_s": 19056,
+   "busiest": {
+    "client_links": 10476,
+    "runs": 2917,
+    "run_nodes": 2916,
+    "users": 476,
+    "role_grants": 468,
+    "login_sessions": 319
+   },
+   "top": [
+    {
+     "per_s": 278.4,
+     "q": "SELECT t.name, t.kind, t.host, t.port, t.\"user\", t.host_key_sha256, t.host_ca, t.max_sessions, t.sudo_path, t.osc52, t.osc8_schemes, t.password_ref, t.tags, t.c"
+    },
+    {
+     "per_s": 251.7,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 251.7,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 56.1,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 56.1,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 56.1,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 49.3,
+     "q": "SELECT role FROM provider_roles WHERE provider = $1 ORDER BY role"
+    },
+    {
+     "per_s": 40.9,
+     "q": "SELECT seq, principal, action, at, by, reason, done_at, outcome FROM kills WHERE seq > $1 ORDER BY seq"
+    }
+   ],
+   "backends": 29,
+   "cpu_pct": 7.1
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:51:56Z",
+    "seen_at": "2026-12-11T12:09:47Z",
+    "seen_ago_ms": 1084,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 40,
+    "client_links": 1689,
+    "carried_streams": null,
+    "holding": [
+     "272 sessions",
+     "40 runs",
+     "1689 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 272,
+    "room": {
+     "desktops": 206,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:09:47Z",
+    "seen_ago_ms": 1125,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 52,
+    "client_links": 1667,
+    "carried_streams": null,
+    "holding": [
+     "249 sessions",
+     "52 runs",
+     "1667 client links"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 249,
+    "room": {
+     "desktops": 194,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:09:47Z",
+    "seen_ago_ms": 1125,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 58,
+    "client_links": 1644,
+    "carried_streams": null,
+    "holding": [
+     "274 sessions",
+     "58 runs",
+     "1644 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 274,
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   },
+   {
+    "name": "n4",
+    "address": "10.0.0.14:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T12:07:46Z",
+    "seen_at": "2026-12-11T12:09:48Z",
+    "seen_ago_ms": 353,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "17 sessions"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 17,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-02293ebfc3baf41f",
+     "public_key": "nhfFLZRjIfqzcNydMf58BzJUO24lAenZ5K8kSRFR5CI"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 662,
+    "running": 662,
+    "ended": {}
+   },
+   "fleet": {
+    "t": 810.0,
+    "done": false,
+    "clients": 5000,
+    "enrolled": 5000,
+    "linked": 5000,
+    "down": 0,
+    "longest_down_ms": 0,
+    "worst_down_ms": 32179,
+    "links_made": 5000,
+    "reconnects": 0,
+    "moved": 0,
+    "dropped": 0,
+    "tries_failed": 10,
+    "worst_tries": 1,
+    "opens": 151,
+    "answered": 151,
+    "open_failed": 0,
+    "removed": 0,
+    "replaced": 0,
+    "errors": {
+     "http_503": {
+      "count": 10,
+      "last": "fleet-3272: answered 503"
+     }
+    },
+    "last_drop": ""
+   },
+   "runs": 150
+  }
+ },
+ "kill_n3": {
+  "node": "n3",
+  "at": 1796991039.3325882,
+  "held": {
+   "sessions": 274,
+   "runs": 58,
+   "links": 1644
+  },
+  "given_up_s": 16.1,
+  "sessions_closed": {
+   "of_the_node": 274,
+   "reasons": [
+    "node_lost"
+   ],
+   "elsewhere": 33,
+   "elsewhere_reasons": [
+    "failed"
+   ],
+   "still_listed_of_the_node": 0
+  },
+  "runs_moved_s": {
+   "count": 0,
+   "of": 58,
+   "max": null,
+   "p50": null
+  },
+  "links_back_s": 18.4,
+  "links_after": {
+   "n1": 2228,
+   "n2": 2198,
+   "n4": 564
+  },
+  "audit_sample": [
+   {
+    "seq": 2013233,
+    "at": "2026-12-11T12:10:40Z",
+    "actor": "ru-bb254ec95dc457f0c601ef2f/for:u-9fa2446eefe1f935a1fba676",
+    "action": "session.closed",
+    "subject": "s-e6ad0e08f40bf67232049b92",
+    "detail": {
+     "kind": "agent",
+     "reason": "failed"
+    },
+    "prev": "42887e608ef43733b8e276f85b565f57c559d996ad269d8b5b8092807546f5cd"
+   },
+   {
+    "seq": 2013234,
+    "at": "2026-12-11T12:10:40Z",
+    "actor": "ru-b448140a94c4fba733af4bd7/for:u-3f44df832f9e327af03fd122",
+    "action": "session.closed",
+    "subject": "s-ffe7561adf366baab0b413d0",
+    "detail": {
+     "kind": "agent",
+     "reason": "failed"
+    },
+    "prev": "3bd72675e0fc4aa9038895480c16ba080e9322b130d555acff41e2667c1bff11"
+   },
+   {
+    "seq": 2013235,
+    "at": "2026-12-11T12:10:40Z",
+    "actor": "ru-545cce0c39698351bdbf48ff/for:u-06eadb2b7c7ec662743b8392",
+    "action": "session.closed",
+    "subject": "s-dfc630a89bb380c6fe8e3986",
+    "detail": {
+     "kind": "agent",
+     "reason": "failed"
+    },
+    "prev": "f18ec52ecae234a42615c22f55e4f8d36dbedfabd00cb4aa0979d4f3a9c78e46"
+   }
+  ],
+  "stalls": {
+   "s0": {
+    "session": "s-aafb2a93dce0f383e719083f",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 51.24000000000524,
+    "p50_ms": 50.447000000000116,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181166.198
+    },
+    "node": "n1"
+   },
+   "s1": {
+    "session": "s-89ef7b93190718a6801b408e",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 50.86999999999534,
+    "p50_ms": 50.46899999998277,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181188.536
+    },
+    "node": "n2"
+   },
+   "s10": {
+    "session": "s-c3a18f10a8890c1bdfdbe703",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 50.83499999999913,
+    "p50_ms": 50.469000000011874,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181162.482
+    },
+    "node": "n1"
+   },
+   "s11": {
+    "session": "s-8fdd4233d91ab87bbea73c6a",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 50.70699999999488,
+    "p50_ms": 50.44000000000233,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181184.852
+    },
+    "node": "n1"
+   },
+   "s2": {
+    "session": "s-03222dbe3b8494496bfa7ab6",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 50.84399999999732,
+    "p50_ms": 50.4230000000025,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181166.678
+    },
+    "node": "n1"
+   },
+   "s3": {
+    "session": "s-07abd3feaa3051e6286a342e",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 53.177999999999884,
+    "p50_ms": 50.45999999999185,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181182.023
+    },
+    "node": "n1"
+   },
+   "s4": {
+    "session": "s-0e5c6047d48f4b75f5d7e27c",
+    "keys": 105,
+    "echoed": 104,
+    "missing": 1,
+    "max_ms": 50.67699999999968,
+    "p50_ms": 50.52899999999863,
+    "running": false,
+    "closed": null,
+    "node": "n3"
+   },
+   "s5": {
+    "session": "s-37cfef022ad0a5216484a888",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 50.66100000000006,
+    "p50_ms": 50.3350000000064,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181179.944
+    },
+    "node": "n4"
+   },
+   "s6": {
+    "session": "s-acb69b5204a13d7ffe341bc0",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 53.09199999998964,
+    "p50_ms": 50.446999999985565,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181165.748
+    },
+    "node": "n1"
+   },
+   "s7": {
+    "session": "s-a7bdc2e02752df84845c1800",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 51.30600000001141,
+    "p50_ms": 50.479000000006636,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181184.226
+    },
+    "node": "n2"
+   },
+   "s8": {
+    "session": "s-61621db00224c2bd85c0ae00",
+    "keys": 587,
+    "echoed": 587,
+    "missing": 0,
+    "max_ms": 53.630999999993946,
+    "p50_ms": 50.51800000000367,
+    "running": false,
+    "closed": {
+     "type": "Closed",
+     "reason": "client_closed",
+     "t_ms": 181165.581
+    },
+    "node": "n2"
+   },
+   "s9": {
+    "session": "s-15ab03ac618ad89c3825c2f4",
+    "keys": 105,
+    "echoed": 104,
+    "missing": 1,
+    "max_ms": 50.60399999999936,
+    "p50_ms": 50.50600000000122,
+    "running": false,
+    "closed": null,
+    "node": "n3"
+   }
+  },
+  "stall_elsewhere": {
+   "probes": 10,
+   "nodes": [
+    "n1",
+    "n2",
+    "n4"
+   ],
+   "max_echo_ms": 53.630999999993946,
+   "p50_echo_ms": 50.453499999995984,
+   "missing": 0,
+   "closed": [
+    "client_closed"
+   ]
+  },
+  "terminals": {
+   "started": 662,
+   "running": 446,
+   "ended": {
+    "salsa-dev: IO error: peer closed connection without sending TLS close_notify: https://docs": 216
+   }
+  },
+  "run_events": {
+   "ru-0173e337a1db62740b7b7cc2": {
+    "status": 200,
+    "resumed_s": 16.8,
+    "next_s": 16.9,
+    "next": [
+     "action",
+     "open fleet-70"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-067261b6f711e8fa23b7fd8c": {
+    "status": 200,
+    "resumed_s": 16.4,
+    "next_s": 16.5,
+    "next": [
+     "action",
+     "open fleet-2221"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-0dac0cc8757500e0b9c0a5e6": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-297"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-1726b7243d42be05817b8626": {
+    "status": 200,
+    "resumed_s": 16.2,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-1111"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-1a559dfa3266f38502db14a5": {
+    "status": 200,
+    "resumed_s": 16.6,
+    "next_s": 16.7,
+    "next": [
+     "action",
+     "open fleet-4108"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-1c177a43ae568f8de7940628": {
+    "status": 200,
+    "resumed_s": 16.2,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-1407"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-27aad0ac128c9ee5e59b2e01": {
+    "status": 200,
+    "resumed_s": 16.6,
+    "next_s": 16.6,
+    "next": [
+     "action",
+     "open fleet-3553"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-293539d086126892b59ed57e": {
+    "status": 200,
+    "resumed_s": 16.6,
+    "next_s": 16.7,
+    "next": [
+     "action",
+     "open fleet-3775"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-30dd822d1f5ca344ecb12016": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-445"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-38b27e338760feba589ad21c": {
+    "status": 200,
+    "resumed_s": 16.2,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-889"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-392de8fd93597cc6ab5b34d4": {
+    "status": 200,
+    "resumed_s": 16.6,
+    "next_s": 16.6,
+    "next": [
+     "action",
+     "open fleet-3701"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-3bf9746bfeacfa907266e844": {
+    "status": 200,
+    "resumed_s": 16.5,
+    "next_s": 16.5,
+    "next": [
+     "action",
+     "open fleet-2591"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-412eab234794a92cfd208579": {
+    "status": 200,
+    "resumed_s": 16.8,
+    "next_s": 16.8,
+    "next": [
+     "action",
+     "open fleet-4737"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-454e6dd7e31e9cc500aa068d": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-778"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-45d62ff533305c1ba32427a3": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-260"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-5683fe20e6241df91ac8c01c": {
+    "status": 200,
+    "resumed_s": 16.5,
+    "next_s": 16.6,
+    "next": [
+     "action",
+     "open fleet-3368"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-599ebc804d84ec08d2f0ac30": {
+    "status": 200,
+    "resumed_s": 16.9,
+    "next_s": 16.9,
+    "next": [
+     "action",
+     "open fleet-181"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-5cc09daf51baf7efa40004e9": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-630"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-5d389725c1582394d2d4b016": {
+    "status": 200,
+    "resumed_s": 16.6,
+    "next_s": 16.6,
+    "next": [
+     "action",
+     "open fleet-3442"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-6164728d01f5d8d8ab17cc46": {
+    "status": 200,
+    "resumed_s": 16.4,
+    "next_s": 16.5,
+    "next": [
+     "action",
+     "open fleet-2517"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-67d7aba9abb8d27561552648": {
+    "status": 200,
+    "resumed_s": 16.3,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-1518"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-6cd7868e53b79a30e958fb43": {
+    "status": 200,
+    "resumed_s": 16.9,
+    "next_s": 17.0,
+    "next": [
+     "action",
+     "open fleet-514"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-6ddcb186ffe066ed6c3d5b4a": {
+    "status": 200,
+    "resumed_s": 16.8,
+    "next_s": 16.9,
+    "next": [
+     "action",
+     "open fleet-4774"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-7120e6d265e7ab458fe86304": {
+    "status": 200,
+    "resumed_s": 16.8,
+    "next_s": 16.9,
+    "next": [
+     "action",
+     "open fleet-4959"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-734c69eee0d54ca1c7f5cf78": {
+    "status": 200,
+    "resumed_s": 16.3,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-1629"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-7526b37c657a134eca5b680a": {
+    "status": 200,
+    "resumed_s": 16.5,
+    "next_s": 16.6,
+    "next": [
+     "action",
+     "open fleet-3220"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-7a778b8231c27723565d8c83": {
+    "status": 200,
+    "resumed_s": 16.5,
+    "next_s": 16.6,
+    "next": [
+     "action",
+     "open fleet-3183"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-7c283a823eb54573d89c2d96": {
+    "status": 200,
+    "resumed_s": 16.4,
+    "next_s": 16.4,
+    "next": [
+     "action",
+     "open fleet-2184"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-8053993eb83fca4b48ac3cd4": {
+    "status": 200,
+    "resumed_s": 16.8,
+    "next_s": 16.9,
+    "next": [
+     "action",
+     "open fleet-144"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-827c277c9011972231ee4286": {
+    "status": 200,
+    "resumed_s": 16.2,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-815"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-8408004060fb42c2299aa900": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-593"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-87784b15dd655234c728a53e": {
+    "status": 200,
+    "resumed_s": 16.3,
+    "next_s": 16.4,
+    "next": [
+     "action",
+     "open fleet-1925"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-8fb6d8942e1ce86a631e3c19": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-223"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-958347d76bcf1a592b545768": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-38"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-9e5a5974e1cc79981e34a788": {
+    "status": 200,
+    "resumed_s": 16.2,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-1481"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-a2b2d25638f606cf896f5c4e": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-334"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-a44b1a54c2cff023c7fd11e5": {
+    "status": 200,
+    "resumed_s": 16.7,
+    "next_s": 16.8,
+    "next": [
+     "action",
+     "open fleet-4367"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-ab2a060ea55b6854aad15212": {
+    "status": 200,
+    "resumed_s": 16.3,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-1555"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-af9242701f0447f4e58d6b10": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-704"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-b099a0f0bd9cfdb1c27add30": {
+    "status": 200,
+    "resumed_s": 16.2,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-1185"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-b3d36f95f2fa6e5b517b7a8e": {
+    "status": 200,
+    "resumed_s": 16.7,
+    "next_s": 16.8,
+    "next": [
+     "action",
+     "open fleet-4626"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-b498ebe1e770f2ace902b0d3": {
+    "status": 200,
+    "resumed_s": 16.9,
+    "next_s": 17.0,
+    "next": [
+     "action",
+     "open fleet-218"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-bf230b6446536a85f0e47b0b": {
+    "status": 200,
+    "resumed_s": 16.7,
+    "next_s": 16.8,
+    "next": [
+     "action",
+     "open fleet-4145"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-c407dbd4829eb946ded1fa68": {
+    "status": 200,
+    "resumed_s": 16.3,
+    "next_s": 16.4,
+    "next": [
+     "action",
+     "open fleet-2073"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-cabdfdb0bb429066c2b4fcc4": {
+    "status": 200,
+    "resumed_s": 16.7,
+    "next_s": 16.8,
+    "next": [
+     "action",
+     "open fleet-4552"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-cf5cca4c65dd9dde1a6ecc31": {
+    "status": 200,
+    "resumed_s": 16.9,
+    "next_s": 17.0,
+    "next": [
+     "action",
+     "open fleet-477"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-d00c121ac9f8cc30a2d3a59a": {
+    "status": 200,
+    "resumed_s": 16.5,
+    "next_s": 16.6,
+    "next": [
+     "action",
+     "open fleet-3072"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-d5b7c9c93969c28ca0cfe87e": {
+    "status": 200,
+    "resumed_s": 16.4,
+    "next_s": 16.5,
+    "next": [
+     "action",
+     "open fleet-2332"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-e044e62cd25ba4a8b028662d": {
+    "status": 200,
+    "resumed_s": 16.4,
+    "next_s": 16.5,
+    "next": [
+     "action",
+     "open fleet-2258"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-e8eadd0165c91ab64b038a85": {
+    "status": 200,
+    "resumed_s": 16.9,
+    "next_s": 17.0,
+    "next": [
+     "action",
+     "open fleet-440"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-ebcfa106b2fa5719cad5917a": {
+    "status": 200,
+    "resumed_s": 16.6,
+    "next_s": 16.7,
+    "next": [
+     "action",
+     "open fleet-3923"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-efbecb77e2439f0414ac60e5": {
+    "status": 200,
+    "resumed_s": 16.2,
+    "next_s": 16.3,
+    "next": [
+     "action",
+     "open fleet-926"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-f1ea4574b694b2416b94f1d2": {
+    "status": 200,
+    "resumed_s": 16.3,
+    "next_s": 16.4,
+    "next": [
+     "action",
+     "open fleet-2036"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-f5591006d50485c96cb6a452": {
+    "status": 200,
+    "resumed_s": 16.7,
+    "next_s": 16.8,
+    "next": [
+     "action",
+     "open fleet-4663"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-f7856d524099555cc0e5674d": {
+    "status": 200,
+    "resumed_s": 16.6,
+    "next_s": 16.7,
+    "next": [
+     "action",
+     "open fleet-3738"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-fbcfd4858d944ea80b6d48e7": {
+    "status": 200,
+    "resumed_s": 16.1,
+    "next_s": 16.2,
+    "next": [
+     "action",
+     "open fleet-556"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-fc42c29f5c8549aa4d549c5f": {
+    "status": 200,
+    "resumed_s": 16.5,
+    "next_s": 16.5,
+    "next": [
+     "action",
+     "open fleet-2961"
+    ],
+    "kinds": [
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   },
+   "ru-ff20a14e2c043f160b12b0c9": {
+    "status": 200,
+    "resumed_s": 16.3,
+    "next_s": 16.4,
+    "next": [
+     "action",
+     "open fleet-1888"
+    ],
+    "kinds": [
+     "model",
+     "usage",
+     "action",
+     "resumed",
+     "action",
+     "session",
+     "model",
+     "usage",
+     "action",
+     "model",
+     "usage",
+     "action"
+    ]
+   }
+  },
+  "given_up_by": "n2 (its log: gave up a node that stopped answering, silent_ms=15000 sessions=276 runs=58 agents=58)",
+  "links": {
+   "dropped": 1644,
+   "relinked_by_s": {
+    "0.4": 56,
+    "2.4": 622,
+    "4.4": 1286,
+    "6.4": 1637,
+    "18.4": 1644
+   },
+   "all_back_s": 18.4,
+   "failed_tries": 36,
+   "worst_tries_in_a_row": 1,
+   "source": "salsa-dev fleet lines t=860..880 (down 1588, 1022, 358, 7, 0)"
+  },
+  "others_failed": {
+   "count": 33,
+   "kind": "agent desktop sessions of runs on n1, n2 and n4 whose computer was linked through n3",
+   "after": "each run went on calling observe on the closed session: session_expired at every turn, never reopened"
+  },
+  "poll_note": "the store poll of this kill failed (it asked nodes.state, which the table lacks); its timings are from the nodes' log, the fleet's lines and the runs' events"
+ },
+ "window_after-kill": {
+  "name": "after-kill",
+  "seconds": 61.3,
+  "at": "06:15:37",
+  "machines": {
+   "n1": {
+    "cpu_pct": 9.2,
+    "box_cpu_pct": 0.6,
+    "pss_mb": 1214.6,
+    "rss_mb": 5036.9,
+    "by_role": {
+     "salsa adapter": {
+      "n": 255,
+      "pss_mb": 723.2
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 259.5
+     },
+     "salsa agent-run": {
+      "n": 40,
+      "pss_mb": 111.6
+     },
+     "salsa frame": {
+      "n": 23,
+      "pss_mb": 55.0
+     },
+     "salsa encode": {
+      "n": 23,
+      "pss_mb": 53.3
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.2
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 345,
+    "load": 0.1,
+    "mem_used_gb": 2.4,
+    "net_in_mbit": 0.6,
+    "net_out_mbit": 1.6
+   },
+   "n2": {
+    "cpu_pct": 17.1,
+    "box_cpu_pct": 1.1,
+    "pss_mb": 1815.0,
+    "rss_mb": 7678.8,
+    "by_role": {
+     "salsa adapter": {
+      "n": 291,
+      "pss_mb": 808.6
+     },
+     "salsa agent-run": {
+      "n": 110,
+      "pss_mb": 298.2
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 260.3
+     },
+     "salsa frame": {
+      "n": 94,
+      "pss_mb": 219.5
+     },
+     "salsa encode": {
+      "n": 94,
+      "pss_mb": 216.4
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.1
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 593,
+    "load": 0.3,
+    "mem_used_gb": 3.0,
+    "net_in_mbit": 1.1,
+    "net_out_mbit": 3.4
+   },
+   "n4": {
+    "cpu_pct": 0.6,
+    "box_cpu_pct": 0.1,
+    "pss_mb": 132.6,
+    "rss_mb": 368.0,
+    "by_role": {
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 60.1
+     },
+     "salsa adapter": {
+      "n": 17,
+      "pss_mb": 58.6
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 5.6
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.0
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 3.3
+     }
+    },
+    "processes": 21,
+    "load": 0.0,
+    "mem_used_gb": 1.0,
+    "net_in_mbit": 0.1,
+    "net_out_mbit": 0.1
+   },
+   "pg": {
+    "cpu_pct": 6.1,
+    "box_cpu_pct": 1.8,
+    "pss_mb": 1973.4,
+    "rss_mb": 4475.8,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1500.1
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 57.2
+     },
+     "main: salsa salsa 10.0.0.12(28644) idle": {
+      "n": 1,
+      "pss_mb": 36.6
+     },
+     "main: salsa salsa 10.0.0.13(54990) idle": {
+      "n": 1,
+      "pss_mb": 33.2
+     },
+     "main: salsa salsa 10.0.0.13(55010) idle": {
+      "n": 1,
+      "pss_mb": 31.8
+     },
+     "main: salsa salsa 10.0.0.12(28600) idle": {
+      "n": 1,
+      "pss_mb": 31.0
+     },
+     "main: salsa salsa 10.0.0.14(14254) idle": {
+      "n": 1,
+      "pss_mb": 29.1
+     },
+     "main: salsa salsa 10.0.0.13(54992) idle": {
+      "n": 1,
+      "pss_mb": 28.7
+     }
+    },
+    "processes": 27,
+    "load": 0.4,
+    "mem_used_gb": 2.5,
+    "net_in_mbit": 2.4,
+    "net_out_mbit": 1.4
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.4,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.0,
+    "mem_used_gb": 4.7,
+    "net_in_mbit": 2.4,
+    "net_out_mbit": 0.6
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 417.0,
+   "queries_per_s": 1172.8,
+   "exec_ms_per_s": 49.5,
+   "rows_read_per_s": 13796,
+   "busiest": {
+    "client_links": 7685,
+    "runs": 2133,
+    "run_nodes": 2127,
+    "users": 360,
+    "role_grants": 355,
+    "targets": 228
+   },
+   "top": [
+    {
+     "per_s": 212.3,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 212.3,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 210.3,
+     "q": "SELECT t.name, t.kind, t.host, t.port, t.\"user\", t.host_key_sha256, t.host_ca, t.max_sessions, t.sudo_path, t.osc52, t.osc8_schemes, t.password_ref, t.tags, t.c"
+    },
+    {
+     "per_s": 47.0,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 47.0,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 47.0,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 41.9,
+     "q": "SELECT role FROM provider_roles WHERE provider = $1 ORDER BY role"
+    },
+    {
+     "per_s": 36.2,
+     "q": "INSERT INTO run_events (run, seq, event) VALUES ($1, $2, $3) ON CONFLICT (run, seq) DO UPDATE SET event = excluded.event"
+    }
+   ],
+   "backends": 22,
+   "cpu_pct": 6.1
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:51:56Z",
+    "seen_at": "2026-12-11T12:15:37Z",
+    "seen_ago_ms": 490,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 40,
+    "client_links": 2228,
+    "carried_streams": null,
+    "holding": [
+     "255 sessions",
+     "40 runs",
+     "2228 client links"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 255,
+    "room": {
+     "desktops": 223,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:15:37Z",
+    "seen_ago_ms": 530,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 110,
+    "client_links": 2198,
+    "carried_streams": null,
+    "holding": [
+     "291 sessions",
+     "110 runs",
+     "2198 client links"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 291,
+    "room": {
+     "desktops": 152,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:10:39Z",
+    "seen_ago_ms": 298530,
+    "state": "gone",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "276 sessions"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 276,
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   },
+   {
+    "name": "n4",
+    "address": "10.0.0.14:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T12:07:46Z",
+    "seen_at": "2026-12-11T12:15:36Z",
+    "seen_ago_ms": 1757,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 564,
+    "carried_streams": null,
+    "holding": [
+     "17 sessions",
+     "564 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 17,
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-02293ebfc3baf41f",
+     "public_key": "nhfFLZRjIfqzcNydMf58BzJUO24lAenZ5K8kSRFR5CI"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 662,
+    "running": 446,
+    "ended": {
+     "salsa-dev: IO error: peer closed connection without sending TLS close_notify: https://docs": 216
+    }
+   },
+   "fleet": {
+    "t": 1158.0,
+    "done": false,
+    "clients": 5000,
+    "enrolled": 5000,
+    "linked": 5000,
+    "down": 0,
+    "longest_down_ms": 0,
+    "worst_down_ms": 32179,
+    "links_made": 6644,
+    "reconnects": 1644,
+    "moved": 0,
+    "dropped": 1644,
+    "tries_failed": 46,
+    "worst_tries": 1,
+    "opens": 209,
+    "answered": 209,
+    "open_failed": 0,
+    "removed": 0,
+    "replaced": 0,
+    "errors": {
+     "connect": {
+      "count": 29,
+      "last": "fleet-1904: Connection refused (os error 111)"
+     },
+     "http_503": {
+      "count": 10,
+      "last": "fleet-3272: answered 503"
+     },
+     "timeout": {
+      "count": 7,
+      "last": "fleet-1203: timed out"
+     }
+    },
+    "last_drop": "fleet-395: IO error: peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof"
+   },
+   "runs": 150
+  }
+ },
+ "drain_n2_default_balancer": {
+  "node": "n2",
+  "held": {
+   "sessions": 291,
+   "runs": 110,
+   "links": 2198
+  },
+  "drained_at": "12:15:44Z",
+  "balancer": "target_health_state.unhealthy.connection_termination.enabled = true (the NLB default): /readyz 503 made n2 unhealthy, and the NLB reset every connection to it",
+  "closed_during": {
+   "terminal linger (their viewers cut, ended 60 s later)": 180,
+   "terminal ended_by_admin (the step after)": 17,
+   "agent failed (runs' desktops whose streams it carried)": 33,
+   "agent closed (runs ending at their 48th turn, as planned)": 84
+  },
+  "drained_after_end_s": 2.5,
+  "restart_on_new_build_s": 1.8,
+  "state_after_start": "drained",
+  "note": "the keeper of runs had stopped at the kill (a refused connection, before the balancer marked n3 unhealthy, ended it): no run was started from 12:10 on"
+ },
+ "terminals_2000": {
+  "count": 300,
+  "seconds": 9.7,
+  "spread": {
+   "n1": 401,
+   "n2": 134,
+   "n4": 194,
+   "seed.invalid": 2000
+  }
+ },
+ "window_rebuilt": {
+  "name": "rebuilt",
+  "seconds": 61.5,
+  "at": "06:21:19",
+  "machines": {
+   "n1": {
+    "cpu_pct": 14.1,
+    "box_cpu_pct": 0.9,
+    "pss_mb": 1768.9,
+    "rss_mb": 7653.7,
+    "by_role": {
+     "salsa adapter": {
+      "n": 401,
+      "pss_mb": 1142.2
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 315.2
+     },
+     "salsa frame": {
+      "n": 43,
+      "pss_mb": 100.6
+     },
+     "salsa agent-run": {
+      "n": 43,
+      "pss_mb": 99.5
+     },
+     "salsa encode": {
+      "n": 43,
+      "pss_mb": 99.2
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.4
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.4
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.3
+     }
+    },
+    "processes": 534,
+    "load": 0.1,
+    "mem_used_gb": 3.0,
+    "net_in_mbit": 0.9,
+    "net_out_mbit": 1.5
+   },
+   "n2": {
+    "cpu_pct": 6.6,
+    "box_cpu_pct": 0.5,
+    "pss_mb": 791.7,
+    "rss_mb": 3426.8,
+    "by_role": {
+     "salsa adapter": {
+      "n": 134,
+      "pss_mb": 377.3
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 102.2
+     },
+     "salsa frame": {
+      "n": 43,
+      "pss_mb": 101.1
+     },
+     "salsa agent-run": {
+      "n": 43,
+      "pss_mb": 100.0
+     },
+     "salsa encode": {
+      "n": 43,
+      "pss_mb": 99.7
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.4
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 267,
+    "load": 0.1,
+    "mem_used_gb": 1.8,
+    "net_in_mbit": 0.6,
+    "net_out_mbit": 0.9
+   },
+   "n4": {
+    "cpu_pct": 10.4,
+    "box_cpu_pct": 0.7,
+    "pss_mb": 1164.3,
+    "rss_mb": 5006.7,
+    "by_role": {
+     "salsa adapter": {
+      "n": 194,
+      "pss_mb": 541.6
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 166.9
+     },
+     "salsa frame": {
+      "n": 64,
+      "pss_mb": 149.5
+     },
+     "salsa encode": {
+      "n": 64,
+      "pss_mb": 147.8
+     },
+     "salsa agent-run": {
+      "n": 64,
+      "pss_mb": 146.8
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.7
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 390,
+    "load": 0.2,
+    "mem_used_gb": 2.3,
+    "net_in_mbit": 0.9,
+    "net_out_mbit": 1.3
+   },
+   "pg": {
+    "cpu_pct": 7.0,
+    "box_cpu_pct": 2.3,
+    "pss_mb": 1981.3,
+    "rss_mb": 4323.2,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1568.9
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 57.5
+     },
+     "main: salsa salsa 10.0.0.12(28644) idle": {
+      "n": 1,
+      "pss_mb": 40.1
+     },
+     "main: salsa salsa 10.0.0.12(28600) idle": {
+      "n": 1,
+      "pss_mb": 34.0
+     },
+     "main: salsa salsa 10.0.0.12(28608) idle": {
+      "n": 1,
+      "pss_mb": 32.5
+     },
+     "main: salsa salsa 10.0.0.12(28622) idle": {
+      "n": 1,
+      "pss_mb": 27.4
+     },
+     "main: salsa salsa 10.0.0.12(28638) idle": {
+      "n": 1,
+      "pss_mb": 25.7
+     },
+     "main: salsa salsa 10.0.0.14(14254) idle": {
+      "n": 1,
+      "pss_mb": 25.1
+     }
+    },
+    "processes": 27,
+    "load": 0.1,
+    "mem_used_gb": 2.5,
+    "net_in_mbit": 1.6,
+    "net_out_mbit": 1.8
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.6,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.2,
+    "mem_used_gb": 5.8,
+    "net_in_mbit": 1.7,
+    "net_out_mbit": 0.9
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 516.7,
+   "queries_per_s": 1400.5,
+   "exec_ms_per_s": 51.5,
+   "rows_read_per_s": 15053,
+   "busiest": {
+    "client_links": 7576,
+    "runs": 2433,
+    "run_nodes": 2371,
+    "users": 454,
+    "role_grants": 445,
+    "login_sessions": 286
+   },
+   "top": [
+    {
+     "per_s": 260.1,
+     "q": "SELECT t.name, t.kind, t.host, t.port, t.\"user\", t.host_key_sha256, t.host_ca, t.max_sessions, t.sudo_path, t.osc52, t.osc8_schemes, t.password_ref, t.tags, t.c"
+    },
+    {
+     "per_s": 251.1,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 251.1,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 54.6,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 54.6,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 54.6,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 49.3,
+     "q": "SELECT role FROM provider_roles WHERE provider = $1 ORDER BY role"
+    },
+    {
+     "per_s": 41.0,
+     "q": "INSERT INTO run_events (run, seq, event) VALUES ($1, $2, $3) ON CONFLICT (run, seq) DO UPDATE SET event = excluded.event"
+    }
+   ],
+   "backends": 22,
+   "cpu_pct": 7.0
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:51:56Z",
+    "seen_at": "2026-12-11T12:21:17Z",
+    "seen_ago_ms": 1538,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 43,
+    "client_links": 3279,
+    "carried_streams": null,
+    "holding": [
+     "401 sessions",
+     "43 runs",
+     "3279 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 401,
+    "room": {
+     "desktops": 203,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T12:17:47Z",
+    "seen_at": "2026-12-11T12:21:17Z",
+    "seen_ago_ms": 1644,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 43,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "134 sessions",
+     "43 runs"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 134,
+    "room": {
+     "desktops": 203,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:10:39Z",
+    "seen_ago_ms": 639871,
+    "state": "gone",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "276 sessions"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 276,
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   },
+   {
+    "name": "n4",
+    "address": "10.0.0.14:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T12:07:46Z",
+    "seen_at": "2026-12-11T12:21:18Z",
+    "seen_ago_ms": 1099,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 64,
+    "client_links": 1697,
+    "carried_streams": null,
+    "holding": [
+     "194 sessions",
+     "64 runs",
+     "1697 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 194,
+    "room": {
+     "desktops": 182,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-02293ebfc3baf41f",
+     "public_key": "nhfFLZRjIfqzcNydMf58BzJUO24lAenZ5K8kSRFR5CI"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 992,
+    "running": 579,
+    "ended": {
+     "salsa-dev: IO error: peer closed connection without sending TLS close_notify: https://docs": 216,
+     "salsa-dev: IO error: Connection reset by peer (os error 104): Connection reset by peer (os": 197
+    }
+   },
+   "fleet": {
+    "t": 1500.0,
+    "done": false,
+    "clients": 5000,
+    "enrolled": 5000,
+    "linked": 5000,
+    "down": 0,
+    "longest_down_ms": 0,
+    "worst_down_ms": 32179,
+    "links_made": 8842,
+    "reconnects": 3842,
+    "moved": 2176,
+    "dropped": 1666,
+    "tries_failed": 1052,
+    "worst_tries": 4,
+    "opens": 359,
+    "answered": 359,
+    "open_failed": 0,
+    "removed": 0,
+    "replaced": 0,
+    "errors": {
+     "connect": {
+      "count": 29,
+      "last": "fleet-1904: Connection refused (os error 111)"
+     },
+     "http_503": {
+      "count": 1016,
+      "last": "fleet-3241: answered 503"
+     },
+     "timeout": {
+      "count": 7,
+      "last": "fleet-1203: timed out"
+     }
+    },
+    "last_drop": "fleet-4626: IO error: Connection reset by peer (os error 104)"
+   },
+   "runs": 300
+  }
+ },
+ "drain_n1": {
+  "node": "n1",
+  "held": {
+   "sessions": 401,
+   "runs": 43,
+   "links": 3279
+  },
+  "balancer_unhealthy_s": null,
+  "new_sessions_on_it": 0,
+  "spread_after_new": {
+   "n2": 163,
+   "n4": 211,
+   "seed.invalid": 2000
+  },
+  "links_on_it": [
+   [
+    -1.5,
+    3279
+   ],
+   [
+    9.0,
+    1522
+   ],
+   [
+    19.4,
+    0
+   ],
+   [
+    29.9,
+    0
+   ],
+   [
+    40.3,
+    0
+   ],
+   [
+    50.7,
+    0
+   ],
+   [
+    61.2,
+    0
+   ],
+   [
+    71.6,
+    0
+   ],
+   [
+    82.0,
+    0
+   ]
+  ],
+  "idle_links_moved_s": 19.4,
+  "sessions_still_on_it": 0,
+  "terminals": {
+   "started": 1022,
+   "running": 251,
+   "ended": {
+    "salsa-dev: IO error: peer closed connection without sending TLS close_notify: https://docs": 216,
+    "salsa-dev: the server closed the connection (Some(1001), \"server shutting down\")": 358,
+    "salsa-dev: IO error: Connection reset by peer (os error 104): Connection reset by peer (os": 197
+   }
+  },
+  "ended": {
+   "sessions": {},
+   "runs": {}
+  },
+  "drained_after_end_s": null,
+  "upgrade": {
+   "stopped_s": 0.6,
+   "restarted_s": 3.0,
+   "state_after_start": {
+    "state": "drained",
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "sessions": 0,
+    "runs": 0,
+    "links": 0,
+    "started": "2026-12-11T12:33:06Z",
+    "version": "0.1.0"
+   },
+   "versions": {
+    "n1": "0.1.0",
+    "n2": "0.1.0",
+    "n3": "0.1.0",
+    "n4": "0.1.0"
+   }
+  },
+  "healthy_after_undrain_s": 1.9,
+  "new_sessions_after_undrain": 9,
+  "after": {
+   "n1": {
+    "state": "serving",
+    "room": {
+     "desktops": 246,
+     "encode_units": 144
+    },
+    "sessions": 9,
+    "runs": 0,
+    "links": 0,
+    "started": "2026-12-11T12:33:06Z",
+    "version": "0.1.0"
+   },
+   "n2": {
+    "state": "serving",
+    "room": {
+     "desktops": 190,
+     "encode_units": 144
+    },
+    "sessions": 167,
+    "runs": 73,
+    "links": 1647,
+    "started": "2026-12-11T12:17:47Z",
+    "version": "0.1.0"
+   },
+   "n3": {
+    "state": "gone",
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "sessions": 276,
+    "runs": 0,
+    "links": 0,
+    "started": "2026-12-11T11:52:01Z",
+    "version": "0.1.0"
+   },
+   "n4": {
+    "state": "serving",
+    "room": {
+     "desktops": 190,
+     "encode_units": 144
+    },
+    "sessions": 217,
+    "runs": 77,
+    "links": 3329,
+    "started": "2026-12-11T12:07:46Z",
+    "version": "0.1.0"
+   }
+  },
+  "given_up": {
+   "at": "12:21:48.045Z by n2 (16.4 s after the drain at 12:21:31.6)",
+   "why": "n1's log: the other nodes gave this node, n1, up: it didn't reach the store for 15 s",
+   "after": "its 3,279 client links were all told to move at 12:21:31.6 (3,279 `link ended` lines in 40 ms); n1 logged nothing else, not even its runs' model calls, until 12:21:49.7",
+   "closed": {
+    "terminal node_lost": 358,
+    "agent node_lost": 43,
+    "agent failed (desktops whose streams it carried)": 27
+   },
+   "runs": "its 43 runs were taken on by n2 and went on"
+  },
+  "balancer": "health check /healthz (target group changed after the first drain): it stayed healthy"
+ },
+ "window_push": {
+  "name": "push",
+  "seconds": 61.6,
+  "at": "06:46:24",
+  "machines": {
+   "n1": {
+    "cpu_pct": 20.2,
+    "box_cpu_pct": 1.2,
+    "pss_mb": 1828.7,
+    "rss_mb": 7272.4,
+    "by_role": {
+     "salsa adapter": {
+      "n": 161,
+      "pss_mb": 429.7
+     },
+     "salsa agent-run": {
+      "n": 152,
+      "pss_mb": 394.3
+     },
+     "salsa frame": {
+      "n": 152,
+      "pss_mb": 355.3
+     },
+     "salsa encode": {
+      "n": 152,
+      "pss_mb": 349.7
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 287.9
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 4.9
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.5
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.4
+     }
+    },
+    "processes": 621,
+    "load": 0.1,
+    "mem_used_gb": 3.1,
+    "net_in_mbit": 1.2,
+    "net_out_mbit": 3.6
+   },
+   "n2": {
+    "cpu_pct": 21.5,
+    "box_cpu_pct": 1.2,
+    "pss_mb": 2156.2,
+    "rss_mb": 8709.9,
+    "by_role": {
+     "salsa adapter": {
+      "n": 256,
+      "pss_mb": 703.8
+     },
+     "salsa agent-run": {
+      "n": 150,
+      "pss_mb": 388.6
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 356.4
+     },
+     "salsa frame": {
+      "n": 150,
+      "pss_mb": 350.3
+     },
+     "salsa encode": {
+      "n": 150,
+      "pss_mb": 344.9
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.2
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.7
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.3
+     }
+    },
+    "processes": 710,
+    "load": 0.2,
+    "mem_used_gb": 3.5,
+    "net_in_mbit": 1.4,
+    "net_out_mbit": 3.8
+   },
+   "n4": {
+    "cpu_pct": 26.2,
+    "box_cpu_pct": 1.4,
+    "pss_mb": 2635.7,
+    "rss_mb": 10774.2,
+    "by_role": {
+     "salsa adapter": {
+      "n": 334,
+      "pss_mb": 920.4
+     },
+     "salsa agent-run": {
+      "n": 178,
+      "pss_mb": 459.6
+     },
+     "salsa edge": {
+      "n": 1,
+      "pss_mb": 419.1
+     },
+     "salsa frame": {
+      "n": 178,
+      "pss_mb": 415.1
+     },
+     "salsa encode": {
+      "n": 178,
+      "pss_mb": 409.0
+     },
+     "salsa serve": {
+      "n": 1,
+      "pss_mb": 5.6
+     },
+     "salsa dialer": {
+      "n": 1,
+      "pss_mb": 4.4
+     },
+     "salsa keys": {
+      "n": 1,
+      "pss_mb": 2.3
+     }
+    },
+    "processes": 872,
+    "load": 0.4,
+    "mem_used_gb": 4.0,
+    "net_in_mbit": 1.7,
+    "net_out_mbit": 4.6
+   },
+   "pg": {
+    "cpu_pct": 18.0,
+    "box_cpu_pct": 4.9,
+    "pss_mb": 2029.7,
+    "rss_mb": 5128.0,
+    "by_role": {
+     "main: checkpointer ": {
+      "n": 1,
+      "pss_mb": 1676.4
+     },
+     "postgres": {
+      "n": 1,
+      "pss_mb": 55.9
+     },
+     "main: salsa salsa 10.0.0.14(14254) idle": {
+      "n": 1,
+      "pss_mb": 25.2
+     },
+     "main: salsa salsa 10.0.0.13(37646) idle": {
+      "n": 1,
+      "pss_mb": 25.0
+     },
+     "main: salsa salsa 10.0.0.12(33784) idle": {
+      "n": 1,
+      "pss_mb": 24.3
+     },
+     "main: salsa salsa 10.0.0.14(14280) idle": {
+      "n": 1,
+      "pss_mb": 14.2
+     },
+     "main: salsa salsa 10.0.0.13(37660) idle": {
+      "n": 1,
+      "pss_mb": 13.9
+     },
+     "main: salsa salsa 10.0.0.14(14282) idle": {
+      "n": 1,
+      "pss_mb": 13.7
+     }
+    },
+    "processes": 27,
+    "load": 0.3,
+    "mem_used_gb": 2.5,
+    "net_in_mbit": 6.4,
+    "net_out_mbit": 4.2
+   },
+   "load": {
+    "cpu_pct": 0.0,
+    "box_cpu_pct": 0.6,
+    "pss_mb": 0.0,
+    "rss_mb": 0.0,
+    "by_role": {},
+    "processes": 0,
+    "load": 0.4,
+    "mem_used_gb": 3.7,
+    "net_in_mbit": 5.1,
+    "net_out_mbit": 0.6
+   }
+  },
+  "postgres": {
+   "xacts_per_s": 1269.4,
+   "queries_per_s": 3957.7,
+   "exec_ms_per_s": 337.5,
+   "rows_read_per_s": 20492,
+   "busiest": {
+    "client_links": 7691,
+    "runs": 3304,
+    "run_nodes": 3296,
+    "users": 1242,
+    "role_grants": 1216,
+    "targets": 695
+   },
+   "top": [
+    {
+     "per_s": null,
+     "at_most_per_s": 1649.0,
+     "q": "SELECT t.name, t.kind, t.host, t.port, t.\"user\", t.host_key_sha256, t.host_ca, t.max_sessions, t.sudo_path, t.osc52, t.osc8_schemes, t.password_ref, t.tags, t.c",
+     "withdrawn": "12305.4 a second as measured, more than the window's 3957.7 queries a second in all: cluster's pg_window keyed the statements by their first 160 characters, two of them shared these after the drained nodes' upgrade, and one was diffed against the other's count. The two snapshots weren't kept, so the rate can't be taken again; the window's total less its seven other commonest bounds it."
+    },
+    {
+     "per_s": 774.7,
+     "q": "SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 774.7,
+     "q": "RELEASE SAVEPOINT salsa_statement"
+    },
+    {
+     "per_s": 159.1,
+     "q": "BEGIN"
+    },
+    {
+     "per_s": 159.1,
+     "q": "SELECT pg_advisory_xact_lock($1, $2)"
+    },
+    {
+     "per_s": 159.1,
+     "q": "COMMIT"
+    },
+    {
+     "per_s": 154.0,
+     "q": "SELECT role FROM provider_roles WHERE provider = $1 ORDER BY role"
+    },
+    {
+     "per_s": 128.0,
+     "q": "INSERT INTO run_events (run, seq, event) VALUES ($1, $2, $3) ON CONFLICT (run, seq) DO UPDATE SET event = excluded.event"
+    }
+   ],
+   "backends": 22,
+   "cpu_pct": 18.0
+  },
+  "nodes": [
+   {
+    "name": "n1",
+    "address": "10.0.0.12:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T12:33:06Z",
+    "seen_at": "2026-12-11T12:46:22Z",
+    "seen_ago_ms": 1395,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 152,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "161 sessions",
+     "152 runs"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 161,
+    "room": {
+     "desktops": 94,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-f87aec01c1879bda",
+     "public_key": "I7FE3j_bypX_0lBB_ZT_GIPfSounQ7WOT1f8dXrGzMs"
+    }
+   },
+   {
+    "name": "n2",
+    "address": "10.0.0.13:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T12:17:47Z",
+    "seen_at": "2026-12-11T12:46:23Z",
+    "seen_ago_ms": 550,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 150,
+    "client_links": 1647,
+    "carried_streams": null,
+    "holding": [
+     "256 sessions",
+     "150 runs",
+     "1647 client links"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 256,
+    "room": {
+     "desktops": 96,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-665e7a76cac59f42",
+     "public_key": "n9NanouLzKW0muqfz6ooGREaH3uQA2b7YIVyc27qNHo"
+    }
+   },
+   {
+    "name": "n3",
+    "address": "10.0.0.11:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T11:52:01Z",
+    "seen_at": "2026-12-11T12:10:39Z",
+    "seen_ago_ms": 2145091,
+    "state": "gone",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 0,
+    "client_links": 0,
+    "carried_streams": null,
+    "holding": [
+     "276 sessions"
+    ],
+    "clock_offset_ms": -1,
+    "clock_skewed": false,
+    "sessions": 276,
+    "room": {
+     "desktops": 188,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-25971fba600e2b11",
+     "public_key": "9KPDlgShsQyOSVLJrFeD0-XXMSt-V6aTBTkFuvgHbE0"
+    }
+   },
+   {
+    "name": "n4",
+    "address": "10.0.0.14:8443",
+    "version": "0.1.0",
+    "schema_version": 52,
+    "started_at": "2026-12-11T12:07:46Z",
+    "seen_at": "2026-12-11T12:46:24Z",
+    "seen_ago_ms": 200,
+    "state": "serving",
+    "draining": false,
+    "drained_by": null,
+    "drained_at": null,
+    "runs": 178,
+    "client_links": 3324,
+    "carried_streams": null,
+    "holding": [
+     "334 sessions",
+     "178 runs",
+     "3324 client links"
+    ],
+    "clock_offset_ms": 0,
+    "clock_skewed": false,
+    "sessions": 334,
+    "room": {
+     "desktops": 68,
+     "encode_units": 144
+    },
+    "key": {
+     "id": "nk-02293ebfc3baf41f",
+     "public_key": "nhfFLZRjIfqzcNydMf58BzJUO24lAenZ5K8kSRFR5CI"
+    }
+   }
+  ],
+  "load_box": {
+   "terminals": {
+    "started": 1052,
+    "running": 271,
+    "ended": {
+     "salsa-dev: IO error: peer closed connection without sending TLS close_notify: https://docs": 216,
+     "salsa-dev: the server closed the connection (Some(1001), \"server shutting down\")": 368,
+     "salsa-dev: IO error: Connection reset by peer (os error 104): Connection reset by peer (os": 197
+    }
+   },
+   "fleet": {
+    "t": 3006.0,
+    "done": false,
+    "clients": 5000,
+    "enrolled": 5000,
+    "linked": 5000,
+    "down": 0,
+    "longest_down_ms": 0,
+    "worst_down_ms": 87065,
+    "links_made": 12121,
+    "reconnects": 7121,
+    "moved": 5455,
+    "dropped": 1666,
+    "tries_failed": 2814,
+    "worst_tries": 7,
+    "opens": 885,
+    "answered": 882,
+    "open_failed": 0,
+    "removed": 0,
+    "replaced": 0,
+    "errors": {
+     "connect": {
+      "count": 29,
+      "last": "fleet-1904: Connection refused (os error 111)"
+     },
+     "http_503": {
+      "count": 2774,
+      "last": "fleet-2470: answered 503"
+     },
+     "stream_upgrade": {
+      "count": 3,
+      "last": "fleet-200: WebSocket protocol error: No \"Connection: upgrade\" header"
+     },
+     "timeout": {
+      "count": 11,
+      "last": "fleet-726: timed out"
+     }
+    },
+    "last_drop": "fleet-4626: IO error: Connection reset by peer (os error 104)"
+   },
+   "runs": 814
+  }
+ },
+ "date": "2026-12-11",
+ "commit_nodes": "4ce4755cb (origin/main), drained nodes upgraded to 6aaa89da4"
+}

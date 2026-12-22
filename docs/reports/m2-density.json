@@ -1,0 +1,82 @@
+{
+  "format": 1,
+  "measured_at": "ece86ee6078602c7f539ae55b02c8fe8a43ab2a0",
+  "dirty": false,
+  "date": "2026-11-16",
+  "instance": {
+    "type": "m7i.4xlarge",
+    "vcpus": 16,
+    "memory_gib": 64,
+    "cpu": "Intel(R) Xeon(R) Platinum 8488C"
+  },
+  "results": {
+    "density": {
+      "sessions": 200,
+      "edge_pss_per_session_mb": 0.195,
+      "edge_idle_pss_mb": 12.723,
+      "terminal_session_pss_mb": {
+        "p50": 4.034,
+        "p99": 4.046,
+        "max": 4.048
+      },
+      "agent_session_pss_mb": {
+        "p50": 2.571,
+        "p99": 2.585,
+        "max": 2.591
+      },
+      "relay": {
+        "sessions": 4,
+        "mb": 256.0,
+        "seconds": 0.95,
+        "cpu_seconds": 4.47,
+        "vcpu_per_gbps": 2.183
+      },
+      "heavy": null
+    },
+    "lean": {
+      "display_processes": 0,
+      "adapter_cpu_pct": 1.7,
+      "adapter_pss_mb": 14.5,
+      "gateway_ms": {
+        "n": 564,
+        "p50": 0.16,
+        "p95": 0.22
+      },
+      "unacked_max": 2,
+      "fps": 15.2,
+      "wire_kbps": 7736.2,
+      "edge_cpu_pct": 1.1,
+      "probe_cpu_pct": 61.3,
+      "elapsed_ms": 32861
+    },
+    "full": {
+      "progressive_decode_ms": {
+        "n": 1000,
+        "p50": 19.936,
+        "p95": 22.858
+      },
+      "frame_mb": 70.6,
+      "fps": 32.3,
+      "forwarded": 1038,
+      "unacked_max": 2,
+      "frame_cpu_pct": 88.8,
+      "adapter_cpu_pct": 3.5,
+      "wire_kbps": 16536.3,
+      "elapsed_ms": 32123
+    },
+    "v": {
+      "encode_cpu_pct": 8.2,
+      "frame_cpu_pct": 0.2,
+      "gateway_ms": {
+        "n": 210,
+        "p50": 7.0,
+        "p95": 11.0
+      },
+      "frame_mb": 20.4,
+      "encode_pss_mb": 38.6,
+      "kbps": 81.9,
+      "frames": 561,
+      "elapsed_ms": 32756
+    }
+  }
+}

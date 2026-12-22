@@ -1,0 +1,31 @@
+[package]
+name = "salsa-codecs"
+description = "The browser's RDP codecs: salsa frame's IronRDP decoders compiled to WebAssembly, with Progressive split by tile for a pool of workers"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The decoders salsa frame runs (D12), at salsa frame's and the adapter's pins: the
+# gate's pt.codecs check compares them.
+ironrdp-graphics = "=0.11.0"
+ironrdp-pdu = "=0.11.0"
+# The AVC payloads' views, read by the parser the adapter and salsa frame use.
+salsa-h264.workspace = true
+# The same version as the flake's wasm-bindgen-cli; web/scripts/codecs.mjs checks it.
+wasm-bindgen.workspace = true
+
+[dev-dependencies]
+salsa-adapter.workspace = true
+salsa-frame.workspace = true
+salsa-ipc.workspace = true
+salsa-proto.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

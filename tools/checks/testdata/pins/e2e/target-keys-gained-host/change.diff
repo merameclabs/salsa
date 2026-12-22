@@ -1,0 +1,58 @@
+diff --git a/api/openapi.json b/api/openapi.json
+--- a/api/openapi.json
++++ b/api/openapi.json
+@@ -10611,7 +10611,8 @@
+         "additionalProperties": false,
+         "required": [
+           "name",
+-          "kind"
++          "kind",
++          "host"
+         ],
+         "description": "A target the caller may use.",
+         "properties": {
+@@ -10626,6 +10627,13 @@
+               "rdp"
+             ],
+             "description": "`ssh`, a terminal; `vnc` or `rdp`, a desktop."
++          },
++          "host": {
++            "type": [
++              "string",
++              "null"
++            ],
++            "description": "Its host, which a person who may use it sees beside its name: a TCP address's host, or a WebSocket URL's host (none of its path or query); null for a computer reached through its Salsa client, which has no address."
+           }
+         }
+       },
+@@ -10637,7 +10645,7 @@
+           "kind",
+           "files"
+         ],
+-        "description": "A target the caller may use, as `target_get` answers it: what a list says of it, and the file transfers it allows.",
++        "description": "A target the caller may use, as `target_get` answers it: its name and kind, as a list says them, and the file transfers it allows.",
+         "properties": {
+           "name": {
+             "type": "string",
+@@ -10693,6 +10701,7 @@
+         "required": [
+           "name",
+           "kind",
++          "host",
+           "opened_at"
+         ],
+         "description": "A target the caller opened, and may use.",
+@@ -10709,6 +10718,13 @@
+             ],
+             "description": "`ssh`, a terminal; `vnc` or `rdp`, a desktop."
+           },
++          "host": {
++            "type": [
++              "string",
++              "null"
++            ],
++            "description": "Its host, as `Target`'s."
++          },
+           "opened_at": {
+             "type": "string",
+             "format": "date-time",

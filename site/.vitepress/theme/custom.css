@@ -1,0 +1,23 @@
+/* Salsa's accent (the app's --salsa-color-accent family, web/app/src/ds/tokens.css) in place of
+   the default theme's indigo. Each pair holds 4.5:1 on its background. */
+:root {
+  --vp-c-brand-1: #b23c0b;
+  --vp-c-brand-2: #8f2f08;
+  --vp-c-brand-3: #b23c0b;
+  --vp-c-brand-soft: rgba(178, 60, 11, 0.14);
+  --vp-home-hero-name-color: #b23c0b;
+}
+
+.dark {
+  --vp-c-brand-1: #fb923c;
+  --vp-c-brand-2: #fdba74;
+  --vp-c-brand-3: #b23c0b;
+  --vp-c-brand-soft: rgba(251, 146, 60, 0.16);
+  --vp-home-hero-name-color: #fb923c;
+}
+
+/* The guides' pictures are of a light app: a hairline keeps their edge on a light page. */
+.vp-doc img {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+}

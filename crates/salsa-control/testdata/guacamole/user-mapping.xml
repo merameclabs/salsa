@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Guacamole's default authentication, in the shape its manual gives: each user, with the
+     connections they may use. -->
+<user-mapping>
+
+    <!-- One unnamed connection: Guacamole names it DEFAULT. -->
+    <authorize username="frank@example.com" password="5f4dcc3b5aa765d61d8327deb882cf99" encoding="md5">
+        <protocol>vnc</protocol>
+        <param name="hostname">kiosk.internal</param>
+        <param name="port">5901</param>
+        <param name="password">short</param>
+    </authorize>
+
+    <authorize username="grace" password="hunter2">
+        <connection name="Build &amp; test">
+            <protocol>ssh</protocol>
+            <param name="hostname">build.internal</param>
+            <param name="username">ci</param>
+            <param name="host-key">build.internal ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEaeeM/ilTcbn/RLr9b16yN9PvSW/DW3C0w0m7aBxJS/</param>
+            <param name="password"><![CDATA[<pa&ss word>]]></param>
+            <param name="font-name">Fira Code</param>
+        </connection>
+        <connection name="Windows">
+            <protocol>rdp</protocol>
+            <param name="hostname">win.internal</param>
+            <param name="username">grace</param>
+            <param name="password">${GUAC_PASSWORD}</param>
+            <param name="cert-fingerprints">sha1:00112233445566778899aabbccddeeff00112233,sha256:27:09:1f:7b:53:35:0c:aa:e2:22:ce:7d:71:62:8b:33:ba:94:d8:9c:42:78:52:cc:4d:0a:e7:47:5c:1c:0f:76</param>
+            <param name="enable-drive">true</param>
+            <param name="drive-path">/var/drive</param>
+        </connection>
+    </authorize>
+
+    <authorize username="heidi" password="pw">
+        <!-- The same connection as grace's: one target, which both may use. -->
+        <connection name="Build &amp; test">
+            <protocol>ssh</protocol>
+            <param name="hostname">build.internal</param>
+            <param name="username">ci</param>
+            <param name="host-key">build.internal ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEaeeM/ilTcbn/RLr9b16yN9PvSW/DW3C0w0m7aBxJS/</param>
+            <param name="password"><![CDATA[<pa&ss word>]]></param>
+            <param name="font-name">Fira Code</param>
+        </connection>
+        <!-- Another connection of the same name: a second target. -->
+        <connection name="Windows">
+            <protocol>rdp</protocol>
+            <param name="hostname">win2.internal</param>
+            <param name="security">tls</param>
+            <param name="cert-fingerprints">27091f7b53350caae222ce7d71628b33ba94d89c427852cc4d0ae7475c1c0f76</param>
+        </connection>
+    </authorize>
+
+</user-mapping>

@@ -1,0 +1,35 @@
+# Salsa's dev shell on a runner: Nix, then the flake's shell (flake.nix), realized once, so that the
+# steps after it run their commands as a contributor does, with `nix develop -c`. The checkout
+# comes first: this action and the flake are read from it.
+#
+# The shell's closure is about 9 GB. Most of it comes from cache.nixos.org; what the flake patches
+# (FreeRDP's shadow server, MIT's KDC) is built here, in each job that uses the shell. The Nix
+# store isn't cached: with cargo's target directories it would not fit a repository's 10 GB of
+# Actions caches, and cargo's save more time.
+name: dev shell
+description: Installs Nix and realizes the flake's dev shell, for steps that run `nix develop -c`.
+
+inputs:
+  free-disk:
+    description: Remove what the runner image comes with and the build doesn't use, before a cargo build of the workspace.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # The dev shell's Nix closure and cargo's build don't fit beside what the runner image comes with.
+    - name: Free disk space
+      if: inputs.free-disk == 'true'
+      shell: bash
+      run: |
+        df -h /
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+          /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+        sudo docker image prune --all --force >/dev/null
+        df -h /
+
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+    - name: Realize the dev shell
+      shell: bash
+      run: nix develop -c true

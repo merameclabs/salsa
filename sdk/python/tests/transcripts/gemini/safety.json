@@ -1,0 +1,70 @@
+{
+ "vendor": "gemini",
+ "source": "docs: https://aistudio.google.com/docs/computer-use (2026-11-20)",
+ "notes": "The same step, its click carrying safety_decision require_confirmation.",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/v1beta/interactions",
+   "status": 200,
+   "response": {
+    "id": "int_1",
+    "object": "interaction",
+    "status": "requires_action",
+    "model": "gemini-4-hydrogen",
+    "created": "2026-11-20T10:00:01Z",
+    "updated": "2026-11-20T10:00:01Z",
+    "steps": [
+     {
+      "type": "function_call",
+      "id": "fc_1",
+      "name": "click",
+      "arguments": {
+       "x": 500,
+       "y": 500,
+       "intent": "Focus the window in the middle.",
+       "safety_decision": {
+        "decision": "require_confirmation",
+        "explanation": "The model wants to type into a terminal."
+       }
+      }
+     },
+     {
+      "type": "function_call",
+      "id": "fc_2",
+      "name": "type",
+      "arguments": {
+       "text": "salsa",
+       "press_enter": true,
+       "intent": "Type the word."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1beta/interactions",
+   "status": 200,
+   "response": {
+    "id": "int_2",
+    "object": "interaction",
+    "status": "completed",
+    "model": "gemini-4-hydrogen",
+    "created": "2026-11-20T10:00:02Z",
+    "updated": "2026-11-20T10:00:02Z",
+    "steps": [
+     {
+      "type": "model_output",
+      "content": [
+       {
+        "type": "text",
+        "text": "Done."
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

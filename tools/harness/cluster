@@ -1,0 +1,738 @@
+#!/usr/bin/env python3
+"""cluster: `just dev-cluster`'s nodes and front. `just dev-ssh` and `just
+dev-login` run it in place of their one `salsa serve` when `just dev-cluster` asks for N nodes; see
+README.md in this directory ("A cluster: just dev-cluster").
+
+  cluster serve --nodes N --state DIR [--ports P1,P2,…] --front PORT --config FILE [--merge TOML] [--dev]
+                [--public-url URL] [--web-root DIR] [--front-log FILE] [--urls] -- [SALSA SERVE'S OTHER ARGS…]
+  cluster where [--login] [NODE]     where NODE (1…N, or `front`; default 1) is, as JSON
+  cluster signal [--login] NODE KILL|STOP|CONT
+                                     the signal to every process of NODE's salsa serve at once
+
+`serve` runs N `salsa serve` of this checkout, each a node of one instance:
+- **Node 1** is the recipe's own: its state directory DIR (where the recipe's CLIs wrote the
+  targets, users and secrets), its port P1, and its store, DIR/salsa.db, which every node shares
+  (`[store] path`); or, when FILE has `[store] url` (SALSA_DEV_STORE=postgres), that Postgres
+  database, every node's, so that the nodes share no file at all.
+- **Node I** (2…N) has a state directory of its own, DIR's name with `-nodeI` before the slot's
+  suffix (`salsa-node2-slot1`), and its port PI. It starts once node 1's salsa serve has printed
+  its `listening` line, and joins the instance as an operator's node does: `salsa
+  node token` on node 1, then `salsa serve --join TOKEN` on a new state directory, which takes the instance's keys, its certificate
+  and its vault. A state directory that holds node 1's instance key already (an earlier run's,
+  on the same store) starts as it is; any other is made new first.
+- Each node's config is FILE (with `--merge TOML`, SALSA_DEV_TOML's file merged in) with `[store]
+  path` (unless FILE has `[store] url`) and `[node] name = "nI"`, and its own file witness (the witness's path with `.nodeI` for
+  I > 1); both are read again at each start. With `--urls` each node has a URL
+  of its own too, `[node] url = "https://nI.localhost:PI"`: a browser resolves `nI.localhost` to
+  the loopback address itself, and a session's page connects straight to its node there.
+- **The ports.** Without `--ports`, each node's is the cluster's own pick, held from it (bound,
+  not listening: tools/held_port.py) until the node's first start takes the sockets, as a service
+  manager passes them (LISTEN_FDS); a restart binds the port the last one let go. A caller that
+  needs the front's port before the cluster starts (the public URL, an IdP's redirect URI) holds
+  it (`held_port.py hold`, the e2e suite's `heldPort()`) and starts the cluster through
+  `held_port.py exec --port PORT --`, or `HeldPort.popen`: the front takes the socket passed to it
+  (LISTEN_FDS) and never binds the port itself. With no socket passed it binds PORT, as with
+  `--ports` each node binds its own (`just dev-cluster`'s fixed ports).
+- **The front**, on PORT, sends each new connection to the next node in turn, as a load balancer
+  does (a node that refuses the connection is skipped, and one whose `/readyz` says 503, a drained
+  node, is passed over while another is ready: cluster-drain). In login mode the public URL is the
+  front's, and every node answers for it alone.
+- `just dev-restart --node I [--kill] [--bin DIR]` restarts node I, as `dev-restart` restarts
+  `dev-ssh`'s server: through `dev-serve.pid`, `dev-restart` and `dev-restart.bin` in its state
+  directory.
+- **A node removed** (`salsa node remove nI`) stops, exit 3, and the others
+  run on: its state directory gets `dev-removed`. `just dev-restart --node I` then joins it again
+  as an operator would (a new token from node 1, a new state directory of the same path and name),
+  through `dev-rejoin` there.
+- **A node that ends unasked** (a `kill -9` of its `salsa serve`, a crash)
+  stays down while another node runs: the others give it up after 15 s, as they would a machine
+  that died. Its state directory gets `dev-down`, and `just dev-restart --node I` starts it again
+  on it (through `dev-start` there), as an operator restarts a node.
+- The `salsa` it runs is $SALSA_BIN when that is set (the checks' release build: `cluster.walk`,
+  `cluster.e2e`), else this checkout's target/debug/salsa.
+- With `--front-log FILE`, the front writes a JSON line there for each connection it sends on:
+  {"t": its time, "client": the client's port, "node": "nI"}, so that a failure through the front
+  names the node that answered it (`cluster nodes-during FILE START END`).
+- It writes DIR/dev-cluster.json (what `where` reads), prints each node's URL and state directory
+  and the front's URL, then `cluster: ready: …` once every node's salsa serve has printed its
+  `listening` line (not once its port accepts: a held socket does before salsa serve runs); it
+  prefixes each node's log lines with `[nI]`, and stops every node when it is stopped (SIGTERM or
+  SIGINT) or when every node has ended unasked (with the last one's status).
+
+`signal` sends the signal to every process of node NODE's `salsa serve` at once:
+its supervisor, edge, keys process, dialer, adapters and runners, each in a process group of its own,
+all in the session the cluster started it in. KILL is the node's machine dying (a kill -9 of `salsa
+serve` alone leaves its edge to stop cleanly, its sessions closed `shutdown` by itself, and the
+node listed stopped), STOP its machine standing still and CONT its going on. It prints what it
+signalled.
+
+`listed NAME --state-dir DIR` exits 0 when `salsa node list` (through the node whose state directory is
+DIR) lists node NAME as running: serving, draining or drained, not gone. `just dev-restart --node I`
+waits for it.
+
+`nodes-during FILE START END` reads a `--front-log` and prints, for the connections the front sent on
+between START and END (seconds since the epoch), how many each node took, and the last few, as a
+check's log ends with them when a test or a step through the front failed.
+
+`where` prints {"node", "url", "port", "state_dir", "agent_file", "public_url", "resolve"} of the
+running cluster's NODE (`just dev-cluster`'s, or with --login `just dev-cluster --login`'s): the
+harness's --node reads it. `resolve` is what a client gives to reach that node at the public URL in
+login mode (`localhost:FRONT=127.0.0.1:PI`), else null. It exits 1 when no cluster runs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import selectors
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+DESCRIPTION = "dev-cluster.json"
+
+# tools/held_port.py: the nodes' ports, held from the pick until each node takes its own.
+sys.path.insert(0, str(ROOT / "tools"))
+import held_port
+
+
+def salsa_bin() -> str:
+    """The `salsa` the nodes run: $SALSA_BIN (a check's release build), else this checkout's debug build."""
+    return os.environ.get("SALSA_BIN") or str(ROOT / "target/debug/salsa")
+
+
+# The states `salsa node list` names (AdminNode's `state`): every one but `gone` is a node that runs.
+LIVE_STATES = ("serving", "draining", "drained")
+
+
+def listed(state: Path, name: str, salsa: str | None = None) -> bool:
+    """Whether `salsa node list` (on the instance whose node has state directory STATE) lists node
+    NAME as running: serving, draining or drained (a drained node starts again drained). What `just
+    dev-restart --node I` waits for, and the drain check asks of a drained node started again."""
+    try:
+        p = subprocess.run([salsa or salsa_bin(), "node", "list", "--json", "--state-dir", str(state)],
+                           capture_output=True, text=True, timeout=20)
+        nodes = json.loads(p.stdout)["nodes"] if p.returncode == 0 else []
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
+        return False
+    return any(n.get("name") == name and n.get("state") in LIVE_STATES for n in nodes)
+
+
+def node_state(state: Path, i: int) -> Path:
+    """Node I's state directory: node 1's is DIR; DIR's name with -nodeI before `-slotN`."""
+    if i == 1:
+        return state
+    name = state.name
+    slot = os.environ.get("SALSA_SLOT")
+    suffix = f"-slot{slot}" if slot and name.endswith(f"-slot{slot}") else ""
+    base = name[: len(name) - len(suffix)] if suffix else name
+    return state.with_name(f"{base}-node{i}{suffix}")
+
+
+def own_url(i: int, port: int) -> str:
+    """Node I's own public URL with `--urls`: a name of its own, `nI.localhost`,
+    which a browser resolves to the loopback address itself, on its port."""
+    return f"https://n{i}.localhost:{port}"
+
+
+def node_config(base_text: str, store: Path, i: int, url: str | None = None) -> str:
+    """FILE as node I takes it: its `[store]`, `[node]` (with URL, `[node] url`) and own file
+    witness. A `[store] url` that FILE has already (SALSA_DEV_STORE=postgres: tools/harness/dev-store)
+    is every node's as it is."""
+    parsed = tomllib.loads(base_text)
+    if "node" in parsed:
+        raise SystemExit("cluster: the config already has [node]: dev-cluster writes it")
+    postgres = "url" in parsed.get("store", {})
+    if "store" in parsed and not postgres:
+        raise SystemExit("cluster: the config already has [store] path: dev-cluster writes it")
+    text = base_text
+    if i > 1:
+        for w in parsed.get("witness", []):
+            if w.get("kind") == "file" and w.get("path"):
+                old = json.dumps(w["path"])
+                text = text.replace(old, json.dumps(w["path"] + f".node{i}"))
+    own_store = "" if postgres else f"[store]\npath = {json.dumps(str(store))}\n\n"
+    own_url_line = f"url = {json.dumps(url)}\n" if url else ""
+    return text.rstrip("\n") + "\n\n" + own_store + f"[node]\nname = \"n{i}\"\n" + own_url_line
+
+
+def instance_key(state: Path) -> bytes | None:
+    try:
+        return (state / "keys/instance.key").read_bytes()
+    except OSError:
+        return None
+
+
+def join_token(state: Path) -> str:
+    """A join token from node 1, whose state directory is STATE. Node 1 listens before its start
+    has written its row in the store (a fresh store has none yet): until then, within a minute,
+    the token is asked for again."""
+    deadline = time.monotonic() + 60
+    while True:
+        p = subprocess.run([salsa_bin(), "node", "token", "--json", "--state-dir", str(state)],
+                           capture_output=True, text=True)
+        if p.returncode == 0:
+            return json.loads(p.stdout)["token"]
+        if "no node has started" not in p.stderr or time.monotonic() > deadline:
+            raise SystemExit(f"cluster: salsa node token on node 1: {(p.stderr or p.stdout).strip()}")
+        time.sleep(0.2)
+
+
+class Front:
+    """A TCP front: each new connection goes to the next node in turn; one that refuses is skipped,
+    and one whose `GET /readyz` doesn't answer 200 (a drained node) is tried only
+    after every node that does, as a load balancer's health check passes it over."""
+
+    READY_EVERY = 0.5
+
+    def __init__(self, port: int, to: list[int], log: Path | None = None, server: socket.socket | None = None):
+        """On SERVER, a listening socket of PORT (a held one's: `activated`), else on PORT bound
+        here; PORT 0 is any free port, which `self.port` names."""
+        self.to, self.next = to, 0
+        self.server = server or socket.create_server(("127.0.0.1", port), reuse_port=False)
+        self.port = self.server.getsockname()[1]
+        self.lock = threading.Lock()
+        # --front-log: a line for each connection sent on, the node that took it named.
+        self.log = open(log, "a", buffering=1) if log else None
+        self.ready = [True] * len(to)
+        threading.Thread(target=self.watch_ready, daemon=True).start()
+
+    def watch_ready(self) -> None:
+        """Reads each node's `/readyz` every READY_EVERY s: what pick() skips."""
+        import ssl
+        import urllib.error
+        import urllib.request
+        context = ssl._create_unverified_context()
+        while True:
+            for i, port in enumerate(self.to):
+                try:
+                    with urllib.request.urlopen(f"https://127.0.0.1:{port}/readyz", timeout=2,
+                                                context=context) as answer:
+                        ready = answer.status == 200
+                except urllib.error.HTTPError:
+                    ready = False
+                except OSError:
+                    # Not listening (stopped, or starting): pick() skips it as it refuses.
+                    ready = True
+                if ready != self.ready[i]:
+                    say(f"front: node {i + 1} {'ready' if ready else 'not ready (/readyz): passed over'}")
+                self.ready[i] = ready
+            time.sleep(self.READY_EVERY)
+
+    def serve_forever(self) -> None:
+        while True:
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.relay, args=(client,), daemon=True).start()
+
+    def pick(self) -> tuple[socket.socket, int] | None:
+        """The next node that takes the connection: its socket and its number (1…N)."""
+        with self.lock:
+            start = self.next
+            self.next = (self.next + 1) % len(self.to)
+        order = [(start + k) % len(self.to) for k in range(len(self.to))]
+        ready = [i for i in order if self.ready[i]]
+        for i in ready + [i for i in order if i not in ready]:
+            try:
+                return socket.create_connection(("127.0.0.1", self.to[i]), timeout=5), i + 1
+            except OSError:
+                continue
+        return None
+
+    def note(self, client: socket.socket, node: int | None) -> None:
+        if self.log is None:
+            return
+        try:
+            port = client.getpeername()[1]
+        except OSError:
+            port = None
+        with self.lock:
+            if self.log is None:  # closed meanwhile
+                return
+            self.log.write(json.dumps({"t": round(time.time(), 3), "client": port,
+                                       "node": f"n{node}" if node else None}) + "\n")
+
+    def relay(self, client: socket.socket) -> None:
+        picked = self.pick()
+        self.note(client, picked[1] if picked else None)
+        if picked is None:
+            client.close()
+            return
+        upstream = picked[0]
+        upstream.settimeout(None)
+        sel = selectors.DefaultSelector()
+        sel.register(client, selectors.EVENT_READ, upstream)
+        sel.register(upstream, selectors.EVENT_READ, client)
+        open_ = 2
+        try:
+            while open_:
+                for key, _ in sel.select():
+                    src, dst = key.fileobj, key.data
+                    try:
+                        data = src.recv(65536)
+                    except OSError:
+                        data = b""
+                    if data:
+                        try:
+                            dst.sendall(data)
+                        except OSError:
+                            return
+                    else:
+                        sel.unregister(src)
+                        open_ -= 1
+                        try:
+                            dst.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
+        finally:
+            client.close()
+            upstream.close()
+
+    def close(self) -> None:
+        self.server.close()
+        if self.log is not None:
+            with self.lock:
+                self.log.close()
+                self.log = None
+
+
+def activated(port: int) -> socket.socket | None:
+    """The listening socket of PORT that started this process as a service manager starts one
+    (LISTEN_FDS and LISTEN_PID, `held_port.py exec`: fd 3, TCP, then 4, UDP, which the front has no
+    use for), or None when none was passed. The variables go from the environment, so that no node
+    or CLI started from here reads them."""
+    fds, pid = os.environ.pop("LISTEN_FDS", None), os.environ.pop("LISTEN_PID", None)
+    os.environ.pop("LISTEN_FDNAMES", None)
+    if fds is None or pid != str(os.getpid()):
+        return None
+    for fd in range(4, 3 + int(fds)):
+        os.close(fd)
+    server = socket.socket(fileno=3)
+    got = server.getsockname()[1]
+    if server.type != socket.SOCK_STREAM or got != port:
+        raise SystemExit(f"cluster: the socket passed to the front (fd 3) is on port {got}, not --front {port}")
+    return server
+
+
+def nodes_during(log: Path, start: float, end: float, last: int = 5) -> str:
+    """What `--front-log` LOG says of the connections sent on from START to END: how many each node
+    took, and the last LAST of them, as lines for a failure's log."""
+    took: dict[str, int] = {}
+    seen: list[dict] = []
+    try:
+        lines = log.read_text().splitlines()
+    except OSError as e:
+        return f"cluster: the front's log {log} can't be read: {e}"
+    for line in lines:
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        if not start <= c.get("t", 0) <= end:
+            continue
+        node = c.get("node") or "none (every node refused it)"
+        took[node] = took.get(node, 0) + 1
+        seen.append(c)
+    if not seen:
+        return f"cluster: the front sent no connection on from {clock(start)} to {clock(end)}"
+    out = [f"cluster: the front's connections from {clock(start)} to {clock(end)}: " +
+           ", ".join(f"{n} took {k}" for n, k in sorted(took.items()))]
+    for c in seen[-last:]:
+        out.append(f"cluster:   {clock(c['t'])} the client's port {c.get('client')}: {c.get('node') or 'no node took it'}")
+    return "\n".join(out)
+
+
+def clock(t: float) -> str:
+    """T (seconds since the epoch) as the local time of day, to the millisecond, as the logs' lines read."""
+    return time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(round(t * 1000)) % 1000:03d}"
+
+
+class Node:
+    def __init__(self, i: int, state: Path, port: int, args, serve_args: list[str], store: Path,
+                 held: held_port.HeldPort | None = None):
+        self.i, self.state, self.port, self.args = i, state, port, args
+        # Its port's sockets, held until its first start takes them (no --ports).
+        self.held = held
+        self.serve_args, self.store = serve_args, store
+        self.proc: subprocess.Popen | None = None
+        self.pidfile = state / "dev-serve.pid"
+        self.restart = state / "dev-restart"
+        # Its first start's --join, when it joins the instance.
+        self.join: str | None = None
+        # An admin removed it: it waits for dev-rejoin.
+        self.removed = False
+        # It ended unasked: it waits for dev-start.
+        self.down = False
+        # Its salsa serve said it listens (its `listening` line), since its last start. Not a
+        # connect to its port: a held socket accepts one before salsa serve has started at all.
+        self.listening = threading.Event()
+
+    def command(self) -> list[str]:
+        bin_, web_root = salsa_bin(), self.args.web_root
+        restart_bin = self.state / "dev-restart.bin"
+        if restart_bin.exists() and restart_bin.read_text().strip():
+            bindir = Path(restart_bin.read_text().strip())
+            bin_ = str(bindir / "salsa")
+            if (bindir / "dist/app/index.html").exists():
+                web_root = str(bindir / "dist")
+            say(f"[n{self.i}] salsa serve: {bin_}, web root {web_root} (just dev-restart --node {self.i} --bin {bindir})")
+        config = self.state / "dev-cluster.toml"
+        base = Path(self.args.config).read_text()
+        if self.args.merge:
+            # SALSA_DEV_TOML's file, merged again at each start, as dev-ssh's restart does.
+            base = subprocess.run([sys.executable, "-I", str(HERE / "dev-config"), "merge", self.args.config,
+                                   self.args.merge], check=True, capture_output=True, text=True).stdout
+        url = own_url(self.i, self.port) if self.args.urls else None
+        config.write_text(node_config(base, self.store, self.i, url))
+        cmd = [bin_, "serve"]
+        if self.args.dev:
+            cmd.append("--dev")
+        cmd += ["--listen", f"127.0.0.1:{self.port}"]
+        if self.args.public_url:
+            cmd += ["--public-url", self.args.public_url]
+        cmd += ["--state-dir", str(self.state)]
+        if web_root:
+            cmd += ["--web-root", web_root]
+        cmd += ["--config", str(config)] + self.serve_args
+        if self.join:
+            cmd += ["--join", self.join]
+            self.join = None
+        # salsa serve's pid first, for dev-restart and the stop: the wrapper becomes it.
+        return ["sh", "-c", 'echo $$ >"$0" && exec "$@"', str(self.pidfile)] + cmd
+
+    def start(self) -> None:
+        self.restart.unlink(missing_ok=True)
+        self.down = False
+        (self.state / "dev-down").unlink(missing_ok=True)
+        (self.state / "dev-start").unlink(missing_ok=True)
+        # The first start on the held sockets (LISTEN_FDS); the others bind the port themselves.
+        popen = self.held.popen if self.held else subprocess.Popen
+        self.listening.clear()
+        self.proc = popen(self.command(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          stdin=subprocess.DEVNULL, start_new_session=True)
+        for stream, out in ((self.proc.stdout, sys.stdout), (self.proc.stderr, sys.stderr)):
+            threading.Thread(target=self.pump, args=(stream, out), daemon=True).start()
+
+    def pump(self, stream, out) -> None:
+        for raw in stream:
+            line = raw.decode(errors="replace").rstrip("\n")
+            event = None
+            if out is sys.stdout and line.startswith("{"):
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    event = None
+                if isinstance(event, dict) and event.get("event") == "listening":
+                    line = (f"node {self.i} (n{self.i}): {event.get('url')}, state directory {self.state} "
+                            f"(pid {event.get('pid')})")
+            print(f"[n{self.i}] {line}", file=out, flush=True)
+            if out is sys.stdout and isinstance(event, dict) and event.get("event") == "listening":
+                self.listening.set()
+
+    def stop(self, sig=signal.SIGTERM) -> None:
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.proc.send_signal(sig)
+            except ProcessLookupError:
+                pass
+
+
+# `salsa serve`'s exit status when an admin removed its node (salsa_ipc::EXIT_REMOVED).
+EXIT_REMOVED = 3
+
+
+def rejoin(node: Node, state: Path) -> None:
+    """Joins a removed node again, as an operator would: a new state directory (at the same path)
+    and a new token from node 1."""
+    shutil.rmtree(node.state, ignore_errors=True)
+    node.state.mkdir(mode=0o700, parents=True)
+    # Its file witness holds the removed node's anchors, which the new one's log lacks.
+    for w in tomllib.loads(Path(node.args.config).read_text()).get("witness", []):
+        if w.get("kind") == "file" and w.get("path"):
+            Path(w["path"] + f".node{node.i}").unlink(missing_ok=True)
+    node.join = join_token(state)
+    node.removed = False
+    say(f"[n{node.i}] joins the instance again: salsa node token on node 1, salsa serve --join TOKEN on a new "
+        f"{node.state}")
+    node.start()
+
+
+def say(line: str) -> None:
+    print(line, flush=True)
+
+
+def describe(dev: bool, public_url: str | None, front: int, nodes: list[tuple[int, Path]],
+             urls: bool = False) -> dict:
+    """DIR/dev-cluster.json: the front on port FRONT and NODES' (port, state directory), node 1
+    first, and with URLS each node's own URL (`own_url`). What `where` and `salsa-dev mcp call
+    --node` read; a check writes it for nodes of its own."""
+    return {
+        "mode": "dev" if dev else "login",
+        "public_url": public_url,
+        "front": {"url": public_url or f"https://127.0.0.1:{front}", "port": front},
+        "nodes": [{"node": i, "name": f"n{i}", "url": f"https://127.0.0.1:{port}", "port": port,
+                   "state_dir": str(state)} | ({"own_url": own_url(i, port)} if urls else {})
+                  for i, (port, state) in enumerate(nodes, 1)],
+    }
+
+
+def serve(a) -> int:
+    state = Path(a.state).resolve()
+    front_socket = activated(a.front)
+    if not 2 <= a.nodes <= 9:
+        raise SystemExit("cluster: --nodes is 2 to 9")
+    if a.ports is None:
+        held = [held_port.hold() for _ in range(a.nodes)]
+        ports = [h.port for h in held]
+    else:
+        held = [None] * a.nodes
+        ports = [int(p) for p in a.ports.split(",")]
+        if len(ports) != a.nodes:
+            raise SystemExit("cluster: --ports names as many ports as --nodes")
+    store = state / "salsa.db"
+    serve_args = a.rest[1:] if a.rest[:1] == ["--"] else a.rest
+    nodes = [Node(i + 1, node_state(state, i + 1), ports[i], a, serve_args, store, held[i]) for i in range(a.nodes)]
+    for node in nodes[1:]:
+        node.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # A run starts every node on this checkout's build, as dev-ssh starts node 1: the binary an
+        # earlier run's `just dev-restart --node I --bin DIR` left is that run's alone.
+        (node.state / "dev-restart.bin").unlink(missing_ok=True)
+    description = describe(a.dev, a.public_url, a.front, [(n.port, n.state) for n in nodes], a.urls)
+    front_url = description["front"]["url"]
+    stopping = threading.Event()
+
+    def on_signal(signum, _frame):
+        stopping.set()
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+    front = Front(a.front, ports, Path(a.front_log) if a.front_log else None, front_socket)
+    threading.Thread(target=front.serve_forever, daemon=True).start()
+    (state / DESCRIPTION).write_text(json.dumps(description, indent=2) + "\n")
+    status = 0
+    try:
+        nodes[0].start()
+        deadline = time.monotonic() + 120
+        while not nodes[0].listening.wait(0.1):
+            if nodes[0].proc.poll() is not None or stopping.is_set():
+                return nodes[0].proc.returncode or 1
+            if time.monotonic() > deadline:
+                say("cluster: node 1 didn't listen within 120 s")
+                return 1
+        for node in nodes[1:]:
+            if instance_key(node.state) is None or instance_key(node.state) != instance_key(state):
+                shutil.rmtree(node.state, ignore_errors=True)
+                node.state.mkdir(mode=0o700, parents=True)
+                node.join = join_token(state)
+                say(f"[n{node.i}] joins the instance: salsa node token on node 1, salsa serve --join TOKEN "
+                    f"on a new {node.state}")
+            node.start()
+        say(f"front: {front_url} sends each new connection to the next of nodes 1-{a.nodes} "
+            f"(127.0.0.1:{a.front}){'; the public URL' if a.public_url else ''}")
+        url = tomllib.loads(Path(a.config).read_text()).get("store", {}).get("url")
+        shared = f"{url}, every node's ([store] url: Postgres)" if url else f"{store}, every node's ([store] path)"
+        say(f"the store: {shared}; `salsa node list --state-dir {state}`")
+        deadline = time.monotonic() + 120
+        while not all(n.listening.is_set() for n in nodes):
+            if stopping.is_set():
+                break
+            ended = [n for n in nodes if not n.listening.is_set() and n.proc.poll() is not None]
+            if ended:
+                say(f"cluster: {', '.join(f'n{n.i}' for n in ended)} ended (exit "
+                    f"{', '.join(str(n.proc.returncode) for n in ended)}) before it listened")
+                return 1
+            if time.monotonic() > deadline:
+                say(f"cluster: not every node listened within 120 s: "
+                    f"{', '.join(f'n{n.i}' for n in nodes if not n.listening.is_set())}")
+                return 1
+            time.sleep(0.1)
+        else:
+            say(f"cluster: ready: nodes 1-{a.nodes} listen, the front at {front_url}")
+        while not stopping.is_set():
+            for node in nodes:
+                code = node.proc.poll()
+                if code is None:
+                    continue
+                if node.removed:
+                    if (node.state / "dev-rejoin").exists():
+                        rejoin(node, state)
+                    continue
+                if code == EXIT_REMOVED:
+                    node.removed = True
+                    (node.state / "dev-removed").write_text("salsa node remove\n")
+                    say(f"[n{node.i}] salsa serve ended (exit {code}): node {node.i} was removed from the instance; "
+                        f"the other nodes run on. `just dev-restart --node {node.i}` joins it again with a new token")
+                    continue
+                if node.restart.exists():
+                    why = node.restart.read_text().strip()
+                    say(f"[n{node.i}] salsa serve stopped ({why}, exit {code}): starting node {node.i} again on {node.state}")
+                    node.start()
+                    continue
+                if node.down:
+                    if (node.state / "dev-start").exists():
+                        say(f"[n{node.i}] starting node {node.i} again on {node.state} (just dev-restart)")
+                        node.start()
+                    continue
+                if all(n is node or n.down or n.removed or n.proc.poll() is not None for n in nodes):
+                    say(f"[n{node.i}] salsa serve ended (exit {code}), and no other node runs: stopping the cluster")
+                    status = code or 1
+                    stopping.set()
+                    break
+                node.down = True
+                (node.state / "dev-down").write_text(f"exit {code}\n")
+                say(f"[n{node.i}] salsa serve ended (exit {code}): the other nodes run on, and give node {node.i} up "
+                    f"after 15 s. `just dev-restart --node {node.i}` starts it again")
+            time.sleep(0.1)
+    finally:
+        front.close()
+        for node in nodes:
+            node.stop()
+        deadline = time.monotonic() + 10
+        for node in nodes:
+            while node.proc and node.proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if node.proc and node.proc.poll() is None:
+                say(f"[n{node.i}] salsa serve didn't stop within 10 s of SIGTERM: SIGKILL")
+                node.stop(signal.SIGKILL)
+                node.proc.wait()
+            node.pidfile.unlink(missing_ok=True)
+            node.restart.unlink(missing_ok=True)
+        (state / DESCRIPTION).unlink(missing_ok=True)
+    return status
+
+
+def recipe_state(login: bool, env=os.environ) -> Path:
+    """The recipe's state directory, where DIR/dev-cluster.json is, as ENV's XDG_STATE_HOME and
+    SALSA_SLOT name it."""
+    base = Path(env.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    slot = env.get("SALSA_SLOT")
+    return base / (("salsa-login" if login else "salsa") + (f"-slot{slot}" if slot else ""))
+
+
+def where(a) -> int:
+    path = recipe_state(a.login) / DESCRIPTION
+    try:
+        d = json.loads(path.read_text())
+    except (OSError, ValueError):
+        recipe = "just dev-cluster --login" if a.login else "just dev-cluster"
+        print(f"cluster: no {recipe} runs in this checkout ({path} is missing)", file=sys.stderr)
+        return 1
+    if a.node == "front":
+        out = {"node": "front", "url": d["front"]["url"], "port": d["front"]["port"], "state_dir": None,
+               "agent_file": None, "public_url": d["public_url"], "resolve": None}
+    else:
+        try:
+            n = d["nodes"][int(a.node) - 1]
+            assert int(a.node) >= 1
+        except (ValueError, IndexError, AssertionError):
+            print(f"cluster: no node {a.node}: 1 to {len(d['nodes'])}, or front", file=sys.stderr)
+            return 1
+        resolve = None
+        url = n["url"]
+        if d["public_url"]:
+            authority = d["public_url"].split("://", 1)[1]
+            resolve = f"{authority}=127.0.0.1:{n['port']}"
+            url = d["public_url"]
+        out = {"node": n["node"], "url": url, "port": n["port"], "state_dir": n["state_dir"],
+               "agent_file": str(Path(n["state_dir"]) / "dev-agent.json") if d["mode"] == "dev" else None,
+               "public_url": d["public_url"], "resolve": resolve} | ({"own_url": n["own_url"]} if "own_url" in n else {})
+    print(json.dumps(out))
+    return 0
+
+
+def node_signal(a) -> int:
+    """`signal`: SIG to every process in the session of node NODE's salsa serve."""
+    path = recipe_state(a.login) / DESCRIPTION
+    try:
+        d = json.loads(path.read_text())
+        n = d["nodes"][int(a.node) - 1]
+        assert int(a.node) >= 1
+    except (OSError, ValueError, IndexError, AssertionError):
+        print(f"cluster: no node {a.node} of a running just dev-cluster{' --login' if a.login else ''}",
+              file=sys.stderr)
+        return 1
+    try:
+        sid = int((Path(n["state_dir"]) / "dev-serve.pid").read_text().strip())
+    except (OSError, ValueError):
+        print(f"cluster: node {a.node} has no salsa serve running", file=sys.stderr)
+        return 1
+    sig = getattr(signal, f"SIG{a.signal}")
+    hit = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path(f"/proc/{entry}/stat").read_text()
+        except OSError:
+            continue
+        # The fields after the command's closing parenthesis: state, ppid, pgrp, session.
+        fields = stat[stat.rindex(")") + 2:].split()
+        if int(fields[3]) == sid:
+            try:
+                os.kill(int(entry), sig)
+                hit.append(int(entry))
+            except ProcessLookupError:
+                pass
+    if not hit:
+        print(f"cluster: node {a.node}'s salsa serve (session {sid}) has no process left", file=sys.stderr)
+        return 1
+    print(json.dumps({"node": int(a.node), "signal": a.signal, "session": sid, "pids": sorted(hit)}))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="cluster", description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve")
+    s.add_argument("--nodes", type=int, required=True)
+    s.add_argument("--state", required=True)
+    s.add_argument("--ports")
+    s.add_argument("--front", type=int, required=True)
+    s.add_argument("--config", required=True)
+    s.add_argument("--merge")
+    s.add_argument("--dev", action="store_true")
+    s.add_argument("--public-url")
+    s.add_argument("--web-root")
+    s.add_argument("--front-log")
+    s.add_argument("--urls", action="store_true")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    w = sub.add_parser("where")
+    w.add_argument("--login", action="store_true")
+    w.add_argument("node", nargs="?", default="1")
+    g = sub.add_parser("signal")
+    g.add_argument("--login", action="store_true")
+    g.add_argument("node")
+    g.add_argument("signal", choices=["KILL", "STOP", "CONT"])
+    li = sub.add_parser("listed")
+    li.add_argument("name")
+    li.add_argument("--state-dir", required=True)
+    d = sub.add_parser("nodes-during")
+    d.add_argument("log")
+    d.add_argument("start", type=float)
+    d.add_argument("end", type=float)
+    a = p.parse_args(argv)
+    if a.cmd == "listed":
+        return 0 if listed(Path(a.state_dir), a.name) else 1
+    if a.cmd == "nodes-during":
+        print(nodes_during(Path(a.log), a.start, a.end))
+        return 0
+    if a.cmd == "serve":
+        return serve(a)
+    if a.cmd == "signal":
+        return node_signal(a)
+    return where(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,121 @@
+[
+  {
+    "name": "live_view_ticket",
+    "title": "Get a live view ticket",
+    "description": "For Salsa's live view app: a single-use, view-only ticket for the session's desktop, bound to the app's public key (jwk), and the WebSocket URL to use it at. An ssh session has no desktop: kind is ssh and ticket is null. watch_url is Salsa's page for the session, or null when no page shows it (a service principal's session).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle",
+          "description": "The session's handle."
+        },
+        "jwk": {
+          "type": "object",
+          "description": "The app's P-256 public key.",
+          "properties": {
+            "kty": {
+              "type": "string",
+              "enum": [
+                "EC"
+              ]
+            },
+            "crv": {
+              "type": "string",
+              "enum": [
+                "P-256"
+              ]
+            },
+            "x": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            "y": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            }
+          },
+          "required": [
+            "kty",
+            "crv",
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$",
+          "description": "The run_id the session was opened with, if any."
+        }
+      },
+      "required": [
+        "handle",
+        "jwk"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://salsa/live-view",
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  },
+  {
+    "name": "lease",
+    "title": "Stop the agent",
+    "description": "For Salsa's live view app: the person watching stops the agent. pause and take_over each pause the session if the agent holds it, and change nothing otherwise; after take_over the app opens watch_url, Salsa's page, where the person takes over and later hands back. Neither takes control from a person or gives it back to the agent. A session Salsa's page doesn't show (a service principal's) is precondition_failed: no one could hand it back.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "pattern": "^sh-[0-9a-f]{24}$",
+          "x-mcp-header": "Handle",
+          "description": "The session's handle."
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "take_over"
+          ],
+          "description": "pause, or take_over before opening watch_url."
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9._:-]{1,64}/)?[A-Za-z0-9._:-]{1,64}$",
+          "description": "The run_id the session was opened with, if any."
+        }
+      },
+      "required": [
+        "handle",
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://salsa/live-view",
+        "visibility": [
+          "app"
+        ]
+      }
+    }
+  }
+]

@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""link: a slow link between the harness's browser (or any client) and a server, changed live.
+See README.md in this directory ("A slow link: `link`").
+
+  link start NAME --to HOST:PORT [--down KBIT] [--up KBIT] [--delay MS] [--loss PCT] [--queue MS]
+             [--port PORT] [--json]
+  link set NAME [--down KBIT] [--up KBIT] [--delay MS] [--loss PCT] [--queue MS]
+  link status NAME [--json]        its settings, and the bytes and connections it carried
+  link list
+  link stop NAME | --all
+
+`start` listens on 127.0.0.1 (a free port, or --port) and carries each TCP connection to --to and
+back. All the link's connections share one pipe each way, as a person's line does:
+- `--down` is the rate from the server to the client and `--up` from the client to the server,
+  in kbit/s (0, the default: no limit);
+- `--delay` is added each way (the round trip gains twice it);
+- `--queue` is the bottleneck's buffer, in milliseconds at the rate (default 100): once that much
+  waits to be sent, nothing more is read from the sender, whose TCP sees a full window as on a
+  slow path (bytes in the kernel's buffers between it and the link add a few kB more);
+- `--loss` holds that share of the chunks for a retransmission (200 ms + twice the delay), and the
+  rest of the connection's bytes wait behind each one: what loss is to a TCP stream. It is not a
+  dropped packet: UDP (WebTransport) doesn't go through the link at all.
+
+`set` changes any of these on the running link: the chunks it reads next go at the new rate
+(those already queued keep theirs). `start` prints `link NAME: 127.0.0.1:PORT -> HOST:PORT …`, or
+with --json a line with name, port, to, pid, log and the settings. The link runs in a process
+group of its own until `stop` (or SIGTERM to the group), which ends it and its connections and
+removes its files but the log. Its state is this checkout's (.harness/link/), or LINK_STATE_DIR's.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import random
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+STATE_DIR = Path(os.environ.get("LINK_STATE_DIR") or ROOT / ".harness" / "link")
+SETTINGS = ("down", "up", "delay", "loss", "queue")
+DEFAULTS = {"down": 0, "up": 0, "delay": 0, "loss": 0, "queue": 100}
+# A segment as TCP would carry it: the unit the pipe serialises, so connections interleave finely.
+SEGMENT = 1448
+# What the kernel and the link's reader buffer on each side: small, so the link's own queue is the
+# bottleneck's (about 8 kB in all, a fifth of a second at 300 kbit/s; nothing to a loopback's speed).
+RCVBUF = 4096
+READ_LIMIT = 2048
+RTO_MS = 200
+
+
+def die(msg: str):
+    print(f"link: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def valid(name: str) -> bool:
+    return name.replace("-", "").replace("_", "").isalnum()
+
+
+def files(name: str) -> dict[str, Path]:
+    if not valid(name):
+        die(f"NAME {name!r}: letters, digits, - and _ only")
+    return {k: STATE_DIR / f"{name}.{k}" for k in ("json", "set", "log")}
+
+
+def read_state(name: str) -> dict | None:
+    try:
+        return json.loads(files(name)["json"].read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data) + "\n")
+    tmp.replace(path)
+
+
+def alive(pid: int) -> bool:
+    """The process runs (a zombie, ended but not yet reaped, doesn't)."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def is_link(pid: int, name: str) -> bool:
+    """Whether `pid` is the running link NAME: the pid of one that died unstopped may be another
+    process's by now, and `stop` signals its whole group."""
+    try:
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return (b"_serve", os.fsencode(name)) in zip(args, args[1:]) and alive(pid)
+
+
+def running(name: str) -> dict | None:
+    s = read_state(name)
+    return s if s and is_link(s["pid"], name) else None
+
+
+def settings_of(a, base: dict) -> dict:
+    out = dict(base)
+    for k in SETTINGS:
+        v = getattr(a, k, None)
+        if v is not None:
+            if not math.isfinite(v) or v < 0 or (k == "loss" and v > 100):
+                die(f"--{k} {v:g} is out of range ({'0 to 100' if k == 'loss' else 'at least 0'})")
+            out[k] = v
+    return out
+
+
+def describe(s: dict) -> str:
+    def rate(v):
+        return f"{v:g} kbit/s" if v else "no limit"
+    return (f"down {rate(s['down'])}, up {rate(s['up'])}, delay {s['delay']:g} ms each way, "
+            f"loss {s['loss']:g}%, queue {s['queue']:g} ms")
+
+
+# --- The link itself (`link _serve`, in its own process group) ---------------------------------------
+
+
+class Pipe:
+    """One direction of the link: a serialising bottleneck at `rate` kbit/s with a bounded queue,
+    then `delay`. Shared by all the link's connections."""
+
+    def __init__(self, link: "Link", key: str):
+        self.link, self.key = link, key
+        self.free_at = 0.0  # when the bottleneck finishes what it holds
+        self.bytes = 0
+        self.wake = asyncio.Event()
+
+    def rate(self) -> float:
+        return self.link.s[self.key] * 1000.0
+
+    def backlog(self, now: float) -> float:
+        return max(0.0, self.free_at - now)
+
+    def read_size(self) -> int:
+        r = self.rate()
+        if not r:
+            return 65536
+        return max(SEGMENT, min(65536, int(r / 8 * self.link.s["queue"] / 1000)))
+
+    async def room(self) -> None:
+        """Waits until the bottleneck's queue is under its limit."""
+        while True:
+            r = self.rate()
+            if not r:
+                return
+            over = self.backlog(time.monotonic()) - self.link.s["queue"] / 1000
+            if over <= 0:
+                return
+            self.wake.clear()
+            try:
+                # `set` may lift the limit or the rate: look again then.
+                await asyncio.wait_for(self.wake.wait(), over)
+            except asyncio.TimeoutError:
+                pass
+
+    def send(self, n: int) -> float:
+        """Puts n bytes through the bottleneck: when they arrive at the far end."""
+        now = time.monotonic()
+        r = self.rate()
+        if r:
+            self.free_at = max(now, self.free_at) + n * 8 / r
+            out = self.free_at
+        else:
+            self.free_at = now
+            out = now
+        self.bytes += n
+        delay = self.link.s["delay"] / 1000
+        loss = self.link.s["loss"]
+        if loss and random.random() * 100 < loss:
+            delay += (RTO_MS + 2 * self.link.s["delay"]) / 1000
+        return out + delay
+
+
+class Link:
+    def __init__(self, name: str, to: tuple[str, int], s: dict):
+        self.name, self.to, self.s = name, to, s
+        self.down, self.up = Pipe(self, "down"), Pipe(self, "up")
+        self.open = 0
+        self.total = 0
+        self.refused = 0
+        self.state: dict = {}
+        self.tasks: set[asyncio.Task] = set()
+
+    def reload(self) -> None:
+        try:
+            s = json.loads(files(self.name)["set"].read_text())
+        except (OSError, ValueError) as e:
+            print(f"set: unreadable ({e}); kept {describe(self.s)}", flush=True)
+            return
+        self.s = {k: float(s.get(k, self.s[k])) for k in SETTINGS}
+        self.down.wake.set()
+        self.up.wake.set()
+        print(f"set: {describe(self.s)} (generation {s.get('generation')})", flush=True)
+        self.state["generation"] = s.get("generation", 0)
+        self.save()
+
+    def save(self) -> None:
+        self.state.update(self.s, connections=self.open, connections_total=self.total, refused=self.refused,
+                          bytes_down=self.down.bytes, bytes_up=self.up.bytes)
+        write_json(files(self.name)["json"], self.state)
+
+    async def carry(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, pipe: Pipe) -> None:
+        """Reads from one side, sends through `pipe`, and writes each chunk to the other side when it
+        arrives. EOF is passed on after the last byte."""
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def deliver():
+            while True:
+                at, data = await queue.get()
+                wait = at - time.monotonic()
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                if data is None:
+                    if writer.can_write_eof():
+                        writer.write_eof()
+                    return
+                writer.write(data)
+                await writer.drain()
+
+        out = asyncio.ensure_future(deliver())
+        try:
+            while True:
+                await pipe.room()
+                if out.done():  # the far side failed: end the connection with its error
+                    out.result()
+                    break
+                data = await reader.read(pipe.read_size())
+                if not data:
+                    # The end arrives after what came before it, a delay later.
+                    queue.put_nowait((max(time.monotonic(), pipe.free_at) + self.s["delay"] / 1000, None))
+                    break
+                for i in range(0, len(data), SEGMENT):
+                    chunk = data[i:i + SEGMENT]
+                    queue.put_nowait((pipe.send(len(chunk)), chunk))
+            await out
+        finally:
+            if not out.done():
+                out.cancel()
+
+    async def connection(self, creader: asyncio.StreamReader, cwriter: asyncio.StreamWriter) -> None:
+        self.open += 1
+        self.total += 1
+        try:
+            try:
+                ssock = socket.socket(socket.AF_INET6 if ":" in self.to[0] else socket.AF_INET, socket.SOCK_STREAM)
+                ssock.setblocking(False)
+                # Before the handshake, so the window it offers is the small one from the start.
+                ssock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RCVBUF)
+                ssock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                try:
+                    await asyncio.get_running_loop().sock_connect(ssock, self.to)
+                except OSError:
+                    ssock.close()
+                    raise
+                sreader, swriter = await asyncio.open_connection(sock=ssock, limit=READ_LIMIT)
+            except OSError as e:
+                self.refused += 1
+                self.save()
+                print(f"connection: {self.to[0]}:{self.to[1]} refused it ({e})", flush=True)
+                return
+            csock = cwriter.get_extra_info("socket")
+            if csock is not None:
+                csock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            # The connection ends when both directions have; an error on either ends both.
+            down = asyncio.ensure_future(self.carry(sreader, cwriter, self.down))
+            up = asyncio.ensure_future(self.carry(creader, swriter, self.up))
+            done, pending = await asyncio.wait({down, up}, return_when=asyncio.FIRST_EXCEPTION)
+            for t in pending:
+                t.cancel()
+            swriter.close()
+        except (OSError, asyncio.CancelledError):
+            pass
+        finally:
+            self.open -= 1
+            cwriter.close()
+
+    async def run(self, port: int) -> None:
+        loop = asyncio.get_running_loop()
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Accepted sockets inherit it: the client's side buffers little, as the server's does.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RCVBUF)
+        listener.bind(("127.0.0.1", port))
+        listener.listen(128)
+
+        def accept(r, w):
+            t = asyncio.ensure_future(self.connection(r, w))
+            self.tasks.add(t)
+            t.add_done_callback(self.tasks.discard)
+
+        server = await asyncio.start_server(accept, sock=listener, limit=READ_LIMIT)
+        stop = asyncio.Event()
+        loop.add_signal_handler(signal.SIGTERM, stop.set)
+        loop.add_signal_handler(signal.SIGINT, stop.set)
+        loop.add_signal_handler(signal.SIGHUP, self.reload)
+        f = files(self.name)
+        self.state = {"name": self.name, "port": listener.getsockname()[1], "to": f"{self.to[0]}:{self.to[1]}",
+                      "pid": os.getpid(), "log": str(f["log"]), "generation": 0}
+        self.save()
+        print(f"listening on 127.0.0.1:{self.state['port']} -> {self.state['to']}: {describe(self.s)}", flush=True)
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), 1)
+            except asyncio.TimeoutError:
+                self.save()
+        server.close()
+        for t in list(self.tasks):
+            t.cancel()
+        print("stopped", flush=True)
+
+
+def serve(a) -> None:
+    host, _, port = a.to.rpartition(":")
+    link = Link(a.name, (host, int(port)), json.loads(files(a.name)["set"].read_text()))
+    try:
+        asyncio.run(link.run(a.port))
+    except OSError as e:
+        print(f"error: {e}", flush=True)
+        sys.exit(1)
+    finally:
+        # Removed only by the process that wrote it, so a stop that races a start leaves nothing.
+        for k in ("json", "set"):
+            files(a.name)[k].unlink(missing_ok=True)
+
+
+# --- The commands -------------------------------------------------------------------------------------
+
+
+def parse_to(to: str) -> str:
+    host, sep, port = to.rpartition(":")
+    if not sep or not host or not port.isdigit() or not 0 < int(port) < 65536:
+        die(f"--to {to!r} is not HOST:PORT")
+    return to
+
+
+def cmd_start(a) -> None:
+    parse_to(a.to)
+    if running(a.name):
+        die(f"{a.name} is running already (link stop {a.name}, or link set {a.name} …)")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    f = files(a.name)
+    f["json"].unlink(missing_ok=True)
+    s = settings_of(a, DEFAULTS)
+    write_json(f["set"], {**s, "generation": 0})
+    with open(f["log"], "w") as log:
+        proc = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()), "_serve", a.name,
+                                 "--to", a.to, "--port", str(a.port)],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    deadline = time.monotonic() + 10
+    while (st := read_state(a.name)) is None or st.get("pid") != proc.pid:
+        if proc.poll() is not None or time.monotonic() > deadline:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            die(f"{a.name} didn't start: {f['log'].read_text().strip()[-600:]}")
+        time.sleep(0.05)
+    if a.json:
+        print(json.dumps(st))
+    else:
+        print(f"link {a.name}: 127.0.0.1:{st['port']} -> {a.to}, {describe(st)}; pid {proc.pid}, "
+              f"log {f['log']} (stop: link stop {a.name})")
+
+
+def need(name: str) -> dict:
+    return running(name) or die(f"no link {name} is running (link list)")
+
+
+def cmd_set(a) -> None:
+    st = need(a.name)
+    s = settings_of(a, {k: st[k] for k in SETTINGS})
+    gen = st.get("generation", 0) + 1
+    write_json(files(a.name)["set"], {**s, "generation": gen})
+    os.kill(st["pid"], signal.SIGHUP)
+    deadline = time.monotonic() + 5
+    while (now := read_state(a.name) or {}).get("generation", 0) < gen:
+        if time.monotonic() > deadline or not is_link(st["pid"], a.name):
+            die(f"{a.name} didn't take the change within 5 s: {files(a.name)['log'].read_text().strip()[-600:]}")
+        time.sleep(0.02)
+    print(f"link {a.name}: {describe(now)}")
+
+
+def cmd_status(a) -> None:
+    st = need(a.name)
+    if a.json:
+        print(json.dumps(st))
+        return
+    print(f"link {a.name}: 127.0.0.1:{st['port']} -> {st['to']}, {describe(st)}; pid {st['pid']}\n"
+          f"  connections {st['connections']} open, {st['connections_total']} in all ({st['refused']} refused "
+          f"by {st['to']}); carried {st['bytes_down']} B down, {st['bytes_up']} B up")
+
+
+def names() -> list[str]:
+    return sorted(n for p in STATE_DIR.glob("*.json") if valid(n := p.name[:-5])) if STATE_DIR.is_dir() else []
+
+
+def cmd_list(a) -> None:
+    shown = False
+    for n in names():
+        st = running(n)
+        if st:
+            print(f"{n}: 127.0.0.1:{st['port']} -> {st['to']}, {describe(st)}; pid {st['pid']}")
+            shown = True
+    if not shown:
+        print("No link is running.")
+
+
+def stop(name: str) -> bool:
+    st = running(name)
+    if st:
+        try:
+            os.killpg(st["pid"], signal.SIGTERM)
+            deadline = time.monotonic() + 5
+            while alive(st["pid"]):
+                if time.monotonic() > deadline:
+                    os.killpg(st["pid"], signal.SIGKILL)
+                    deadline = math.inf
+                time.sleep(0.02)
+        except ProcessLookupError:
+            pass
+    for k in ("json", "set"):
+        files(name)[k].unlink(missing_ok=True)
+    return st is not None
+
+
+def cmd_stop(a) -> None:
+    if a.all == (a.name is not None):
+        die("stop NAME, or stop --all")
+    if a.all:
+        stopped = [n for n in names() if stop(n)]
+        print(f"Stopped {', '.join(stopped)}." if stopped else "No link was running.")
+        return
+    if not stop(a.name):
+        die(f"no link {a.name} is running")
+    print(f"Stopped link {a.name}.")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="link", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def shaping(p, defaults: bool):
+        d = DEFAULTS if defaults else {k: None for k in SETTINGS}
+        p.add_argument("--down", type=float, default=d["down"], metavar="KBIT", help="server to client, kbit/s (0: no limit)")
+        p.add_argument("--up", type=float, default=d["up"], metavar="KBIT", help="client to server, kbit/s (0: no limit)")
+        p.add_argument("--delay", type=float, default=d["delay"], metavar="MS", help="added each way")
+        p.add_argument("--loss", type=float, default=d["loss"], metavar="PCT", help="chunks held for a retransmission")
+        p.add_argument("--queue", type=float, default=d["queue"], metavar="MS", help="the bottleneck's buffer")
+
+    p = sub.add_parser("start")
+    p.add_argument("name")
+    p.add_argument("--to", required=True, metavar="HOST:PORT")
+    p.add_argument("--port", type=int, default=0, help="listen here (default: a free port)")
+    p.add_argument("--json", action="store_true")
+    shaping(p, True)
+    p = sub.add_parser("set")
+    p.add_argument("name")
+    shaping(p, False)
+    p = sub.add_parser("status")
+    p.add_argument("name")
+    p.add_argument("--json", action="store_true")
+    sub.add_parser("list")
+    p = sub.add_parser("stop")
+    p.add_argument("name", nargs="?")
+    p.add_argument("--all", action="store_true")
+    p = sub.add_parser("_serve")
+    p.add_argument("name")
+    p.add_argument("--to", required=True)
+    p.add_argument("--port", type=int, default=0)
+    a = ap.parse_args()
+    if a.cmd == "_serve":
+        serve(a)
+        return
+    globals()[f"cmd_{a.cmd}"](a)
+
+
+if __name__ == "__main__":
+    main()

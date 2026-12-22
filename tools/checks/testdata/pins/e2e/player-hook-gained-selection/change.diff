@@ -1,0 +1,12 @@
+diff --git a/web/tests/e2e/app-helpers.ts b/web/tests/e2e/app-helpers.ts
+--- a/web/tests/e2e/app-helpers.ts
++++ b/web/tests/e2e/app-helpers.ts
+@@ -528,7 +528,7 @@ export interface SessionTestHook extends Omit<SalsaTestHook, 'popKey' | 'playerT
+  * and what its desktop members read of a desktop's recording, from the desktop session the
+  * `<salsa-player>` draws it with (a terminal's recording has none, and those throw). */
+ export interface PlayerTestHook
+-  extends Pick<SalsaTestHook, 'playerText' | 'playerPosition' | 'desktopPlayer' | 'desktopSnapshot' | 'desktopRgb' | 'desktopStats' | 'desktopAudio' | 'setVisibility'> {
++  extends Pick<SalsaTestHook, 'playerText' | 'playerPosition' | 'desktopPlayer' | 'desktopSnapshot' | 'desktopRgb' | 'desktopStats' | 'desktopAudio' | 'setVisibility' | 'selection'> {
+   kind(): 'player';
+ }
+ 

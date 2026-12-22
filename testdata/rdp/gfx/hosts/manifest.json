@@ -1,0 +1,132 @@
+{
+ "format": 1,
+ "fixtures": [
+  {
+   "file": "server2016-gpo-video.sgfx",
+   "cell": "server2016-gpo",
+   "probe": "video",
+   "profile": "video",
+   "build": "10.0.14393.9688",
+   "caps": "10.2",
+   "codecs": [
+    "avc444"
+   ],
+   "bytes": 638322,
+   "sha256": "c90c9942e1546453752d6129568ac3266a9c55011eb3bb65f9c4a6920e0e9b05",
+   "picture_sha256": "19bb6ccbd9794a0080597de1bc886c2b4c6fac42c94c3c6a756500fad2c0362d",
+   "recorded_at": "3ed5434d73ca40e41bf18775833b3b03a80b4cd4"
+  },
+  {
+   "file": "server2016-text.sgfx",
+   "cell": "server2016",
+   "probe": "text",
+   "profile": "text",
+   "build": "10.0.14393.9688",
+   "caps": "10.2",
+   "codecs": [
+    "clearcodec",
+    "progressive",
+    "uncompressed"
+   ],
+   "bytes": 464113,
+   "sha256": "8b916756a0739928eaefee439b25f314d3255c8a1449464ff36de226954657d9",
+   "picture_sha256": "6f9bf8dd3f923414219bf0af6b571fd9766b0f0dfc6e8510f6769488895782bb",
+   "recorded_at": "3ed5434d73ca40e41bf18775833b3b03a80b4cd4"
+  },
+  {
+   "file": "server2019-text.sgfx",
+   "cell": "server2019",
+   "probe": "text",
+   "profile": "text",
+   "build": "10.0.17763.9487",
+   "caps": "10.6",
+   "codecs": [
+    "clearcodec",
+    "progressive"
+   ],
+   "bytes": 878872,
+   "sha256": "5a03badaae9cdffdfc4192ad5bb60ebcae9eff741936efd983cbfab294a8cc36",
+   "picture_sha256": "164566091a7c6e7d058ca3fadd1b99a840a8aab56d287daade121e048b8636c7",
+   "recorded_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956"
+  },
+  {
+   "file": "server2022-gpo-video.sgfx",
+   "cell": "server2022-gpo",
+   "probe": "video",
+   "profile": "video",
+   "build": "10.0.20348.5870",
+   "caps": "10.6",
+   "codecs": [
+    "avc444v2"
+   ],
+   "bytes": 821579,
+   "sha256": "8b4bdb37d529fcf8d9ec21dd0c8cdbe9c37af605db67305fd485f7e3bcc16193",
+   "picture_sha256": "1d529a90605e46deb9892d199bbc89e8a0cf087882a79fa3d8782e13ea366a6e",
+   "recorded_at": "02d712379407ab9e9f284eb6fbd4e3c630ce7956"
+  },
+  {
+   "file": "server2022-text.sgfx",
+   "cell": "server2022",
+   "probe": "text",
+   "profile": "text",
+   "build": "10.0.20348.5870",
+   "caps": "10.6",
+   "codecs": [
+    "clearcodec",
+    "progressive"
+   ],
+   "bytes": 744485,
+   "sha256": "7e199a5c0abf9ac583e7af3aea37b00bfe7c210897331e0319e6f24e3f93ed09",
+   "picture_sha256": "ae2b946e920cca6767912f3c863c87ba55633763789b4d96ad2a8d8791e6d0ed",
+   "recorded_at": "3ed5434d73ca40e41bf18775833b3b03a80b4cd4"
+  },
+  {
+   "file": "server2025-drag-text.sgfx",
+   "cell": "server2025",
+   "probe": "text",
+   "profile": "text",
+   "build": "10.0.26100.33822",
+   "caps": "10.7",
+   "codecs": [
+    "clearcodec",
+    "progressive",
+    "uncompressed"
+   ],
+   "bytes": 380756,
+   "sha256": "73134223b02c6e3088bac282af93088c92c2ff0af83472bde2f099d86231e00c",
+   "picture_sha256": "3b590b4b3c99428b3a5dee064ef67c7b420371576e7e3c13024b6078a1d9083b",
+   "recorded_at": "0db4eb312d1beb09fe8f252fd79348abe7a929b5"
+  },
+  {
+   "file": "server2025-gpo-video.sgfx",
+   "cell": "server2025-gpo",
+   "probe": "video",
+   "profile": "video",
+   "build": "10.0.26100.33822",
+   "caps": "10.7",
+   "codecs": [
+    "avc444v2"
+   ],
+   "bytes": 286180,
+   "sha256": "0e6f8c9861ec95a1095cca9f5ab71b730cd7e27a14d04f4ec1c3704da07045d6",
+   "picture_sha256": "450a5cee8104e2d75d4beec862a52eb9e788d06aa4d332fe7b898e4b47ad25d4",
+   "recorded_at": "01820fbbbc404fedfc8cecffd8aa1b27d26a193e"
+  },
+  {
+   "file": "server2025-text.sgfx",
+   "cell": "server2025",
+   "probe": "text",
+   "profile": "text",
+   "build": "10.0.26100.33822",
+   "caps": "10.7",
+   "codecs": [
+    "clearcodec",
+    "progressive"
+   ],
+   "bytes": 948878,
+   "sha256": "65f441f7e801ed34d3b08b8d4540d8cfe8efaf783f68cec409d705b6445033eb",
+   "picture_sha256": "a2bb7483e9c1b1e0f133dd95b0d0dd66b9c5b02b274b7d203809fbfb04b30834",
+   "recorded_at": "30faca3483b1d1ed7844bc8c76aff2d6d1d2e3d0"
+  }
+ ]
+}

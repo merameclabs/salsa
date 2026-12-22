@@ -1,0 +1,24 @@
+# How `cargo nextest run` runs the Rust tests: `00.rust.test`, `just test`, and a test by its name.
+#
+# A test that hangs is ended and fails by its name. nextest names it SLOW at 60 s and again at
+# 120 s; at 180 s it ends the test's whole process group (SIGTERM, and SIGKILL 10 s later) and the
+# test fails as TIMEOUT. Without this nothing ended one test: a deadlocked one held
+# `00.rust.test` for its whole 40 minutes (its `--timeout 2400`, which is for the whole
+# workspace on a cold build).
+#
+# 180 s is far past any honest test here: over 134 runs of `00.rust.test` (December 2026),
+# beside other checks, the slowest took 35 s (salsa-encode's
+# the_watch_rung_fits_1080p_and_paces_its_frames) and the next 21 s. The host's pauses of the whole
+# VM (about 15 s) fit several times over.
+#
+# This is a limit, as a line's timeout is: don't raise it for a slow test. An honest test that
+# needs over 60 s gets an override of its own below, with its reason:
+#
+#   [[profile.default.overrides]]
+#   filter = 'package(salsa-encode) & test(=name_of_the_test)'  # why it takes that long
+#   slow-timeout = { period = "60s", terminate-after = 5 }
+#
+# `checks/scratch/test-hang.sh` holds this (`scratch.test-hang`): the default ends a test by 180 s,
+# and an override with a slow-timeout names its one test (`test(=NAME)`).
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 3 }

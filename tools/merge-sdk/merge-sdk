@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""git's merge driver for the generated REST clients: two branches that both change
+api/openapi.json merge them with no conflict.
+
+    tools/merge-sdk/merge-sdk --install       # once a clone: every worktree shares it
+    tools/merge-sdk/merge-sdk --check         # exit 1 when it isn't installed as --install would
+    merge-sdk BASE OURS THEIRS PATH [MARKER_SIZE ANCESTOR OURS_LABEL THEIRS_LABEL]   # git runs this
+
+`.gitattributes` gives the clients `merge=salsa-sdk` (sdk/python/src/salsa_sdk/api.py and
+web/packages/api/src/api.ts), and `--install` defines that driver in the repository's config, which
+a repository's worktrees share. Run `--install` once per clone (again is a no-op). A checkout without it merges the clients as text, as git always did.
+
+git calls the driver only for a file that both sides changed. In a `git merge` (git names the other
+side's commit in `GITHEAD_<sha>`), it merges HEAD with that commit in memory (`git merge-tree`); if
+api/openapi.json and sdk/python/gen.py merge cleanly there, it writes OURS as that gen.py makes it
+from that spec (the `just sdk-gen` of the merged tree), and reports success. Otherwise (the spec
+conflicts, or it is a cherry-pick or rebase, which name no `GITHEAD_`) it writes git's own text merge
+of the file, conflict markers and all, and exits 1, so the conflict stops the merge as before and
+is resolved by `just sdk-gen` once the spec is.
+
+It prints one line to stderr saying which it did. Standard library and git only (`python3 -I`).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+DRIVER = "salsa-sdk"
+SPEC = "api/openapi.json"
+GEN = "sdk/python/gen.py"
+CLIENTS = {
+    "sdk/python/src/salsa_sdk/api.py": ["--lang", "python"],
+    "web/packages/api/src/api.ts": ["--lang", "typescript"],
+}
+# Set for the in-memory merge's own calls of the driver: they merge as text.
+INNER = "SALSA_MERGE_SDK_INNER"
+SELF = "tools/merge-sdk/merge-sdk"
+# The shell line git runs, from the top of the work tree. A checkout whose tree lacks the script
+# (a branch from before it) merges as text, as git's own driver would.
+COMMAND = (
+    f"if [ -f {SELF} ]; then python3 -I {SELF} %O %A %B %P %L %S %X %Y; "
+    "else git merge-file --marker-size=%L -L %X -L %S -L %Y %A %O %B; fi"
+)
+NAME = "the generated REST clients: regenerated from the merged api/openapi.json (tools/merge-sdk)"
+
+
+def say(text: str) -> None:
+    print(f"merge-sdk: {text}", file=sys.stderr)
+
+
+def git(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], check=False, capture_output=True, env=env)
+
+
+def text_merge(base: str, ours: str, theirs: str, marker: str, labels: list[str]) -> tuple[bytes, bool]:
+    """git's own three-way merge of the file: its content, and whether it is clean."""
+    ancestor, ours_label, theirs_label = (labels + ["base", "ours", "theirs"][len(labels):])[:3]
+    r = git("merge-file", "-p", f"--marker-size={marker}", "-L", ours_label, "-L", ancestor,
+            "-L", theirs_label, ours, base, theirs)
+    if r.returncode < 0 or r.returncode > 127:
+        raise SystemExit(f"merge-sdk: git merge-file failed: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout, r.returncode == 0
+
+
+def regenerate(path: str) -> tuple[bytes | None, str]:
+    """The client as the merged tree's gen.py makes it from the merged tree's spec, or None and why not."""
+    lang = CLIENTS.get(path)
+    if lang is None:
+        return None, f"{path} is no generated client this driver knows"
+    heads = [k[len("GITHEAD_"):] for k in os.environ if k.startswith("GITHEAD_")]
+    if len(heads) != 1:
+        return None, "not a merge of one other commit (a cherry-pick, a rebase, an octopus)"
+    r = git("merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", heads[0],
+            env=dict(os.environ, **{INNER: "1"}))
+    if r.returncode not in (0, 1):
+        return None, f"git merge-tree failed: {r.stderr.decode(errors='replace').strip()}"
+    tree, *conflicted = r.stdout.decode().splitlines()
+    clashes = [p for p in (SPEC, GEN) if p in conflicted]
+    if clashes:
+        return None, f"{' and '.join(clashes)} conflict{'s' if len(clashes) == 1 else ''}: resolve, then just sdk-gen"
+    with tempfile.TemporaryDirectory(prefix="merge-sdk-") as tmp:
+        files = {}
+        for p in (SPEC, GEN):
+            blob = git("cat-file", "blob", f"{tree}:{p}")
+            if blob.returncode:
+                return None, f"the merged tree has no {p}"
+            files[p] = Path(tmp) / Path(p).name
+            files[p].write_bytes(blob.stdout)
+        out = Path(tmp) / "out"
+        g = subprocess.run([sys.executable, "-I", str(files[GEN]), *lang, str(files[SPEC]), str(out)],
+                           check=False, capture_output=True)
+        if g.returncode:
+            return None, f"gen.py failed on the merged spec: {g.stderr.decode(errors='replace').strip()[-300:]}"
+        return out.read_bytes(), ""
+
+
+def merge(base: str, ours: str, theirs: str, path: str, marker: str = "7", *labels: str) -> int:
+    text, clean = text_merge(base, ours, theirs, marker, list(labels))
+    if os.environ.get(INNER):
+        Path(ours).write_bytes(text)
+        return 0 if clean else 1
+    made, why = regenerate(path)
+    if made is not None:
+        Path(ours).write_bytes(made)
+        say(f"{path}: written from the merged {SPEC}")
+        return 0
+    Path(ours).write_bytes(text)
+    say(f"{path}: merged as text{'' if clean else ' (conflicts)'}; {why}")
+    return 0 if clean else 1
+
+
+def config() -> dict[str, str]:
+    return {f"merge.{DRIVER}.name": NAME, f"merge.{DRIVER}.driver": COMMAND}
+
+
+def installed() -> bool:
+    return all(git("config", "--get", k).stdout.decode().rstrip("\n") == v for k, v in config().items())
+
+
+def main(argv: list[str]) -> int:
+    if argv in (["--install"], ["--check"]):
+        if installed():
+            print(f"merge-sdk: the {DRIVER} merge driver is installed")
+            return 0
+        if argv == ["--check"]:
+            print(f"merge-sdk: the {DRIVER} merge driver isn't installed: run {SELF} --install")
+            return 1
+        for k, v in config().items():
+            r = git("config", k, v)  # the repository's own config, which its worktrees share
+            if r.returncode:
+                print(f"merge-sdk: git config {k} failed: {r.stderr.decode(errors='replace').strip()}")
+                return 1
+        print(f"merge-sdk: installed the {DRIVER} merge driver")
+        return 0
+    if len(argv) < 4 or argv[0].startswith("-"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    return merge(*argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

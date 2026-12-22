@@ -1,0 +1,13 @@
+guacamole-auth-ban
+guacamole-auth-duo
+guacamole-auth-header
+guacamole-auth-jdbc
+guacamole-auth-json
+guacamole-auth-ldap
+guacamole-auth-quickconnect
+guacamole-auth-restrict
+guacamole-auth-sso
+guacamole-auth-totp
+guacamole-display-statistics
+guacamole-history-recording-storage
+guacamole-vault

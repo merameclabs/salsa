@@ -1,0 +1,75 @@
+# The dependencies against today's advisories, each day: an advisory published after a commit
+# merged fails here, not at the next pull request that happens to run `cargo deny`. Also by hand
+# (Actions, "audit", Run workflow).
+#
+#   rust    `cargo deny --locked check advisories`: RustSec's advisories and yanked crates, with
+#           deny.toml's ignores, in the dev shell
+#   web     `npm audit` of web/package-lock.json, at high severity or worse
+#   python  `pip-audit` of the Python SDK's dependencies (sdk/python/pyproject.toml)
+#
+# npm and pip-audit come from the flake's nixpkgs, as the dev shell's tools do. GitHub mails a
+# scheduled run's failure to whoever last changed the schedule below. Dependabot's alerts cover the
+# same lockfiles from GitHub's own database; this is the repository's own policy (deny.toml) held
+# daily.
+name: audit
+
+on:
+  schedule:
+    - cron: "33 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+jobs:
+  rust:
+    name: rust advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/dev-shell
+
+      - name: cargo deny
+        run: nix develop -c cargo deny --locked check advisories
+
+  web:
+    name: npm audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: npm audit
+        working-directory: web
+        run: nix shell --inputs-from .. nixpkgs#nodejs_24 -c npm audit --package-lock-only --audit-level=high
+
+  python:
+    name: pip-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: pip-audit
+        run: nix shell --inputs-from . nixpkgs#pip-audit -c pip-audit sdk/python

@@ -1,0 +1,87 @@
+{
+ "vendor": "anthropic",
+ "source": "docs: https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool.md (2026-11-20); the computer_20251124 shape",
+ "notes": "The same turn as claude-toolset in the older tool's shape: four tool_use blocks named computer, the action in input.action.",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/v1/messages?beta=true",
+   "status": 200,
+   "response": {
+    "id": "msg_01",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 1500,
+     "output_tokens": 60
+    },
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "toolu_021a",
+      "name": "computer",
+      "input": {
+       "action": "left_click",
+       "coordinate": [
+        683,
+        384
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_021b",
+      "name": "computer",
+      "input": {
+       "action": "type",
+       "text": "salsa"
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_021c",
+      "name": "computer",
+      "input": {
+       "action": "key",
+       "text": "Return"
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_021d",
+      "name": "computer",
+      "input": {
+       "action": "screenshot"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1/messages?beta=true",
+   "status": 200,
+   "response": {
+    "id": "msg_02",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 1500,
+     "output_tokens": 60
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "Done."
+     }
+    ]
+   }
+  }
+ ]
+}

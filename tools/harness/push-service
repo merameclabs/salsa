@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""A Web Push service stand-in for Firefox: what Mozilla's autopush is to a
+browser, on this machine, so that a test (or a person in the harness) sees Salsa's notifications
+reach a real browser with the app's tab closed. Chromium's push service is Google's, which this
+machine can't reach; Firefox's is a pref.
+
+    tools/harness/push-service [--port N] [--port-file F] [--log F] [--json] [--parent PID]
+
+It serves, on 127.0.0.1:
+
+- `ws://127.0.0.1:PORT/` the browser's side, autopush's WebSocket protocol: `hello` (the
+  browser's id), `register` (a subscription, with its VAPID key), `unregister`, `ack`, `ping`.
+  A registered subscription's endpoint is `http://127.0.0.1:PORT/wpush/CHANNEL`.
+- `POST /wpush/CHANNEL` the application server's side (RFC 8030): the body as it came, which only
+  the browser can decrypt, forwarded to it as a `notification`. It needs `Content-Encoding:
+  aes128gcm` and a VAPID token (RFC 8292, `Authorization: vapid t=…, k=…`) whose ES256 signature
+  verifies with `k`, whose `aud` is this service's origin, and whose `exp` is at most 24 hours
+  away; `k` must be the key the subscription registered with (403). 201 when it is sent on to a
+  connected browser or kept for the next; 404 for a channel nobody registered (or unregistered).
+- `POST /subscribe` a subscription of the stand-in's own, with no browser: 201 and what a
+  browser's `PushSubscription` says, `{endpoint, keys: {p256dh, auth}}`, which is the body of the
+  server's `push_subscription_create` (`POST /api/v1/me/push-subscriptions`). Its body may be
+  `{"key": "…"}`, the application server's key (`application_server_key`), as a browser registers
+  with. The stand-in holds this subscription's private key, so it reads each message sent there
+  (RFC 8291) as the service worker would: a check, or a person, sees what the server sent with no
+  browser at all. A message that doesn't decrypt is refused (400).
+- `GET /messages` every message it took, oldest first, as JSON: `{channel, bytes, ttl, urgency,
+  topic, delivered, acked}` (never a browser's body, which it can't read), and `note`, the
+  message as the server wrote it (`{kind, title, body, url, tag}`), for one sent to a
+  subscription of its own.
+
+Salsa sends only to an `https:` endpoint unless its config lists the service (`[notify]
+push_services = ["http://127.0.0.1:PORT"]`). Firefox needs these prefs (`--json` prints them as
+`prefs`): `dom.push.serverURL`, `dom.push.connection.enabled`,
+`dom.push.testing.allowInsecureServerURL`, `dom.serviceWorkers.testing.enabled` (a service worker on
+the dev server's self-signed certificate) and `alerts.useSystemBackend: false` (Firefox's own alert
+window, which a headless browser shows too). `tools/harness/browser start --firefox --push` starts
+it and sets them.
+
+With `--json` it prints one line, `{"port", "url", "pid", "prefs"}`, once it listens. It writes a
+line to `--log` for each thing it does. SIGTERM stops it, and so does the end of `--parent`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import signal
+import sys
+import time
+import uuid
+
+from aiohttp import WSMsgType, web
+from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+
+def unb64(text: str) -> bytes:
+    text = text.strip().rstrip("=")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def point(key: ec.EllipticCurvePublicKey) -> bytes:
+    return key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
+
+def decrypt(private: ec.EllipticCurvePrivateKey, auth: bytes, body: bytes) -> bytes:
+    """An `aes128gcm` message of one record (RFC 8188) for a Web Push subscription (RFC 8291), read
+    as its browser does. ValueError for one that isn't."""
+    if len(body) < 21 or len(body) < 21 + body[20]:
+        raise ValueError("shorter than its header")
+    salt, sender = body[:16], body[21:21 + body[20]]
+    public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), sender)
+    shared = private.exchange(ec.ECDH(), public)
+    info = b"WebPush: info\0" + point(private.public_key()) + sender
+    ikm = HKDF(hashes.SHA256(), 32, auth, info).derive(shared)
+    key = HKDF(hashes.SHA256(), 16, salt, b"Content-Encoding: aes128gcm\0").derive(ikm)
+    nonce = HKDF(hashes.SHA256(), 12, salt, b"Content-Encoding: nonce\0").derive(ikm)
+    try:
+        plain = AESGCM(key).decrypt(nonce, body[21 + body[20]:], None)
+    except InvalidTag as e:
+        raise ValueError("it doesn't decrypt with the subscription's keys") from e
+    # The last record's padding: a 2, then zeros.
+    plain = plain.rstrip(b"\0")
+    if not plain.endswith(b"\x02"):
+        raise ValueError("its padding isn't a last record's")
+    return plain[:-1]
+
+
+class Service:
+    def __init__(self, log_path: str | None) -> None:
+        self.origin = ""
+        self.log_file = open(log_path, "a", buffering=1) if log_path else None
+        # channel -> {"uaid", "key"}
+        self.channels: dict[str, dict] = {}
+        # uaid -> open WebSocket
+        self.sockets: dict[str, web.WebSocketResponse] = {}
+        # uaid -> notifications not yet acked
+        self.pending: dict[str, list[dict]] = {}
+        self.messages: list[dict] = []
+
+    def log(self, what: str, **detail) -> None:
+        if self.log_file:
+            self.log_file.write(json.dumps({"at": round(time.time(), 3), "what": what, **detail}) + "\n")
+
+    async def ws(self, request: web.Request) -> web.StreamResponse:
+        sock = web.WebSocketResponse(protocols=["push-notification"], heartbeat=None)
+        await sock.prepare(request)
+        uaid = None
+        async for msg in sock:
+            if msg.type != WSMsgType.TEXT:
+                continue
+            try:
+                d = json.loads(msg.data)
+            except ValueError:
+                continue
+            kind = d.get("messageType")
+            if kind == "hello":
+                uaid = d.get("uaid") or uuid.uuid4().hex
+                self.sockets[uaid] = sock
+                await sock.send_str(json.dumps({"messageType": "hello", "uaid": uaid, "status": 200, "use_webpush": True}))
+                self.log("hello", uaid=uaid)
+                for note in list(self.pending.get(uaid, [])):
+                    await sock.send_str(json.dumps(note))
+            elif kind == "register" and uaid:
+                channel = d.get("channelID") or uuid.uuid4().hex
+                self.channels[channel] = {"uaid": uaid, "key": d.get("key")}
+                await sock.send_str(json.dumps({"messageType": "register", "channelID": channel, "status": 200,
+                                                "pushEndpoint": f"{self.origin}/wpush/{channel}"}))
+                self.log("register", uaid=uaid, channel=channel, key=bool(d.get("key")))
+            elif kind == "unregister":
+                channel = d.get("channelID")
+                self.channels.pop(channel, None)
+                await sock.send_str(json.dumps({"messageType": "unregister", "channelID": channel, "status": 200}))
+                self.log("unregister", channel=channel)
+            elif kind == "ack" and uaid:
+                for update in d.get("updates", []):
+                    version = update.get("version")
+                    self.pending[uaid] = [n for n in self.pending.get(uaid, []) if n["version"] != version]
+                    for m in self.messages:
+                        if m["version"] == version:
+                            m["acked"] = True
+                    self.log("ack", version=version, code=update.get("code"))
+            elif kind == "nack":
+                self.log("nack", version=d.get("version"), code=d.get("code"))
+            elif kind == "ping":
+                await sock.send_str("{}")
+        if uaid and self.sockets.get(uaid) is sock:
+            del self.sockets[uaid]
+            self.log("closed", uaid=uaid)
+        return sock
+
+    async def subscribe(self, request: web.Request) -> web.StreamResponse:
+        """A subscription of the stand-in's own: no browser, and its messages read here."""
+        key = None
+        if request.can_read_body:
+            try:
+                key = (await request.json()).get("key")
+                if key is not None:
+                    ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), unb64(key))
+            except (ValueError, AttributeError, TypeError) as e:
+                return web.Response(status=400, text=f'the body isn\'t {{"key": a P-256 public key, base64url}}: {e!r}')
+        private = ec.generate_private_key(ec.SECP256R1())
+        auth = os.urandom(16)
+        channel = uuid.uuid4().hex
+        self.channels[channel] = {"uaid": None, "key": key, "own": (private, auth)}
+        self.log("subscribe", channel=channel, key=bool(key))
+        return web.json_response({"endpoint": f"{self.origin}/wpush/{channel}",
+                                  "keys": {"p256dh": b64(point(private.public_key())), "auth": b64(auth)}}, status=201)
+
+    def vapid(self, request: web.Request, channel: dict) -> tuple[int, str]:
+        """(0, "") for a good token, else the status and why."""
+        auth = request.headers.get("Authorization", "")
+        if not auth.lower().startswith("vapid "):
+            return 401, "no VAPID Authorization"
+        parts = dict(p.strip().split("=", 1) for p in auth[6:].split(",") if "=" in p)
+        token, key = parts.get("t", ""), parts.get("k", "")
+        try:
+            header, claims, sig = token.split(".")
+            public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), unb64(key))
+            raw = unb64(sig)
+            if len(raw) != 64:
+                return 401, "the signature isn't 64 bytes"
+            der = encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
+            public.verify(der, f"{header}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+            head = json.loads(unb64(header))
+            body = json.loads(unb64(claims))
+        except (ValueError, InvalidSignature) as e:
+            return 401, f"the token doesn't verify: {e!r}"
+        if head.get("alg") != "ES256":
+            return 401, "alg isn't ES256"
+        if body.get("aud") != self.origin:
+            return 401, f"aud is {body.get('aud')!r}, not {self.origin!r}"
+        exp = body.get("exp")
+        if not isinstance(exp, int) or exp < time.time() or exp > time.time() + 24 * 3600 + 60:
+            return 401, f"exp {exp!r} isn't within 24 hours"
+        registered = channel.get("key")
+        if registered and unb64(registered) != unb64(key):
+            return 403, "k isn't the key the subscription registered with"
+        return 0, ""
+
+    async def wpush(self, request: web.Request) -> web.StreamResponse:
+        channel_id = request.match_info["channel"]
+        channel = self.channels.get(channel_id)
+        if channel is None:
+            self.log("refused", channel=channel_id, status=404)
+            return web.Response(status=404, text="no such subscription")
+        status, why = self.vapid(request, channel)
+        if status:
+            self.log("refused", channel=channel_id, status=status, why=why)
+            return web.Response(status=status, text=why)
+        body = await request.read()
+        if body and request.headers.get("Content-Encoding", "").lower() != "aes128gcm":
+            self.log("refused", channel=channel_id, status=415, why="not aes128gcm")
+            return web.Response(status=415, text="Content-Encoding must be aes128gcm")
+        version = uuid.uuid4().hex
+        note = {"messageType": "notification", "channelID": channel_id, "version": version}
+        if body:
+            note["data"] = b64(body)
+            note["headers"] = {"encoding": "aes128gcm"}
+        record = {"channel": channel_id, "version": version, "bytes": len(body),
+                  "ttl": request.headers.get("TTL"), "urgency": request.headers.get("Urgency"),
+                  "topic": request.headers.get("Topic"), "delivered": False, "acked": False}
+        if "own" in channel:
+            # The stand-in's own subscription: it is the browser, and reads the message.
+            try:
+                record["note"] = json.loads(decrypt(*channel["own"], body))
+            except ValueError as e:
+                self.log("refused", channel=channel_id, status=400, why=str(e))
+                return web.Response(status=400, text=f"the message isn't one for this subscription: {e}")
+            record["delivered"] = record["acked"] = True
+            self.messages.append(record)
+            self.log("message", **{k: v for k, v in record.items() if k != "version"})
+            return web.Response(status=201, headers={"Location": f"{self.origin}/m/{version}", "TTL": record["ttl"] or "0"})
+        self.messages.append(record)
+        uaid = channel["uaid"]
+        self.pending.setdefault(uaid, []).append(note)
+        sock = self.sockets.get(uaid)
+        if sock is not None and not sock.closed:
+            await sock.send_str(json.dumps(note))
+            record["delivered"] = True
+        self.log("message", **{k: v for k, v in record.items() if k != "version"})
+        return web.Response(status=201, headers={"Location": f"{self.origin}/m/{version}", "TTL": record["ttl"] or "0"})
+
+    async def list_messages(self, _request: web.Request) -> web.StreamResponse:
+        return web.json_response([{k: v for k, v in m.items() if k != "version"} for m in self.messages])
+
+
+def prefs(port: int) -> dict:
+    return {
+        "dom.push.serverURL": f"ws://127.0.0.1:{port}/",
+        "dom.push.connection.enabled": True,
+        "dom.push.testing.allowInsecureServerURL": True,
+        "dom.serviceWorkers.testing.enabled": True,
+        "alerts.useSystemBackend": False,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--port-file")
+    ap.add_argument("--log")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--parent", type=int, help="stop once this process has ended")
+    args = ap.parse_args()
+    service = Service(args.log)
+    app = web.Application()
+    app.add_routes([web.get("/", service.ws), web.post("/wpush/{channel}", service.wpush),
+                    web.post("/subscribe", service.subscribe), web.get("/messages", service.list_messages)])
+
+    async def start() -> web.AppRunner:
+        runner = web.AppRunner(app, handle_signals=False)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", args.port)
+        await site.start()
+        port = runner.addresses[0][1]
+        service.origin = f"http://127.0.0.1:{port}"
+        if args.port_file:
+            tmp = args.port_file + ".tmp"
+            with open(tmp, "w") as f:
+                f.write(str(port))
+            os.replace(tmp, args.port_file)
+        if args.json:
+            print(json.dumps({"port": port, "url": service.origin, "pid": os.getpid(), "prefs": prefs(port)}), flush=True)
+        service.log("listening", port=port)
+        return runner
+
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    runner = loop.run_until_complete(start())
+
+    async def watch_parent() -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                os.kill(args.parent, 0)
+            except OSError:
+                stop.set()
+                return
+
+    watch = loop.create_task(watch_parent()) if args.parent else None
+    loop.run_until_complete(stop.wait())
+    if watch:
+        # Stopped by a signal, the watch is still asleep: end it, so the loop closes with no task.
+        watch.cancel()
+        loop.run_until_complete(asyncio.gather(watch, return_exceptions=True))
+    loop.run_until_complete(runner.cleanup())
+    loop.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

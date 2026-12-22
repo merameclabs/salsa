@@ -1,0 +1,29 @@
+diff --git a/crates/salsa-encode/tests/backend.rs b/crates/salsa-encode/tests/backend.rs
+--- a/crates/salsa-encode/tests/backend.rs
++++ b/crates/salsa-encode/tests/backend.rs
+@@ -138,6 +138,7 @@ impl Picture for ScriptedPicture {
+         Ok(Some(AccessUnit {
+             data,
+             key,
++            layer: 0,
+             qp: None,
+         }))
+     }
+@@ -336,7 +337,7 @@ fn streams_run_on_any_backend() {
+     script.0.borrow_mut().small = false;
+ 
+     // The watch rung starts on the current picture: its own picture at its fit, the whole
+-    // surface's damage, a new encoder with two layers, a Config and an IDR.
++    // surface's damage, a new encoder with three layers, a Config and an IDR.
+     stream.start(Rung::Watch, Level::Full).unwrap();
+     let watch = Geometry::fit(64, 48, Rung::Watch.fit_box());
+     assert_eq!(
+@@ -355,7 +356,7 @@ fn streams_run_on_any_backend() {
+             ..
+         }
+     ));
+-    let watch_full = Settings { layers: 2, ..full };
++    let watch_full = Settings { layers: 3, ..full };
+     assert_eq!(
+         script.take(),
+         [

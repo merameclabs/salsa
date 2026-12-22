@@ -1,0 +1,86 @@
+{
+ "vendor": "anthropic",
+ "source": "docs: https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool.md (2026-11-20)",
+ "notes": "For just dev-ssh's dev-vnc (1024x768, an xterm at the top left): click in the xterm, type echo salsa-claude, press Return.",
+ "exchanges": [
+  {
+   "method": "POST",
+   "path": "/v1/messages?beta=true",
+   "status": 200,
+   "response": {
+    "id": "msg_01",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 1500,
+     "output_tokens": 60
+    },
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "toolu_01A1a",
+      "name": "left_click",
+      "toolset_name": "computer",
+      "input": {
+       "coordinate": [
+        200,
+        150
+       ]
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_01A1b",
+      "name": "type",
+      "toolset_name": "computer",
+      "input": {
+       "text": "echo salsa-claude"
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_01A1c",
+      "name": "key",
+      "toolset_name": "computer",
+      "input": {
+       "text": "Return"
+      }
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_01A1d",
+      "name": "screenshot",
+      "toolset_name": "computer",
+      "input": {}
+     }
+    ]
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/v1/messages?beta=true",
+   "status": 200,
+   "response": {
+    "id": "msg_02",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": {
+     "input_tokens": 1500,
+     "output_tokens": 60
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "Done."
+     }
+    ]
+   }
+  }
+ ]
+}

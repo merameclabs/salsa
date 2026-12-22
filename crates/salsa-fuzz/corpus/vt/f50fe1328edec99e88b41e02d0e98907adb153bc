@@ -1,0 +1,24 @@
+Îÿbefore 1
+before 2
+[?1049h[H[2J[7m alt screen                                                                     [m[3;5H[34mâ”‚[0m row 03 of the framed view [3;70H[34mâ”‚[0m[4;5H[34mâ”‚[0 the framed view [10;70H[34mâ”‚[0m[11;5H[34mâ”‚[0m row 11 of the framed view [11;70H[34mâ”‚[0m[12;5H[34mâ”‚[0m row 12 of the framed view [12J[7m alt screen                                                                     [0m[3;5H[34mâ”‚[0m row 03 of the framed view [3;70H[34mâ”‚[0m[4;5H[34mâ”‚[0 the framed view [10;70H[34mâ”‚[0m[11;5H[34mâ”‚[0m row 11 of the framed view [11;70H[34mâ”‚[0m[12;5H[34mâ”‚[0m row 12 of the framed view [12;70H[34mâ”‚[0m[13;5H[34mâ”‚[0m row 13 of the framed view [13;70H[34mâ”‚[0m[14;5H[34mâ”‚[0m row 14 of the framed view [14;70H[34mâ”‚[0m[15;52H[34mâ”‚[0m row 15 of the framed view [15;70H[34mâ”‚[0m[16;m row 04 of the framed view [4;70H[34mâ”‚[0m[5;5H[34mâ”‚[0m row 05 of the framed view [5;70H`[34mâ”‚[0m[6;5H[34mâ”‚[0m row °6 of the framed view [6;70H[34mâ”‚[0m[7;5H[34mâ”‚[0m row 07 of the framed view [7;70H[34mâ”‚[0m[8;5H[34mâ”‚[0m row 08 of the framed view [8;70H[34mâ”‚[0m[9;5H[34mâ”‚;70H[34mâ”‚[0m[13;5H[34mâ”‚[0m row 13 of he framed view [13;70H[34mâ”‚[0m[14;5H[34mâ”‚[0m row 14 of the framed view [14;70H[34mâ”‚[0m[15;5H[34mâ”‚[0m row 15 of the framed view [15;70H[34mâ”‚[0m[16;m row 04 of the framed view [4;70H[34mâ”‚[0croll emission;[m
+[38;5;130m  7 [m[35m//! - `CSI r` (no parameters), `CSI row;col H`, `CSI K`, `CSI 2 K`, `CSI J`,,[m[10;1H[38;5;130m    [m[35m `CSI 2 J`;[m
+[38;5;130m  8 [m[35m//! - SGR, `CSI ? 25 h/l`, `CSI n SP q`, `CSI ? 1049 h/l`;[m
+[38;5;130m  9 [m[35m//! - `OSC 8` (http and https linksm0[m.[36mextend_from_slice[m(s.[36ma[18;5Hs_bytes[m());                         
+[38;5;130m314[m[1C        [31mOk[m(())           
+[38;5;130m315[m[5C}                               
+[38;5;130m316[m[1C}                               [1C        [35mColor[m[35m::[m[36mPalette[m(n) [38;5;130m=>[m [35mwrite![m([5;2H[38;5;130m  [m[1Co, [31m";{extended};5;{n}"[m),
+[38;5;130m304[m[1C        [35mColor[m[35m::[m[36mRgb[m(r, g, b) [38;5;130m=>[m [35mwrite[7;5H![m(o, [31m";{extended};2;{r};{g};{b}"[m),
+[38;5;130m305[m[1C    };                             
+[38;5;130m306[m[1C}
+[38;5;130m307[m[1C                                    
+[38;5;130m308[m[1C[35m/// `fmt::Write` over a byte buffer.[m
+[38;5;130m309 struct[m [36mOut[m[38;5;130m<[m[35m'a[m[38;5;130m>[m([32m&[m[35m'a[m [32mmut[m [32mVec[m[38;5;130m<[m[32mu8[m[38;5;130m>[m);
+[38;5;130m310[m[1C                                    
+[38;5;130m311 impl[m [35mstd[m[35m::[m[35mfmt[m[35m::[mWrite [38;5;130mfor[m Out[38;5;130m<[m[35m'_[m[38;5;130m>[m {  
+[38;5;1>[m [2C[35md[m[35m::[m[35mfmt[m[35m::[m[32mResult[m {
+[38;5;130m313[m[1C        [31mself[m.[31Nÿ[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;24r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[24;1H"~/code.rs" 316L, 11686B[2;1Hâ–½[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[14t[16t[1;1H[38;5;130m  1 [m[35m//! The diff encoder: turns the screen a viewer was last sent into the curree[m[2;1H[38;5;130m    [m[35mnt screen, in the[m[2;22H[K[3;1H[38;5;130m  2 [m[35m//! restricted VT subset (spec decisions 2 and 3).ÿÿÿÿÿÿÿH[K[4;1H[38;5;130m  3 [m[35m//![m
+[38;5;130m  4 [m[35m//! The encoder keeps a model of the client's screen, starting from the scree[m[6;1H[38;5;1;5;130m  3 [m[35m//![m
+[38;5;130m  4 [m[35m//! The encoder keeps a model of the client's screen, starting from the scree[m[6;1H[38;5;130m    [m[35men it was sent, and[m
+[38;5;130m  5 [m[35m30m8[m[1C[35m#[must_use][m   //! emits only:                      [7m|[m[17[m
+[38;5;130m  6 [mä¸­m//! - printable graphemes, `CR`, and `;2H[38;5;130m49 pub[m [38;5;130mfn[m [36mencode_diff[m(sent: [32mOption[LF` for scroll emission;[m
+[38;5;130m  7 [mm[[

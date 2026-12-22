@@ -1,0 +1,8 @@
+# zizmor's settings for this repository's workflows (ci.yml, `workflows`).
+rules:
+  # The dev shell's action is named `./.github/actions/dev-shell`, not `$/…`: the actionlint of
+  # the flake's nixpkgs (1.7.12) refuses the newer form, and ci runs both. Each job that uses the
+  # action checks out with no step before it that could write another one there. Remove this, and
+  # write `$/`, once actionlint takes it.
+  self-repository:
+    disable: true

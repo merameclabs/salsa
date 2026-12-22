@@ -1,0 +1,1116 @@
+# Design: display and media pipeline
+
+Part of Salsa's design (`../PLAN.md` §5–§6).
+
+This document covers the mechanics behind four decisions:
+- D1, the protocol-aware relay;
+- D2, decode once and choose an egress per viewer;
+- D4, the media path;
+- D6, the ack rules.
+
+Thresholds come from the PLAN glossary.
+
+---
+
+## 1. SWP display model
+
+The adapter translates every source protocol into one protocol-neutral command stream. It
+validates each command before forwarding it.
+
+### 1.1 Commands
+
+**Resets:**
+
+| Command | Produced by | Effect |
+|---|---|---|
+| `Layout{monitors}` | Translated from RDP ResetGraphics | Caches, codec state and contexts all **survive** |
+| `Epoch{reason}` | The gateway, at connection start and at each CapsConfirm after a re-advertise (an in-channel GFX reset at V10.3–V10.7, where the host resets: no Windows Server does, §7.3's findings on Windows), and after an ARC reconnect | Resets **everything**: surfaces, caches, codec contexts, Progressive state, H.264 |
+
+**Surfaces:**
+- `CreateSurface`, `DeleteSurface`;
+- `MapSurfaceToOutput`;
+- `MapSurfaceToScaledOutput`. At V10.7 the adapter either models it or advertises
+  `SCALEDMAP_DISABLE`.
+
+**Drawing and caches:**
+- `SolidFill`;
+- `SurfaceToSurface`;
+- `SurfaceToCache`, `CacheToSurface`, `EvictCache`.
+
+**Codec payloads:**
+- `Codec{surface, codec, codecContextId, dest, regions[], payload}`;
+- `DeleteEncodingContext{codecContextId}`.
+
+**Frames and cursor:**
+- `FrameBegin{id, source_ts}`, `FrameEnd{id}`;
+- `CursorShape`, `CursorPosition`, `CursorVisibility`. Watchers receive the cursor position,
+  rate-limited.
+
+**Codecs carried:**
+
+| Source | Codecs |
+|---|---|
+| RDP | ClearCodec, Planar, Progressive (per-tile decoder state), Alpha, Uncompressed, AVC420, AVC444/AVC444v2 (LC 0/1/2) |
+| VNC | zstd-raw, JPEG (Tight passthrough), CopyRect (as `SurfaceToSurface`) |
+| V | H.264 (on its own `video/*` channels) |
+
+### 1.2 Rules
+
+- **Late join and resume beyond the replay bound:**
+  - passthrough viewers are keyed on `Epoch`;
+  - in `full`/`strict`, these viewers are served from `salsa-frame`, via V or stills, and need no
+    `Epoch`.
+- **Semantic misses force an `Epoch`.** Examples: an unfilled cache slot, an unknown surface, or
+  an unknown codec context. justrdp does the same.
+- **Compression:**
+  - payloads that aren't entropy-coded (ClearCodec, Planar, Uncompressed) use **streaming zstd per
+    viewer**, reset at each `Epoch`. This keeps the cross-frame redundancy ZGFX had, which matters
+    for T6;
+  - H.264 and Progressive (RLGR) payloads are never recompressed.
+
+> **Built** (`crates/salsa-proto/README.md` §6b, `Packed`): a viewer that asks
+> (`pack: zstd`, which the browser always does) gets ClearCodec, Planar, Uncompressed, Alpha **and
+> Progressive** payloads as one zstd stream per attachment (level 3, 256 KiB window), flushed at
+> each message; a new attachment, not an `Epoch`, starts it again. Progressive is packed too:
+> Windows' Progressive tiles packed to 75–80 % in the hosts' fixtures (the wallpaper's passes
+> repeat), ClearCodec to 11–30 %. Packed, Windows Server 2025's drag fixture is 48 % of what the
+> browser got before, and under what Windows sent.
+
+- **Validation:** before forwarding, the gateway checks:
+  - every rect lies within its surface;
+  - sizes stay within the pixel budget;
+  - the codec is allowed by policy and caps;
+  - H.264 SPS/PPS/slice headers parse and stay within the advertised profile and level.
+
+  In `strict`, nothing target-encoded is forwarded; the edge also validates V headers.
+
+---
+
+## 2. RDP adapter and GFX relay
+
+### 2.1 Connection
+
+- **Transport security:** X.224/TLS with server-certificate validation or pinning, or Kerberos
+  mutual auth, **before** any credential leaves the gateway.
+- **Then:** CredSSP (credential modes are in `security.md`), licensing, MCS and DRDYNVC.
+
+> **Built** (xrdp hosts). A host without NLA (xrdp) is a target's opt-in, `auth = "tls"`, never a
+> fallback: its X.224 request asks for TLS alone (an NLA target's for NLA alone, so neither takes
+> the other's), the certificate must match the pin, and only then does the account go to the host,
+> in the Client Info PDU with `INFO_AUTOLOGON`, for the host's own logon. The password enters
+> IronRDP's config after the pin was checked and is zeroized once that PDU went (or the open ended).
+> Its logon is always `delegate`. The host's refusal says nothing on the wire: xrdp (0.9 and 0.10)
+> draws its "Connection Log" window ("login failed for user …") and waits. So such a target's
+> `Opened` is held by the edge, its display stream going to `salsa frame` alone, until its picture
+> tells: `salsa frame` finds xrdp's log window by how its toolkit draws it (at 10, 10, its edges'
+> lines, its title bar: never by its colours, which are xrdp.ini's) and says `XrdpLog`, and the open
+> fails `auth_failed`, with no session audited; a picture more than a plain screen (`Drawn`: under
+> 95% of its whole tiles alike, where xrdp's own while it logs on is plain) with no refusal for 1 s,
+> or 20 s whatever came, opens it, and the stream kept goes to the viewers. A lean tls target opens full, as a legacy host's does: only
+> `salsa frame` tells the refusal.
+> `salsa rdp probe` ends `auth_failed` when its picture is that window.
+- **GFX DVC:** reassembled and ZGFX-decompressed at the gateway. ZGFX keeps about 2.5 MB of
+  history for the life of the channel.
+
+### 2.2 Caps
+
+- **Profiles:** the plan's Text and Video profiles (PLAN §5.2), chosen at launch from host
+  readiness data, client DPR, workload and class.
+- **Text:** V10.2+ with `AVC_DISABLED`. It never offers V10.1, whose capset has no flags field, so
+  SMALL_CACHE and AVC_DISABLED would be lost. Agents also get `SMALL_CACHE`.
+- **Video:** V10.x with AVC allowed.
+- **Never sent:** CacheImportOffer. Persistent caches are off.
+- **Mid-session profile change:** only through a budgeted `Epoch`, and only if Windows accepts
+  changed flags on a re-advertise (open question 1).
+
+> **Findings on real hosts** (the interop matrix: `docs/reports/m2-interop.json`).
+> - **The caps Windows confirms:** Server 2016 stops at 10.2 (its ceiling), 2019 and 2022 at 10.6,
+>   and 2025 at 10.7. 2019 and 2022 map their surfaces with `MapSurfaceToScaledOutput` at the
+>   surface's own size; Salsa forwards that as a plain map, and refuses a map that scales.
+> - **Open question 1, changed flags:** a re-advertise asked as Video from a Text session
+>   (`salsa rdp probe --epoch --epoch-profile video`) is confirmed without `AVC_DISABLED` by Server
+>   2019, 2022 and 2025 and GNOME Remote Desktop, so a host takes changed flags. But Windows doesn't reset after it
+>   (below), so a mid-session profile change on Windows waits until Salsa reconnects by ARC.
+
+### 2.3 Autodetect
+
+- `connectionType = AUTODETECT`.
+- The gateway answers both connect-time and continuous autodetect PDUs locally.
+- **RTT and bandwidth answers** depend on whether there is a passthrough primary:
+  - **with one:** RTT answers are delayed by the primary's smoothed RTT, and bandwidth comes from
+    non-app-limited samples of the primary's link, with active probing and a floor;
+  - **without one** (strict, primary on V, primary hidden): RTT is the target leg's, and bandwidth
+    is min(target-leg capacity, k × the top rung's rate). A weak viewer therefore never degrades
+    the source for recordings, agents or other viewers.
+
+> **Built.** A person's session connects with `AUTODETECT`, and an agent's with `LAN`,
+> whose performance flags Windows would otherwise ignore. The adapter takes the continuous
+> requests from IronRDP, which would answer them from the target leg (`rdp/autodetect.rs`), and
+> answers them from the link the edge tells it (`ToAdapter::Link`, `hub_link.rs`):
+> - **an RTT answer** waits the link's RTT, in order;
+> - **a bandwidth answer** reports the bytes the target sent in its window over the longer of
+>   two times: the target leg's, and the time the link takes to carry the display stream they
+>   became. The bound is in display-stream bytes, channel 16 before packing, which is what the
+>   edge's rate counts. The target's bytes come ZGFX-compressed, so the two differ;
+> - **with a visible passthrough primary:** its smoothed taken-to-`Received` time, and its
+>   link's capacity, at least 150 kbit/s. The capacity is the delivery rate while frames queue,
+>   and otherwise the most the link has delivered, so a still screen never lowers it. No probing
+>   is done: until frames queue, the capacity is only what was delivered;
+> - **otherwise:** the target leg's RTT, and k = 2 × the native rung's rate, with no
+>   bound while no native rung runs.
+>
+> The edge tells the adapter when the RTT moves 5 ms or the bound 10%. Connect-time requests come
+> before there is any link, and IronRDP's connector answers them from the target leg. The
+> target's Network Characteristics Result is in the adapter's dev stats (`autodetect.result`),
+> and the link it was told is in `video.link`. FreeRDP's shadow server sends no autodetect
+> request, so Windows' side shows only on a real Windows host.
+
+### 2.4 DISP (display control)
+
+- `DesktopScaleFactor` = DPR × 100, within 100–500. It is needed for HiDPI.
+- `DeviceScaleFactor` is 100, 140 or 180.
+- Width is even, within 200–8192.
+- Monitors are adjacent and non-overlapping.
+- At most one change is in flight, with a timeout on the wait for ResetGraphics.
+- Commit when the resize ends.
+
+> **As built: display size and HiDPI.**
+> - **The request:** the page asks for its panel's device pixels, floored, with `Open.scale` (and
+>   `Resize.scale`) = 100 × desktop pixels per CSS pixel. Above 3840 × 2160 of area, V's own limit,
+>   both sides shrink by one factor and the picture is scaled on the client (§8.5).
+> - **Only the page that opened an rdp session resizes it,** 250 ms after its panel stops changing.
+>   Viewers and agents' desktops keep their size.
+> - **The answer is the next `ResetGraphics`,** or 5 s. Windows resizes in-channel; FreeRDP-based
+>   servers reactivate, then send `ResetGraphics`. A layout the host didn't honour isn't sent again
+>   until a new size is asked for.
+> - **One monitor.** Multi-monitor stays Phase 2's (§9).
+
+### 2.5 Licensing and identity
+
+- CAL blobs are persisted per (tenant, user or device), keyed on a **stable hardware ID**.
+- `clientName` carries a session code of 15 characters or less, so the target can correlate.
+
+### 2.6 Redirection
+
+- Followed only to the ticket's allow-set.
+- Kerberos needs the target FQDN to build the SPN. An IP-only redirect would force NTLM, which is
+  off, so the gateway fails closed.
+
+> **Built** (`crates/salsa-adapter/src/rdp/redirect.rs`). The allow-set is the
+> target's session hosts (`--session-host HOST[:PORT]=SHA256`, `target_rdp_session_hosts`): each a
+> DNS name with its own certificate pin. A broker's redirect is followed once, by its `TargetFQDN`
+> alone, to a listed host: the adapter asks the dialer for it by name (`DialRequest::SessionHost`),
+> which dials it only when the target's row lists it; the host's certificate must match its pin;
+> the connection carries the broker's load-balancing information as its routing token and the
+> session's id in the Client Cluster Data (`REDIRECTED_SESSIONID_FIELD_VALID`), and a broker
+> target's first connection says `REDIRECTION_SUPPORTED` (version 4). The login is copied before
+> the broker's CredSSP for the host's (a Kerberos login's SPN becomes `TERMSRV/<host>`), and
+> dropped, zeroized, once the session opens or fails. No FQDN, a host not listed, a wrong pin and
+> a second redirect fail closed. `clientName` (§2.5) is the session's code, the first 15
+> characters of its id. CAL persistence is separate work.
+
+### 2.7 Legacy (non-GFX) hosts
+
+For example, xrdp 0.9 on Ubuntu 24.04:
+- advertise no orders and no bitmap caches;
+- decode Interleaved RLE (≤ 24 bpp, bottom-up), Planar, RemoteFX and NSCodec in `salsa-frame`;
+- run the session as `full` with V egress.
+
+> **Built** (Legacy RDP hosts, `crates/salsa-adapter/src/rdp/legacy.rs`). The adapter advertised
+> IronRDP's connector's sets with no bitmap configuration: 32 bpp, no orders, no bitmap caches, no
+> surface commands and no bitmap codecs (RemoteFX and NSCodec, below, added two codecs). A Bitmap Update that comes before the graphics pipeline
+> opened makes the session a legacy host's: the edge hears `Legacy`, then `Opened`. The fast path's
+> drawing updates are taken out, reassembled, before IronRDP would decode them; each bitmap goes
+> as SWP's `bitmap` codec (10: the bitmap's header and data, rows bottom to top), clipped to the
+> desktop, in a layout epoch of one surface, an SWP frame per fast-path PDU, and a bitmap equal to
+> the last at its rect is dropped (FreeRDP's shadow server repaints the whole screen each frame).
+> `salsa frame` decodes Interleaved RLE (15 to 24 bpp), RDP 6.0 planar (32) and uncompressed
+> bitmaps. A legacy host takes no acks: the adapter stops reading it while its frames are more than
+> 11 ahead of `salsa frame`'s and the recorder's, and TCP holds it back. The hub serves every viewer
+> V, the opener too, and never returns it to passthrough; a lean target's session ends
+> `target_unsupported`, its message `legacy` (SWP §7a), and the page tells the person to make the
+> target full. A host that draws with what Salsa doesn't advertise ends it `target_unsupported`
+> too, its message `drawing`: neither is told the NLA a refused sign-in needs. The test host is `salsa-dev testenv rdp --codec legacy` (the shadow
+> server with `-gfx -rfx -nsc`).
+>
+> **Built** (RemoteFX and NSCodec). The adapter advertises the RemoteFX (RLGR3) and NSCodec bitmap
+> codecs, which IronRDP's connector sends with Surface Commands and Frame Acknowledge; a lean
+> session (`OpenRdp.lean`), which has no `salsa frame`, advertises none of them. A legacy
+> host's Set and Stream Surface Bits of either are relayed as SWP's `remotefx` (11: the RemoteFX
+> message, parsed by the adapter, not decoded) and `nscodec` (12: the bitmap's size and its stream,
+> rows bottom to top as FreeRDP's client draws them), clipped to the desktop. A frame marker's end
+> is acknowledged once `salsa frame` and the recorder have the SWP frame it closes. A GFX host may
+> send RemoteFX inside the pipeline (`RDPGFX_CODECID_CAVIDEO`) to a client that advertises its
+> bitmap codec: the adapter relays it as `remotefx` too, after telling the edge `Legacy` once, mid
+> session, and the hub serves the opener V from there and never returns it to passthrough. A lean
+> session advertised no RemoteFX, so such a host sends it what passthrough serves (FreeRDP's shadow
+> server, Planar or Progressive); RemoteFX sent to it unasked ends it `target_unsupported`. `salsa frame` decodes RemoteFX with
+> ironrdp-graphics' tile decoder, each tile where its region and the rect cover it, and NSCodec with
+> its own decoder (`crates/salsa-frame/src/nscodec.rs`, FreeRDP's arithmetic). The test hosts
+> are `testenv rdp --codec legacy-rfx`, `legacy-nsc` and `cavideo`; `progressive` now turns the
+> shadow server's GFX RemoteFX off, or it would send CAVIDEO in Progressive's place. FreeRDP's
+> shadow server sends NSCodec only to a client whose multifragment size is at least 0x3F0000, and
+> IronRDP's connector echoes the server's own (`(tiles + 1) × 16 KiB`): a desktop of at least 252
+> 64-pixel tiles gets NSCodec, a smaller one Bitmap Updates.
+>
+> **Built** (xrdp hosts). The slow path's Bitmap Updates (xrdp 0.9 sends every bitmap there) come
+> out of the io channel's Update PDUs as the fast path's do. `salsa rdp probe` draws a legacy host's
+> bitmaps, reports them (`legacy` in its report: frames and bitmaps by kind), and stores that the
+> host is legacy (store version 45, `rdp_legacy`, for the address probed; a probe whose pipeline
+> opened stores that it isn't). A lean target whose host is stored as legacy opens full; a lean
+> open that meets one stores it too, and the page says that the next open is full (Reopen). Not a
+> promotion in place: the open fails once, with the reason, rather than holding the adapter's
+> stream while `salsa frame` starts. xrdp offers no NLA: a target signs in to it with `auth =
+> "tls"` (§2.1). On real hosts, Ubuntu 24.04's xrdp 0.9.24 is a legacy host (slow-path planar),
+> and xrdp 0.10.7 opens the graphics pipeline (planar and RemoteFX progressive): both open in the
+> app, a person's session and an agent's.
+
+### 2.8 Off
+
+Multitransport (UDP) and bulk compression on the target leg.
+
+### 2.9 Host readiness check
+
+- **`DWMFRAMEINTERVAL`.** Without it, the host is capped at 30 fps.
+- **`AVC444ModePreferred` and the WDDM-driver GPO.** Required for hardware AVC, together with
+  their CPU cost on the RDSH host.
+- **GFX caps confirmed**, including Server 2016's ceiling, measured in S1.
+- **The codec histogram.**
+
+---
+
+## 3. GFX acks and source rate
+
+**Ack rules (Windows interop):**
+- exactly one FrameAcknowledge per frame, in order;
+- `totalFramesDecoded` zeroed at each `Epoch`, and never ahead of the frames the server has sent.
+  Otherwise Windows disconnects with `ERRINFO_GRAPHICSSUBSYSTEMFAILED`;
+- frames that arrive between an advertise and its confirm are not acked;
+- `queueDepth` is an honest **byte** count, and 0 means unavailable;
+- `SUSPEND_FRAME_ACKNOWLEDGEMENT` (`0xFFFFFFFF`) is **never** sent. It turns flow control off.
+
+**Who paces the acks:**
+
+| Situation | Ack pacing |
+|---|---|
+| A visible passthrough primary exists | The **primary's egress**: ack while the egress queue plus the client-reported decode backlog is below target. `salsa-frame` consumes asynchronously from a bounded ring (≤ 1 s) and never gates acks |
+| No *visible* passthrough primary in `full`/`strict` (agents, `strict`, everyone on V, primary hidden) | **`salsa-frame`'s decode completion**, plus the egress queues of the V viewers |
+| `lean` with its primary hidden (≤ 60 s) | The gateway acks while it buffers within the replay bound, then **pauses** acks so the source waits and nothing is lost. When the primary returns, the buffer is fast-forwarded and acks resume. After 60 s: SuppressOutput, then an `Epoch` on return. As built, this row changed (§8.4): nothing is buffered, the hidden primary paces by what it decodes, and its return needs no `Epoch` |
+| Agent session with no viewers | An ack floor of about 2 fps. Full rate during act→settle windows, and whenever `recording: full_rate` applies (the default when PAM policy requires continuous recording). `recording: paced` is allowed only for agent sessions with no viewers |
+
+> **Built**: `[recording] agent_rate = "paced" | "full_rate"`, `full_rate` by default
+> under `fail_closed`. The floor acks one frame every 500 ms ([`agent-surface.md`](agent-surface.md)
+> §6 says when it lifts); on FreeRDP's shadow server, under a 20 Hz animation, the host then draws
+> about 3 frames a second against about 20 at full rate (`desktop.ack-floor.rdp`).
+
+**Overload and failure:**
+- **Ring overflow:** `salsa-frame` detaches. V viewers freeze behind a banner, and agents receive
+  `paused`. It re-attaches at the next budgeted `Epoch`.
+
+> **Built** (detaching-salsa-frame, `hub_restart.rs`; the ring itself isn't, and the edge's relay
+> stands in for it): a `salsa frame` a second behind a visible passthrough primary (its oldest
+> relayed `FrameEnd` not composed for 1 s) is detached, where the session's display may restart:
+> its display stops as a failed one's does, and a new pair waits for the next `Epoch` the forced
+> `Epoch`s' rules allow (one in 10 minutes, 5% of the hour's bytes, at an idle moment) or the
+> host's own; once no visible passthrough primary drives (it left, its page is hidden, or it is on
+> V), at once, as a crash restart's is: the budget spares only that primary's picture. A detach isn't a failure (no restart counted). Meanwhile the primary alone paces
+> the acks, V and stills pages keep their last picture under a `picture` notice's line ("The
+> picture is paused while the server catches up"), and an agent's observations wait. On a host
+> that was never asked for an `Epoch` (no `salsa rdp probe --epoch`), `salsa frame` paces the acks
+> again instead (`both`); on every Windows Server the `Epoch` is an ARC reconnect's (§7.3). Detaching under the frame budget's pressure isn't built yet.
+- **`salsa-frame` crash:** the adapter takes over pacing on egress and restarts `salsa-frame` at
+  the next `Epoch`.
+
+> **Built:** `salsa frame` or `salsa encode` that dies or breaks, or
+> the GPU broker that encodes the session, has the edge kill the other one and start a new pair
+> (the broker's encoder if it takes the session, else its own `salsa encode`), then ask the
+> adapter for an `Epoch`: a VNC desktop's refresh (a full update request), an rdp host's
+> in-channel reset where its target's probe found one. Until the new `salsa frame` runs from that
+> `Epoch`, the frames it never takes count as composed for the acks, and the frame queue's hold
+> is lifted; V viewers keep their picture and get the new encoder's `VideoConfig` and key frame,
+> numbered on. More than 3 failures in 60 s, a pair that doesn't start, or a host that makes no
+> `Epoch` (never asked by `salsa rdp probe --epoch`, or refusing one) end the session
+> `display_failed` as before. On a host that doesn't reset in-channel (every Windows Server) the
+> `Epoch` is an ARC reconnect's (§7.3), and the session goes on.
+- **cgroup:** `cpu.max` has a period of 10–20 ms, with `cpu.max.burst` covering at least one 4K
+  repaint.
+
+**Admission:**
+- **At launch:** placement picks a node with frame budget. If none has any, the session launches
+  as `lean`, if policy allows, or the launch returns `retry_after`.
+- **On promotion:** a joiner gets stills until budget frees up.
+- **Running sessions under pressure:** rungs are degraded first (fps, then resolution), then the
+  lowest-priority `salsa-frame` instances (non-agent, non-strict) are detached.
+
+**QoE frame acks:** they report the primary's decode and render times while it is on
+passthrough. Otherwise they report `salsa-frame`'s.
+
+> **Built** (RDP QoE frame acks; `crates/salsa-adapter/src/rdp/gfx.rs`, `hub_primary.rs`). Each
+> `FrameAcknowledge` is followed by its frame's `RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU` when the
+> confirmed version is 10 or later (all a session advertises), so a frame never acked (between a
+> re-advertise and its confirm) has none. `timeDiffSE` is the adapter's own time from the
+> frame's `StartFrame` to its `EndFrame`, and `timeDiffEDR` the edge's `FramesDone.render_ms`:
+> - **the primary's**, while it paces the acks (`primary`, `both`, `replay`): the time from its
+>   newest presented frame's `Received`, less `held_ms`, to its `Presented`. That is the frame's
+>   `FrameEnd` reaching the page to its present: the page holds the `Received` back to send it
+>   with the `Presented`, so the link's delay cancels, and no feedback field was needed;
+> - **`salsa frame`'s** otherwise, and before the primary's first present: the time from the
+>   hub's relay of the newest `FrameEnd` a `Done` covers to that `Done`.
+>
+> Passthrough acks go ahead of the presents (D6), so a QoE ack carries the newest time measured,
+> not its own frame's. The dev stats show them: the adapter's `gfx.qoe`, the edge's
+> `video.primary.render_ms` and `video.frame_render_ms`.
+
+**W** (Windows' unacknowledged-frame window) is measured per build in S1. The interop matrix
+(`docs/reports/m2-interop.json`): 11 frames on Windows Server 2016, 2019, 2022 and 2025, with and
+without the AVC GPO, after which the host waits for the acks; GNOME Remote Desktop waits at 6.
+
+---
+
+## 4. H.264 hygiene (passthrough and V)
+
+**Decoder configuration:**
+- `optimizeForLatency: true` is **mandatory**. Firefox's VideoToolbox and WMF paths, and Android
+  MediaCodec, only enter low-latency mode with it.
+- Capabilities are probed with `hardwareAcceleration: "prefer-hardware"` and the real dimensions.
+  Otherwise Chrome reports software support for any size.
+
+**SPS rewrite (gateway):**
+- Set `max_dec_frame_buffering = max_num_ref_frames`.
+- POC type 2: inject `max_num_reorder_frames = 0` unconditionally.
+- POC types 0 and 1: inject it only after monotonic POC has been observed.
+- Skip streams that already signal it (gnome-remote-desktop does).
+- Keep the rewritten SPS **byte-identical** across repeats. Chromium flushes on any change.
+
+**Colour:** tag primaries 1, transfer 13 (sRGB), matrix 1 (BT.709) and full range, and also set
+`VideoDecoderConfig.colorSpace`. WebKit's handling is probed in S2.
+
+**Codec string:** derived from the SPS.
+
+**Checks:**
+- The gateway verifies that the first frame after an `Epoch` is an IDR. If it isn't, it falls
+  back to ARC.
+- A decoder-lag probe at startup checks one frame out per frame in, and a watchdog runs after
+  that.
+
+> **As built: the Video profile.**
+> - **Who gets Video:** a person's `full` rdp session opened over passthrough, under
+>   `[rdp] profile = "video"` with `h264_decoder = "openh264"`. `lean`'s Video waits for a `lean`
+>   primary's own `Epoch`s, which Salsa doesn't make yet, and the client's DPR, which
+>   comes as `Open.scale` and profiles per target will use.
+> - **"Byte-identical across repeats" means a pure function of the SPS.** OpenH264 gives each IDR a
+>   new SPS id, so repeats differ in their ids, and the rewrite adds nothing that changes between
+>   them. POC types 0 and 1 get `max_num_reorder_frames = max_num_ref_frames`; injecting 0 once
+>   monotonic POC is observed isn't built yet (the interop matrix met POC type 2
+>   alone).
+> - **The IDR check covers each surface's first H.264 frame,** and so every `Epoch`'s. A host that
+>   fails it is reconnected by ARC (§7.3), once before its next IDR; failing again, the session
+>   ends (`target_protocol`).
+> - **`salsa-frame` decodes with OpenH264 built from source,** behind the operator's
+>   `h264_decoder`, with FreeRDP's integer BT.709 full-range conversion. libavcodec and hardware
+>   decoders come with the GPU work.
+> - **The browser loses its picture** (V in `full`) when a decoder fails or gives no picture within
+>   a second. It reports the lag; a lagging decoder's fallback, with S2, isn't decided yet.
+
+---
+
+## 5. AVC444
+
+- **One decoder:** one `VideoDecoder` per surface receives both views in stream order. Outputs are
+  paired by timestamp.
+- **Phases 1–2:** both browsers and `salsa-frame` output the **main view only**. It is a valid
+  box-filtered 4:2:0 picture.
+- **Full-colour recombination is Phase 3, opt-in.** It needs:
+  - an LC state machine applied in stream order: LC=1 replicates chroma, and LC=2 writes only
+    the odd positions;
+  - the FreeRDP reconstruction, `4·U420 − neighbours`, clipped conditionally;
+  - per-region validity;
+  - in browsers, `prefer-software` decode. On GPU-backed frames `copyTo` is synchronous without
+    SAB, and Firefox returns RGB only.
+
+  V and MP4 are 4:2:0 regardless.
+
+---
+
+## 6. VNC
+
+**RFB client:**
+- **Auth:** VNC auth, VeNCrypt with X.509, Apple ARD DH, and username/password variants.
+- **Encodings:** Tight, ZRLE, Raw, CopyRect, ExtendedDesktopSize and the Cursor pseudo-encodings.
+- **Not targeted:** KasmVNC's H.264 mode.
+
+**Gateway inflate:** the gateway inflates zlib (Tight's four streams and ZRLE). A passthrough
+primary on a LAN gets self-contained rects. Every other viewer gets V.
+
+> **Built** (Tight's JPEG; `crates/salsa-adapter/src/vnc/tight.rs`, `crates/salsa-edge/src/hub_link.rs`,
+> `web/packages/client/src/display/jpeg.ts`):
+> - **The rects** are zstd-raw, and Tight's JPEG as the server made it: SWP's `jpeg` codec (13),
+>   whose header the adapter checks (SOI, then SOF0–SOF2 of 8 bits and 1 or 3 components, its
+>   size the rect's) before it passes it on. `salsa frame` decodes it (`jpeg-decoder`) for V, the
+>   recording's picture, stills and agents' observations; the page decodes it in its display
+>   worker (`createImageBitmap`), holding the messages after it until it is drawn, in order.
+> - **The primary:** a page in desktop mode asks a vnc `Open` for passthrough. It is served V,
+>   and returns to passthrough at a forced `Epoch` (the adapter's refresh) as a `full` rdp
+>   primary does, but only once its V link is a LAN's: the native rung's least access-unit
+>   round trip is at most 5 ms (`LAN_TRIP`). There it follows an rdp primary's rules (away lapses
+>   to V, the deficit rule); there is no separate leave-the-LAN rule, since the smoothed RTT
+>   counts each frame's transfer and a LAN carrying video would read as a WAN. Its single-surface
+>   frames are received and presented as passthrough's are, and the page calls the egress
+>   passthrough. A resume can't continue a single-surface stream: it is served V, and returns at
+>   the next forced `Epoch`.
+> - **JPEG is asked for** (`ToAdapter::Jpeg`: a SetEncodings with quality level 8, −24) while
+>   that primary is on passthrough, visible, and no rects viewer is attached; the lossless list
+>   otherwise, sent before a rects viewer's `AddViewer`. Once a session has asked, it takes a
+>   JPEG rect for the rest of it (a server may send one composed before it read the lossless
+>   SetEncodings); before its first ask, and always for an agent's session, a JPEG rect is
+>   `target_protocol`. The dev stats say `tight.jpeg` (the JPEG rects) and `video.jpeg` (asked for),
+>   and the page's `desktopStats().jpeg` counts those it decoded.
+
+**Pacing:** FramebufferUpdateRequest is paced by bytes in flight against the browser link's
+bandwidth-delay product. ContinuousUpdates/Fence is used where supported (TigerVNC/TurboVNC).
+
+> **Built** (VNC pacing; `crates/salsa-adapter/src/vnc/mod.rs`, `crates/salsa-edge/src/hub_link.rs`):
+> - **The link** is the opener's, over V, which is what crosses it: the native rung's rate control
+>   (§7.2) counts the bytes sent and not yet received (`VideoReceived`), and its window is the
+>   link's incoming rate over its least round trip and two frame intervals. While more is in
+>   flight, for 2 s after the link showed a queue, the edge tells the adapter
+>   (`ToAdapter::LinkFull`) and the adapter sends no request: exactly while the edge also holds
+>   the encoder, so a picture that would be dropped is never asked of the server. A link that
+>   shows no queue has no window: nothing waits. The dev stats' `pacing.link_holds` counts the
+>   holds.
+> - **Not paced by a link:** an agent's session (no link), a watcher's link (it holds nobody's
+>   desktop), and a rects viewer's, which sends no receipts: its queue at the edge holds the
+>   requests at 64 KiB, as before.
+> - **ContinuousUpdates and Fence:** a person's session asks for both. With a server that has
+>   them it enables continuous updates where its next incremental request would go, and the
+>   server's updates come as the screen changes, with no request between them. A hold (the
+>   link, a congested viewer, the recorder), a refresh and a new size's full update each end
+>   them first; the server's EndOfContinuousUpdates says nothing more comes unasked, and then
+>   the hold holds and the `Epoch` and the full request go as with any server. The server's
+>   fence requests are answered once the updates before them are translated (BlockBefore): by
+>   them TigerVNC times the target's leg, and slows to what the gateway reads. A server that
+>   ends them unasked is paced by requests from then on, as one without them (x11vnc) is.
+
+**Keyboard and resize:**
+- keysyms come from `KeyboardEvent.key`;
+- QEMU Extended Key Event is used only **after QEMU confirms** the pseudo-encoding;
+- the LED-state pseudo-encoding (−261) keeps lock keys in sync;
+- ExtendedDesktopSize is used for resize;
+- x11vnc needs `-add_keysyms` for Unicode typing, which the readiness check covers.
+
+**Agents:** lossless encodings only.
+
+**Proxmox:** VMs use the API `vncwebsocket` ticket flow. LXC containers use `termproxy`, which
+leads to the terminal path.
+
+- **The target** is a WebSocket target whose URL is the guest's `vncwebsocket` with no query
+  (`wss://HOST:8006/api2/json/nodes/NODE/qemu|lxc/VMID/vncwebsocket`), and whose `Authorization`
+  header's vault secret is an API token. The URL is the whole marker
+  (`salsa_ipc::ws::ProxmoxConsole`): the inventory, the edge and the adapter read it alike, and
+  nothing else of a WebSocket target changes (its dial, its pin, its headers from the vault).
+- **The kind picks the flow:** a vnc target is a VM's `vncproxy` (RFB inside the WebSocket, the
+  VNC password the ticket's); an ssh target is `termproxy` (a container's console, or a VM's
+  serial port), whose bytes feed the terminal engine in place of an SSH channel. That terminal
+  has no SSH: no certificate, no exit status, no file transfer, and no agent's exec session. A
+  container's `vncproxy` is vncterm's, whose VeNCrypt Plain sign-in without TLS the RFB client
+  doesn't speak: refused.
+- **Per open, by the adapter over the session's dialer** (never the page): `GET status/current`
+  (a guest that isn't running fails with that as its reason, since Proxmox gives it a ticket and
+  then only ends the stream; a 403 goes on), `POST vncproxy|termproxy`, then the WebSocket with
+  `port` and `vncticket`. Each is a connection of its own: the dialer dials its binding's pinned
+  address as often as the adapter asks.
+- **Failures** carry a word the page is told (`proxmox_not_running`, `proxmox_refused`,
+  `proxmox_token`: SWP §7a) and Proxmox's own words for the log and an agent.
+
+---
+
+## 7. `salsa-frame`, V and stills
+
+### 7.1 `salsa-frame`
+
+**Process:**
+- One per `full`/`strict` session: re-exec'd, with its own uid, seccomp, and a cgroup with
+  `cpu.max` and `memory.max`.
+- **No credentials and no network.**
+- Input is the adapter's validated SWP, over sealed memfds.
+
+**Decoders:** pinned, pure-Rust codecs (ClearCodec, Planar, Progressive, RLE, RFX, NSCodec).
+
+**H.264, needed only for the Video profile or legacy AVC:**
+- libavcodec in the sandbox, with the operator accepting the patent terms, or a hardware decoder;
+- Cisco's OpenH264 binary only if it passes T8 on AVC444v2 (some versions produced artifacts);
+- otherwise the session is forced onto the Text profile.
+
+**Memory:**
+- Progressive tiles are allocated **lazily**, and their coefficients are freed after the final
+  pass. FreeRDP's up-front allocation is about 35 MB per 1080p surface, 88 MB at 2880×1800 and
+  136 MB at 4K. `salsa frame` keeps a tile's coefficients and signs (about 36 KB) only until
+  its final pass (a whole-quality tile never holds them), and keeps its 24 KB sub-band reference, which a
+  difference tile reads: about 12 MB for a 1080p surface whose every tile has taken data, against
+  31 MB before (`vendor/ironrdp-graphics/SALSA.md`).
+- The GFX cache mirror is 16 MB with SMALL_CACHE and 100 MB without it.
+- Budgets are in T5f.
+
+**Outputs:**
+- tile hashes (64×64) for change detection;
+- frames for agent observations;
+- raw damaged frames for encoders;
+- stills;
+- checkpoints.
+
+### 7.2 V encoders
+
+**Placement:** never inside `salsa-frame`. That keeps `strict`'s guarantee, and keeps hostile
+input away from encoder state.
+- **GPU encode broker:** one per GPU and per tenant, using MIG slices where available.
+  - Surfaces stay resident on the GPU and are updated from damage rects.
+  - Colour conversion happens on the GPU.
+  - Frame geometry is fixed by the broker.
+  - Per-session memfds are sealed.
+  - Surfaces are zeroed on reassignment.
+  - The broker parses only its own fixed-format IPC.
+- **`salsa-encode`:** a software encoder process, one per session. OpenH264 in camera real-time
+  mode, or libvpx VP9 for air-gapped sites where clients can decode it.
+
+**Encoder settings:**
+- H.264 High with CABAC (hardware), no B-frames, infinite GOP;
+- low-delay CBR with a 1–2-frame VBV, and an IDR size cap;
+- a low-QP refinement pass once content goes static;
+- no refinement where the access unit already shows each changed block within 48 dB (an MSE
+  of 1);
+- OpenH264 is given only what changed: the stream's reference (its last reference access unit,
+  decoded in `salsa encode`) outside the 16 × 16 blocks that changed since refinement last settled
+  them, so an unchanged noisy area (a dithered wallpaper) isn't coded again in every access unit
+  at the rate control's low QP (`salsa-encode`'s `shown.rs`); up to 2560 × 1600, since the
+  decoder holds about as much as the encoder (94 MB at 4K), and a larger picture is encoded whole;
+- text nobody is typing at goes at most 15 times a second on the opener's stream, and nothing
+  else is paced: `salsa encode` tells text from a video's frames by the brightness steps between
+  neighbouring pixels of what changed (`salsa-encode`'s `look.rs`: text is edges close together,
+  a video small steps nearly everywhere), so a video keeps the frame rate the desktop draws;
+- font smoothing turned off for V-first and `strict` sessions, which reduces 4:2:0 fringes.
+
+**Rungs:**
+- **`native`:** a primary on V always gets its **own** encoder.
+- **`watch`:** shared, up to 1080p and 30 fps, with L1T2/L1T3 temporal layers. Layers are dropped
+  per viewer at egress, and droppable layers ride per-frame QUIC streams on WebTransport.
+
+**Joins:**
+- at most one join IDR per rung every 2 s;
+- the joiner sees an immediate still from `salsa-frame` while it waits;
+- intra refresh can't serve joins, because Chromium requires key chunks to be IDRs.
+
+> **As built: the watch rungs.**
+> - **Two rungs in one `salsa encode`:** `native` (the opener's own, 3840 × 2160 box, every
+>   picture, one layer) and `watch` (1920 × 1080 box by whole factors, at most 30 access units a
+>   second, 15 at `half_rate`). Frame numbers count both rungs.
+> - **L1T2 by a vendored crate:** the `openh264` crate fixes the temporal-layer count at 1 and the
+>   workspace forbids `unsafe`, so `vendor/openh264` (0.9.9 plus a `temporal_layers` setting) is
+>   taken through `[patch.crates-io]`. OpenH264 writes the upper layer with `nal_ref_idc` 0, and the
+>   edge reads droppability from the NAL headers alone.
+> - **L1T3 later:** three layers on `salsa encode`'s
+>   watch rung (NVENC's stays at two until a GPU shows its third), each access unit's layer named
+>   by `salsa encode` (`FromEncode::Frame`'s `layer`, OpenH264's `uiTemporalId`). A watcher queued
+>   128 KiB misses the middle layer too, and every upper-layer access unit after it until the base
+>   layer's next, which refers to none of them; only a base-layer one at 256 KiB makes it `behind`.
+>   Its decoder takes the gaps in `frame_num` (the SPS allows them): Chromium's and Firefox's
+>   WebCodecs decode the stream so, each picture as the whole stream's.
+> - **Drops before the queue:** a watcher's droppable access units are skipped while its queue
+>   is at 64 KiB or more; any other skipped access unit makes it `behind` until it drains, then it
+>   rejoins with a still and a key frame. No watcher holds the watch rung. Per-frame QUIC streams
+>   came later (below), and so did a watcher's drops from its own link.
+> - **The 2 s rule spares a rung let go:** a rung that no slot received since its last key frame
+>   (every slot on it left or went `away`) asks its next one at once, since nobody else has its
+>   stream (watchers, one after another, expect the hold to lift with a key frame).
+>   Joins can then come faster than the stills' pace (one request per 500 ms), so a joiner owed
+>   a masking still while the pace holds the next request back gets the kept one at once, at
+>   most about 500 ms old. (But for an agent's live view after a person's hand-back,
+>   which gets none asked for by then, and waits for the next.)
+> - **The budget's units:** a rung costs max(1, ⌈w · h · fps / (640 · 360 · 30)⌉) for its
+>   picture; the edge keeps `[budget] desktops` and `encode_units` for its own node until the node
+>   agent. Watch rungs step down (`full`, `half_rate`, `off`) before anything is
+>   refused, and a native rung is never degraded.
+
+**Rate control:**
+- delay-based;
+- on WebTransport, driven by server-side QUIC RTT and queue signals;
+- on WSS, driven by client-reported arrival-time gradients, because delayed ACKs distort server
+  RTT;
+- under constraint: drop encoder input first, then fps, then resolution.
+
+> **As built: V's rate control** (`crates/salsa-edge/src/hub_rate.rs`).
+> - **One signal on both transports:** the page sends `VideoReceived{frame, at_us}` (SWP feedback
+>   type 6) as each access unit arrives, with the time on its own clock. The edge's rate control
+>   reads the native rung's slot's: each arrival less when the hub queued the access unit (the
+>   clocks' offset taken away by the least of 10 s) is its delay. Arrival times on the page's
+>   clock are the design's WSS signal, free of delayed TCP acks and of the way back, and they
+>   serve WebTransport as well, so the two are paced alike. Over WebTransport quinn's own signals
+>   check them (below).
+> - **The controller:** a smoothed queue delay over 40 ms and growing cuts the target to 0.85 ×
+>   the rate that arrived over the last 500 ms (at most once per 300 ms); under 15 ms it grows 25%
+>   a second, to at most 1.5 × that rate × the encoder's pace (30 over the pictures a second the
+>   edge sent, 1 to 2: with no input `salsa encode` sends 15 a second of text, so half its target);
+>   150 kbit/s to 16 Mbit/s. `salsa encode` hears it as
+>   `ToEncode::Rate` when it moved 5%, takes at most the bitrate rule's (8 Mbit/s per 1080p of picture, from 1 to 16), and retargets as it goes,
+>   with no IDR (OpenH264 through the vendored crate's `set_bitrate`; NVENC's reconfigure).
+> - **Encoder input dropped first:** for 2 s after an overuse the bytes in flight (sent, not yet
+>   received) stay within the arriving rate × (the least round trip + 66 ms; the least of 10 s,
+>   kept while the smoothed queue delay is over 40 ms, since no round trip measures the path's
+>   own until the queue drains), and the hub holds
+>   the native rung while they don't, as it does over 64 KiB of its own queue. The hold ends
+>   when they drain or the 2 s pass, the hub waking for the second. The delays lag a bloated
+>   buffer by the queue they measure; the bytes in flight don't.
+> - **Then fewer pictures, then a smaller one** (`salsa-encode`'s `constraint.rs`): `salsa encode` steps the native rung, since only it knows
+>   what the edge's rate buys the picture (its CBR's QP). While the rate is under the bitrate rule's
+>   for the full picture, the content access units' QP over the last 3 s (weighed by the pixels
+>   each coded, the first at least 2.7 s old, at least 8 of them) at 44 or more takes the next
+>   step: every picture, then at most 15 a second (text's pace already), then 15 of a picture
+>   fitted into half the full one's box (a quarter of the pixels; a new stream, its `Config` and
+>   an IDR, which the edge and the page take as a resize's; the bitrate rule, and so the
+>   constraint, stay the full picture's). Each step waits 3 s. Back one step when the window's
+>   QP plus the model's cost of it (6 × log2 of the pictures a second gained, 12 for the
+>   pixels) is at most 40; a step back taken down again within 6 s doubles the next one's wait,
+>   to 24 s. A rate at the rule or over it, or none, is every picture of the full picture at
+>   once. Passed over: a step at 10 a second: `desktop.cbr.links`'s page,
+>   back every 2 s, then saw under its 8 a second, and half the pixels gain twice what a third
+>   fewer pictures do. The encoder is still made for 30 a second: OpenH264 picks the stream's
+>   level from it, and one made for 10 refused a higher bitrate later. On the CBR's test desktop
+>   (dense text over a noisy wallpaper, 1024 × 768) scrolling at 300 kbit/s the QP was 51 at 30
+>   and 15 a second (a scroll further apart costs more), and 42.8 halved; at 2.5 Mbit/s the full
+>   picture came back, a step at a time. The stats: `video.encode.rungs.native.constraint`.
+> - **WebTransport's own signals** (`hub_rate.rs`'s `QuicPath`): a busy main thread
+>   stamps arrivals late with no queue on the link. Over WebTransport the edge reads quinn's
+>   smoothed RTT, congestion window and congestion events every 250 ms (where it sizes the send
+>   window), and an overuse counts only when the path shows it too: the RTT over its least of
+>   10 s by a quarter of the smoothed queue delay, or a congestion event within 1 s; or when the
+>   smoothed queue delay has been over 40 ms for 1 s (a page that reads slower than the stream
+>   queues it in its own receive buffer, which QUIC acks as it comes; a stall's seeming queue
+>   drains within a few hundred ms of its end, and the arrivals' spread can't tell the two
+>   apart). One it doesn't show is the page's clock: no cut (`video.rungs.native.rate.page_late`),
+>   but the window still holds what is in flight over the link's rate, as on WSS: a stall's late
+>   arrivals come all at once and empty it at once, and a slow reader's queue at open stays as
+>   short as on WSS (without the hold it grew for the second before the queue
+>   counted, ~9 s at 300 kbit/s, and took ~26 s to drain). A watcher's link reads its own the same way. WSS has
+>   no such check.
+> - **Per-frame QUIC streams** (WebTransport only): over
+>   WebTransport a watcher's droppable access unit, sent while its queue is under 64 KiB, goes on
+>   a unidirectional stream of its own (`ConnEvent::Droppable`, `swp.rs`'s `frame_writer`), below
+>   channel 17's stream in priority, as a `VideoFrame` whose `after` names the frame channel 17's
+>   stream carried to the slot last. The connection resets it, with what QUIC hadn't sent of it,
+>   once another channel-17 message for the slot comes or it has waited the watch rung's frame
+>   interval; its bytes leave the queue then, or when QUIC took them all. So a droppable access
+>   unit the link can't carry in time no longer delays the reference one behind it. The client
+>   decodes it right after the frame it names or drops it, so order needs nothing between the two
+>   streams. WSS keeps one stream: its droppable access units go in order, dropped only before the
+>   queue. Passed over: a datagram per access unit (1,000 bytes at most: a frame is many, and
+>   their loss isn't the edge's to decide), and a frame stream for every access unit (a reference
+>   one can't be dropped, so it would gain nothing and lose channel 17's order).
+> - **A watcher's drops from its link** (`hub_rate.rs`'s `WatchLink`): each watcher's `VideoReceived`s feed a rate control of its own,
+>   whose target is what its link has shown it carries, weighed against the watch rung's rates by
+>   layer over the last second. An overuse takes its top layer away (more, if the cut target
+>   covers fewer) when the link spread the access units' arrivals out 5% or more over their
+>   sending (a page's stall, or a path's passing delay, makes them late, not spread, and costs
+>   nothing), and counts again only once the queue it measured has drained; one more layer
+>   comes back once the target covers it, 2 s after the last step down, a step that doesn't hold
+>   2 s doubling that wait to at most 16 s. The base delay is each layer's own, since the base
+>   layer's large access units would always look queued behind the top layer's. A watcher's link
+>   never lowers the shared rung's bitrate, which stays the frame budget's: one slow watcher
+>   would lower every other's picture. The edge's queue (64 KiB and on) still drops for a page
+>   that sends no `VideoReceived`, or a link that falls faster than this follows.
+> - **The encoder's CBR** (`salsa-encode`'s `cbr.rs`):
+>   while the edge's rate is under the bitrate rule's, `salsa encode` picks each access unit's QP and
+>   OpenH264 codes it with its rate control off (the vendored crate's `set_fixed_qp`, live, no
+>   IDR), because OpenH264's own can't hold an access unit to a slow link (key frames stop at QP
+>   40; a frame's QP moves at most 4 from the last). The VBV is two intervals at the edge's rate:
+>   a content access unit targets an interval less half of what is queued on such a link (with a
+>   credit of an interval, so the stream makes its rate on average), a key frame a quarter second
+>   of it and is coded again over 1.5 times that, and a refinement waits for the queue to drain
+>   and goes as far under the QP shown as 100 ms of the link pays for (one to four steps; one it
+>   doesn't pay for while the model puts it within 150 ms, and refinement ends there: a step of
+>   the whole picture costs more the finer it is). Each kind's bytes come from a model learnt
+>   from the last ones, those OpenH264's rate control picked included (its average QP, from its
+>   statistics): `k × pixels × 2^(-QP/6)`, a content access unit's pixels the damage's, the first
+>   after a refinement costed as a key frame, and a refinement's `k × pixels × (2^(-QP/6) -
+>   2^(-shown/6))`, learnt afresh by each run of refinements (its `k` was several times as much
+>   at QP 46 as at QP 23, so the last run's finest steps misled the next one's first), and
+>   checked against the rate in force as each refinement goes; a content QP falls at most 3 a
+>   frame. Once the CBR runs the encoder it keeps it over the rule (at the rule's rate) until a
+>   key frame's new encoder: OpenH264's rate control would take up from the state it had before
+>   (its QP then, moved at most 4 a frame), with frames of 6 to 15 intervals. Dropping the encoder's input stays the window's, above: it reads
+>   the real link, where the edge's rate is an estimate under it.
+> - **WSS's delivery** follows the same rate (`transport.md` §3): chunks of the native rung's target × 2 ms, the socket's unsent bytes at
+>   × 5 ms, and channels 0–15 ahead of the video.
+
+**Measurement:** presentation can be measured in the field only where MediaStreamTrackGenerator
+(Chrome, main thread) or VideoTrackGenerator (Safari 18+, workers) feeds a `<video>` with rVFC.
+Firefox can't measure it.
+
+> **As built: the GPU encode broker.**
+> - **One broker per GPU** (`salsa broker`), started by the supervisor when the config has
+>   `[gpu]`, encoding people's desktops (`Spawn.gpu`) up to `[gpu] sessions`; agents' desktops,
+>   the overflow, a missing GPU or driver, and every desktop after the broker dies keep their own
+>   `salsa encode`. Each attached session is served as `salsa encode` serves one, from the same
+>   `Stream` logic (a backend seam in `salsa-encode`), on a thread of its own.
+> - **Surfaces:** fixed classes (1280 × 800 to 3840 × 2400, landscape and portrait), the rung's
+>   picture in NVENC's ABGR layout (`salsa frame`'s RGBA bytes), in device memory, registered with
+>   the rung's NVENC session; a free list of at most 4 per class; zeroed whenever taken from a free
+>   list. Updates copy each damaged rect's rows from the sealed memfd (`pread`; the mean of each
+>   block on a scaled rung, on the CPU). The device memory comes from `cuMemAlloc`: NVENC refuses
+>   to register `cuMemAllocAsync`'s pools, which cudarc uses where the device has them (the L4).
+> - **The colour:** NVENC converts ABGR on the GPU as BT.601 at limited range; the broker's VUI
+>   says matrix 6 and limited range, and V's `VideoConfig` gains `color` (`bt601-limited`), which
+>   the page's decoders honour. A kernel of Salsa's own for BT.709 at full range would need
+>   `unsafe` to launch (not built yet, and only if a cost shows). The L4 confirmed it: `salsa gpu
+>   check`'s patches decode within 0.9 of their source as BT.601 at limited range.
+> - **NVENC's settings:** H.264 High, CABAC, the preset (`p1` by default, S9's), ultra-low-latency
+>   tuning, no B-frames, an infinite GOP, CBR at the bitrate rule's rate with a one-frame VBV and the
+>   QP floor, the SPS and PPS before each IDR, one slice, no AUD or SEI; two temporal layers on the
+>   watch rung where the GPU has temporal SVC. A level change reconfigures the bitrate with an IDR;
+>   the QP floor's rebuild makes a new session.
+> - **No `unsafe` in Salsa's crates:** NVENC through a vendored `moq-nvenc` with six safe entry
+>   points (`vendor/moq-nvenc/SALSA.md`), cudarc for the CUDA driver; both load the driver at run
+>   time.
+> - **The sandbox:** the adapter's profile, plus, for NVENC, read on the directories that hold the
+>   driver's libraries (the targets' directories of a `driver_dir` of symlinks: on Ubuntu, all of
+>   `/usr/lib/x86_64-linux-gnu`) and the three glibc stubs they name, read, write and device
+>   ioctls on the NVIDIA device nodes, `/proc/driver/nvidia` and the
+>   broker's own `/proc/self/maps`; `connect`, and a `clone` that starts a process, return ENOSYS;
+>   and `socket` is `AF_UNIX` only, with `bind` and `listen` allowed, for the abstract socket the
+>   driver listens on in the broker's own network namespace.
+> - **The budget:** a broker session takes a `[budget] desktops` place; its rungs count no
+>   `encode_units`.
+> - **Not in it:** `salsa frame`'s H.264 decoder on the GPU (NVDEC) or with libavcodec; one
+>   broker per tenant on MIG slices (Phase 2); several GPUs per server, and the broker's
+>   measured capacity in the frame budget (the node agent's). A broker that dies is started
+>   again with the display processes (§3, "Built").
+
+### 7.3 Transitions
+
+- **Passthrough → V:**
+  - **Triggers:**
+    - a bandwidth deficit that lasts ≥ 3 s **after** ack shaping;
+    - a client-mode change;
+    - the tab being hidden for more than 60 s.
+  - **What happens:**
+    - V starts with an IDR from the current state;
+    - the adapter keeps logging the primary's passthrough commands in its replay buffer
+      (min(1 MB, 30 s)).
+- **V → passthrough:**
+  - **Within the replay bound:** the client fast-forward-decodes the log and switches **without an
+    `Epoch`**.
+  - **Otherwise:** at the next natural `Epoch`, or a budgeted forced one. A natural `Epoch` is one
+    caused by the server, a lease hand-over or a profile change. A forced one is scheduled at an
+    idle moment. Both stay within the byte and time budget in PLAN §5.1.
+- **Hysteresis:** the link must be healthy for 30 s.
+- **After an `Epoch`:** the client holds the last composite until the repaint covers the output.
+- **Lease hand-over** (agent→human or human→human) is a V→passthrough transition.
+
+> **As built: the return to passthrough.**
+> - **Who returns:** only a `full` session's opener whose page asked for passthrough, at an
+>   `Epoch`. Watchers stay on V, as PLAN §5.1 says.
+> - **No fast-forward return yet.** A lapsed primary's buffer is dropped. The fast-forward
+>   return comes later, with the degraded-link transition and the primary's own encoder.
+> - **Forced `Epoch`s and idle:** a forced one waits for a moment with no input for 1 s, or 10 s at
+>   most.
+> - **The 5% rule spares the first forced `Epoch` of an hour.** Without that, a quiet session, whose
+>   hour holds less than 20 repaints, could never come back. The time rule still allows one per
+>   10 minutes.
+> - **`salsa-frame` trails a visible passthrough primary by up to 1 s.** Past that it paces the acks
+>   again, instead of detaching. Detaching under pressure comes later, with the frame
+>   budget.
+> - **Revisiting:** the budget can be revisited with S1's and S2's workday traces, once they are
+>   taken (open question 4).
+
+> **Findings on real hosts: `Epoch`s on Windows.**
+> - **Windows doesn't reset in-channel on a re-advertise,** at any version tested. Server 2016
+>   doesn't answer one. Server 2019, 2022 and 2025 confirm it (in 48–236 ms) and send no
+>   `ResetGraphics`, then go on drawing as if both sides had reset their codec state: ClearCodec's
+>   V-bar storage no longer matches, and the session draws wrongly or ends (`display`).
+> - **GNOME Remote Desktop resets in-channel only when asked as Video** (`AVC420`/`AVC444` flags on).
+>   Asked as Text, the profile a forced `Epoch` re-advertises in a Text session, it refuses the
+>   client's confirm on the reactivation and ends the session (`protocol`). The patched
+>   shadow server resets for either. So `"in-channel"` would end GNOME's Text sessions (the
+>   default profile) at their first forced `Epoch`; its probe prints `epoch: no answer`.
+> - **So forced `Epoch`s are off by default** (`[rdp] epochs = "off"`): the hub never re-advertises,
+>   and a `full` primary sent to V comes back to passthrough only at an `Epoch` the host makes
+>   itself (a new capabilities confirm, then a `ResetGraphics`), or stays on V. No Windows Server
+>   makes one: a Display Control resize changes the layout and starts no `Epoch`, so on Windows the
+>   primary stays on V for the rest of the session. An admin turns
+>   `"in-channel"` on for hosts whose `salsa rdp probe --epoch` prints `epoch: reset in-channel`.
+> - **The way back on Windows** is an ARC reconnect (below).
+
+> **Built: ARC reconnects.** A target whose
+> `salsa rdp probe --epoch` found that a re-advertise asked as the session's profile doesn't reset
+> in-channel (every Windows Server; the plain shadow server) makes its `Epoch`s by
+> ARC (`RdpEpochs::Reconnect`, `OpenRdp.reconnect`): everything that waited for an in-channel
+> reset (a returning primary's forced `Epoch`, a lean session's promotion for a joiner, a lean
+> primary's own `Epoch`s and its Video profile by `full`'s rule, a display restart, a detached
+> `salsa frame`) takes it there too. At a `NewEpoch` the adapter ends its connection as a client's
+> disconnect does (the controller's keys released, a Disconnect Provider Ultimatum), dials again
+> through the dialer (a redirected session, its session host), connects with the pin checked again
+> and the session's login, which it keeps for this (the one exception to holding no credential, zeroized at the
+> session's end), and puts the host's Auto-Reconnect Cookie (its latest Save Session Info's) in the
+> Client Info PDU, the verifier its HMAC over 32 zeros (TLS's client random). The new connection's
+> graphics pipeline is a re-opened one: its confirm starts the `Epoch` (`reset`) and answers the
+> `NewEpoch`, which the hub waits 30 s for (a re-advertise's 10). The edge's events wait for the
+> new connection; the controller's input meanwhile is dropped. A Video session keeps its login too,
+> for the non-IDR fallback. A host that gave no cookie is reconnected by the login alone (the
+> shadow server gives none); a reconnect that fails ends the session with its code. The dev stats:
+> `gfx.reconnects`, `video.epochs.mode` `reconnect`. A target never probed with `--epoch` is still
+> `off`.
+
+> **Classes per target, from stored readiness data.** `salsa rdp probe` stores what it found
+> of a target's host (for the address probed): whether a Video probe found AVC allowed and H.264
+> sent, and whether an `--epoch` re-advertise reset in-channel, asked as Text and as Video. A
+> person's session reads it at its open: Video for a `full` passthrough opener on a server with a
+> decoder when the host allows AVC and either sent H.264 or the client's `Open.scale` is 200 or
+> more (PLAN §5.2's DPR); forced `Epoch`s when the host reset as the session's profile. A target's
+> class (`full` or `lean`) is a setting of its own. `[rdp] class`, `profile` and `epochs` are gone.
+
+> **Promotion for a joiner, and demotion.** A lean session admits a joiner
+> when its host makes an `Epoch` when asked, in-channel or by ARC (its target's stored readiness,
+> as for forced `Epoch`s) and no `NewEpoch` of the session was refused. The first joiner takes a place in the frame budget (none
+> left: the join is refused `at_capacity`), and the supervisor starts the session's display
+> processes (`SpawnDisplay`); the hub then asks the adapter for an `Epoch`, and `salsa frame` gets
+> the display stream from it. The joiner is a V viewer as any, owed a still of `salsa frame`'s first
+> picture when that comes before its key frame. The opener stays on passthrough with a lean
+> primary's rules (replay bound, no lapse), its acks also held to `salsa frame` once it trails by a
+> second. 10 s after the last joiner left (the hold-down), the joiners' slots go and the display
+> processes stop (`KillDisplay`), with no `Epoch`. A host never asked for an `Epoch`, or that refused
+> one, keeps refusing joins, saying why. Not built: stills for a joiner while the budget has none.
+
+> **Lean instead of `at_capacity`.** The policy is the server's, `[budget]
+> lean_launch` (default true), not each target's: it is admission, which the budget's table
+> holds. With no place left on any node, a person's rdp open served passthrough whose sessions
+> don't need `salsa frame` (not a `tls` target's, nor a host stored as legacy) opens lean: its
+> adapter alone, no place taken. It is promoted for a joiner as a lean target's session is, taking
+> a place if one has freed, else the join is refused `at_capacity`. Its dev stats'
+> `promotion.launched` is `at_capacity`. An agent's open, a V or vnc one, and any with
+> `lean_launch = false` are refused as before (`retry_after` being the agent's `rate_limited`).
+
+> **A lean primary back at an `Epoch` of its own.** Where its host
+> makes an `Epoch` (as for a joiner's promotion: in-channel, or by ARC), a lean primary whose page lost its picture
+> (`Lost`), or whose resume can't continue, starts its passthrough stream again at an `Epoch` the
+> hub asks the adapter for: a new replay buffer and pacer, the `Epoch` as message 1 (the page counts
+> from the first `Epoch` after its `Lost` too), and nothing of the stream to the page before it,
+> whose frames are acked as they come. Detached past the replay bound, such a primary lapses as a
+> `full` one does: its buffer goes, and the target stays suppressed until the resume. A refused or
+> unanswered `NewEpoch` ends the session `display_lost`; elsewhere a lost picture still ends it so,
+> and a resume that can't continue is refused `lean_session`, where its host was never asked for an
+> `Epoch`; where it doesn't reset, the `Epoch` is an ARC reconnect's. A lean session
+> takes the Video profile by `full`'s rule where its host's probe also asked for an `Epoch` as Video: back from away (its
+> page closed its H.264 decoders), its stream goes on, numbered as before, from an `Epoch` it asks
+> for. A promoted lean session's opener takes the same way back.
+
+> **A `full` primary to V on a weak link, and back.** The deficit
+> after ack shaping is the share of the last 3 s its link held the acks: a frame the transport took
+> overdue (its `Received` later than `min_rtt` and two frame intervals), or the link over its window,
+> while the host has a frame the pacer hasn't let go; a decode backlog isn't the link's. Shaping
+> holds the host until each frame arrives, so a link far short of the host's stream is clear for a
+> moment at each `Received`: a deficit that must last 3 s without a break never does. Short for 80%
+> of 3 s, while the primary is attached, visible and pacing, it goes to V as a lapsed one does (its
+> buffer dropped, the native rung from a still and a key frame). Its link is then healthy while V's
+> rate control shows no queue and its target is at or over the display stream's demand (the host's
+> channel-16 bits a second over the last 5 s): a link that carries V but not the host's stream would
+> fall short again. 30 s of that and the opener returns at the next `Epoch`, natural or forced
+> within its budget where its host resets in-channel. The hub looks at the link at each event and,
+> while it isn't healthy, every second: a still screen sends nothing, and the rate control's hold
+> and the demand's window end by time alone. The dev stats: `video.primary.short_ms`,
+> `video.degraded` (`count`, `last_ms` in `video.epochs`' times, `demand_kbps`, and while on V for
+> its link `since_ms`, `healthy_ms` and `health`).
+> Not built yet: the fast-forward return within the replay bound.
+
+> **A lease hand-over is V → passthrough.** On an agent's
+> rdp desktop, the person who holds the lease is its full primary, as a person's opener is: over V
+> on the native rung, and back to passthrough at an `Epoch` if their page asked for it. A page in
+> desktop mode asks for passthrough when it joins, as an rdp `Open` does; the gateway serves every
+> joiner V, and only a holder returns. A take-over (agent → person, or person → person) moves the
+> new holder from the watch rung to the native one, from a still and a key frame; once that is
+> sent, the hand-over's `Epoch` is forced where the target's stored readiness says its host resets
+> in-channel as Text (an agent's profile), at an idle moment. It is a natural
+> `Epoch` in §7.3's sense: the forced `Epoch`s' time and bytes rules don't hold it back, so a second
+> take-over within ten minutes comes to passthrough too; it counts as forced for the rules after it.
+> The one who held the lease before, or who hands it back, is a watcher again: a passthrough slot
+> goes to V at once (`continue_over_v`), on the watch rung. The holder's own returns (back from
+> away, or from a weak link) are under the budget as an opener's are, and a holder on passthrough
+> resumes within the replay bound as one does, its role the lease's. Where the host doesn't reset
+> in-channel (every Windows Server), the hand-over's `Epoch` is an ARC reconnect's. A vnc agent desktop's
+> holder stays on the watch rung, as before.
+
+### 7.4 Stills
+
+JPEG/WebP snapshots from `salsa-frame` at ≤ 2 fps, for thumbnails, dashboards, the lite viewer
+without WebCodecs, and join masking. They replace a separate thumbnail encoder.
+
+> **As built: stills.**
+> - **JPEG only:** no pure-Rust crate encodes lossy WebP. `salsa frame` makes a baseline JPEG
+>   (4:2:0, quality 75, with its own pure-Rust encoder, inside its sandbox) of the whole picture
+>   fitted into 1280 × 720, at most 2 MiB, at most one in flight and two a second, and only when
+>   the picture changed. (Two more cases, on an unchanged picture: one for an agent's
+>   live view after a person's hand-back, and one for a slot owed a masking still that the kept
+>   one can't serve.)
+> - **On channel 17, not 5:** a `Still` (video type 3) rides the video channel's own WebTransport
+>   stream, in order with the frames around it; channels 0–15 share the main stream, where a large
+>   JPEG would hold up control and cursor messages. A still ends the client's video stream until
+>   the next `VideoConfig`.
+> - **Who gets them:** a joiner while it waits for its key frame (`join`), a watcher rejoining
+>   after falling behind (`behind`), a `?egress=stills` watcher (`stills`), and a watch rung's
+>   watchers while the frame budget has it off (`budget`). (An agent's live view too,
+>   as a joiner, also at a person's hand-back, or as a `stills` slot where the browser has no
+>   `VideoDecoder`; none while a person holds the lease.)
+
+### 7.5 Checkpoints and audit track (recording side)
+
+- **Display checkpoints:** zstd-compressed surface snapshots, deduplicated by tile hash. Used for
+  visual seek and thumbnails. They are **not** decoder restart points.
+- **Audit track:** for `full`/`strict` sessions, by policy. A low-fps H.264 stream (2–5 fps) with an
+  IDR every 60 s, encoded from `salsa-frame`. It gives auditors seekable MP4.
+- **Forensic replay** uses the raw source recording, decoded from the last `Epoch` in a sandboxed
+  batch worker. That is slow seek by design.
+
+> **Display checkpoints: built, on by default.** `[recording] checkpoints`
+> asks each full desktop's `salsa frame` for them (`ToFrame::Checkpoints`, `salsa_frame::checkpoint`):
+> on a 1 s grid, a checkpoint when the picture changed and 5 s passed since the last; a key (every
+> tile) at the first, at a new size and at least each minute, else a delta of the tiles whose phase
+> 43 hash changed since the last. Each distinct tile (same hash, same pixels) is one zstd blob of its
+> RGBA, named by every tile that is it; a checkpoint over a record is split into parts. The edge
+> records each part as a `checkpoint` record (kind 37, `salsa_rec::checkpoint`). The edge's
+> `recording_checkpoint` serves the records that draw the newest at or before a time (its key's and
+> each delta's after it), and the forensic player draws one at once on a seek, over the desktop,
+> until the records from the `Epoch` before the target have drawn the exact picture; the app's seek
+> bar shows one under the pointer. The player's display worker reads and draws each, off the page's
+> thread, with the zstd decoder it has for the display stream: the page carries none. The edge keeps what it verified of a recording (`records.rs`'s
+> `Indexed`), so a seek's records request verifies only what a live recording added and reads only
+> the segments it sends. Measured on a 7-core arm64 VM (debug build): a VNC terminal desktop, 19
+> checkpoints in 100 s, 280 KB (2 keys), 0.5 ms each (p95 2.2 ms) to make.
+
+> **The audit track: built, off by default.** `[recording] audit_track =
+> true` asks each full desktop's `salsa frame` for the track (`ToFrame::Audit`). It samples its own
+> picture on a half-second grid with the encoder `salsa replay` uses (OpenH264, a quarter of the
+> bitrate rule), sending a picture only when it changed and an IDR each minute, fitted into
+> 1920 × 1080; the edge records each sample as an `audit` record (kind 36), so it is sealed, chained
+> and anchored with the raw stream. `recording_video` and `salsa recording export --format mp4`
+> mux the track at once when it is whole (sized within 5 s of the first `FrameEnd`, once; no gap
+> over 70 s; no lost records; not stopped), and replay the raw stream otherwise. Lean sessions have
+> no `salsa frame` and record none.
+> - **Its cost (S7, a 7-core arm64 VM, 1080p office content with a V viewer):** salsa frame's CPU 1.6 % of
+>   a core (0.1 % without), its PSS plus memfd 48.8 MB (about 20 MB without), the track 86 kbit/s
+>   (`office_audit`). On a Progressive session the same encoder took salsa frame from 52 MB to 81 MB,
+>   past T5f's 60 MB: an OpenH264 encoder at 1080p is about 30 MB wherever it runs. So the policy
+>   is off by default; making it small enough to be on (a smaller box, or the encoder in `salsa
+>   encode`, whose PSS has room for one) is open.
+
+---
+
+## 8. Browser renderer
+
+### 8.1 Client modes
+
+| Mode | Needs | Gets |
+|---|---|---|
+| desktop | WebGL2, WebCodecs, WASM | passthrough or V |
+| basic | WebCodecs; WebGL2 or Canvas2D | V only. Canvas2D `drawImage(VideoFrame)` is capped at 1080p30 without a GPU. VDI admins can be pointed at the temporary `EnableUnsafeSwiftShader` policy |
+| lite | JS only: no WASM, no workers | V via WebCodecs on the main thread, or stills via `createImageBitmap`. For MCP Apps iframes and embeds |
+
+> **As built.** The lite mode is the MCP Apps live view: one HTML
+> file with its script and styles inline, over WSS only (`/swp/live`, `client_mode` `lite`), V
+> decoded by a `VideoDecoder` on the iframe's main thread, and stills (`stills` egress) where
+> `VideoDecoder` is missing.
+
+### 8.2 Threads
+
+- **Main thread:** UI and input (`pointerrawupdate` where it works).
+- **Net worker:** transport and SWP.
+- **Display worker:**
+  - WebCodecs, WASM codecs and the compositor;
+  - CSP `connect-src 'none'`;
+  - receives its WASM as a compiled `WebAssembly.Module` by postMessage;
+  - decodes Progressive tiles across a small worker pool, passing transferables, since there is no
+    SharedArrayBuffer.
+
+### 8.3 Presenters
+
+- **Default:** a worker OffscreenCanvas with one blit per completed `FrameEnd`.
+- **Safari:** blits at FrameEnd without rAF gating. rAF in a WebKit worker is a free-running timer.
+- **Chrome/Windows candidate (S2):** the worker composites and calls `transferToImageBitmap()`.
+  The main thread draws onto a `desynchronized` 2D canvas. `desynchronized` has no effect on an
+  OffscreenCanvas in any engine.
+
+### 8.4 Lifecycle
+
+**Hidden tab:**
+- hidden viewers **never** shape acks;
+- the client keeps its decoders open for up to 60 s;
+- the gateway buffers within the replay bound. In `lean` it then pauses acks, so the source waits
+  (§3). In `full` the source keeps flowing for `salsa-frame`;
+- on return within the window, the client fast-forwards. In `full`, if the bound was exceeded,
+  the viewer goes to V and returns to passthrough at the next `Epoch`.
+
+> **As built.** A hidden page keeps receiving and decoding for its
+> 60 s grace, and presents nothing. The gateway doesn't buffer it. Hidden viewers still never pace
+> a `full` session's acks; a `lean` session's hidden primary paces by what it decodes. The reason:
+> the replay bound holds about 0.2 s of a busy 1080p desktop, so buffering would send nearly every
+> `full` primary that switched tabs to V until the next `Epoch`. Past the grace the page goes
+> *away*, as below. Its passthrough state is WebAssembly and WebGL, which Chromium doesn't
+> reclaim, so a `lean` session repaints into it after SuppressOutput, with no `Epoch`. The M2 interop
+> matrix left this as it is: it had no workday traces, and none are taken yet.
+
+**Hidden longer than 60 s:**
+- the client closes its decoders, which pre-empts Chromium's 90 s reclamation;
+- `full` sessions move that viewer to V on return;
+- `lean` sessions send SuppressOutput, and the gateway emits an `Epoch` on return.
+
+**Other events:**
+- `QuotaExceededError` ("codec reclaimed") is handled like the long-hidden case.
+- iOS suspension is treated as a resync, not a resume.
+- WebGL context loss is handled, and Safari is polled with `isContextLost()` because it lacks the
+  event.
+
+### 8.5 Budgets
+
+- **WebGL contexts:** one per tab. Chromium force-loses the oldest after 16, or after 4 off the
+  main thread. Multi-session dashboards use stills on 2D canvases.
+- **Memory:** budgeted per device class, including Progressive state, on which iOS is
+  conservative.
+- **Pixels:** remote resolution is capped by H.264 level limits (Level 5.2 is 4096×2304) and by
+  host encode cost. Anything larger is scaled on the client.
+
+---
+
+## 9. Cursor, resize, multi-monitor
+
+**Cursor:**
+- Rendered with CSS `cursor: url()` and `image-set` for HiDPI.
+- The compositor draws it instead for shapes larger than 32×32 DIP, XOR cursors, and pointer
+  lock.
+- V and stills viewers get the cursor shape and position over the cursor channel.
+
+> **The drawn cursor's choice.** The page draws it, not the display worker: an overlay over the
+> desktop's canvas on the main thread, moved with the pointer's own events, as the watched
+> pointer is. An XOR cursor's inverted pixels (SWP's transparent white) are white on a
+> second canvas blended `mix-blend-mode: difference`, so the browser's compositor inverts the
+> desktop's pixels under them, whichever presenter drew those. Drawing it in the worker would
+> need a present for every motion in each of three presenters, and a message to the worker for
+> each, for a cursor no closer to the pointer. A viewer's page, which draws no cursor of its own,
+> shows the default arrow for a shape CSS can't show.
+
+**Resize:** via DISP (§2.4).
+
+**Multi-monitor:**
+- Phase 2: one spanning canvas.
+- Phase 3: Window Management API multi-window with WebGPU, which shares one device across windows.
+
+---
+
+## 10. Audio
+
+**Output:**
+- **AAC-LC passthrough** to `AudioDecoder` where Windows offers it (Server 2025 lossy DVC; to be verified
+  on a real host).
+- **Otherwise Opus** in 20 ms frames with RED redundancy, in datagrams of 1000 bytes or less.
+- **`strict`:** Opus only.
+
+**Playback and timing:**
+- An AudioWorklet runs an adaptive jitter buffer, deeper on WSS.
+- Wave Confirm PDUs are timed from the browser's real playout (`outputLatency`).
+
+**Microphone (Phase 2):** `getUserMedia` → `AudioEncoder` (Opus) → AUDIN.

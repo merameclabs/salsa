@@ -1,0 +1,7 @@
+{
+  "name": "salsa-agent-from-tarballs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An empty project: checks/sdk/package.sh installs @salsa/api and @salsa/sdk into it from their tarballs alone",
+  "type": "module"
+}

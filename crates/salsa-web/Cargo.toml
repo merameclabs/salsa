@@ -1,0 +1,20 @@
+[package]
+name = "salsa-web"
+description = "The web client, built into the salsa binary: web/dist as a table of files"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+# No dependencies, and only the salsa binary crate depends on this one: every web build reruns
+# its build script, and cargo rebuilds every dependent of a crate it rebuilds (Pitfalls).
+[dependencies]
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

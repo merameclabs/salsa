@@ -1,0 +1,849 @@
+#!/usr/bin/env python3
+"""Runs gate lines as `just gate` runs them, and times them: one line, old against new.
+
+    tools/checks/line NAME… [--repeat N] [--at REV] [--bin DIR] [-x] [--keep]
+    tools/checks/line --plan [--base REF] [--keep]
+
+`--plan` runs, before a first `just gate`, every check of the change's plan (`just gate
+--plan`'s list of what is to run) that needs no setup step and typically takes at most `[checks]
+merge_seconds`: the text checks that read the tree (a quoted function, a docstring's rule, a
+count, the area map). They run on the working tree, gates side by side and a gate's lines in
+order, in seconds, with no build and without the machine's lock (they are text checks). It
+prints each failure's log's end, then the checks it left to `just gate`, each with why (it
+needs the release build or a step's output, it compiles, or it is slow). A line that needs no
+build says so in tools/checks/gates.toml (`build = false`), or this leaves it to `just gate`.
+A line that needs only `00.web.install` (tsc or Playwright from node_modules), or `00.web.build`'s
+codecs (52.api.reports), runs too when the checkout's output of the step is current (`CURRENT`),
+and is left, with the file that is newer, when not. The `e2e.required` lines (gate 00's
+e2e-list.sh) share one Playwright list, as in a check run: GATE_E2E_LIST names it. It says it is
+reading the plan as it starts (before the dev shell), and the plan's seconds after.
+
+Each NAME is a check's name as `just gate --list` prints it (`22.kill.page`). The line runs
+through `tools/checks/gate-line.sh` with the environment `just gate` gives a check
+(GATE_ROOT, GATE_RUN_DIR, GATE_RUN_LOGS, GATE_SCOPE, GATE_CHECK, a TMPDIR of its own in RAM),
+in `[checks] wrap` (`nix develop -c`) and holding the machine's lock (GATE_TURN, when the machine has
+one: tools/checks/turn), so that it doesn't time a machine another run is loading. Each try is a run of its own: its own run directory and
+TMPDIR, as a line has in a `just gate`. With several names the tries take turns (A, B, A, B…),
+so that the load drifts on all of them alike.
+
+Each try prints its seconds (the monotonic clock, around the line's command, as `just gate` times a
+check), whether it passed, the load average as it began (`uptime`'s first figure) and the whole-VM
+pauses and the slow stretches that overlapped it (tools/vm-pauses): a try in a slow stretch timed
+the machine, not the line. A measure's try ends with its metrics, each `name=value` as the gate's
+`metric` lines read them (`✗` after one past its limit, `name=?` when there was none). Last, a line
+a NAME: every try's seconds, the median, the load from lowest to highest, and the pauses; and for
+a measure, a line a metric: its value in each try, and their median.
+
+`--at REV` runs the lines' scripts as they are at REV: a checkout of REV of its own (a git
+repository whose objects are this one's, so it costs no copy of the history), with this
+checkout's build outputs linked in (target/, the node_modules, the packages' dist…), and web/dist
+copied (1.7 MB): the e2e suite serves a copy of web/dist (web/tests/e2e/web-root.ts), and node's
+cpSync copies a link as a link, so an e2e measure (25.video) failed on a linked one. So old against
+new is two calls in turn:
+
+    tools/checks/line 22.kill.page --repeat 3 --at HEAD~5
+    tools/checks/line 22.kill.page --repeat 3
+
+Without `--bin` the binaries are this checkout's, whatever REV is: a line that runs a release
+binary (one that `needs` `00.build.release`) is refused when one is missing, or older than a file
+it was built from (cargo's dep-info, `target/release/NAME.d`), with what to build. This never
+builds.
+
+`--bin DIR` runs the lines on DIR's `salsa`, `salsa-dev` and `salsa-client` (and a copy of
+`DIR/dist` for web/dist, when there is one), as `tools/harness/at REV --into DIR --release` writes them. The gate
+scripts take their binaries from `$REPO_ROOT/target/release` (each exports SALSA_BIN and
+SALSA_DEV_BIN from it), so the lines run in a checkout of their own whose target/release holds
+links to DIR's binaries (the rest of it links to the checkout's): of REV with `--at`, else of HEAD
+with every path the working tree changes from HEAD (staged or not, and untracked) copied over it.
+A measure of time, old against new, needs both sides built alike: the checkout's target/release is
+a change's build (incremental, without LTO) when `just gate` or `line 00.build.release` made it,
+and `at`'s is cargo's plain release build, as a run of every check's is. So it is two DIRs and four calls
+in turn, the scripts the same and the binaries not:
+
+    tools/harness/at origin/main --into $S/old --release
+    tools/harness/at HEAD --into $S/new --release
+    tools/checks/line 27.rdp_progressive --bin $S/old     # old
+    tools/checks/line 27.rdp_progressive --bin $S/new     # new (and old, new again)
+
+A `--bin` call says when DIR's salsa and the checkout's target/release/salsa were built with other
+cargo settings (cargo's fingerprint of each), so that one compared with the other isn't mistaken
+for a change of code.
+
+DIR is refused (exit 2, before the lock is taken) when it lacks a binary or its `rev` (the commit and the
+profile `at` wrote), when its profile is debug and a line runs the release binaries, when a binary
+is newer than its `rev` (an `at` that stopped part-way) or older than a file of DIR/src it was
+built from (cargo's dep-info there), and, with `--at`, when its `rev` isn't REV. Each try's line
+names the binaries that ran.
+A line that reads what a step leaves in a check run (the Rust tests' list, the web unit tests'
+report) is refused too: `just gate --only NAME` runs the step and it.
+
+`-x` runs every bash of the line with xtrace (SHELLOPTS): the trace is in the line's log, which
+is printed. Its seconds are then the trace's too. `--keep` keeps each try's run directory
+(logs, gate-logs, and the scratch with GATE_KEEP_TMP=1); a failed try's is kept anyway, and its
+log's end printed. Exit 0 when every try passed, 1 when one failed, 2 when nothing ran (with
+`--plan`, 2 only when the plan can't be read).
+
+Its scratch is a directory under ~/scratch (LINE_DIR overrides), deleted at the end unless kept.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import contextlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOL = Path(__file__).resolve()
+# Steps whose output a line reads from the check run's own directory: this runs no step.
+RUN_STEPS = {"00.tests.list", "00.web.unit.junit"}
+# What a line that needs these steps reads of the checkout, and the step that makes it.
+IN_CHECKOUT = {"00.web.install": ["web/node_modules"], "00.web.build": ["web/dist"]}
+# What --plan reads of a step's output in the checkout, for a line that needs the step: the file
+# the step writes last, and what it was made from (git pathspecs). The line runs when the file is
+# newer than each of those, and is left to `just gate`, saying why, when not. web.install's is
+# npm's record of what it installed. web.build's is the codecs, which are all that a gate's line
+# that names it in gates.toml reads of it (52.api.reports: tsc reads their types): discover.py's
+# CHECKOUT_STEPS says so. Gate 00's own lines that need web.build read web/dist or the packages'
+# dist, which any edit of web/ makes stale: --plan leaves those.
+CURRENT = {
+    "00.web.install": ("web/node_modules/.package-lock.json", ["web/package-lock.json"]),
+    "00.web.build": ("web/packages/client/src/display/codecs/salsa_codecs.js",
+                     ["crates/salsa-codecs", "Cargo.lock", "web/scripts/codecs.mjs"]),
+}
+# Checks that need no step but compile (with the workspace's or the fuzz targets' cargo lock): --plan
+# leaves them to `just gate`, which builds once for all of them.
+COMPILES = {"00.rust.doctest": "cargo test --doc", "51.fuzz.check": "cargo check of the fuzz targets",
+            "00.rust.clippy": "cargo clippy"}
+# Build outputs, linked into a checkout of --at REV: ignored directories with these names.
+BUILT = {"target", "node_modules", "dist", "codecs"}
+# What --bin DIR lays into the tree that runs, as target/release/NAME: the binaries tools/harness/at writes.
+AT_BINARIES = ("salsa", "salsa-dev", "salsa-client")
+# The build output a tree of its own copies rather than links: the e2e suite copies web/dist as a
+# run starts (web/tests/e2e/web-root.ts, with node's cpSync), which copies a link as the link itself
+# and then fails (EEXIST). A copy works with any revision's web-root.ts; it is 1.7 MB.
+COPIED = ("web/dist",)
+
+
+class Refused(Exception):
+    pass
+
+
+# The tries running now (--plan runs several at once): an interrupt stops each one's tree.
+LIVE: set[int] = set()
+STOPPING = threading.Event()
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def git(*args: str, cwd: Path = ROOT) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+
+
+def discover(tree: Path) -> dict[str, dict]:
+    command = "python3 -I tools/checks/discover.py"
+    out = subprocess.run(["bash", "-c", command], cwd=tree, text=True, capture_output=True, check=False)
+    if out.returncode != 0:
+        raise Refused(f"`{command}` failed in {tree}:\n{out.stderr.strip()}")
+    return {c["name"]: c for c in json.loads(out.stdout)["checks"]}
+
+
+def built_from(binary: Path) -> list[Path]:
+    """The files cargo's dep-info says `binary` was built from."""
+    text = binary.with_name(binary.name + ".d").read_text()
+    _, _, deps = text.partition(": ")
+    return [Path(p.replace("\\ ", " ")) for p in re.split(r"(?<!\\)\s+", deps.strip()) if p]
+
+
+def binaries(checks: dict[str, dict]) -> list[str]:
+    """The packages that gate 00's `build.release` line builds (`-p NAME`): its binaries."""
+    gate = checks["00.build.release"]["run"].split()[2]
+    # The command may start with an `env …` of its own (gate 00's incremental build before a merge).
+    m = re.search(r"^check build\.release .*?-- .*?(cargo build .*)$", (ROOT / gate).read_text(), flags=re.MULTILINE)
+    if not m:
+        raise Refused(f"{gate}: no `check build.release … -- cargo build …` line to read the binaries from")
+    return re.findall(r"-p (\S+)", m.group(1))
+
+
+def stale_binary(checks: dict[str, dict], skip: tuple[str, ...] = ()) -> str:
+    """Why the checkout's release binaries can't be run ('' when they can). `skip`: those --bin
+    brings."""
+    for name in binaries(checks):
+        if name in skip:
+            continue
+        binary = ROOT / "target/release" / name
+        if not binary.exists():
+            return f"no {binary.relative_to(ROOT)}"
+        try:
+            sources = built_from(binary)
+        except FileNotFoundError:
+            return f"no {binary.relative_to(ROOT)}.d (cargo's list of what it was built from)"
+        built = binary.stat().st_mtime
+        for source in sources:
+            if not source.exists():
+                return f"{binary.relative_to(ROOT)} was built from {source}, which is gone"
+            if source.stat().st_mtime > built:
+                where = source.relative_to(ROOT) if source.is_relative_to(ROOT) else source
+                return f"{binary.relative_to(ROOT)} is older than {where}"
+    return ""
+
+
+def runs_release(names: list[str], checks: dict[str, dict]) -> bool:
+    """Whether a line of `names` runs the release binaries (`needs` 00.build.release)."""
+    return any("00.build.release" in checks.get(n, {}).get("needs", []) for n in names)
+
+
+def bin_refusal(bin_dir: Path, release: bool, at_sha: str) -> str:
+    """Why --bin DIR's binaries can't be run ('' when they can). `release`: a line runs the release
+    binaries. `at_sha`: --at's commit, which DIR's must be ('' without --at)."""
+    if not bin_dir.is_dir():
+        return f"--bin {bin_dir}: no such directory (tools/harness/at REV --into {bin_dir} --release makes it)"
+    missing = [n for n in AT_BINARIES if not (bin_dir / n).is_file()]
+    if missing:
+        return (f"--bin {bin_dir}: no {bin_dir / missing[0]}: it isn't what tools/harness/at REV --into {bin_dir} "
+                f"--release writes ({', '.join(AT_BINARIES)} and rev)")
+    rev = bin_dir / "rev"
+    words = rev.read_text().split() if rev.is_file() else []
+    if len(words) != 2:
+        return f"--bin {bin_dir}: no {rev} (the commit and the profile tools/harness/at writes last): run that `at` again"
+    sha, profile = words
+    if release and profile != "release":
+        return (f"--bin {bin_dir}: its binaries are {profile} ones ({rev}), and the line runs release binaries: "
+                f"tools/harness/at {sha[:12]} --into {bin_dir} --release")
+    if at_sha and sha != at_sha:
+        return (f"--bin {bin_dir}: its binaries are {sha[:8]}'s ({rev}), not --at's {at_sha[:8]}: "
+                f"tools/harness/at {at_sha[:12]} --into {bin_dir} --release, or --bin alone for {sha[:8]}'s "
+                f"binaries under this checkout's scripts")
+    for name in AT_BINARIES:
+        binary = bin_dir / name
+        if binary.stat().st_mtime > rev.stat().st_mtime:
+            return (f"--bin {bin_dir}: {binary} is newer than {rev}: an `at` into it stopped part-way, so the "
+                    f"binaries may be of two commits. Run it again")
+        info = bin_dir / "src/target" / profile / name
+        try:
+            sources = built_from(info)
+        except FileNotFoundError:
+            continue  # DIR/src gone, or its target cleaned: rev is all there is to judge by
+        for source in sources:
+            if source.exists() and source.stat().st_mtime > binary.stat().st_mtime:
+                return (f"--bin {bin_dir}: {binary} is older than {source}, which it was built from "
+                        f"({info}.d): run tools/harness/at {sha[:12]} --into {bin_dir} --release again")
+    return ""
+
+
+def build_settings(binary: Path, built: Path) -> str:
+    """What cargo built `binary` with, as `built` (the target/release it was built in) records it:
+    there `NAME` is a hard link to deps/NAME-HASH (or, for DIR/NAME, a copy with its mtime), whose
+    fingerprint .fingerprint/NAME-HASH/bin-NAME.json holds the hash of the profile's settings (a
+    change's incremental build without LTO has another than cargo's plain release build), the
+    rustflags, the config and rustc. '' when that can't be told."""
+    name, uplifted = binary.name, built / binary.name
+    try:
+        if not uplifted.samefile(binary):
+            mine, theirs = binary.stat(), uplifted.stat()
+            if (mine.st_size, mine.st_mtime_ns) != (theirs.st_size, theirs.st_mtime_ns):
+                return ""
+        for dep in (built / "deps").glob(f"{name}-*"):
+            stamp = dep.name[len(name) + 1:]
+            if re.fullmatch(r"[0-9a-f]{16}", stamp) and dep.samefile(uplifted):
+                info = json.loads((built / ".fingerprint" / dep.name / f"bin-{name}.json").read_text())
+                return json.dumps([info.get(k) for k in ("profile", "rustflags", "config", "rustc")])
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def settings_note(bin_dir: Path) -> str:
+    """'' unless DIR's salsa and the checkout's target/release/salsa are known to be built with other
+    cargo settings: then what to time the other side on, so that old against new compares code."""
+    theirs = build_settings(bin_dir / "salsa", bin_dir / "src/target/release")
+    ours = build_settings(ROOT / "target/release/salsa", ROOT / "target/release")
+    if not theirs or not ours or theirs == ours:
+        return ""
+    return (f"line: {bin_dir}/salsa and this checkout's target/release/salsa are built with other cargo settings "
+            f"(a change's build, by `just gate` or tools/checks/line 00.build.release, is incremental and "
+            f"without LTO; tools/harness/at's is cargo's plain release build): a time measured on one against the "
+            f"other measures the settings too. Time the new side on its own DIR: tools/harness/at HEAD --into "
+            f"DIR --release, and --bin DIR")
+
+
+def bin_label(bin_dir: Path) -> str:
+    sha, profile = (bin_dir / "rev").read_text().split()
+    return f"{bin_dir}'s binaries ({sha[:8]}, {profile}{', and its dist' if (bin_dir / 'dist').is_dir() else ''})"
+
+
+def refusals(names: list[str], checks: dict[str, dict], here: dict[str, dict], bin_dir: Path | None = None,
+             at_sha: str = "") -> list[str]:
+    """What stops each line from running here, as `just gate` would run it. `checks` are the
+    lines at the tree that runs (REV's), `here` the checkout's (whose binaries they run, or
+    `bin_dir`'s)."""
+    out = []
+    if bin_dir is not None:
+        why = bin_refusal(bin_dir, runs_release(names, checks), at_sha)
+        if why:
+            out.append(why)
+    for name in names:
+        check = checks.get(name)
+        if check is None:
+            near = [n for n in checks if name in n or n.endswith("." + name.split(".")[-1])][:5]
+            out.append(f"{name}: no such check" + (f" (did you mean {', '.join(near)}?)" if near else "")
+                       + "; `just gate --list` lists them")
+            continue
+        if not check["run"].startswith("bash tools/checks/gate-line.sh "):
+            out.append(f"{name}: not a gate's line (it runs `{check['run']}`): run it as `just gate --only {name}`")
+            continue
+        for need in check.get("needs", []):
+            if need in RUN_STEPS:
+                out.append(f"{name}: it reads what the step {need} leaves in a check run, which this doesn't run: "
+                           f"`just gate --only {name}`")
+            elif need == "00.build.release":
+                why = stale_binary(here, AT_BINARIES if bin_dir is not None else ())
+                if why:
+                    out.append(f"{name}: it runs the release binaries, and {why}. Build them: "
+                               f"tools/checks/line 00.build.release (cargo build --release --locked "
+                               f"{' '.join('-p ' + b for b in binaries(here))})")
+            elif need in IN_CHECKOUT:
+                missing = [f"no {p}" for p in IN_CHECKOUT[need] if not (ROOT / p).exists()]
+                why = missing[0] if missing else stale(need) if need in CURRENT else ""
+                if why:
+                    out.append(f"{name}: {why}: tools/checks/line {need}")
+            else:
+                say(f"line: {name} runs on what its step {need} left in this checkout (this doesn't run it: "
+                    f"tools/checks/line {need} does)")
+    return out
+
+
+def checkout_at(rev: str, sha: str, into: Path) -> Path:
+    """A checkout of `sha` in `into`: a repository of its own that borrows this one's objects, with
+    HEAD, main and origin/main as this one has them (a line may ask git), and this checkout's build
+    outputs linked in."""
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    tree = into / "tree"
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    (tree / ".git/objects/info/alternates").write_text(f"{common / 'objects'}\n")
+    for ref in ("refs/heads/main", "refs/remotes/origin/main"):
+        theirs = subprocess.run(["git", "rev-parse", "-q", "--verify", ref], cwd=ROOT, text=True, capture_output=True, check=False)
+        if theirs.returncode == 0:
+            git("update-ref", ref, theirs.stdout.strip(), cwd=tree)
+    git("symbolic-ref", "HEAD", "refs/heads/line-at", cwd=tree)
+    git("update-ref", "refs/heads/line-at", sha, cwd=tree)
+    git("read-tree", sha, cwd=tree)
+    git("checkout-index", "-a", "-f", cwd=tree)
+    ignored = git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").split("\0")
+    for path in ignored:
+        path = path.rstrip("/")
+        if path and Path(path).name in BUILT and (ROOT / path).is_dir():
+            link = tree / path
+            if not link.exists() and link.parent.is_dir():
+                if path in COPIED:
+                    shutil.copytree(ROOT / path, link)
+                else:
+                    link.symlink_to(ROOT / path)
+    say(f"line: {rev} is {sha[:8]}, checked out in {tree}")
+    return tree
+
+
+def copy_edits(tree: Path) -> bool:
+    """The working tree's edits over a checkout of HEAD in `tree`: every path that differs from HEAD,
+    staged or not, and what is untracked (not ignored), copied in; what is gone from the working
+    tree (deleted, or `git rm`'d) removed. True when there was any."""
+    differs = git("diff", "-z", "--name-only", "--no-renames", "--no-ext-diff", "HEAD", "--").split("\0")
+    untracked = git("ls-files", "-z", "--others", "--exclude-standard").split("\0")
+    paths = [path for path in dict.fromkeys(differs + untracked) if path]
+    for path in paths:
+        source, dest = ROOT / path, tree / path
+        if dest.is_dir() and not dest.is_symlink():
+            shutil.rmtree(dest)
+        else:
+            dest.unlink(missing_ok=True)
+        if not source.is_symlink() and not source.is_file():
+            continue  # gone (or a directory: a file that became one has its files listed too)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest, follow_symlinks=False)
+    return bool(paths)
+
+
+def place(tree: Path, rel: str, dest: Path, copy: bool = False) -> None:
+    """`tree/rel` made a link to `dest` (with `copy`, a copy of it, over the copy checkout_at made).
+    Each directory above it that is a link (target/, which checkout_at links to the checkout's)
+    becomes a directory of its own holding links to what the linked one holds, so that nothing is
+    written through a link into the checkout."""
+    here = tree
+    for part in Path(rel).parts[:-1]:
+        here = here / part
+        if here.is_symlink():
+            linked = here.resolve()
+            here.unlink()
+            here.mkdir()
+            if linked.is_dir():
+                for entry in linked.iterdir():
+                    (here / entry.name).symlink_to(entry)
+        else:
+            here.mkdir(exist_ok=True)
+    leaf = here / Path(rel).name
+    if leaf.is_symlink() or leaf.is_file():
+        leaf.unlink()
+    elif leaf.exists() and copy and rel in COPIED:
+        shutil.rmtree(leaf)  # checkout_at's copy of the checkout's
+    elif leaf.exists():
+        raise Refused(f"{leaf} is a directory of the checkout of its own: --bin won't lay {dest} over it")
+    if copy:
+        shutil.copytree(dest, leaf)
+    else:
+        leaf.symlink_to(dest)
+
+
+def lay_binaries(tree: Path, bin_dir: Path) -> None:
+    """DIR's binaries (and a copy of its dist: COPIED) where the gate scripts read the checkout's."""
+    for name in AT_BINARIES:
+        place(tree, f"target/release/{name}", bin_dir / name)
+    if (bin_dir / "dist").is_dir():
+        place(tree, "web/dist", bin_dir / "dist", copy=True)
+
+
+class Turn:
+    """The machine's lock, when the machine has one (GATE_TURN: tools/checks/turn says what its
+    command is given), unless a holder's (GATE_TURN_HELD) is inherited. With `alone` it asks for
+    the machine to itself (a measure's, as its check has)."""
+
+    def __init__(self, why: str, alone: bool = False):
+        self.proc = None
+        self.why = why
+        self.alone = alone
+
+    def __enter__(self):
+        if os.environ.get("GATE_TURN_HELD"):
+            return self
+        hook = shlex.split(os.environ.get("GATE_TURN", ""))
+        if not hook:
+            return self
+        self.proc = subprocess.Popen([*hook, "--hold", *(["--alone"] if self.alone else []), "--why", self.why], cwd=ROOT,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        said = self.proc.stdout.readline().strip()
+        if not said.startswith("held"):
+            self.__exit__()
+            raise Refused(f"GATE_TURN's command (`{' '.join(hook)} --hold`) said {said!r}, not `held`")
+        os.environ["GATE_TURN_HELD"] = f"{self.why} (pid {os.getpid()}) in {ROOT}"
+        return self
+
+    def __exit__(self, *_):
+        if self.proc:
+            self.proc.stdin.close()
+            self.proc.wait()
+            self.proc = None
+
+
+def _stat(pid: str) -> tuple[str, int, int] | None:
+    """(state, ppid, session) of a process, from /proc (None when it is gone)."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    fields = text[text.rindex(")") + 2:].split()
+    return fields[0], int(fields[1]), int(fields[3])
+
+
+def stop_tree(root: int) -> None:
+    """Stops what a try started, as `just gate` stops a check's tree when it ends, passed or not: every
+    process of its session and their descendants (gatelib runs a line under GNU timeout, which
+    takes a process group of its own, so the try's group alone isn't all of it). TERM, then KILL
+    what is left after 5 s."""
+    procs = {int(pid): st for pid in os.listdir("/proc") if pid.isdigit() and (st := _stat(pid))}
+    members = {pid for pid, (_, _, sid) in procs.items() if sid == root} | {root}
+    grew = True
+    while grew:
+        more = {pid for pid, (_, ppid, _) in procs.items() if ppid in members} - members
+        members |= more
+        grew = bool(more)
+    members.discard(os.getpid())
+
+    def live() -> set[int]:
+        return {pid for pid in members if (st := _stat(str(pid))) and st[0] != "Z"}
+
+    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
+        for pid in live():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + wait
+        while live() and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+
+def ran_binary(tree: Path) -> str:
+    """Which salsa a try in `tree` runs: the file target/release/salsa is, or links to."""
+    path = tree / "target/release/salsa"
+    if not path.exists():
+        return "no target/release/salsa"
+    real = path.resolve()
+    return str(real.relative_to(ROOT)) if real.is_relative_to(ROOT) else str(real)
+
+
+def run_try(check: dict, tree: Path, base: Path, attempt: int, trace: bool, alone: bool = False) -> dict:
+    """One try of a line. `alone`: its run directory is the only one in its parent, as --plan needs:
+    the first line of a run deletes the RAM scratch that the run directories beside its own left
+    (gate-line.sh), which would be a running line's when lines run side by side."""
+    name = check["name"]
+    run = base / "runs" / (f"{name}/{name}.{attempt}" if alone else f"{name}.{attempt}")
+    logdir = base / "logs"
+    run.mkdir(parents=True)
+    logdir.mkdir(exist_ok=True)
+    changed = run / "changed.txt"
+    changed.write_text("\n")
+    tmp = Path(tempfile.mkdtemp(prefix="line-"))  # in RAM, where the system's TMPDIR is
+    env = dict(os.environ, GATE_ROOT=str(tree), GATE_SCOPE="only", GATE_AREAS="", GATE_CHANGED=str(changed),
+               GATE_RUN_LOGS=str(logdir), GATE_RUN_DIR=str(run), GATE_CHECK=name, TMPDIR=str(tmp))
+    if trace:
+        env.update(SHELLOPTS="xtrace", PS4="+ ${BASH_SOURCE##*/}:${LINENO}: ")
+    log = logdir / f"{name}.{attempt}.log"
+    load = os.getloadavg()[0]
+    # wall clock: vm-pauses during takes the epoch's seconds; the try's own are monotonic
+    since, started = time.time(), time.monotonic()
+    rc: int | str | None = None
+    with open(log, "w") as out:
+        proc = subprocess.Popen(["bash", "-c", check["run"]], cwd=tree, env=env, stdout=out,
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        LIVE.add(proc.pid)
+        try:
+            rc = proc.wait(timeout=check.get("timeout", 900))
+        except subprocess.TimeoutExpired:
+            rc = "timeout"
+        finally:  # an interrupt too: then the line's whole tree is stopped before the tool ends
+            seconds = time.monotonic() - started
+            stop_tree(proc.pid)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=5)
+            LIVE.discard(proc.pid)
+            shutil.rmtree(tmp, ignore_errors=True)
+    until = time.time()  # wall clock: vm-pauses during takes the epoch's seconds, as gate-line.sh gives it
+    pauses = subprocess.run(["python3", "-I", str(ROOT / "tools/vm-pauses"), "during", str(logdir / "vm-pauses.log"),
+                             f"{since:.3f}", f"{until:.3f}"], text=True, capture_output=True, check=False).stdout
+    # The overlapping pauses' lines and slow stretches' lines are the indented ones (tools/vm-pauses).
+    hits = [line.strip() for line in pauses.splitlines() if line.startswith("  ")]
+    return {"name": name, "attempt": attempt, "seconds": seconds, "load": load, "pass": rc == 0,
+            "why": "" if rc == 0 else "timed out" if rc == "timeout" else f"exit {rc}", "log": log, "run": run,
+            "pauses": [h for h in hits if " paused " in h], "slow": [h for h in hits if " slow " in h],
+            "metrics": metrics(run)}
+
+
+def metrics(run: Path) -> list[dict]:
+    """What a try's `metric` lines recorded (gatelib.sh's results, kind `perf`), in the gate's order:
+    each one's name, value (None when the measure gave none) and whether it passed."""
+    out = []
+    for results in sorted((run / "gate-results").glob("*.jsonl")):
+        for row in results.read_text(errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                r = json.loads(row)
+                if r.get("kind") == "perf":
+                    value = r.get("value")
+                    out.append({"name": r.get("name", "?"), "value": value if isinstance(value, (int, float)) else None,
+                                "pass": r.get("status") == "pass", "unit": r.get("unit") or ""})
+    return out
+
+
+def number(value: float | None) -> str:
+    if value is None:
+        return "?"
+    return f"{value:g}" if isinstance(value, float) else str(value)
+
+
+def with_mark(m: dict) -> str:
+    """A metric's value as a try's line and the summary show it: `✗` after one past its limit."""
+    return number(m["value"]) + ("" if m["pass"] else "✗")
+
+
+def metric_words(ms: list[dict]) -> str:
+    """A try's metrics as its line ends with them: `name=value`."""
+    return "  ".join(f"{m['name']}={with_mark(m)}" for m in ms)
+
+
+READING = "line: reading the plan (just gate --plan)…"
+PLAN_LINE = re.compile(r"^  (\S+)  (?:(\d+) s|\?)(?:  \[([^\]]*)\])?$")
+
+
+def read_plan(base: str | None) -> list[tuple[str, float | None]]:
+    """What `just gate --plan` says the change has to run, less its setup steps: each check's
+    name and typical seconds (None when it has none yet)."""
+    out = subprocess.run([str(ROOT / "tools/checks/run"), "--plan", *(["--base", base] if base else [])], cwd=ROOT,
+                         text=True, capture_output=True, check=False)
+    if out.returncode != 0:
+        raise Refused(f"`just gate --plan` failed:\n{(out.stderr or out.stdout).strip()}")
+    count = re.search(r"to run: (\d+) \(\+(\d+) setup\)", out.stdout)
+    rows = [m for m in map(PLAN_LINE.match, out.stdout.splitlines()) if m]
+    if not count or len(rows) != int(count.group(1)) + int(count.group(2)):
+        raise Refused(f"`just gate --plan` printed what this can't read (its format changed?):\n{out.stdout}")
+    return [(m.group(1), float(m.group(2)) if m.group(2) else None) for m in rows
+            if "setup" not in (m.group(3) or "").split(", ")]
+
+
+def stale(step: str) -> str:
+    """Why the checkout's output of `step` (CURRENT) can't be read as current ('' when it can)."""
+    made, sources = CURRENT[step]
+    if not (ROOT / made).exists():
+        return f"no {made}"
+    when = (ROOT / made).stat().st_mtime
+    tracked = git("ls-files", "--", *sources).splitlines()
+    newer = [p for p in tracked if (ROOT / p).exists() and (ROOT / p).stat().st_mtime > when]
+    return f"{made} is older than {newer[0]}" if newer else ""
+
+
+def why_left(check: dict | None, seconds: float | None, limit: float, fresh: dict[str, str]) -> str:
+    """Why --plan leaves a check to `just gate` ('' when it runs it). `fresh`: each step of
+    CURRENT's, and why its output in the checkout isn't current ('' when it is)."""
+    if check is None:
+        return "not listed by tools/checks/discover.py here"
+    if check.get("alone"):  # a measure the change adds: its first run is the change's (discover.py)
+        return "it runs with the machine to itself (a measure)"
+    needs = check.get("needs", [])
+    if needs and not set(needs) <= set(fresh):
+        return f"needs {', '.join(needs)}"
+    if check["name"].startswith("00.") and "00.web.build" in needs:
+        return f"needs {', '.join(needs)}"
+    stale_ = [f"{need} (and {fresh[need]}: tools/checks/line {need})" for need in needs if fresh[need]]
+    if stale_:
+        return f"needs {', '.join(stale_)}"
+    if check["name"] in COMPILES:
+        return f"it compiles ({COMPILES[check['name']]})"
+    if seconds is not None and seconds > limit:
+        return f"slow ({seconds:.0f} s typical)"
+    return ""
+
+
+def run_plan(base_ref: str | None, base: Path) -> tuple[list[dict], dict[str, str], float]:
+    """Runs the plan's lines that need no step: (each try's result, what was left and why, seconds)."""
+    started = time.monotonic()
+    config = tomllib.loads((ROOT / "tools/checks/areas.toml").read_text())["checks"]
+    limit = float(config.get("merge_seconds") or 10)
+    plan = read_plan(base_ref)
+    # wall clock: main() said it was reading the plan in the process before the dev shell's exec
+    since = float(os.environ.get("LINE_PLAN_SAID") or time.time())
+    said = time.time() - since  # wall clock: the start was read in the process before the dev shell's exec
+    say(f"line: read the plan in {said:.0f} s: {len(plan)} checks to run")
+    checks = discover(ROOT)
+    fresh = {step: stale(step) for step in CURRENT}
+    left = {name: why for name, seconds in plan if (why := why_left(checks.get(name), seconds, limit, fresh))}
+    todo = list({name: checks[name] for name, _ in plan if name not in left}.values())
+    gates: dict[str, list[dict]] = {}
+    for check in todo:  # a gate's lines run in order (they may share a port), gates side by side
+        gate_line = check["run"].startswith("bash tools/checks/gate-line.sh ")
+        gates.setdefault(check["run"].split()[2] if gate_line else check["name"], []).append(check)
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, text=True, capture_output=True, check=False).stdout
+    ran = [n for n in fresh if not fresh[n] and any(n in c.get("needs", []) for c in todo)]
+    say(f"line: --plan: {len(todo)} of the plan's {len(plan)} checks need no step"
+        f"{' but ' + ', '.join(ran) + ', whose output here is current' if ran else ''}: running them on the working tree "
+        f"({git('rev-parse', '--short=8', 'HEAD')}{', changed' if dirty.strip() else ''}), no build, no turn")
+    results: list[dict] = []
+    lock = threading.Lock()
+
+    def gate(lines: list[dict]) -> None:
+        for check in lines:
+            if STOPPING.is_set():
+                return
+            r = run_try(check, ROOT, base, 1, False, alone=True)
+            with lock:
+                results.append(r)
+                say(f"  {r['name']}  {'pass' if r['pass'] else 'FAIL (' + r['why'] + ')'}  {r['seconds']:.1f} s")
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1)))
+    try:
+        for f in [pool.submit(gate, lines) for lines in gates.values()]:
+            f.result()
+    except BaseException:  # an interrupt: no line starts, and each running one's tree is stopped
+        STOPPING.set()
+        for pid in list(LIVE):
+            stop_tree(pid)
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+    return results, left, time.monotonic() - started
+
+
+def plan_main(a) -> int:
+    parent = Path(os.environ.get("LINE_DIR") or Path.home() / "scratch")
+    parent.mkdir(parents=True, exist_ok=True)
+    slot = os.environ.get("SALSA_SLOT", "")
+    base = Path(tempfile.mkdtemp(prefix=f"line-plan-{'s' + slot + '-' if slot else ''}", dir=parent))
+    if a.keep:
+        os.environ["GATE_KEEP_TMP"] = "1"
+    # Each line has a run directory of its own here: one e2e list for all of them, as a check run's.
+    os.environ["GATE_E2E_LIST"] = str(base / "e2e-list.txt")
+    results: list[dict] = []
+    try:
+        results, left, seconds = run_plan(a.base, base)
+    except Refused as e:
+        say(f"line: refused, nothing ran:\n{e}")
+        shutil.rmtree(base, ignore_errors=True)
+        return 2
+    except KeyboardInterrupt:
+        say("line: interrupted")
+        return 130
+    finally:
+        keep = a.keep or any(not r["pass"] for r in results)
+        if keep and (base / "runs").exists():
+            say(f"line: kept {base} (runs/NAME/NAME.1: each line's run directory; logs/: each line's log)")
+        else:
+            shutil.rmtree(base, ignore_errors=True)
+    failed = sorted(r["name"] for r in results if not r["pass"])
+    for r in sorted((r for r in results if not r["pass"]), key=lambda r: r["name"]):  # last, where they are read
+        tail = r["log"].read_text(errors="replace").splitlines()
+        say(f"line: {r['name']} FAILED ({r['why']}): {r['log']}{'' if len(tail) <= 40 else ', its last 40 lines'}:")
+        for line in tail[-40:]:
+            say(f"     {line}")
+    if left:
+        by_why: dict[str, list[str]] = {}
+        for name, why in left.items():
+            by_why.setdefault(why, []).append(name)
+        say(f"line: left to `just gate` ({len(left)}):")
+        for why, names in sorted(by_why.items(), key=lambda kv: -len(kv[1])):
+            say(f"  {why}: {' '.join(names)}")
+    say(f"line: --plan: {len(results) - len(failed)} of {len(results)} passed in {seconds:.1f} s"
+        + (f"; FAILED: {' '.join(failed)}" if failed else "") + f"; {len(left)} left to `just gate`")
+    return 1 if failed else 0
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="tools/checks/line", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("names", nargs="*", metavar="NAME")
+    p.add_argument("--repeat", type=int, default=1, metavar="N", help="tries of each line (1)")
+    p.add_argument("--at", metavar="REV", help="run the lines' scripts as they are at REV")
+    p.add_argument("--bin", metavar="DIR", help="run them on DIR's binaries, as tools/harness/at writes them")
+    p.add_argument("-x", "--trace", action="store_true", help="every bash of the line with xtrace")
+    p.add_argument("--keep", action="store_true", help="keep every try's run directory")
+    p.add_argument("--plan", action="store_true", help="the change's lines that need no step, side by side")
+    p.add_argument("--base", metavar="REF", help="with --plan: what the change is measured against (just gate's)")
+    a = p.parse_args(argv)
+    if a.plan and (a.names or a.at or a.bin or a.trace or a.repeat != 1) or a.base and not a.plan:
+        p.error("--plan takes only --base and --keep")
+    if not a.plan and (not a.names or a.repeat < 1):
+        p.print_usage(sys.stderr)
+        return 2
+    # `just gate` runs its checks in `[checks] wrap` (the dev shell): so does this, once.
+    wrap = tomllib.loads((ROOT / "tools/checks/areas.toml").read_text())["checks"].get("wrap", [])
+    if a.plan and not os.environ.get("LINE_PLAN_SAID"):  # at once: the dev shell and the plan take a while
+        say(READING)
+        os.environ["LINE_PLAN_SAID"] = f"{time.time():.3f}"  # wall clock: read in the process the exec makes
+    if wrap and not os.environ.get("IN_NIX_SHELL"):
+        os.execvp(wrap[0], [*wrap, sys.executable, str(TOOL), *argv])
+    if a.plan:
+        return plan_main(a)
+
+    parent = Path(os.environ.get("LINE_DIR") or Path.home() / "scratch")
+    parent.mkdir(parents=True, exist_ok=True)
+    slot = os.environ.get("SALSA_SLOT", "")
+    base = Path(tempfile.mkdtemp(prefix=f"line-{'s' + slot + '-' if slot else ''}", dir=parent))
+    keep = a.keep
+    results: list[dict] = []
+    note = ""  # with --bin: that DIR's binaries and the checkout's are built with other cargo settings
+    try:
+        here = discover(ROOT)
+        bin_dir = Path(a.bin).expanduser().resolve() if a.bin else None
+        sha = ""
+        if a.at:
+            sha = subprocess.run(["git", "rev-parse", "--verify", "-q", a.at + "^{commit}"], cwd=ROOT,
+                                 text=True, capture_output=True, check=False).stdout.strip()
+            if not sha:
+                raise Refused(f"--at {a.at}: no such commit")
+        if bin_dir is not None:  # DIR judged before any checkout (by the lines as they are here), and again after
+            why = bin_refusal(bin_dir, runs_release(a.names, here), sha)
+            if why:
+                raise Refused(why)
+        if a.at:
+            tree, label = checkout_at(a.at, sha, base), f"{a.at} ({sha[:8]})"
+            checks = discover(tree)
+        else:
+            dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, text=True, capture_output=True, check=False).stdout
+            tree, checks = ROOT, here
+            label = f"the working tree ({git('rev-parse', '--short=8', 'HEAD')}{', changed' if dirty.strip() else ''})"
+            if bin_dir is not None:  # a checkout of its own, to lay DIR's binaries in: HEAD, and the edits
+                tree = checkout_at("HEAD", git("rev-parse", "HEAD"), base)
+                if copy_edits(tree):
+                    say("line: the working tree's edits copied over it")
+                checks = discover(tree)
+        problems = refusals(a.names, checks, here, bin_dir, sha)
+        if problems:
+            raise Refused("\n".join(problems))
+        if bin_dir is not None:
+            lay_binaries(tree, bin_dir)
+            label += f", on {bin_label(bin_dir)}"
+            note = settings_note(bin_dir) if runs_release(a.names, checks) else ""
+            if note:
+                say(note)
+        if a.keep:
+            os.environ["GATE_KEEP_TMP"] = "1"
+        say(f"line: {' '.join(a.names)}, {a.repeat} {'try' if a.repeat == 1 else 'tries'} each, at {label}"
+            f"{', traced (the seconds are the trace’s too)' if a.trace else ''}")
+        ran = ran_binary(tree)
+        with Turn(f"tools/checks/line {' '.join(a.names)}", alone=any(here.get(n, checks[n]).get("alone") for n in a.names)):
+            for attempt in range(1, a.repeat + 1):
+                for name in a.names:
+                    r = run_try(checks[name], tree, base, attempt, a.trace)
+                    results.append(r)
+                    say(f"  {name}  try {attempt}  {'pass' if r['pass'] else 'FAIL (' + r['why'] + ')'}  "
+                        f"{r['seconds']:.1f} s  load {r['load']:.1f}  "
+                        f"{str(len(r['pauses'])) + ' pause(s)' if r['pauses'] else 'no pause'}"
+                        f"{', slow ' + str(len(r['slow'])) + ' line(s)' if r['slow'] else ''}  {ran}"
+                        f"{'  ' + metric_words(r['metrics']) if r['metrics'] else ''}")
+                    for hit in r["pauses"] + r["slow"]:
+                        say(f"      {hit}")
+                    if a.trace or not r["pass"]:
+                        lines = r["log"].read_text(errors="replace").splitlines()
+                        shown = lines if a.trace else lines[-40:]
+                        say(f"  -- {r['log']}{'' if len(shown) == len(lines) else ' (its last 40 lines)'}:")
+                        for line in shown:
+                            say(f"     {line}")
+                    keep = keep or not r["pass"]
+    except Refused as e:
+        say(f"line: refused, nothing ran:\n{e}")
+        return 2
+    except KeyboardInterrupt:
+        say("line: interrupted")
+        keep = keep or bool(results)
+        return 130
+    finally:
+        tree_dir = base / "tree"
+        if tree_dir.exists():
+            shutil.rmtree(tree_dir, ignore_errors=True)
+        if keep and (base / "runs").exists():
+            say(f"line: kept {base} (runs/NAME.N: each try's run directory; logs/: each try's log)")
+        else:
+            shutil.rmtree(base, ignore_errors=True)
+    for name in a.names:
+        mine = [r for r in results if r["name"] == name]
+        passed = sum(r["pass"] for r in mine)
+        loads = [r["load"] for r in mine]
+        pauses = sum(len(r["pauses"]) for r in mine)
+        slow = sum(len(r["slow"]) for r in mine)
+        times = " ".join(f"{r['seconds']:.1f}" for r in mine)
+        say(f"{name}: {times} s; median {statistics.median(r['seconds'] for r in mine):.1f} s; "
+            f"{passed} of {len(mine)} passed; load {min(loads):.1f} to {max(loads):.1f}; "
+            f"{pauses} pause(s)" + (f", slow {slow} line(s)" if slow else "") + f"; at {label}"
+            + ("; built otherwise than target/release/salsa (above)" if note else ""))
+        values: dict[str, list[dict]] = {}
+        for r in mine:
+            for m in r["metrics"]:
+                values.setdefault(m["name"], []).append(m)
+        for metric, ms in values.items():
+            known = [m["value"] for m in ms if m["value"] is not None]
+            unit = next((m["unit"] for m in ms if m["unit"]), "")
+            say(f"  {metric}: {' '.join(with_mark(m) for m in ms)}"
+                f"{' ' + unit if unit else ''}" + (f"; median {number(statistics.median(known))}" if known else ""))
+    return 0 if all(r["pass"] for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

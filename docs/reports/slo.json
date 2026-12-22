@@ -1,0 +1,194 @@
+{
+  "sessions": 10,
+  "faults_run": 5,
+  "run": {
+    "at": "2026-12-11 02:11 UTC",
+    "commit": "5ca8f73b3318",
+    "cpus": 7,
+    "load": [
+      18.11,
+      14.36,
+      11.92
+    ],
+    "seconds": 13.4,
+    "args": [
+      "bench",
+      "chaos",
+      "--json",
+      "--report",
+      "docs/reports/slo.md"
+    ]
+  },
+  "faults": [
+    {
+      "fault": "adapter",
+      "process": "a session's adapter",
+      "blast_radius": "its own session",
+      "sessions": 10,
+      "expected_ended": 1,
+      "ended": 1,
+      "unexpected_ended": 0,
+      "expected_survivors": 9,
+      "survived": 9,
+      "survived_unexpectedly": 0,
+      "resumed": 0,
+      "resume_ms": null,
+      "serve_exit_ms": null,
+      "serve_back_ms": null,
+      "starts": null,
+      "rpo_ms": 47.0,
+      "end_reasons": {
+        "AdapterFailed": 1
+      },
+      "failures": [],
+      "launch_back_ms": 118.6
+    },
+    {
+      "fault": "edge",
+      "process": "the edge",
+      "blast_radius": "no person's terminal",
+      "sessions": 10,
+      "expected_ended": 0,
+      "ended": 0,
+      "unexpected_ended": 0,
+      "expected_survivors": 10,
+      "survived": 10,
+      "survived_unexpectedly": 0,
+      "resumed": 10,
+      "resume_ms": {
+        "p50": 242.1,
+        "p95": 242.5,
+        "max": 242.5
+      },
+      "serve_exit_ms": null,
+      "serve_back_ms": null,
+      "starts": null,
+      "rpo_ms": null,
+      "end_reasons": {},
+      "failures": [],
+      "launch_back_ms": 620.5
+    },
+    {
+      "fault": "keys",
+      "process": "the keys process",
+      "blast_radius": "every session (salsa serve exits)",
+      "sessions": 10,
+      "expected_ended": 10,
+      "ended": 10,
+      "unexpected_ended": 0,
+      "expected_survivors": 0,
+      "survived": 0,
+      "survived_unexpectedly": 0,
+      "resumed": 0,
+      "resume_ms": null,
+      "serve_exit_ms": 26.8,
+      "serve_back_ms": 1055.8,
+      "starts": 1,
+      "rpo_ms": 0.0,
+      "end_reasons": {
+        "unknown_session": 10
+      },
+      "failures": [],
+      "launch_back_ms": 1254.5
+    },
+    {
+      "fault": "dialer",
+      "process": "the dialer",
+      "blast_radius": "every session (salsa serve exits)",
+      "sessions": 10,
+      "expected_ended": 10,
+      "ended": 10,
+      "unexpected_ended": 0,
+      "expected_survivors": 0,
+      "survived": 0,
+      "survived_unexpectedly": 0,
+      "resumed": 0,
+      "resume_ms": null,
+      "serve_exit_ms": 26.1,
+      "serve_back_ms": 1047.3,
+      "starts": 1,
+      "rpo_ms": 0.0,
+      "end_reasons": {
+        "unknown_session": 10
+      },
+      "failures": [],
+      "launch_back_ms": 1082.1
+    },
+    {
+      "fault": "supervisor",
+      "process": "the supervisor (salsa serve)",
+      "blast_radius": "every session",
+      "sessions": 10,
+      "expected_ended": 10,
+      "ended": 10,
+      "unexpected_ended": 0,
+      "expected_survivors": 0,
+      "survived": 0,
+      "survived_unexpectedly": 0,
+      "resumed": 0,
+      "resume_ms": null,
+      "serve_exit_ms": 11.2,
+      "serve_back_ms": 1033.2,
+      "starts": 1,
+      "rpo_ms": 23.0,
+      "end_reasons": {
+        "unknown_session": 10
+      },
+      "failures": [],
+      "launch_back_ms": 1202.5
+    }
+  ],
+  "launches": {
+    "begun": 54,
+    "succeeded": 41,
+    "ratio": 0.7593,
+    "failures": {
+      "POST /api/v1/launches: connecting to 127.0.0.1:35689: Connection refused (os error 111)": 12,
+      "waiting for \"salsa-test$\": the server closed the connection (Some(1001), \"server shutting down\")": 1
+    }
+  },
+  "slos_missed": 0,
+  "met": true,
+  "slos": {
+    "unexpected_ended": {
+      "what": "Salsa-caused terminations: sessions a failure ended outside its blast radius",
+      "target": "0",
+      "applies": true,
+      "measured": 0,
+      "missing": [],
+      "met": true
+    },
+    "resumed_ratio": {
+      "what": "Resume success: the sessions each failure leaves standing that their own shell answered again",
+      "target": "≥ 0.999",
+      "applies": true,
+      "measured": 1.0,
+      "missing": [],
+      "met": true
+    },
+    "resume_p95_ms": {
+      "what": "Resume time, p95: from the kill until a viewer is attached again (each failure's worst)",
+      "target": "≤ 5000 ms",
+      "applies": true,
+      "measured": 242.5,
+      "missing": [],
+      "met": true
+    },
+    "launch_back_max_ms": {
+      "what": "Launch availability: from the kill until a launch begun after it succeeds (the worst failure)",
+      "target": "≤ 10000 ms",
+      "applies": true,
+      "measured": 1254.5,
+      "missing": [],
+      "met": true
+    },
+    "rpo_max_ms": {
+      "what": "Recording RPO: how far what a person saw is ahead of what the recording holds, when a failure ends the session (the worst)",
+      "target": "≤ 1000 ms",
+      "applies": true,
+      "measured": 47.0,
+      "missing": [],
+      "met": true
+    }
+  }
+}

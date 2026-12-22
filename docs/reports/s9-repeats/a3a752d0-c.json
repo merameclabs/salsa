@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "sha": "a3a752d06b68170afce79557b3bcb4d6ccd802d0",
+  "date": "2026-11-21",
+  "host": {
+    "instance": "g6.xlarge",
+    "gpu": "NVIDIA L4",
+    "driver": "615.71.09",
+    "vcpus": 4
+  },
+  "check": {
+    "backend": "nvenc",
+    "device": 0,
+    "name": "NVIDIA L4",
+    "driver": "615.71.09",
+    "color": "bt601-limited",
+    "layers": 2,
+    "checks": [
+      {
+        "name": "load",
+        "ok": true,
+        "detail": "NVIDIA L4 (device 0), driver 615.71.09"
+      },
+      {
+        "name": "caps",
+        "ok": true,
+        "detail": "H.264 High, ABGR input, pictures 145x49 to 4096x4096; temporal SVC: supported"
+      },
+      {
+        "name": "zeroing",
+        "ok": true,
+        "detail": "8 surfaces filled, given back and taken again: all zero"
+      },
+      {
+        "name": "colour",
+        "ok": true,
+        "detail": "decoded as bt601-limited, each patch within 0.9 of its source"
+      },
+      {
+        "name": "stream",
+        "ok": true,
+        "detail": "NAL types 1, 5, 7 and 8 only, no B slices, profile_idc 100, CABAC, VUI 5/limited/1/13/6, avc1.64001f"
+      },
+      {
+        "name": "keyframe",
+        "ok": true,
+        "detail": "a Keyframe's access unit is NAL types [7, 8, 5]"
+      },
+      {
+        "name": "layers",
+        "ok": true,
+        "detail": "two layers: 30 of 60 access units droppable, every second one; the rest decode"
+      },
+      {
+        "name": "cap",
+        "ok": true,
+        "detail": "3 access units, the largest 244 bytes, under a 7407-byte cap: rebuilt at QP floor 48"
+      },
+      {
+        "name": "refine",
+        "ok": true,
+        "detail": "the unchanged picture: 665 bytes, then 39 at the tenth"
+      }
+    ],
+    "ok": true
+  },
+  "software": {
+    "first_frame_ms_p50": 691.3,
+    "t2v_added_ms_p50": 5.2,
+    "t2v_added_ms_runs": [
+      11.7,
+      5.6,
+      8.4,
+      5.8,
+      5.1,
+      9.8,
+      2.8,
+      10.1,
+      2.9,
+      4.2,
+      5.3,
+      1.5,
+      1.3,
+      -0.9,
+      5.2,
+      3.8,
+      5.7,
+      5.1,
+      5,
+      6.4,
+      4.9
+    ],
+    "text_psnr_min_db": 52.6,
+    "office_cpu_pct": 6.4,
+    "idr": {
+      "bytes_p50": 727247,
+      "encode_ms_p50": 23.64
+    },
+    "capacity": {
+      "motion_1080p30": 0,
+      "office_15fps": 12
+    },
+    "capacity_runs": {
+      "motion_1080p30": [
+        0,
+        0,
+        0
+      ],
+      "office_15fps": [
+        14,
+        12,
+        12
+      ]
+    },
+    "encoder": {
+      "kind": "process",
+      "backend": "openh264"
+    }
+  },
+  "presets": {
+    "p1": {
+      "first_frame_ms_p50": 700.3,
+      "t2v_added_ms_p50": 5.6,
+      "t2v_added_ms_runs": [
+        10.5,
+        10.8,
+        4.3,
+        4,
+        4,
+        5.1,
+        9.8,
+        4.1,
+        4.2,
+        2.2,
+        2.8,
+        8.7,
+        7.5,
+        3.6,
+        3.7,
+        6.2,
+        5.2,
+        5.1,
+        4.4,
+        2.8,
+        9.5
+      ],
+      "text_psnr_min_db": 48.1,
+      "office_cpu_pct": 0.5,
+      "idr": {
+        "bytes_p50": 41019,
+        "encode_ms_p50": 2.27
+      },
+      "capacity": {
+        "motion_1080p30": 30,
+        "office_15fps": 40
+      },
+      "capacity_runs": {
+        "motion_1080p30": [
+          30,
+          30,
+          20
+        ],
+        "office_15fps": [
+          40,
+          40,
+          40
+        ]
+      },
+      "encoder": {
+        "kind": "broker",
+        "backend": "nvenc",
+        "device": 0,
+        "name": "NVIDIA L4",
+        "driver": "615.71.09",
+        "preset": "p1"
+      }
+    },
+    "p4": {
+      "first_frame_ms_p50": 698.6,
+      "t2v_added_ms_p50": 4.4,
+      "t2v_added_ms_runs": [
+        2.4,
+        5.4,
+        -1.1,
+        4.6,
+        10.7,
+        5.2,
+        4,
+        5.2,
+        2.4,
+        2.3,
+        5.3,
+        5.3,
+        5.1,
+        5.3,
+        7.8,
+        4.6,
+        3.4,
+        3,
+        4.4,
+        2.9,
+        3.8
+      ],
+      "text_psnr_min_db": 48.1,
+      "office_cpu_pct": 0.5,
+      "idr": {
+        "bytes_p50": 37340,
+        "encode_ms_p50": 3.8
+      },
+      "capacity": {
+        "motion_1080p30": 20,
+        "office_15fps": 20
+      },
+      "capacity_runs": {
+        "motion_1080p30": [
+          20,
+          20,
+          20
+        ],
+        "office_15fps": [
+          20,
+          20,
+          20
+        ]
+      },
+      "encoder": {
+        "kind": "broker",
+        "backend": "nvenc",
+        "device": 0,
+        "name": "NVIDIA L4",
+        "driver": "615.71.09",
+        "preset": "p4"
+      }
+    }
+  },
+  "default_preset": "p1",
+  "meets": {
+    "t2v_8ms": true,
+    "t5v_motion_50": false,
+    "t5v_office_100": false,
+    "legibility_42db": true
+  }
+}

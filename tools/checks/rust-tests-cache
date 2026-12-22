@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""The Rust tests' list (`00.tests.list`, gate 00's list-rust-tests.sh), kept between check runs.
+
+    rust-tests-cache snapshot          the tree id of the working tree as it is (what git tracks, and
+                                       what it would: edits and new files, never ignored ones)
+    rust-tests-cache lookup TREE OUT   copies the list kept for TREE's Rust inputs to OUT: exit 0,
+                                       or 1 when none is kept (and says why)
+    rust-tests-cache store TREE LIST   keeps LIST, the list `cargo nextest list` just made of TREE,
+                                       and records what that build read
+    rust-tests-cache same A B          exit 0 when two lists name the same tests (each ignored or
+                                       not), else 1 and what differs
+
+The list is a function of what cargo reads, and most check runs change none of it (a doc, an e2e
+spec, the web client). Building every test binary to read a list identical to the base's took
+70 to 290 s a run; a hit takes a fraction of a second.
+
+**The key** is a sha256 of:
+- the toolchain: `rustc -vV`, `cargo -V`, `cargo nextest --version`;
+- the environment cargo reads: every variable whose name starts with CARGO_ or RUST (less
+  CARGO_HOME and CARGO_TARGET_DIR, which say where, not what), and every one a build recorded
+  (rustc's `# env-dep:` lines in dep-info, a build script's `cargo:rerun-if-env-changed`), with its
+  value or its absence;
+- the inputs in the repository, each by its git object id in TREE (or `missing`): the paths that
+  cargo's own records name, kept in the cache's `inputs.json`, the union of every build's;
+- the inputs outside it (a file a build script reads from the nix store), by their content.
+
+**Why it is enough.** The inputs come from cargo, not from a hand-written list. After each build
+`store` reads every dep-info file in `target/debug` (rustc writes one a compile: each source file
+it read, `include_str!`'s and `include_bytes!`'s included, and each env var `env!` read) and each
+build script's output (the files and env vars it declared with `rerun-if-…`). A file in the
+repository stands for the package it is in (the nearest directory with a Cargo.toml), whole: so a
+new file that nothing names yet (a `tests/new.rs` cargo finds by itself) changes the key too.
+Beside those, cargo's own configuration, which cargo reads and no dep-info names: the workspace's
+Cargo.toml (its members' are in their packages), Cargo.lock, rust-toolchain(.toml), .cargo/ and
+nextest's .config/nextest.toml. Left out, with the reason:
+- what lies under CARGO_HOME (the registry's and git's sources): Cargo.lock pins each crate's
+  version and checksum, and that source never changes under them;
+- what git ignores in the repository: build outputs, not sources. target/ (code a build script
+  generates there, from inputs it declares, which are keyed) and web/dist (the web client that
+  00.web.build makes and salsa-web embeds as bytes: it names no test).
+A new input can only be read through a file that is already keyed (a `mod`, an `include_str!`, a
+Cargo.toml), so a change that adds one changes the key; its build then records it.
+
+The keys of the lists kept are made with the union as it was then, and the union is part of the
+key, so a list is only found with the inputs its own build recorded, whichever checkout wrote last.
+A run of every check (GATE_SCOPE=main) never takes a kept list: it builds, and if
+the list kept for that key named other tests, it fails and says so (list-rust-tests.sh), so a
+key that misses an input is found.
+
+The cache is every checkout's together: `$SALSA_TESTS_LIST_CACHE`, else
+`${XDG_CACHE_HOME:-~/.cache}/salsa/tests-list`. Deleting it is always safe: the next run builds.
+It keeps the newest 40 lists (about 200 kB each). A list names the binaries of the checkout that
+built it (`binary-path`); nothing reads those (require-rust-tests.sh reads the tests' names).
+"""
+
+from __future__ import annotations
+
+import glob
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+KEEP = 40
+VERSION = "rust-tests-cache 1"
+# Read by cargo or nextest themselves, so no dep-info names them.
+CARGO_OWN = ["Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".cargo", ".config/nextest.toml"]
+NOT_KEYED_ENV = {"CARGO_HOME", "CARGO_TARGET_DIR"}
+
+
+def git(*args: str, input: str | None = None, env: dict | None = None) -> str:
+    proc = subprocess.run(["git", *args], cwd=ROOT, input=input, capture_output=True, text=True, env=env)
+    if proc.returncode:
+        sys.exit(f"rust-tests-cache: git {' '.join(args[:2])} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+ROOT = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                           check=True).stdout.strip())
+
+
+def cache_dir() -> Path:
+    if os.environ.get("SALSA_TESTS_LIST_CACHE"):
+        return Path(os.environ["SALSA_TESTS_LIST_CACHE"])
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return Path(base) / "salsa" / "tests-list"
+
+
+def cargo_home() -> str:
+    return os.path.normpath(os.environ.get("CARGO_HOME") or os.path.expanduser("~/.cargo"))
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def snapshot() -> str:
+    """A tree of the working tree: a copy of the index, with every edit and new file added."""
+    index = Path(git("rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+    with tempfile.TemporaryDirectory(prefix="rust-tests-cache.") as tmp:
+        copy = Path(tmp) / "index"
+        if index.exists():
+            shutil.copyfile(index, copy)
+        env = dict(os.environ, GIT_INDEX_FILE=str(copy))
+        git("add", "-A", "--", ":/", env=env)
+        return git("write-tree", env=env).strip()
+
+
+def toolchain() -> str:
+    out = []
+    for cmd in (["rustc", "-vV"], ["cargo", "-V"], ["cargo", "nextest", "--version"]):
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        out.append(f"$ {' '.join(cmd)} -> {proc.returncode}\n{proc.stdout}")
+    return "".join(out)
+
+
+def content(path: str) -> str:
+    p = Path(path)
+    if p.is_file():
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    if p.is_dir():
+        h = hashlib.sha256()
+        for dirpath, dirs, files in sorted(os.walk(p)):
+            dirs.sort()
+            for name in sorted(files):
+                f = Path(dirpath) / name
+                h.update(f"{f.relative_to(p)}\0".encode())
+                h.update(f.read_bytes() if f.is_file() else b"")
+        return "dir:" + h.hexdigest()
+    return "missing"
+
+
+def key(tree: str, inputs: dict) -> str:
+    h = hashlib.sha256()
+    h.update(f"{VERSION}\n{toolchain()}\n".encode())
+    names = {n for n in os.environ if n.startswith(("CARGO_", "RUST"))} - NOT_KEYED_ENV
+    for name in sorted(names | set(inputs["env"])):
+        value = os.environ.get(name)
+        h.update(f"env {name}{'' if value is None else '=' + value}\n".encode())
+    paths = sorted(set(inputs["paths"]) | set(CARGO_OWN))
+    ids = git("cat-file", "--batch-check=%(objectname) %(objecttype)",
+              input="".join(f"{tree}:{p}\n" for p in paths)).splitlines()
+    for path, oid in zip(paths, ids, strict=True):
+        h.update(f"path {path} {oid if not oid.endswith(' missing') else 'missing'}\n".encode())
+    for path in sorted(inputs["outside"]):
+        h.update(f"outside {path} {content(path)}\n".encode())
+    return h.hexdigest()
+
+
+def read_inputs() -> dict | None:
+    try:
+        data = json.loads((cache_dir() / "inputs.json").read_text())
+        return {k: list(data.get(k, [])) for k in ("paths", "env", "outside")}
+    except FileNotFoundError:
+        return None  # a cache that is a file, or one unreadable, is an OSError: main() says so
+
+
+def recorded() -> dict:
+    """What the builds in this checkout's target/ read, as cargo recorded it."""
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target") / "debug"
+    files, env = set(), set()
+    for d in glob.glob(f"{target}/deps/*.d") + glob.glob(f"{target}/build/*/*.d"):
+        for line in Path(d).read_text(errors="replace").splitlines():
+            if line.startswith("# env-dep:"):
+                env.add(line[len("# env-dep:"):].split("=", 1)[0])
+            elif not line.startswith("#") and ": " in line:
+                # `target: dep dep…`; a space in a path is `\ `.
+                deps = line.split(": ", 1)[1].replace("\\ ", "\0").split()
+                files.update(p.replace("\0", " ") for p in deps)
+    for out in glob.glob(f"{target}/build/*/output"):
+        for line in Path(out).read_text(errors="replace").splitlines():
+            for prefix in ("cargo:rerun-if-changed=", "cargo::rerun-if-changed="):
+                if line.startswith(prefix) and os.path.isabs(line[len(prefix):]):
+                    files.add(line[len(prefix):])
+            for prefix in ("cargo:rerun-if-env-changed=", "cargo::rerun-if-env-changed="):
+                if line.startswith(prefix):
+                    env.add(line[len(prefix):].strip())
+    root, home = str(ROOT), cargo_home()
+    inside, outside = set(), set()
+    for f in files:
+        f = os.path.normpath(f if os.path.isabs(f) else os.path.join(root, f))
+        if f.startswith(root + os.sep):
+            inside.add(os.path.relpath(f, root))
+        elif not f.startswith(home + os.sep) and os.path.exists(f):
+            outside.add(f)
+    # Ignored and untracked: a build's output (check-ignore names no tracked file). Exit 1 is "none".
+    proc = subprocess.run(["git", "check-ignore", "--stdin", "-z"], cwd=ROOT, capture_output=True, text=True,
+                          input="\0".join(sorted(inside)))
+    if proc.returncode not in (0, 1):
+        sys.exit(f"rust-tests-cache: git check-ignore failed: {proc.stderr.strip()}")
+    ignored = set(proc.stdout.split("\0"))
+    paths = set()
+    for rel in inside - ignored:
+        if not (ROOT / rel).exists():
+            continue  # named by an older build in target/: this one didn't read it
+        paths.add(package_of(rel))
+    return {"paths": sorted(paths), "env": sorted(env), "outside": sorted(outside)}
+
+
+def package_of(rel: str) -> str:
+    """The package a file is in (the nearest directory below the root with a Cargo.toml), or the file."""
+    parts = Path(rel).parts
+    for n in range(len(parts) - 1, 0, -1):
+        if (ROOT.joinpath(*parts[:n]) / "Cargo.toml").is_file():
+            return "/".join(parts[:n])
+    return rel
+
+
+def tests_of(path: Path) -> dict:
+    suites = json.loads(path.read_text()).get("rust-suites", {})
+    return {s: {t: bool(c.get("ignored")) for t, c in v.get("testcases", {}).items()} for s, v in suites.items()}
+
+
+def lookup(tree: str, out: str) -> int:
+    inputs = read_inputs()
+    if inputs is None:
+        print(f"no list kept yet ({cache_dir()})")
+        return 1
+    k = key(tree, inputs)
+    kept = cache_dir() / "lists" / f"{k}.json"
+    if not kept.is_file():
+        print(f"no list kept for these Rust inputs ({k[:12]})")
+        return 1
+    shutil.copyfile(kept, out)
+    os.utime(kept)
+    made = time.strftime("%Y-%m-%d %H:%M", time.localtime(kept.stat().st_mtime_ns / 1e9))
+    print(f"kept {k[:12]}, last used {made}")
+    return 0
+
+
+def store(tree: str, listed: str) -> int:
+    mine = recorded()
+    had = read_inputs() or {"paths": [], "env": [], "outside": []}
+    union = {k: sorted(set(had[k]) | set(mine[k])) for k in had}
+    k = key(tree, union)
+    lists = cache_dir() / "lists"
+    write_atomic(lists / f"{k}.json", Path(listed).read_bytes())
+    if union != had:
+        write_atomic(cache_dir() / "inputs.json", json.dumps(union, indent=1).encode())
+    kept = sorted(lists.glob("*.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    for old in kept[KEEP:]:
+        old.unlink(missing_ok=True)
+    grown = sum(len(union[x]) - len(had[x]) for x in union)
+    print(f"kept as {k[:12]} ({len(union['paths'])} inputs in the repository"
+          f"{f', {grown} new' if grown else ''})")
+    return 0
+
+
+def same(a: str, b: str) -> int:
+    """Exit 0 when two lists name the same tests, each as ignored or not; else print what differs."""
+    x, y = tests_of(Path(a)), tests_of(Path(b))
+    if x == y:
+        return 0
+    flat = lambda t: {f"{s} {n}{' (ignored)' if i else ''}" for s, v in t.items() for n, i in v.items()}
+    fx, fy = flat(x), flat(y)
+    for line in sorted(fx - fy)[:20]:
+        print(f"  only in {a}: {line}")
+    for line in sorted(fy - fx)[:20]:
+        print(f"  only in {b}: {line}")
+    return 1
+
+
+def main(argv: list[str]) -> int:
+    match argv:
+        case ["snapshot"]:
+            print(snapshot())
+            return 0
+        case ["lookup", tree, out]:
+            return lookup(tree, out)
+        case ["store", tree, listed]:
+            return store(tree, listed)
+        case ["same", a, b]:
+            return same(a, b)
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except OSError as e:  # a cache that can't be read or written: the step builds, and says why
+        sys.exit(f"rust-tests-cache: {e}")

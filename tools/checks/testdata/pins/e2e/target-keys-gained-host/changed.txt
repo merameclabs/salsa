@@ -1,0 +1,15 @@
+api/openapi.json
+checks/embed/surface.py
+crates/salsa-control/src/inventory.rs
+crates/salsa-edge/src/app_api.rs
+crates/salsa-edge/src/app_api/tests.rs
+crates/salsa-edge/src/http.rs
+sdk/python/src/salsa_sdk/api.py
+web/app/src/views/recent.tsx
+web/examples/plain/serve.py
+web/packages/api/src/api.ts
+web/packages/elements/README.md
+web/packages/elements/api/elements.api.d.ts
+web/packages/elements/src/targets.ts
+web/tests/e2e/app-home.spec.ts
+web/tests/e2e/embed-elements.spec.ts

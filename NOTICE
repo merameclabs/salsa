@@ -1,0 +1,58 @@
+Salsa
+Copyright (c) 2026 Meramec Labs
+
+Salsa is licensed under the Business Source License 1.1 (see LICENSE).
+
+This repository carries, or ships built from, the work of others. Each is under its own licence,
+which is in the file named beside it. The Rust and npm dependencies that are not vendored here are
+listed, with their licences, by Cargo.lock and web/package-lock.json; `cargo deny check` holds
+them to the licences deny.toml allows.
+
+Vendored Rust crates (vendor/, each with a SALSA.md that says what was changed)
+
+- ironrdp-graphics 0.11.0, by Devolutions (the IronRDP project). MIT OR Apache-2.0.
+  vendor/ironrdp-graphics/LICENSE-MIT, vendor/ironrdp-graphics/LICENSE-APACHE
+- sspi 0.23.0, by Devolutions. MIT OR Apache-2.0.
+  vendor/sspi/LICENSE-MIT, vendor/sspi/LICENSE-APACHE
+- openh264 0.9.9 (Rust bindings to OpenH264), by Ralf Biedert. BSD-2-Clause.
+  vendor/openh264/LICENSE
+- moq-nvenc 0.1.2 (the Media-over-QUIC project's fork of nvidia-video-codec-sdk),
+  copyright 2023 Viliam Vadocz. MIT.
+  vendor/moq-nvenc/LICENSE
+
+In the web client
+
+- Lucide icons 1.84.0, copyright Lucide Icons and Contributors. ISC.
+  web/app/src/ds/icons/LICENSE, web/packages/elements/src/icons/LICENSE
+- ghostty-web 0.4.0 (https://github.com/coder/ghostty-web) and Ghostty
+  (https://github.com/ghostty-org/ghostty), copyright 2024 Mitchell Hashimoto and Ghostty
+  contributors. MIT. The terminal's emulator and its WebAssembly.
+  web/packages/client/third-party/ghostty-LICENSE
+- Zig 0.15.2's standard library and compiler-rt, copyright Zig contributors, linked into
+  Ghostty's WebAssembly. MIT.
+  web/packages/client/third-party/zig-0.15.2-LICENSE
+- Unicode Character Database 16.0.0 data, copyright Unicode, Inc., in Ghostty's WebAssembly.
+  web/packages/client/third-party/unicode-16.0.0-LICENSE
+- The Rust standard library and the crates it links, in the codecs' WebAssembly.
+  web/packages/client/third-party/rust-1.99.1/
+
+The published @salsa packages each carry a THIRD-PARTY-NOTICES.md, written when they are packed
+(web/scripts/pack-packages.mjs), with the licence of every work their files hold.
+
+Test data (testdata/)
+
+- testdata/rdp/gfx/haven/: graphics captures from the IronRDP repository
+  (https://github.com/Devolutions/IronRDP), made with Haven. MIT OR Apache-2.0.
+  testdata/rdp/gfx/README.md
+- testdata/rdp/planar/: IronRDP's reference bitmap streams, from ironrdp-graphics 0.11.0.
+  MIT OR Apache-2.0. testdata/rdp/planar/README.md
+- testdata/paseto/v4.json: PASETO test vectors, copyright 2021 Paragon Initiative Enterprises.
+  ISC. testdata/paseto/LICENSE
+- testdata/dpop/rfc9449.json: example values from RFC 9449, copyright 2023 IETF Trust and the
+  persons identified as the document authors. Revised BSD License.
+  testdata/dpop/NOTICE
+
+Trademarks
+
+Apache Guacamole and Apache are trademarks of The Apache Software Foundation. Other names are the
+property of their owners. Salsa is not affiliated with or endorsed by any of them.

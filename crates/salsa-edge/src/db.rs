@@ -1,0 +1,482 @@
+//! The edge's connections to the store (`salsa.db`, or Postgres).
+//! Store calls block, for up to the busy timeout while a CLI holds the
+//! write lock, so they run on tokio's blocking pool, each with a connection of its own from a
+//! small pool.
+//!
+//! On Postgres a node's connections are bounded: at most `[store] connections` are open at once,
+//! and a call waits for one, so that ten nodes fit a database with its default settings. On
+//! SQLite a connection is a file's handle: as many as the calls at once, and up to [`POOL`] kept.
+//!
+//! **On SQLite the calls' commits share their syncs**:
+//! every connection joins the pool's commit group (`salsa_control::db::CommitGroup`), so a commit
+//! holds the file's write lock for its write alone, and a call that changed something returns
+//! once the group's next sync of the log has ended, with every other call's that waited then. A
+//! caller still hears of its change only once it is on disk. Without it each commit synced under
+//! the lock: 200 agents opening at once queued 5 s behind one another's syncs and were refused,
+//! and one sync that stalled refused every call made meanwhile.
+//!
+//! **A lost connection isn't kept**: one that failed, or that Postgres closed
+//! while it sat idle (a restart), is dropped, and the next call connects anew. So a node whose
+//! Postgres went away carries on by itself once it is back; meanwhile each call fails at once
+//! (or within the client's read timeout), as `salsa_control::store::is_away`.
+
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use salsa_control::Store;
+use salsa_control::db::CommitGroup;
+use salsa_control::shared::Shared;
+use salsa_control::store::Location;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// The most idle connections kept on SQLite.
+const POOL: usize = 8;
+
+/// The store, for async callers.
+#[derive(Clone)]
+pub(crate) struct Db(Arc<Inner>);
+
+impl std::fmt::Debug for Db {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Db").field(&self.0.location).finish()
+    }
+}
+
+struct Inner {
+    /// The store: `[store] path` or `url`, or `salsa.db` in the state directory.
+    location: Location,
+    /// The node whose connections these are.
+    node: String,
+    idle: Mutex<Vec<Store>>,
+    /// On SQLite, the group every connection's commits are synced with.
+    group: Option<Arc<CommitGroup>>,
+    /// The most kept idle: on Postgres, every connection the node may hold.
+    keep: usize,
+    /// On Postgres, a permit for each connection the node may hold.
+    permits: Option<Arc<Semaphore>>,
+    /// The edge's sealing key, the instance's once the start has it ([`crate::AppState::sealer`]):
+    /// what a sign-in holds in the store between its requests is sealed with it.
+    sealer: Arc<crate::mcp::state::Sealer>,
+    /// The store calls made, for the tests that count them (an idle link makes
+    /// none) and `GET /api/dev/clients`.
+    calls: std::sync::atomic::AtomicU64,
+}
+
+impl Db {
+    /// Opens the store at `location` (creating a file as needed), checking its schema version:
+    /// each connection `node`'s, and on Postgres at most `connections` at once.
+    pub(crate) fn open(location: Location, node: String, connections: usize) -> Result<Self> {
+        let mut first = Store::open_at_as(&location, &node)?.on_node(node.clone());
+        let group = first.commit_group();
+        if let Some(group) = &group {
+            first.join(group)?;
+        }
+        let (keep, permits) = match location {
+            Location::File(_) => (POOL, None),
+            Location::Postgres(_) => {
+                let n = connections.max(1);
+                (n, Some(Arc::new(Semaphore::new(n))))
+            }
+        };
+        Ok(Self(Arc::new(Inner {
+            location,
+            node,
+            idle: Mutex::new(vec![first]),
+            group,
+            keep,
+            permits,
+            sealer: Arc::default(),
+            calls: Default::default(),
+        })))
+    }
+
+    /// The edge's sealing key, which seals what it holds in the store.
+    pub(crate) fn sealer(&self) -> Arc<crate::mcp::state::Sealer> {
+        self.0.sealer.clone()
+    }
+
+    /// `body`, held as `id` of `kind`, sealed: a flow's state and nonce, a client's `state`, a link
+    /// code, are secrets the store never holds in the clear.
+    fn seal(&self, kind: &str, id: &[u8; 32], body: &[u8]) -> Vec<u8> {
+        self.0.sealer.seal_bytes(&held_aad(kind, id), body)
+    }
+
+    /// What [`Self::seal`] sealed: `None` when it doesn't open (another instance's, or changed).
+    fn open_held(&self, kind: &str, id: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+        self.0.sealer.open_bytes(&held_aad(kind, id), sealed)
+    }
+
+    /// [`Store::held_update`], sealed: `f` is given what `id` of `kind` holds, opened (`None`:
+    /// nothing live, or what doesn't open), and what it returns to hold is sealed.
+    pub(crate) async fn held_update<T, F>(
+        &self,
+        kind: &'static str,
+        id: [u8; 32],
+        now: i64,
+        f: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Option<Vec<u8>>) -> (Option<(Vec<u8>, i64)>, T) + Send + 'static,
+    {
+        let db = self.clone();
+        self.run(move |s| {
+            s.held_update(kind, &id, now, |sealed| {
+                let body = sealed.and_then(|sealed| db.open_held(kind, &id, &sealed));
+                let (new, out) = f(body);
+                let new = new.map(|(body, ends_at)| (db.seal(kind, &id, &body), ends_at));
+                (new, out)
+            })
+        })
+        .await
+    }
+
+    /// The store in `state_dir`, a node `test`'s: for tests.
+    #[cfg(test)]
+    pub(crate) fn open_in(state_dir: std::path::PathBuf) -> Result<Self> {
+        Self::open(
+            Location::File(state_dir.join(salsa_control::store::DB_FILE)),
+            "test".into(),
+            crate::config::STORE_CONNECTIONS,
+        )
+    }
+
+    /// The node whose connections these are: this one.
+    pub(crate) fn node(&self) -> &str {
+        &self.0.node
+    }
+
+    /// How many store calls were made through this pool.
+    pub(crate) fn calls(&self) -> u64 {
+        self.0.calls.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Runs `f` with a connection now, on this thread: for the store calls of the control
+    /// library's sync code ([`Shared`]). On a worker of the multi-threaded runtime the worker is
+    /// handed over first, so that a wait for the store doesn't stall the tasks queued behind it.
+    pub(crate) fn block<T>(&self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        let call = || {
+            let _permit = self.0.permits.clone().map(wait_permit).transpose()?;
+            self.0.with_connection(f)
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(call)
+            }
+            _ => call(),
+        }
+    }
+
+    /// Runs `f` with a connection, off the async workers.
+    pub(crate) async fn run<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        // The permit goes with the blocking call, not with this future: a caller dropped while the
+        // call runs (a request ended) gives it back only when the connection is idle again.
+        let permit = match &self.0.permits {
+            Some(permits) => Some(
+                permits
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .context("the store's pool closed")?,
+            ),
+            None => None,
+        };
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            inner.with_connection(f)
+        })
+        .await
+        .context("a store call panicked")?
+    }
+}
+
+impl Inner {
+    /// A new connection, this node's, in the pool's commit group.
+    fn connect(&self) -> Result<Store> {
+        let mut store = Store::open_at(&self.location)?.on_node(self.node.clone());
+        if let Some(group) = &self.group {
+            store.join(group)?;
+        }
+        Ok(store)
+    }
+
+    /// Runs `f` with an idle connection or a new one, and keeps it idle after, up to `keep`,
+    /// unless it is lost. What `f` committed is on disk when this returns
+    /// ([`Store::settle`]). The caller holds a permit first on Postgres.
+    fn with_connection<T>(&self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut store = loop {
+            let taken = self.idle.lock().unwrap_or_else(|e| e.into_inner()).pop();
+            match taken {
+                // One the server closed while it sat idle is dropped before anything is sent.
+                Some(store) if store.is_lost() => continue,
+                Some(store) => break store,
+                None => break self.connect()?,
+            }
+        };
+        let result = f(&mut store);
+        // After a failure too: what `f` committed before it failed is as durable as the rest.
+        let result = match store.settle() {
+            Ok(()) => result,
+            Err(e) => result.and(Err(e)),
+        };
+        if store.is_lost() {
+            return result;
+        }
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        if idle.len() < self.keep {
+            idle.push(store);
+        }
+        result
+    }
+}
+
+/// Waits on this thread for one of `permits`: for [`Db::block`], whose caller is sync code. The
+/// semaphore's future needs no runtime, so the thread parks until a permit is given back.
+fn wait_permit(permits: Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut acquire = std::pin::pin!(permits.acquire_owned());
+    loop {
+        if let std::task::Poll::Ready(permit) = acquire.as_mut().poll(&mut cx) {
+            return permit.context("the store's pool closed");
+        }
+        std::thread::park();
+    }
+}
+
+/// The associated data a held body is sealed with: its kind and id, so that it opens as no other.
+fn held_aad(kind: &str, id: &[u8; 32]) -> Vec<u8> {
+    [b"salsa held v1\0".as_slice(), kind.as_bytes(), b"\0", id].concat()
+}
+
+/// What a sign-in, a launch or a token leaves for its next request, in the store, where every
+/// node finds it (`salsa_control::shared`). A held body is sealed with the edge's
+/// key, the same on every node; one that doesn't open is as none.
+impl Shared for Db {
+    fn publish_key(&self, purpose: &str, key: &[u8; 32], owner: &str, ends_at: i64) -> Result<()> {
+        self.block(|s| s.signing_key_publish(purpose, key, owner, ends_at))
+    }
+    fn keys(&self, purpose: &str, now: i64) -> Result<Vec<([u8; 32], String)>> {
+        self.block(|s| s.signing_keys(purpose, now))
+    }
+    fn first_use(&self, kind: &str, id: &[u8], ends_at: i64) -> Result<bool> {
+        self.block(|s| s.spent_first_use(kind, id, ends_at))
+    }
+    fn spent(&self, kind: &str) -> Result<usize> {
+        self.block(|s| s.spent_count(kind))
+    }
+    fn hold(
+        &self,
+        kind: &str,
+        id: &[u8; 32],
+        body: &[u8],
+        now: i64,
+        ends_at: i64,
+        max: usize,
+    ) -> Result<bool> {
+        let sealed = self.seal(kind, id, body);
+        self.block(|s| s.held_put(kind, id, &sealed, now, ends_at, max))
+    }
+    fn peek(&self, kind: &str, id: &[u8; 32]) -> Result<Option<(Vec<u8>, i64)>> {
+        let found = self.block(|s| s.held_get(kind, id))?;
+        Ok(found.and_then(|(sealed, ends_at)| Some((self.open_held(kind, id, &sealed)?, ends_at))))
+    }
+    fn swap(&self, kind: &str, id: &[u8; 32], old: &[u8], new: Option<&[u8]>) -> Result<bool> {
+        let new = new.map(|new| self.seal(kind, id, new));
+        self.block(|s| {
+            // Compared opened, swapped as the store has it: of two swaps at once, one does.
+            let Some((sealed, _)) = s.held_get(kind, id)? else {
+                return Ok(false);
+            };
+            if self.open_held(kind, id, &sealed).as_deref() != Some(old) {
+                return Ok(false);
+            }
+            s.held_swap(kind, id, &sealed, new.as_deref())
+        })
+    }
+    fn remove(&self, kind: &str, id: &[u8; 32]) -> Result<()> {
+        self.block(|s| s.held_remove(kind, id))
+    }
+    fn count(&self, kind: &str, now: i64) -> Result<usize> {
+        self.block(|s| s.held_count(kind, now))
+    }
+    fn tidy(&self, now: i64) -> Result<()> {
+        self.block(|s| s.shared_tidy(now))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Runs the test `name` of this binary again under `tools/pg-scratch run`, which gives it a
+    /// Postgres (`SALSA_TEST_POSTGRES_PLAIN`), and checks that it passed.
+    pub(crate) fn on_postgres(name: &str) {
+        let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/pg-scratch");
+        let output = std::process::Command::new(helper)
+            .args(["run", "--"])
+            .arg(std::env::current_exe().unwrap())
+            .args([name, "--exact"])
+            .output()
+            .unwrap_or_else(|e| panic!("{helper}: {e}"));
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && out.contains("test result: ok. 1 passed"),
+            "{name} on Postgres ({}):\n{out}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A node whose Postgres ended every connection (a restart) carries on
+    /// by itself: no call fails for the connections it kept, which are dropped, not reused. A
+    /// call while the store refuses is `store_away`'s (`is_away`), and the next after works.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_node_carries_on_when_postgres_ends_its_connections() {
+        let Ok(url) = std::env::var("SALSA_TEST_POSTGRES_PLAIN") else {
+            on_postgres("db::tests::a_node_carries_on_when_postgres_ends_its_connections");
+            return;
+        };
+        let location = Location::postgres(&url, None, None).unwrap();
+        let db = Db::open(location, "n".into(), 3).unwrap();
+        // Three connections opened and kept idle.
+        let gate = Arc::new(std::sync::Barrier::new(3));
+        let calls: Vec<_> = (0..3)
+            .map(|_| {
+                let (db, gate) = (db.clone(), gate.clone());
+                tokio::spawn(async move {
+                    db.run(move |s| {
+                        gate.wait();
+                        s.nodes()
+                    })
+                    .await
+                })
+            })
+            .collect();
+        for call in calls {
+            call.await.unwrap().unwrap();
+        }
+        assert_eq!(db.0.idle.lock().unwrap().len(), 3);
+        // Postgres ends them, as a restart does.
+        let killer =
+            salsa_control::store::Store::open_at(&Location::postgres(&url, None, None).unwrap())
+                .unwrap();
+        killer
+            .execute_batch(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+                 WHERE application_name = 'salsa' AND pid <> pg_backend_pid() \
+                 AND datname = current_database()",
+            )
+            .unwrap();
+        // Each kept connection is closed now (its backend's FATAL, then the end).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !db.0.idle.lock().unwrap().iter().all(Store::is_lost) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the kept connections weren't ended"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        for i in 0..6 {
+            db.run(|s| s.nodes())
+                .await
+                .unwrap_or_else(|e| panic!("call {i} after the restart: {e:#}"));
+        }
+        // A store that refuses: a URL whose socket isn't there. The call fails as away.
+        let gone = Location::postgres(
+            "postgres://salsa@%2Fnonexistent-salsa-dir/salsa",
+            None,
+            None,
+        )
+        .unwrap();
+        let away = Db(Arc::new(Inner {
+            location: gone,
+            node: "n".into(),
+            idle: Mutex::new(Vec::new()),
+            group: None,
+            keep: 1,
+            permits: Some(Arc::new(Semaphore::new(1))),
+            sealer: Arc::default(),
+            calls: Default::default(),
+        }));
+        let e = away.run(|s| s.nodes()).await.unwrap_err();
+        assert!(salsa_control::store::is_away(&e), "{e:#}");
+    }
+
+    /// On Postgres no more than `connections` calls hold a connection at once, however many
+    /// wait and by either path (`run`, `block`), and even when callers that hold one are dropped mid-call (a request ended); and they
+    /// all finish.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_node_holds_at_most_its_connections_to_postgres() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Ok(url) = std::env::var("SALSA_TEST_POSTGRES_PLAIN") else {
+            on_postgres("db::tests::a_node_holds_at_most_its_connections_to_postgres");
+            return;
+        };
+        let location = Location::postgres(&url, None, None).unwrap();
+        let db = Db::open(location, "n".into(), 3).unwrap();
+        let now = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let call = |ms: u64| {
+            let (db, now, most) = (db.clone(), now.clone(), most.clone());
+            tokio::spawn(async move {
+                db.run(move |s| {
+                    let n = now.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(n, SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    let nodes = s.nodes()?.len();
+                    now.fetch_sub(1, SeqCst);
+                    Ok(nodes)
+                })
+                .await
+            })
+        };
+        // Three callers that hold every connection, dropped while their calls still run.
+        let dropped: Vec<_> = (0..3).map(|_| call(400)).collect();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while now.load(SeqCst) < 3 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the first three never ran"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        for d in &dropped {
+            d.abort();
+        }
+        // The sync path (`block`, the control library's `Shared`) waits for a permit too.
+        let blocking = |ms: u64| {
+            let (db, now, most) = (db.clone(), now.clone(), most.clone());
+            tokio::spawn(async move {
+                db.block(move |s| {
+                    let n = now.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(n, SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    let nodes = s.nodes()?.len();
+                    now.fetch_sub(1, SeqCst);
+                    Ok(nodes)
+                })
+            })
+        };
+        let calls = (0..12).map(|i| if i % 2 == 0 { call(50) } else { blocking(50) });
+        for call in calls.collect::<Vec<_>>() {
+            call.await.unwrap().unwrap();
+        }
+        let most = most.load(SeqCst);
+        assert!((2..=3).contains(&most), "{most} at once");
+        assert!(db.0.idle.lock().unwrap().len() <= 3);
+    }
+}

@@ -1,0 +1,389 @@
+# Salsa published from one commit, by hand (Actions, "image", Run workflow): its container image to
+# its Docker Hub repository, the release binary to a GitHub release of this repository, and
+# Docker Hub's page. Each architecture is built on a runner of its own, with the commands
+# docs/guides/operator.md gives ("Build from source"): `just image bundle`. Every push, tag and
+# release is a step of tools/container/publish, which container.publish runs against a registry
+# of its own; its header says what each does.
+#
+# Set in the repository (Settings, Environments, New environment: release):
+#   variable DOCKERHUB_USERNAME  the Docker Hub account the token belongs to
+#   variable DOCKERHUB_REPO      the repository on Docker Hub, e.g. youruser/salsa
+#   secret   DOCKERHUB_TOKEN     a Docker Hub personal access token with Read, Write, Delete (the
+#                                page's update takes Delete's scope; the pushes take Read & Write)
+# The environment's rules say who may publish and from where: its deployment branches (main), and
+# its required reviewers, who approve a run twice, as `preflight` starts and as `publish` does.
+# (The three may stay the repository's own, under Secrets and variables, Actions: the jobs read
+# them the same, and then any workflow of the repository can.)
+#
+# Four jobs, and only two of them hold the token:
+#   preflight  (release) the version, and that the token works and the version isn't published yet,
+#              before an architecture's build, not after it
+#   build      each architecture's image and release binary, as artifacts of the run, with the
+#              image's SBOM and its scan. No secret, and a token that only reads: the build runs
+#              every dependency's code
+#   publish    (release) every push, tag and release, from the artifacts
+#   attest     what was published, attested (below). No secret
+#
+# The version is `tools/container/publish version`: the workspace's, -dev. and the commits counted
+# (0.2.0-dev.25). It is in `salsa version` and the image's labels, as the commit is.
+# Tags pushed: sha-SHORT-amd64 and sha-SHORT-arm64 (one architecture each), then sha-SHORT and
+# VERSION (both): each names its image forever, and a run of a version already published fails.
+# latest moves only when asked. The release is vVERSION, at the commit: salsa-linux-aarch64.tar.gz,
+# salsa-linux-x86_64.tar.gz, quick-start.sh and SHA256SUMS, GitHub's latest release when latest is
+# asked (the README's command downloads from it). Docker Hub's page is tools/container/dockerhub.md,
+# sent when latest is asked.
+#
+# Attested (GitHub's artifact attestations, signed through Sigstore with the run's own identity,
+# no key to keep; kept by GitHub, nothing more is pushed to Docker Hub or added to the release):
+#   build provenance  of the release's files, and of the image: sha-SHORT's list and each
+#                     architecture's image, by digest
+#   an SBOM (SPDX)    of each architecture's image (what the image holds: syft's reading of it),
+#                     and, for the release's two tarballs, of the commit's lockfiles (Cargo.lock,
+#                     web/package-lock.json)
+# To verify one, with the run's repository as REPOSITORY:
+#   gh attestation verify salsa-linux-x86_64.tar.gz --repo REPOSITORY
+#   gh attestation verify oci://index.docker.io/youruser/salsa:VERSION --repo REPOSITORY
+# The SBOMs, and grype's scan of each image against them (a report: it fails no run), are the
+# run's artifacts sbom-amd64 and sbom-arm64, kept 90 days. GitHub keeps attestations for a public
+# repository only: in a private copy of this one, `attest` doesn't run.
+#
+# crane, syft and grype come from the flake's nixpkgs (`nix shell --inputs-from .`).
+name: image
+
+on:
+  workflow_dispatch:
+    inputs:
+      latest:
+        description: Also tag the image latest, make the release the latest, and update Docker Hub's page
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+env:
+  REPO: ${{ vars.DOCKERHUB_REPO }}
+
+jobs:
+  preflight:
+    name: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check the settings
+        env:
+          USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          TOKEN_SET: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+        run: |
+          [[ -n $REPO && -n $USERNAME && $TOKEN_SET == true ]] || {
+            echo "::error::set the variables DOCKERHUB_USERNAME and DOCKERHUB_REPO and the secret DOCKERHUB_TOKEN"
+            exit 1
+          }
+
+      # The whole history: the version counts the commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The version
+        id: version
+        run: echo "version=$(tools/container/publish version)" >>"$GITHUB_OUTPUT"
+
+      # Before the builds, so a wrong token, or a version already published, fails in a minute, not
+      # after them.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: Check the version isn't published
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: nix shell --inputs-from . nixpkgs#crane -c tools/container/publish preflight "$REPO" "$VERSION"
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      # The dev shell's Nix closure (about 9 GB) and cargo's release build don't fit beside what
+      # the runner image comes with.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          sudo docker image prune --all --force >/dev/null
+          df -h /
+
+      # SALSA_COMMIT and SALSA_VERSION: `salsa version` (and /version) names them, and so do the
+      # image's labels. The quick start's files download from this run's release. Nothing is
+      # restored from a cache: what is published is built from the commit alone.
+      - name: Build the image and the release binary
+        env:
+          SALSA_COMMIT: ${{ github.sha }}
+          SALSA_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          nix develop -c just image bundle \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$SALSA_VERSION"
+          target/release/salsa version | tee version.txt
+          grep -qxF "salsa $SALSA_VERSION" version.txt && grep -qxF "commit: $SALSA_COMMIT" version.txt
+
+      # syft reads `docker save`'s tarball, not gzipped (as crane does: tools/container/publish).
+      # A failure here, or in the scan, is the run's warning and doesn't keep the build from being
+      # published: `attest` then fails at the SBOM it lacks.
+      - name: The image's SBOM
+        continue-on-error: true
+        run: |
+          mkdir sbom
+          gzip -dc "target/image/salsa-$VERSION-linux-$ARCH.tar.gz" >"$RUNNER_TEMP/image.tar"
+          nix shell --inputs-from . nixpkgs#syft -c syft scan "docker-archive:$RUNNER_TEMP/image.tar" \
+            --source-name salsa --source-version "$VERSION" \
+            -o "spdx-json=sbom/salsa-$VERSION-linux-$ARCH.image.spdx.json"
+
+      # A report, in the run's summary and beside the SBOM: it fails no run.
+      - name: Scan the image
+        continue-on-error: true
+        run: |
+          nix shell --inputs-from . nixpkgs#grype -c grype "sbom:sbom/salsa-$VERSION-linux-$ARCH.image.spdx.json" \
+            -o table --file "sbom/salsa-$VERSION-linux-$ARCH.grype.txt"
+          {
+            echo "### grype: salsa $VERSION, linux/$ARCH"
+            echo '```'
+            cat "sbom/salsa-$VERSION-linux-$ARCH.grype.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: target/image/salsa-*-linux-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.arch }}
+          path: |
+            target/quick-start/salsa-linux-*.tar.gz
+            target/quick-start/quick-start.sh
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.arch }}
+          path: sbom/
+          if-no-files-found: warn
+          retention-days: 90
+
+  publish:
+    name: publish
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write # the release, and its tag
+    outputs:
+      image: ${{ steps.digests.outputs.image }}
+      index: ${{ steps.digests.outputs.index }}
+      amd64: ${{ steps.digests.outputs.amd64 }}
+      arm64: ${{ steps.digests.outputs.arm64 }}
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      LATEST: ${{ inputs.latest }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: images
+
+      - name: Push each architecture's tag
+        run: |
+          for arch in amd64 arm64; do
+            nix shell --inputs-from . nixpkgs#crane -c tools/container/publish arch "$REPO" \
+              "images/salsa-$VERSION-linux-$arch.tar.gz" "$VERSION" "$GITHUB_SHA"
+          done
+
+      - name: Tag both architectures as one
+        run: |
+          latest=() && [[ $LATEST == true ]] && latest=(--latest)
+          nix shell --inputs-from . nixpkgs#crane -c tools/container/publish tags "$REPO" "$VERSION" "$GITHUB_SHA" "${latest[@]}"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: The release binary's release
+        run: |
+          latest=() && [[ $LATEST == true ]] && latest=(--latest)
+          tools/container/publish release "$REPO" "$VERSION" "$GITHUB_SHA" dist "${latest[@]}"
+
+      - name: Docker Hub's page
+        if: inputs.latest
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ vars.DOCKERHUB_REPO }}
+          short-description: Salsa, a browser-native gateway for RDP, SSH and VNC, for arm64 and amd64
+          readme-filepath: tools/container/dockerhub.md
+
+      # What `attest` names: the image as the registry has it, by digest.
+      - name: The published digests
+        id: digests
+        run: |
+          short=sha-${GITHUB_SHA::12}
+          {
+            echo "image=index.docker.io/$REPO"
+            for tag in index:$short amd64:$short-amd64 arm64:$short-arm64; do
+              echo "${tag%%:*}=$(nix shell --inputs-from . nixpkgs#crane -c crane digest "$REPO:${tag#*:}")"
+            done
+          } | tee -a "$GITHUB_OUTPUT"
+
+  attest:
+    name: attest
+    needs: [preflight, publish]
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # the run's identity, which Sigstore signs for
+      attestations: write # the attestations, kept by GitHub
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sbom-*
+          merge-multiple: true
+          path: sbom
+
+      # The release's files are the artifacts the release was made from. SHA256SUMS is written
+      # again here, as tools/container/publish wrote it.
+      - name: The release's files
+        working-directory: dist
+        run: sha256sum salsa-linux-aarch64.tar.gz salsa-linux-x86_64.tar.gz >SHA256SUMS
+
+      - name: "Provenance: the release's files"
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/salsa-linux-aarch64.tar.gz
+            dist/salsa-linux-x86_64.tar.gz
+            dist/quick-start.sh
+            dist/SHA256SUMS
+
+      - name: "Provenance: the image, both architectures' list"
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.publish.outputs.image }}
+          subject-digest: ${{ needs.publish.outputs.index }}
+
+      - name: "Provenance: the image, amd64"
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.publish.outputs.image }}
+          subject-digest: ${{ needs.publish.outputs.amd64 }}
+
+      - name: "Provenance: the image, arm64"
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.publish.outputs.image }}
+          subject-digest: ${{ needs.publish.outputs.arm64 }}
+
+      # What the release binary is built from: the commit's lockfiles, read from a checkout
+      # nothing was built in.
+      - name: The lockfiles' SBOM
+        run: |
+          mkdir -p sbom
+          nix shell --inputs-from . nixpkgs#syft -c syft scan dir:. \
+            --exclude './docs/**' --exclude './checks/**' --exclude './vendor/**' --exclude './web/examples/**' \
+            --exclude './dist/**' --exclude './sbom/**' \
+            --source-name salsa --source-version "$VERSION" \
+            -o "spdx-json=sbom/salsa-$VERSION.source.spdx.json"
+
+      - name: "SBOM: the release's tarballs"
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/salsa-linux-aarch64.tar.gz
+            dist/salsa-linux-x86_64.tar.gz
+          sbom-path: sbom/salsa-${{ needs.preflight.outputs.version }}.source.spdx.json
+
+      - name: "SBOM: the image, amd64"
+        if: success() || failure()
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.publish.outputs.image }}
+          subject-digest: ${{ needs.publish.outputs.amd64 }}
+          sbom-path: sbom/salsa-${{ needs.preflight.outputs.version }}-linux-amd64.image.spdx.json
+
+      - name: "SBOM: the image, arm64"
+        if: success() || failure()
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.publish.outputs.image }}
+          subject-digest: ${{ needs.publish.outputs.arm64 }}
+          sbom-path: sbom/salsa-${{ needs.preflight.outputs.version }}-linux-arm64.image.spdx.json

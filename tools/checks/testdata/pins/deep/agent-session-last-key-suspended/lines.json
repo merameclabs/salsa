@@ -1,0 +1,20 @@
+{
+ "17.anchor.log": [
+  "checks/17-anchoring-and-the-audit-log/anchors.sh"
+ ],
+ "21.policy.edge": [
+  "checks/21-per-action-policy-and-confirm/decide.sh"
+ ],
+ "21.confirm.mrtr": [
+  "checks/21-per-action-policy-and-confirm/confirm.sh"
+ ],
+ "31.watch.lease": [
+  "checks/31-watch-and-take-over-live/lease.sh"
+ ],
+ "31.watch.terminal": [
+  "checks/31-watch-and-take-over-live/terminal.sh"
+ ],
+ "46.human.request": [
+  "checks/46-lite-viewer-mcp-apps-embed/request.sh"
+ ]
+}

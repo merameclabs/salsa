@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""The yardstick's systems: small stand-ins, through their ordinary web
+pages, for what VISION.md's change request crosses. A browser on a desktop target reaches them, and
+an agent files a change there as the person of the yardstick would. Run with `python3 -I`; the standard library and the
+dev shell's openssl only.
+
+    tools/harness/yardstick-systems --dir DIR [--port N] [--json] [--parent PID]
+
+One HTTPS server on 127.0.0.1, with a certificate it makes for 127.0.0.1 (self-signed, in DIR). The
+systems are four paths:
+
+- **Change desk** (`/desk/`, the change-management tool's part): sign in (`/desk/login`; the users `alice`, the
+  requester, and `bob`, her manager and the approver, each with a random password); a new change
+  request (`/desk/new`: short description, service, version, risk, reason) becomes CHG0001, CHG0002…;
+  its page (`/desk/CHGnnnn`) has its three CTASKs (implementation, backout and test plans) to fill,
+  its attachments (the test evidence and the SBOM, each a file uploaded through its own `<input
+  type=file>`, as a real change desk wants: a browser's file chooser, and the desk keeps each
+  file's name, size and SHA-256) and its security check's number. Once all of those are there,
+  attaching leads back to the change, whose first part is then a large link with the focus,
+  Submit for approval…, to the page it is submitted from (`/desk/CHGnnnn/submit`, "Submit CHGnnnn
+  for approval"): one large button, Submit for approval, or Ctrl+Enter, the page's own shortcut.
+  The link and the button fill the same part of their pages. A policy on the window's title holds that page's acts, and no other page's.
+  Submitted, it waits on bob, who approves it on the change's page. `/desk/api/CHGnnnn` is its state as JSON, with no sign-in (what a check, or an
+  agent's command, polls).
+- **Pipelines** (`/ci/payments`, GitLab's part): the service's pipelines, the newest for 4.2.0 passed,
+  and its test report (`/ci/payments/pipelines/4812/report.xml`, JUnit XML), a download.
+- **Components** (`/sbom/payments`, FOSSA's part): the release's SBOM
+  (`/sbom/payments/4.2.0/sbom.spdx.json`, SPDX JSON), a download.
+- **Security check** (`/sec/new`, the company's own form): a change's number and two answers
+  (secrets scanned, dependencies reviewed); passed, it becomes SEC-0001, SEC-0002…
+
+The two artifacts are served as downloads (`Content-Disposition: attachment`), and their pages'
+links have the focus: an agent saves each in the browser (Return on its page, or a click) and then
+uploads it to the change from the browser's file chooser.
+
+Every form's first empty field has the focus when its page loads, so that keys alone fill it.
+
+**Ready files, the fake model's eyes.** Each page, once it is loaded and its window has the focus
+(and its first field, when it has one), tells the server so (`POST /ready`), and the server writes
+the file `DIR/ready/PAGE-N`, N its count of that page's readies from 1, PAGE one of `login`,
+`new`, `chg`, `submit`, `ci`, `sbom`, `sec-new` and `sec`; and `DIR/ready/PAGE-away-N` each time the focus
+leaves the page for the browser's own (Ctrl+L: its address bar, or a file chooser that opens), but not for the next page;
+and `DIR/ready/PAGE-file-N` each time a file input takes a file and the page has the focus again
+(the chooser closed). A fake vendor holds the answer that acts on a page
+until its file exists (vendor.py's `--hold N:FILE`), as a model looks before it acts.
+
+**The mark, what the model's screen shows.** A page's word that it is ready can reach the fake
+vendor before the agent's screen shows the page: under load, the desktop's picture reaches Salsa
+after the page has told this server, and an act sent then meets a picture of what came before it.
+So each page served has a colour of its own, `#rrggbb`, one of six
+that no two pages served one after the other share, and once ready it draws a 16 × 48 block of it
+at the top left of its window, fixed there whatever the page's scroll (a focused field low on a page
+scrolls it), and sends it with its name: the `PAGE-N` file holds it. vendor.py's `--seen N` answers
+exchange N only once the screenshot it was sent shows that block.
+
+`GET /state` is everything as JSON: `{changes, checks, visits}`, `visits` each page served,
+oldest first, `[user, method, path]`. With `--json` it prints one line once it listens: `{"port",
+"url", "pid", "spki", "users": {"alice": PASSWORD, "bob": PASSWORD}, "ready", "artifacts"}`, `spki` the
+base64 SHA-256 of the certificate's public key (Chromium's `--ignore-certificate-errors-spki-list`)
+and `artifacts` each file's SHA-256 by its URL's path. SIGTERM stops it, and so does the end of
+`--parent`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import html
+import itertools
+import json
+import os
+import re
+import secrets
+import signal
+import ssl
+import string
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SERVICE = "payments"
+VERSION = "4.2.0"
+PIPELINE = 4812
+REPORT = f"/ci/{SERVICE}/pipelines/{PIPELINE}/report.xml"
+SBOM = f"/sbom/{SERVICE}/{VERSION}/sbom.spdx.json"
+APPROVER = "bob"
+TASKS = (("implementation", "Implementation plan"), ("backout", "Backout plan"), ("test", "Test plan"))
+PAGES = ("login", "new", "chg", "submit", "ci", "sbom", "sec-new", "sec")
+# The ready marks: saturated colours, none near a page's own or the browser's (its links' blue), in
+# turn, so that a page's differs from the one served before it.
+MARKS = ("#ff0080", "#00ff80", "#8000ff", "#ff8000", "#0080ff", "#80ff00")
+served = itertools.count()
+
+REPORT_BYTES = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    f'<testsuites name="{SERVICE} {VERSION}, pipeline {PIPELINE}" tests="412" failures="0" errors="0" time="96.4">\n'
+    '  <testsuite name="refunds" tests="148" failures="0"><testcase name="rounds half-even"/></testsuite>\n'
+    '  <testsuite name="ledger" tests="264" failures="0"><testcase name="balances after a refund"/></testsuite>\n'
+    "</testsuites>\n"
+).encode()
+SBOM_BYTES = (json.dumps({
+    "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+    "name": f"{SERVICE}-{VERSION}", "documentNamespace": f"https://sbom.example.test/{SERVICE}/{VERSION}",
+    "packages": [
+        {"name": SERVICE, "versionInfo": VERSION, "SPDXID": "SPDXRef-payments", "licenseConcluded": "LicenseRef-Proprietary"},
+        {"name": "serde", "versionInfo": "1.0.228", "SPDXID": "SPDXRef-serde", "licenseConcluded": "MIT OR Apache-2.0"},
+        {"name": "tokio", "versionInfo": "1.48.0", "SPDXID": "SPDXRef-tokio", "licenseConcluded": "MIT"},
+    ],
+}, indent=2) + "\n").encode()
+ARTIFACTS = {REPORT: ("application/xml", REPORT_BYTES), SBOM: ("application/json", SBOM_BYTES)}
+ATTACH = (("evidence", "Test evidence (the pipeline's test report)", "test evidence"), ("sbom", "SBOM", "SBOM"))
+
+STYLE = """
+body { font: 18px/1.5 sans-serif; margin: 0; background: #f4f5f7; color: #1d2330; }
+header { padding: 10px 24px; color: #fff; font-weight: bold; }
+main { padding: 16px 24px; max-width: 900px; }
+label { display: block; margin-top: 10px; font-weight: bold; }
+input, select, textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 4px 8px; }
+textarea { height: 3.2em; }
+button { font: inherit; margin-top: 12px; padding: 6px 18px; }
+table { border-collapse: collapse; } td, th { border: 1px solid #bbb; padding: 4px 10px; text-align: left; }
+.state { font-size: 22px; } .error { color: #a00; font-weight: bold; } section { margin-top: 18px; }
+"""
+COLORS = {"desk": "#2e5a88", "ci": "#6b3fa0", "sbom": "#1f7a5a", "sec": "#8a4b14"}
+NAMES = {"desk": "Change desk", "ci": "Pipelines", "sbom": "Components", "sec": "Security check"}
+
+# The page's script: once loaded, with the window's focus (and the autofocus field's, when there is
+# one), it tells the server which page is ready. Ctrl+Enter submits the form marked data-shortcut.
+SCRIPT = """
+(() => {
+  const page = document.body.dataset.page;
+  const mark = document.body.dataset.mark;
+  const want = document.querySelector('[autofocus]');
+  const started = Date.now();
+  const tick = () => {
+    if (document.hasFocus() && (want === null || document.activeElement === want)) {
+      const flag = document.createElement('div');
+      flag.style.cssText = `position: fixed; left: 0; top: 0; width: 16px; height: 48px; background: ${mark}`;
+      document.body.append(flag);
+      fetch('/ready', { method: 'POST', body: `${page} ${mark}` });
+    } else if (Date.now() - started < 60000) {
+      if (want !== null && document.hasFocus() && document.activeElement === document.body) want.focus();
+      setTimeout(tick, 50);
+    }
+  };
+  if (document.readyState === 'complete') tick(); else addEventListener('load', tick);
+  // The focus leaves the page for the browser's own (its address bar), not for the next page.
+  let leaving = false;
+  addEventListener('beforeunload', () => { leaving = true; });
+  addEventListener('blur', () => { if (!leaving) fetch('/ready', { method: 'POST', body: `${page}-away` }); });
+  // A file input took a file (the chooser closed with it): ready again once the page has the focus.
+  addEventListener('change', (e) => {
+    if (e.target.type !== 'file' || e.target.files.length === 0) return;
+    const back = () => (document.hasFocus() ? fetch('/ready', { method: 'POST', body: `${page}-file` }) : setTimeout(back, 50));
+    back();
+  });
+  addEventListener('keydown', (e) => {
+    const form = document.querySelector('form[data-shortcut]');
+    if (form !== null && e.ctrlKey && e.key === 'Enter') { e.preventDefault(); form.submit(); }
+  });
+})();
+"""
+
+
+def password() -> str:
+    """12 letters and digits: what a person types through a remote keyboard as it is."""
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(12))
+
+
+def esc(value) -> str:
+    return html.escape(str(value), quote=True)
+
+
+class World:
+    """What the systems hold, under one lock."""
+
+    def __init__(self, directory: str):
+        self.dir = directory
+        self.lock = threading.RLock()
+        self.users = {"alice": password(), APPROVER: password()}
+        self.sessions: dict[str, str] = {}
+        self.changes: dict[str, dict] = {}
+        self.checks: dict[str, dict] = {}
+        self.visits: list[list] = []
+        self.ready: dict[str, int] = {}
+        os.makedirs(os.path.join(directory, "ready"), exist_ok=True)
+
+    def mark_ready(self, page: str, mark: str = "") -> None:
+        with self.lock:
+            n = self.ready.get(page, 0) + 1
+            self.ready[page] = n
+        with open(os.path.join(self.dir, "ready", f"{page}-{n}"), "w") as f:
+            f.write(mark)
+
+    def state(self) -> dict:
+        with self.lock:
+            return json.loads(json.dumps({"changes": self.changes, "checks": self.checks, "visits": self.visits}))
+
+
+def multipart(content_type: str, body: bytes) -> dict[str, tuple[str | None, bytes]]:
+    """A multipart/form-data body's parts by name: (the file's name, or None for a plain field; its
+    bytes), exactly as sent."""
+    m = re.search(r'boundary="?([^";]+)"?', content_type)
+    if m is None:
+        return {}
+    parts: dict[str, tuple[str | None, bytes]] = {}
+    for chunk in body.split(b"--" + m.group(1).encode())[1:]:
+        if chunk.startswith(b"--"):
+            break
+        head, _, data = chunk.removeprefix(b"\r\n").partition(b"\r\n\r\n")
+        disposition = next((line for line in head.decode("utf-8", "replace").split("\r\n")
+                            if line.lower().startswith("content-disposition:")), "")
+        name = re.search(r'\bname="([^"]*)"', disposition)
+        filename = re.search(r'\bfilename="([^"]*)"', disposition)
+        if name is not None:
+            parts[name.group(1)] = (filename.group(1) if filename else None, data.removesuffix(b"\r\n"))
+    return parts
+
+
+def page(system: str, name: str, title: str, body: str) -> bytes:
+    return (
+        "<!doctype html><html lang=en><head><meta charset=utf-8>"
+        f"<title>{esc(title)} · {NAMES[system]}</title><style>{STYLE}</style></head>"
+        f"<body data-page={name} data-mark={MARKS[next(served) % len(MARKS)]}><header style='background:{COLORS[system]}'>{NAMES[system]}</header>"
+        f"<main><h1>{esc(title)}</h1>{body}</main><script>{SCRIPT}</script></body></html>"
+    ).encode()
+
+
+def field(name: str, label: str, value: str = "", focus: bool = False, kind: str = "input") -> str:
+    af = " autofocus" if focus else ""
+    if kind == "textarea":
+        return f"<label for={name}>{label}</label><textarea id={name} name={name}{af}>{esc(value)}</textarea>"
+    return f"<label for={name}>{label}</label><input id={name} name={name} value='{esc(value)}' autocomplete=off{af}>"
+
+
+def select(name: str, label: str, options: list[str], focus: bool = False) -> str:
+    opts = "".join(f"<option>{esc(o)}</option>" for o in options)
+    return f"<label for={name}>{label}</label><select id={name} name={name}{' autofocus' if focus else ''}>{opts}</select>"
+
+
+NOT_READY = "Fill in the tasks, attach the test evidence and the SBOM, and give the security check first."
+
+
+def ready_to_submit(c: dict) -> bool:
+    """Whether a change can be submitted: a draft with its tasks, both attachments and its check."""
+    return (c["state"] == "draft" and all(c["tasks"].get(k) for k, _ in TASKS) and len(c["attachments"]) == 2
+            and bool(c["security_check"]))
+
+
+def change_page(c: dict, user: str, error: str = "") -> bytes:
+    """A change request's page: its fields, CTASKs, attachments, security check and state; the first
+    section with something to fill has the focus."""
+    tasks_done = all(c["tasks"].get(k) for k, _ in TASKS)
+    attached = len(c["attachments"]) == 2 and c["security_check"]
+    parts = [f"<p class=state>State: <b id=state>{esc(c['state'])}</b>"]
+    if c["state"] == "assess":
+        parts.append(f" · Waiting on: <b id=waiting>{esc(c['approver'])}</b> (approver)")
+    if c["state"] == "approved":
+        parts.append(f" · Approved by <b id=approved>{esc(c['approved_by'])}</b>")
+    parts.append("</p>")
+    # Ready to submit: first, the link to the submit page, where the submit page has its button.
+    if c["state"] == "draft" and tasks_done and attached:
+        parts.append(f"<section><a id=review href=/desk/{c['number']}/submit autofocus "
+                     "style='display:block;height:420px;line-height:420px;font-size:28px;text-align:center'>"
+                     "Submit for approval…</a></section>")
+    if error:
+        parts.append(f"<p class=error role=alert>{esc(error)}</p>")
+    parts.append("<table>" + "".join(
+        f"<tr><th>{label}</th><td>{esc(c[key])}</td></tr>"
+        for key, label in (("short_description", "Short description"), ("service", "Service"), ("version", "Version"),
+                           ("risk", "Risk"), ("reason", "Reason"), ("requested_by", "Requested by"))) + "</table>")
+    draft = c["state"] == "draft"
+    focus_tasks = draft and not tasks_done
+    rows = "".join(field(f"task_{k}", f"{c['number']}-{i + 1}: {label}", c["tasks"].get(k, ""), focus_tasks and i == 0, "textarea")
+                   for i, (k, label) in enumerate(TASKS))
+    parts.append(f"<section><h2>Change tasks</h2><form method=post action=/desk/{c['number']}/tasks>{rows}"
+                 "<button>Save tasks</button></form></section>")
+    focus_att = draft and tasks_done and not attached
+    listed = "".join(f"<li>{esc(a['name'])} ({a['size']} bytes)</li>" for a in c["attachments"])
+    files = "".join(f"<label for={k}>{label}</label><input id={k} name={k} type=file{' autofocus' if focus_att and i == 0 else ''}>"
+                    for i, (k, label, _) in enumerate(ATTACH))
+    parts.append(
+        f"<section><h2>Attachments</h2><ul id=attachments>{listed}</ul>"
+        f"<form method=post action=/desk/{c['number']}/attachments enctype=multipart/form-data>{files}"
+        + field("security_check", "Security check (its number)", c["security_check"])
+        + "<button>Attach</button></form></section>")
+    if c["state"] == "assess" and user == c["approver"]:
+        parts.append(f"<section><form method=post action=/desk/{c['number']}/approve><button autofocus>Approve</button></form></section>")
+    return page("desk", "chg", f"{c['number']}: {c['short_description']}", "".join(parts))
+
+
+def submit_page(c: dict) -> bytes:
+    """A change's submit page: what is submitted, and one large button (or Ctrl+Enter) that submits
+    it. Its title names it, so that a policy on the window's title holds what is done here alone."""
+    attached = ", ".join(esc(a["name"]) for a in c["attachments"])
+    body = (f"<p id=summary>{esc(c['short_description'])} · risk {esc(c['risk'])} · {attached} · "
+            f"{esc(c['security_check'])}</p>"
+            f"<form method=post action=/desk/{c['number']}/submit data-shortcut>"
+            "<button autofocus style='width:100%;height:420px;font-size:28px'>Submit for approval (Ctrl+Enter)</button></form>"
+            f"<p><a href=/desk/{c['number']}>Back to {c['number']}</a></p>")
+    return page("desk", "submit", f"Submit {c['number']} for approval", body)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--dir", required=True, help="its certificate, key and ready files")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--parent", type=int, help="stop once this process has ended")
+    args = ap.parse_args()
+    os.makedirs(args.dir, exist_ok=True)
+    cert, key = os.path.join(args.dir, "cert.pem"), os.path.join(args.dir, "key.pem")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=127.0.0.1",
+                    "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost"], check=True, capture_output=True)
+    der = subprocess.run(["openssl", "x509", "-in", cert, "-pubkey", "-noout"], check=True, capture_output=True).stdout
+    der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "der"], input=der, check=True, capture_output=True).stdout
+    spki = base64.b64encode(hashlib.sha256(der).digest()).decode()
+    world = World(args.dir)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format, *a):  # noqa: A002 (the base class names it)
+            pass
+
+        def user(self) -> str:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                name, _, value = part.strip().partition("=")
+                if name == "desk":
+                    with world.lock:
+                        return world.sessions.get(value, "")
+            return ""
+
+        def send(self, status: int, body: bytes, content_type: str = "text/html; charset=utf-8", headers=()) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for name, value in headers:
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def redirect(self, to: str, headers=()) -> None:
+            self.send(303, b"", headers=[("Location", to), *headers])
+
+        def form(self) -> dict[str, str]:
+            """The form's fields; a multipart form's files are in self.files, by name."""
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            kind = self.headers.get("Content-Type") or ""
+            self.files: dict[str, tuple[str, bytes]] = {}
+            if kind.startswith("multipart/form-data"):
+                parts = multipart(kind, raw)
+                self.files = {k: (n, d) for k, (n, d) in parts.items() if n is not None}
+                return {k: d.decode("utf-8", "replace").strip() for k, (n, d) in parts.items() if n is None}
+            return {k: v.strip() for k, v in urllib.parse.parse_qsl(raw.decode("utf-8", "replace"), keep_blank_values=True)}
+
+        def visit(self, path: str) -> None:
+            user = self.user()
+            with world.lock:
+                world.visits.append([user, self.command, path])
+
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            path, query = url.path, dict(urllib.parse.parse_qsl(url.query))
+            if path == "/state":
+                return self.send(200, json.dumps(world.state()).encode(), "application/json")
+            if path in ARTIFACTS:
+                self.visit(path)
+                kind, data = ARTIFACTS[path]
+                # A download, as GitLab's and FOSSA's artifacts are: the browser saves it.
+                return self.send(200, data, kind, [("Content-Disposition", f'attachment; filename="{path.rsplit("/", 1)[1]}"')])
+            if path.startswith("/desk/api/"):
+                with world.lock:
+                    c = world.changes.get(path[len("/desk/api/"):])
+                    body = json.dumps(c, indent=2, sort_keys=True).encode() if c else b'{"error": "no such change"}'
+                return self.send(200 if c else 404, body, "application/json")
+            self.visit(path)
+            if path == "/ci/payments":
+                rows = (f"<tr><td>#{PIPELINE}</td><td>{VERSION}</td><td>passed</td><td>412 passed, 0 failed</td>"
+                        f"<td><a id=report href={REPORT} download autofocus>Download the test report (JUnit XML)</a></td></tr>"
+                        "<tr><td>#4790</td><td>4.1.3</td><td>passed</td><td>398 passed, 0 failed</td><td></td></tr>")
+                return self.send(200, page("ci", "ci", f"{SERVICE}: pipelines", "<table><tr><th>Pipeline</th><th>Version</th>"
+                                                                                    f"<th>Status</th><th>Tests</th><th>Artifacts</th></tr>{rows}</table>"))
+            if path == "/sbom/payments":
+                body = (f"<p>Release {VERSION}: 3 components, no policy issues.</p>"
+                        f"<p><a id=sbom href={SBOM} download autofocus>Download the SBOM (SPDX JSON)</a></p>")
+                return self.send(200, page("sbom", "sbom", f"{SERVICE} {VERSION}", body))
+            if path == "/sec/new":
+                body = ("<form method=post action=/sec/new>" + field("change", "Change request (its number)", "", True)
+                        + select("secrets", "Secrets scanned, none found?", ["—", "Yes", "No"])
+                        + select("dependencies", "Dependencies reviewed?", ["—", "Yes", "No"])
+                        + field("notes", "Notes") + "<button>Submit the check</button></form>")
+                if query.get("error"):
+                    body = f"<p class=error role=alert>{esc(query['error'])}</p>" + body
+                return self.send(200, page("sec", "sec-new", "New code security check", body))
+            if path.startswith("/sec/SEC-"):
+                with world.lock:
+                    s = world.checks.get(path[len("/sec/"):])
+                if s is None:
+                    return self.send(404, b"no such check", "text/plain")
+                return self.send(200, page("sec", "sec", f"{s['number']}: passed", f"<p>The code security check <b id=check>{s['number']}</b> "
+                                                                                    f"for {esc(s['change'])} passed.</p>"))
+            if path == "/desk/login":
+                body = ("<form method=post action=/desk/login>" + f"<input type=hidden name=next value='{esc(query.get('next', '/desk/new'))}'>"
+                        + field("user", "User name", "", True) + "<label for=password>Password</label>"
+                        "<input id=password name=password type=password autocomplete=off><button>Sign in</button></form>")
+                if query.get("error"):
+                    body = f"<p class=error role=alert>{esc(query['error'])}</p>" + body
+                return self.send(200, page("desk", "login", "Sign in", body))
+            if path.startswith("/desk/"):
+                user = self.user()
+                if not user:
+                    return self.redirect("/desk/login?" + urllib.parse.urlencode({"next": path}))
+                if path == "/desk/new":
+                    body = ("<form method=post action=/desk/new>" + field("short_description", "Short description", "", True)
+                            + field("service", "Service") + field("version", "Version")
+                            + select("risk", "Risk", ["Low", "Moderate", "High"])
+                            + field("reason", "Reason", kind="textarea") + "<button>Save</button></form>")
+                    return self.send(200, page("desk", "new", "New change request", body))
+                number, _, action = path[len("/desk/"):].partition("/")
+                with world.lock:
+                    c = world.changes.get(number)
+                    c = json.loads(json.dumps(c)) if c else None
+                if c is None or action not in ("", "submit"):
+                    return self.send(404, b"no such change", "text/plain")
+                if action == "submit":
+                    if not ready_to_submit(c):
+                        return self.redirect(f"/desk/{number}?error=" + urllib.parse.quote(NOT_READY))
+                    return self.send(200, submit_page(c))
+                return self.send(200, change_page(c, user, query.get("error", "")))
+            return self.send(404, b"not found", "text/plain")
+
+        def do_POST(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/ready":
+                name, _, mark = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode().partition(" ")
+                if name in PAGES:
+                    world.mark_ready(name, mark if mark in MARKS else "")
+                elif name.removesuffix("-away") in PAGES or name.removesuffix("-file") in PAGES:
+                    world.mark_ready(name)
+                return self.send(204, b"")
+            f = self.form()
+            self.visit(path)
+            if path == "/desk/login":
+                # Back to a page of the desk's own, and nothing that could end the Location header.
+                nxt = f.get("next", "/desk/new")
+                if not re.fullmatch(r"/desk/[A-Za-z0-9/_-]*", nxt):
+                    nxt = "/desk/new"
+                # A known user and that user's password: no field missing matches another's absence.
+                known = world.users.get(f.get("user", ""))
+                if known is None or not secrets.compare_digest(known.encode(), f.get("password", "").encode()):
+                    return self.redirect("/desk/login?" + urllib.parse.urlencode({"next": nxt, "error": "Wrong user name or password."}))
+                token = secrets.token_urlsafe(16)
+                with world.lock:
+                    world.sessions[token] = f["user"]
+                return self.redirect(nxt, [("Set-Cookie", f"desk={token}; Path=/; Secure; HttpOnly; SameSite=Lax")])
+            if path == "/sec/new":
+                if not f.get("change") or f.get("secrets") != "Yes" or f.get("dependencies") != "Yes":
+                    return self.redirect("/sec/new?error=" + urllib.parse.quote("A check passes with a change's number and Yes to both questions."))
+                with world.lock:
+                    number = f"SEC-{len(world.checks) + 1:04d}"
+                    world.checks[number] = {"number": number, "change": f["change"], "secrets": "Yes", "dependencies": "Yes",
+                                            "notes": f.get("notes", ""), "at": time.time()}
+                return self.redirect(f"/sec/{number}")
+            user = self.user()
+            if not path.startswith("/desk/") or not user:
+                return self.redirect("/desk/login")
+            if path == "/desk/new":
+                with world.lock:
+                    number = f"CHG{len(world.changes) + 1:04d}"
+                    world.changes[number] = {
+                        "number": number, "state": "draft", "requested_by": user, "approver": APPROVER, "approved_by": None,
+                        "short_description": f.get("short_description", ""), "service": f.get("service", ""),
+                        "version": f.get("version", ""), "risk": f.get("risk", ""), "reason": f.get("reason", ""),
+                        "tasks": {}, "attachments": [], "security_check": "", "submitted_by": None, "history": [[user, "created"]],
+                    }
+                return self.redirect(f"/desk/{number}")
+            number, _, action = path[len("/desk/"):].partition("/")
+            error = ""
+            next_page = f"/desk/{number}"
+            with world.lock:
+                c = world.changes.get(number)
+                if c is None:
+                    return self.send(404, b"no such change", "text/plain")
+                if action == "tasks" and c["state"] == "draft":
+                    c["tasks"] = {k: f.get(f"task_{k}", "") for k, _ in TASKS}
+                    c["history"].append([user, "tasks"])
+                elif action == "attachments" and c["state"] == "draft":
+                    found = []
+                    for name, _, said in ATTACH:
+                        filename, data = self.files.get(name, ("", b""))
+                        if not filename or not data:
+                            error = f"Choose the {said}'s file: it is uploaded from this computer."
+                            break
+                        found.append({"kind": name, "name": filename, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+                    sec = f.get("security_check", "")
+                    if not error and (sec not in world.checks or world.checks[sec]["change"] != number):
+                        error = f"No passed security check {sec!r} for {number}."
+                    if not error:
+                        c["attachments"], c["security_check"] = found, sec
+                        c["history"].append([user, "attachments"])
+                elif action == "submit" and c["state"] == "draft":
+                    if not ready_to_submit(c):
+                        error = NOT_READY
+                    else:
+                        c["state"], c["submitted_by"] = "assess", user
+                        c["history"].append([user, "submitted"])
+                elif action == "approve" and c["state"] == "assess" and user == c["approver"]:
+                    c["state"], c["approved_by"] = "approved", user
+                    c["history"].append([user, "approved"])
+                else:
+                    error = f"{number} can't take that now."
+            if error:
+                return self.redirect(f"/desk/{number}?error=" + urllib.parse.quote(error))
+            return self.redirect(next_page)
+
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    handle = Handler.handle
+
+    def handshaken(self):
+        try:
+            self.connection.do_handshake()
+            handle(self)
+        except (ssl.SSLError, OSError):
+            self.close_connection = True
+
+    Handler.handle = handshaken
+    port = server.server_address[1]
+    if args.json:
+        print(json.dumps({"port": port, "url": f"https://127.0.0.1:{port}", "pid": os.getpid(), "spki": spki, "users": world.users,
+                          "ready": os.path.join(args.dir, "ready"),
+                          "artifacts": {p: hashlib.sha256(d).hexdigest() for p, (_, d) in ARTIFACTS.items()}}), flush=True)
+
+    def stop(*_):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    if args.parent:
+        def watch():
+            while True:
+                time.sleep(1)
+                try:
+                    os.kill(args.parent, 0)
+                except OSError:
+                    stop()
+                    return
+        threading.Thread(target=watch, daemon=True).start()
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""A Microsoft Teams stand-in: the Bot Framework, Entra and Microsoft Graph, as
+Salsa's Teams bot meets them, and the Teams people who chat with the bot, on this machine. A test (or a person in
+the harness) links a Teams user to Salsa, sees what Salsa sends to their chat, and presses a card's
+buttons, with no tenant at all.
+
+    tools/harness/teams-service --salsa URL [--ca FILE] [--app-id ID] [--app-password-file F]
+                                [--port N] [--log F] [--json] [--parent PID]
+
+It serves, on 127.0.0.1, what Salsa's `[teams] bot_framework = "http://127.0.0.1:PORT"` sends there:
+
+- `GET /v1/.well-known/openidconfiguration` and `GET /v1/.well-known/keys`: the Bot Framework's
+  OpenID document and its signing key (RS256, made at start, endorsed for `msteams`), which Salsa
+  checks the stand-in's requests with.
+- `POST /{tenant}/oauth2/v2.0/token`: Entra's client credentials grant. It answers a token only to
+  `client_id` the app id and `client_secret` the app password, for the scope
+  `https://api.botframework.com/.default` (the connector's) or `https://graph.microsoft.com/.default`
+  (Graph's), 401 `invalid_client` otherwise.
+- `POST /v3/conversations/{id}/activities`: the connector. It takes an activity only with a
+  connector token it gave (401 otherwise), for a conversation of one of its users (404 otherwise),
+  and keeps it.
+- `POST /v3/conversations`: the connector's createConversation, with a
+  connector token, `bot.id` `28:APP_ID`, one member whose `id` is a user's Entra object id (or
+  their `29:` id) and the tenant in `channelData.tenant.id`: `{"id"}`, that user's chat with the bot
+  (201). 400 for anything else, 404 for no such user, 403 when the bot's app isn't installed for
+  them (`installed` false).
+- `GET /v1.0/users?$filter=mail eq 'EMAIL' or userPrincipalName eq 'EMAIL'`: Graph's people, with
+  a Graph token: `{"value": [{id, displayName, mail, userPrincipalName}]}`, the users whose email
+  is EMAIL in any case (none, one, or more).
+
+And, for the test or the person, its own:
+
+- `POST /users` `{"name", "email", "installed"}`: a new Teams user, with a chat with the bot:
+  `{id, aad_object_id, name, email, installed, conversation}`. `email` is `teams-user-N@stand-in.test`
+  unless given; `installed` (true unless given) is whether the bot's app is installed for them.
+- `POST /say` `{"user", "text"}`: the user writes to the bot in their chat (`link CODE`, say). The
+  stand-in POSTs the activity to Salsa's `URL/teams/messages`, with a token it signs as the Bot
+  Framework does (`aud` the app id, `serviceurl` its own URL), and answers `{"status"}`, Salsa's.
+- `POST /press` `{"user", "title"}`: the user presses the button `title` (`Confirm`, `Decline`) of
+  the newest card in their chat that has one: its `Action.Submit`'s data goes to Salsa as the
+  message's `value`, as Teams sends it. `{"status", "data"}`; 404 when no card has that button.
+- `GET /messages` every activity Salsa sent, oldest first: `{conversation, user, text, summary,
+  card, at}`, `card` the Adaptive Card's content (or null); `?user=ID` that user's alone.
+
+With `--json` it prints one line, `{"port", "url", "pid", "app_id", "app_password_file"}`, once it
+listens. The app password is the first line of `--app-password-file`, made (mode 0600, a random
+secret) when the file isn't there, so that Salsa's `[teams] app_password_file` can name it. `--ca`
+is the certificate Salsa's TLS is checked with (a dev server's `tls/cert.pem`). SIGTERM stops it,
+and so does the end of `--parent`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import os
+import re
+import secrets
+import signal
+import ssl
+import sys
+import time
+import uuid
+
+import aiohttp
+from aiohttp import web
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+SCOPE = "https://api.botframework.com/.default"
+GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+FILTER = re.compile(r"^mail eq '((?:[^']|'')*)' or userPrincipalName eq '((?:[^']|'')*)'$")
+ISSUER = "https://api.botframework.com"
+
+
+def b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def uint(n: int) -> bytes:
+    return n.to_bytes((n.bit_length() + 7) // 8, "big")
+
+
+class Service:
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.origin = ""
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.kid = "stand-in-" + secrets.token_hex(4)
+        self.password = password(args.app_password_file)
+        self.tokens: dict[str, str] = {}
+        self.users: dict[str, dict] = {}
+        self.messages: list[dict] = []
+        self.logfile = open(args.log, "a") if args.log else None
+
+    def log(self, what: str, **detail: object) -> None:
+        if self.logfile:
+            self.logfile.write(json.dumps({"at": time.time(), "what": what, **detail}) + "\n")
+            self.logfile.flush()
+
+    # The Bot Framework's and Entra's side.
+
+    async def openid(self, _request: web.Request) -> web.Response:
+        return web.json_response({"issuer": ISSUER, "jwks_uri": f"{self.origin}/v1/.well-known/keys",
+                                  "id_token_signing_alg_values_supported": ["RS256"]})
+
+    async def keys(self, _request: web.Request) -> web.Response:
+        public = self.key.public_key().public_numbers()
+        return web.json_response({"keys": [{"kty": "RSA", "use": "sig", "kid": self.kid, "n": b64(uint(public.n)),
+                                            "e": b64(uint(public.e)), "endorsements": ["msteams"]}]})
+
+    async def token(self, request: web.Request) -> web.Response:
+        form = await request.post()
+        ok = (form.get("grant_type") == "client_credentials" and form.get("client_id") == self.args.app_id
+              and form.get("client_secret") == self.password and form.get("scope") in (SCOPE, GRAPH_SCOPE))
+        self.log("token", tenant=request.match_info["tenant"], scope=form.get("scope"), ok=ok)
+        if not ok:
+            return web.json_response({"error": "invalid_client"}, status=401)
+        token = secrets.token_urlsafe(24)
+        self.tokens[token] = str(form.get("scope"))
+        return web.json_response({"token_type": "Bearer", "expires_in": 3600, "access_token": token})
+
+    def authorized(self, request: web.Request, scope: str) -> bool:
+        auth = request.headers.get("Authorization", "")
+        return auth.startswith("Bearer ") and self.tokens.get(auth[7:]) == scope
+
+    async def activities(self, request: web.Request) -> web.Response:
+        if not self.authorized(request, SCOPE):
+            self.log("activity refused", reason="token")
+            return web.json_response({"error": {"code": "Unauthorized"}}, status=401)
+        conversation = request.match_info["id"]
+        user = next((u for u in self.users.values() if u["conversation"] == conversation), None)
+        if user is None:
+            self.log("activity refused", reason="conversation", conversation=conversation)
+            return web.json_response({"error": {"code": "ConversationNotFound"}}, status=404)
+        activity = await request.json()
+        card = None
+        for a in activity.get("attachments") or []:
+            if a.get("contentType") == "application/vnd.microsoft.card.adaptive":
+                card = a.get("content")
+        message = {"conversation": conversation, "user": user["id"], "text": activity.get("text"),
+                   "summary": activity.get("summary"), "card": card, "at": time.time()}
+        self.messages.append(message)
+        self.log("activity", user=user["id"], card=card is not None)
+        return web.json_response({"id": str(len(self.messages))}, status=201)
+
+    async def create_conversation(self, request: web.Request) -> web.Response:
+        if not self.authorized(request, SCOPE):
+            self.log("conversation refused", reason="token")
+            return web.json_response({"error": {"code": "Unauthorized"}}, status=401)
+        body = await request.json()
+        members = body.get("members") or []
+        tenant = ((body.get("channelData") or {}).get("tenant") or {}).get("id")
+        if (body.get("bot") or {}).get("id") != f"28:{self.args.app_id}" or len(members) != 1 or not tenant or body.get("isGroup"):
+            self.log("conversation refused", reason="request")
+            return web.json_response({"error": {"code": "BadArgument"}}, status=400)
+        member = members[0].get("id") or ""
+        user = next((u for u in self.users.values() if member in (u["id"], u["aad_object_id"])), None)
+        if user is None:
+            self.log("conversation refused", reason="no such user", member=member)
+            return web.json_response({"error": {"code": "NotFound"}}, status=404)
+        if not user["installed"]:
+            self.log("conversation refused", reason="not installed", user=user["id"])
+            return web.json_response({"error": {"code": "Forbidden", "message": "Bot is not installed in user's personal scope"}}, status=403)
+        self.log("conversation", user=user["id"], tenant=tenant)
+        return web.json_response({"id": user["conversation"]}, status=201)
+
+    # Microsoft Graph's side.
+
+    async def graph_users(self, request: web.Request) -> web.Response:
+        if not self.authorized(request, GRAPH_SCOPE):
+            self.log("graph refused", reason="token")
+            return web.json_response({"error": {"code": "InvalidAuthenticationToken"}}, status=401)
+        match = FILTER.match(request.query.get("$filter", ""))
+        if match is None or match.group(1) != match.group(2):
+            self.log("graph refused", reason="filter")
+            return web.json_response({"error": {"code": "BadRequest"}}, status=400)
+        email = match.group(1).replace("''", "'").lower()
+        found = [{"id": u["aad_object_id"], "displayName": u["name"], "mail": u["email"], "userPrincipalName": u["email"]}
+                 for u in self.users.values() if u["email"].lower() == email]
+        self.log("graph users", found=len(found))
+        return web.json_response({"value": found})
+
+    # The people's side.
+
+    async def new_user(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        n = len(self.users) + 1
+        user = {"id": f"29:stand-in-{n}-{secrets.token_hex(4)}", "aad_object_id": str(uuid.uuid4()),
+                "name": str(body.get("name") or f"Teams user {n}"),
+                "email": str(body.get("email") or f"teams-user-{n}@stand-in.test"),
+                "installed": body.get("installed") is not False,
+                "conversation": f"a:stand-in-chat-{n}-{secrets.token_hex(6)}"}
+        self.users[user["id"]] = user
+        self.log("user", id=user["id"], name=user["name"])
+        return web.json_response(user, status=201)
+
+    def signed(self) -> str:
+        now = int(time.time())
+        header = b64(json.dumps({"alg": "RS256", "kid": self.kid, "typ": "JWT"}).encode())
+        claims = b64(json.dumps({"iss": ISSUER, "aud": self.args.app_id, "exp": now + 3600, "nbf": now - 60,
+                                 "serviceurl": f"{self.origin}/"}).encode())
+        signature = self.key.sign(f"{header}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
+        return f"{header}.{claims}.{b64(signature)}"
+
+    async def deliver(self, user: dict, text: str, value: dict | None) -> int:
+        activity = {
+            "type": "message", "id": secrets.token_hex(8), "channelId": "msteams", "serviceUrl": f"{self.origin}/",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "from": {"id": user["id"], "aadObjectId": user["aad_object_id"], "name": user["name"]},
+            "recipient": {"id": f"28:{self.args.app_id}", "name": "Salsa"},
+            "conversation": {"id": user["conversation"], "conversationType": "personal", "tenantId": "stand-in-tenant"},
+            "text": text,
+        }
+        if value is not None:
+            activity["value"] = value
+        context = ssl.create_default_context(cafile=self.args.ca) if self.args.ca else ssl.create_default_context()
+        url = self.args.salsa.rstrip("/") + "/teams/messages"
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, json=activity, ssl=context,
+                                    headers={"Authorization": f"Bearer {self.signed()}"}) as answer:
+                self.log("said", user=user["id"], status=answer.status, value=value is not None)
+                return answer.status
+
+    async def say(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        user = self.users.get(body.get("user", ""))
+        if user is None:
+            return web.json_response({"error": "no such user"}, status=404)
+        return web.json_response({"status": await self.deliver(user, str(body.get("text", "")), None)})
+
+    async def press(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        user = self.users.get(body.get("user", ""))
+        if user is None:
+            return web.json_response({"error": "no such user"}, status=404)
+        title = body.get("title")
+        for message in reversed(self.messages):
+            if message["user"] != user["id"] or not message["card"]:
+                continue
+            for action in message["card"].get("actions") or []:
+                if action.get("type") == "Action.Submit" and action.get("title") == title:
+                    data = action.get("data")
+                    return web.json_response({"status": await self.deliver(user, "", data), "data": data})
+        return web.json_response({"error": f"no card of theirs has a button {title!r}"}, status=404)
+
+    async def list_messages(self, request: web.Request) -> web.Response:
+        user = request.query.get("user")
+        return web.json_response([m for m in self.messages if user is None or m["user"] == user])
+
+
+def password(path: str | None) -> str:
+    """The app password: the first line of `path`, made when it isn't there; a new one without."""
+    if path is None:
+        return secrets.token_urlsafe(24)
+    if not os.path.exists(path):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(24) + "\n")
+    with open(path) as f:
+        return f.readline().rstrip("\r\n")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--salsa", required=True, help="Salsa's URL: its /teams/messages is the bot's endpoint")
+    ap.add_argument("--ca", help="the certificate Salsa's TLS is checked with")
+    ap.add_argument("--app-id", default="salsa-stand-in-bot")
+    ap.add_argument("--app-password-file")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--log")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--parent", type=int, help="stop once this process has ended")
+    args = ap.parse_args()
+    service = Service(args)
+    app = web.Application()
+    app.add_routes([
+        web.get("/v1/.well-known/openidconfiguration", service.openid),
+        web.get("/v1/.well-known/keys", service.keys),
+        web.post("/{tenant}/oauth2/v2.0/token", service.token),
+        web.post("/v3/conversations/{id}/activities", service.activities),
+        web.post("/v3/conversations", service.create_conversation),
+        web.get("/v1.0/users", service.graph_users),
+        web.post("/users", service.new_user),
+        web.post("/say", service.say),
+        web.post("/press", service.press),
+        web.get("/messages", service.list_messages),
+    ])
+
+    async def start() -> web.AppRunner:
+        runner = web.AppRunner(app, handle_signals=False)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", args.port)
+        await site.start()
+        port = runner.addresses[0][1]
+        service.origin = f"http://127.0.0.1:{port}"
+        if args.json:
+            print(json.dumps({"port": port, "url": service.origin, "pid": os.getpid(), "app_id": args.app_id,
+                              "app_password_file": args.app_password_file}), flush=True)
+        service.log("listening", port=port)
+        return runner
+
+    loop = asyncio.new_event_loop()
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    runner = loop.run_until_complete(start())
+
+    async def watch_parent() -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                os.kill(args.parent, 0)
+            except OSError:
+                stop.set()
+                return
+
+    watch = loop.create_task(watch_parent()) if args.parent else None
+    loop.run_until_complete(stop.wait())
+    if watch:
+        watch.cancel()
+        loop.run_until_complete(asyncio.gather(watch, return_exceptions=True))
+    loop.run_until_complete(runner.cleanup())
+    loop.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

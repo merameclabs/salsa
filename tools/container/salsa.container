@@ -1,0 +1,32 @@
+# Salsa in one container under rootless Podman, started at boot (docs/guides/operator.md, "With
+# Podman"): a Quadlet unit. In ~/.config/containers/systemd/ beside the image's seccomp profile,
+# with lingering on for your user, then `systemctl --user daemon-reload` and
+# `systemctl --user start salsa`.
+[Unit]
+Description=Salsa
+
+[Container]
+ContainerName=salsa
+Image=docker.io/merameclabs/salsa:latest
+# A read-only root, no capability and no new privileges: Salsa writes only its volume, and needs
+# none of what these take away ("The full sandbox").
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+# Docker's default seccomp profile, and unshare for the sandbox's own user and network namespaces
+# ("The full sandbox"). Without this line Salsa runs all the same, with less.
+SeccompProfile=%h/.config/containers/systemd/salsa-seccomp.json
+# The URL browsers use. For another port, change it here and the host's port (the second number)
+# below.
+Environment=SALSA_PUBLIC_URL=http://localhost:8443
+# The host's loopback alone: Salsa serves http://localhost to the host, and refuses a connection
+# from the network.
+PublishPort=127.0.0.1:8443:8443/tcp
+PublishPort=127.0.0.1:8443:8443/udp
+Volume=salsa:/var/lib/salsa
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target

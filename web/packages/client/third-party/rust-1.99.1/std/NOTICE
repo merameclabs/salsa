@@ -1,0 +1,7 @@
+Files of the Rust standard library that carry copyrights of their own, as rust-lang/rust 1.99.1's
+REUSE.toml annotates them:
+
+- library/std/src/sync/mpmc: Copyright 2019 The Crossbeam Project Developers, under MIT OR Apache-2.0.
+- library/backtrace: Copyright 2014 Alex Crichton, under MIT OR Apache-2.0.
+- library/core/src/unicode/unicode_data.rs: Copyright 1991-2024 Unicode, Inc., under the Unicode
+  License v3 (above).

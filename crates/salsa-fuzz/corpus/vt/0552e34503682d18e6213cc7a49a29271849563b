@@ -1,0 +1,49 @@
+NCU字かな�m<[m[35m'_[m[38;5;130m>[m {  
+[38;5;130m312[m[1C    [38;5;130mfn[m [36mwrite_str[m([32m&mut[m [31mself[m, s: [32m&str[m)
+[38;5 title).[m
+[38;5;130m 10 [m[35m//![m
+[38;5;130m 11 [m[35m//! Every diff leaves the client with the default SGR pen and no open hyperll[m[15;1H[38;5;130m    [m[35mink, so the next one[m
+[38;5;130m 12 [m[35m//! can assume both.[m
+[38;5;130m 13 
+ 14 use[m [35mstd[m[35m::[m[35mfmt[m[35m::[mWrite [38;5;130mas[m _;
+[38;5;130m 15[m[8;45H[K[9;1H[38;5;130m 44 [m[32mconst[m MAX_TITLE_CHARS: [32musize[m [38;5;130m=[m [31m256[m;[9;40H[K[10;1H[38;5;130m 45 [m[10;5H[K[11;1H[38;5;130m 46 [m[35m/// Encodes the diff from `sent` (`None`: the empty state of a new or unknoww[m[12;1H[38;5;130m    [m[35mn client) to `cur`.[m[12;24H[K[13;1H[38;5;130m 47 [m[35m/// `history` supplies the lines that scrolled off the primary screen since  [m[14;1H[38;5;130m    [m[35m`sent`.[m[14;12H[K[15;1H[38;5;130m 48 [m[35m#[must_use][m[15;16H[K[16;1H[38;5;130m 49 pub[m [38;5;130mfn[m [36mencode_diff[m(sent: [32mOption[m[38;5;130m<[m[32m&[mScreen[38;5;130m>[m, cur: [32m&[mScreen, history: [32m&[m[38;5;130mdyn[m Historr[17;1H[38;5;130m    [mySource) [38;5;130m->[m Encoded {[17;26H[K[18;1H[38;5;130m 50 [m    [38;5;130mlet[m [32mmut[m w [38;5;130m=[m Writer { out: [32mVe`[m[35m::[m[36mwith_capacity[m([31m256[m), pen: [35mStyle[m[35m::[m[36mdefault[m())[19;1H[38;5;130m    [m, link: [31mNone[m };[19;20H[K[20;1H[38;5;130m 51 [m    [38;5;130mlet[m incremental [38;5;130m=[m[20;26H[K[21;1H[38;5;130m 52 [m        sent.[36mfilter[m([38;5;130m|[ms[38;5;130m|[m s.cols [38;5;130m==[m cur.cols [38;5;130m&&[m s.rows [38;5;130m==[m cur.rows [38;5;130m&&[m s.alt_scc[22;1H[38;5;130m    [mreen [38;5;130m==[m cur.alt_screen);[22;29H[K[23;1H[38;5;130m 53 [m    [38;5;130mlet[m [32mmut[m model [38;5;130m=[m [38;5;130mmatch[m incremental {[23;44H[K[24;1H[K[24;63H37,5[10C12%[?25hine 22
+line 23
+[4m/tmp/nix-shell.o59SD8/salsa-fixtures.T3cZ06/text.txt[27m[K[Kline 24
+line 25
+line 26
+line 27
+line 28
+line 29
+line 30
+line 31
+line 32
+line 33
+line 34
+liNe 35
+line 36
+line 37
+line 38
+line 39
+line 40
+line 41
+line 42
+line 43
+line 44
+line 45
+line 46
+:[K[Kline 47
+line 48
+line 49
+line 42
+line 43
+line 52
+line 53
+line 54
+line 55
+line 56
+line 57
+line 58
+line 59
+line 60
+line 61H[24;53H  [1;5H[27m[23m[29m[m[1;1H[38;5;130m 18 [m[35m/// Where the encoder reads lines that scrolled off the primary screen.[m[1;76H[K[2;1H[38;5;130m 19 pub[m [38;5;130mtrait[m [36mHistorySource[m {[2;30H[K[3;1H[38;5;130m 20 [m    [35m/// Line `n` of the history, counting up from the newest (`n = 1` is juss[m[4;1H[38;5;130m    [m[35mt above the top row),[m[4;26H[K[5;1H[38;5;130m 21 [m    [35m/// at the current width.[m[5;34H[K[6;1H[38;5;130m 22 [m    [38;5;130mfn[m [36mhistory_line[m([32m&[m[31mself[m, n: [32musize[m) [38;5;130m->[m [32mOption[m[38;5;130m<[m[32mVec[m[38;5;130m<[mCell[38;5;130m>>[m;[6;63H[K[7;1H[38;5;130m 23 [m}[7;6H[K[8;1H[38;5;130m 24 [m[8;5H[K[9;1H[38;5;130m 25 [m[35m/// No history: scroll emission pushes the client's old rows without fixing  [m[10;1H[38;5;130m    [m[35mthem up first.[m[10;19H[K[11;1H[38;5;130m 26 impl[m HistorySource [38;5;130�中中中中中�中中中中中中中中中中中中中中中中中中中中中中中中中�中中中中中中中中中中中中中�中中中�中中x中��中中中�����x�中
+

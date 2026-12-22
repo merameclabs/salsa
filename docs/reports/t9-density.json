@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "measured_at": "699afb6dd6bf1b4ba3e1232291c5a0e6afc312a2",
+  "dirty": false,
+  "date": "2026-12-12",
+  "instance": {
+    "type": "m7i.4xlarge",
+    "vcpus": 16,
+    "memory_gib": 64,
+    "cpu": "Intel(R) Xeon(R) Platinum 8488C"
+  },
+  "desktops": {
+    "type": "m7i.16xlarge",
+    "vcpus": 64
+  },
+  "results": {
+    "t9": {
+      "paced": {
+        "sessions": 200,
+        "seconds": 60.6,
+        "cpu_cores_per_session": 0.0373,
+        "agents_per_16_vcpu": 429,
+        "pss_mb_per_session": 33.6,
+        "desktop_cores_per_session": null,
+        "client_cores": 0.51,
+        "host_fps": 4.19,
+        "act_overhead_ms": {
+          "n": 1200,
+          "p50": 50.6,
+          "p95": 150.5
+        },
+        "observe_ms": {
+          "n": 2800,
+          "p50": 50.7,
+          "p95": 208.3
+        },
+        "pacing": {
+          "floor": 200
+        }
+      },
+      "full_rate": {
+        "sessions": 48,
+        "seconds": 60.5,
+        "cpu_cores_per_session": 0.0607,
+        "agents_per_16_vcpu": 264,
+        "pss_mb_per_session": 34.2,
+        "desktop_cores_per_session": null,
+        "client_cores": 0.13,
+        "host_fps": 29.8,
+        "act_overhead_ms": {
+          "n": 288,
+          "p50": 30.3,
+          "p95": 36.8
+        },
+        "observe_ms": {
+          "n": 672,
+          "p50": 29.6,
+          "p95": 35.8
+        },
+        "pacing": {
+          "frame": 48
+        }
+      },
+      "floor_ratio": 0.141
+    }
+  }
+}

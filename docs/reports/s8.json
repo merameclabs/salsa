@@ -1,0 +1,179 @@
+{
+  "measured_at": "17bb75fc5abfdf1c7c8be551bd98692e8bfd6d4e",
+  "pinned": {
+    "claude_code": "2.1.308",
+    "mcp_ts_sdk": "1.32.2",
+    "openai_agents": "0.20.0",
+    "mcp_python": "2.2.0"
+  },
+  "hosts": [
+    {
+      "host": "claude-code",
+      "name": "Claude Code (local)",
+      "protocol": "2026-07-28",
+      "path": "salsa mcp (stdio)",
+      "principal": "service principal",
+      "tools": "all",
+      "images": true,
+      "evidence": "Claude Code 2.1.308 itself (nixpkgs'), driven by a scripted model; not yet run with its real model",
+      "scenarios": {
+        "images": "pass",
+        "retry": "pass",
+        "approval": "pass",
+        "revoke": "pass",
+        "timeout": "pass",
+        "parallel": "pass"
+      },
+      "status": "pass",
+      "notes": "60 s asked, answered at 25.0 s (the 25 s cap), 8 progress notifications; three read-only observes ran at once; every step right; MCP_TOOL_TIMEOUT=1500: Claude Code sent notifications/cancelled for the timed-out act; the model's identical resend was replayed=true; click A once, click B 0 times; an act on the old step after the hand-back: precondition_failed; Claude Code -p answered the URL elicitation with cancel (2 tools/call lines for the held act); the model then waited with wait_event and made the call again, and the click landed 1 time, after the confirm; the model gets the image intact; Claude Code 2.1.308 gives it structuredContent as JSON text in place of the text line"
+    },
+    {
+      "host": "claude.ai",
+      "name": "claude.ai and Claude Desktop (remote connector)",
+      "protocol": "2026-07-28",
+      "path": "/mcp (HTTP, OAuth)",
+      "principal": "McpClient",
+      "tools": "all",
+      "images": true,
+      "status": "not_run",
+      "evidence": "not yet run on these scenarios (an earlier run on the hosted path passed: CIMD sign-in, a shell call, a refresh after 17½ minutes)",
+      "scenarios": {
+        "images": "not_run",
+        "retry": "not_run",
+        "approval": "not_run",
+        "revoke": "not_run",
+        "timeout": "not_run",
+        "parallel": "not_run"
+      },
+      "notes": "The scenarios haven't been run on the hosted path."
+    },
+    {
+      "host": "chatgpt",
+      "name": "ChatGPT (developer-mode connectors)",
+      "protocol": "unverified",
+      "path": "/mcp (HTTP, OAuth)",
+      "principal": "McpClient",
+      "tools": "shell and files first",
+      "images": false,
+      "status": "not_run",
+      "evidence": "not yet run",
+      "scenarios": {
+        "images": "not_run",
+        "retry": "not_run",
+        "approval": "not_run",
+        "revoke": "not_run",
+        "timeout": "not_run",
+        "parallel": "not_run"
+      },
+      "notes": "Not served if it calls over MCP 2025-11-25 at /mcp."
+    },
+    {
+      "host": "vscode",
+      "name": "VS Code",
+      "protocol": "2025-11-25",
+      "path": "salsa mcp (stdio), its 2025-11-25 front",
+      "principal": "service principal",
+      "tools": "all",
+      "images": true,
+      "evidence": "VS Code 1.142.0's handshake through the front (initialize from \"Visual Studio Code\" 1.142.0, 10 tools), and the MCP TypeScript SDK 1.32.2's client for every scenario; not yet run with Copilot",
+      "scenarios": {
+        "images": "pass",
+        "retry": "pass",
+        "approval": "pass",
+        "revoke": "pass",
+        "timeout": "pass",
+        "parallel": "pass"
+      },
+      "status": "pass",
+      "notes": "an act on the old step after the hand-back: precondition_failed; s8-ts-sdk: answered at 3.0 s (its 3,000 ms [[mcp.client]] row); step under parallel calls: 300/300 correct over 4 lanes"
+    },
+    {
+      "host": "cursor",
+      "name": "Cursor",
+      "protocol": "2025-11-25",
+      "path": "salsa mcp (stdio), its 2025-11-25 front",
+      "principal": "service principal",
+      "tools": "all",
+      "images": true,
+      "status": "not_run",
+      "evidence": "not yet run in Cursor itself (its MCP client is the TypeScript SDK's: the VS Code row)",
+      "scenarios": {
+        "images": "not_run",
+        "retry": "not_run",
+        "approval": "not_run",
+        "revoke": "not_run",
+        "timeout": "not_run",
+        "parallel": "not_run"
+      },
+      "notes": "Cursor itself hasn't been run."
+    },
+    {
+      "host": "agents-sdk",
+      "name": "OpenAI Agents SDK",
+      "protocol": "2026-07-28",
+      "path": "salsa mcp (stdio), MCPServerStdio",
+      "principal": "service principal",
+      "tools": "all",
+      "images": true,
+      "evidence": "openai-agents 0.20.0's MCPServerStdio with Python mcp 2.2.0; not yet run with a real OpenAI model",
+      "scenarios": {
+        "images": "pass",
+        "retry": "pass",
+        "approval": "pass",
+        "revoke": "pass",
+        "timeout": "pass",
+        "parallel": "n/a"
+      },
+      "status": "pass",
+      "notes": "an act on the old step after the hand-back: precondition_failed; clientInfo mcp: answered at 4.0 s (the built-in 4,000 ms cap), under the SDK's default 5 s read timeout; MCPUtil.invoke_mcp_tool gives the model the PNG as a data: URL"
+    },
+    {
+      "host": "anthropic-connector",
+      "name": "Anthropic MCP connector (API-side)",
+      "protocol": "2026-07-28",
+      "path": "/mcp (HTTP, connector token)",
+      "principal": "connector token",
+      "tools": "shell and files",
+      "images": false,
+      "status": "not_run",
+      "evidence": "not yet run on these scenarios (an earlier run passed over 2026-07-28: a shell call; fs_write not offered; the next request refused after Revoke)",
+      "scenarios": {
+        "images": "n/a",
+        "retry": "not_run",
+        "approval": "not_run",
+        "revoke": "pass",
+        "timeout": "not_run",
+        "parallel": "n/a"
+      },
+      "notes": "Text only: connector tokens can't be scoped to observe or act."
+    },
+    {
+      "host": "openai-hosted-mcp",
+      "name": "OpenAI hosted MCP (API-side)",
+      "protocol": "2025-11-25 calls",
+      "path": "/mcp (HTTP, connector token)",
+      "principal": "connector token",
+      "tools": "none",
+      "images": false,
+      "status": "not_served",
+      "evidence": "an earlier run: it lists tools over 2026-07-28 but calls them over 2025-11-25 (initialize, then the HTTP+SSE GET)",
+      "scenarios": {
+        "images": "not_run",
+        "retry": "not_run",
+        "approval": "not_run",
+        "revoke": "not_run",
+        "timeout": "not_run",
+        "parallel": "not_run"
+      },
+      "notes": "Not served: /mcp stays 2026-07-28 only. salsa exec serves agents with a shell of their own."
+    }
+  ],
+  "step": {
+    "calls": 300,
+    "correct_ratio": 1.0
+  },
+  "tokens": {
+    "claude_median_per_turn": 1259,
+    "image_size": "1229x768"
+  }
+}

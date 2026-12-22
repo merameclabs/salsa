@@ -1,0 +1,5 @@
+{
+  "cols": 80,
+  "rows": 24,
+  "description": "vim with syntax highlighting: scroll, search, split, quit"
+}

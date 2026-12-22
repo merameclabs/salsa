@@ -1,0 +1,17 @@
+{
+  "name": "salsa-example-react",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Salsa embedded in a React application: the embed kit's React example",
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "vite": "8.3.5"
+  }
+}

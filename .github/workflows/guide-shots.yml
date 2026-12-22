@@ -1,0 +1,246 @@
+# The guides' pictures (docs/guides/images/*.png), taken again when what they show may have changed,
+# and proposed as a pull request when any did.
+#
+# `just guide-shots` (docs/guides/README.md, "Pictures") runs the tests that take the pictures
+# against a Salsa built from this commit, and writes only the pictures that are missing or stale:
+# one that differs from the committed picture by no more than a run's noise is left byte for byte.
+# So a run on an unchanged app changes no file, and opens no pull request.
+#
+# Two jobs, so that the one that runs the repository's code holds no permission to write:
+#   retake   builds Salsa and takes the pictures (contents: read), and hands them on as an artifact
+#   propose  commits the changed pictures to the branch docs/guide-shots and opens or updates its
+#            pull request (contents and pull-requests: write); it runs none of the repository's code
+#
+# Set in the repository:
+#   - Either the secret GUIDE_SHOTS_TOKEN: a fine-grained personal access token (or a GitHub App's
+#     token) for this repository with Contents and Pull requests: Read and write. Its pull requests
+#     run the repository's checks like anyone's.
+#   - Or, with no such secret, Settings, Actions, General, "Allow GitHub Actions to create and
+#     approve pull requests". GITHUB_TOKEN then opens the pull request, but GitHub starts no
+#     workflow for it: its checks run only once a person closes and reopens it, or pushes to it.
+#
+# The runner is arm64, as the machine the committed pictures were taken on. The fonts are the dev
+# shell's (flake.nix): while it pins none, the browser draws with the runner's own, and the first
+# run retakes every picture in them (the "fonts" step warns, and the pull request says so).
+name: guide-shots
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/guides/**
+      - web/app/**
+      - web/packages/**
+      - web/src/**
+      - web/scripts/**
+      - web/*.html
+      - web/*.ts
+      - web/package.json
+      - web/package-lock.json
+      - web/tests/e2e/embed-shots.ts
+      - web/tests/e2e/app-guides.spec.ts
+      - web/tests/e2e/app-guide-helpers.ts
+      - web/tests/e2e/embed-react.spec.ts
+      - web/tests/e2e/embed-iframe.spec.ts
+      - web/examples/**
+      - .github/workflows/guide-shots.yml
+      # The pictures themselves: merging this workflow's own pull request starts no run.
+      - '!docs/guides/images/**'
+  # What the paths don't name (the server's own words in a page, the dev shell's browser).
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The newest commit's pictures are the ones wanted: a run it overtakes is ended.
+concurrency:
+  group: guide-shots
+  cancel-in-progress: true
+
+jobs:
+  retake:
+    # A fork's schedule doesn't spend an hour a week on this.
+    if: github.event_name != 'schedule' || github.repository == 'merameclabs/salsa'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.changed.outputs.changed }}
+      fonts: ${{ steps.fonts.outputs.pinned }}
+    env:
+      # A debug build with no debug info and no incremental state: about a quarter of the disk,
+      # and a cache that fits GitHub's 10 GB.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The dev shell's Nix closure (about 9 GB) and cargo's build don't fit beside what the runner
+      # image comes with (as in image.yml).
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          sudo docker image prune --all --force >/dev/null
+          df -h /
+
+      # Salsa's sandbox and the browser's each make user namespaces, which Ubuntu 24.04's AppArmor
+      # keeps from programs without a profile (docs/guides/operator.md, "The full sandbox").
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      # The dependencies' builds, which are most of the hour. The workspace's own crates are built
+      # again each run (a checkout's files are new), from this commit.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: guide-shots-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'flake.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            guide-shots-${{ runner.os }}-${{ runner.arch }}-
+
+      # The pictures' text is drawn with whatever fonts the browser finds. The dev shell names
+      # them (FONTCONFIG_FILE) or it doesn't: say which, where a reviewer reads it.
+      - name: The fonts
+        id: fonts
+        run: |
+          if nix develop -c printenv FONTCONFIG_FILE >/dev/null; then
+            echo "pinned=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "pinned=false" >>"$GITHUB_OUTPUT"
+            echo "::warning::the dev shell pins no fonts (FONTCONFIG_FILE): the pictures are drawn with this runner's, which may not be those of the machine the committed ones were taken on"
+          fi
+          nix develop -c fc-match system-ui || true
+          nix develop -c fc-match monospace || true
+
+      # Builds the web client and the server from this commit, then runs the specs that take
+      # pictures, once. It fails when a test fails: then no picture is proposed.
+      - name: Take the pictures
+        run: nix develop -c just guide-shots
+
+      - name: Which pictures changed
+        id: changed
+        run: |
+          git status --porcelain -- docs/guides/images | tee changed.txt
+          if [[ -s changed.txt ]]; then
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+            echo "No picture changed: each one in docs/guides/images/ is what the app shows." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Hand the pictures on
+        if: steps.changed.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guide-shots
+          path: docs/guides/images/*.png
+          if-no-files-found: error
+          retention-days: 7
+
+      # A failed run's output, traces and servers' logs (tools/e2e-run).
+      - name: Keep a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guide-shots-failed-run
+          path: web/e2e-runs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  propose:
+    needs: retake
+    if: needs.retake.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: docs/guide-shots
+      GH_TOKEN: ${{ secrets.GUIDE_SHOTS_TOKEN || github.token }}
+      FONTS_PINNED: ${{ needs.retake.outputs.fonts }}
+    steps:
+      # The commit the pictures were taken at. No token is left in the checkout: the push below names it,
+      # and this job runs nothing from the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: guide-shots
+          path: ${{ runner.temp }}/guide-shots
+
+      # Only pictures, by name and by their first bytes, go into the tree.
+      - name: Put the pictures in place
+        env:
+          TAKEN: ${{ runner.temp }}/guide-shots
+        run: |
+          shopt -s nullglob
+          for f in "$TAKEN"/*; do
+            name=$(basename "$f")
+            [[ -f $f && ! -L $f && $name =~ ^[a-z0-9-]+\.png$ ]] || { echo "::error::not a guide's picture: $name"; exit 1; }
+            [[ $(head -c 8 "$f" | od -An -tx1 | tr -d ' \n') == 89504e470d0a1a0a ]] || { echo "::error::not a PNG: $name"; exit 1; }
+            cp -- "$f" "docs/guides/images/$name"
+          done
+          git status --porcelain -- docs/guides/images
+
+      - name: Commit, push, and open the pull request
+        run: |
+          git add -- docs/guides/images
+          if git diff --cached --quiet; then
+            echo "Nothing changed after all."
+            exit 0
+          fi
+          names=$(git diff --cached --name-only | sed 's|^docs/guides/images/|- |')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -q -m "docs: the guides' pictures retaken" -m "Taken by the guide-shots workflow at $GITHUB_SHA." -m "$names"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"
+
+          {
+            echo "The guides' pictures that no longer showed the app, taken again at $GITHUB_SHA by"
+            echo "[this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) of \`just guide-shots\`:"
+            echo
+            echo "$names"
+            echo
+            echo "Look at each picture (Files changed), and check that the guide's text beside it still"
+            echo "says what it shows. A later run updates this pull request in place."
+            if [[ $FONTS_PINNED != true ]]; then
+              echo
+              echo "**Fonts:** the dev shell pins no fonts, so these were drawn with the runner's. If every"
+              echo "picture is here and only the lettering differs, that is why: pin the fonts in \`flake.nix\`"
+              echo "(\`FONTCONFIG_FILE\`) before merging, or the guides' tests will find these stale on a"
+              echo "machine with other fonts."
+            fi
+            if [[ $GH_TOKEN_IS_OWN != true ]]; then
+              echo
+              echo "**Checks:** opened with \`GITHUB_TOKEN\`, so GitHub started no workflow for it. Close and"
+              echo "reopen it to run them (or set the secret \`GUIDE_SHOTS_TOKEN\`: .github/workflows/guide-shots.yml)."
+            fi
+          } >"$RUNNER_TEMP/body.md"
+
+          if [[ -n $(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number') ]]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" \
+              --title "docs: the guides' pictures retaken" --body-file "$RUNNER_TEMP/body.md"
+          fi
+        env:
+          GH_TOKEN_IS_OWN: ${{ secrets.GUIDE_SHOTS_TOKEN != '' }}

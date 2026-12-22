@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""A throwaway Postgres in a scratch directory: for the store's tests, and for whatever else wants
+a Postgres to run Salsa's store on (the dev recipes, the harness).
+
+    tools/pg-scratch run [DIR] [--tls] -- CMD…   # start one, run CMD with its URL, stop it and remove it
+    tools/pg-scratch start DIR [--tls]           # start one and leave it running; prints its URL
+    tools/pg-scratch url DIR                     # the URL of the one `start` left in DIR
+    tools/pg-scratch stop DIR [--rm]             # stop it; --rm removes DIR too
+
+`run` gives CMD the URL as `SALSA_TEST_POSTGRES` (what salsa-control's tests read: with it set,
+every store a test opens is a schema of this server, not a SQLite file) and exits with CMD's
+status. A DIR given must be new, empty or one that pg-scratch made: `run` and `stop --rm` remove
+it whole, so a directory that holds anything else is refused. `SALSA_TEST_POSTGRES_PLAIN` is a second database, empty when the server starts, for the
+test of a store opened by its URL alone, in a database's default schema; and
+`SALSA_TEST_POSTGRES_SCRAM` the first as the role `scram`. With no DIR it makes one under `$TMPDIR` and removes it. The server is `run`'s own child,
+in its process group: ending the group ends the server, and nothing is left behind.
+
+The server listens on a Unix socket only, so it takes no port. A socket's path is at most 107
+bytes: when DIR is too deep for one, the socket is in a directory of its own under /tmp, removed
+with the server. It is made to be thrown away: no fsync, no password for the role `salsa` (its
+superuser), and a role `scram` (password `scram-secret`) that must log in with SCRAM-SHA-256, for
+the client's own test. Its collation is ICU's en-US, not C, so that a test meets what an
+operator's database does to an ORDER BY the schema didn't pin.
+
+With `--tls` it also listens on TCP, on `localhost` and a free port, with TLS
+on and a certificate for `localhost` signed by a CA of its own: `DIR/tls/ca.pem` (what `[store]
+ca_file` names). Over TCP every role logs in with SCRAM-SHA-256 and TLS (`hostssl`), so the role
+`salsa` has a password there, in `DIR/password` (0600). `start --tls` prints the TCP URL,
+`postgres://salsa@localhost:PORT/salsa?sslmode=verify-full`; `run --tls` gives its command
+`SALSA_TEST_POSTGRES_TLS` (that URL, as the role `scram` with its password) and
+`SALSA_TEST_POSTGRES_CA` (the CA's file) besides the others. The certificates and the port are
+kept in DIR for the next `start --tls`, while the port is free. The certificate names
+`localhost` alone: a client that dials `127.0.0.1` finds it is for another host name.
+
+It needs `initdb`, `postgres`, `pg_ctl` and (for `--tls`) `openssl` on PATH: the dev shell's
+(`nix develop -c …`).
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROLE = "salsa"
+DATABASE = "salsa"
+PLAIN_DATABASE = "salsa_plain"
+SCRAM_ROLE = "scram"
+SCRAM_PASSWORD = "scram-secret"
+PORT = 5432
+# What a throwaway server skips, and room for a test run's connections (four tests at a time, each
+# with a few stores and a few connections).
+SETTINGS = [
+    "listen_addresses=",
+    "fsync=off",
+    "synchronous_commit=off",
+    "full_page_writes=off",
+    "max_connections=300",
+    "shared_buffers=32MB",
+    # Its write-ahead log in 1 MB files, a few at most: a run's scratch is in RAM.
+    "wal_level=minimal",
+    "max_wal_senders=0",
+    "min_wal_size=2MB",
+    "max_wal_size=8MB",
+    "autovacuum=off",
+    "log_min_messages=warning",
+    # What each statement costs, for a measure that counts the store's queries (`CREATE EXTENSION
+    # pg_stat_statements` in the database it reads them in).
+    "shared_preload_libraries=pg_stat_statements",
+]
+# Over TCP (only --tls listens there), every role logs in with SCRAM, over TLS.
+HBA_TLS = ["hostssl all all 127.0.0.1/32 scram-sha-256", "hostssl all all ::1/128 scram-sha-256"]
+TLS_HOST = "localhost"
+
+
+def fail(message: str) -> "NoReturn":  # noqa: F821
+    sys.exit(f"pg-scratch: {message}")
+
+
+def need(tool: str) -> str:
+    path = shutil.which(tool)
+    if not path:
+        fail(f"no `{tool}` on PATH: run it in the dev shell (nix develop -c tools/pg-scratch …)")
+    return path
+
+
+def socket_name(port: int) -> str:
+    return f".s.PGSQL.{port}"
+
+
+def socket_dir(scratch: Path) -> Path:
+    """Where the server's socket is: in the scratch directory when its path is short enough."""
+    own = scratch / "s"
+    if len(os.fsencode(own / socket_name(65535))) <= 100:
+        own.mkdir(exist_ok=True)
+        return own
+    marker = scratch / "socket-dir"
+    if marker.exists():
+        return Path(marker.read_text().strip())
+    made = Path(tempfile.mkdtemp(prefix="pg-scratch-", dir="/tmp"))
+    marker.write_text(f"{made}\n")
+    return made
+
+
+def url_of(sockets: Path, port: int = PORT, role: str = ROLE, password: str | None = None,
+           database: str = DATABASE) -> str:
+    host = str(sockets).replace("%", "%25").replace("/", "%2F")
+    if port != PORT:
+        host += f":{port}"
+    auth = role if password is None else f"{role}:{password}"
+    return f"postgres://{auth}@{host}/{database}"
+
+
+def tls_url_of(port: int, role: str = ROLE, password: str | None = None) -> str:
+    auth = role if password is None else f"{role}:{password}"
+    return f"postgres://{auth}@{TLS_HOST}:{port}/{DATABASE}?sslmode=verify-full"
+
+
+def free_port() -> int:
+    """A port no one listens on now, as the system hands one out."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def make_certificates(scratch: Path) -> Path:
+    """DIR/tls: a CA (ca.pem; its key is thrown away once it has signed) and the server's
+    certificate for `localhost` it signed (server.pem, server.key). Made once."""
+    tls = scratch / "tls"
+    if (tls / "server.pem").exists():
+        return tls
+    tls.mkdir(mode=0o700, parents=True, exist_ok=True)
+    openssl = need("openssl")
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+    steps = [
+        [openssl, "req", "-x509", *ec, "-keyout", "ca.key", "-out", "ca.pem", "-days", "3650",
+         "-subj", "/CN=pg-scratch CA", "-addext", "basicConstraints=critical,CA:TRUE",
+         "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+        [openssl, "req", *ec, "-keyout", "server.key", "-out", "server.csr", "-subj", f"/CN={TLS_HOST}"],
+        [openssl, "x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+         "-set_serial", str(secrets.randbits(63)), "-days", "3650", "-out", "server.pem.new",
+         "-extfile", "ext"],
+    ]
+    (tls / "ext").write_text(f"subjectAltName=DNS:{TLS_HOST}\nbasicConstraints=critical,CA:FALSE\n"
+                             "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n")
+    for step in steps:
+        done = subprocess.run(step, cwd=tls, capture_output=True, text=True)
+        if done.returncode:
+            fail(f"openssl {step[1]} failed:\n{done.stdout}{done.stderr}")
+    for name in ("ca.key", "server.csr", "ext"):
+        (tls / name).unlink()
+    (tls / "server.key").chmod(0o600)
+    (tls / "server.pem.new").replace(tls / "server.pem")
+    return tls
+
+
+def tls_port(scratch: Path) -> int:
+    """The port --tls listens on: the one DIR kept, while it is free."""
+    saved = scratch / "port"
+    if saved.exists():
+        port = int(saved.read_text())
+        if port_free(port):
+            return port
+    port = free_port()
+    saved.write_text(f"{port}\n")
+    return port
+
+
+def password_of(scratch: Path) -> str:
+    """The role salsa's password over TCP (--tls): made once, kept in DIR/password (0600)."""
+    file = scratch / "password"
+    if not file.exists():
+        new = scratch / "password.new"
+        fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write(secrets.token_urlsafe(24) + "\n")
+        new.replace(file)
+    return file.read_text().strip()
+
+
+def initdb(scratch: Path) -> Path:
+    data = scratch / "data"
+    if (data / "PG_VERSION").exists():
+        return data
+    scratch.mkdir(parents=True, exist_ok=True)
+    done = subprocess.run(
+        [need("initdb"), "-D", str(data), "-U", ROLE, "--auth-local=trust", "--auth-host=reject",
+         "-E", "UTF8", "--locale-provider=icu", "--icu-locale=en-US", "--locale=C", "--no-sync",
+         "--wal-segsize=1"],
+        capture_output=True, text=True)
+    if done.returncode:
+        fail(f"initdb failed:\n{done.stdout}{done.stderr}")
+    hba = data / "pg_hba.conf"
+    hba.write_text("\n".join([f"local all {SCRAM_ROLE} scram-sha-256", *HBA_TLS]) + "\n" + hba.read_text())
+    return data
+
+
+def ensure_tls_hba(data: Path) -> None:
+    """A data directory made before --tls was: its TCP lines, ahead of initdb's `reject`."""
+    hba = data / "pg_hba.conf"
+    text = hba.read_text()
+    if HBA_TLS[0] not in text:
+        hba.write_text("\n".join(HBA_TLS) + "\n" + text)
+
+
+def server_args(data: Path, sockets: Path, tls: Path | None = None, port: int = PORT) -> list[str]:
+    args = ["-D", str(data), "-k", str(sockets)]
+    settings = SETTINGS
+    if tls is not None:
+        settings = [s for s in SETTINGS if not s.startswith("listen_addresses=")] + [
+            f"listen_addresses={TLS_HOST}", f"port={port}", "ssl=on",
+            f"ssl_cert_file={tls / 'server.pem'}", f"ssl_key_file={tls / 'server.key'}"]
+    for setting in settings:
+        args += ["-c", setting]
+    return args
+
+
+def psql(sockets: Path, database: str, sql: str, port: int = PORT) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [need("psql"), "-h", str(sockets), "-p", str(port), "-U", ROLE, "-d", database, "-X", "-q",
+         "-v", "ON_ERROR_STOP=1", "-c", sql], capture_output=True, text=True)
+
+
+def wait_ready(sockets: Path, alive, log: Path, port: int = PORT) -> None:
+    """Waits until the server answers, for as long as it is alive (30 s at most)."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if (sockets / socket_name(port)).exists() and psql(sockets, "postgres", "SELECT 1", port).returncode == 0:
+            return
+        if not alive():
+            break
+        time.sleep(0.05)
+    tail = log.read_text()[-2000:] if log.exists() else ""
+    fail(f"the server didn't start:\n{tail}")
+
+
+def provision(sockets: Path, port: int = PORT, password: str | None = None) -> None:
+    """The database and the SCRAM role, once; with --tls, the role salsa's password."""
+    if password is not None:
+        sql = f"ALTER ROLE {ROLE} PASSWORD '{password}'"
+        done = psql(sockets, "postgres", sql, port)
+        if done.returncode:
+            fail(f"setting {ROLE}'s password: {done.stderr.strip()}")
+    exists = subprocess.run(
+        [need("psql"), "-h", str(sockets), "-p", str(port), "-U", ROLE, "-d", "postgres", "-X", "-At", "-c",
+         f"SELECT 1 FROM pg_database WHERE datname = '{DATABASE}'"], capture_output=True, text=True)
+    if exists.stdout.strip() == "1":
+        return
+    for sql in (f"CREATE DATABASE {DATABASE}",
+                f"CREATE DATABASE {PLAIN_DATABASE}",
+                f"CREATE ROLE {SCRAM_ROLE} LOGIN PASSWORD '{SCRAM_PASSWORD}'",
+                f"GRANT ALL ON DATABASE {DATABASE} TO {SCRAM_ROLE}"):
+        done = psql(sockets, "postgres", sql, port)
+        if done.returncode:
+            fail(f"{sql}: {done.stderr.strip()}")
+
+
+# What pg-scratch makes in its directory: all it removes, and all a directory it is given may hold.
+OWN = {"data", "s", "log", "url", "socket-dir", "tls", "port", "password", "password.new", "mode"}
+
+
+def refuse_foreign(scratch: Path) -> None:
+    """Refuses a directory that holds anything pg-scratch didn't make: `run` and `stop --rm`
+    remove the whole directory, and a mistyped path must not take someone's files with it."""
+    if not scratch.exists():
+        return
+    if not scratch.is_dir():
+        fail(f"{scratch} is not a directory")
+    foreign = sorted(p.name for p in scratch.iterdir() if p.name not in OWN)
+    if foreign:
+        fail(f"{scratch} holds what pg-scratch didn't make ({', '.join(foreign[:5])}), and it would "
+             "remove the directory: give it an empty or new one")
+
+
+def remove(scratch: Path) -> None:
+    marker = scratch / "socket-dir"
+    if marker.exists():
+        shutil.rmtree(marker.read_text().strip(), ignore_errors=True)
+    shutil.rmtree(scratch, ignore_errors=True)
+
+
+def cmd_start(scratch: Path, tls: bool = False) -> int:
+    refuse_foreign(scratch)
+    data = initdb(scratch)
+    sockets = socket_dir(scratch)
+    log = scratch / "log"
+    mode = scratch / "mode"
+    status = subprocess.run([need("pg_ctl"), "-D", str(data), "status"], capture_output=True)
+    running = status.returncode == 0
+    if running:
+        was = mode.read_text().strip() if mode.exists() else "plain"
+        if was != ("tls" if tls else "plain"):
+            fail(f"{scratch} has a server already, started {'with' if was == 'tls' else 'without'} --tls: "
+                 f"stop it first (tools/pg-scratch stop {scratch})")
+    certs = make_certificates(scratch) if tls else None
+    port = PORT
+    if tls:  # a running server's own port, else the one DIR kept while it is free
+        port = int((scratch / "port").read_text()) if running else tls_port(scratch)
+    if not running:
+        if tls:
+            ensure_tls_hba(data)
+        options = " ".join(f"'{a}'" for a in server_args(data, sockets, certs, port)[2:])
+        done = subprocess.run(
+            [need("pg_ctl"), "-D", str(data), "-l", str(log), "-o", options, "-w", "-t", "30", "start"],
+            capture_output=True, text=True)
+        if done.returncode:
+            tail = log.read_text()[-2000:] if log.exists() else ""
+            fail(f"pg_ctl start failed:\n{done.stdout}{done.stderr}{tail}")
+        mode.write_text("tls\n" if tls else "plain\n")
+    wait_ready(sockets, lambda: True, log, port)
+    provision(sockets, port, password_of(scratch) if tls else None)
+    url = tls_url_of(port) if tls else url_of(sockets)
+    (scratch / "url").write_text(url + "\n")
+    print(url)
+    return 0
+
+
+def cmd_url(scratch: Path) -> int:
+    saved = scratch / "url"
+    if not saved.exists():
+        fail(f"{scratch} has no server that `start` left")
+    print(saved.read_text().strip())
+    return 0
+
+
+def cmd_stop(scratch: Path, rm: bool) -> int:
+    if rm:
+        refuse_foreign(scratch)
+    data = scratch / "data"
+    code = 0
+    if (data / "postmaster.pid").exists():
+        done = subprocess.run([need("pg_ctl"), "-D", str(data), "-m", "immediate", "-w", "stop"],
+                              capture_output=True, text=True)
+        if done.returncode:
+            print(f"pg-scratch: pg_ctl stop: {done.stdout}{done.stderr}".rstrip(), file=sys.stderr)
+            code = 1
+    if rm and code == 0:
+        remove(scratch)
+    return code
+
+
+def cmd_run(scratch: Path | None, command: list[str], tls: bool = False) -> int:
+    if not command:
+        fail("run: no command after `--`")
+    made = scratch is None
+    if made:
+        scratch = Path(tempfile.mkdtemp(prefix="pg-scratch-"))
+    refuse_foreign(scratch)
+    server = None
+    child = None
+
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    if (scratch / "data" / "postmaster.pid").exists():
+        fail(f"{scratch} has a server already (one `run` or `start` to a directory): "
+             f"stop it first (tools/pg-scratch stop {scratch}), or give this one its own")
+    try:
+        data = initdb(scratch)
+        sockets = socket_dir(scratch)
+        log = scratch / "log"
+        certs = make_certificates(scratch) if tls else None
+        port = free_port() if tls else PORT
+        with open(log, "ab") as out:
+            server = subprocess.Popen([need("postgres"), *server_args(data, sockets, certs, port)],
+                                      stdout=out, stderr=out)
+        wait_ready(sockets, lambda: server.poll() is None, log, port)
+        provision(sockets, port)
+        env = dict(os.environ, SALSA_TEST_POSTGRES=url_of(sockets, port),
+                   SALSA_TEST_POSTGRES_PLAIN=url_of(sockets, port, database=PLAIN_DATABASE),
+                   SALSA_TEST_POSTGRES_SCRAM=url_of(sockets, port, SCRAM_ROLE, SCRAM_PASSWORD))
+        if certs is not None:
+            env.update(SALSA_TEST_POSTGRES_TLS=tls_url_of(port, SCRAM_ROLE, SCRAM_PASSWORD),
+                       SALSA_TEST_POSTGRES_CA=str(certs / "ca.pem"))
+        child = subprocess.Popen(command, env=env)
+        return child.wait()
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+        if server is not None and server.poll() is None:
+            server.send_signal(signal.SIGQUIT)  # immediate: nothing here is kept
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+        if made or os.environ.get("PG_SCRATCH_KEEP") != "1":
+            remove(scratch)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 1 and argv[0] == "run":
+        rest = argv[1:]
+        if "--" not in rest:
+            fail("run [DIR] [--tls] -- CMD…")
+        at = rest.index("--")
+        before = rest[:at]
+        tls = "--tls" in before
+        if tls:
+            before.remove("--tls")
+        if len(before) > 1 or any(a.startswith("-") for a in before):
+            fail("run [DIR] [--tls] -- CMD…")
+        return cmd_run(Path(before[0]).resolve() if before else None, rest[at + 1:], tls)
+    if len(argv) in (2, 3) and argv[0] == "start" and argv[2:] in ([], ["--tls"]):
+        return cmd_start(Path(argv[1]).resolve(), tls=len(argv) == 3)
+    if len(argv) == 2 and argv[0] == "url":
+        return cmd_url(Path(argv[1]).resolve())
+    if len(argv) in (2, 3) and argv[0] == "stop" and argv[2:] in ([], ["--rm"]):
+        return cmd_stop(Path(argv[1]).resolve(), rm=len(argv) == 3)
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

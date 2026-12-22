@@ -1,0 +1,9 @@
+# Who has said they will make room in a bundle budget that is near its limit (under 2% of it left).
+# One line each:
+#
+#     WHO makes-room: KEY[, KEY…]        for example:  #1234 makes-room: app_js_kb
+#
+# WHO is one word, by habit the issue that tracks the work; KEY is a budget as `just bundle-size`
+# names it. While a budget has a line here, a change that leaves it near its limit passes
+# 53.bundle.room or 52.bundle.room. The change that makes the room takes its line out, and is held
+# to 2% of room or more. web/scripts/bundle-room.mjs reads this file and says the rest.

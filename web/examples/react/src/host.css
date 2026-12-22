@@ -1,0 +1,95 @@
+/* The React example's page (the embed kit): the host sizes the elements and draws everything
+   around them in its own colours, as the plain example does. */
+/* What the page hides stays hidden, whatever display its class gives it. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 1rem;
+  font-family: system-ui, sans-serif;
+  color: #1f2328;
+}
+
+.host-section {
+  margin-bottom: 1.5rem;
+}
+
+.host-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* The host's theme: the terminal's colours, which every Salsa element in the application inherits
+   (the embedder's guide lists each property an element reads). */
+:root {
+  --salsa-terminal-background: #1e1a2e;
+  --salsa-terminal-foreground: #ece6ff;
+  --salsa-terminal-cursor: #c4a7ff;
+  --salsa-terminal-red: #ff6b8b;
+  --salsa-terminal-green: #7ee0a8;
+  --salsa-terminal-yellow: #f5d76e;
+  --salsa-terminal-blue: #8ab4ff;
+  --salsa-terminal-magenta: #d29bff;
+}
+
+/* The terminal at the page's full width, so that it follows the window. */
+salsa-terminal {
+  width: 100%;
+  height: 20rem;
+  --salsa-background: #102030;
+}
+
+/* The desktop's box: a 1024x768 desktop fits it, and a larger one scrolls in it. */
+salsa-desktop {
+  width: 100%;
+  height: 50rem;
+}
+
+/* The terminal's drawing surface, styled from the host page. */
+salsa-terminal::part(screen) {
+  outline: 2px solid rgb(255, 0, 128);
+}
+
+.host-events {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  max-height: 16rem;
+  overflow: auto;
+}
+
+/* The lists the page draws from its backend's answers: targets, recordings and a run's steps. */
+.host-list {
+  list-style: none;
+  padding: 0;
+}
+
+.host-list li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.25rem 0;
+}
+
+/* The player's box: the host's colour around the recording. */
+salsa-player {
+  display: block;
+  width: 100%;
+  height: 24rem;
+  --salsa-background: #203020;
+}
+
+.host-agent-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.host-steps {
+  font-size: 0.9rem;
+  max-height: 20rem;
+  overflow: auto;
+}

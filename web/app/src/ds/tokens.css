@@ -1,0 +1,88 @@
+/* The design system's tokens (the look). The embedder's
+   guide documents them: keep the names. Text meets 4.5:1 on the page, the raised and the sunken
+   surface and on its own subtle background; a text-on colour 4.5:1 on its fill; the focus ring and
+   the controls' border 3:1. theme.ts sets data-theme on <html> before the first render. */
+
+:root {
+  --salsa-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, sans-serif;
+  --salsa-font-family-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --salsa-font-size-1: 0.875rem;
+  --salsa-font-size-2: 1rem;
+  --salsa-font-size-3: 1.25rem;
+  --salsa-font-size-4: 1.5rem;
+  --salsa-font-size-5: 2rem;
+  --salsa-font-weight-medium: 500;
+  --salsa-font-weight-strong: 600;
+  --salsa-line-height: 1.5;
+  --salsa-line-height-tight: 1.25;
+  --salsa-space-1: 0.25rem;
+  --salsa-space-2: 0.5rem;
+  --salsa-space-3: 0.75rem;
+  --salsa-space-4: 1rem;
+  --salsa-space-5: 1.5rem;
+  --salsa-space-6: 2rem;
+  --salsa-radius-sm: 0.25rem;
+  --salsa-radius: 0.375rem;
+  --salsa-radius-lg: 0.625rem;
+  --salsa-radius-full: 999px;
+  --salsa-motion: 140ms;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --salsa-color-bg: #f7f7f8;
+  --salsa-color-surface: #ffffff;
+  --salsa-color-sunken: #f0f0f2;
+  --salsa-color-text: #18181b;
+  --salsa-color-text-muted: #52525b;
+  --salsa-color-border: #71717a;
+  --salsa-color-border-subtle: #e2e2e6;
+  --salsa-color-accent: #b23c0b;
+  --salsa-color-accent-text: #ffffff;
+  --salsa-color-accent-subtle: #fbe9e0;
+  --salsa-color-success: #126b34;
+  --salsa-color-success-text: #ffffff;
+  --salsa-color-success-subtle: #dff5e6;
+  --salsa-color-warning: #9a5b00;
+  --salsa-color-warning-text: #ffffff;
+  --salsa-color-warning-subtle: #fdf0cf;
+  --salsa-color-danger: #b91c1c;
+  --salsa-color-danger-text: #ffffff;
+  --salsa-color-danger-subtle: #fde8e8;
+  --salsa-color-info: #1d4ed8;
+  --salsa-color-info-text: #ffffff;
+  --salsa-color-info-subtle: #e2ebfd;
+  --salsa-color-focus: #1d4ed8;
+  --salsa-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.1);
+  --salsa-shadow-lg: 0 2px 4px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.18);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --salsa-color-bg: #111113;
+  --salsa-color-surface: #1b1b1f;
+  --salsa-color-sunken: #09090b;
+  --salsa-color-text: #f4f4f5;
+  --salsa-color-text-muted: #a1a1aa;
+  --salsa-color-border: #8b8b94;
+  --salsa-color-border-subtle: #2f2f35;
+  --salsa-color-accent: #fb923c;
+  --salsa-color-accent-text: #18181b;
+  --salsa-color-accent-subtle: #3b2110;
+  --salsa-color-success: #86efac;
+  --salsa-color-success-text: #18181b;
+  --salsa-color-success-subtle: #12301f;
+  --salsa-color-warning: #fcd34d;
+  --salsa-color-warning-text: #18181b;
+  --salsa-color-warning-subtle: #3a2c08;
+  --salsa-color-danger: #fca5a5;
+  --salsa-color-danger-text: #18181b;
+  --salsa-color-danger-subtle: #3f1717;
+  --salsa-color-info: #93c5fd;
+  --salsa-color-info-text: #18181b;
+  --salsa-color-info-subtle: #16284a;
+  --salsa-color-focus: #93c5fd;
+  --salsa-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 12px rgb(0 0 0 / 0.5);
+  --salsa-shadow-lg: 0 2px 4px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.65);
+}

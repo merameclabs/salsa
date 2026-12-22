@@ -1,0 +1,1051 @@
+#!/usr/bin/env python3
+"""The app's walk in one real browser, through its WebDriver server.
+README.md beside this file says how to use it.
+
+    walk run --server URL --webdriver URL --browser B --user EMAIL --password-file F [options]
+    walk table RECORD.json... [--combined OUT]   the docs' table, from the records `run` wrote
+
+`run` drives the browser as a person does, step by step, and writes a record (JSON) of what
+worked, and which path each session took: the transport (WebTransport or WSS) and, on a desktop,
+how its picture came and was decoded. A step that fails is recorded with what it saw and a
+screenshot, and the walk goes on to the next. The standard library only: run with `python3 -I`.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import json
+import os
+import random
+import secrets
+import signal
+import subprocess
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+# `chromium` is Playwright's, behind driver.mjs: the walk on this machine (`local`).
+BROWSERS = ("chrome", "edge", "firefox", "safari", "chromium")
+NAMES = {"chrome": "Chrome", "edge": "Edge", "firefox": "Firefox", "safari": "Safari", "chromium": "Chromium"}
+# The steps, in order, and what each is called in the table.
+STEPS = {
+    "sign_in": "Sign in (OIDC)",
+    "ssh": "SSH: open, type",
+    "copy": "SSH: copy to this computer",
+    "paste": "SSH: paste from this computer",
+    "vnc": "VNC: open, type, paste",
+    "rdp": "RDP: open, type, paste",
+    "fullscreen": "Full screen and back (RDP)",
+    "recording": "Play the SSH recording",
+    "admin_target": "Admin: add a connection, delete it",
+    "admin_roles": "Admin: change a person's roles",
+    "agent": "Agent: direct it, take over, hand back",
+}
+# W3C WebDriver's keys (§17.4.2).
+KEY = {"Enter": "\ue006", "Control": "\ue009", "Shift": "\ue008", "Alt": "\ue00a", "Meta": "\ue03d", "Escape": "\ue00c", "Backspace": "\ue003"}
+ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
+# For an element in a shadow root: its center in the viewport, when what is on top there (a hit
+# test that enters shadow roots) is the element or inside it; else null. driver_test.py tries it.
+SHADOW_HIT = """
+const el = arguments[0];
+if (el.getRootNode() === document) return null;
+el.scrollIntoView({block: 'nearest'});
+const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+let top = document.elementFromPoint(x, y);
+while (top && top.shadowRoot) {
+  const inner = top.shadowRoot.elementFromPoint(x, y);
+  if (!inner || inner === top) break;
+  top = inner;
+}
+return top && (top === el || el.contains(top)) ? [x, y] : null;
+"""
+PROVIDER = "walk"
+# How long a wait sleeps between two looks at the page, in seconds: the last one from then on.
+POLL = (0.02, 0.04, 0.08, 0.16, 0.25)
+
+
+class StepFailed(Exception):
+    """A step's expectation that didn't hold."""
+
+
+class Stopped(BaseException):
+    """A signal to stop (SIGINT, SIGTERM, SIGHUP). Not an Exception, so that no step records it:
+    it ends the walk, which ends its browser session on the way out."""
+
+    def __init__(self, signum: int):
+        super().__init__(signal.Signals(signum).name)
+        self.signum = signum
+
+
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def on_stop(signum, _frame) -> None:
+    # Once: a second signal while the walk ends its session would cut that short (a group's
+    # SIGTERM, then the one a caller forwards).
+    for s in STOP_SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    raise Stopped(signum)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+class WebDriverError(Exception):
+    def __init__(self, error: str, message: str):
+        super().__init__(f"{error}: {message}")
+        self.error = error
+        self.message = message
+
+
+# --- Pure parts (test_walk.py) ---------------------------------------------------------------------
+
+def capabilities(browser: str) -> dict:
+    """The new session's capabilities: the real browser, a certificate it must trust, and no
+    first-run pages. The window's size is set after."""
+    always: dict = {"browserName": {"chrome": "chrome", "edge": "MicrosoftEdge", "firefox": "firefox", "safari": "safari", "chromium": "chromium"}[browser],
+                    "acceptInsecureCerts": False, "unhandledPromptBehavior": "dismiss"}
+    args = ["--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen"]
+    if browser == "chrome":
+        always["goog:chromeOptions"] = {"args": args}
+    elif browser == "edge":
+        always["ms:edgeOptions"] = {"args": args}
+    elif browser == "firefox":
+        # Firefox asks before a page reads the clipboard; a person's paste keys need no permission.
+        always["moz:firefoxOptions"] = {"prefs": {"browser.shell.checkDefaultBrowser": False}}
+    return {"capabilities": {"alwaysMatch": always}}
+
+
+def marker(rng: random.Random) -> tuple[str, str]:
+    """A command whose output can't be mistaken for its echo: `echo walk-$((A+B))` prints
+    `walk-SUM`. It types shifted keys too ($, parentheses, +)."""
+    a, b = rng.randint(1000, 4999), rng.randint(1000, 4999)
+    return f"echo walk-$(({a}+{b}))", f"walk-{a + b}"
+
+
+def summary_of(record: dict) -> tuple[int, int]:
+    """(steps that passed, steps run)."""
+    steps = record.get("steps", [])
+    return sum(1 for s in steps if s["ok"]), len(steps)
+
+
+def cell(step: dict | None, skipped: str | None = None) -> str:
+    if step is None:
+        return "skipped" if skipped else "not run"
+    return "✓" if step["ok"] else "✗"
+
+
+def path_text(p: dict | None) -> str:
+    """A session's path, as the table says it: `WebTransport`, or `WSS · V (WebCodecs H.264)`."""
+    if not p:
+        return "—"
+    transport = {"webtransport": "WebTransport", "wss": "WSS", "websocket": "WSS"}.get(p.get("transport") or "", p.get("transport") or "?")
+    parts = [transport]
+    if p.get("egress"):
+        egress = {"v": "V", "passthrough": "passthrough", "rects": "rects"}.get(p["egress"], p["egress"])
+        mode = p.get("mode") or {}
+        dec = []
+        if p["egress"] == "v":
+            dec.append("WebCodecs H.264" if mode.get("h264") else "no WebCodecs H.264")
+        if p["egress"] == "passthrough":
+            dec.append("WASM codecs" if mode.get("wasm") else "no WASM")
+        dec.append("WebGL2" if mode.get("webgl2") else "Canvas2D")
+        parts.append(f"{egress} ({', '.join(dec)})")
+    return " · ".join(parts)
+
+
+def table(records: list[dict]) -> str:
+    """The docs' table: a column per record (browser, version, system), a row per step, then the
+    sessions' paths, then each failure's note, and why each skipped step wasn't run (a record's
+    `skipped`: what this browser can't do where it ran)."""
+    if not records:
+        return ""
+    head = [f"{r['browser_name']} {r['browser_version']}<br>{r['system']}"
+            + (f"<br>`?transport={r['transport']}`" if r.get("transport") else "") for r in records]
+    lines = ["| Step | " + " | ".join(head) + " |", "|---|" + "---|" * len(records)]
+    notes: list[str] = []
+    for key, title in STEPS.items():
+        row = []
+        for r in records:
+            step = next((s for s in r.get("steps", []) if s["step"] == key), None)
+            why = r.get("skipped", {}).get(key)
+            text = cell(step, why)
+            if step is not None and not step["ok"]:
+                notes.append(f"{r['browser_name']}, {title}: {step['detail']}")
+                text += f" [{len(notes)}]"
+            elif step is None and why:
+                notes.append(f"{r['browser_name']}, {title}: skipped: {why}")
+                text += f" [{len(notes)}]"
+            row.append(text)
+        lines.append(f"| {title} | " + " | ".join(row) + " |")
+    for kind in ("ssh", "vnc", "rdp"):
+        lines.append(f"| {kind.upper()}'s path | " + " | ".join(path_text(r.get("paths", {}).get(kind)) for r in records) + " |")
+    lines.append("| Passed | " + " | ".join("{} of {}".format(*summary_of(r)) for r in records) + " |")
+    out = "\n".join(lines) + "\n"
+    if notes:
+        out += "\n" + "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1)) + "\n"
+    return out
+
+
+# --- WebDriver ---------------------------------------------------------------------------------------
+
+class Driver:
+    """A W3C WebDriver session. `host` is the Host header the server expects, when it is reached
+    through a tunnel on another port (geckodriver refuses any other). `session_file` holds the
+    session's id while it is open, so that a walk killed before it ended its session (geckodriver
+    allows one) has it ended by the next."""
+
+    def __init__(self, url: str, host: str | None = None, session_file: Path | None = None):
+        self.url = url.rstrip("/")
+        self.host = host
+        self.session_file = session_file
+        self.sid: str | None = None
+        self.caps: dict = {}
+
+    def call(self, method: str, path: str, body: dict | None = None, timeout: float = 120):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.url + path, data=data, method=method, headers={"Content-Type": "application/json"})
+        if self.host:
+            req.add_header("Host", self.host)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                out = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            with e:
+                raw = e.read()
+            try:
+                v = json.loads(raw)["value"]
+                raise WebDriverError(v.get("error", str(e.code)), v.get("message", "")) from None
+            except (ValueError, KeyError, TypeError):
+                raise WebDriverError(str(e.code), raw.decode(errors="replace")[:300]) from None
+        return out.get("value")
+
+    def s(self, method: str, path: str, body: dict | None = None, timeout: float = 120):
+        return self.call(method, f"/session/{self.sid}{path}", body, timeout)
+
+    def held(self) -> tuple[str, int]:
+        """The session the file names, and the walk's process that holds it (0 if none)."""
+        try:
+            sid, pid = (self.session_file.read_text().split() + ["0"])[:2]
+            return sid, int(pid)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return "", 0
+
+    def start(self, browser: str) -> dict:
+        stale, pid = self.held() if self.session_file else ("", 0)
+        if stale and pid and alive(pid):
+            raise SystemExit(f"walk: another walk (pid {pid}) is using this driver's session {stale} "
+                             f"({self.session_file}): let it end, or stop it")
+        if stale:
+            print(f"walk: ending the WebDriver session {stale}, which a walk before left open", file=sys.stderr, flush=True)
+            try:
+                self.call("DELETE", f"/session/{stale}", timeout=30)
+            except WebDriverError as e:  # gone already (`invalid session id`): what we want
+                print(f"walk: (the driver says: {e})", file=sys.stderr, flush=True)
+            self.session_file.unlink(missing_ok=True)
+        try:
+            v = self.call("POST", "/session", capabilities(browser), timeout=180)
+        except WebDriverError as e:
+            if "already started" in e.message:  # geckodriver: "Session is already started"
+                raise WebDriverError(e.error, f"{e.message}. The driver holds a session that a walk before didn't end: "
+                                     "end it with DELETE /session/ID (the ID is in that walk's first line), "
+                                     "or restart the driver; --session-file F ends it next time") from None
+            raise
+        self.sid, self.caps = v["sessionId"], v["capabilities"]
+        if self.session_file:
+            self.session_file.parent.mkdir(parents=True, exist_ok=True)
+            self.session_file.write_text(f"{self.sid} {os.getpid()}\n")
+        self.s("POST", "/timeouts", {"script": 60000, "pageLoad": 60000, "implicit": 0})
+        return self.caps
+
+    def quit(self) -> None:
+        if self.sid:
+            try:
+                self.s("DELETE", "", timeout=30)
+                ended = True
+            except WebDriverError:  # the session is gone already
+                ended = True
+            except Exception:  # noqa: BLE001: the driver unreachable: the next walk ends it
+                ended = False
+            if ended and self.session_file and self.held()[0] == self.sid:
+                self.session_file.unlink(missing_ok=True)
+            self.sid = None
+
+    def goto(self, url: str) -> None:
+        self.s("POST", "/url", {"url": url})
+
+    def current_url(self) -> str:
+        return self.s("GET", "/url")
+
+    def js(self, script: str, *args):
+        """Runs `script` as a function body in the page; a promise it returns is awaited."""
+        return self.s("POST", "/execute/sync", {"script": script, "args": list(args)})
+
+    def click_el(self, el: dict) -> None:
+        try:
+            self.s("POST", f"/element/{el[ELEMENT]}/click", {})
+        except WebDriverError as e:
+            # safaridriver refuses an element in a shadow root (`click intercepted`, its name for
+            # W3C's `element click intercepted`): its hit test stops at the shadow host. Clicked
+            # there with the mouse, as a person does, when a hit test that enters shadow roots
+            # finds the element on top; else it is what W3C names it.
+            if e.error not in ("click intercepted", "element click intercepted"):
+                raise
+            at = self.js(SHADOW_HIT, el)
+            if not at:
+                raise WebDriverError("element click intercepted", e.message) from None
+            self.click_at(at[0], at[1])
+
+    def clear(self, el: dict) -> None:
+        self.s("POST", f"/element/{el[ELEMENT]}/clear", {})
+
+    def send(self, el: dict, text: str) -> None:
+        self.s("POST", f"/element/{el[ELEMENT]}/value", {"text": text})
+
+    def actions(self, *sources: dict) -> None:
+        self.s("POST", "/actions", {"actions": list(sources)})
+        self.s("DELETE", "/actions")
+
+    def keys(self, *seq: str) -> None:
+        """Presses each of `seq` in turn: a character, or a chord `Control+v` (modifiers held)."""
+        acts: list[dict] = []
+        for k in seq:
+            parts = k.split("+") if len(k) > 1 and "+" in k else [k]
+            vals = [KEY.get(p, p) for p in parts]
+            acts += [{"type": "keyDown", "value": v} for v in vals]
+            acts += [{"type": "keyUp", "value": v} for v in reversed(vals)]
+        self.actions({"type": "key", "id": "kbd", "actions": acts})
+
+    def type_text(self, text: str) -> None:
+        self.keys(*list(text))
+
+    def mouse(self, *acts: dict) -> None:
+        self.actions({"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": list(acts)})
+
+    def click_at(self, x: float, y: float) -> None:
+        self.mouse({"type": "pointerMove", "x": int(x), "y": int(y), "origin": "viewport", "duration": 0},
+                   {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0})
+
+    def drag(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        self.mouse({"type": "pointerMove", "x": int(x0), "y": int(y0), "origin": "viewport", "duration": 0},
+                   {"type": "pointerDown", "button": 0},
+                   {"type": "pointerMove", "x": int((x0 + x1) / 2), "y": int(y1), "origin": "viewport", "duration": 100},
+                   {"type": "pointerMove", "x": int(x1), "y": int(y1), "origin": "viewport", "duration": 100},
+                   {"type": "pointerUp", "button": 0})
+
+    def screenshot(self) -> bytes:
+        return base64.b64decode(self.s("GET", "/screenshot"))
+
+    def window(self, width: int, height: int) -> dict:
+        try:
+            return self.s("POST", "/window/rect", {"x": 0, "y": 0, "width": width, "height": height})
+        except WebDriverError:
+            return self.s("GET", "/window/rect")
+
+
+# --- The walk ----------------------------------------------------------------------------------------
+
+# `all(css, within)`: every element matching `css` (shown or not) inside the element matching
+# `within` when given. Both look into open shadow roots too, as the e2e suite's getByTestId does:
+# the app's lists and its agent panel are elements (<salsa-targets>, <salsa-recordings>,
+# <salsa-agent>) whose pieces are in their shadow roots; `within` may be such an element itself.
+# A script's prelude. driver_test.py tries these in a real page, in seconds.
+DEEP = """
+const deep = (root, sel) => {
+  const found = [...root.querySelectorAll(sel)];
+  if (root.shadowRoot) found.push(...deep(root.shadowRoot, sel));
+  for (const e of root.querySelectorAll('*')) if (e.shadowRoot) found.push(...deep(e.shadowRoot, sel));
+  return found;
+};
+const all = (css, within) => {
+  const root = within ? deep(document, within)[0] : document;
+  return root ? deep(root, css) : [];
+};
+"""
+# Finds the first element matching `css` that is shown, inside the element matching `within` when
+# given; null when there is none.
+FIND = DEEP + """
+for (const e of all(arguments[0], arguments[1])) {
+  if (e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden') { e.scrollIntoView({block: 'nearest'}); return e; }
+}
+return null;
+"""
+# The text of the first shown match, or null.
+TEXT = FIND.replace("e.scrollIntoView({block: 'nearest'}); return e;", "return e.textContent.trim();")
+# A member of the app's test hook (web/tests/test-hook.ts): [whether the page has the hook, its
+# answer]. The app doesn't carry the hook, so `Walk.hook` puts it in a page that hasn't it
+# (hook_script()), and asks again.
+HOOK = """if (!('__salsaAppTest' in window)) return [false, null];
+return Promise.resolve(window.__salsaAppTest.of(arguments[0] || undefined)[arguments[1]](...arguments[2])).then((v) => [true, v]);"""
+_hook_script: str | None = None
+
+
+def hook_script() -> str:
+    """The hook as a script of its own, which installs it once: web/scripts/test-hook-script.ts's."""
+    global _hook_script
+    if _hook_script is None:
+        script = Path(__file__).resolve().parents[2] / "web" / "scripts" / "test-hook-script.ts"
+        _hook_script = subprocess.run(["node", str(script)], check=True, capture_output=True, text=True).stdout
+    return _hook_script
+
+
+def dragged(left: list[int]) -> bool:
+    """Whether the left button of the pointers a desktop was sent (1 down, 0 up) ends in a drag: a
+    press held through the moves after it (three pointers at least), then the release, last. What
+    came before is no matter: a browser's move to the drag's start, button up (Firefox), or a click
+    of before the drag that reached the hook late (Chromium, under load). A drag whose button let go
+    part-way ends in moves with it up, not in the release."""
+    if len(left) < 4 or left[-1] != 0:
+        return False
+    held = 0
+    for b in reversed(left[:-1]):
+        if b != 1:
+            break
+        held += 1
+    return held >= 3
+
+
+def tid(name: str) -> str:
+    return f'[data-testid="{name}"]'
+
+
+class Walk:
+    def __init__(self, a: argparse.Namespace, d: Driver):
+        self.a, self.d = a, d
+        self.server = a.server.rstrip("/")
+        # --transport: the page's `?transport=`, which every session it opens then takes (no race).
+        self.transport = getattr(a, "transport", None)
+        self.app = f"{self.server}/app/" + (f"?transport={self.transport}" if self.transport else "")
+        self.mac = a.browser == "safari"
+        self.mod = "Meta" if self.mac else "Control"
+        self.rng = random.Random()
+        self.steps: list[dict] = []
+        self.paths: dict = {}
+        self.shots = Path(a.out).with_suffix("") if a.out else None
+        self.ssh_marker: str | None = None
+        # --skip STEP=WHY: what this browser can't do where it runs. Never run, and in the record.
+        self.skipped: dict[str, str] = dict(s.split("=", 1) for s in getattr(a, "skip", None) or [])
+        # The browser's session ended under a step: no step after it can run.
+        self.lost = False
+
+    # Waiting, finding and acting, each with a deadline.
+    def wait(self, what: str, fn, timeout: float = 15):
+        """Asks `fn` until it answers something true, or fails the step at the deadline. It asks
+        again soon at first, then less often (POLL): most of what a step waits for is there within
+        a few hundredths of a second of the click before it, and a quarter-second between every two
+        looks was 4 of the 6 s that browsers.walk's three steps took."""
+        end = time.monotonic() + timeout
+        last: object = None
+        pauses = iter(POLL)
+        pause = POLL[-1]
+        while True:
+            try:
+                last = fn()
+                if last:
+                    return last
+            except WebDriverError as e:
+                if e.error == "invalid session id":  # the browser is gone: nothing comes of waiting
+                    raise
+                last = e
+            if time.monotonic() > end:
+                raise StepFailed(f"{what}: not within {timeout:g} s (last: {str(last)[:200]})")
+            pause = next(pauses, pause)
+            time.sleep(pause)
+
+    def find(self, css: str, within: str | None = None, timeout: float = 15) -> dict:
+        return self.wait(f"{css} shown", lambda: self.d.js(FIND, css, within), timeout)
+
+    def text(self, css: str, within: str | None = None) -> str | None:
+        return self.d.js(TEXT, css, within)
+
+    def text_is(self, css: str, want: str, within: str | None = None, timeout: float = 15) -> None:
+        self.wait(f"{css} reads {want!r}", lambda: self.text(css, within) == want, timeout)
+
+    def click(self, css: str, within: str | None = None, timeout: float = 15) -> None:
+        def go():
+            el = self.d.js(FIND, css, within)
+            if not el:
+                return False
+            try:
+                self.d.click_el(el)
+                return True
+            except WebDriverError as e:
+                if e.error in ("element click intercepted", "element not interactable", "stale element reference"):
+                    return False
+                raise
+        self.wait(f"click {css}", go, timeout)
+
+    def fill(self, css: str, value: str, within: str | None = None, secret: bool = False, timeout: float = 5) -> None:
+        """Replaces a field's text as a person does: select all, delete, type. (WebDriver's own clear
+        fires no `input` event, so the app's state kept the old text.) A `secret` value isn't named
+        in a failure, which goes to the record."""
+        el = self.find(css, within)
+        self.d.click_el(el)
+        self.d.keys(f"{self.mod}+a", "Backspace")
+        if value:
+            self.d.send(el, value)
+        said = "what was typed" if secret else repr(value)
+        self.wait(f"{css} reads {said}", lambda: self.d.js("return arguments[0].value", el) == value, timeout)
+
+    def choose(self, select_css: str, value: str, within: str | None = None) -> None:
+        """Picks an option of a `<select>` as a person does: the select, then the option."""
+        css = f"{within} {select_css}" if within else select_css
+        self.click(select_css, within)
+        # An option of a closed list has no box of its own: found without FIND's check (and, as
+        # FIND does, in an element's shadow root too: the agent panel's provider is <salsa-agent>'s).
+        option = self.d.js(DEEP + "return all(arguments[0], arguments[1])[0] ?? null;", f'{select_css} option[value="{value}"]', within)
+        if not option:
+            raise StepFailed(f"{css} has no option {value}")
+        self.d.click_el(option)
+        self.wait(f"{css} is {value}", lambda: self.d.js(DEEP + "return all(arguments[0], arguments[1])[0]?.value;", select_css, within) == value, 5)
+
+    def hook(self, which: str | None, member: str, *args):
+        has, answer = self.d.js(HOOK, which, member, list(args))
+        if not has:
+            self.d.js(hook_script())
+            has, answer = self.d.js(HOOK, which, member, list(args))
+        return answer
+
+    def nav(self, name: str) -> None:
+        self.click(tid(f"app-nav-{name}"))
+
+    def reload(self) -> None:
+        """The page loaded again where it is. The app's routes drop `?transport=` (the page reads it
+        once, at load), so a forced one goes back on, or the later steps' sessions would race."""
+        url = self.d.current_url()
+        if self.transport:
+            u = urllib.parse.urlsplit(url)
+            query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if k != "transport"]
+            url = u._replace(query=urllib.parse.urlencode(query + [("transport", self.transport)])).geturl()
+        self.d.goto(url)
+
+    # The record.
+    def step(self, key: str, fn) -> bool:
+        t0 = time.monotonic()
+        # When it ran, by the wall clock: `local --nodes` names the nodes the front sent its
+        # connections to then, when it failed (tools/harness/cluster nodes-during).
+        since = time.time()
+        try:
+            detail = fn() or ""
+            ok = True
+        except StepFailed as e:
+            ok, detail = False, str(e)
+        except WebDriverError as e:
+            ok, detail = False, f"WebDriver {e}"
+            if e.error == "invalid session id":
+                self.lost = True
+                detail = ("the browser's WebDriver session ended under the step (the browser, or a process of "
+                          "its, quit or crashed); the steps after it weren't run")
+        except Exception as e:  # noqa: BLE001: a step's bug is the walk's, recorded and shown
+            ok, detail = False, f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        entry = {"step": key, "ok": ok, "detail": detail, "seconds": round(time.monotonic() - t0, 1),
+                 "from": round(since, 3), "to": round(time.time(), 3)}
+        if not ok and self.shots is not None and not self.lost:
+            try:
+                self.shots.mkdir(parents=True, exist_ok=True)
+                shot = self.shots / f"{key}.png"
+                shot.write_bytes(self.d.screenshot())
+                entry["screenshot"] = str(shot)
+            except Exception:  # noqa: BLE001
+                pass
+        # The next step starts outside full screen, whatever this one left.
+        if not self.lost:
+            try:
+                self.d.js("if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});")
+            except WebDriverError:
+                pass
+        self.steps.append(entry)
+        print(f"walk: {self.a.browser} {key}: {'ok' if ok else 'FAILED'}{(' · ' + detail) if detail else ''}", file=sys.stderr, flush=True)
+        return ok
+
+    # Helpers of several steps.
+    def open_target(self, name: str, timeout: float = 30) -> str:
+        """Opens target `name` from home, and waits for its panel to read Open: the panel's selector."""
+        self.nav("targets")
+        self.fill(tid("salsa-targets-search"), name)
+        self.click(tid(f"salsa-target-{name}"))
+        p = tid(f"app-panel-{name}")
+        self.text_is(tid("app-session-status"), "Open", within=p, timeout=timeout)
+        return p
+
+    def clip_field(self) -> dict:
+        """A field of the walk's own on the page, for this computer's clipboard: `walk-clip`."""
+        return self.d.js("""const t = document.createElement('textarea'); t.id = 'walk-clip';
+            t.style.cssText = 'position:fixed;left:8px;bottom:8px;width:240px;height:40px;z-index:99999';
+            document.body.append(t); return t;""")
+
+    def local_copy(self, text: str) -> None:
+        """Puts `text` on this computer's clipboard as a person does: typed into a field of the page,
+        selected, and copied with the copy keys. The field is the walk's, and goes after."""
+        el = self.clip_field()
+        self.d.send(el, text)
+        self.d.click_el(el)
+        self.d.keys(f"{self.mod}+a", f"{self.mod}+c")
+        self.d.js("document.getElementById('walk-clip').remove()")
+
+    def local_paste(self) -> str:
+        """What this computer's clipboard holds, pasted with the paste keys into a field of the page."""
+        el = self.clip_field()
+        self.d.click_el(el)
+        self.d.keys(f"{self.mod}+v")
+        time.sleep(0.3)
+        return self.d.js("const t = document.getElementById('walk-clip'); const v = t.value; t.remove(); return v;")
+
+    def path_of(self, which: str, desktop: bool) -> dict:
+        net = self.hook(which, "net") or {}
+        p = {"transport": net.get("transport"), "details_transport": self.d.js("return document.querySelector(arguments[0])?.textContent ?? null", f"{tid(which)} {tid('app-details-transport')}")}
+        if desktop:
+            stats = self.hook(which, "desktopStats") or {}
+            p["egress"] = stats.get("egress")
+            p["mode"] = self.hook(which, "desktopMode")
+            p["surface"] = stats.get("surface")
+            if stats.get("passthrough"):
+                p["codecs"] = stats["passthrough"].get("codecs")
+        return p
+
+    def desktop_center(self, which: str) -> tuple[float, float]:
+        box = self.d.js(f"const r = document.querySelector(arguments[0] + ' {tid('app-session-desktop')}').getBoundingClientRect();"
+                        " return [r.left + r.width / 2, r.top + r.height / 2];", which)
+        return box[0], box[1]
+
+    def desktop_typed_and_pasted(self, which: str) -> str:
+        """Types into the desktop, and pastes this computer's clipboard with the paste keys: the keys
+        and the text the page sent."""
+        drawn = lambda: self.d.js(f"return document.querySelector(arguments[0] + ' {tid('app-session-desktop')}').size !== null", tid(which))
+        self.wait("the desktop's first picture", drawn, 60)
+        x, y = self.desktop_center(tid(which))
+        self.d.click_at(x, y)
+        before = len(self.hook(which, "desktopKeys") or [])
+        self.d.type_text("walk")
+        self.wait("the desktop's keys sent", lambda: len(self.hook(which, "desktopKeys") or []) >= before + 8, 10)
+        sent_before = (self.hook(which, "desktopClipboard") or {}).get("sent", 0)
+        word = f"walk{secrets.token_hex(3)}"
+        self.local_copy(word)
+        self.d.click_at(x, y)
+        self.d.keys(f"{self.mod}+v")
+        self.wait("the pasted text sent to the desktop", lambda: (self.hook(which, "desktopClipboard") or {}).get("sent", 0) > sent_before, 10)
+        # A drag (a window's title bar on a person's desktop): the button held from the press,
+        # through the move, to the release.
+        sent = lambda: (self.hook(which, "desktopPointer") or {}).get("sent", [])
+        seq = max((p["seq"] for p in sent()), default=-1)
+        self.d.drag(x - 60, y - 30, x + 60, y + 30)
+        drag = lambda: [p["buttons"] & 1 for p in sent() if p["seq"] > seq]
+        try:
+            self.wait("the drag sent to the desktop", lambda: dragged(drag()), 10)
+        except StepFailed as e:
+            raise StepFailed(f"{e}: the left button in each pointer sent since the press, {drag()}, "
+                             "doesn't end in a press, held as it moved, and a release") from None
+        return "keys, a paste and a drag sent"
+
+    def desktop_shown_well(self, which: str) -> str:
+        """The session's Details (its transport, its egress, its display), and no error on the
+        session: a display that failed (no WebGL2, a decoder lost) says so there."""
+        details = {k: self.d.js("return document.querySelector(arguments[0])?.textContent ?? null", f"{tid(which)} {tid(f'app-details-{k}')}")
+                   for k in ("transport", "egress", "display")}
+        error = self.d.js("const e = document.querySelector(arguments[0]); return e && !e.hidden ? e.textContent : null",
+                          f"{tid(which)} {tid('app-session-error')}")
+        if error:
+            raise StepFailed(f"the session says {error!r}")
+        if not details["egress"] or details["display"] in (None, "", "—"):
+            raise StepFailed(f"the session's Details show no picture: {details}")
+        return f"Details: {details['transport']}, {details['egress']}, {details['display']}"
+
+    # The steps.
+    def sign_in(self) -> str:
+        self.d.goto(f"{self.server}/app/")
+        self.click(tid("app-sign-in-oidc"), timeout=30)
+        user = self.wait("the identity provider's form", lambda: self.d.js(FIND, "input[name=username], input[name=login]", None), 30)
+        # Each field clicked and typed into, as a person does, and read back before the form is sent:
+        # Safari's element send (WebDriver's Element Send Keys) once lost a key in Cognito's email
+        # field, which then answered "User does not exist".
+        for el, value, secret in ((user, self.a.user, False), (self.find("input[name=password]"), Path(self.a.password_file).read_text().strip(), True)):
+            self.d.click_el(el)
+            self.d.type_text(value)
+            got = self.d.js("return arguments[0].value", el)
+            if got != value:
+                raise StepFailed(f"the identity provider's {'password' if secret else 'email'} field reads "
+                                 f"{'something else' if secret else repr(got)} after typing {'it' if secret else repr(value)}")
+        self.click("input[name=signInSubmitButton], button[type=submit], input[type=submit]")
+        self.text_is(tid("app-user-menu"), self.a.user, timeout=30)
+        if self.transport:
+            # The provider sends the browser back to the bare /app/: the page loaded again with the query.
+            self.d.goto(self.app)
+            self.text_is(tid("app-user-menu"), self.a.user, timeout=30)
+            return f"as {self.a.user}, with ?transport={self.transport}"
+        return f"as {self.a.user}"
+
+    def ssh(self) -> str:
+        p = self.open_target(self.a.ssh)
+        which = f"app-panel-{self.a.ssh}"
+        self.wait("the shell's prompt", lambda: "$" in (self.hook(which, "terminalText") or ""), 20)
+        self.click(tid("app-session-terminal"), within=p)
+        command, want = marker(self.rng)
+        self.d.type_text(command)
+        self.d.keys("Enter")
+        lines = lambda: (self.hook(which, "terminalSnapshot") or {}).get("lines", [])
+        self.wait(f"the output {want}", lambda: want in lines(), 15)
+        self.ssh_marker = want
+        self.paths["ssh"] = self.path_of(which, False)
+        return f"typed {command!r}, read {want}"
+
+    def copy(self) -> str:
+        which = f"app-panel-{self.a.ssh}"
+        want = self.ssh_marker or ""
+        if not want:
+            raise StepFailed("no SSH session from the step before")
+        snap = self.hook(which, "terminalSnapshot")
+        row = max(i for i, l in enumerate(snap["lines"]) if l == want)
+        a = self.hook(which, "cellCenter", 0, row)
+        b = self.hook(which, "cellCenter", len(want) - 1, row)
+        self.d.drag(a["x"] - 3, a["y"], b["x"] + 3, b["y"])
+        self.wait("the terminal's selection", lambda: self.hook(which, "selection") == want, 5)
+        got = self.local_paste()
+        if got != want:
+            raise StepFailed(f"selected {want!r}; this computer's clipboard pasted {got!r}")
+        return f"selected {want} with the mouse; pasted it here"
+
+    def paste(self) -> str:
+        which = f"app-panel-{self.a.ssh}"
+        p = tid(which)
+        word = f"pasted-{secrets.token_hex(3)}"
+        self.local_copy(word)
+        self.click(tid("app-session-terminal"), within=p)
+        self.d.type_text("echo ")
+        self.d.keys(f"{self.mod}+v")
+        self.d.keys("Enter")
+        lines = lambda: (self.hook(which, "terminalSnapshot") or {}).get("lines", [])
+        self.wait(f"the output {word}", lambda: word in lines(), 10)
+        return f"pasted {word} into echo"
+
+    def desktop(self, key: str, name: str) -> str:
+        p = self.open_target(name, timeout=60)
+        which = f"app-panel-{name}"
+        out = self.desktop_typed_and_pasted(which)
+        self.paths[key] = self.path_of(which, True)
+        return f"{out}; {self.desktop_shown_well(which)}"
+
+    def fullscreen(self) -> str:
+        which = f"app-panel-{self.a.rdp}"
+        p = tid(which)
+        if not self.d.js(FIND, tid("app-session-status"), p):
+            self.open_target(self.a.rdp, timeout=60)
+        self.click(tid(f"app-tab-{self.a.rdp}"))
+        self.click(tid("app-session-fullscreen"), within=p)
+        self.wait("the session in full screen", lambda: self.d.js("return document.fullscreenElement !== null"), 5)
+        kb = self.hook(which, "desktopKeyboard") or {}
+        # The escape chord leaves full screen, and gives the keyboard back.
+        self.d.keys("Control+Alt+Shift+Enter")
+        self.wait("full screen left", lambda: self.d.js("return document.fullscreenElement === null"), 5)
+        return f"keyboard lock: {kb.get('lock')}"
+
+    def recording(self) -> str:
+        want = self.ssh_marker
+        if not want:
+            raise StepFailed("no SSH session from the step before")
+        # The tab's close button, as a person closes it.
+        self.click(tid(f"app-tab-close-{self.a.ssh}"))
+        self.nav("recordings")
+        link = self.wait("the SSH session's recording", lambda: self.d.js(
+            """const table = document.querySelector('salsa-recordings')?.shadowRoot?.querySelector('[data-testid="salsa-recordings-table"]');
+               for (const tr of table ? table.querySelectorAll('tbody tr') : []) {
+                 if (tr.textContent.includes(arguments[0])) return tr.querySelector('[data-testid^="salsa-recording-"]'); }
+               return null;""", self.a.ssh), 15)
+        self.d.click_el(link)
+        self.text_is(tid("app-player-state"), "Ready", timeout=20)
+        self.choose(tid("app-player-speed"), "16")
+        self.click(tid("app-player-toggle"))
+        self.text_is(tid("app-player-state"), "Ended", timeout=60)
+        text = self.hook("app-player-element", "playerText") or ""
+        if want not in text:
+            raise StepFailed(f"the newest {self.a.ssh} recording played to its end without {want}")
+        return f"played at 16×; it shows {want}"
+
+    def admin_target(self) -> str:
+        host, port, user, pin = self.a.connection.split(",")
+        name = f"walk-{self.a.browser}-{secrets.token_hex(2)}"
+        self.nav("admin")
+        self.click(tid("app-admin-add"))
+        for path, value in (("name", name), ("address.host", host), ("address.port", port), ("user", user),
+                            ("host_trust.sha256", pin), ("roles", self.a.role)):
+            self.fill(tid(f"admin-field-{path}"), value)
+        self.click(tid("app-admin-save"))
+        self.text_is(tid("app-admin-status"), f"Saved {name}", timeout=15)
+        # It is on home, then gone again.
+        self.nav("targets")
+        self.fill(tid("salsa-targets-search"), name)
+        self.find(tid(f"salsa-target-{name}"))
+        self.nav("admin")
+        # Delete is in the row's menu.
+        self.click(tid(f"app-admin-actions-{name}"))
+        self.click(tid(f"app-admin-delete-{name}"))
+        self.click(tid("app-admin-delete-confirm"))
+        # The row's name, not its Delete: the menu hides Delete as it closes, before the server has
+        # deleted anything.
+        self.wait(f"{name} gone from the list", lambda: not self.d.js(FIND, tid(f"app-admin-target-{name}"), None), 15)
+        return f"added {name} (SSH), saw it on home, deleted it"
+
+    def admin_roles(self) -> str:
+        role = f"walk-{self.a.browser}"
+        self.nav("users")
+        row = self.wait(f"{self.a.person} in People", lambda: self.d.js(
+            """for (const tr of document.querySelectorAll('[data-testid="app-admin-users-table"] tr')) {
+                 if (tr.textContent.includes(arguments[0])) return tr.querySelector('a'); }
+               return null;""", self.a.person), 15)
+        self.d.click_el(row)
+        roles = tid("app-admin-user-roles")
+        self.find(tid("app-admin-user-form"))
+        value = lambda: self.d.js("return document.querySelector(arguments[0]).value", roles)
+        # Their roles without the walk's (a walk that failed half-way may have left it).
+        was = ", ".join(r for r in (x.strip() for x in value().split(",")) if r and r != role)
+        self.fill(roles, ", ".join(r for r in (was, role) if r))
+        self.click(tid("app-admin-user-save"))
+        self.text_is(tid("app-admin-user-status"), "Saved")
+        self.reload()
+        self.find(tid("app-admin-user-form"))
+        self.wait(f"after a reload, the roles with {role}", lambda: role in value(), 10)
+        # Back as it was, so that the walk runs again the same.
+        self.fill(roles, was)
+        self.click(tid("app-admin-user-save"))
+        self.text_is(tid("app-admin-user-status"), "Saved")
+        self.reload()
+        self.find(tid("app-admin-user-form"))
+        self.wait(f"after a reload, the roles without {role}", lambda: role not in value(), 10)
+        return f"gave {self.a.person} {role}, and took it back"
+
+    def ensure_provider(self) -> None:
+        self.nav("agents")
+        self.click(tid("app-agents-nav-providers"))
+        if self.wait("the providers", lambda: self.d.js(FIND, tid(f"app-providers-name-{PROVIDER}"), None)
+                     or self.d.js(FIND, tid("app-providers-empty"), None) or self.d.js(FIND, tid("app-providers-table"), None), 15) \
+                and self.d.js(FIND, tid(f"app-providers-name-{PROVIDER}"), None):
+            return
+        self.click(tid("app-providers-add"))
+        dialog = tid("app-providers-edit-dialog")
+        self.fill(tid("app-providers-edit-name"), PROVIDER, dialog)
+        self.fill(tid("app-providers-edit-url"), self.a.provider_url, dialog)
+        self.fill(tid("app-providers-edit-roles"), self.a.role, dialog)
+        self.fill(tid("app-providers-edit-key"), Path(self.a.provider_key_file).read_text().strip(), dialog, secret=True)
+        self.click(tid("app-providers-save"), dialog)
+        self.text_is(tid("app-providers-status"), f"Set up {PROVIDER}.")
+
+    def agent(self) -> str:
+        if not self.a.provider_url:
+            raise StepFailed("no --provider-url")
+        self.ensure_provider()
+        name = self.a.vnc
+        p = self.open_target(name, timeout=60)
+        # The panel stays open for a target whose agent runs, as it does after a walk that failed.
+        button = self.find(tid("app-session-agent"), p)
+        if self.d.js("return arguments[0].getAttribute('aria-expanded')", button) != "true":
+            self.click(tid("app-session-agent"), within=p)
+        agent = f"{p} {tid('app-agent-panel')}"
+        self.wait("the agent panel's task, or its run", lambda: self.d.js(FIND, tid("salsa-agent-task"), agent)
+                  or self.d.js(FIND, tid("salsa-agent-stop"), agent) or self.d.js(FIND, tid("salsa-agent-again"), agent), 20)
+        if self.d.js(FIND, tid("salsa-agent-stop"), agent):
+            self.click(tid("salsa-agent-stop"), agent)
+            self.text_is(tid("salsa-agent-status"), "Stopped.", agent, timeout=20)
+        if self.d.js(FIND, tid("salsa-agent-again"), agent):
+            self.click(tid("salsa-agent-again"), agent)
+        self.find(tid("salsa-agent-task"), agent, timeout=20)
+        if self.d.js(FIND, tid("salsa-agent-provider"), agent):
+            self.choose(tid("salsa-agent-provider"), PROVIDER, agent)
+        self.fill(tid("salsa-agent-task"), "Look at the screen", agent)
+        self.click(tid("salsa-agent-start"), agent)
+        # The model's first answer is a screenshot; its second waits (the provider holds it).
+        # The panel is <salsa-agent>: its steps are in its shadow root.
+        self.wait("its second action (the screenshot, after opening the desktop)", lambda: self.d.js(
+            DEEP + "return all(arguments[0], arguments[1]).length >= 2;", tid("salsa-agent-step-action"), agent), 60)
+        handle = self.wait("the agent's session", lambda: self.d.js(
+            DEEP + "return all(arguments[0], arguments[1])[0]?.querySelector('.text')?.textContent;",
+            tid("salsa-agent-step-session"), agent), 15)
+        self.click(tid("salsa-agent-pause"), agent)
+        self.text_is(tid("salsa-agent-status"), "Paused.", agent)
+        self.click(tid("salsa-agent-take-over"), agent)
+        w = tid(f"app-panel-join.{handle}")
+        self.text_is(tid("app-lease-state"), "You are in control.", w, timeout=30)
+        which = f"app-panel-join.{handle}"
+        self.wait("the desktop's first picture", lambda: self.d.js(
+            f"return document.querySelector(arguments[0] + ' {tid('app-session-desktop')}').size !== null", w), 30)
+        x, y = self.desktop_center(w)
+        self.d.click_at(x, y)
+        before = len(self.hook(which, "desktopKeys") or [])
+        self.d.type_text("mine")
+        self.wait("the keys sent in the agent's session", lambda: len(self.hook(which, "desktopKeys") or []) >= before + 8, 10)
+        self.click(tid("app-lease-hand-back"), w)
+        self.text_is(tid("app-lease-state"), "The agent is in control.", w)
+        self.click(tid(f"app-tab-{name}"))
+        self.click(tid("salsa-agent-stop"), agent)
+        self.text_is(tid("salsa-agent-status"), "Stopped.", agent, timeout=20)
+        return f"ran on {name}, paused, took over (typed), handed back, stopped"
+
+    def run(self, only: list[str]) -> None:
+        plan = {
+            "sign_in": self.sign_in, "ssh": self.ssh, "copy": self.copy, "paste": self.paste,
+            "vnc": lambda: self.desktop("vnc", self.a.vnc), "rdp": lambda: self.desktop("rdp", self.a.rdp),
+            "fullscreen": self.fullscreen, "recording": self.recording, "admin_target": self.admin_target,
+            "admin_roles": self.admin_roles, "agent": self.agent,
+        }
+        for key in STEPS:
+            if (only and key not in only) or key in self.skipped:
+                continue
+            ok = self.step(key, plan[key])
+            if (key == "sign_in" and not ok) or self.lost:
+                break
+
+
+def server_version(w: "Walk") -> dict:
+    """The server's /version, as the browser fetches it (this machine may not trust or reach the
+    server as the browser does); from here when the browser isn't on the server's page."""
+    if w.lost:
+        return {}
+    try:
+        if w.d.current_url().startswith(w.server + "/"):
+            v = w.d.js("return fetch('/version').then(r => r.json()).catch(() => null)")
+            if isinstance(v, dict):
+                return v
+        return json.loads(urllib.request.urlopen(f"{w.server}/version", timeout=10).read())
+    except Exception as e:  # noqa: BLE001: the server's version is a nicety of the record
+        print(f"walk: the server's /version: {e}", file=sys.stderr)
+        return {}
+
+
+def cmd_run(a: argparse.Namespace) -> int:
+    for s in STOP_SIGNALS:
+        signal.signal(s, on_stop)
+    d = Driver(a.webdriver, a.webdriver_host, Path(a.session_file) if a.session_file else None)
+    t0 = dt.datetime.now(dt.timezone.utc)
+    record: dict = {}
+    # A stop while the session starts waits for it: it is then ended, not left behind unnamed.
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        caps = d.start(a.browser)
+        try:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)  # a stop held until now raises here
+            print(f"walk: {a.browser} {caps.get('browserVersion')}: WebDriver session {d.sid}", file=sys.stderr, flush=True)
+            rect = d.window(a.width, a.height)
+            w = Walk(a, d)
+            for key, why in w.skipped.items():
+                print(f"walk: {a.browser} {key}: skipped · {why}", file=sys.stderr, flush=True)
+            w.run([s for s in (a.steps or "").split(",") if s])
+            version = server_version(w)
+            ua = None if w.lost else d.js("return navigator.userAgent")
+            record = {
+                "browser": a.browser, "browser_name": NAMES[a.browser],
+                "browser_version": caps.get("browserVersion"), "platform": caps.get("platformName"), "system": a.system,
+                "user_agent": ua, "window": {"width": rect.get("width"), "height": rect.get("height")},
+                "server": w.server, "server_commit": version.get("commit"), "started": t0.isoformat(timespec="seconds"),
+                "steps": w.steps, "paths": w.paths,
+                **({"transport": a.transport} if a.transport else {}),
+                **({"skipped": w.skipped} if w.skipped else {}),
+            }
+        finally:
+            # Nothing cuts the session's end short: a stop from here on is too late to matter.
+            for s in STOP_SIGNALS:
+                signal.signal(s, signal.SIG_IGN)
+            if not a.keep:
+                d.quit()
+    except Stopped as e:
+        print(f"walk: stopped ({e}); the browser's session is ended", file=sys.stderr, flush=True)
+        return 128 + e.signum
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
+    text = json.dumps(record, indent=2) + "\n"
+    if a.out:
+        Path(a.out).write_text(text)
+    else:
+        sys.stdout.write(text)
+    passed, run = summary_of(record)
+    print(f"walk: {a.browser} {record['browser_version']}: {passed} of {run} steps passed", file=sys.stderr)
+    return 0 if passed == run else 1
+
+
+def records_of(files: list[str]) -> list[dict]:
+    """The records in these files: each is one record (what `run` writes) or a list of them (the
+    docs' browser-matrix.json)."""
+    out: list[dict] = []
+    for f in files:
+        v = json.loads(Path(f).read_text())
+        for r in v if isinstance(v, list) else [v]:
+            if not isinstance(r, dict) or "browser" not in r or "steps" not in r:
+                raise SystemExit(f"walk: {f}: not a walk's record (or a list of them)")
+            out.append(r)
+    return out
+
+
+def latest_per_browser(records: list[dict]) -> list[dict]:
+    """One record per browser: a later one replaces an earlier one in its place. So a browser
+    walked again, added to the docs' combined file, replaces its column there."""
+    out: dict[str, dict] = {}
+    for r in records:
+        out[r["browser"]] = r
+    return list(out.values())
+
+
+def cmd_table(a: argparse.Namespace) -> int:
+    records = latest_per_browser(records_of(a.records))
+    if a.combined:
+        Path(a.combined).write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n")
+    sys.stdout.write(table(records))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="walk", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="walk the app in one browser")
+    r.add_argument("--server", required=True, help="Salsa's address, https://HOST:PORT")
+    r.add_argument("--webdriver", required=True, help="the browser's WebDriver server, http://127.0.0.1:PORT")
+    r.add_argument("--webdriver-host", help="the Host header it expects, when reached through a tunnel (geckodriver's own address)")
+    r.add_argument("--browser", required=True, choices=BROWSERS)
+    r.add_argument("--system", default="", help="the client's system, for the record: `Windows Server 2025 (10.0.26100.1)`")
+    r.add_argument("--user", required=True, help="an admin's email, who signs in through the server's OIDC provider")
+    r.add_argument("--password-file", required=True, help="their password at the provider")
+    r.add_argument("--person", default="pat@example.test", help="whose roles the admin changes (someone who has signed in)")
+    r.add_argument("--role", default="lab", help="the role of the targets, and of the walk's provider and connection")
+    r.add_argument("--ssh", default="pair-ssh")
+    r.add_argument("--vnc", default="pair-vnc")
+    r.add_argument("--rdp", default="pair-rdp")
+    r.add_argument("--connection", default="", help="the SSH connection the admin adds: HOST,PORT,USER,SHA256-PIN")
+    r.add_argument("--provider-url", default="", help="the walk's model (checks/app/vendor.py), as the server reaches it")
+    r.add_argument("--provider-key-file", default="")
+    r.add_argument("--steps", help=f"only these, comma-separated: {','.join(STEPS)}")
+    r.add_argument("--skip", action="append", metavar="STEP=WHY", default=[],
+                   help="a step this browser can't do where it runs, and why: not run, and the record and its table say so")
+    r.add_argument("--transport", choices=["webtransport", "wss"],
+                   help="the page's ?transport=: every session takes this one, with no race (and no fallback)")
+    r.add_argument("--width", type=int, default=1280)
+    r.add_argument("--height", type=int, default=900)
+    r.add_argument("--out", help="the record (default: stdout); failed steps' screenshots go beside it")
+    r.add_argument("--keep", action="store_true", help="leave the browser open")
+    r.add_argument("--session-file", help="holds the WebDriver session's id while it is open; a walk "
+                   "killed before it ended its session has it ended by the next walk given this file")
+    t = sub.add_parser("table", help="the docs' table from records")
+    t.add_argument("records", nargs="+", help="each a record `run` wrote, or a list of them (docs/reports/browser-matrix.json)")
+    t.add_argument("--combined", help="also write the records, in this order, as one list (the docs' browser-matrix.json)")
+    a = p.parse_args(argv)
+    if a.cmd == "run":
+        # A step misnamed would run nothing, and "0 of 0 passed" is a pass.
+        unknown = [s for s in (a.steps or "").split(",") if s and s not in STEPS]
+        if unknown or (a.steps is not None and not any(s for s in a.steps.split(","))):
+            p.error(f"--steps: {', '.join(unknown) or 'none'}: the steps are {','.join(STEPS)}")
+        bad = [s for s in a.skip if s.partition("=")[0] not in STEPS or not s.partition("=")[2].strip()]
+        if bad:
+            p.error(f"--skip: {', '.join(bad)}: STEP=WHY, with a step of {','.join(STEPS)} and a reason")
+    return cmd_run(a) if a.cmd == "run" else cmd_table(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

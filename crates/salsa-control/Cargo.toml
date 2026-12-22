@@ -1,0 +1,59 @@
+[package]
+name = "salsa-control"
+description = "Control v0: the store (SQLite, or Postgres), the target inventory, users and role grants, login sessions and the OIDC client"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Guacamole's encrypted JSON: AES-128-CBC under the shared key.
+aes = { version = "0.9", features = ["zeroize"] }
+anyhow.workspace = true
+base64.workspace = true
+bytes.workspace = true
+cbc = { version = "0.2", features = ["alloc", "zeroize"] }
+fallible-iterator.workspace = true
+cedar-policy.workspace = true
+# Cedar's evaluation needs 100 KiB of free stack, or it skips a policy: decisions run on a stack
+# of their own when the caller's is short.
+stacker = "0.1.25"
+getrandom.workspace = true
+http-body-util.workspace = true
+miette.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+postgres-protocol.workspace = true
+quick-xml.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+salsa-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+url.workspace = true
+# The ceremonies' state is held in the store between a ceremony's two requests, which may reach
+# two nodes: the store is the server's, never the browser's.
+webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
+webpki-roots.workspace = true
+# The store's TLS certificate's signature algorithm, for a SCRAM login bound to the channel.
+x509-parser.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[features]
+# Lets other crates' tests sign tickets with arbitrary claims (Tickets::sign_claims). Never on in
+# a build of the salsa binary: only salsa-edge's dev-dependencies turn it on.
+test-support = []
+
+[dev-dependencies]
+rcgen.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
