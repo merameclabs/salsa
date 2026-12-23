@@ -792,6 +792,7 @@ pub async fn run(opts: &Options) -> Result<(Value, bool)> {
             egress: opts.egress,
             audio: None,
             pack: None,
+            video: None,
         })
         .await?;
     let events = std::fs::File::create(opts.out.join("events.jsonl"))?;

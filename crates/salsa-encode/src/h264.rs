@@ -110,6 +110,8 @@ impl H264 {
             .average_qp()
             .map_err(|e| format!("reading the QP: {e}"))?;
         Ok(Some(AccessUnit {
+            codec: key.then(|| codec_string(&data)).flatten(),
+            droppable: !key && salsa_h264::nal::droppable(&data),
             data,
             key,
             layer,

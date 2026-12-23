@@ -3,6 +3,7 @@
 use crate::DecodeError;
 use crate::message::{self, MessageWriter, put, read_message, required};
 use crate::terminal::{Theme, cell_px_value, theme_value};
+use crate::video::VideoCodecs;
 use zeroize::Zeroizing;
 
 /// Control message type numbers.
@@ -225,6 +226,12 @@ pub struct Open {
     /// `zstd` alone; any other value is `invalid_value`. With it, a desktop session's channel 16
     /// may carry `Packed` messages (§6b). Terminal sessions ignore it.
     pub pack: Option<Pack>,
+    /// Tag 12, optional: the codecs this viewer decodes the gateway's video with
+    /// ([`VideoCodecs`]: `av1`, `vp9`, `h264`, in that order, none twice; any other value is
+    /// `invalid_value`). A desktop session's V is one of them, and a viewer that decodes none
+    /// the server makes is served rects (or, on an rdp desktop, refused). Without the field,
+    /// `h264` alone. Terminal sessions ignore it.
+    pub video: Option<VideoCodecs>,
 }
 
 /// How a viewer takes channel 16's codec payloads packed (`Open.pack`, `Join.pack` and
@@ -299,7 +306,7 @@ pub const MAX_DESKTOP_SCALE: u16 = 500;
 /// `Resume.egress`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Egress {
-    /// The gateway's H.264 stream, on channel 17 (`video/0`). The default.
+    /// The gateway's video stream, on channel 17 (`video/0`). The default.
     #[default]
     V,
     /// The lossless display stream, on channel 16 (`display/0`).
@@ -685,6 +692,7 @@ pub enum ControlMessage {
         egress: Option<Egress>,
         audio: Option<AudioCodec>,
         pack: Option<Pack>,
+        video: Option<VideoCodecs>,
     },
     /// Server → client: joined, on `channel`, in slot `viewer_id`, with `role`. Tags 1–4 are
     /// required. Tag 5 `recording`, optional: the id of the joined session's recording when it
@@ -712,6 +720,7 @@ pub enum ControlMessage {
         display_seq: Option<u64>,
         audio: Option<AudioCodec>,
         pack: Option<Pack>,
+        video: Option<VideoCodecs>,
     },
     /// Server → client: resumed on `channel`, keeping `role`. Tags 1–3 are required. Tag 4
     /// `display_seq`, optional, at least 1: the attachment continues the display
@@ -857,6 +866,9 @@ impl ControlMessage {
                 if let Some(pack) = o.pack {
                     w.string(11, pack.as_str());
                 }
+                if let Some(video) = o.video {
+                    w.strings(12, &video.names());
+                }
             }
             Self::Opened {
                 session_id,
@@ -882,6 +894,7 @@ impl ControlMessage {
                 egress,
                 audio,
                 pack,
+                video,
             } => {
                 w.string(1, session_id);
                 if let Some(egress) = egress {
@@ -892,6 +905,9 @@ impl ControlMessage {
                 }
                 if let Some(pack) = pack {
                     w.string(4, pack.as_str());
+                }
+                if let Some(video) = video {
+                    w.strings(5, &video.names());
                 }
             }
             Self::Joined {
@@ -917,6 +933,7 @@ impl ControlMessage {
                 display_seq,
                 audio,
                 pack,
+                video,
             } => {
                 w.string(1, session_id)
                     .string(2, viewer_id)
@@ -932,6 +949,9 @@ impl ControlMessage {
                 }
                 if let Some(pack) = pack {
                     w.string(7, pack.as_str());
+                }
+                if let Some(video) = video {
+                    w.strings(8, &video.names());
                 }
             }
             Self::Resumed {
@@ -1100,6 +1120,7 @@ impl ControlMessage {
                 let (mut target, mut cols, mut rows) = (None, None, None);
                 let (mut theme, mut cell_px, mut egress, mut size) = (None, None, None, None);
                 let (mut keyboard, mut audio, mut scale, mut pack) = (None, None, None, None);
+                let mut video = None;
                 for field in fields {
                     let (tag, raw) = field?;
                     match tag {
@@ -1114,6 +1135,7 @@ impl ControlMessage {
                         9 => put(&mut audio, raw, audio_value)?,
                         10 => put(&mut scale, raw, desktop_scale)?,
                         11 => put(&mut pack, raw, pack_value)?,
+                        12 => put(&mut video, raw, video_value)?,
                         _ => {}
                     }
                 }
@@ -1129,6 +1151,7 @@ impl ControlMessage {
                     audio,
                     scale,
                     pack,
+                    video,
                 }))
             }
             msg_type::OPENED => {
@@ -1150,6 +1173,7 @@ impl ControlMessage {
             }
             msg_type::JOIN => {
                 let (mut id, mut egress, mut audio, mut pack) = (None, None, None, None);
+                let mut video = None;
                 for field in fields {
                     let (tag, raw) = field?;
                     match tag {
@@ -1157,6 +1181,7 @@ impl ControlMessage {
                         2 => put(&mut egress, raw, egress_value)?,
                         3 => put(&mut audio, raw, audio_value)?,
                         4 => put(&mut pack, raw, pack_value)?,
+                        5 => put(&mut video, raw, video_value)?,
                         _ => {}
                     }
                 }
@@ -1165,6 +1190,7 @@ impl ControlMessage {
                     egress,
                     audio,
                     pack,
+                    video,
                 })
             }
             msg_type::JOINED => {
@@ -1192,7 +1218,7 @@ impl ControlMessage {
             msg_type::RESUME => {
                 let (mut id, mut viewer, mut last, mut egress, mut seq) =
                     (None, None, None, None, None);
-                let (mut audio, mut pack) = (None, None);
+                let (mut audio, mut pack, mut video) = (None, None, None);
                 for field in fields {
                     let (tag, raw) = field?;
                     match tag {
@@ -1203,6 +1229,7 @@ impl ControlMessage {
                         5 => put(&mut seq, raw, message::positive)?,
                         6 => put(&mut audio, raw, audio_value)?,
                         7 => put(&mut pack, raw, pack_value)?,
+                        8 => put(&mut video, raw, video_value)?,
                         _ => {}
                     }
                 }
@@ -1214,6 +1241,7 @@ impl ControlMessage {
                     display_seq: seq,
                     audio,
                     pack,
+                    video,
                 })
             }
             msg_type::RESUMED => {
@@ -1551,6 +1579,11 @@ fn egress_value(raw: &[u8]) -> Result<Egress, DecodeError> {
 /// `audio`: a *string*, `opus`.
 fn audio_value(raw: &[u8]) -> Result<AudioCodec, DecodeError> {
     AudioCodec::parse(&message::string(raw)?).ok_or(DecodeError::InvalidValue)
+}
+
+/// `video`: *strings*, the names of a [`VideoCodecs`].
+fn video_value(raw: &[u8]) -> Result<VideoCodecs, DecodeError> {
+    VideoCodecs::from_names(&message::strings(raw)?).ok_or(DecodeError::InvalidValue)
 }
 
 /// `pack`: a *string*, `zstd`.

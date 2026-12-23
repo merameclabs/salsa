@@ -83,6 +83,10 @@ impl Backend for SoftwareSession {
         VideoColor::Bt601Limited
     }
 
+    fn codec(&self) -> salsa_ipc::encode::VideoCodec {
+        salsa_ipc::encode::VideoCodec::H264
+    }
+
     fn picture(&mut self, _rung: Rung, geometry: Geometry) -> Result<SoftwarePicture, StreamError> {
         SoftwarePicture::new(self.device.clone(), geometry)
     }

@@ -199,6 +199,9 @@ pub async fn serve_with<B: Backend>(
                 Some(Ok((ToEncode::Start { rung, level }, _))) => {
                     blocking(|| stream.start(rung, level)).map_err(ServeError::Stream)?;
                 }
+                Some(Ok((ToEncode::Codec { codec }, _))) => {
+                    blocking(|| stream.codec(codec)).map_err(ServeError::Stream)?;
+                }
                 Some(Ok((ToEncode::Stop { rung }, _))) => blocking(|| stream.stop(rung)),
                 Some(Ok((ToEncode::Keyframe { rung }, _))) => stream.keyframe(rung),
                 Some(Ok((ToEncode::Hold { rung, held }, _))) => stream.hold(rung, held),

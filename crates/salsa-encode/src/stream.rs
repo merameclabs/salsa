@@ -27,7 +27,6 @@ use tokio::time::Instant;
 use crate::backend::{Backend, Picture, Settings};
 use crate::cbr::{self, Cbr, KEY_OVER, Kind};
 use crate::constraint::Constraint;
-use crate::h264::codec_string;
 use crate::look::Look;
 use crate::picture::{Geometry, Memfd};
 
@@ -128,7 +127,8 @@ pub struct Counts {
     pub frames: u64,
     pub keyframes: u64,
     pub refines: u64,
-    /// Access units whose every VCL NAL unit has `nal_ref_idc` 0 (the watch rung's upper layer).
+    /// Access units no later one refers to (the watch rung's top layer; H.264's have
+    /// `nal_ref_idc` 0 in every VCL NAL unit).
     pub droppable: u64,
     pub bytes: u64,
     /// `encode_us`: the conversion and encoding of each access unit, the last 1,000.
@@ -552,6 +552,23 @@ impl<B: Backend> Stream<B> {
         self.rungs.iter().flatten().all(|r| r.held)
     }
 
+    /// `Codec{codec}`: the streams started from now on are made in `codec`
+    /// ([`Backend::set_codec`]). Each started rung begins a new one in it, as at a `Geometry`.
+    pub fn codec(&mut self, codec: salsa_ipc::encode::VideoCodec) -> Result<(), StreamError> {
+        if codec == self.backend.codec() {
+            return Ok(());
+        }
+        self.backend.set_codec(codec)?;
+        let at_ms = self.at_ms();
+        let have_picture = self.have_picture;
+        if let Some(memfd) = &self.memfd {
+            for r in self.rungs.iter_mut().flatten() {
+                refit(r, &mut self.backend, memfd, have_picture, at_ms)?;
+            }
+        }
+        Ok(())
+    }
+
     /// `Start{rung, level}`. A stopped rung starts: after the first `Geometry`, with
     /// a new encoder, a `Config` and the current picture at once as an IDR; before it, the rung
     /// is only recorded. A started rung with a new level rebuilds its encoder, whose first access
@@ -952,8 +969,8 @@ fn encode<P: Picture>(
     let mut out = Vec::with_capacity(2);
     let codec = (!r.config_sent || r.announce)
         .then(|| {
-            codec_string(&au.data).ok_or_else(|| {
-                StreamError::Encoder("a stream's first access unit has no SPS".into())
+            au.codec.clone().ok_or_else(|| {
+                StreamError::Encoder("a stream's first access unit names no codec".into())
             })
         })
         .transpose()?;
@@ -988,7 +1005,7 @@ fn encode<P: Picture>(
     c.frames += 1;
     c.keyframes += u64::from(au.key);
     c.refines += u64::from(refine);
-    c.droppable += u64::from(salsa_h264::nal::droppable(&au.data));
+    c.droppable += u64::from(au.droppable);
     c.bytes += au.data.len() as u64;
     if c.encode_us.len() == SAMPLES {
         c.encode_us.pop_front();
@@ -1004,6 +1021,7 @@ fn encode<P: Picture>(
         source,
         key: au.key,
         layer: au.layer,
+        droppable: au.droppable,
         refine,
         data: au.data,
     });
@@ -1038,6 +1056,10 @@ mod tests {
 
         fn color(&self) -> VideoColor {
             VideoColor::Bt709Full
+        }
+
+        fn codec(&self) -> salsa_ipc::encode::VideoCodec {
+            salsa_ipc::encode::VideoCodec::Av1
         }
 
         fn picture(&mut self, rung: Rung, geometry: Geometry) -> Result<Recorded, StreamError> {

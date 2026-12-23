@@ -3912,8 +3912,8 @@ mod tests {
         // found again between the agent's screens: FromFrame::Greyed (14).
         assert_eq!(frame::FRAME_IPC_VERSION, 14);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
-        // Config.color.
-        assert_eq!(encode::ENCODE_IPC_VERSION, 6);
+        // Config.color. Frame.droppable and ToEncode::Codec (7).
+        assert_eq!(encode::ENCODE_IPC_VERSION, 7);
         assert_eq!(picture::PICTURE_IPC_VERSION, 1);
         assert_eq!(MAX_FDS, 4);
         // The dialer's channel gained ToDialer::Egress, and the egress is new.
@@ -4710,6 +4710,7 @@ mod tests {
                 layer: 0,
                 refine: false,
                 data: vec![0x65; MAX_ACCESS_UNIT],
+                droppable: false,
             },
             FromEncode::Frame {
                 rung: Rung::Watch,
@@ -4719,6 +4720,7 @@ mod tests {
                 layer: 2,
                 refine: true,
                 data: vec![1],
+                droppable: false,
             },
             FromEncode::Reply {
                 id: 9,
@@ -4747,7 +4749,8 @@ mod tests {
                 key: true,
                 layer: 0,
                 refine: false,
-                data: vec![0; 3]
+                data: vec![0; 3],
+                droppable: false,
             }
         );
         assert!(shown.contains("data_len: 3"), "{shown}");

@@ -181,6 +181,7 @@ pub(super) async fn encode_key(played: &PlayedHub, n: u64) {
             layer: 0,
             refine: false,
             data: vec![0, 0, 0, 1, 0x65],
+            droppable: false,
         }))
         .await
         .unwrap();
@@ -199,6 +200,7 @@ pub(super) async fn encode_delta(played: &PlayedHub, n: u64) {
             layer: 0,
             refine: false,
             data: vec![0, 0, 0, 1, 0x41],
+            droppable: false,
         }))
         .await
         .unwrap();
@@ -1005,6 +1007,7 @@ async fn lost_restarts_or_ends_the_picture() {
             layer: 0,
             refine: false,
             data: vec![0, 0, 0, 1, 0x65],
+            droppable: false,
         }))
         .await
         .unwrap();

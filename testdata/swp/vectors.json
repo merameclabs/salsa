@@ -446,6 +446,18 @@
  {"name": "follow-along-on", "kind": "message", "channel": 2, "hex": "07010101", "message": {"type": "FollowAlong", "on": true}},
  {"name": "follow-along-off", "kind": "message", "channel": 2, "hex": "07010100", "message": {"type": "FollowAlong", "on": false}},
  {"name": "follow-along-missing-on", "kind": "message", "channel": 2, "hex": "07", "error": "missing_field"},
- {"name": "follow-along-on-2", "kind": "message", "channel": 2, "hex": "07010102", "error": "invalid_value"}
+ {"name": "follow-along-on-2", "kind": "message", "channel": 2, "hex": "07010102", "error": "invalid_value"},
+ {"name": "open-video-av1-h264", "kind": "message", "channel": 0, "hex": "0601076465762d766e630c09036176310468323634", "message": {"type": "Open", "target": "dev-vnc", "video": ["av1", "h264"]}},
+ {"name": "open-video-none", "kind": "message", "channel": 0, "hex": "0601076465762d766e630c00", "message": {"type": "Open", "target": "dev-vnc", "video": []}},
+ {"name": "open-video-out-of-order", "kind": "message", "channel": 0, "hex": "0601076465762d766e630c09046832363403617631", "error": "invalid_value"},
+ {"name": "open-video-twice", "kind": "message", "channel": 0, "hex": "0601076465762d766e630c080361763103617631", "error": "invalid_value"},
+ {"name": "open-video-unknown", "kind": "message", "channel": 0, "hex": "0601076465762d766e630c050468657663", "error": "invalid_value"},
+ {"name": "join-video-all", "kind": "message", "channel": 0, "hex": "0a010a732d3031323361626364050d03617631037670390468323634", "message": {"type": "Join", "session_id": "s-0123abcd", "video": ["av1", "vp9", "h264"]}},
+ {"name": "resume-video-av1", "kind": "message", "channel": 0, "hex": "0c010a732d30313233616263640222762d3566316539613063336237643465323161366338663062326439653461373133030100080403617631", "message": {"type": "Resume", "session_id": "s-0123abcd", "viewer_id": "v-5f1e9a0c3b7d4e21a6c8f0b2d9e4a713", "last_seq": 0, "video": ["av1"]}},
+ {"name": "resume-video-unknown", "kind": "message", "channel": 0, "hex": "0c010a732d30313233616263640222762d3566316539613063336237643465323161366338663062326439653461373133030100080403617632", "error": "invalid_value"},
+ {"name": "video-config-av1", "kind": "message", "channel": 17, "hex": "01010d617630312e302e30354d2e303802025000030248700402480005024438", "message": {"type": "VideoConfig", "codec": "av01.0.05M.08", "width": 4096, "height": 2160, "picture_width": 2048, "picture_height": 1080}},
+ {"name": "video-config-vp9", "kind": "message", "channel": 17, "hex": "01010d767030392e30302e33312e303802025000030248700402480005024438", "message": {"type": "VideoConfig", "codec": "vp09.00.31.08", "width": 4096, "height": 2160, "picture_width": 2048, "picture_height": 1080}},
+ {"name": "video-config-av1-bad-tier", "kind": "message", "channel": 17, "hex": "01010d617630312e302e30354c2e303802025000030248700402480005024438", "error": "invalid_value"},
+ {"name": "video-config-vp8", "kind": "message", "channel": 17, "hex": "01010376703802025000030248700402480005024438", "error": "invalid_value"}
  ]
 }

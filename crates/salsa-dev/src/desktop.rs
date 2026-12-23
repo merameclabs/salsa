@@ -1216,6 +1216,7 @@ async fn drop_and_resume(
             display_seq,
             audio: None,
             pack: None,
+            video: None,
         })
         .await?;
     let mut deadline = Deadline::after(OPEN_TIMEOUT);
@@ -1291,6 +1292,7 @@ async fn resume_after_loss(
                     display_seq: None,
                     audio: None,
                     pack: None,
+                    video: None,
                 })
                 .await?;
             loop {

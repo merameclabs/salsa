@@ -35,6 +35,7 @@ async fn key_on(played: &PlayedHub, rung: EncodeRung, n: u64) {
         layer: 0,
         refine: false,
         data: vec![0, 0, 0, 1, 0x65],
+        droppable: false,
     };
     for e in [config, frame] {
         played.events.send(Event::Encode(e)).await.unwrap();

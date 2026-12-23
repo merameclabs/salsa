@@ -25,7 +25,7 @@ pub const AUDIO: u64 = 7;
 pub const FIRST_DYNAMIC: u64 = 16;
 /// `display/0`: the display channel of output 0, a desktop session's main channel.
 pub const DISPLAY: u64 = 16;
-/// `video/0`: the gateway's H.264 stream of a desktop session. Server → client only.
+/// `video/0`: the gateway's video stream of a desktop session. Server → client only.
 pub const VIDEO: u64 = 17;
 
 /// The name of a fixed channel, `"reserved"` for 8–15, or `"dynamic"` from 16 up.

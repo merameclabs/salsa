@@ -1,5 +1,6 @@
-//! Video-channel messages (`video/0`, channel 17): the gateway's H.264 stream of a
-//! desktop session, which the browser decodes with WebCodecs, and stills (JPEGs, type
+//! Video-channel messages (`video/0`, channel 17): the gateway's video stream of a
+//! desktop session (AV1, or H.264 from a server built with it), which the browser decodes with
+//! WebCodecs, and stills (JPEGs, type
 //! 3) for joiners, slow watchers, `stills` watchers and watchers over the frame budget. Server →
 //! client only. The codec checks each field's range; the video rules (README §6c) are the
 //! receiver's.
@@ -21,7 +22,8 @@ pub const MAX_VIDEO_SIDE: u16 = crate::display::MAX_SIDE;
 /// Starts a stream: the decoder's codec, the surface's size, and the picture's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoConfig {
-    /// Tag 1: the WebCodecs codec string, `avc1.` and six lowercase hex digits ([`valid_codec`]).
+    /// Tag 1: the WebCodecs codec string ([`valid_codec`]): AV1's `av01.P.LLT.DD`, VP9's
+    /// `vp09.PP.LL.DD`, or H.264's `avc1.` and six lowercase hex digits.
     pub codec: String,
     /// Tags 2 and 3: the desktop's surface size, each 1–[`MAX_VIDEO_SIDE`].
     pub width: u16,
@@ -85,11 +87,14 @@ impl VideoConfig {
 pub struct VideoFrame {
     /// Tag 1: at least 1, counting from 1 per session across configs.
     pub frame: u64,
-    /// Tag 2: an IDR, which begins with its SPS and PPS.
+    /// Tag 2: a key frame, which a decoder can start at: it begins with the stream's headers (an
+    /// AV1 sequence header; an H.264 IDR's SPS and PPS).
     pub key: bool,
     /// Tag 3: the same picture encoded again at a higher quality, with no new content.
     pub refine: bool,
-    /// Tag 4: one H.264 access unit in Annex B form, non-empty.
+    /// Tag 4: one access unit of the config's codec, non-empty: an AV1 temporal unit (its OBUs,
+    /// each with its size, and no temporal delimiter needed), a VP9 frame, or an H.264 access unit
+    /// in Annex B form.
     pub data: Vec<u8>,
     /// Tag 5, optional, at least 1: a droppable access unit on a frame stream of its own (README
     /// §3a): the frame it follows, which a client decodes it right after or not at all.
@@ -370,12 +375,131 @@ impl VideoMessage {
     }
 }
 
-/// A `VideoConfig.codec`: `avc1.` followed by exactly six lowercase hex digits (the SPS's
-/// `profile_idc`, constraint flags and `level_idc`).
+/// A codec the gateway's video stream may be, as a viewer names what it decodes
+/// (`Open.video`, `Join.video` and `Resume.video`), in the server's order of choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum VideoCodec {
+    /// `av1`: AV1, Main profile, 8 bits, 4:2:0.
+    Av1,
+    /// `vp9`: VP9, profile 0.
+    Vp9,
+    /// `h264`: H.264, which only a server built with its encoder makes.
+    H264,
+}
+
+impl VideoCodec {
+    pub const ALL: [VideoCodec; 3] = [Self::Av1, Self::Vp9, Self::H264];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Av1 => "av1",
+            Self::Vp9 => "vp9",
+            Self::H264 => "h264",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+
+    /// The codec of a valid `VideoConfig.codec` string.
+    pub fn of(codec: &str) -> Option<Self> {
+        if !valid_codec(codec) {
+            return None;
+        }
+        match &codec[..4] {
+            "av01" => Some(Self::Av1),
+            "vp09" => Some(Self::Vp9),
+            _ => Some(Self::H264),
+        }
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// The codecs a viewer decodes with WebCodecs: `video` on `Open`, `Join` and `Resume`, a list of
+/// [`VideoCodec`] names in [`VideoCodec::ALL`]'s order, none twice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct VideoCodecs(u8);
+
+impl VideoCodecs {
+    /// What a viewer that sends no `video` is taken to decode: H.264 alone, which is what a
+    /// client older than the field probed before it asked for V.
+    pub const LEGACY: Self = Self(1 << VideoCodec::H264 as u8);
+
+    /// Every codec.
+    pub const ALL: Self = Self(0b111);
+
+    pub fn of(codecs: &[VideoCodec]) -> Self {
+        Self(codecs.iter().fold(0, |bits, c| bits | c.bit()))
+    }
+
+    pub fn contains(self, codec: VideoCodec) -> bool {
+        self.0 & codec.bit() != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Its codecs, in [`VideoCodec::ALL`]'s order.
+    pub fn iter(self) -> impl Iterator<Item = VideoCodec> {
+        VideoCodec::ALL
+            .into_iter()
+            .filter(move |c| self.contains(*c))
+    }
+
+    /// The canonical field: each codec's name, in order.
+    pub fn names(self) -> Vec<String> {
+        self.iter().map(|c| c.as_str().to_owned()).collect()
+    }
+
+    /// From a decoded field: every name a [`VideoCodec`]'s, in order, none twice.
+    pub fn from_names(names: &[String]) -> Option<Self> {
+        let mut last = None;
+        let mut bits = 0;
+        for name in names {
+            let codec = VideoCodec::parse(name)?;
+            if last.is_some_and(|l| l >= codec) {
+                return None;
+            }
+            last = Some(codec);
+            bits |= codec.bit();
+        }
+        Some(Self(bits))
+    }
+}
+
+/// A `VideoConfig.codec`, as WebCodecs takes it:
+/// - AV1: `av01.P.LLT.DD`, the profile (0–2), the level's index (two digits, 00–31), the tier
+///   (`M` or `H`) and the bit depth (`08`, `10` or `12`);
+/// - VP9: `vp09.PP.LL.DD`, the profile (00–03), the level (two digits) and the bit depth;
+/// - H.264: `avc1.` followed by exactly six lowercase hex digits (the SPS's `profile_idc`,
+///   constraint flags and `level_idc`).
 pub fn valid_codec(codec: &str) -> bool {
-    codec.strip_prefix("avc1.").is_some_and(|hex| {
-        hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    })
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    let depth = |s: &str| matches!(s, "08" | "10" | "12");
+    if let Some(hex) = codec.strip_prefix("avc1.") {
+        return hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    }
+    let parts: Vec<&str> = codec.split('.').collect();
+    match parts[..] {
+        ["av01", profile, level, bits] => {
+            matches!(profile, "0" | "1" | "2")
+                && level.is_ascii()
+                && level.len() == 3
+                && digits(&level[..2], 2)
+                && level[..2] <= *"31"
+                && matches!(&level[2..], "M" | "H")
+                && depth(bits)
+        }
+        ["vp09", profile, level, bits] => {
+            matches!(profile, "00" | "01" | "02" | "03") && digits(level, 2) && depth(bits)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -393,8 +517,62 @@ mod tests {
     }
 
     #[test]
+    fn codec_strings() {
+        for good in [
+            "avc1.42c028",
+            "av01.0.05M.08",
+            "av01.0.31H.10",
+            "av01.2.00M.12",
+            "vp09.00.31.08",
+        ] {
+            assert!(valid_codec(good), "{good}");
+        }
+        for bad in [
+            "av01.0.05M",
+            "av01.3.05M.08",
+            "av01.0.5M.08",
+            "av01.0.32M.08",
+            "av01.0.05L.08",
+            "av01.0.05M.8",
+            "av01.0.05M.08.1",
+            "AV01.0.05M.08",
+            "vp09.0.31.08",
+            "vp09.04.31.08",
+            "vp09.00.3.08",
+            "vp09.00.31.09",
+            "vp8",
+            "hev1.1.6.L93.B0",
+            "",
+            "av01",
+            "av01.0.\u{20ac}.08",
+        ] {
+            assert!(!valid_codec(bad), "{bad}");
+        }
+        assert_eq!(VideoCodec::of("av01.0.05M.08"), Some(VideoCodec::Av1));
+        assert_eq!(VideoCodec::of("vp09.00.31.08"), Some(VideoCodec::Vp9));
+        assert_eq!(VideoCodec::of("avc1.42c028"), Some(VideoCodec::H264));
+        assert_eq!(VideoCodec::of("avc1.42C028"), None);
+    }
+
+    #[test]
+    fn codec_lists() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let both = VideoCodecs::from_names(&names(&["av1", "h264"])).unwrap();
+        assert!(both.contains(VideoCodec::Av1) && both.contains(VideoCodec::H264));
+        assert!(!both.contains(VideoCodec::Vp9));
+        assert_eq!(both.names(), names(&["av1", "h264"]));
+        assert_eq!(both, VideoCodecs::of(&[VideoCodec::H264, VideoCodec::Av1]));
+        assert!(VideoCodecs::from_names(&[]).unwrap().is_empty());
+        assert_eq!(VideoCodecs::LEGACY.names(), names(&["h264"]));
+        for bad in [&["h264", "av1"][..], &["av1", "av1"], &["hevc"], &["AV1"]] {
+            assert_eq!(VideoCodecs::from_names(&names(bad)), None, "{bad:?}");
+        }
+    }
+
+    #[test]
     fn config_rules() {
         assert!(VideoMessage::decode(&config("avc1.42c028", (8192, 1), (8192, 1))).is_ok());
+        assert!(VideoMessage::decode(&config("av01.0.05M.08", (2, 2), (2, 2))).is_ok());
         for bad in [
             config("avc1.42C028", (2, 2), (2, 2)),
             config("avc1.42c02", (2, 2), (2, 2)),

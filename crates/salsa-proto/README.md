@@ -186,7 +186,7 @@ a stream of its own, so a desktop's display and video can't hold up the rest.
 | 6 | clipboard (a desktop's clipboard, text and the rich clipboard's HTML and PNG, §6d) |
 | 7 | audio (a desktop's sound, server → client, §6f) |
 | 8–15 | reserved |
-| 16 and up | dynamic channels (display/{output}, video/{rung}, file/{id}). 16 is `display/0`, the display channel of output 0 (§6b); 17 is `video/0`, the gateway's H.264 stream (§6c) |
+| 16 and up | dynamic channels (display/{output}, video/{rung}, file/{id}). 16 is `display/0`, the display channel of output 0 (§6b); 17 is `video/0`, the gateway's video stream (§6c) |
 
 - Channel 0 is open for the whole connection. A session's attachment (`Opened`, `Joined`,
   `Resumed`) opens its channels, and `Closed` closes them (§7a): channel 3 for a terminal
@@ -255,13 +255,13 @@ reports every message as `unknown_message_type`.
 | 3 | `Ping` | both ways | 1 `nonce`: uint, required |
 | 4 | `Pong` | both ways | 1 `nonce`: uint, required |
 | 5 | `Error` | both ways | 1 `code`: string, required · 2 `message`: string, optional |
-| 6 | `Open` | client → server | 1 `target`: string, required · 2 `cols`: uint, optional at decode, 1–1000 · 3 `rows`: uint, optional at decode, 1–1000 · 4 `theme`: uints, optional · 5 `cell_px`: uints, optional · 6 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 7 `size`: uints, optional, exactly 2 · 8 `keyboard`: string, optional, a layout id · 9 `audio`: string, optional, `opus` or `aac` · 10 `scale`: uint, optional, 100–500 · 11 `pack`: string, optional, `zstd` (§6b, `Packed`) |
+| 6 | `Open` | client → server | 1 `target`: string, required · 2 `cols`: uint, optional at decode, 1–1000 · 3 `rows`: uint, optional at decode, 1–1000 · 4 `theme`: uints, optional · 5 `cell_px`: uints, optional · 6 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 7 `size`: uints, optional, exactly 2 · 8 `keyboard`: string, optional, a layout id · 9 `audio`: string, optional, `opus` or `aac` · 10 `scale`: uint, optional, 100–500 · 11 `pack`: string, optional, `zstd` (§6b, `Packed`) · 12 `video`: strings, optional, of `av1`, `vp9` and `h264` |
 | 7 | `Opened` | server → client | 1 `session_id`: string · 2 `channel`: uint, the main channel · 3 `viewer_id`: string (all required) |
 | 8 | `Close` | client → server | none |
 | 9 | `Closed` | server → client | 1 `reason`: string, required, one of `exit`, `client_closed`, `adapter_failed`, `target_closed`, `recording_failed`, `display_failed`, `display_lost`, `revoked`, `access_revoked` (the access sweep), `target_removed` (the access sweep), `ended_by_admin` (Live sessions and the audit log), `store_lost` (the outage model), `node_lost`, `error` · 2 `exit_status`: uint, optional · 3 `exit_signal`: string, optional |
-| 10 | `Join` | client → server | 1 `session_id`: string, required · 2 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 3 `audio`: string, optional, `opus` or `aac` · 4 `pack`: string, optional, `zstd` |
+| 10 | `Join` | client → server | 1 `session_id`: string, required · 2 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 3 `audio`: string, optional, `opus` or `aac` · 4 `pack`: string, optional, `zstd` · 5 `video`: strings, optional, as `Open`'s |
 | 11 | `Joined` | server → client | 1 `session_id`: string · 2 `channel`: uint · 3 `viewer_id`: string · 4 `role`: string, `controller` or `viewer` (all required) |
-| 12 | `Resume` | client → server | 1 `session_id`: string · 2 `viewer_id`: string · 3 `last_seq`: uint, 0 if none (all three required) · 4 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 5 `display_seq`: uint, ≥ 1, optional (§7a) · 6 `audio`: string, optional, `opus` or `aac` · 7 `pack`: string, optional, `zstd` |
+| 12 | `Resume` | client → server | 1 `session_id`: string · 2 `viewer_id`: string · 3 `last_seq`: uint, 0 if none (all three required) · 4 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 5 `display_seq`: uint, ≥ 1, optional (§7a) · 6 `audio`: string, optional, `opus` or `aac` · 7 `pack`: string, optional, `zstd` · 8 `video`: strings, optional, as `Open`'s |
 | 13 | `Resumed` | server → client | 1 `session_id`: string · 2 `channel`: uint · 3 `role`: string, `controller` or `viewer` (all three required) · 4 `display_seq`: uint, ≥ 1, optional (§7a) |
 | 14 | `Challenge` | server → client | 1 `nonce`: bytes, required, exactly 32 |
 | 15 | `Proof` | client → server | 1 `signature`: bytes, required, exactly 64 |
@@ -293,10 +293,20 @@ reports every message as `unknown_message_type`.
   (§6a), so that the shell's startup queries see it. `theme` is exactly 19 values, each at most
   `0xFFFFFF`; `cell_px` is exactly 2 values, each 1–1024. Any other count or range is
   `invalid_value`. Without them the server uses the defaults in §6a.
+- **`video`**, on `Open`, `Join` and `Resume`, names the codecs this viewer decodes the
+  gateway's video with (WebCodecs): any of `av1`, `vp9` and `h264`, in that order, none twice
+  (anything else is `invalid_value`); an empty list says it decodes none. Without the field the
+  viewer is taken to decode `h264` alone, which is what a client older than the field probed
+  before it asked for `v`. A desktop session's V is made in one codec: the server's first choice
+  among those its opener decodes (an agent's desktop's: the server's first choice). A viewer
+  that would be served `v` and doesn't decode the session's codec is served in its place
+  `rects`, or `stills` of an `rdp` desktop and on a live view; an `Open` of an `rdp` target
+  that asks for `v` then is refused (`egress_unsupported`). A server makes `av1`; one built
+  with its H.264 encoder makes `h264` too, for an opener that doesn't decode `av1`.
 - **`egress`**, on `Open`, `Join` and `Resume`, chooses how a desktop session's
   picture reaches this viewer. Any value but `v`, `rects`, `passthrough` or `stills` is
   `invalid_value`. Without it the viewer gets `v`.
-  - **`v`:** the gateway's H.264 stream on channel 17 (§6c), and nothing on 16.
+  - **`v`:** the gateway's video stream on channel 17 (§6c), and nothing on 16.
   - **`rects`:** the lossless display stream on channel 16 (§6b), and nothing on 17.
   - **`passthrough`**: the target's own display stream, decoded by the client, on
     channel 16 (§6b's layout epochs, with every codec), and nothing on 17: an `Open` of an `rdp`
@@ -889,16 +899,17 @@ epoch's first `FrameEnd`.
 ## 6c. Video (channel 17)
 
 Two sandboxed processes per desktop session turn the adapter's display stream into
-H.264: `salsa frame` composes the picture and checks every display rule again, and `salsa encode`
-encodes it with OpenH264, without ever parsing a byte the target sent. The browser's display
-worker decodes it with WebCodecs.
+video: `salsa frame` composes the picture and checks every display rule again, and `salsa encode`
+encodes it, without ever parsing a byte the target sent. The browser's display
+worker decodes it with WebCodecs. The stream's codec is the session's (`video`, §3): AV1, or
+H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
 
 **Video (`video/0`, channel 17), server → client only.** Every field is required but
 `VideoConfig.color` and `VideoFrame.after`.
 
 | Type | Message | Fields (tag `name`: type) |
 |---|---|---|
-| 1 | `VideoConfig` | 1 `codec`: string, `avc1.` and six lowercase hex digits · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `picture_width`: uint, 1–`width` · 5 `picture_height`: uint, 1–`height` · 6 `color`: string, `bt709-full` or `bt601-limited`, optional |
+| 1 | `VideoConfig` | 1 `codec`: string, a WebCodecs codec string (below) · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `picture_width`: uint, 1–`width` · 5 `picture_height`: uint, 1–`height` · 6 `color`: string, `bt709-full` or `bt601-limited`, optional |
 | 2 | `VideoFrame` | 1 `frame`: uint, ≥ 1 · 2 `key`: bool · 3 `refine`: bool · 4 `data`: bytes, non-empty · 5 `after`: uint, ≥ 1, optional |
 | 3 | `Still` | 1 `source`: uint, the display frame it shows · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `surface_width`: uint, 1–8192, ≥ `width` · 5 `surface_height`: uint, 1–8192, ≥ `height` · 6 `reason`: string, `join`, `behind`, `stills` or `budget` · 7 `data`: bytes, non-empty, a JPEG |
 
@@ -907,9 +918,13 @@ worker decodes it with WebCodecs.
 - **`VideoConfig` starts a stream.** The canvas takes `width` × `height`: the desktop's surface
   size. Each decoded frame's top-left `picture_width` × `picture_height` pixels are drawn over the
   whole canvas. The picture is smaller than the surface only when the gateway scales down a
-  desktop larger than H.264 allows (3840 × 2160, or 2160 × 3840 portrait). `codec` is the
-  WebCodecs codec string, derived from the SPS: its `profile_idc`, constraint flags and
-  `level_idc`, in hex.
+  desktop larger than the gateway encodes (3840 × 2160, or 2160 × 3840 portrait). `codec` is the
+  WebCodecs codec string, which the client configures its decoder with. One of three forms, and
+  anything else is `invalid_value`: AV1's `av01.P.LLT.DD` (the profile, 0–2; the level's index,
+  two digits, 00–31; the tier, `M` or `H`; the bit depth, `08`, `10` or `12`: `av01.0.08M.08`);
+  VP9's `vp09.PP.LL.DD` (the profile, 00–03; the level, two digits; the bit depth); or H.264's
+  `avc1.` and six lowercase hex digits (the SPS's `profile_idc`, constraint flags and
+  `level_idc`).
 - **`VideoConfig.color`**: how the stream's YUV maps to RGB, which the client
   configures its decoder with (`VideoDecoderConfig.colorSpace`), whatever the stream's VUI says.
   `bt709-full` is primaries BT.709, transfer sRGB, matrix BT.709 and full range: `salsa encode`'s.
@@ -917,8 +932,11 @@ worker decodes it with WebCodecs.
   range: the GPU encode broker's, as NVENC converts RGB. Absent means `bt709-full`, and the
   canonical encoding writes it only when it is `bt601-limited`; in vectors' JSON it appears only
   then too. Any other value is `invalid_value`.
-- **`VideoFrame`:** `data` is one H.264 access unit in Annex B form (start codes). A key frame is
-  an IDR, and begins with its SPS and PPS. `refine` marks the same picture encoded again at a
+- **`VideoFrame`:** `data` is one access unit of the config's codec, as its WebCodecs decoder
+  takes it with no `description`: an AV1 temporal unit (its OBUs in the low-overhead format,
+  each with its size), a VP9 frame, or an H.264 access unit in Annex B form (start codes). A
+  key frame is one a decoder can start at, and begins with the stream's headers: an AV1 key
+  frame with its sequence header, an H.264 IDR with its SPS and PPS. `refine` marks the same picture encoded again at a
   higher quality, once the screen stops changing: it carries no new content. `frame` counts from 1
   per session, across configs. `after` is set on a frame stream's droppable access unit alone
   (§3a), and names the frame it follows: a client decodes it right after that one or drops it,
@@ -1500,16 +1518,17 @@ Over WebTransport these codes ride the session's close (§3a).
   resizes a tty job's terminal, for the job, its watchers and the agent's screen views (a
   viewer's is dropped, as in any session, and a desktop's, whose size its agent's observations
   use); a tty job's `Appearance` is always dropped.
-- **Rungs**. A desktop session's V viewers get one of two H.264 streams, both from its
+- **Rungs**. A desktop session's V viewers get one of two video streams, both from its
   one `salsa encode`. **`native`:** the opener's own, while its slot's egress is `v` (a person's
   session only; an agent's has none): the picture fitted into 3840 × 2160, one layer, every
   picture while a person's input came within 250 ms, else at most 15 access units a second. Nobody else's join, resume or slow link touches it. Its bitrate follows its slot's link: the rate control of §6e's `VideoReceived` lowers it under the link's rate, up to the bitrate for its picture, and the server makes no access unit while the slot's queue is long (64 KiB at the server), or while more is in flight than the link has carried over its least round trip and two frame intervals since its delays last grew (for a client whose `Hello.video_received` says it answers, from its attachment's first access unit too: 16 KiB until the link has shown its rate). **`watch`:** shared by every other V
   slot (joiners, and an agent's watchers): fitted into 1920 × 1080, at most 30 access units a
-  second, with three temporal layers (L1T3; two on a GPU's NVENC), whose top layer (`nal_ref_idc`
-  0, every other access unit) a slow watcher loses first, then the middle one (a reference layer
-  only the top one refers to, every fourth access unit), so that its picture keeps moving at a
-  quarter of the rate: a decoder takes the gaps in `frame_num` that this leaves, which the SPS
-  allows (`gaps_in_frame_num_value_allowed_flag`). Frame numbers count both rungs, so a slot's `frame`s have gaps. A watch slot whose
+  second, with three temporal layers (L1T3; two on a GPU's NVENC), whose top layer (no access
+  unit refers to it: every other one) a slow watcher loses first, then the middle one (a
+  reference layer only the top one refers to, every fourth access unit), so that its picture
+  keeps moving at a quarter of the rate: the stream decodes without them (an AV1 decoder misses
+  nothing it refers to; an H.264 one takes the gaps in `frame_num` that this leaves, which the
+  SPS allows, `gaps_in_frame_num_value_allowed_flag`). Frame numbers count both rungs, so a slot's `frame`s have gaps. A watch slot whose
   queue stays long is sent nothing more until it drains, then rejoins (a `Still` with reason
   `behind`, then the cached `VideoConfig` and a key frame). Rects and passthrough slots use no
   rung.

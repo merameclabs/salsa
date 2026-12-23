@@ -344,6 +344,7 @@ async fn desktop_viewers_start_at_an_epoch() {
         egress: Some(Egress::Rects),
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -406,6 +407,7 @@ async fn desktop_viewers_start_at_an_epoch() {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -600,6 +602,7 @@ async fn join(url: &str, session: &str, egress: Option<Egress>) -> (Client, Stri
         egress,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -640,6 +643,7 @@ fn au(frame: u64, key: bool, refine: bool, len: usize) -> FromEncode {
         layer: 0,
         refine,
         data: vec![frame as u8; len],
+        droppable: false,
     }
 }
 
@@ -675,6 +679,7 @@ fn au_on(rung: Rung, frame: u64, key: bool, len: usize) -> FromEncode {
             source,
             key,
             layer,
+            droppable,
             refine,
             data,
             ..
@@ -684,6 +689,7 @@ fn au_on(rung: Rung, frame: u64, key: bool, len: usize) -> FromEncode {
             source,
             key,
             layer,
+            droppable,
             refine,
             data,
         },
@@ -981,6 +987,7 @@ async fn v_viewers_start_at_a_key_frame() {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -1603,6 +1610,7 @@ async fn v_viewers_get_the_current_cursor() {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -2014,6 +2022,7 @@ async fn rdp_sessions_refuse_rects() {
         egress: Some(Egress::Rects),
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -2042,6 +2051,7 @@ async fn rdp_sessions_refuse_rects() {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -2055,6 +2065,7 @@ async fn rdp_sessions_refuse_rects() {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -2229,6 +2240,7 @@ async fn resume_on(client: &mut Client, session: &str, viewer: &str, last_seq: u
             display_seq: None,
             audio: None,
             pack: None,
+            video: None,
         })
         .await
         .unwrap();
@@ -2387,6 +2399,7 @@ async fn wt_frames_ride_their_streams() {
         egress: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -2597,6 +2610,8 @@ fn nal_on_watch(frame: u64, header: u8, len: usize) -> FromEncode {
         source: frame,
         key: false,
         layer: 0,
+        // As `salsa encode` says of an H.264 access unit: no VCL NAL unit is a reference.
+        droppable: header & 0x60 == 0,
         refine: false,
         data,
     }
@@ -2626,6 +2641,7 @@ async fn wt_droppable_access_units_ride_frame_streams() {
         egress: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();
@@ -4125,6 +4141,7 @@ async fn clipboard_goes_to_the_controller_only() {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();

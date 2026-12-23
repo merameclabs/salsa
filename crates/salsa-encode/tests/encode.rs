@@ -578,6 +578,7 @@ async fn encode_makes_key_frames_and_refines() {
         layer: 0,
         refine: false,
         data,
+        droppable: _,
     } = e.next().await
     else {
         panic!("expected the first IDR");
@@ -822,6 +823,7 @@ impl Running {
                     layer,
                     refine,
                     data,
+                    droppable: _,
                 } => out.push(Out::Au(Au {
                     rung,
                     frame,

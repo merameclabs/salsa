@@ -320,6 +320,7 @@ fn join_msg(session: &str) -> ControlMessage {
         egress: None,
         audio: None,
         pack: None,
+        video: None,
     }
 }
 
@@ -332,6 +333,7 @@ fn resume_msg(session: &str, viewer: &str) -> ControlMessage {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     }
 }
 

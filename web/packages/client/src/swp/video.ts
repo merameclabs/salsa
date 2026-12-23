@@ -1,5 +1,5 @@
-// Video-channel messages (`video/0`, channel 17): the gateway's H.264 stream of a desktop
-// session, which the display worker decodes with WebCodecs, and the stills (JPEGs, type 3).
+// Video-channel messages (`video/0`, channel 17): the gateway's video stream of a desktop
+// session (AV1, or H.264 from a server built with it), which the display worker decodes with WebCodecs, and the stills (JPEGs, type 3).
 // Server → client only. The codec checks each field's range; the video rules
 // (crates/salsa-proto/README.md §6c) are the receiver's: web/packages/client/src/display/video.ts.
 
@@ -15,7 +15,8 @@ export const MAX_VIDEO_SIDE = MAX_SIDE;
 /** Starts a stream: the decoder's codec, the surface's size, and the picture's. */
 export interface VideoConfig {
   type: 'VideoConfig';
-  /** The WebCodecs codec string: `avc1.` and six lowercase hex digits, from the SPS. */
+  /** The WebCodecs codec string (`validCodec`): AV1's `av01.P.LLT.DD`, VP9's `vp09.PP.LL.DD`, or
+   * H.264's `avc1.` and six lowercase hex digits. */
   codec: string;
   /** The desktop's surface size. */
   width: number;
@@ -34,8 +35,9 @@ export interface VideoConfig {
 export const VIDEO_COLORS = ['bt709-full', 'bt601-limited'] as const;
 export type VideoColor = (typeof VIDEO_COLORS)[number];
 
-/** One H.264 access unit, Annex B. A key frame is an IDR; `refine` is the same picture again at a
- * higher quality. */
+/** One access unit of the config's codec (an AV1 temporal unit; an H.264 one in Annex B form). A
+ * key frame is one a decoder can start at; `refine` is the same picture again at a higher
+ * quality. */
 export interface VideoFrame {
   type: 'VideoFrame';
   frame: number;
@@ -92,9 +94,38 @@ export function encodeVideo(m: VideoMessage): Uint8Array {
   return w.finish();
 }
 
-/** A `VideoConfig.codec`: `avc1.` followed by exactly six lowercase hex digits. */
+/** The codecs the gateway's video may be, as a viewer names what it decodes (`video` on `Open`,
+ * `Join` and `Resume`), in the server's order of choice. */
+export const VIDEO_CODECS = ['av1', 'vp9', 'h264'] as const;
+export type VideoCodec = (typeof VIDEO_CODECS)[number];
+
+/** The codec of a valid `VideoConfig.codec` string. */
+export function videoCodecOf(codec: string): VideoCodec | null {
+  if (!validCodec(codec)) return null;
+  return codec.startsWith('av01') ? 'av1' : codec.startsWith('vp09') ? 'vp9' : 'h264';
+}
+
+/** A `video` field's names: each a codec's, in `VIDEO_CODECS`' order, none twice. */
+export function validVideoCodecs(names: readonly string[]): names is VideoCodec[] {
+  let last = -1;
+  for (const name of names) {
+    const i = (VIDEO_CODECS as readonly string[]).indexOf(name);
+    if (i <= last) return false;
+    last = i;
+  }
+  return true;
+}
+
+/** A `VideoConfig.codec`, as WebCodecs takes it: AV1's `av01.P.LLT.DD` (profile 0–2, the level's
+ * index 00–31, tier `M` or `H`, bit depth 08, 10 or 12), VP9's `vp09.PP.LL.DD` (profile 00–03, a
+ * two-digit level, the bit depth), or H.264's `avc1.` followed by exactly six lowercase hex
+ * digits. */
 export function validCodec(codec: string): boolean {
-  return /^avc1\.[0-9a-f]{6}$/.test(codec);
+  return (
+    /^avc1\.[0-9a-f]{6}$/.test(codec) ||
+    /^av01\.[0-2]\.(?:[0-2][0-9]|3[01])[MH]\.(?:08|10|12)$/.test(codec) ||
+    /^vp09\.0[0-3]\.[0-9]{2}\.(?:08|10|12)$/.test(codec)
+  );
 }
 
 function codecValue(raw: Uint8Array): string {

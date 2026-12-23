@@ -72,6 +72,10 @@ impl Backend for Scripted {
         VideoColor::Bt601Limited
     }
 
+    fn codec(&self) -> salsa_ipc::encode::VideoCodec {
+        salsa_ipc::encode::VideoCodec::H264
+    }
+
     fn picture(&mut self, rung: Rung, geometry: Geometry) -> Result<ScriptedPicture, StreamError> {
         self.call(Call::Picture(rung, geometry));
         Ok(ScriptedPicture {
@@ -136,6 +140,8 @@ impl Picture for ScriptedPicture {
             data.resize(8192, 0x55);
         }
         Ok(Some(AccessUnit {
+            codec: key.then(|| "avc1.640028".to_owned()),
+            droppable: false,
             data,
             key,
             layer: 0,

@@ -429,6 +429,7 @@ fn control_json(m: &ControlMessage) -> Value {
             audio,
             scale,
             pack,
+            video,
         }) => {
             let mut v = json!({"target": target});
             if let Some(cols) = cols {
@@ -460,6 +461,9 @@ fn control_json(m: &ControlMessage) -> Value {
             }
             if let Some(pack) = pack {
                 v["pack"] = json!(pack.as_str());
+            }
+            if let Some(video) = video {
+                v["video"] = json!(video.names());
             }
             v
         }
@@ -503,6 +507,7 @@ fn control_json(m: &ControlMessage) -> Value {
             egress,
             audio,
             pack,
+            video,
         } => {
             let mut v = json!({"session_id": session_id});
             if let Some(egress) = egress {
@@ -513,6 +518,9 @@ fn control_json(m: &ControlMessage) -> Value {
             }
             if let Some(pack) = pack {
                 v["pack"] = json!(pack.as_str());
+            }
+            if let Some(video) = video {
+                v["video"] = json!(video.names());
             }
             v
         }
@@ -542,6 +550,7 @@ fn control_json(m: &ControlMessage) -> Value {
             display_seq,
             audio,
             pack,
+            video,
         } => {
             let mut v =
                 json!({"session_id": session_id, "viewer_id": viewer_id, "last_seq": last_seq});
@@ -556,6 +565,9 @@ fn control_json(m: &ControlMessage) -> Value {
             }
             if let Some(pack) = pack {
                 v["pack"] = json!(pack.as_str());
+            }
+            if let Some(video) = video {
+                v["video"] = json!(video.names());
             }
             v
         }

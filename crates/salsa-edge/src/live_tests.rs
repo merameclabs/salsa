@@ -195,6 +195,7 @@ pub(crate) async fn join(client: &mut Client, handle: &str, egress: Egress) {
             egress: Some(egress),
             audio: None,
             pack: None,
+            video: None,
         })
         .await
         .unwrap();
@@ -320,6 +321,7 @@ async fn view_tickets_are_key_bound_single_use_and_join_only() {
         display_seq: None,
         audio: None,
         pack: None,
+        video: None,
     })
     .await
     .unwrap();

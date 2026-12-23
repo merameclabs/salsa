@@ -1008,6 +1008,8 @@ struct Conn {
     /// The `Open`, `Join` or `Resume` being answered asked for `pack` (README §6b, `Packed`):
     /// its attachment gets a [`Packer`].
     asked_pack: bool,
+    /// What its last `Open`, `Join` or `Resume` said it decodes V with (`video`).
+    asked_video: salsa_proto::video::VideoCodecs,
     /// Its `Hello.video_received`: each attachment's link has it.
     video_received: bool,
     /// A lean rdp open's target, name and address, while it opens (xrdp hosts): an open that
@@ -1150,6 +1152,7 @@ impl Pending {
         audio: Option<salsa_proto::control::AudioCodec>,
         name: String,
         video_received: bool,
+        video: salsa_proto::video::VideoCodecs,
     ) -> (Self, Link) {
         let (tx, events) = mpsc::unbounded_channel();
         let queued = Arc::new(Gauge::default());
@@ -1165,6 +1168,7 @@ impl Pending {
             unlisted: false,
             owner: false,
             video_received,
+            video,
         };
         (
             Self {
@@ -1225,6 +1229,7 @@ impl Conn {
             input_draining: false,
             pointer: PointerRule::default(),
             asked_pack: false,
+            asked_video: salsa_proto::video::VideoCodecs::LEGACY,
             video_received: false,
             last_received: Instant::now(),
             next_ping: Instant::now(),
@@ -1760,7 +1765,13 @@ impl Conn {
                 frame_streams: streams.frame_streams.clone(),
             },
         };
-        let (mut pending, link) = Pending::new(transport, audio, name, self.video_received);
+        let (mut pending, link) = Pending::new(
+            transport,
+            audio,
+            name,
+            self.video_received,
+            self.asked_video,
+        );
         pending.pack = self.asked_pack;
         (pending, link)
     }
@@ -1856,6 +1867,17 @@ impl Conn {
             Ok(served) => served,
             Err(code) => return self.error(code).await,
         };
+        // A desktop's V is the server's first codec that the opener decodes. One who decodes
+        // none of them gets the lossless rects in its place, which an rdp desktop refuses.
+        let video = hub::session_codec(self.asked_video);
+        let egress = match (egress, video) {
+            (Egress::V, None) if target.kind == TargetKind::Rdp => {
+                return self.error("egress_unsupported").await;
+            }
+            (Egress::V, None) => Egress::Rects,
+            (egress, _) => egress,
+        };
+        let video = video.unwrap_or(hub::ENCODERS[0]);
         // A target that names its password gets it from the vault before any adapter starts;
         // a terminal session asks for nothing else. A vnc target's is its
         // VNC password, and an rdp target's its account's.
@@ -1914,9 +1936,13 @@ impl Conn {
         // An rdp target asks its server for Open.size.
         // The profile and forced Epochs, from the target's readiness data, the
         // server's decoder, the served egress, the class and the client's DPR.
+        // The Video profile relays the host's H.264 to the opener's own decoder.
         let (profile, epochs) = hub::rdp_profile(
             readiness.as_ref(),
-            self.state.config.targets.h264_decoder.is_some(),
+            self.state.config.targets.h264_decoder.is_some()
+                && self
+                    .asked_video
+                    .contains(salsa_proto::video::VideoCodec::H264),
             target.kind == TargetKind::Rdp,
             egress,
             false,
@@ -1991,6 +2017,7 @@ impl Conn {
                 // A desktop's picture comes over V unless the opener asks for rects, or
                 // for passthrough on an rdp target.
                 egress,
+                video,
                 // A vnc opener that asked for passthrough returns to it on a LAN (Tight's JPEG).
                 asked: open.egress.unwrap_or_default(),
                 lean,
@@ -2659,6 +2686,9 @@ impl Conn {
             }
             Ok(ControlMessage::Open(open)) => {
                 self.asked_pack = open.pack.is_some();
+                self.asked_video = open
+                    .video
+                    .unwrap_or(salsa_proto::video::VideoCodecs::LEGACY);
                 self.open_session(open).await
             }
             Ok(ControlMessage::Join {
@@ -2666,8 +2696,10 @@ impl Conn {
                 egress,
                 audio,
                 pack,
+                video,
             }) => {
                 self.asked_pack = pack.is_some();
+                self.asked_video = video.unwrap_or(salsa_proto::video::VideoCodecs::LEGACY);
                 self.join(session_id, egress.unwrap_or_default(), audio)
                     .await
             }
@@ -2679,8 +2711,10 @@ impl Conn {
                 display_seq,
                 audio,
                 pack,
+                video,
             }) => {
                 self.asked_pack = pack.is_some();
+                self.asked_video = video.unwrap_or(salsa_proto::video::VideoCodecs::LEGACY);
                 self.resume(
                     session_id,
                     viewer_id,

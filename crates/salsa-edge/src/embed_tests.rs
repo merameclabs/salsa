@@ -585,6 +585,7 @@ async fn view_resume(
             display_seq: None,
             audio: None,
             pack: None,
+            video: None,
         })
         .await
         .unwrap();

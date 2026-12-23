@@ -18,6 +18,7 @@ import {
   utf8Length,
 } from './message.ts';
 import { cellPxValue, themeValue } from './terminal.ts';
+import { type VideoCodec, validVideoCodecs } from './video.ts';
 
 export const MsgType = {
   Hello: 1,
@@ -163,6 +164,10 @@ export interface Open {
   /** This viewer takes channel 16's codec payloads packed, as `Packed` messages of one zstd
    * stream for the attachment (README §6b). Terminal sessions ignore it. */
   pack?: Pack;
+  /** The codecs this viewer decodes the gateway's video with, in `VIDEO_CODECS`' order. A
+   * desktop's V is one of them; a viewer that decodes none the server makes gets rects (an rdp
+   * desktop refuses). Without it, `h264` alone. Terminal sessions ignore it. */
+  video?: VideoCodec[];
 }
 
 /** How a viewer takes channel 16's codec payloads packed (`Open`, `Join` and `Resume`'s `pack`). */
@@ -219,6 +224,9 @@ export interface Join {
   audio?: AudioCodec;
   /** As `Open.pack`. */
   pack?: Pack;
+  /** As `Open.video`: a watcher that decodes none of them gets rects, or stills of an rdp
+   * desktop. */
+  video?: VideoCodec[];
 }
 
 export interface Joined {
@@ -249,6 +257,8 @@ export interface Resume {
   audio?: AudioCodec;
   /** As `Open.pack`, for this attachment. */
   pack?: Pack;
+  /** As `Join.video`. */
+  video?: VideoCodec[];
 }
 
 export interface Resumed {
@@ -421,6 +431,7 @@ export function encodeControl(m: ControlMessage): Uint8Array {
       if (m.audio !== undefined) w.string(9, m.audio);
       if (m.scale !== undefined) w.uint(10, m.scale);
       if (m.pack !== undefined) w.string(11, m.pack);
+      if (m.video !== undefined) w.strings(12, m.video);
       break;
     case 'Opened':
       w.string(1, m.session_id).uint(2, m.channel).string(3, m.viewer_id);
@@ -430,6 +441,7 @@ export function encodeControl(m: ControlMessage): Uint8Array {
       if (m.egress !== undefined) w.string(2, m.egress);
       if (m.audio !== undefined) w.string(3, m.audio);
       if (m.pack !== undefined) w.string(4, m.pack);
+      if (m.video !== undefined) w.strings(5, m.video);
       break;
     case 'Joined':
       w.string(1, m.session_id).uint(2, m.channel).string(3, m.viewer_id).string(4, m.role);
@@ -441,6 +453,7 @@ export function encodeControl(m: ControlMessage): Uint8Array {
       if (m.display_seq !== undefined) w.uint(5, m.display_seq);
       if (m.audio !== undefined) w.string(6, m.audio);
       if (m.pack !== undefined) w.string(7, m.pack);
+      if (m.video !== undefined) w.strings(8, m.video);
       break;
     case 'Resumed':
       w.string(1, m.session_id).uint(2, m.channel).string(3, m.role);
@@ -597,6 +610,12 @@ function keyboardValue(raw: Uint8Array): KeyboardLayoutId {
   return id;
 }
 
+function videoValue(raw: Uint8Array): VideoCodec[] {
+  const names = strings(raw);
+  if (!validVideoCodecs(names)) throw new DecodeError('invalid_value');
+  return names;
+}
+
 function packValue(raw: Uint8Array): Pack {
   const s = string(raw);
   const pack = PACKS.find((x) => x === s);
@@ -742,6 +761,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
         9: audioValue,
         10: desktopScale,
         11: packValue,
+        12: videoValue,
       });
       const open: Open = { type: 'Open', target: required(f.get(1) as string | undefined) };
       const cols = f.get(2) as number | undefined;
@@ -764,6 +784,8 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       if (scale !== undefined) open.scale = scale;
       const pack = f.get(11) as Pack | undefined;
       if (pack !== undefined) open.pack = pack;
+      const video = f.get(12) as VideoCodec[] | undefined;
+      if (video !== undefined) open.video = video;
       return open;
     }
     case MsgType.Opened: {
@@ -776,7 +798,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       };
     }
     case MsgType.Join: {
-      const f = collect(fields, { 1: string, 2: egressValue, 3: audioValue, 4: packValue });
+      const f = collect(fields, { 1: string, 2: egressValue, 3: audioValue, 4: packValue, 5: videoValue });
       const join: Join = { type: 'Join', session_id: required(f.get(1) as string | undefined) };
       const egress = f.get(2) as Egress | undefined;
       if (egress !== undefined) join.egress = egress;
@@ -784,6 +806,8 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       if (audio !== undefined) join.audio = audio;
       const pack = f.get(4) as Pack | undefined;
       if (pack !== undefined) join.pack = pack;
+      const video = f.get(5) as VideoCodec[] | undefined;
+      if (video !== undefined) join.video = video;
       return join;
     }
     case MsgType.Joined: {
@@ -808,6 +832,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
         5: positive,
         6: audioValue,
         7: packValue,
+        8: videoValue,
       });
       const resume: Resume = {
         type: 'Resume',
@@ -823,6 +848,8 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       if (audio !== undefined) resume.audio = audio;
       const pack = f.get(7) as Pack | undefined;
       if (pack !== undefined) resume.pack = pack;
+      const video = f.get(8) as VideoCodec[] | undefined;
+      if (video !== undefined) resume.video = video;
       return resume;
     }
     case MsgType.Resumed: {

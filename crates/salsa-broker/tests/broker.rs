@@ -721,6 +721,10 @@ impl Backend for SlowSession {
         self.0.color()
     }
 
+    fn codec(&self) -> salsa_ipc::encode::VideoCodec {
+        self.0.codec()
+    }
+
     fn picture(&mut self, rung: Rung, geometry: Geometry) -> Result<SlowPicture, StreamError> {
         Ok(SlowPicture(self.0.picture(rung, geometry)?, self.1.clone()))
     }

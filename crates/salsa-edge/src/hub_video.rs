@@ -9,7 +9,7 @@
 //!   while its slot is congested too; the watch rung never is.
 //! - **Delivery:** a slot on a rung is `awaiting` (a key frame, after the rung's cached
 //!   `VideoConfig`), `live` or `behind`. On the watch rung a live slot over 64 KiB misses droppable
-//!   access units (read from the NAL headers: L1T3's top layer); over [`MIDDLE_BYTES`] it misses
+//!   access units (those `salsa encode` says no later one refers to: L1T3's top layer); over [`MIDDLE_BYTES`] it misses
 //!   the middle layer's too (by the layer `salsa encode` names), and every upper-layer one after
 //!   such a miss until the base layer's next; and over [`BEHIND_BYTES`] it goes `behind` at the
 //!   next base-layer one. Below 64 KiB again a slot `behind` rejoins with a still and a key frame.
@@ -189,6 +189,11 @@ impl HubTask {
     /// The rung `slot` is on, if any: a full primary over V (the opener of a person's desktop,
     /// or the lease holder of an agent's rdp desktop) is on the native rung; every other V slot
     /// on the watch rung.
+    /// The codec this session's V is made in.
+    pub(super) fn video_codec(&self) -> salsa_proto::video::VideoCodec {
+        self.video.codec.unwrap_or(ENCODERS[0])
+    }
+
     pub(super) fn rung_of(&self, slot: &Slot) -> Option<Rung> {
         if !self.desktop || !slot.v() {
             return None;
@@ -957,6 +962,7 @@ impl HubTask {
                 source,
                 key,
                 layer,
+                droppable,
                 refine,
                 data,
             } => {
@@ -1021,12 +1027,12 @@ impl HubTask {
                 let VideoMessage::VideoFrame(VideoFrame { data, .. }) = message else {
                     unreachable!("built above");
                 };
-                // Droppability comes from the NAL headers alone. The watch rung's
+                // Droppability is the encoder's word (`Frame.droppable`). The watch rung's
                 // layers are weighed against each watcher's link:
                 // 0 the base, 1 the middle (the
                 // layer `salsa encode` names, not droppable), 2 the top (droppable).
                 let now = Instant::now();
-                let droppable = rung == Rung::Watch && !key && salsa_h264::nal::droppable(&data);
+                let droppable = rung == Rung::Watch && !key && droppable;
                 let class = if droppable { 2 } else { usize::from(layer > 0) };
                 let rates = (rung == Rung::Watch).then(|| {
                     let layers = &mut self.video.watch_layers;

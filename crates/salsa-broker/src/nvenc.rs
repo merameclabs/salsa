@@ -358,6 +358,10 @@ impl Backend for NvencSession {
         COLOR
     }
 
+    fn codec(&self) -> salsa_ipc::encode::VideoCodec {
+        salsa_ipc::encode::VideoCodec::H264
+    }
+
     fn picture(&mut self, _rung: Rung, geometry: Geometry) -> Result<NvencPicture, StreamError> {
         NvencPicture::new(self.nvenc.clone(), geometry)
     }
@@ -637,11 +641,15 @@ impl Picture for NvencPicture {
             .map(|nals| nals.iter().any(|n| n.kind() == salsa_h264::nal::kind::IDR))
             .unwrap_or(false);
         // At most two layers: the upper one is the droppable access units.
-        let layer = u8::from(!key && salsa_h264::nal::droppable(&data));
+        let droppable = !key && salsa_h264::nal::droppable(&data);
         Ok(Some(AccessUnit {
+            codec: key
+                .then(|| salsa_encode::h264::codec_string(&data))
+                .flatten(),
+            droppable,
             data,
             key,
-            layer,
+            layer: u8::from(droppable),
             qp: None,
         }))
     }

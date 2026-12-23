@@ -67,6 +67,7 @@ async fn rung_au_of(played: &PlayedHub, rung: Rung, n: u64, au: Au, len: usize) 
             source: 1,
             key: matches!(au, Au::Key),
             layer,
+            droppable: matches!(au, Au::Drop),
             refine: false,
             data: {
                 data[4] = header;
@@ -196,7 +197,9 @@ fn touches(encoded: &[ToEncode], rung: Rung) -> bool {
         | ToEncode::Keyframe { rung: r }
         | ToEncode::Hold { rung: r, .. }
         | ToEncode::Rate { rung: r, .. } => *r == rung,
-        ToEncode::Query { .. } | ToEncode::Shutdown | ToEncode::Input => false,
+        ToEncode::Query { .. } | ToEncode::Shutdown | ToEncode::Input | ToEncode::Codec { .. } => {
+            false
+        }
     })
 }
 
@@ -1115,6 +1118,81 @@ async fn an_open_asking_for_stills_is_refused() {
     let (_s, _) = join(&rdp, Egress::Stills).await;
 }
 
+/// A viewer names the codecs it decodes (`video`): one that decodes the session's is served V,
+/// and one that doesn't the lossless rects in its place, or stills of an rdp desktop (whose
+/// display stream the rects path doesn't decode) and for a live view (which draws no rects). An
+/// opener's choice follows the server's order.
+#[tokio::test(start_paused = true)]
+async fn a_viewer_that_cant_decode_the_sessions_video_gets_rects_or_stills() {
+    use salsa_proto::video::{VideoCodec, VideoCodecs};
+    let codec = ENCODERS[0];
+    let others: Vec<VideoCodec> = (VideoCodec::ALL.into_iter())
+        .filter(|c| !ENCODERS.contains(c))
+        .collect();
+    let cant = VideoCodecs::of(&others);
+    assert_eq!(session_codec(VideoCodecs::ALL), Some(codec));
+    assert_eq!(session_codec(VideoCodecs::of(ENCODERS)), Some(codec));
+    assert_eq!(session_codec(cant), None);
+    assert_eq!(session_codec(VideoCodecs::default()), None);
+    for egress in [Egress::Rects, Egress::Stills, Egress::Passthrough] {
+        assert_eq!(
+            viewable(egress, cant, codec, false),
+            egress,
+            "only V falls back"
+        );
+    }
+    assert_eq!(
+        viewable(Egress::V, VideoCodecs::of(&[codec]), codec, true),
+        Egress::V
+    );
+    assert_eq!(viewable(Egress::V, cant, codec, false), Egress::Rects);
+    assert_eq!(viewable(Egress::V, cant, codec, true), Egress::Stills);
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut played, _opener) = opened_vnc(&state).await;
+    let join_as = |video: VideoCodecs, live: bool, asked: Egress| {
+        let (conn, mut link) = Conn::new();
+        link.video = video;
+        link.live = live;
+        let hub = played.hub.clone();
+        async move {
+            (
+                hub.join("jkt".into(), link, asked).await.expect("joined"),
+                conn,
+            )
+        }
+    };
+    // Slots 2 to 5: a watcher that decodes it, one that doesn't (V, and passthrough, which a
+    // joiner is served as V), and a live view that doesn't.
+    let _a = join_as(VideoCodecs::of(&[codec]), false, Egress::V).await;
+    let _b = join_as(cant, false, Egress::V).await;
+    let _c = join_as(cant, false, Egress::Passthrough).await;
+    let _d = join_as(cant, true, Egress::V).await;
+    settle(&played.hub).await;
+    let video = video_stats(&mut played).await;
+    let served: Vec<_> = (2..=5)
+        .map(|n| slot_stats(&video, n)["egress"].clone())
+        .collect();
+    assert_eq!(served, ["v", "rects", "rects", "stills"]);
+    // An rdp desktop's watcher: stills.
+    let (_conn, link) = Conn::new();
+    let (mut rdp, _, _frame) =
+        super::testing::rdp_desktop(state.audit.clone(), false, Egress::Passthrough, link).await;
+    let (conn, mut link) = Conn::new();
+    link.video = cant;
+    let _e = (
+        rdp.hub
+            .join("jkt".into(), link, Egress::V)
+            .await
+            .expect("joined"),
+        conn,
+    );
+    settle(&rdp.hub).await;
+    let video = video_stats(&mut rdp).await;
+    assert_eq!(slot_stats(&video, 2)["egress"], "stills");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_watch_rung_off_sends_its_watchers_stills() {
     let dir = tempfile::tempdir().unwrap();
@@ -1424,6 +1502,7 @@ async fn native_au(played: &PlayedHub, n: u64, len: usize) {
             layer: 0,
             refine: false,
             data,
+            droppable: false,
         }))
         .await
         .unwrap();

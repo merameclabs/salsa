@@ -9,7 +9,7 @@
 //! [`crate::shown::MAX_PIXELS`]. The GPU encode broker (`salsa-broker`) has the others: its
 //! software stand-in and NVENC, whose pictures are surfaces from its pool.
 
-use salsa_ipc::encode::{Rung, VideoColor};
+use salsa_ipc::encode::{Rung, VideoCodec, VideoColor};
 use salsa_ipc::picture::Rect;
 
 use crate::h264::H264;
@@ -37,11 +37,17 @@ pub struct Settings {
     pub qp: Option<u8>,
 }
 
-/// One access unit, Annex B.
+/// One access unit, as its codec's WebCodecs decoder takes it (H.264: Annex B).
 #[derive(Debug)]
 pub struct AccessUnit {
     pub data: Vec<u8>,
     pub key: bool,
+    /// The stream's WebCodecs codec string, which a key frame names (`avc1.640028`,
+    /// `av01.0.08M.08`): a stream's `Config` carries its first key frame's.
+    pub codec: Option<String>,
+    /// No later access unit refers to it (the watch rung's top layer): a viewer may miss it
+    /// alone, and the picture it shows is no reference ([`crate::shown`]).
+    pub droppable: bool,
     /// Its temporal layer (its temporal id): 0 for a key frame and the base layer, up to the
     /// settings' `layers` less 1.
     pub layer: u8,
@@ -56,6 +62,23 @@ pub trait Backend {
 
     /// The colour its streams have, which each `Config` says.
     fn color(&self) -> VideoColor;
+
+    /// The codec its next pictures' streams are made in.
+    fn codec(&self) -> VideoCodec;
+
+    /// `ToEncode::Codec`: its next pictures' streams are made in `codec`. A backend that makes
+    /// one codec refuses any other.
+    fn set_codec(&mut self, codec: VideoCodec) -> Result<(), StreamError> {
+        if codec == self.codec() {
+            Ok(())
+        } else {
+            Err(StreamError::Encoder(format!(
+                "this encoder makes {}, not {}",
+                self.codec().name(),
+                codec.name()
+            )))
+        }
+    }
 
     /// A black picture of `geometry` for `rung`, with no encoder yet. The rung's previous
     /// picture, if any, has been dropped already.
@@ -135,6 +158,10 @@ impl Backend for OpenH264 {
 
     fn color(&self) -> VideoColor {
         VideoColor::Bt709Full
+    }
+
+    fn codec(&self) -> VideoCodec {
+        VideoCodec::H264
     }
 
     fn picture(&mut self, _rung: Rung, geometry: Geometry) -> Result<OpenH264Picture, StreamError> {

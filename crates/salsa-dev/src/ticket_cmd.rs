@@ -107,6 +107,7 @@ impl Step {
                 egress: None,
                 audio: None,
                 pack: None,
+                video: None,
             },
             Self::Resume(session, viewer) => ControlMessage::Resume {
                 session_id: session.clone(),
@@ -116,6 +117,7 @@ impl Step {
                 display_seq: None,
                 audio: None,
                 pack: None,
+                video: None,
             },
             Self::Close => ControlMessage::Close,
         })

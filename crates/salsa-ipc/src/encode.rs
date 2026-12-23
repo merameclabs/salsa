@@ -12,9 +12,10 @@ use crate::Message;
 /// Version 3 added [`FromEncode::Config`]'s `color` ([`VideoColor`]). Version 4
 /// added [`ToEncode::Input`]. Version 5
 /// added [`ToEncode::Rate`]. Version 6 added
-/// [`FromEncode::Frame`]'s `layer`. The GPU encode broker
+/// [`FromEncode::Frame`]'s `layer`. Version 7 added its `droppable`, for streams whose access
+/// units don't say it in a header the edge reads, and [`ToEncode::Codec`]. The GPU encode broker
 /// speaks this channel too, one per attached session.
-pub const ENCODE_IPC_VERSION: u32 = 6;
+pub const ENCODE_IPC_VERSION: u32 = 7;
 
 /// How a stream's YUV maps to RGB, which the edge copies into each slot's
 /// SWP `VideoConfig.color`.
@@ -34,6 +35,25 @@ impl VideoColor {
         match self {
             Self::Bt709Full => "bt709-full",
             Self::Bt601Limited => "bt601-limited",
+        }
+    }
+}
+
+/// A codec a session's streams may be made in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VideoCodec {
+    /// AV1, Main profile, 8 bits, 4:2:0: `salsa encode`'s.
+    Av1,
+    /// H.264: NVENC's, and `salsa encode`'s where it is built with its H.264 encoder.
+    H264,
+}
+
+impl VideoCodec {
+    /// Its name in SWP's `video` lists and the stats: `av1` or `h264`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Av1 => "av1",
+            Self::H264 => "h264",
         }
     }
 }
@@ -177,6 +197,12 @@ pub const MAX_ACCESS_UNIT: usize = 3 * 1024 * 1024;
 /// Edge → `salsa encode`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToEncode {
+    /// The session's streams are made in `codec` from the next stream on: sent before a rung's
+    /// `Start`, and only when it isn't the encoder's own first choice. An encoder that doesn't
+    /// make it fails (`encoder failed`).
+    Codec {
+        codec: VideoCodec,
+    },
     /// Start `rung` at `level`, or change a started rung's level. The native
     /// rung takes [`Level::Full`] only.
     Start {
@@ -187,7 +213,7 @@ pub enum ToEncode {
     Stop {
         rung: Rung,
     },
-    /// `rung`'s next access unit is an IDR.
+    /// `rung`'s next access unit is a key frame.
     Keyframe {
         rung: Rung,
     },
@@ -229,16 +255,19 @@ pub enum FromEncode {
         picture_height: u16,
         color: VideoColor,
     },
-    /// One access unit of `rung`'s, Annex B, 1..=[`MAX_ACCESS_UNIT`] bytes. `frame` counts from 1
+    /// One access unit of `rung`'s, of the `Config`'s codec (an AV1 temporal unit; an H.264 one
+    /// in Annex B form), 1..=[`MAX_ACCESS_UNIT`] bytes. `frame` counts from 1
     /// per session, across both rungs; `source` is the newest display `FrameEnd.frame` in the
     /// picture; `layer` is its temporal layer (its temporal id, 0 for a key frame and the base
-    /// layer): the edge drops a congested watcher's upper layers by it.
+    /// layer): the edge drops a congested watcher's upper layers by it. `droppable`: no later
+    /// access unit refers to it (the watch rung's top layer), so a viewer may miss it alone.
     Frame {
         rung: Rung,
         frame: u64,
         source: u64,
         key: bool,
         layer: u8,
+        droppable: bool,
         refine: bool,
         data: Vec<u8>,
     },
@@ -274,6 +303,7 @@ impl std::fmt::Debug for FromEncode {
                 source,
                 key,
                 layer,
+                droppable,
                 refine,
                 data,
             } => f
@@ -283,6 +313,7 @@ impl std::fmt::Debug for FromEncode {
                 .field("source", source)
                 .field("key", key)
                 .field("layer", layer)
+                .field("droppable", droppable)
                 .field("refine", refine)
                 .field("data_len", &data.len())
                 .finish(),

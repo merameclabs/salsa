@@ -335,6 +335,7 @@ async fn key_of(played: &super::testing::PlayedHub, n: u64, source: u64) {
             layer: 0,
             refine: false,
             data: vec![0, 0, 0, 1, 0x65, 0x88],
+            droppable: false,
         }))
         .await
         .unwrap();

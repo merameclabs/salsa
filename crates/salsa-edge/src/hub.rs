@@ -95,7 +95,7 @@ use salsa_proto::control::{CloseReason, Closed, Egress, Role};
 use salsa_proto::display::DisplayMessage;
 use salsa_proto::input::InputMessage;
 use salsa_proto::terminal::{self, Diff, NoticeAction, TerminalMessage};
-use salsa_proto::video::{VideoConfig, VideoFrame, VideoMessage};
+use salsa_proto::video::{VideoCodec, VideoCodecs, VideoConfig, VideoFrame, VideoMessage};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 use tracing::Instrument;
@@ -325,6 +325,10 @@ pub(crate) struct Link {
     /// (`Hello.video_received`): the native rung's rate control holds it from its first access
     /// unit ([`rate::RateControl::sent`]).
     pub(crate) video_received: bool,
+    /// The codecs its client decodes the gateway's video with (`video` on its `Open`, `Join` or
+    /// `Resume`; [`VideoCodecs::LEGACY`] without it): a slot whose session's V is none of them
+    /// is served rects or stills instead ([`viewable`]).
+    pub(crate) video: VideoCodecs,
 }
 
 /// The most sound frames a connection may have waiting, 1 s of them: a connection that stopped
@@ -1007,6 +1011,37 @@ pub(crate) fn legacy_lean() -> String {
     )
 }
 
+/// The codecs this server's `salsa encode` makes a session's V in, its first choice first.
+pub(crate) const ENCODERS: &[VideoCodec] = &[VideoCodec::H264];
+
+/// The codec of a session's V for an opener that decodes `offered`: the server's first choice
+/// among them, or none when it makes none of them.
+pub(crate) fn session_codec(offered: VideoCodecs) -> Option<VideoCodec> {
+    ENCODERS.iter().copied().find(|c| offered.contains(*c))
+}
+
+/// What a viewer that decodes `offered` gets where it would be served `egress`, of a session
+/// whose V is `codec`: the same, unless that is V and it can't decode it. Then the lossless
+/// rects, or stills where `stills`: of an rdp session, whose display stream the rects path
+/// doesn't decode, and for a live view, which draws no rects.
+pub(crate) fn viewable(
+    egress: Egress,
+    offered: VideoCodecs,
+    codec: VideoCodec,
+    stills: bool,
+) -> Egress {
+    match egress {
+        Egress::V if !offered.contains(codec) => {
+            if stills {
+                Egress::Stills
+            } else {
+                Egress::Rects
+            }
+        }
+        other => other,
+    }
+}
+
 /// Whether an rdp session refuses `egress`: its display stream carries codecs the rects path
 /// doesn't decode, so it refuses rects.
 fn rdp_refuses(rdp: bool, egress: Egress) -> bool {
@@ -1445,6 +1480,8 @@ pub(crate) struct Spawn {
     pub(crate) key: String,
     /// How a desktop's picture reaches the opener: the served egress.
     pub(crate) egress: Egress,
+    /// The codec of a desktop's V ([`session_codec`] of what the opener decodes).
+    pub(crate) video: VideoCodec,
     /// The egress the `Open` asked for: a vnc opener that asked for passthrough is served V,
     /// and returns to passthrough on a LAN (Tight's JPEG, [`hub_link`]).
     pub(crate) asked: Egress,
@@ -1579,6 +1616,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
     );
     opener.asked = spawn.asked;
     hub.slots = HashMap::from([(controller.clone(), opener)]);
+    hub.video.codec = Some(spawn.video);
     hub.linger = spawn.linger;
     hub.registry = spawn.registry;
     hub.profile = profile;
@@ -2170,6 +2208,9 @@ const ENCODE_INPUT_EVERY: Duration = Duration::from_millis(50);
 /// A desktop session's V state.
 #[derive(Default)]
 struct Video {
+    /// The codec its streams are made in ([`session_codec`]); `None`, the server's first
+    /// choice: an agent's desktop, which no opener's browser decides.
+    codec: Option<VideoCodec>,
     /// The rungs, native then watch ([`video`]).
     rungs: [video::RungState; 2],
     /// The last access unit's number, across both rungs.
@@ -3200,12 +3241,15 @@ impl HubTask {
                 .send(ConnEvent::Message(modes_message(self.modes)));
         }
         let number = self.number();
+        // A live view draws V or stills, never rects.
+        let stills = self.hub.rdp || link.live;
+        let egress = viewable(served_attach(asked), link.video, self.video_codec(), stills);
         let mut slot = Slot::new(
             Role::Viewer,
             key,
             (generation, link),
             self.desktop,
-            served_attach(asked),
+            egress,
             number,
         );
         // A watcher of an agent's rdp desktop who takes it over returns to passthrough if it
@@ -3465,7 +3509,8 @@ impl HubTask {
                 }
                 // What it asked for decides whether an opener on V returns.
                 slot.asked = egress;
-                let egress = served_attach(egress);
+                let codec = self.video.codec.unwrap_or(ENCODERS[0]);
+                let egress = viewable(served_attach(egress), link.video, codec, self.hub.rdp);
                 self.generation += 1;
                 // A watcher's role follows the lease.
                 let role = match &self.watched {

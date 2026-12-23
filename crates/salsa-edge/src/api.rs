@@ -3410,6 +3410,7 @@ mod tests {
                 audit: state.audit.clone(),
                 budget: None,
                 ledger: None,
+                video: salsa_proto::video::VideoCodec::H264,
             },
             crate::hub::Link {
                 events,
@@ -3422,6 +3423,7 @@ mod tests {
                 unlisted: false,
                 owner: false,
                 video_received: false,
+                video: salsa_proto::video::VideoCodecs::ALL,
             },
         )
         .await

@@ -478,6 +478,7 @@ async fn desktop(o: &Options, target: &str) -> Result<(Vec<Duration>, Vec<Durati
                     display_seq: None,
                     audio: None,
                     pack: None,
+                    video: None,
                 })
                 .await?;
             attached(&mut client)

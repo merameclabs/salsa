@@ -102,7 +102,8 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
             proptest::option::of(proptest::sample::select(&KEYBOARD_LAYOUTS[..])),
             proptest::option::of(prop_oneof![Just(AudioCodec::Opus), Just(AudioCodec::Aac)]),
             proptest::option::of(MIN_DESKTOP_SCALE..=MAX_DESKTOP_SCALE),
-            proptest::option::of(Just(Pack::Zstd))
+            proptest::option::of(Just(Pack::Zstd)),
+            proptest::option::of(video_codecs())
         )
             .prop_map(
                 |(
@@ -117,6 +118,7 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
                     audio,
                     scale,
                     pack,
+                    video,
                 )| {
                     ControlMessage::Open(Open {
                         target,
@@ -130,6 +132,7 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
                         audio,
                         scale,
                         pack,
+                        video,
                     })
                 }
             ),
@@ -144,14 +147,18 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
             text(40),
             proptest::option::of(egress()),
             proptest::option::of(prop_oneof![Just(AudioCodec::Opus), Just(AudioCodec::Aac)]),
-            proptest::option::of(Just(Pack::Zstd))
+            proptest::option::of(Just(Pack::Zstd)),
+            proptest::option::of(video_codecs())
         )
-            .prop_map(|(session_id, egress, audio, pack)| ControlMessage::Join {
-                session_id,
-                egress,
-                audio,
-                pack
-            }),
+            .prop_map(
+                |(session_id, egress, audio, pack, video)| ControlMessage::Join {
+                    session_id,
+                    egress,
+                    audio,
+                    pack,
+                    video,
+                }
+            ),
         (
             text(40),
             uint(),
@@ -175,10 +182,11 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
             proptest::option::of(egress()),
             proptest::option::of(1..=varint::MAX),
             proptest::option::of(prop_oneof![Just(AudioCodec::Opus), Just(AudioCodec::Aac)]),
-            proptest::option::of(Just(Pack::Zstd))
+            proptest::option::of(Just(Pack::Zstd)),
+            proptest::option::of(video_codecs())
         )
             .prop_map(
-                |(session_id, viewer_id, last_seq, egress, display_seq, audio, pack)| {
+                |(session_id, viewer_id, last_seq, egress, display_seq, audio, pack, video)| {
                     ControlMessage::Resume {
                         session_id,
                         viewer_id,
@@ -187,6 +195,7 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
                         display_seq,
                         audio,
                         pack,
+                        video,
                     }
                 }
             ),
@@ -1159,7 +1168,25 @@ fn rdp_display_message() -> impl Strategy<Value = DisplayMessage> {
 }
 
 fn codec() -> impl Strategy<Value = String> {
-    proptest::string::string_regex("avc1\\.[0-9a-f]{6}").unwrap()
+    prop_oneof![
+        proptest::string::string_regex("avc1\\.[0-9a-f]{6}").unwrap(),
+        proptest::string::string_regex("av01\\.[0-2]\\.(0[0-9]|[12][0-9]|3[01])[MH]\\.(08|10|12)")
+            .unwrap(),
+        proptest::string::string_regex("vp09\\.0[0-3]\\.[0-9]{2}\\.(08|10|12)").unwrap(),
+    ]
+}
+
+/// Any set of the codecs a viewer may name.
+fn video_codecs() -> impl Strategy<Value = salsa_proto::video::VideoCodecs> {
+    use salsa_proto::video::{VideoCodec, VideoCodecs};
+    proptest::collection::vec(any::<bool>(), 3).prop_map(|has| {
+        let codecs: Vec<VideoCodec> = VideoCodec::ALL
+            .into_iter()
+            .zip(has)
+            .filter_map(|(c, h)| h.then_some(c))
+            .collect();
+        VideoCodecs::of(&codecs)
+    })
 }
 
 fn video_message() -> impl Strategy<Value = VideoMessage> {
@@ -1419,10 +1446,12 @@ proptest! {
             ControlMessage::Open(Open { target, egress: Some(egress), ..Open::default() }),
             ControlMessage::Join {
                 session_id: session_id.clone(), egress: Some(egress), audio: None, pack: None,
+                video: None,
             },
             ControlMessage::Resume {
                 session_id, viewer_id, last_seq, egress: Some(egress), display_seq: None,
                 audio: None, pack: None,
+                video: None,
             },
             ControlMessage::Closed(Closed {
                 reason: CloseReason::DisplayFailed,
@@ -1525,10 +1554,11 @@ proptest! {
         let pack = Some(Pack::Zstd);
         let control = [
             ControlMessage::Open(Open { target: "dev-rdp".into(), pack, ..Open::default() }),
-            ControlMessage::Join { session_id: session_id.clone(), egress: None, audio: None, pack },
+            ControlMessage::Join { session_id: session_id.clone(), egress: None, audio: None, pack, video: None },
             ControlMessage::Resume {
                 session_id: session_id.clone(), viewer_id: "v".into(), last_seq: 0, egress: None,
                 display_seq: None, audio: None, pack,
+                video: None,
             },
         ];
         for m in control {
@@ -1561,9 +1591,10 @@ proptest! {
         prop_assert_eq!(Egress::Passthrough.as_str(), "passthrough");
         let control = [
             ControlMessage::Open(Open { target, egress, ..Open::default() }),
-            ControlMessage::Join { session_id: session_id.clone(), egress, audio: None, pack: None },
+            ControlMessage::Join { session_id: session_id.clone(), egress, audio: None, pack: None, video: None },
             ControlMessage::Resume {
                 session_id, viewer_id, last_seq, egress, display_seq: None, audio: None, pack: None,
+                video: None,
             },
         ];
         for m in control {
@@ -1637,6 +1668,7 @@ proptest! {
                 egress: Some(Egress::Passthrough),
                 display_seq,
                 audio: None, pack: None,
+                video: None,
             },
             ControlMessage::Resumed { session_id: session_id.clone(), channel, role, display_seq },
             ControlMessage::Closed(Closed {
@@ -1922,6 +1954,7 @@ fn attachments_ask_for_opus_audio() {
                 egress: None,
                 audio,
                 pack: None,
+                video: None,
             },
             ControlMessage::Resume {
                 session_id: "s".into(),
@@ -1931,6 +1964,7 @@ fn attachments_ask_for_opus_audio() {
                 display_seq: None,
                 audio,
                 pack: None,
+                video: None,
             },
         ];
         for m in control {

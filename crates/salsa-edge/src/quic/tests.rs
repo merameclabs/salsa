@@ -808,6 +808,7 @@ async fn joined(
             egress: None,
             audio: Some(AudioCodec::Opus),
             pack: None,
+            video: None,
         })
         .await
         .unwrap();
