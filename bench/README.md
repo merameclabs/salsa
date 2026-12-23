@@ -11,7 +11,7 @@ The measures, their report and the side-by-side videos are built on it and are n
 
 ```sh
 nix develop -c just release                      # Salsa's release binary, from this checkout
-nix develop .#bench -c bench/run up              # everything, in about 10 s; prints the state
+nix develop .#bench -c bench/run up              # everything, in about 5 s; prints the state
 nix develop .#bench -c bench/run smoke --profile lan
 nix develop .#bench -c bench/run smoke --profile mobile
 nix develop .#bench -c bench/run link --verify   # what each profile really delivers
@@ -123,11 +123,11 @@ measurement as JSON. On the machine this was built on, all six pass:
 
 | Profile | Round trip | Down | Up | Echoes lost |
 |---|---|---|---|---|
-| `lan` | 0.07 ms | – | – | 0 % |
-| `broadband` | 20.2 ms | 50 011 kbit/s | 19 999 kbit/s | 0 % |
+| `lan` | 0.08 ms | – | – | 0 % |
+| `broadband` | 20.2 ms | 50 002 kbit/s | 19 994 kbit/s | 0 % |
 | `transcontinental` | 120.3 ms | 19 999 kbit/s | 9 999 kbit/s | 0 % |
-| `lossy-wifi` | 40.6 ms | 19 999 kbit/s | 9 999 kbit/s | 3.7 % (3.96 expected) |
-| `mobile` | 165.5 ms | 5 002 kbit/s | 997 kbit/s | 2.4 % (1.99 expected) |
+| `lossy-wifi` | 40.9 ms | 19 999 kbit/s | 9 981 kbit/s | 3.6 % (3.96 expected) |
+| `mobile` | 164.8 ms | 4 997 kbit/s | 997 kbit/s | 2.7 % (1.99 expected) |
 | `constrained` | 250.2 ms | 1 001 kbit/s | 512 kbit/s | 0 % |
 
 **Counting bytes.** The browser's end of the pair counts every byte the browser received and
@@ -145,7 +145,8 @@ bytes and 14 of header. They count the whole browser, so one product is measured
 - `--netns sudo` (the default with `--guacamole docker`): the same pair, made with `sudo ip`:
   its products' end in the host's namespace, the browser's in a named namespace `salsa-bench`.
   For a CI runner, where Docker's containers are on the host's network. The addresses, the
-  devices and the shaping are the same.
+  devices and the shaping are the same. It has not been run where this was written (no sudo
+  there).
 
 ## The targets
 
@@ -306,13 +307,14 @@ and bytes, and `sessions`, six of them:
 
 ```json
 {"product": "salsa", "protocol": "vnc", "target": "bench-vnc", "ok": true,
- "connected": true, "settled": true, "first_picture_ms": 250,
- "transport": "webtransport", "egress": "passthrough", "video_streams": [],
+ "connected": true, "settled": true, "first_picture_ms": 1769,
+ "transport": "webtransport", "egress": "v",
+ "video_streams": [{"rung": "native", "width": 1280, "height": 800, "codec": "avc1.42c020", "bitrate": 3950617}],
  "display": {"width": 1280, "height": 800, "scale": 100},
  "region": {"x": 72, "y": 72, "width": 1280, "height": 800}, "frame": {"width": 1368, "height": 888},
  "picture": {"points": 256000, "content": 0.447, "colours": 111}, "real_picture": true, "one_to_one": true,
- "open_bytes": {"down": 239678, "up": 11851, "seconds": 2.0},
- "screenshot": "…/shots/20261223T180203Z-lan/salsa-vnc.png", "seconds": 3.9}
+ "open_bytes": {"down": 61551, "up": 11498, "seconds": 4.3},
+ "screenshot": "…/shots/TIME-mobile/salsa-vnc.png", "seconds": 7.9}
 ```
 
 `ok` is `connected` (the product said so), `settled` (the picture stopped changing),
