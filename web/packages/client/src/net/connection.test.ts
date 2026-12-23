@@ -107,6 +107,8 @@ test('over WebTransport, bulk frames wait for the attachment and are dropped aft
   const connection = new SwpConnection('test', await generatePopKey(), events, { dialers, tickets });
   try {
     assert.equal(states.at(-1)?.transport, null, 'no transport before a connection');
+    // What the page's WebCodecs decodes goes with the desktop's Open.
+    connection.askVideo(['av1', 'h264']);
     connection.openDesktop('dev-vnc', 'v');
     await until(() => sent.length > 0, 'Hello');
     // The ticket was redeemed before the race, its hashes went to the dialer, and Hello carries
@@ -119,6 +121,7 @@ test('over WebTransport, bulk frames wait for the attachment and are dropped aft
     await until(() => sent.length > 1, 'the answer to Challenge');
     assert.equal(sent[1]?.type, 'Proof');
     assert.equal(sent[2]?.type, 'Open', 'the Open follows the Proof, before Welcome');
+    assert.deepEqual((sent[2] as { video?: string[] }).video, ['av1', 'h264']);
     main({ type: 'Welcome', version: 1, connection_id: 'c-1', server_version: 't', heartbeat_ms: 1000 });
     assert.equal(sent.filter((m) => m.type === 'Open').length, 1, 'Welcome sends it no second time');
 

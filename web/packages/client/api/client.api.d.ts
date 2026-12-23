@@ -282,7 +282,7 @@ import type { NetAudioStats } from '../audio/protocol.ts';
 import type { ClipboardFormats } from '../clipboard.ts';
 import type { TicketRequest } from './tickets.ts';
 import type { TransportMode, TransportName } from './transport.ts';
-import type { Appearance, CursorShape, Diff, Egress, KeyboardLayoutId, Key, LeaseRequest, LeaseState, Modes, Mouse, VisibilityState, Notice, Pointer, Role, Marks, Act } from '../swp/index.ts';
+import type { Appearance, CursorShape, Diff, Egress, KeyboardLayoutId, Key, LeaseRequest, LeaseState, Modes, Mouse, VisibilityState, Notice, Pointer, Role, Marks, Act, VideoCodec } from '../swp/index.ts';
 /** `idle` until the first launch: the page connects only to attach. */
 export type ConnStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'error';
 /** Where a connection went (`NetState.path`). */
@@ -466,6 +466,12 @@ export type ToWorker =
     type: 'audioAsk';
     asked: boolean;
     aac?: boolean;
+}
+/** The codecs of the gateway's video that the page decodes: `video` on its desktop `Open`s,
+ * and on every `Join` and `Resume`. */
+ | {
+    type: 'videoAsk';
+    codecs: VideoCodec[];
 }
 /** The audio context's output latency, in ms, for `AudioDelay`. */
  | {
@@ -1067,6 +1073,7 @@ export declare function isPng(data: Uint8Array): boolean;
 export declare function decodeClipboard(payload: Uint8Array): ClipboardMessage;
 
 // src/swp/control.d.ts
+import { type VideoCodec } from './video.ts';
 export declare const MsgType: {
     readonly Hello: 1;
     readonly Welcome: 2;
@@ -1178,6 +1185,10 @@ export interface Open {
     /** This viewer takes channel 16's codec payloads packed, as `Packed` messages of one zstd
      * stream for the attachment (README §6b). Terminal sessions ignore it. */
     pack?: Pack;
+    /** The codecs this viewer decodes the gateway's video with, in `VIDEO_CODECS`' order. A
+     * desktop's V is one of them; a viewer that decodes none the server makes gets rects (an rdp
+     * desktop refuses). Without it, `h264` alone. Terminal sessions ignore it. */
+    video?: VideoCodec[];
 }
 /** How a viewer takes channel 16's codec payloads packed (`Open`, `Join` and `Resume`'s `pack`). */
 export declare const PACKS: readonly ['zstd'];
@@ -1226,6 +1237,9 @@ export interface Join {
     audio?: AudioCodec;
     /** As `Open.pack`. */
     pack?: Pack;
+    /** As `Open.video`: a watcher that decodes none of them gets rects, or stills of an rdp
+     * desktop. */
+    video?: VideoCodec[];
 }
 export interface Joined {
     type: 'Joined';
@@ -1254,6 +1268,8 @@ export interface Resume {
     audio?: AudioCodec;
     /** As `Open.pack`, for this attachment. */
     pack?: Pack;
+    /** As `Join.video`. */
+    video?: VideoCodec[];
 }
 export interface Resumed {
     type: 'Resumed';
@@ -1358,6 +1374,82 @@ export declare function encodeControl(m: ControlMessage): Uint8Array;
 /** `Open.scale` and `Resize.scale`: a *uint*, `MIN_DESKTOP_SCALE`–`MAX_DESKTOP_SCALE`. */
 export declare const desktopScale: (raw: Uint8Array) => number;
 export declare function decodeControl(payload: Uint8Array): ControlMessage;
+
+// src/swp/video.d.ts
+export declare const VideoMsgType: {
+    readonly VideoConfig: 1;
+    readonly VideoFrame: 2;
+    readonly Still: 3;
+};
+/** The largest `VideoConfig.width` and `height`, as a display surface's. */
+export declare const MAX_VIDEO_SIDE = 8192;
+/** Starts a stream: the decoder's codec, the surface's size, and the picture's. */
+export interface VideoConfig {
+    type: 'VideoConfig';
+    /** The WebCodecs codec string (`validCodec`): AV1's `av01.P.LLT.DD`, VP9's `vp09.PP.LL.DD`, or
+     * H.264's `avc1.` and six lowercase hex digits. */
+    codec: string;
+    /** The desktop's surface size. */
+    width: number;
+    height: number;
+    /** The decoded picture's size; its top-left picture_width × picture_height pixels are drawn
+     * over the whole surface. */
+    picture_width: number;
+    picture_height: number;
+    /** Tag 6: how the stream's YUV maps to RGB. Absent means `bt709-full`; a decoded
+     * VideoConfig carries it only when it is another value, as the canonical encoding writes it. */
+    color?: VideoColor;
+}
+/** A V stream's colour: `bt709-full` is `salsa encode`'s; `bt601-limited`
+ * (matrix SMPTE 170M, limited range) is the GPU broker's, as NVENC converts RGB. */
+export declare const VIDEO_COLORS: readonly ['bt709-full', 'bt601-limited'];
+export type VideoColor = (typeof VIDEO_COLORS)[number];
+/** One access unit of the config's codec (an AV1 temporal unit; an H.264 one in Annex B form). A
+ * key frame is one a decoder can start at; `refine` is the same picture again at a higher
+ * quality. */
+export interface VideoFrame {
+    type: 'VideoFrame';
+    frame: number;
+    key: boolean;
+    refine: boolean;
+    data: Uint8Array;
+    /** A droppable access unit on a frame stream of its own (README §3a): the frame it follows,
+     * which it is decoded right after or not at all. Absent on channel 17's own stream. */
+    after?: number;
+}
+/** Why a still was sent. */
+export declare const STILL_REASONS: readonly ['join', 'behind', 'stills', 'budget'];
+export type StillReason = (typeof STILL_REASONS)[number];
+/** A JPEG of the whole desktop, `width` × `height`, drawn over the whole surface. A still
+ * ends the video stream: the next VideoFrame comes after a new VideoConfig. */
+export interface Still {
+    type: 'Still';
+    /** The display frame it shows. */
+    source: number;
+    width: number;
+    height: number;
+    surface_width: number;
+    surface_height: number;
+    reason: StillReason;
+    /** A JPEG, non-empty. */
+    data: Uint8Array;
+}
+export type VideoMessage = VideoConfig | VideoFrame | Still;
+export declare function encodeVideo(m: VideoMessage): Uint8Array;
+/** The codecs the gateway's video may be, as a viewer names what it decodes (`video` on `Open`,
+ * `Join` and `Resume`), in the server's order of choice. */
+export declare const VIDEO_CODECS: readonly ['av1', 'vp9', 'h264'];
+export type VideoCodec = (typeof VIDEO_CODECS)[number];
+/** The codec of a valid `VideoConfig.codec` string. */
+export declare function videoCodecOf(codec: string): VideoCodec | null;
+/** A `video` field's names: each a codec's, in `VIDEO_CODECS`' order, none twice. */
+export declare function validVideoCodecs(names: readonly string[]): names is VideoCodec[];
+/** A `VideoConfig.codec`, as WebCodecs takes it: AV1's `av01.P.LLT.DD` (profile 0–2, the level's
+ * index 00–31, tier `M` or `H`, bit depth 08, 10 or 12), VP9's `vp09.PP.LL.DD` (profile 00–03, a
+ * two-digit level, the bit depth), or H.264's `avc1.` followed by exactly six lowercase hex
+ * digits. */
+export declare function validCodec(codec: string): boolean;
+export declare function decodeVideo(payload: Uint8Array): VideoMessage;
 
 // src/swp/cursor.d.ts
 export declare const CursorMsgType: {
@@ -1956,69 +2048,6 @@ export declare function inRange(n: number, min: number, max: number): number;
 /** A uint of at least 1. */
 export declare const positive: (raw: Uint8Array) => number;
 export declare function bool(raw: Uint8Array): boolean;
-
-// src/swp/video.d.ts
-export declare const VideoMsgType: {
-    readonly VideoConfig: 1;
-    readonly VideoFrame: 2;
-    readonly Still: 3;
-};
-/** The largest `VideoConfig.width` and `height`, as a display surface's. */
-export declare const MAX_VIDEO_SIDE = 8192;
-/** Starts a stream: the decoder's codec, the surface's size, and the picture's. */
-export interface VideoConfig {
-    type: 'VideoConfig';
-    /** The WebCodecs codec string: `avc1.` and six lowercase hex digits, from the SPS. */
-    codec: string;
-    /** The desktop's surface size. */
-    width: number;
-    height: number;
-    /** The decoded picture's size; its top-left picture_width × picture_height pixels are drawn
-     * over the whole surface. */
-    picture_width: number;
-    picture_height: number;
-    /** Tag 6: how the stream's YUV maps to RGB. Absent means `bt709-full`; a decoded
-     * VideoConfig carries it only when it is another value, as the canonical encoding writes it. */
-    color?: VideoColor;
-}
-/** A V stream's colour: `bt709-full` is `salsa encode`'s; `bt601-limited`
- * (matrix SMPTE 170M, limited range) is the GPU broker's, as NVENC converts RGB. */
-export declare const VIDEO_COLORS: readonly ['bt709-full', 'bt601-limited'];
-export type VideoColor = (typeof VIDEO_COLORS)[number];
-/** One H.264 access unit, Annex B. A key frame is an IDR; `refine` is the same picture again at a
- * higher quality. */
-export interface VideoFrame {
-    type: 'VideoFrame';
-    frame: number;
-    key: boolean;
-    refine: boolean;
-    data: Uint8Array;
-    /** A droppable access unit on a frame stream of its own (README §3a): the frame it follows,
-     * which it is decoded right after or not at all. Absent on channel 17's own stream. */
-    after?: number;
-}
-/** Why a still was sent. */
-export declare const STILL_REASONS: readonly ['join', 'behind', 'stills', 'budget'];
-export type StillReason = (typeof STILL_REASONS)[number];
-/** A JPEG of the whole desktop, `width` × `height`, drawn over the whole surface. A still
- * ends the video stream: the next VideoFrame comes after a new VideoConfig. */
-export interface Still {
-    type: 'Still';
-    /** The display frame it shows. */
-    source: number;
-    width: number;
-    height: number;
-    surface_width: number;
-    surface_height: number;
-    reason: StillReason;
-    /** A JPEG, non-empty. */
-    data: Uint8Array;
-}
-export type VideoMessage = VideoConfig | VideoFrame | Still;
-export declare function encodeVideo(m: VideoMessage): Uint8Array;
-/** A `VideoConfig.codec`: `avc1.` followed by exactly six lowercase hex digits. */
-export declare function validCodec(codec: string): boolean;
-export declare function decodeVideo(payload: Uint8Array): VideoMessage;
 
 // src/swp/errors.d.ts
 export declare const DECODE_ERROR_CODES: readonly ['truncated', 'reserved_flags', 'frame_too_large', 'message_too_large', 'unknown_message_type', 'missing_field', 'duplicate_field', 'invalid_utf8', 'invalid_value'];

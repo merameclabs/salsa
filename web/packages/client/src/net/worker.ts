@@ -179,6 +179,9 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
     case 'join':
       connection.join(message.sessionId, message.egress);
       break;
+    case 'videoAsk':
+      connection.askVideo(message.codecs);
+      break;
     case 'key':
       connection.key(message.key);
       break;

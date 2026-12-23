@@ -5,7 +5,7 @@ import { generatePopKey, popInput, publicJwk, verifyPop } from '@salsa/client/in
 import { decodeControl, encodeControl } from '@salsa/client/internal/swp/control.ts';
 import type { ControlMessage } from '@salsa/client/internal/swp/control.ts';
 import { decodeFrames, encodeMessageFrames } from '@salsa/client/internal/swp/frame.ts';
-import { LiveConnection, liveEgress, readTicket, watchUrlOf } from './connection.ts';
+import { LiveConnection, liveCodecs, liveEgress, readTicket, watchUrlOf } from './connection.ts';
 import type { LiveEvents, LiveSocket } from './connection.ts';
 
 /** A socket the test plays the edge on: what the view sent, decoded, and a way to answer. */
@@ -68,6 +68,18 @@ test('the live view proves its key and joins with v, or stills without VideoDeco
   assert.equal(liveEgress({ VideoDecoder: class {} }), 'v');
   assert.equal(liveEgress({}), 'stills');
   assert.equal(liveEgress({ VideoDecoder: 'not a constructor' }), 'stills');
+  // The codecs its VideoDecoder takes, in the server's order: its Join says them.
+  const takes = (...prefixes: string[]) => ({
+    VideoDecoder: {
+      isConfigSupported: (config: object) =>
+        Promise.resolve({ supported: prefixes.some((p) => (config as { codec: string }).codec.startsWith(p)) }),
+    },
+  });
+  assert.deepEqual(await liveCodecs(takes('av01', 'vp09', 'avc1')), ['av1', 'vp9', 'h264']);
+  assert.deepEqual(await liveCodecs(takes('avc1', 'vp09')), ['vp9', 'h264']);
+  assert.deepEqual(await liveCodecs(takes()), []);
+  assert.deepEqual(await liveCodecs({}), []);
+  assert.deepEqual(await liveCodecs({ VideoDecoder: { isConfigSupported: () => Promise.reject(new Error('no')) } }), []);
 
   for (const egress of ['v', 'stills'] as const) {
     const key = await generatePopKey();
@@ -85,6 +97,7 @@ test('the live view proves its key and joins with v, or stills without VideoDeco
         edge,
         handle: 'sh-0123456789abcdef01234567',
         egress,
+        ...(egress === 'v' ? { video: Promise.resolve(['av1' as const]) } : {}),
         key: key.privateKey,
         userAgent: 'test',
         socket: (url) => (socket = new FakeSocket(url)),
@@ -109,7 +122,13 @@ test('the live view proves its key and joins with v, or stills without VideoDeco
     // Welcome: the Join, of the handle, with the egress.
     s.receive({ type: 'Welcome', version: 1, connection_id: 'c-1', server_version: 'x', heartbeat_ms: 5000 });
     await until('a Join', () => s.sent.length === 3);
-    assert.deepEqual(s.sent[2], { type: 'Join', session_id: 'sh-0123456789abcdef01234567', egress });
+    // (and, when the view said them, the codecs it decodes.)
+    assert.deepEqual(s.sent[2], {
+      type: 'Join',
+      session_id: 'sh-0123456789abcdef01234567',
+      egress,
+      ...(egress === 'v' ? { video: ['av1'] } : {}),
+    });
     // Every Ping gets its Pong.
     s.receive({ type: 'Ping', nonce: 42 });
     await until('a Pong', () => s.sent.length === 4);

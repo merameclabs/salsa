@@ -21,6 +21,7 @@ import type {
   Role,
   Marks,
   Act,
+  VideoCodec,
 } from '../swp/index.ts';
 
 /** `idle` until the first launch: the page connects only to attach. */
@@ -198,6 +199,9 @@ export type ToWorker =
   /** Whether the page can play Opus (the worker checks its own `AudioDecoder` too), and
    * (AAC passthrough) AAC-LC as well. */
   | { type: 'audioAsk'; asked: boolean; aac?: boolean }
+  /** The codecs of the gateway's video that the page decodes: `video` on its desktop `Open`s,
+   * and on every `Join` and `Resume`. */
+  | { type: 'videoAsk'; codecs: VideoCodec[] }
   /** The audio context's output latency, in ms, for `AudioDelay`. */
   | { type: 'audioLatency'; ms: number }
   /** A test hook: discard every n-th channel-7 datagram received; 0 stops it. */

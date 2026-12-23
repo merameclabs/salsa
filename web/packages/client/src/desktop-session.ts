@@ -27,7 +27,7 @@ import { type DesktopRequest, desktopRequest } from './desktop-size.ts';
 import { poolSize } from './display/pool.ts';
 import { sessionWorker } from './workers.ts';
 import type { CanvasRgb, FromDisplay, ReplayOptions, ReplayResult, Snapshot, ToDisplay } from './display/protocol.ts';
-import { type DecoderHost, canDecodeH264, chooseEgress, desktopMode, egressParam, joinEgress, openEgress } from './egress.ts';
+import { type DecoderHost, chooseEgress, decodableCodecs, desktopMode, egressParam, joinEgress, openEgress } from './egress.ts';
 import { isLayoutSetting, type KeyboardChoice, type LayoutSetting, type SettingsStorage, keyboardMode, loadSettings } from './keyboard.ts';
 import { browserLayout } from './layouts.ts';
 import { Lifecycle, type LifecycleAction } from './lifecycle.ts';
@@ -36,7 +36,7 @@ import { sessionBusy } from './net/protocol.ts';
 import { realClock } from './pointer.ts';
 import { ResizeRequester } from './resize.ts';
 import { type DesktopSize, INTERNAL, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
-import { EGRESSES, type Egress, type KeyboardLayoutId } from './swp/index.ts';
+import { EGRESSES, type Egress, type KeyboardLayoutId, type VideoCodec } from './swp/index.ts';
 import { scriptUrl } from './trusted-types.ts';
 
 /** The last `Pointer`s the net worker sent, for the test hook. */
@@ -170,7 +170,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   readonly #modeKnown: Promise<unknown>;
   #glKnown: () => void = () => {};
   #codecsKnown: () => void = () => {};
-  readonly #h264: Promise<boolean>;
+  /** The codecs of the gateway's video that the browser decodes with WebCodecs. */
+  readonly #video: Promise<VideoCodec[]>;
   readonly #egress: Promise<Egress>;
   /** The egress the host asked for (the page's `?egress=`, or the `egress` option); null for the
    * library's choice. */
@@ -401,11 +402,12 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
       new Promise<void>((resolve) => (this.#codecsKnown = resolve)),
     ]);
     // The desktop egress, chosen once, before the first Open, Join or Resume: V unless
-    // the host asks for rects, or the browser can't decode H.264 with WebCodecs.
-    this.#h264 = canDecodeH264(window as unknown as DecoderHost);
-    this.#egress = chooseEgress(this.#asked, () => this.#h264);
-    void this.#h264.then((ok) => {
-      this.#mode.h264 = ok;
+    // the host asks for rects, or the browser decodes none of the gateway's video codecs with
+    // WebCodecs. Which it decodes goes with each Open, Join and Resume (`videoAsk`).
+    this.#video = decodableCodecs(window as unknown as DecoderHost);
+    this.#egress = chooseEgress(this.#asked, async () => (await this.#video).length > 0);
+    void this.#video.then((codecs) => {
+      this.#mode.h264 = codecs.includes('h264');
     });
 
     // The display worker, with the canvases and its port to the net worker; the Progressive pool,
@@ -494,7 +496,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     Promise.all([this.#egress, this.#inDesktopMode()]).then(
       ([fallback, desktop]) => {
         const egress = joinEgress(this.#asked, desktop, fallback);
-        void this.#askAudio().then(() => {
+        void Promise.all([this.#askAudio(), this.#askVideo()]).then(() => {
           if (this.current(attach)) this.link?.post({ type: 'join', sessionId: session, egress });
         });
       },
@@ -676,7 +678,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   /** @internal What the desktop player's capabilities are. */
   async capabilities(): Promise<{ webgl2: boolean; wasm: boolean; h264: boolean }> {
     await this.#modeKnown;
-    this.#mode.h264 = await this.#h264;
+    this.#mode.h264 = (await this.#video).includes('h264');
     return { webgl2: this.#mode.webgl2, wasm: this.#mode.wasm, h264: this.#mode.h264 };
   }
 
@@ -839,6 +841,12 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     return this.#details;
   }
 
+  /** An open's or a join's `videoAsk`: the codecs of the gateway's video the browser decodes. */
+  async #askVideo(): Promise<void> {
+    const codecs = await this.#video;
+    this.link?.post({ type: 'videoAsk', codecs });
+  }
+
   /** The first open's or join's `audioAsk`, for an own link: the page's `canPlay()`. */
   async #askAudio(): Promise<void> {
     if (this.#playable === null || this.#audioAsked) return;
@@ -904,6 +912,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     if (attach !== undefined && !this.current(attach)) return;
     // An rdp target's sound: the worker asks for it if the page can play it.
     await this.#askAudio();
+    await this.#askVideo();
     if (attach !== undefined && !this.current(attach)) return;
     this.link?.post({ type: 'openDesktop', target, egress: asked, ...size, ...keyboard, ...(protocol === 'rdp' ? { audio: true } : {}) });
   }
@@ -1056,10 +1065,10 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#clipboard.sent(isRich(clip));
   }
 
-  /** Whether the session is in desktop mode: the WASM codecs, WebGL2 and H.264. */
+  /** Whether the session is in desktop mode: the WASM codecs and WebGL2. */
   async #inDesktopMode(): Promise<boolean> {
     await this.#modeKnown;
-    this.#mode.h264 = await this.#h264;
+    this.#mode.h264 = (await this.#video).includes('h264');
     return desktopMode(this.#mode);
   }
 

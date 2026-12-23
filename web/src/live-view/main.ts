@@ -12,7 +12,7 @@ import { leaseRequest } from '@salsa/client/internal/swp/control.ts';
 import type { LeaseState } from '@salsa/client/internal/swp/control.ts';
 import { Bridge, isObject } from './bridge.ts';
 import type { Json } from './bridge.ts';
-import { LiveConnection, liveEgress, readTicket, watchUrlOf } from './connection.ts';
+import { LiveConnection, liveCodecs, liveEgress, readTicket, watchUrlOf } from './connection.ts';
 import type { LiveSocket, LiveTicket } from './connection.ts';
 import { Picture } from './picture.ts';
 import type { PictureStats } from './picture.ts';
@@ -66,6 +66,9 @@ const state = {
   before: { frames: 0, keyframes: 0, stills: 0, pictures: 0 },
   firstPictureMs: null as number | null,
 };
+
+/** The codecs of the gateway's video this browser decodes: each `Join` says them. */
+const video = liveCodecs(globalThis as Parameters<typeof liveCodecs>[0]);
 
 let input: Json = {};
 let handle: string | null = null;
@@ -214,6 +217,7 @@ async function connect(): Promise<void> {
       edge: ticket.edge,
       handle,
       egress: state.egress,
+      video,
       key: key.privateKey,
       userAgent: navigator.userAgent,
       socket: (url) => new WebSocket(url) as unknown as LiveSocket,

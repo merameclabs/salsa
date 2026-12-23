@@ -8,6 +8,7 @@ import { popInput, signPop } from '@salsa/client/internal/net/pop.ts';
 import { ByteWriter } from '@salsa/client/internal/swp/bytes.ts';
 import { decodeControl, encodeControl } from '@salsa/client/internal/swp/control.ts';
 import type { ControlMessage, Egress, Joined, Lease, Marks } from '@salsa/client/internal/swp/control.ts';
+import type { VideoCodec } from '@salsa/client/internal/swp/video.ts';
 import { decodeCursor } from '@salsa/client/internal/swp/cursor.ts';
 import type { CursorMessage } from '@salsa/client/internal/swp/cursor.ts';
 import { DecodeError } from '@salsa/client/internal/swp/errors.ts';
@@ -74,6 +75,28 @@ export function liveEgress(scope: { VideoDecoder?: unknown }): Egress {
   return typeof scope.VideoDecoder === 'function' ? 'v' : 'stills';
 }
 
+/** The codecs of the gateway's video that the browser's `VideoDecoder` takes, in the server's
+ * order: the `Join`'s `video`. A view that decodes none the server makes is served stills. */
+export async function liveCodecs(scope: {
+  VideoDecoder?: { isConfigSupported?(config: object): Promise<{ supported?: boolean }> };
+}): Promise<VideoCodec[]> {
+  const probes: [VideoCodec, string][] = [
+    ['av1', 'av01.0.08M.08'],
+    ['vp9', 'vp09.00.40.08'],
+    ['h264', 'avc1.42c028'],
+  ];
+  const codecs: VideoCodec[] = [];
+  for (const [name, codec] of probes) {
+    try {
+      const config = { codec, codedWidth: 1920, codedHeight: 1080, optimizeForLatency: true };
+      if ((await scope.VideoDecoder?.isConfigSupported?.(config))?.supported === true) codecs.push(name);
+    } catch {
+      // Not this one.
+    }
+  }
+  return codecs;
+}
+
 /** What the connection needs of a WebSocket. */
 export interface LiveSocket {
   binaryType: string;
@@ -104,6 +127,8 @@ export interface LiveOptions {
   edge: string;
   handle: string;
   egress: Egress;
+  /** The codecs the view decodes ([`liveCodecs`]), once known: the `Join`'s `video`. */
+  video?: Promise<VideoCodec[]>;
   /** The view's private key, non-extractable: it signs the proof. */
   key: CryptoKey;
   userAgent?: string;
@@ -187,9 +212,16 @@ export class LiveConnection {
         this.#send({ type: 'Proof', signature: await signPop(this.#opts.key, input) });
         break;
       }
-      case 'Welcome':
-        this.#send({ type: 'Join', session_id: this.#opts.handle, egress: this.#opts.egress });
+      case 'Welcome': {
+        const video = await this.#opts.video;
+        this.#send({
+          type: 'Join',
+          session_id: this.#opts.handle,
+          egress: this.#opts.egress,
+          ...(video === undefined ? {} : { video }),
+        });
         break;
+      }
       case 'Ping':
         this.#send({ type: 'Pong', nonce: m.nonce });
         break;

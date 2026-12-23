@@ -68,6 +68,7 @@ import {
   DisplayMsgType,
   VideoMsgType,
   type VisibilityState,
+  type VideoCodec,
   type KeyboardLayoutId,
   type Act,
   encodeInput,
@@ -432,6 +433,8 @@ export class SwpConnection {
   /** The page can play Opus, so its attachments ask for sound. */
   #audioAsked = false;
   #audioAac = false;
+  /** The codecs of the gateway's video the page decodes, once it said (`askVideo`). */
+  #videoCodecs: VideoCodec[] | null = null;
   /** The test hook's lossy link: every this many channel-7 datagrams, one is discarded first. */
   #dropAudioEvery = 0;
   #audioDatagrams = 0;
@@ -797,6 +800,17 @@ export class SwpConnection {
     this.#audioAac = asked && aac;
   }
 
+  /** The codecs of the gateway's video that the page decodes with WebCodecs: its desktop
+   * `Open`s, and its every `Join` and `Resume`, then say so (`video`). */
+  askVideo(codecs: readonly VideoCodec[]): void {
+    this.#videoCodecs = [...codecs];
+  }
+
+  /** The `video` an attachment's message carries, once the page said what it decodes. */
+  get #videoAsk(): { video?: VideoCodec[] } {
+    return this.#videoCodecs === null ? {} : { video: [...this.#videoCodecs] };
+  }
+
   /** The `audio` an attachment's message carries: `opus` when the page asks for sound, `aac` when it
    * plays AAC-LC as well. */
   get #audioAsk(): { audio?: AudioCodec } {
@@ -1023,6 +1037,7 @@ export class SwpConnection {
             ...(pending.audio === true ? this.#audioAsk : {}),
             ...(pending.scale === undefined ? {} : { scale: pending.scale }),
             pack: 'zstd',
+            ...this.#videoAsk,
           });
           break;
         }
@@ -1041,6 +1056,7 @@ export class SwpConnection {
           egress: this.#egress,
           ...this.#audioAsk,
           pack: 'zstd',
+          ...this.#videoAsk,
         });
         break;
       case 'resume':
@@ -1057,6 +1073,7 @@ export class SwpConnection {
             ...(continues ? { display_seq: this.#displaySeq } : {}),
             ...this.#audioAsk,
             pack: 'zstd',
+            ...this.#videoAsk,
           });
           this.#resync = false;
         }
