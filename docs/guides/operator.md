@@ -760,7 +760,9 @@ sudo tar -xzf "salsa-linux-$(uname -m).tar.gz" -C /opt
 /opt/salsa/bin/salsa version
 ```
 
-`/opt/salsa/bin/salsa` finds its libraries in `/opt/salsa/lib`, beside it. Then a user for it, its
+`/opt/salsa/bin/salsa` finds its libraries in `/opt/salsa/lib`, beside it; `/opt/salsa/LICENSE` is
+Salsa's licence, and `/opt/salsa/NOTICE` names the works of others the binary and the two libraries
+carry (in the image, both are in `/usr/share/doc/salsa`). Then a user for it, its
 state directory and its config (an empty one serves with none: [First run](#first-run) says what
 goes in it):
 
@@ -896,7 +898,10 @@ commit's hash, `salsa version` in each image names it.
 **A licensing note.** Salsa compiles OpenH264 into the binary, for desktops as H.264 video.
 H.264 is covered by patents, and Cisco's royalty coverage applies only to the OpenH264 binaries
 Cisco distributes: check what applies to you before you distribute builds
-([Video (V)](../homelab.md#video-v)).
+([Video (V)](../homelab.md#video-v)). The same encoder makes the H.264 of `salsa recording export
+--format mp4`, and with `[gpu]` NVIDIA's driver (NVENC) encodes the desktops' H.264 instead. A
+Windows host's AAC sound is relayed as the host sent it, not encoded or decoded by Salsa; Opus is
+the sound otherwise.
 
 ## First run
 

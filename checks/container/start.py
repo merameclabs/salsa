@@ -5,7 +5,9 @@
 
 It needs no Docker and no root: it does what a runtime does with the image, in
 namespaces of its own (util-linux's unshare): it unpacks the file `docker load` takes (its
-manifest.json, then each layer in order), gives the container a network of its own (loopback, and
+manifest.json, then each layer in order), finds the repository's LICENSE and NOTICE in it
+(/usr/share/doc/salsa: Salsa's licence, and whose work the image carries), gives the container a
+network of its own (loopback, and
 a gateway), a volume at the image's state directory (made as Docker makes a named volume: the
 image's directory's mode), /proc and /dev, over a root it makes read-only, as the guide's
 `docker run --read-only` does; then runs the image's entrypoint and command, as the image's user
@@ -402,6 +404,18 @@ def main() -> None:
             t,
             f"{image}: {config['architecture']}, user {config['config']['User']}",
         )
+        # The image carries Salsa's licence and its notice of the works of others.
+        t = time.monotonic()
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for name in ("LICENSE", "NOTICE"):
+            inside_image = os.path.join(root, "usr/share/doc/salsa", name)
+            if not os.path.isfile(inside_image):
+                fail(f"the image has no /usr/share/doc/salsa/{name}")
+            with open(inside_image, "rb") as got:
+                with open(os.path.join(repo, name), "rb") as want:
+                    if got.read() != want.read():
+                        fail(f"the image's /usr/share/doc/salsa/{name} isn't the repository's")
+        step("LICENSE and NOTICE", t, "/usr/share/doc/salsa")
         with open(os.path.join(scratch, "config.json"), "w") as f:
             json.dump(config, f)
         # Root of a user namespace of its own, with mount, network and pid namespaces: what a

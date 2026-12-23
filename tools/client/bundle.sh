@@ -16,12 +16,20 @@
 # has checked that it is an x86-64 PE program that imports Windows' own DLLs alone (the UCRT's
 # `api-ms-win-*` sets among them: Windows 10, Server 2016 and newer), so that it runs on a stock
 # Windows with nothing installed (tools/client/pe-imports.py reads its imports).
+#
+# Beside a build it writes DIR/LICENSE and DIR/NOTICE, the repository's: the licence the client is
+# under, and whose work it carries. The server serves the builds alone (`/download/salsa-client-…`);
+# the two files are for whoever holds or passes on the directory.
 set -euo pipefail
 die() {
   echo "client bundle: $*" >&2
   exit 2
 }
 BIN="" OUT=""
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+notices() {
+  install -m 0644 "$HERE/../../LICENSE" "$HERE/../../NOTICE" "$OUT/"
+}
 while (($# > 0)); do
   case $1 in
     --bin) BIN=${2:-}; shift 2 || die "--bin takes a file" ;;
@@ -52,6 +60,7 @@ if [[ $(head -c 2 "$BIN") == MZ ]]; then
   chmod 0644 "$tmp"
   mv -f "$tmp" "$file"
   trap - EXIT
+  notices
   echo "client bundle: $file ($(du -h "$file" | cut -f1), Windows' own DLLs alone)"
   exit 0
 fi
@@ -95,4 +104,5 @@ if readelf -d -l "$tmp" | grep -q /nix/store; then
 fi
 mv -f "$tmp" "$file"
 trap - EXIT
+notices
 echo "client bundle: $file ($(du -h "$file" | cut -f1), glibc $newest or newer)"

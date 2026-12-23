@@ -202,6 +202,11 @@ test("the README's quick start, followed as written: one command, the first admi
   const mode = (file: string) => statSync(path.join(home, '.salsa', file)).mode & 0o777;
   expect(mode('.')).toBe(0o700);
   expect(mode('salsa.log')).toBe(0o600);
+  // The download carries Salsa's licence and its notice of the works of others: the repository's.
+  for (const file of ['LICENSE', 'NOTICE']) {
+    const installed = readFileSync(path.join(home, '.salsa', file), 'utf8');
+    expect(installed, `~/.salsa/${file}`).toBe(readFileSync(path.join(ROOT, file), 'utf8'));
+  }
 
   // The browser on another computer, which trusts nothing it was given and refuses certificate
   // errors; Salsa is at its localhost, where the tunnel puts it.
