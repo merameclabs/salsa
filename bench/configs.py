@@ -131,19 +131,78 @@ exec env -i HOME={shlex.quote(home)} PATH="$PATH" TERM="${{TERM:-xterm-256color}
 """
 
 
-def terminal_argv(mode: str, screen: dict) -> list[str]:
-    """The desktops' terminal window, where the work is done: xfce4-terminal's arguments for a
-    scene. `type` is a shell; `scroll` prints a line every 20 ms. 96 × 28 cells of 12 pt at
-    (160, 120): the middle of the screen is in it."""
-    line = "line $i: the quick brown fox jumps over the lazy dog 0123456789"
+# Where the desktops' scenes are, on the 1280 × 800 screen: the terminal the work is done in, and
+# the motion scene's window (motion.py's 480 × 360).
+TERMINAL_GEOMETRY = "90x24+160+120"
+MOTION = {"x": 400, "y": 220, "width": 480, "height": 360}
+SCROLL_LINE = "line $i: the quick brown fox jumps over the lazy dog 0123456789"
+
+
+def terminal_argv(mode: str, screen: dict, text_file: str = "") -> list[str]:
+    """The desktops' terminal window: xfce4-terminal's arguments for a scene. `type` is a shell,
+    where the keys and the drag are done; `scroll` prints a line every 20 ms; `text` is a larger
+    window of small type showing `text_file`, for reading how sharp a picture is."""
+    geometry, font = TERMINAL_GEOMETRY, "Monospace 12"
     if mode == "type":
         command = ["bash", "--norc", "--noprofile"]
     elif mode == "scroll":
-        command = ["bash", "-c", f'for i in $(seq 1 100000); do echo "{line}"; sleep 0.02; done']
+        command = ["bash", "-c", f'for i in $(seq 1 100000); do echo "{SCROLL_LINE}"; sleep 0.02; done']
+    elif mode == "text":
+        geometry, font = "170x44+30+40", "Monospace 8"
+        command = ["bash", "-c", 'cat "$0"; exec sleep infinity', text_file]
     else:
-        raise ValueError(f"scene {mode!r}: type or scroll")
-    return ["xfce4-terminal", "--disable-server", "--hide-menubar", "--hide-toolbar", "--geometry", "96x28+160+120",
-            "--font", "Monospace 12", "--title", "bench", "-x", *command]
+        raise ValueError(f"scene {mode!r}: type, scroll or text")
+    return ["xfce4-terminal", "--disable-server", "--hide-menubar", "--hide-toolbar", "--hide-scrollbar",
+            "--geometry", geometry, "--font", font, "--title", "bench", "-x", *command]
+
+
+def scene_text(lines: int = 43, width: int = 168) -> str:
+    """The `text` scene's text: dense lines of prose, numbers and code in the terminal's colours,
+    the same every time."""
+    words = ("the quick brown fox jumps over the lazy dog pack my box with five dozen liquor jugs "
+             "0123456789 fn main() { let x = [1, 2, 3]; } #include <stdio.h> if (a != b && c <= d) return -1; "
+             "SELECT name FROM targets WHERE kind = 'rdp'; https://example.test/path?q=1&r=2 ").split()
+    out = []
+    n = 0
+    for i in range(lines):
+        colour = (31, 32, 33, 34, 35, 36, 37, 0)[i % 8]
+        line = f"{i + 1:3d} "
+        while len(line) + len(words[n % len(words)]) + 1 <= width:
+            line += words[n % len(words)] + " "
+            n += 1
+        out.append(f"\x1b[{colour}m{line.rstrip()}\x1b[0m")
+    return "\n".join(out) + "\n"
+
+
+def motion_sh(python: str, ffplay: str, script: str) -> str:
+    """The motion scene: motion.py's frames into ffplay, shown as they come, in a window with no
+    border at MOTION's place, above the others."""
+    q = shlex.quote
+    m = MOTION
+    return (f"{q(python)} -I {q(script)} | SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy {q(ffplay)} -loglevel error "
+            f"-f rawvideo -pixel_format rgb24 -video_size {m['width']}x{m['height']} -framerate 30 "
+            "-fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -sync ext -an "
+            f"-noborder -alwaysontop -left {m['x']} -top {m['y']} -window_title bench-motion -i -")
+
+
+def parse_xwd(data: bytes) -> tuple[int, int, bytes]:
+    """An `xwd -root` dump of a 24-bit screen as (width, height, RGB bytes, rows top to bottom)."""
+    import struct
+    head = struct.unpack(">25I", data[:100])
+    header_size, version, fmt, depth, width, height = head[:6]
+    byte_order, bpp, bytes_per_line, ncolors = head[7], head[11], head[12], head[19]
+    if version != 7 or fmt != 2 or bpp not in (24, 32):
+        raise ValueError(f"an xwd dump of version {version}, format {fmt}, {bpp} bits a pixel: not a ZPixmap of 24 or 32")
+    start = header_size + ncolors * 12
+    step = bpp // 8
+    # The masks are 0xff0000, 0xff00, 0xff: least significant byte first, that is B, G, R.
+    order = (2, 1, 0) if byte_order == 0 else (step - 3, step - 2, step - 1)
+    out = bytearray(width * height * 3)
+    for y in range(height):
+        row = data[start + y * bytes_per_line:start + y * bytes_per_line + width * step]
+        for c in range(3):
+            out[y * width * 3 + c:(y + 1) * width * 3:3] = row[order[c]::step]
+    return width, height, bytes(out)
 
 
 def desktop_sh(d: str, display: int, port: int, screen: dict, dbus_conf: str, resize: bool,
@@ -521,4 +580,85 @@ def video_streams(log: str) -> dict[str, list[dict]]:
             value = quoted or bare
             fields[key] = int(value) if value.isdigit() else value
         out.setdefault(session.group(1), []).append(fields)
+    return out
+
+
+# --- The measures' plan ---------------------------------------------------------------------------------
+
+ALL_PROFILES = ["lan", "broadband", "transcontinental", "lossy-wifi", "mobile", "constrained"]
+PROTOCOLS = ["ssh", "vnc", "rdp"]
+
+
+def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list[str] | None = None) -> dict:
+    """How much `bench/run measure` does: the whole matrix, or `quick`'s (two profiles and fewer
+    of everything, for a pull request). An indicator that is measured on named profiles only is
+    measured on those of them the run has."""
+    if quick:
+        plan = {
+            "mode": "quick", "profiles": ["lan", "mobile"], "opens": 2, "keys": 6,
+            "bandwidth_profiles": ["lan"], "bandwidth_repeats": 1,
+            "seconds": {"idle": 5, "typing": 4, "scroll": 4, "drag": 4, "video": 4}, "motion_seconds": 4,
+            "clarity_profiles": ["lan"], "clarity_repeats": 1,
+            "cold_profiles": ["lan"], "cold_opens": 1,
+            "resilience_profile": "lan", "resilience_protocols": ["vnc"], "drops": [5],
+            "memory_profile": "lan", "starts": 1, "idle_seconds": 5,
+        }
+    else:
+        plan = {
+            "mode": "full", "profiles": list(ALL_PROFILES), "opens": 5, "keys": 20,
+            "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": 2,
+            "seconds": {"idle": 10, "typing": 6, "scroll": 6, "drag": 6, "video": 6}, "motion_seconds": 6,
+            "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 2,
+            "cold_profiles": ["lan", "mobile"], "cold_opens": 3,
+            "resilience_profile": "broadband", "resilience_protocols": ["ssh", "vnc"], "drops": [5, 20],
+            "memory_profile": "lan", "starts": 3, "idle_seconds": 10,
+        }
+    if profiles:
+        unknown = [p for p in profiles if p not in ALL_PROFILES]
+        if unknown:
+            raise ValueError(f"no profile {unknown[0]!r}")
+        plan["profiles"] = list(profiles)
+    plan["protocols"] = list(protocols or PROTOCOLS)
+    unknown = [p for p in plan["protocols"] if p not in PROTOCOLS]
+    if unknown:
+        raise ValueError(f"no protocol {unknown[0]!r}")
+    have = plan["profiles"]
+    for key in ("bandwidth_profiles", "clarity_profiles", "cold_profiles"):
+        plan[key] = [p for p in plan[key] if p in have]
+    for key in ("resilience_profile", "memory_profile"):
+        if plan[key] not in have:
+            plan[key] = have[0]
+    return plan
+
+
+def parse_proc_stat(text: str) -> dict:
+    """A /proc/PID/stat line: the parent, the command's name and the CPU ticks the process and
+    the children it has waited for have used (user and system)."""
+    head, tail = text.rsplit(")", 1)
+    fields = tail.split()
+    return {"comm": head.split("(", 1)[1], "ppid": int(fields[1]),
+            "ticks": int(fields[11]) + int(fields[12]) + int(fields[13]) + int(fields[14])}
+
+
+def descendants(parents: dict[int, int], roots: list[int]) -> list[int]:
+    """The roots that live and everything under them, from a map of pid to parent."""
+    children: dict[int, list[int]] = {}
+    for pid, ppid in parents.items():
+        children.setdefault(ppid, []).append(pid)
+    out, todo = [], [r for r in roots if r in parents]
+    while todo:
+        pid = todo.pop()
+        out.append(pid)
+        todo += children.get(pid, [])
+    return sorted(set(out))
+
+
+def session_failures(log: str) -> dict[str, str]:
+    """Why Salsa's log says each failed session failed, by session: the code and the words of its
+    `session failed` line."""
+    out: dict[str, str] = {}
+    for line in log.splitlines():
+        m = re.search(r'session=(s-[0-9a-f]+)\}: \S+ session failed code="([^"]*)" ?(.*)$', line)
+        if m:
+            out[m.group(1)] = f"{m.group(2)}: {m.group(3)}".rstrip(": ")
     return out

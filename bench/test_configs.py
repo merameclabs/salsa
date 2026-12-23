@@ -232,6 +232,99 @@ class SalsaLog(unittest.TestCase):
         self.assertEqual(configs.video_streams("nothing of the kind"), {})
 
 
+    def test_why_a_session_failed_is_read_by_session(self):
+        log = ('2026-01-01T00:00:00Z  INFO swp{conn=c-1}:hub{session=s-0b55}: salsa_edge::hub: session failed code="target_protocol" '
+               'the VNC server broke the protocol: a Tight JPEG of 480 × 3 in 9381 bytes\n'
+               '2026-01-01T00:00:01Z  INFO swp{conn=c-2}:hub{session=s-11aa}: salsa_edge::hub: session failed code="adapter_failed"\n')
+        self.assertEqual(configs.session_failures(log), {
+            "s-0b55": "target_protocol: the VNC server broke the protocol: a Tight JPEG of 480 × 3 in 9381 bytes",
+            "s-11aa": "adapter_failed"})
+
+
+class Plan(unittest.TestCase):
+    def test_quick_is_two_profiles_and_less_of_everything(self):
+        full, quick = configs.measure_plan(False), configs.measure_plan(True)
+        self.assertEqual(full["profiles"], ["lan", "broadband", "transcontinental", "lossy-wifi", "mobile", "constrained"])
+        self.assertEqual(quick["profiles"], ["lan", "mobile"])
+        for key in ("opens", "keys", "bandwidth_repeats", "clarity_repeats", "cold_opens", "starts"):
+            self.assertLess(quick[key], full[key], key)
+        # The brief's floors for the whole matrix.
+        self.assertGreaterEqual(full["opens"], 5)
+        self.assertGreaterEqual(full["keys"], 20)
+        self.assertGreaterEqual(full["bandwidth_repeats"], 2)
+        self.assertEqual((full["bandwidth_profiles"], full["cold_profiles"], full["clarity_profiles"], full["resilience_profile"], full["drops"]),
+                         (["lan", "broadband"], ["lan", "mobile"], ["lan", "constrained"], "broadband", [5, 20]))
+
+    def test_what_is_measured_on_named_profiles_follows_the_runs_own(self):
+        plan = configs.measure_plan(False, ["mobile", "constrained"], ["vnc"])
+        self.assertEqual((plan["bandwidth_profiles"], plan["cold_profiles"], plan["clarity_profiles"]), ([], ["mobile"], ["constrained"]))
+        self.assertEqual((plan["resilience_profile"], plan["memory_profile"], plan["protocols"]), ("mobile", "mobile", ["vnc"]))
+        for bad in ((["wan"], None), (None, ["telnet"])):
+            with self.assertRaises(ValueError):
+                configs.measure_plan(True, *bad)
+
+
+class Processes(unittest.TestCase):
+    def test_a_stat_line_is_read_past_a_name_with_spaces_and_brackets(self):
+        line = "4242 (tmux: server (1)) S 17 4242 4242 0 -1 4194560 100 200 0 0 30 12 5 3 20 0 1 0 100 1000 50"
+        self.assertEqual(configs.parse_proc_stat(line), {"comm": "tmux: server (1)", "ppid": 17, "ticks": 50})
+
+    def test_a_tree_is_its_roots_that_live_and_all_under_them(self):
+        parents = {10: 1, 11: 10, 12: 11, 13: 10, 20: 1, 21: 20}
+        self.assertEqual(configs.descendants(parents, [10]), [10, 11, 12, 13])
+        self.assertEqual(configs.descendants(parents, [11, 20, 99]), [11, 12, 20, 21])
+        self.assertEqual(configs.descendants(parents, []), [])
+
+
+class Framebuffer(unittest.TestCase):
+    def test_an_xwd_dump_is_read_as_rgb(self):
+        import struct
+        head = struct.pack(">25I", 104, 7, 2, 24, 2, 2, 0, 0, 32, 0, 32, 32, 12, 4, 0xFF0000, 0xFF00, 0xFF, 8, 256, 1, 2, 2, 0, 0, 0) + b"ab\0\0"
+        colours = bytes(12)
+        # Rows of 12 bytes for 2 pixels of 4: the last 4 are padding.
+        rows = bytes([1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9]) + bytes([7, 8, 9, 0, 10, 11, 12, 0, 9, 9, 9, 9])
+        self.assertEqual(configs.parse_xwd(head + colours + rows), (2, 2, bytes([3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10])))
+        with self.assertRaises(ValueError):
+            configs.parse_xwd(struct.pack(">25I", 100, 7, 1, 1, 2, 2, 0, 0, 8, 0, 8, 1, 1, 0, 0, 0, 0, 1, 2, 0, 2, 2, 0, 0, 0))
+
+
+class Motion(unittest.TestCase):
+    def test_a_frames_time_goes_into_its_strip_and_comes_out_of_a_screen(self):
+        import motion
+        for ms in (0, 1, 0xABCD, 65535, 1798050353595):
+            strip = motion.strip(ms)
+            self.assertEqual(len(strip), 480 * 40 * 3)
+            # A 600-wide screen with the window at (60, 5).
+            screen = bytearray(600 * 60 * 3)
+            for y in range(40):
+                screen[((y + 5) * 600 + 60) * 3:((y + 5) * 600 + 60 + 480) * 3] = strip[y * 1440:(y + 1) * 1440]
+            self.assertEqual(motion.read_code(bytes(screen), 600, 60, 5), ms & 0xFFFF)
+        self.assertIsNone(motion.read_code(bytes([128]) * (600 * 60 * 3), 600, 60, 5))
+        self.assertIsNone(motion.read_code(bytes(600 * 60 * 3), 600, 400, 5))
+        self.assertEqual(motion.code_bits(0xABCD)[16:], [0, 0, 1, 1])  # a + b + c + d + 5 = 51, 3 modulo 16
+        self.assertIsNone(motion.read_code(bytes([255]) * (600 * 60 * 3), 600, 60, 5))
+        self.assertEqual(len(motion.body(motion.texture(), 7)), 480 * 320 * 3)
+
+    def test_a_frames_age_wraps_with_the_code(self):
+        import motion
+        self.assertEqual(motion.age(1000, 900), 100)
+        self.assertEqual(motion.age(65536 + 20, 65530), 26)
+        self.assertEqual(motion.age(1000, 1003), -3)
+
+    def test_the_scenes(self):
+        screen = {"width": 1280, "height": 800, "depth": 24}
+        text = configs.terminal_argv("text", screen, "/s/vnc/scene-text.txt")
+        self.assertEqual(text[text.index("--font") + 1], "Monospace 8")
+        self.assertEqual(text[-1], "/s/vnc/scene-text.txt")
+        lines = configs.scene_text().splitlines()
+        self.assertEqual(len(lines), 43)
+        self.assertTrue(all(len(line) <= 168 + 9 for line in lines))
+        self.assertEqual(configs.scene_text(), configs.scene_text())
+        sh = configs.motion_sh("/bin/python3", "/bin/ffplay", "/repo/bench/motion.py")
+        for part in ("/bin/python3 -I /repo/bench/motion.py | ", "-video_size 480x360", "-framerate 30", "-left 400 -top 220", "-noborder"):
+            self.assertIn(part, sh)
+
+
 class Namespaces(unittest.TestCase):
     def test_the_unprivileged_link_is_a_veth_pair_between_two_namespaces(self):
         text = configs.netns_unshare_sh(configs.layout(Path("/s")), 1000, 1000, TOOLS)

@@ -25,6 +25,8 @@ NETEM_LIMIT = 100000
 # With jitter, netem is given a rate no packet waits for: it then sends each packet no sooner
 # than the one before it, where on its own it would let a packet overtake a slower one.
 ORDER_RATE = "10gbit"
+# netem's seeds, one a direction: a profile's loss and jitter are the same sequence every time.
+SEEDS = {"down": 20261, "up": 20262}
 # The least a bottleneck's buffer holds, whatever its rate, in frames.
 MIN_QUEUE_FRAMES = 8
 
@@ -85,8 +87,9 @@ def _num(x: float) -> str:
     return f"{x:.3f}".rstrip("0").rstrip(".")
 
 
-def netem_args(profile: Profile) -> list[str]:
-    """netem's arguments, the same each way: the delay, its jitter and the loss."""
+def netem_args(profile: Profile, direction: str = "down") -> list[str]:
+    """netem's arguments for one direction: the delay, its jitter and the loss, the same each
+    way, and each way's own seed for what is random in them."""
     delay = profile.rtt_ms / 2
     args: list[str] = []
     if delay or profile.jitter_ms:
@@ -97,6 +100,10 @@ def netem_args(profile: Profile) -> list[str]:
         args += ["loss", "random", f"{_num(profile.loss_pct)}%"]
     if profile.jitter_ms:
         args += ["rate", ORDER_RATE]
+    if profile.loss_pct or profile.jitter_ms:
+        # The same draws each time the profile is put on the link: what one product's measure
+        # loses and when, the other's does.
+        args += ["seed", str(SEEDS[direction])]
     return args + ["limit", str(NETEM_LIMIT)]
 
 
@@ -128,7 +135,7 @@ def tc_commands(profile: Profile, devices: dict[str, str]) -> dict[str, list[lis
         if not profile.shaped:
             out[direction] = [["qdisc", "del", "dev", dev, "root"]]
             continue
-        commands = [["qdisc", "replace", "dev", dev, "root", "handle", "1:", "netem", *netem_args(profile)]]
+        commands = [["qdisc", "replace", "dev", dev, "root", "handle", "1:", "netem", *netem_args(profile, direction)]]
         if kbit:
             commands.append(["qdisc", "replace", "dev", dev, "parent", "1:1", "handle", "10:", "tbf",
                              *tbf_args(kbit, profile.queue_ms)])

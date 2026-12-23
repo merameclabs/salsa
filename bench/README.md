@@ -5,9 +5,11 @@ one machine: the same three targets (an SSH shell, a VNC desktop, an RDP desktop
 browser, and between the browser and the two products a network link that is shaped with real
 packets. It is made so that anyone can run it again and get the numbers for themselves.
 
-This is the benchmark's footing: the environment, the link and the browser. `bench/run smoke`
-shows that it stands (all six sessions come to a real picture, behind any profile of the link).
-The measures, their report and the side-by-side videos are built on it and are not here yet.
+`bench/run smoke` shows that it stands (all six sessions come to a real picture, behind any
+profile of the link); `bench/run measure` takes the measures and writes one results file; and
+`bench/run report` turns a results file into the tables of
+[docs/reports/bench.md](../docs/reports/bench.md), which says what each indicator is. The
+side-by-side videos are not here yet.
 
 ```sh
 nix develop -c just release                      # Salsa's release binary, from this checkout
@@ -15,6 +17,9 @@ nix develop .#bench -c bench/run up              # everything, in about 5 s; pri
 nix develop .#bench -c bench/run smoke --profile lan
 nix develop .#bench -c bench/run smoke --profile mobile
 nix develop .#bench -c bench/run link --verify   # what each profile really delivers
+nix develop .#bench -c bench/run measure --quick # two profiles, fewer of everything: about 10 min
+nix develop .#bench -c bench/run measure --out bench/results/latest.json   # the whole matrix
+nix develop .#bench -c bench/run report --readme # the docs' tables, from bench/results/latest.json
 nix develop .#bench -c bench/run down            # stops all of it
 ```
 
@@ -33,7 +38,9 @@ with unprivileged user namespaces, and no root.
 | `link --verify [PROFILE…]` | Measures what each profile delivers (every profile by default) and holds it to the profile; exit 1 when one is outside |
 | `bytes` | The link's byte and packet counters now, each way |
 | `smoke [--profile NAME] [--only PRODUCT:PROTOCOL] [--browser-channel NAME \| --browser-executable PATH]` | Opens SSH, VNC and RDP in each product in a headless browser behind the link, and prints a JSON summary; exit 1 unless every session passed |
-| `scene vnc\|rdp type\|scroll` | Starts a desktop's terminal window afresh: a shell, or text scrolling at a line every 20 ms |
+| `measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--skip PARTS] [--out FILE]` | Takes the measures (below) and writes one results file: `STATE/measure/TIME/results.json` unless `--out` names it. Prints each part's time as it goes |
+| `report [RESULTS] [--readme]` | Prints a results file as the docs page's tables. `--readme` rewrites the block between `<!-- bench:begin -->` and `<!-- bench:end -->` in `docs/reports/bench.md`, and in `README.md` when it has the marks, from `bench/results/latest.json` (or the file named) |
+| `scene vnc\|rdp type\|scroll\|text\|video` | Puts a scene on a desktop: a terminal with a shell, with text scrolling at a line every 20 ms, or with a screen of small type; or the motion scene, a 480 × 360 video whose frames carry their time (`motion.py`) |
 | `exec [--browser] [--root] -- CMD…` | Runs a command in the products' namespace, or the browser's: `bench/run exec -- curl -k https://10.77.0.1:18443/healthz` |
 
 The state directory is `.bench/state` at the repository's top unless `--state` names another.
@@ -300,6 +307,49 @@ Chromium from `web/node_modules`, headless, in the browser's namespace.
 - **Another browser:** `--browser-channel chrome` (a Playwright channel: Google Chrome, where it
   is installed) or `--browser-executable PATH`. Playwright's Chromium is the default.
 
+## The measures
+
+`bench/run measure` does the same work in each product, one product at a time, the two taking
+turns at going first. [docs/reports/bench.md](../docs/reports/bench.md) says what each indicator
+is and how it is read; this is how much of each a run takes (`configs.py`, `measure_plan`):
+
+| | The whole matrix | `--quick` |
+|---|---|---|
+| Profiles | all six | `lan`, `mobile` |
+| First picture, cached | 5 opens, every profile, after one uncounted on the first | 2 |
+| First picture, empty cache | 3, on `lan` and `mobile` | 1, on `lan` |
+| Key to picture | 20 keys, every profile | 6 |
+| Bandwidth, the servers' CPU, the browser's | idle 10 s, the others 6 s, twice, on `lan` and `broadband` | 5 s and 4 s, once, on `lan` |
+| Motion | 6 s, every profile | 4 s |
+| Settled picture, time to sharp | once and twice, on `lan` and `constrained` | once each, on `lan` |
+| Outages | 5 s and 20 s, SSH and VNC, on `broadband` | 5 s, VNC, on `lan` |
+| The servers' start | 3 | 1 |
+| Time, on the machine this was written on | about 75 min | about 10 min |
+
+- **What only the bench's side can do** (put a profile on the link, start a scene, read the
+  servers' CPU and memory from `/proc`, dump a desktop's framebuffer with `xwd`) the browser's
+  side asks `bench/run` for, over its stdout and stdin (`measure.mjs`, `control`).
+- **The link is put on again before each product's turn,** and netem's loss and jitter are
+  seeded (`link.py`, `SEEDS`): both products meet the same losses in the same order.
+- **A session that ends under its work** is listed in the results (`outcomes.failures`) with
+  the product's own reason, that step has no number, and the next step gets a new session.
+- **The servers' numbers** are each product's whole process tree: Salsa's (not its identity
+  provider), and guacd, Tomcat and nginx together. In docker mode they are read from the
+  containers' processes as the host sees them, and the sizes from the images; that path is
+  written and has not been run.
+- **The results file** (`schema` 1) names Salsa's commit and version, Guacamole's versions (the
+  images' digests in docker mode), the browser, the machine, each profile as `link --verify`
+  measured it, each session's transport, egress and video codec, every sample (`samples`), and a
+  row for each indicator, protocol and profile (`rows`: `{id, protocol, profile, unit, better,
+  salsa: {median, p10, p90, n}, guacamole: {…}}`). `report.py` refuses a file whose rows aren't
+  those of its samples.
+
+**Who leads a row** is one rule (`report.py`, `lead`): a lead counts when the medians differ by
+more than 5 % of the larger, or when both have at least three samples and their p10 to p90
+spreads don't overlap. Otherwise the row is level. The check `bench.report` fails when the
+block in `docs/reports/bench.md` (or `README.md`'s, once it has one) isn't what
+`bench/results/latest.json` renders.
+
 ## What `smoke` prints
 
 One JSON object: the browser and its capabilities, each product's page size, the link's profile
@@ -327,10 +377,13 @@ warm-up: a sign that the rig works, not a measure.
 - `run`: the tool. `configs.py`: every port, path, configuration file and script, as text.
   `settings.toml`: the like-for-like choices. `link.py`, `profiles.toml`: the profiles and their
   tc commands. `linkprobe.py`: the link's self-test.
-- `rig.mjs`, `frames.mjs`, `smoke.mjs`: the browser's side.
-- `test_configs.py`, `test_link.py` (the check `bench.unit`) and `frames.test.mjs`, `rig.test.mjs`
-  (`bench.frames`): the tests of everything that needs no namespace, server or browser.
-  `checks/bench/gate.sh` runs them; `just gate --only bench.unit` runs one.
+- `rig.mjs`, `frames.mjs`, `smoke.mjs`, `measure.mjs`: the browser's side. `motion.py`: the
+  motion scene's frames.
+- `report.py`: the results as tables, and the check. `results/latest.json`: the run the docs show.
+- `test_configs.py`, `test_link.py`, `test_report.py` (the check `bench.unit`) and
+  `frames.test.mjs`, `rig.test.mjs` (`bench.frames`): the tests of everything that needs no
+  namespace, server or browser. `checks/bench/gate.sh` runs them, and `bench.report`; `just gate
+  --only bench.unit` runs one.
 
 ## The programs and their licences
 

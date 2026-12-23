@@ -10,12 +10,12 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { changed, firstPicture, pictureStats, samples } from './frames.mjs';
+import { changed, firstPicture, pictureStats, realPicture, samples } from './frames.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(HERE, '..', 'web', 'package.json'));
 export const { chromium } = require('playwright-core');
-export const { jpegjs } = require('playwright-core/lib/utilsBundle');
+export const { jpegjs, PNG } = require('playwright-core/lib/utilsBundle');
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -48,9 +48,16 @@ export async function launch(cfg) {
     ...(cfg.browser?.channel ? { channel: cfg.browser.channel } : {}),
     ...(cfg.browser?.executable ? { executablePath: cfg.browser.executable } : {}),
   });
-  const context = await browser.newContext({ viewport: cfg.viewport, ignoreHTTPSErrors: !cfg.trust_spki?.length });
-  await context.addInitScript(pageHook);
+  const context = await newContext(browser, cfg);
   return { browser, context };
+}
+
+/** A context of the browser's: a profile of its own, with an empty HTTP cache. `storageState`
+ * signs it in as another context was (its cookies and local storage, nothing cached). */
+export async function newContext(browser, cfg, { viewport = cfg.viewport, storageState } = {}) {
+  const context = await browser.newContext({ viewport, ignoreHTTPSErrors: !cfg.trust_spki?.length, ...(storageState ? { storageState } : {}) });
+  await context.addInitScript(pageHook);
+  return context;
 }
 
 /** In every page, before its scripts: what Salsa's elements say of their session (their events
@@ -181,9 +188,12 @@ export class Screencast {
       cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
     });
   }
-  async start() {
+  /** `scale` under 1 asks for smaller frames (cheaper to read, for a scene of big blocks). */
+  async start({ scale = 1, page = null } = {}) {
     this.frames = [];
-    await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 85, everyNthFrame: 1 });
+    this.scale = scale;
+    const size = scale === 1 || !page ? {} : { maxWidth: Math.round(page.width * scale), maxHeight: Math.round(page.height * scale) };
+    await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 85, everyNthFrame: 1, ...size });
   }
   async stop() {
     await this.cdp.send('Page.stopScreencast').catch(() => {});
@@ -226,6 +236,20 @@ export async function settle(cast, region, { quietMs = 1500, deadlineMs = 30000,
   }
 }
 
+/** As `settle`, but not on an empty picture: a product can say it is connected, and its page
+ * be still, a while before the session's picture comes. Waits for a still picture that is a
+ * real one of `protocol`'s kind (frames.mjs, `realPicture`), or the deadline. */
+export async function settleOnPicture(cast, region, protocol, { quietMs = 1500, deadlineMs = 30000, minMs = 0 } = {}) {
+  const end = Date.now() + deadlineMs;
+  for (;;) {
+    const settled = await settle(cast, region, { quietMs, minMs, deadlineMs: Math.max(1000, end - Date.now()) });
+    const last = cast.last();
+    if (settled && last !== null && realPicture(pictureStats(decode(last), region), protocol)) return true;
+    if (Date.now() >= end) return false;
+    await sleep(200);
+  }
+}
+
 // --- The link's counters ---------------------------------------------------------------------------
 
 /** The bytes the browser's end of the link has received (`down`) and sent (`up`), now: every
@@ -258,6 +282,12 @@ export const PRODUCTS = {
     region: 'salsa-terminal, salsa-desktop',
     /** Connected: the element said `salsa-ready`. */
     ready: () => window.__bench?.ready === true,
+    /** Why the session is over, when it is: the element's status. */
+    failed: () => {
+      const st = window.__bench?.status;
+      if (!st) return null;
+      return st.error ?? (st.status === 'closed' || st.status === 'error' ? st.status : null);
+    },
     /** What Salsa's element says of its session: the transport it took, and a desktop's egress and
      * size. */
     info: () => {
@@ -290,6 +320,11 @@ export const PRODUCTS = {
       const d = document.querySelector('.client-main .display');
       const modal = document.querySelector('.client-status-modal, guac-modal .notification');
       return d !== null && d.getBoundingClientRect().width > 0 && (modal === null || modal.offsetParent === null);
+    },
+    /** Why the session is over, when it is: the status dialog's words. */
+    failed: () => {
+      const m = document.querySelector('.client-status-modal, guac-modal .notification');
+      return m !== null && m.offsetParent !== null ? (m.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 160) || 'a dialog' : null;
     },
     /** Guacamole's display says its size by its element's (its canvases grow in steps). */
     info: () => {
@@ -362,7 +397,7 @@ export async function regionOf(page, selector, viewport) {
  * settled. Returns the session: its page, screencast, region, the time from the click to the
  * first picture (ms; null when none), and what the product says of it.
  */
-export async function open(context, cfg, product, protocol, { timeout = 60000, quietMs = 1500, minMs = 0 } = {}) {
+export async function open(context, cfg, product, protocol, { timeout = 60000, quietMs = 1500, minMs = 0, pause = 500 } = {}) {
   const p = PRODUCTS[product];
   const name = cfg.targets[protocol];
   const page = await context.newPage();
@@ -374,10 +409,10 @@ export async function open(context, cfg, product, protocol, { timeout = 60000, q
   await link.or(p.signedOut(page)).first().waitFor({ timeout });
   if (!(await link.isVisible())) await p.signIn(page, cfg, timeout);
   await link.waitFor({ timeout });
-  await sleep(500);
+  await sleep(pause);
   const cast = new Screencast(cdp);
   await cast.start();
-  await sleep(700);
+  await sleep(pause + 200);
   const box = await link.boundingBox();
   const bytes0 = linkCounters(cfg);
   const t0 = Date.now();
@@ -389,11 +424,50 @@ export async function open(context, cfg, product, protocol, { timeout = 60000, q
   await sleep(300);
   const session = { product, protocol, name, page, cdp, cast, connected, t0 };
   session.region = await regionOf(page, p.region, cfg.viewport);
-  session.settled = await settle(cast, session.region, { quietMs, minMs, deadlineMs: Math.max(minMs + 5000, deadline - Date.now()) });
+  session.settled = await settleOnPicture(cast, session.region, protocol, { quietMs, minMs, deadlineMs: Math.max(minMs + 5000, deadline - Date.now()) });
   const bytes1 = linkCounters(cfg);
   session.first_picture_ms = firstPicture(cast.since(t0), t0, session.region, decode);
   session.open_bytes = { down: bytes1.down - bytes0.down, up: bytes1.up - bytes0.up, seconds: (bytes1.t - bytes0.t) / 1000 };
+  session.url = page.url();
   return session;
+}
+
+// --- Work in a session ------------------------------------------------------------------------------
+
+/** One key, down and up, as DevTools sends it: `x`, `Enter`. */
+export async function key(cdp, k) {
+  const code = k.length === 1 ? `Key${k.toUpperCase()}` : k;
+  const vk = k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27 }[k];
+  const text = k.length === 1 ? k : k === 'Enter' ? '\r' : undefined;
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk });
+}
+
+/** Waits until a frame has come since `t0` and none for `quietMs`, or the deadline: a key's
+ * picture has been drawn. Decodes nothing while it waits. */
+export async function quiet(cast, t0, { quietMs = 350, deadlineMs = 4000 } = {}) {
+  const end = Date.now() + deadlineMs;
+  for (;;) {
+    await sleep(40);
+    const last = cast.last();
+    const now = Date.now();
+    if (last && last.t >= t0 && now - last.t >= quietMs) return true;
+    if (now > end) return false;
+  }
+}
+
+/** The session's box as real pixels: a PNG screenshot of its region, decoded ({width, height,
+ * data: RGBA}), and when it was taken (the middle of the call). */
+export async function shot(session) {
+  const r = session.region;
+  const t0 = Date.now();
+  const png = await session.page.screenshot({ type: 'png', clip: { x: r.x, y: r.y, width: r.width, height: r.height } });
+  return { t: (t0 + Date.now()) / 2, png };
+}
+
+export function decodePng(buffer) {
+  const img = PNG.sync.read(buffer);
+  return { width: img.width, height: img.height, data: img.data };
 }
 
 /**
@@ -429,6 +503,11 @@ export async function describe(session) {
     picture: img ? pictureStats(img, session.region) : null,
     region: session.region,
   };
+}
+
+/** Why a session is over (the product's own word for it), or null while it lives. */
+export function failure(session) {
+  return session.page.evaluate(PRODUCTS[session.product].failed).catch((e) => `the page: ${String(e.message).split('\n')[0]}`);
 }
 
 export async function close(session) {

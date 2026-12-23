@@ -59,7 +59,11 @@ class Commands(unittest.TestCase):
     def test_jitter_and_loss_go_to_netem_with_the_rate_that_keeps_order(self):
         p = link.load_profiles()["mobile"]
         down = link.tc_commands(p, DEVICES)["down"]
-        self.assertEqual(down[0][7:], ["netem", "delay", "75ms", "20ms", "loss", "random", "1%", "rate", "10gbit", "limit", "100000"])
+        self.assertEqual(down[0][7:], ["netem", "delay", "75ms", "20ms", "loss", "random", "1%", "rate", "10gbit", "seed", "20261",
+                                       "limit", "100000"])
+        # Each way its own seed, the same every time; none where nothing is random.
+        self.assertEqual(link.tc_commands(p, DEVICES)["up"][0][-4:], ["seed", "20262", "limit", "100000"])
+        self.assertNotIn("seed", link.netem_args(link.Profile("x", rtt_ms=40)))
         # No jitter: nothing for netem to keep in order, so no rate there.
         self.assertNotIn("rate", link.netem_args(link.Profile("x", rtt_ms=40, loss_pct=2)))
         self.assertEqual(link.netem_args(link.Profile("x", rtt_ms=0.5)), ["delay", "0.25ms", "limit", "100000"])

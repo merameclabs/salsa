@@ -22,6 +22,6 @@ test('the window is the viewport, the products\' names go to the link\'s address
 test('both products are opened and read through the same members', () => {
   assert.deepEqual(Object.keys(PRODUCTS), ['salsa', 'guacamole']);
   assert.deepEqual(PROTOCOLS, ['ssh', 'vnc', 'rdp']);
-  const members = ['home', 'signIn', 'signedOut', 'link', 'region', 'ready', 'info'];
+  const members = ['home', 'signIn', 'signedOut', 'link', 'region', 'ready', 'failed', 'info'];
   for (const p of Object.values(PRODUCTS)) assert.deepEqual(Object.keys(p), members);
 });

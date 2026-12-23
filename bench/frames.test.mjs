@@ -125,3 +125,99 @@ test('an empty or one-colour region is no real picture; a prompt or a desktop is
   // No points at all (a region off the page) is nothing.
   assert.equal(realPicture(pictureStats(picture(WHITE), { x: 500, y: 500, width: 10, height: 10 }), 'ssh'), false);
 });
+
+// --- The motion scene and the pictures' comparison ----------------------------------------------------
+import { CODE, codeAge, compare, motionStats, psnr, readCode, sharpAt } from './frames.mjs';
+
+/** A picture with motion.py's strip for `ms` at (x0, y0), at `scale`. */
+function strip(ms, x0 = 10, y0 = 6, scale = 1, noise = 0) {
+  const w = Math.ceil((x0 + 480 + 10) * scale);
+  const h = Math.ceil((y0 + 60) * scale);
+  const data = new Uint8ClampedArray(w * h * 4).fill(90);
+  const v = ms & 0xffff;
+  const check = ((v >> 12) + (v >> 8) + (v >> 4) + v + 5) & 0xf;
+  const bits = [];
+  for (let i = 0; i < 16; i++) bits.push((v >> (15 - i)) & 1);
+  for (let i = 0; i < 4; i++) bits.push((check >> (3 - i)) & 1);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const rx = x / scale - x0;
+      const ry = y / scale - y0;
+      if (rx < 0 || rx >= 480 || ry < 0 || ry >= CODE.strip) continue;
+      const n = noise ? ((x * 7 + y * 13) % (2 * noise)) - noise : 0;
+      const c = (bits[Math.floor(rx / CODE.block)] ? 255 : 0) + n;
+      const i = (y * w + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = c;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
+test('a frame\'s time is read from its strip, through noise and at half size', () => {
+  for (const ms of [0, 1, 0xabcd, 65535, 1798050353595]) {
+    assert.equal(readCode(strip(ms), 10, 6), ms & 0xffff);
+    assert.equal(readCode(strip(ms, 10, 6, 1, 30), 10, 6), ms & 0xffff);
+    assert.equal(readCode(strip(ms, 10, 6, 0.5), 10, 6, 0.5), ms & 0xffff);
+  }
+  // No strip there (a grey picture), a window off the picture, and a strip torn between two frames.
+  assert.equal(readCode(picture(GREY), 0, 0), null);
+  assert.equal(readCode(picture(BLACK), 0, 0), null);
+  assert.equal(readCode(picture(WHITE), 0, 0), null);
+  assert.equal(readCode(strip(5), 400, 6), null);
+  const torn = strip(0x00ff);
+  const other = strip(0xff00);
+  for (let y = 0; y < torn.height; y++) {
+    for (let x = 0; x < torn.width / 2; x++) {
+      const i = (y * torn.width + x) * 4;
+      torn.data[i] = torn.data[i + 1] = torn.data[i + 2] = other.data[i];
+    }
+  }
+  assert.equal(readCode(torn, 10, 6), null);
+});
+
+test('a frame\'s age wraps with the code', () => {
+  assert.equal(codeAge(1000, 900), 100);
+  assert.equal(codeAge(65536 + 20, 65530), 26);
+  assert.equal(codeAge(1798050353595, (1798050353595 - 250) & 0xffff), 250);
+  // A frame read a moment before its own time (two clocks' rounding) is a little negative, not a minute old.
+  assert.equal(codeAge(1000, 1003), -3);
+});
+
+test('motion: distinct frames a second, the longest freeze, the median age', () => {
+  const readings = [];
+  // 30 frames a second for a second, each seen 40 ms after it was made, twice (a 60 Hz watcher)…
+  for (let k = 0; k < 30; k++) {
+    const made = 10000 + k * 33;
+    readings.push({ t: made + 40, code: made & 0xffff }, { t: made + 56, code: made & 0xffff });
+  }
+  // … then nothing new for 500 ms, then one more.
+  readings.push({ t: 11500, code: null }, { t: 11540, code: (11500) & 0xffff });
+  const s = motionStats(readings, 10000, 12000);
+  assert.equal(s.frames, 31);
+  assert.equal(s.fps, 15.5);
+  assert.equal(s.lag_ms, 40);
+  assert.equal(s.freeze_ms, 11540 - (10000 + 29 * 33 + 40));
+  // Nothing read at all: one long freeze.
+  assert.deepEqual(motionStats([{ t: 10500, code: null }], 10000, 12000), { fps: 0, freeze_ms: 2000, lag_ms: null, frames: 0 });
+});
+
+test('pictures compared: the same, nearly the same, and another', () => {
+  const a = picture(BLACK, [[8, 8, 24, 16, WHITE]]);
+  const rgb = { width: W, height: H, channels: 3, data: new Uint8Array(W * H * 3) };
+  for (let i = 0; i < W * H; i++) rgb.data.set(a.data.subarray(i * 4, i * 4 + 3), i * 3);
+  // An RGBA picture against the same in RGB, as the target's framebuffer comes.
+  assert.deepEqual(compare(a, rgb), { psnr_db: 99, exact_pct: 100, ssim: 1 });
+  const noisy = compare(picture(BLACK, [[8, 8, 24, 16, WHITE]], 6), rgb);
+  assert.ok(noisy.psnr_db > 30 && noisy.psnr_db < 50, String(noisy.psnr_db));
+  assert.ok(noisy.exact_pct < 100 && noisy.ssim > 0.7 && noisy.ssim < 1, JSON.stringify(noisy));
+  const other = compare(picture(GREY), rgb);
+  assert.ok(other.psnr_db < 15 && other.exact_pct === 0 && other.ssim < 0.5, JSON.stringify(other));
+  assert.throws(() => psnr(a, { width: 2, height: 2, data: new Uint8Array(16) }));
+});
+
+test('sharp is when the picture reached its settled quality and stayed', () => {
+  const series = [{ t: 100, psnr: 20 }, { t: 200, psnr: 31 }, { t: 300, psnr: 27 }, { t: 400, psnr: 39.7 }, { t: 500, psnr: 40 }, { t: 900, psnr: 40 }];
+  assert.equal(sharpAt(series, 50), 350);
+  assert.equal(sharpAt([{ t: 100, psnr: 99 }, { t: 200, psnr: 99 }], 150), 0);
+  assert.equal(sharpAt([], 0), null);
+});
