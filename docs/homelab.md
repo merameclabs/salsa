@@ -3864,10 +3864,10 @@ memory_max_mib = 384        # (the largest desktop, 8192 x 4096, is 128 MiB a co
 pids_max = 16
 cpu_percent = 100
 
-[cgroups.encode]            # each desktop session's salsa encode
-memory_max_mib = 256
+[cgroups.encode]            # each desktop session's salsa encode: its encoders, twice a 4K
+memory_max_mib = 1024       # desktop's (422 MiB), and two CPUs for a key frame's rows
 pids_max = 16
-cpu_percent = 100
+cpu_percent = 200
 ```
 
 A desktop session's three cgroups are `S`, `S.frame` and `S.encode`, for its session id S. A

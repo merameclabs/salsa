@@ -256,11 +256,14 @@ impl Default for Classes {
                 pids_max: 16,
                 cpu_percent: 100,
             },
-            // About twice OpenH264's 4K state (93 MB) and its picture.
+            // About twice what a 4K desktop's two rungs take with libaom (422 MB: its 3840 × 2160
+            // encoder, its 1920 × 1080 one and their pictures; OpenH264's took 231). And two
+            // CPUs: libaom codes a picture's rows on two threads (four over 2560 × 1600), which
+            // is what makes a key frame, a session's first picture, in 20 ms and not 30.
             encode: ClassLimits {
-                memory_max_mib: 256,
+                memory_max_mib: 1024,
                 pids_max: 16,
-                cpu_percent: 100,
+                cpu_percent: 200,
             },
             // The broker: its sessions' host-side pictures and NVENC's host state, a thread per
             // busy session, and the software stand-in's encoders.

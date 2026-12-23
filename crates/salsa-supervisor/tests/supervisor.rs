@@ -799,15 +799,28 @@ async fn full_sessions_start_three_processes() {
     }
     // Their cgroups, with their classes' defaults.
     let cat = |p: PathBuf| std::fs::read_to_string(p).unwrap();
-    for (name, memory, pids, member) in [
-        (S1.to_owned(), "134217728", "32", pid),
-        (format!("{S1}.frame"), "402653184", "16", display.frame),
-        (format!("{S1}.encode"), "268435456", "16", display.encode),
+    // (salsa encode's: two CPUs, for its encoder's threads.)
+    for (name, memory, pids, cpu, member) in [
+        (S1.to_owned(), "134217728", "32", "20000 20000", pid),
+        (
+            format!("{S1}.frame"),
+            "402653184",
+            "16",
+            "20000 20000",
+            display.frame,
+        ),
+        (
+            format!("{S1}.encode"),
+            "1073741824",
+            "16",
+            "40000 20000",
+            display.encode,
+        ),
     ] {
         let d = own.join(&name);
         assert_eq!(cat(d.join("memory.max")), memory, "{name}");
         assert_eq!(cat(d.join("pids.max")), pids, "{name}");
-        assert_eq!(cat(d.join("cpu.max")), "20000 20000", "{name}");
+        assert_eq!(cat(d.join("cpu.max")), cpu, "{name}");
         assert_eq!(cat(d.join("memory.oom.group")), "1", "{name}");
         assert_eq!(cat(d.join("cgroup.procs")), member.to_string(), "{name}");
         // A real cgroup holds only the kernel's files, and rmdir removes it whole.

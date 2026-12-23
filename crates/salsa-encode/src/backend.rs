@@ -4,14 +4,15 @@
 //! to make when (rungs, pacing, holds, levels, key frames, refinement, the QP floor's rebuild over
 //! the cap) the same way on every backend.
 //!
-//! [`OpenH264`] is `salsa encode`'s: an I420 picture at BT.709 full range, encoded by OpenH264,
-//! which is given only what changed ([`crate::shown`]) up to
-//! [`crate::shown::MAX_PIXELS`]. The GPU encode broker (`salsa-broker`) has the others: its
+//! [`Software`] is `salsa encode`'s: an I420 picture at BT.709 full range, encoded by libaom
+//! (AV1) or OpenH264 (H.264), which is given only what changed ([`crate::shown`]). The GPU encode
+//! broker (`salsa-broker`) has the others: its
 //! software stand-in and NVENC, whose pictures are surfaces from its pool.
 
 use salsa_ipc::encode::{Rung, VideoCodec, VideoColor};
 use salsa_ipc::picture::Rect;
 
+use crate::av1::Av1;
 use crate::h264::H264;
 use crate::picture::{Geometry, I420, Memfd};
 use crate::shown::{Sent, Shown, Shows};
@@ -133,6 +134,28 @@ pub trait Picture {
         key: bool,
     ) -> Result<Option<AccessUnit>, StreamError>;
 
+    /// What the stream's CBR ([`crate::cbr`]) knows of its encoder: its first guesses of an
+    /// access unit's cost, and how far a refinement must go to sharpen anything.
+    fn model(&self) -> crate::cbr::Model {
+        crate::cbr::Model::H264
+    }
+
+    /// Whether its encoder's own rate control picks the QPs while the link holds the stream at
+    /// the bitrate rule or over it. False where the stream's CBR does there too, at the rule's
+    /// rate: libaom, which keeps to the last quantizer it was given (there is no way back to its
+    /// rate control short of a new encoder), and whose rate control leaves a still picture's
+    /// refinement to a cyclic refresh the stream can't steer.
+    fn rate_control(&self) -> bool {
+        true
+    }
+
+    /// The next access unit is a refinement that sharpens a band of what changed, of about
+    /// `pixels` ([`crate::cbr::Cbr::band`]): the pixels of the band it takes, which that access
+    /// unit settles. `None` on a picture that is refined whole.
+    fn band(&mut self, _pixels: f64) -> Option<f64> {
+        None
+    }
+
     /// Refinement of the picture ended: what the stream shows is as good as it makes it. OpenH264's
     /// picture encodes only what changes after it ([`crate::shown`]); the others ignore it.
     fn settled(&mut self) {}
@@ -145,61 +168,152 @@ pub trait Picture {
     }
 }
 
-/// `salsa encode`'s backend: OpenH264 from an I420 picture at BT.709 full range.
-#[derive(Debug, Default)]
-pub struct OpenH264;
+/// A software encoder of one stream, in one of the codecs `salsa encode` makes.
+pub enum Coder {
+    /// libaom ([`crate::av1`]).
+    Av1(Box<Av1>),
+    /// OpenH264 ([`crate::h264`]).
+    H264(Box<H264>),
+}
 
-/// [`OpenH264`]'s picture.
-pub struct OpenH264Picture {
+impl Coder {
+    /// An encoder of `codec` for `picture`'s geometry and colour, made with `settings`.
+    pub fn new(codec: VideoCodec, settings: &Settings, picture: &I420) -> Result<Self, String> {
+        match codec {
+            VideoCodec::Av1 => Ok(Self::Av1(Box::new(Av1::new(settings, picture)?))),
+            VideoCodec::H264 => Ok(Self::H264(Box::new(H264::new(settings, picture.color)?))),
+        }
+    }
+
+    pub fn codec(&self) -> VideoCodec {
+        match self {
+            Self::Av1(_) => VideoCodec::Av1,
+            Self::H264(_) => VideoCodec::H264,
+        }
+    }
+
+    /// Retargets it to the settings' bitrate and QP as it goes, with no key frame; false when
+    /// it can't, and a new encoder must be made.
+    fn retarget(&mut self, settings: &Settings) -> Result<bool, String> {
+        match self {
+            Self::Av1(av1) => av1.retarget(settings),
+            Self::H264(h264) => h264.retarget(settings.bitrate, settings.qp).map(|()| true),
+        }
+    }
+
+    fn encode(
+        &mut self,
+        picture: &I420,
+        at_ms: u64,
+        key: bool,
+    ) -> Result<Option<AccessUnit>, String> {
+        match self {
+            Self::Av1(av1) => av1.encode(picture, at_ms, key).map(Some),
+            Self::H264(h264) => h264.encode(picture, at_ms, key),
+        }
+    }
+}
+
+/// `salsa encode`'s backend: a software encoder ([`Coder`]) from an I420 picture at BT.709 full
+/// range, in the session's codec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Software {
+    codec: VideoCodec,
+}
+
+/// The codec `salsa encode` makes unless its edge names another (`ToEncode::Codec`).
+pub const DEFAULT_CODEC: VideoCodec = VideoCodec::H264;
+
+impl Default for Software {
+    fn default() -> Self {
+        Self::new(DEFAULT_CODEC)
+    }
+}
+
+impl Software {
+    /// The backend, making `codec`.
+    pub fn new(codec: VideoCodec) -> Self {
+        Self { codec }
+    }
+}
+
+/// [`Software`]'s picture.
+pub struct SoftwarePicture {
+    codec: VideoCodec,
     i420: I420,
-    h264: Option<H264>,
-    /// None for a picture over [`crate::shown::MAX_PIXELS`], encoded whole.
+    coder: Option<Coder>,
+    /// None for an H.264 picture over [`crate::shown::MAX_PIXELS`], encoded whole.
     shown: Option<Shown>,
-    /// The decoder of its stream, which says what each access unit shows ([`crate::shown`]):
-    /// none before the first, nor after one that didn't decode until the next key frame.
+    /// An H.264 stream's decoder, which says what each access unit shows ([`crate::shown`]):
+    /// none before the first, nor after one that didn't decode until the next key frame. An AV1
+    /// stream has none: its encoder says.
     decoder: Option<openh264::decoder::Decoder>,
     /// Its encoder was primed, and has made no access unit of the stream since.
     primed: bool,
+    /// libaom is told which blocks each access unit codes ([`crate::av1::Av1::active`]): an AV1
+    /// stream of one layer, whose every access unit refers to the one before it. With layers
+    /// the blocks an access unit must code depend on which earlier one it refers to.
+    blocks: bool,
+    /// The band the next access unit, a refinement, sharpens ([`Picture::band`]).
+    band: Option<Vec<bool>>,
 }
 
-impl OpenH264Picture {
-    /// An access unit went out: what it shows, decoded, for [`Shown::sent`]. One no later access
-    /// unit refers to isn't decoded: the next is coded against the reference before it.
+impl SoftwarePicture {
+    /// An access unit went out: what it shows, for [`Shown::sent`]. One no later access unit
+    /// refers to changes nothing: the next is coded against the reference before it.
     fn sent(&mut self, au: &AccessUnit) {
         let Some(shown) = self.shown.as_mut() else {
             return;
         };
-        if !au.key && (au.droppable || (!shown.has_reference() && self.decoder.is_none())) {
-            // The second: nothing to decode it against.
+        if !au.key && au.droppable {
             shown.sent(false, Sent::Unchanged, &self.i420);
             return;
         }
-        let geometry = self.i420.geometry;
-        let decoded = decode(&mut self.decoder, &au.data);
-        let shows = decoded.as_ref().map(|d| {
-            use openh264::formats::YUVSource;
-            let (width, height) = d.dimensions();
-            Shows {
-                y: d.y(),
-                u: d.u(),
-                v: d.v(),
-                strides: d.strides(),
-                width,
-                height,
+        match self.coder.as_mut() {
+            // The encoder's own reconstruction of it.
+            Some(Coder::Av1(av1)) => {
+                shown.sent(au.key, Sent::Shows(av1.shown()), &self.i420);
+                if self.blocks {
+                    // What it shows well needs no refinement, block by block.
+                    shown.settle_good(&self.i420);
+                }
             }
-        });
-        let lost = shows.is_none_or(|s| {
-            (s.width, s.height)
-                != (
-                    usize::from(geometry.coded_width),
-                    usize::from(geometry.coded_height),
-                )
-        });
-        shown.sent(au.key, Sent::Shows(shows), &self.i420);
-        drop(decoded);
-        if lost {
-            // Its decoder missed a picture: what it decodes next isn't what the viewers show.
-            self.decoder = None;
+            // Decoded.
+            Some(Coder::H264(_)) => {
+                if !au.key && !shown.has_reference() && self.decoder.is_none() {
+                    // Nothing to decode it against.
+                    shown.sent(false, Sent::Unchanged, &self.i420);
+                    return;
+                }
+                let geometry = self.i420.geometry;
+                let decoded = decode(&mut self.decoder, &au.data);
+                let shows = decoded.as_ref().map(|d| {
+                    use openh264::formats::YUVSource;
+                    let (width, height) = d.dimensions();
+                    Shows {
+                        y: d.y(),
+                        u: d.u(),
+                        v: d.v(),
+                        strides: d.strides(),
+                        width,
+                        height,
+                    }
+                });
+                let lost = shows.is_none_or(|s| {
+                    (s.width, s.height)
+                        != (
+                            usize::from(geometry.coded_width),
+                            usize::from(geometry.coded_height),
+                        )
+                });
+                shown.sent(au.key, Sent::Shows(shows), &self.i420);
+                if lost {
+                    // Its decoder missed a picture: what it decodes next isn't what the viewers
+                    // show.
+                    self.decoder = None;
+                }
+            }
+            None => {}
         }
     }
 }
@@ -215,35 +329,51 @@ fn decode<'a>(
     decoder.as_mut()?.decode(data).ok()?
 }
 
-impl Backend for OpenH264 {
-    type Picture = OpenH264Picture;
+impl Backend for Software {
+    type Picture = SoftwarePicture;
 
     fn color(&self) -> VideoColor {
         VideoColor::Bt709Full
     }
 
     fn codec(&self) -> VideoCodec {
-        VideoCodec::H264
+        self.codec
     }
 
-    fn picture(&mut self, _rung: Rung, geometry: Geometry) -> Result<OpenH264Picture, StreamError> {
+    fn set_codec(&mut self, codec: VideoCodec) -> Result<(), StreamError> {
+        self.codec = codec;
+        Ok(())
+    }
+
+    fn picture(&mut self, rung: Rung, geometry: Geometry) -> Result<SoftwarePicture, StreamError> {
         let i420 = I420::new(geometry);
-        let shown = crate::shown::applies(&geometry).then(|| Shown::new(geometry, &i420));
-        Ok(OpenH264Picture {
+        // An H.264 stream's decoder holds about as much as its encoder, which a 4K picture
+        // can't afford; AV1's reference is its encoder's own.
+        let applies = self.codec == VideoCodec::Av1 || crate::shown::applies(&geometry);
+        let shown = applies.then(|| Shown::new(geometry, &i420));
+        Ok(SoftwarePicture {
+            codec: self.codec,
             i420,
-            h264: None,
+            coder: None,
             shown,
             decoder: None,
             primed: false,
+            // The native rung's stream has one layer.
+            blocks: self.codec == VideoCodec::Av1 && rung == Rung::Native,
+            band: None,
         })
     }
 
     fn encoder(&self) -> serde_json::Value {
-        serde_json::json!({"kind": "process", "backend": "openh264"})
+        let backend = match self.codec {
+            VideoCodec::Av1 => "libaom",
+            VideoCodec::H264 => "openh264",
+        };
+        serde_json::json!({"kind": "process", "backend": backend})
     }
 }
 
-impl Picture for OpenH264Picture {
+impl Picture for SoftwarePicture {
     fn geometry(&self) -> Geometry {
         self.i420.geometry
     }
@@ -257,18 +387,26 @@ impl Picture for OpenH264Picture {
     }
 
     fn has_encoder(&self) -> bool {
-        self.h264.is_some()
+        self.coder.is_some()
     }
 
-    /// OpenH264's start is mostly the kernel's: a new encoder's memory, and its first encode's,
-    /// faulted in (about 3,100 pages for a 1192 × 712 desktop, and 3,600 for the
-    /// decoder of [`crate::shown`], about 5 ms of the first access unit's 13).
+    /// An encoder's start is mostly the kernel's: its memory, and its first encode's, faulted in
+    /// (OpenH264: about 3,100 pages for a 1192 × 712 desktop, and 3,600 for the
+    /// decoder of [`crate::shown`], about 5 ms of the first access unit's 13), and libaom's
+    /// worker threads started.
     fn prime(&mut self, settings: &Settings, at_ms: u64) -> Result<(), StreamError> {
-        if self.h264.is_some() {
+        if self.coder.is_some() {
             return Ok(());
         }
-        let au = encode_i420(&mut self.h264, &self.i420, settings, at_ms, true)?;
-        if let (Some(au), Some(_)) = (au, self.shown.as_ref()) {
+        let au = encode_i420(
+            &mut self.coder,
+            self.codec,
+            &self.i420,
+            settings,
+            at_ms,
+            true,
+        )?;
+        if let (Some(au), Some(_), Some(Coder::H264(_))) = (au, &self.shown, &self.coder) {
             // Decoded, so that the decoder is made and its memory touched before the stream's
             // first access unit; no viewer is sent it, and no reference comes of it.
             if decode(&mut self.decoder, &au.data).is_none() {
@@ -280,7 +418,7 @@ impl Picture for OpenH264Picture {
     }
 
     fn drop_encoder(&mut self) {
-        self.h264 = None;
+        self.coder = None;
         self.primed = false;
         self.decoder = None;
         if let Some(shown) = self.shown.as_mut() {
@@ -297,15 +435,53 @@ impl Picture for OpenH264Picture {
         // A key frame, and a new encoder's first access unit, from the picture whole: a primed
         // encoder's first of the stream is a key frame.
         let key = key || std::mem::take(&mut self.primed);
+        // libaom is told the blocks to code, and skips the others outright: a refinement's band
+        // of what changed, or else what was damaged since the last access unit (the rest of
+        // what changed waits for its refinement).
+        let band = self.band.take().filter(|_| !key);
+        if let (true, Some(Coder::Av1(av1)), Some(shown)) =
+            (self.blocks, self.coder.as_mut(), self.shown.as_ref())
+        {
+            let blocks = match (&band, key) {
+                (_, true) => None,
+                (Some(band), _) => Some(band.as_slice()),
+                (None, _) => Some(shown.fresh()),
+            };
+            av1.active(blocks).map_err(StreamError::Encoder)?;
+        }
         let input = match self.shown.as_mut() {
-            Some(shown) if !key && self.h264.is_some() => shown.input(&self.i420),
+            Some(shown) if !key && self.coder.is_some() => shown.input(&self.i420),
             _ => &self.i420,
         };
-        let au = encode_i420(&mut self.h264, input, settings, at_ms, key)?;
+        let au = encode_i420(&mut self.coder, self.codec, input, settings, at_ms, key)?;
         if let Some(au) = &au {
             self.sent(au);
+            // A band coded at the least QP is as sharp as the stream makes it.
+            if let (Some(band), Some(shown), false) = (&band, self.shown.as_mut(), au.key) {
+                shown.settle(band);
+            }
         }
         Ok(au)
+    }
+
+    fn model(&self) -> crate::cbr::Model {
+        match (self.codec, self.blocks) {
+            (VideoCodec::Av1, true) => crate::cbr::Model::AV1,
+            (VideoCodec::Av1, false) => crate::cbr::Model::AV1_LAYERS,
+            (VideoCodec::H264, _) => crate::cbr::Model::H264,
+        }
+    }
+
+    fn band(&mut self, pixels: f64) -> Option<f64> {
+        let shown = self.shown.as_ref().filter(|_| self.blocks)?;
+        let band = shown.band(pixels);
+        let blocks = band.iter().filter(|b| **b).count();
+        self.band = Some(band);
+        Some((blocks as u32 * crate::shown::BLOCK * crate::shown::BLOCK) as f64)
+    }
+
+    fn rate_control(&self) -> bool {
+        self.codec == VideoCodec::H264
     }
 
     fn settled(&mut self) {
@@ -319,24 +495,26 @@ impl Picture for OpenH264Picture {
     }
 }
 
-/// Encodes an I420 picture with OpenH264, making the encoder first if there is none, and
-/// retargeting it to the settings' bitrate and QP first if they changed: `salsa encode`'s, and
-/// the broker's software stand-in's, at the picture's colour.
+/// Encodes an I420 picture with `codec`'s software encoder, making the encoder first if there is
+/// none (or if the one there can't take the settings as it goes), and retargeting it to the
+/// settings' bitrate and QP first if they changed: `salsa encode`'s, and the broker's software
+/// stand-in's, at the picture's colour.
 pub fn encode_i420(
-    h264: &mut Option<H264>,
+    coder: &mut Option<Coder>,
+    codec: VideoCodec,
     i420: &I420,
     settings: &Settings,
     at_ms: u64,
     key: bool,
 ) -> Result<Option<AccessUnit>, StreamError> {
-    let encoder = match h264 {
-        Some(encoder) => {
-            encoder
-                .retarget(settings.bitrate, settings.qp)
-                .map_err(StreamError::Encoder)?;
-            encoder
-        }
-        None => h264.insert(H264::new(settings, i420.color).map_err(StreamError::Encoder)?),
+    if let Some(c) = coder.as_mut()
+        && !c.retarget(settings).map_err(StreamError::Encoder)?
+    {
+        *coder = None;
+    }
+    let encoder = match coder {
+        Some(encoder) => encoder,
+        None => coder.insert(Coder::new(codec, settings, i420).map_err(StreamError::Encoder)?),
     };
     encoder
         .encode(i420, at_ms, key)
@@ -353,7 +531,9 @@ mod tests {
     #[test]
     fn a_primed_picture_starts_its_stream_with_an_idr() {
         let geometry = Geometry::of(64, 48);
-        let mut p = OpenH264.picture(Rung::Native, geometry).unwrap();
+        let mut p = Software::new(VideoCodec::H264)
+            .picture(Rung::Native, geometry)
+            .unwrap();
         let settings = Settings {
             qp_floor: 0,
             bitrate: crate::h264::bitrate(&geometry),
@@ -389,7 +569,9 @@ mod tests {
     #[test]
     fn an_access_unit_that_doesnt_decode_leaves_no_reference_until_a_key_frame() {
         let geometry = Geometry::of(64, 48);
-        let mut p = OpenH264.picture(Rung::Native, geometry).unwrap();
+        let mut p = Software::new(VideoCodec::H264)
+            .picture(Rung::Native, geometry)
+            .unwrap();
         let settings = Settings {
             qp_floor: 0,
             bitrate: 1_000_000,
@@ -397,33 +579,33 @@ mod tests {
             layers: 1,
             qp: None,
         };
-        let mut h264 = None;
-        let mut au = |picture: &mut I420, at_ms: u64, key| {
-            for (i, y) in picture.y.iter_mut().enumerate() {
+        // The stream's encoder is the picture's own, for `sent` to know its codec.
+        let au = |p: &mut SoftwarePicture, at_ms: u64, key| {
+            for (i, y) in p.i420.y.iter_mut().enumerate() {
                 *y = (i as u64 * 7 + at_ms * 13) as u8;
             }
-            encode_i420(&mut h264, picture, &settings, at_ms, key)
+            encode_i420(&mut p.coder, p.codec, &p.i420, &settings, at_ms, key)
                 .unwrap()
                 .expect("an access unit")
         };
-        let has = |p: &OpenH264Picture| p.shown.as_ref().unwrap().has_reference();
-        let idr = au(&mut p.i420, 0, true);
+        let has = |p: &SoftwarePicture| p.shown.as_ref().unwrap().has_reference();
+        let idr = au(&mut p, 0, true);
         p.sent(&idr);
         assert!(has(&p), "the key frame decoded");
         // An access unit cut short.
-        let mut cut = au(&mut p.i420, 33, false);
+        let mut cut = au(&mut p, 33, false);
         cut.data.truncate(cut.data.len() / 2);
         p.sent(&cut);
         assert!(!has(&p));
         assert!(p.decoder.is_none());
-        let next = au(&mut p.i420, 66, false);
+        let next = au(&mut p, 66, false);
         p.sent(&next);
         assert!(!has(&p), "no reference until the next key frame");
-        let idr = au(&mut p.i420, 99, true);
+        let idr = au(&mut p, 99, true);
         p.sent(&idr);
         assert!(has(&p));
         // One no later access unit refers to isn't decoded, and changes nothing.
-        let mut top = au(&mut p.i420, 132, false);
+        let mut top = au(&mut p, 132, false);
         top.droppable = true;
         top.data.truncate(4);
         p.sent(&top);

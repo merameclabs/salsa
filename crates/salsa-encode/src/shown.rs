@@ -24,10 +24,11 @@ use crate::picture::{Geometry, I420, damage_area};
 /// A block's side, in picture pixels: a macroblock's.
 pub const BLOCK: u32 = 16;
 
-/// The largest picture given only what changed, in pixels: 2560 × 1600. The decoder holds about
-/// as much as the encoder (94 MB at 3840 × 2160), which a 4K native rung and its watch rung
-/// together can't afford within `salsa encode`'s 256 MiB; a larger picture is encoded whole, as
-/// before this module.
+/// The largest H.264 picture given only what changed, in pixels: 2560 × 1600. OpenH264's decoder,
+/// which says what its access units show, holds about as much as its encoder (94 MB at
+/// 3840 × 2160), more than a 4K native rung and its watch rung together were given; a larger
+/// picture is encoded whole, as before this module. (An AV1 picture of any size is given only
+/// what changed: its encoder says what it shows.)
 pub const MAX_PIXELS: u32 = 2560 * 1600;
 
 /// Whether a picture of `geometry` is given only what changed.
@@ -75,6 +76,9 @@ pub struct Shown {
     down: usize,
     /// Per block, row by row: changed since refinement last settled it.
     changed: Vec<bool>,
+    /// Per block: damaged since the last access unit that later ones refer to went out. What a
+    /// content access unit has to code; the other changed blocks wait for refinement.
+    fresh: Vec<bool>,
 }
 
 impl Shown {
@@ -88,6 +92,7 @@ impl Shown {
             across,
             down,
             changed: vec![true; across * down],
+            fresh: vec![true; across * down],
         }
     }
 
@@ -102,6 +107,7 @@ impl Shown {
         let by1 = (y1.div_ceil(BLOCK) as usize).min(self.down);
         for by in by0..by1 {
             self.changed[by * self.across + bx0..by * self.across + bx1].fill(true);
+            self.fresh[by * self.across + bx0..by * self.across + bx1].fill(true);
         }
     }
 
@@ -115,6 +121,52 @@ impl Shown {
     /// Refinement ended: every block is as good as the stream makes it.
     pub fn settled(&mut self) {
         self.changed.fill(false);
+    }
+
+    /// Each block, row by row: whether it changed since refinement last settled it.
+    pub fn blocks(&self) -> &[bool] {
+        &self.changed
+    }
+
+    /// Each block, row by row: whether it was damaged since the last access unit that later
+    /// ones refer to went out.
+    pub fn fresh(&self) -> &[bool] {
+        &self.fresh
+    }
+
+    /// The first changed blocks, row by row, that hold about `pixels`: a band of the picture for
+    /// one refinement to sharpen ([`Shown::settle`]). At least one block, if any is changed.
+    pub fn band(&self, pixels: f64) -> Vec<bool> {
+        let mut left = (pixels / f64::from(BLOCK * BLOCK)).ceil().max(1.0) as usize;
+        self.changed
+            .iter()
+            .map(|changed| {
+                let take = *changed && left > 0;
+                left -= usize::from(take);
+                take
+            })
+            .collect()
+    }
+
+    /// Refinement sharpened `band`'s blocks as far as it does: they are settled.
+    pub fn settle(&mut self, band: &[bool]) {
+        for (changed, done) in self.changed.iter_mut().zip(band) {
+            *changed &= !done;
+        }
+    }
+
+    /// Settles each changed block that the reference shows within [`GOOD_MSE`] of `picture`'s,
+    /// block by block: a part of what changed that is shown well needs no refinement, whatever
+    /// the rest needs.
+    pub fn settle_good(&mut self, picture: &I420) {
+        if !self.reference {
+            return;
+        }
+        for i in 0..self.changed.len() {
+            if self.changed[i] && self.good(picture, i % self.across, i / self.across) {
+                self.changed[i] = false;
+            }
+        }
     }
 
     /// The blocks changed since refinement last settled them.
@@ -169,6 +221,8 @@ impl Shown {
         let Sent::Shows(shows) = sent else {
             return;
         };
+        // What it coded is in the picture later ones refer to.
+        self.fresh.fill(false);
         self.reference = shows.is_some_and(|shows| self.take(shows));
         if self.reference && self.all_good(picture) {
             self.settled();
@@ -187,6 +241,14 @@ impl Shown {
 
     /// Every changed block of the reference within [`GOOD_MSE`] of `picture`'s.
     fn all_good(&self, picture: &I420) -> bool {
+        (0..self.down).all(|by| {
+            (0..self.across)
+                .all(|bx| !self.changed[by * self.across + bx] || self.good(picture, bx, by))
+        })
+    }
+
+    /// Block (`bx`, `by`) of the reference within [`GOOD_MSE`] of `picture`'s.
+    fn good(&self, picture: &I420, bx: usize, by: usize) -> bool {
         let cw = usize::from(self.geometry.coded_width);
         let ch = usize::from(self.geometry.coded_height);
         let b = BLOCK as usize;
@@ -196,37 +258,31 @@ impl Shown {
                 .map(|(x, y)| u64::from(x.abs_diff(*y)).pow(2))
                 .sum()
         };
-        (0..self.down).all(|by| {
-            (0..self.across).all(|bx| {
-                if !self.changed[by * self.across + bx] {
-                    return true;
-                }
-                let (x0, x1) = (bx * b, ((bx + 1) * b).min(cw));
-                let (y0, y1) = (by * b, ((by + 1) * b).min(ch));
-                let mut sse = 0;
-                let mut n = 0;
-                for y in y0..y1 {
-                    let r = y * cw;
-                    sse += sq(&self.input.y[r + x0..r + x1], &picture.y[r + x0..r + x1]);
-                    n += (x1 - x0) as u64;
-                }
-                let c = cw / 2;
-                for y in y0 / 2..y1 / 2 {
-                    let r = y * c;
-                    let (a, z) = (r + x0 / 2, r + x1 / 2);
-                    sse += sq(&self.input.u[a..z], &picture.u[a..z]);
-                    sse += sq(&self.input.v[a..z], &picture.v[a..z]);
-                    n += 2 * (z - a) as u64;
-                }
-                sse <= GOOD_MSE * n
-            })
-        })
+        let (x0, x1) = (bx * b, ((bx + 1) * b).min(cw));
+        let (y0, y1) = (by * b, ((by + 1) * b).min(ch));
+        let mut sse = 0;
+        let mut n = 0;
+        for y in y0..y1 {
+            let r = y * cw;
+            sse += sq(&self.input.y[r + x0..r + x1], &picture.y[r + x0..r + x1]);
+            n += (x1 - x0) as u64;
+        }
+        let c = cw / 2;
+        for y in y0 / 2..y1 / 2 {
+            let r = y * c;
+            let (a, z) = (r + x0 / 2, r + x1 / 2);
+            sse += sq(&self.input.u[a..z], &picture.u[a..z]);
+            sse += sq(&self.input.v[a..z], &picture.v[a..z]);
+            n += 2 * (z - a) as u64;
+        }
+        sse <= GOOD_MSE * n
     }
 
     /// No encoder: its next access unit is a key frame, and until it there is no reference.
     pub fn reset(&mut self) {
         self.reference = false;
         self.changed.fill(true);
+        self.fresh.fill(true);
     }
 
     /// Copies what an access unit decodes to into the input; false if it isn't a picture of the
@@ -382,5 +438,53 @@ mod tests {
         assert!(s.has_reference());
         s.reset();
         assert!(!s.has_reference() && s.refining());
+    }
+
+    /// The blocks damaged since the last reference access unit are the fresh ones; a band is the
+    /// first changed blocks, which a refinement settles; and the changed blocks shown well are
+    /// settled one by one.
+    #[test]
+    fn fresh_blocks_bands_and_blocks_shown_well() {
+        let g = Geometry::fit(64, 48, Rung::Native.fit_box());
+        let mut picture = I420::new(g);
+        let mut s = Shown::new(g, &picture);
+        assert_eq!(s.fresh().iter().filter(|f| **f).count(), 12);
+        // A key frame shown coarsely in its first row of blocks: they stay changed, the rest
+        // settle, and nothing is fresh.
+        let mut coarse = I420::new(g);
+        coarse.y[..64 * 16].fill(40);
+        s.sent(true, Sent::Shows(Some(shows(&coarse))), &picture);
+        assert!(s.refining());
+        s.settle_good(&picture);
+        assert_eq!(s.blocks()[..5], [true, true, true, true, false]);
+        assert_eq!(s.changed(), 4);
+        assert!(s.fresh().iter().all(|f| !f));
+        // Damage: fresh, and changed.
+        picture.y[64 * 32 + 16..64 * 32 + 32].fill(200);
+        s.damaged((16, 32, 32, 33));
+        assert_eq!(s.changed(), 5);
+        let fresh: Vec<usize> = (0..12).filter(|i| s.fresh()[*i]).collect();
+        assert_eq!(fresh, [9]);
+        // One no later access unit refers to leaves it fresh; a reference one doesn't.
+        s.sent(false, Sent::Unchanged, &picture);
+        assert!(s.fresh()[9]);
+        s.sent(false, Sent::Shows(Some(shows(&coarse))), &picture);
+        assert!(s.fresh().iter().all(|f| !f));
+        // Bands: the first changed blocks that hold the pixels, at least one.
+        let band = s.band(600.0);
+        assert_eq!(
+            (0..12).filter(|i| band[*i]).collect::<Vec<_>>(),
+            [0, 1, 2],
+            "600 pixels are three blocks"
+        );
+        assert_eq!(s.band(0.0).iter().filter(|b| **b).count(), 1);
+        s.settle(&band);
+        assert_eq!(
+            (0..12).filter(|i| s.blocks()[*i]).collect::<Vec<_>>(),
+            [3, 9]
+        );
+        s.settle(&s.band(1e9));
+        assert!(!s.refining());
+        assert!(s.band(1e9).iter().all(|b| !b));
     }
 }

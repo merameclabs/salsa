@@ -192,6 +192,8 @@
             pkgs.cargo-zigbuild
             pkgs.cmake
             pkgs.pkg-config
+            # libaom's build generates its run-time CPU dispatch with Perl.
+            pkgs.perl
             # The test IdP (salsa-dev testenv idp, just dev-login): Dex 2.45.
             pkgs.dex-oidc
             # The private network namespace checks: `ip`, to put
@@ -210,9 +212,10 @@
             pkgs.xev
             pkgs.xrandr
             # ffplay plays a test pattern on the desktop for the demo and the checks
-            # by hand (`SDL_VIDEODRIVER=x11`), and nasm assembles OpenH264's x86_64 code when the
-            # encoder is built there (aarch64 uses its own assembly). Test- and build-time tools,
-            # never linked.
+            # by hand (`SDL_VIDEODRIVER=x11`), and nasm assembles libaom's x86_64 code (and
+            # OpenH264's, in a build with it) when the encoder is built there (aarch64 uses its
+            # own assembly); libaom's build also takes cmake and perl, above. Test- and build-time
+            # tools, never linked.
             pkgs.ffmpeg
             pkgs.nasm
             # The RDP desktop: FreeRDP 3's shadow server shares an Xvfb desktop over RDP

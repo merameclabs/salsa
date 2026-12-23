@@ -299,8 +299,15 @@ impl<P: Picture> RungStream<P> {
     /// under the rule, and over it the rule's while the CBR still runs the encoder
     /// ([`Self::cbr_keeps`]).
     fn cbr_bps(&self) -> Option<u32> {
-        self.under_rule()
-            .or_else(|| self.rule().filter(|_| self.cbr_keeps()))
+        self.under_rule().or_else(|| {
+            self.rule()
+                .filter(|_| self.cbr_keeps() || self.cbr_always())
+        })
+    }
+
+    /// Its encoder leaves the QPs to the CBR over the rule too ([`Picture::rate_control`]).
+    fn cbr_always(&self) -> bool {
+        self.picture.as_ref().is_some_and(|p| !p.rate_control())
     }
 
     /// The edge's rate, while it is under the rule: the viewer's link is the limit. The rule is
@@ -334,6 +341,12 @@ impl<P: Picture> RungStream<P> {
             self.cbr
                 .refines(f64::from(w) * f64::from(h), bps, self.qp_floor),
         )
+    }
+
+    /// Whether a refinement would sharpen its picture: a block of it changed since refinement
+    /// last settled it ([`Picture::refining`]).
+    pub fn refining(&self) -> bool {
+        self.picture.as_ref().is_some_and(|p| p.refining())
     }
 
     /// The QP of its last access unit, when the CBR picked it ([`crate::cbr`]).
@@ -394,7 +407,12 @@ impl<P: Picture> RungStream<P> {
     ) -> Result<(), StreamError> {
         self.picture = None;
         let fit_box = self.fit_box(width, height);
-        self.picture = Some(backend.picture(self.rung, Geometry::fit(width, height, fit_box))?);
+        let picture = backend.picture(self.rung, Geometry::fit(width, height, fit_box))?;
+        // Another codec's encoder: its CBR starts from that encoder's model.
+        if picture.model() != *self.cbr.model() {
+            self.cbr = Cbr::new(picture.model());
+        }
+        self.picture = Some(picture);
         self.config_sent = false;
         self.announce = true;
         self.qp_floor = 0;
@@ -760,6 +778,9 @@ impl<B: Backend> Stream<B> {
             let Some(r) = self.rungs[i].as_mut() else {
                 continue;
             };
+            // The CBR's least QP is finer on a link that holds the stream at the rule.
+            let unconstrained = r.under_rule().is_none();
+            r.cbr.unconstrained(unconstrained);
             if r.held || r.paced_at(&self.waiting).is_some_and(|t| now < t) {
                 continue;
             }
@@ -828,6 +849,9 @@ impl<B: Backend> Stream<B> {
                     r.refine = Refine::default();
                 }
             }
+            if r.picture.as_ref().is_some_and(|p| !p.refining()) {
+                r.cbr.settled();
+            }
             out.extend(made);
         }
         Ok(out)
@@ -891,7 +915,7 @@ fn encode<P: Picture>(
     let at_ms = now.duration_since(started).as_millis() as u64;
     let t = std::time::Instant::now();
     let mut key = key;
-    if key && r.cbr_keeps() && r.under_rule().is_none() {
+    if key && r.cbr_keeps() && r.under_rule().is_none() && !r.cbr_always() {
         // Over the rule, a key frame's new encoder gives the QP back to OpenH264's rate control.
         r.drop_encoder();
     }
@@ -906,6 +930,14 @@ fn encode<P: Picture>(
         (Kind::Content, r.damaged.min(1.0) * whole)
     };
     let cbr_fps = r.cbr_fps();
+    // A refinement in bands: as much of what changed as its target pays for.
+    if let (Kind::Refine, Some(bps), true) = (kind, cbr_bps, r.cbr.model().bands) {
+        let band = r.cbr.band(now, bps, cbr_fps, r.qp_floor);
+        let picture = r.picture.as_mut().expect("a picture after a Geometry");
+        if let Some(taken) = picture.band(band) {
+            pixels = taken;
+        }
+    }
     let mut qp = cbr_bps.map(|bps| r.cbr.qp(kind, pixels, now, bps, cbr_fps, r.qp_floor));
     // A key frame's target, which one over KEY_OVER times is coded again.
     let key_target = cbr_bps.map(|bps| r.cbr.target(Kind::Key, now, bps, cbr_fps));

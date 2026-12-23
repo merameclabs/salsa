@@ -30,9 +30,9 @@
 //! cpu_percent = 100
 //!
 //! [cgroups.encode]            # each desktop session's salsa encode
-//! memory_max_mib = 256
+//! memory_max_mib = 1024
 //! pids_max = 16
-//! cpu_percent = 100
+//! cpu_percent = 200
 //!
 //! [cgroups.broker]            # the GPU encode broker
 //! memory_max_mib = 2048
@@ -664,9 +664,9 @@ mod tests {
         };
         assert_eq!(defaults.full, limits(128, 32, 100));
         assert_eq!(defaults.frame, limits(384, 16, 100));
-        assert_eq!(defaults.encode, limits(256, 16, 100));
+        assert_eq!(defaults.encode, limits(1024, 16, 200));
         assert_eq!(defaults.frame.memory_max(), 402_653_184);
-        assert_eq!(defaults.encode.memory_max(), 268_435_456);
+        assert_eq!(defaults.encode.memory_max(), 1_073_741_824);
         // Each process of a full session takes its own table.
         use salsa_ipc::control::{ProcessKind, SessionClass};
         assert_eq!(defaults.of(SessionClass::Full), defaults.full);
@@ -685,7 +685,7 @@ mod tests {
         .unwrap();
         assert_eq!(set.full, limits(64, 32, 100));
         assert_eq!(set.frame, limits(384, 8, 100));
-        assert_eq!(set.encode, limits(256, 16, 6400));
+        assert_eq!(set.encode, limits(1024, 16, 6400));
         assert_eq!(
             (set.terminal, set.agent),
             (defaults.terminal, defaults.agent)
@@ -741,7 +741,7 @@ mod tests {
                 c.pids_max,
                 c.cpu_percent
             )),
-            [(128, 32, 100), (384, 16, 100), (256, 16, 100)]
+            [(128, 32, 100), (384, 16, 100), (1024, 16, 200)]
         );
         assert_eq!(classes(""), Ok(defaults));
         assert_eq!(classes("[cgroups]"), Ok(defaults));

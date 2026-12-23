@@ -61,6 +61,9 @@ pub const MAX_STEPS: u8 = 4;
 pub const STEP_OVER: f64 = 1.5;
 /// The least QP the CBR picks: finer costs a slow link more than it shows.
 pub const MIN_QP: u8 = 18;
+/// A picture that shows less than this many QPs over the least isn't sharpened in bands: a step
+/// that short the encoder codes little of.
+pub const BAND_STEP: u8 = 4;
 /// The least pixels a model counts, so that a damaged cursor isn't coded nearly losslessly.
 const MIN_PIXELS: f64 = 4096.0;
 /// The most a content access unit's QP is under the last one's: the model learns a frame's cost at
@@ -73,6 +76,70 @@ const LEARN: f64 = 0.5;
 const CHEAP: f64 = 0.25;
 /// A QP the model puts this little over a whole one is that one.
 const ROUNDING: f64 = 1e-6;
+
+/// What the CBR knows of an encoder before it has seen its access units: its first guesses, and
+/// how a still picture is sharpened with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Model {
+    /// Each kind's first `k` ([`Cbr`]'s), until an access unit of the kind teaches it.
+    pub k: [f64; 3],
+    /// The least a refinement goes under the QP the picture shows, and the first after other
+    /// access units goes this far: a finer step than the encoder codes anything for sharpens
+    /// nothing.
+    pub step: u8,
+    /// The most a refinement goes under it ([`MAX_STEPS`], or more where the least step is).
+    pub steps: u8,
+    /// The least QP on a link that holds the stream at the bitrate rule or over it, where the
+    /// CBR runs there too ([`MIN_QP`] under the rule): what a still picture settles at.
+    pub finest: u8,
+    /// A still picture is sharpened a band at a time: each refinement codes as much of what
+    /// changed as its target pays for, straight at the least QP ([`Cbr::band`]), where the others
+    /// code all of it a step finer. For an encoder that can be told which blocks to code.
+    pub bands: bool,
+}
+
+impl Model {
+    /// OpenH264: a busy desktop's costs (a page of text and a noisy wallpaper, at 1024 × 768),
+    /// and refinement a QP at a time, which it codes.
+    pub const H264: Self = Self {
+        k: [20.0, 16.0, 8.0],
+        step: 1,
+        steps: MAX_STEPS,
+        finest: MIN_QP,
+        bands: false,
+    };
+
+    /// libaom's real-time AV1 with its screen-content tools, one layer. Its costs are lower, and fall far
+    /// less with the QP than `2^(-QP / 6)` says on text (a 1280 × 800 desktop's key frame: 57 kB
+    /// at QP 25, 42 at 38 and 27 at 50, a `k` of 1, 3 and 8; a refinement of a 640 × 360 one
+    /// from QP 30 to 21 and on to 11, a `k` of 0.3 and 0.7), so the guesses are a middling QP's:
+    /// the first key frame goes at about QP 25, under its target, and the model learns from it.
+    /// And a refinement's steps are long: a
+    /// picture coded again a few QPs finer is skipped whole (what the coarser quantizer left is
+    /// under the finer one's threshold), and from about 9 QPs finer it is coded (from QP 50,
+    /// nothing at 46, a third of the error gone at 40 and half at 37). A step that long of a
+    /// whole picture is more than a slow link's refinement may take (a 1024 × 768 desktop's from
+    /// QP 26 to 18: 89 kB), so a one-layer stream, which libaom can be told the blocks to code
+    /// of, is sharpened a band at a time: a refinement's `k` is then of a band taken from what
+    /// the picture shows to the least QP (0.3 to 1.5: the guess is the most, so that the first
+    /// band is no more than its target).
+    pub const AV1: Self = Self {
+        k: [2.0, 2.0, 1.5],
+        step: 9,
+        steps: 18,
+        finest: 12,
+        bands: true,
+    };
+
+    /// libaom with temporal layers (the watch rung): as [`Model::AV1`], but a refinement is the
+    /// whole picture's, a long step at a time. Which blocks an access unit must code depends
+    /// there on which earlier one it refers to, so libaom is told none.
+    pub const AV1_LAYERS: Self = Self {
+        k: [2.0, 2.0, 0.5],
+        bands: false,
+        ..Self::AV1
+    };
+}
 
 /// What an access unit is, for its target and its model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,22 +169,22 @@ pub struct Cbr {
     shown: Option<u8>,
     /// The QP of the last content access unit.
     content: Option<u8>,
+    /// The coarsest QP of the access units with new content since the picture was last settled
+    /// ([`Cbr::settled`]): what a band not yet sharpened shows, at worst.
+    coarse: Option<u8>,
     /// The last access unit was a refinement: the next content codes against a sharper picture
     /// than the ones its model learnt from, and costs about what a key frame does (a scroll after
     /// a still screen: 97 kB at the QP that the steady scroll's 7 kB said).
     refined: bool,
+    /// Its encoder's.
+    model: Model,
+    /// The link holds the stream at the bitrate rule or over it ([`Cbr::unconstrained`]).
+    unconstrained: bool,
 }
 
 impl Default for Cbr {
     fn default() -> Self {
-        Self {
-            queued: 0.0,
-            at: None,
-            k: [20.0, 16.0, 8.0],
-            shown: None,
-            content: None,
-            refined: false,
-        }
+        Self::new(Model::H264)
     }
 }
 
@@ -127,6 +194,62 @@ fn interval(bps: u32, fps: f32) -> f64 {
 }
 
 impl Cbr {
+    /// A stream's CBR on an encoder of `model`.
+    pub fn new(model: Model) -> Self {
+        Self {
+            queued: 0.0,
+            at: None,
+            k: model.k,
+            shown: None,
+            content: None,
+            coarse: None,
+            refined: false,
+            model,
+            unconstrained: false,
+        }
+    }
+
+    /// Its encoder's model.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    /// Whether the link holds the stream at the bitrate rule or over it: the CBR then runs at
+    /// the rule's rate (on an encoder whose own rate control it doesn't leave the stream to), and
+    /// its least QP is the model's `finest`.
+    pub fn unconstrained(&mut self, unconstrained: bool) {
+        self.unconstrained = unconstrained;
+    }
+
+    /// The picture has nothing left to sharpen: every block of it is settled.
+    pub fn settled(&mut self) {
+        self.coarse = None;
+    }
+
+    /// How much of the picture a refinement sharpens to the least QP within its target, in
+    /// pixels, on a model of bands: at least [`MIN_PIXELS`]. The picture takes the first blocks
+    /// of what changed that hold it.
+    pub fn band(&self, now: Instant, bps: u32, fps: f32, floor: u8) -> f64 {
+        let target = self.target(Kind::Refine, now, bps, fps);
+        let least = self.least(floor);
+        let coarse = self.coarse.unwrap_or(crate::backend::MAX_QP).max(least);
+        let per_pixel = self.k[Kind::Refine.index()] * (scale(least) - scale(coarse));
+        if per_pixel <= 0.0 {
+            return f64::MAX;
+        }
+        (target / per_pixel).max(MIN_PIXELS)
+    }
+
+    /// The least QP it picks, over `floor`.
+    fn least(&self, floor: u8) -> u8 {
+        let least = if self.unconstrained {
+            self.model.finest
+        } else {
+            MIN_QP
+        };
+        least.max(floor)
+    }
+
     /// The bytes still queued at `now`, on a link of `bps` at `fps`: under nothing by what the
     /// link carried and the stream didn't send, an interval's at most. That credit is the next
     /// content access units' (a CBR makes its rate on average: an access unit under its target
@@ -166,22 +289,30 @@ impl Cbr {
     /// The QP that the model says codes `pixels` of `kind` in its target, from [`MIN_QP`] (or
     /// `floor`, if higher) to 51; a content access unit's no more than [`MAX_DOWN`] under the last
     /// one's. A refinement's is as far under what the picture shows as its target pays for, from
-    /// one step ([`STEP_OVER`], [`Self::refines`]) to [`MAX_STEPS`], and never under the least.
+    /// the model's least step ([`STEP_OVER`], [`Self::refines`]) to its most ([`MAX_STEPS`] on
+    /// OpenH264), and never under the least.
     pub fn qp(&self, kind: Kind, pixels: f64, now: Instant, bps: u32, fps: f32, floor: u8) -> u8 {
         let target = self.target(kind, now, bps, fps);
-        let least = MIN_QP.max(floor);
+        let least = self.least(floor);
         let pixels = pixels.max(MIN_PIXELS);
         match (kind, self.shown) {
+            // A band, straight at the least.
+            (Kind::Refine, _) if self.model.bands => least,
             (Kind::Refine, Some(shown)) => {
                 let per_pixel = target / (self.k[kind.index()] * pixels) + scale(shown);
                 let qp = (-6.0 * per_pixel.log2() - ROUNDING).ceil();
-                let steps = if self.refined { MAX_STEPS } else { 1 };
+                let steps = if self.refined {
+                    self.model.steps
+                } else {
+                    self.model.step
+                };
                 let finest = shown.saturating_sub(steps).max(least);
-                let most = shown.saturating_sub(1).max(least);
+                let most = shown.saturating_sub(self.model.step).max(least);
                 qp.clamp(f64::from(finest), f64::from(most)) as u8
             }
             (Kind::Content, _) => {
-                let k = match self.refined {
+                // (A stream sharpened in bands codes only what is new in a content access unit.)
+                let k = match self.refined && !self.model.bands {
                     true => self.k[Kind::Content.index()].max(self.k[Kind::Key.index()]),
                     false => self.k[Kind::Content.index()],
                 };
@@ -195,15 +326,21 @@ impl Cbr {
     }
 
     /// Whether a refinement of `pixels` would sharpen the picture within the link of `bps`:
-    /// what it shows is over the least QP, and the model puts a step under it within
+    /// what it shows is over the least QP, and the model puts its least step under it within
     /// [`STEP_OVER`] times [`REFINE_HOLD`] of the link.
     pub fn refines(&self, pixels: f64, bps: u32, floor: u8) -> bool {
-        let Some(shown) = self.shown.filter(|&shown| shown > MIN_QP.max(floor)) else {
+        let least = self.least(floor);
+        if self.model.bands {
+            // A band always fits: what is left is sharpened while it shows a QP that a step to
+            // the least sharpens.
+            return self.coarse.is_some_and(|c| c >= least + BAND_STEP);
+        }
+        let Some(shown) = self.shown.filter(|&shown| shown > least) else {
             return false;
         };
-        let step = self.k[Kind::Refine.index()]
-            * pixels.max(MIN_PIXELS)
-            * (scale(shown - 1) - scale(shown));
+        let to = shown.saturating_sub(self.model.step).max(least);
+        let step =
+            self.k[Kind::Refine.index()] * pixels.max(MIN_PIXELS) * (scale(to) - scale(shown));
         step <= STEP_OVER * f64::from(bps) / 8.0 * REFINE_HOLD.as_secs_f64()
     }
 
@@ -222,7 +359,14 @@ impl Cbr {
         self.queued = self.queued(now, bps, fps) + bytes as f64;
         self.at = Some(now);
         let pixels = pixels.max(MIN_PIXELS);
-        let k = match (kind, self.shown) {
+        // What a refinement sharpened showed before: a band's, the coarsest QP since the picture
+        // was settled.
+        let from = if self.model.bands {
+            self.coarse
+        } else {
+            self.shown
+        };
+        let k = match (kind, from) {
             (Kind::Refine, Some(shown)) if shown > qp => {
                 let k = bytes as f64 / pixels / (scale(qp) - scale(shown));
                 // One far under the model says little of the next: the encoder kept most of the
@@ -239,7 +383,7 @@ impl Cbr {
             // refinements learns its own from the guess, as it sharpens. What the last run
             // learnt at its finest QP once kept every key frame after the first at QP 51 on a
             // slow link, and jumped a fast one's first step four QPs at twice its target.
-            self.k[Kind::Refine.index()] = Self::default().k[Kind::Refine.index()];
+            self.k[Kind::Refine.index()] = self.model.k[Kind::Refine.index()];
         }
         if let Some(k) = k {
             let i = kind.index();
@@ -250,7 +394,12 @@ impl Cbr {
                 _ => LEARN * k + (1.0 - LEARN) * self.k[i],
             };
         }
-        self.shown = Some(qp);
+        if kind != Kind::Refine {
+            self.coarse = Some(self.coarse.map_or(qp, |c| c.max(qp)));
+        }
+        if !(self.model.bands && kind == Kind::Refine) {
+            self.shown = Some(qp);
+        }
         self.refined = kind == Kind::Refine;
         if kind == Kind::Content {
             self.content = Some(qp);

@@ -1,0 +1,214 @@
+//! AV1 with libaom, as Salsa configures it: its real-time encoder with the screen-content tools
+//! (palette), one picture in and one temporal unit out, through `vendor/salsa-aom`'s safe
+//! encoder. And the QP scale: the streams count QPs on H.264's scale
+//! ([`crate::backend::MAX_QP`]), which this maps to and from AV1's quantizers.
+
+use salsa_aom::{Color, Config, Encoder, Planes, QUANTIZERS};
+use salsa_ipc::encode::VideoColor;
+
+pub use crate::backend::AccessUnit;
+use crate::backend::{MAX_QP, Settings};
+use crate::picture::{Geometry, I420};
+use crate::shown::Shows;
+
+/// libaom's `cpu-used`: its real-time speeds go from 7 to 11, faster and coarser as they rise.
+/// At 10 a 1280 × 800 desktop's access unit takes 3 to 5 ms of one core while it moves, and text
+/// costs about a tenth of what OpenH264 spent on it (`docs/design/display-and-media.md` §7.2).
+const SPEED: u8 = 10;
+
+/// The encoder's threads for a picture of `pixels`: rows of superblocks are coded side by side,
+/// which is what brings a key frame's time down (a 1280 × 800 one from about 30 ms on one thread
+/// to 20 on two and 16 on four). One for a small picture, whose rows are too few to share.
+pub fn threads(pixels: u32) -> u32 {
+    let wanted = match pixels {
+        0..=250_000 => 1,
+        250_001..=2_500_000 => 2,
+        _ => 4,
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    wanted.min(cores)
+}
+
+/// The QP ([`MAX_QP`]'s scale, on which a step doubles every 6 and QP 4's is one sample) whose
+/// quantizer step is that of AV1's `qindex`.
+pub fn qp_of(qindex: u8) -> u8 {
+    let qp = 4.0 + 6.0 * salsa_aom::step(qindex).log2();
+    qp.round().clamp(0.0, f64::from(MAX_QP)) as u8
+}
+
+/// libaom's quantizer (0 to 63) for `qp`: the one whose step is nearest it on the QP scale, so
+/// that a finer QP is never a coarser quantizer.
+pub fn quantizer_of(qp: u8) -> u8 {
+    let target = f64::from(qp.min(MAX_QP));
+    let at = |q: usize| 4.0 + 6.0 * salsa_aom::step(QUANTIZERS[q]).log2();
+    (0..QUANTIZERS.len())
+        .min_by(|a, b| (at(*a) - target).abs().total_cmp(&(at(*b) - target).abs()))
+        .expect("64 quantizers") as u8
+}
+
+/// The WebCodecs codec string of a stream of `geometry`'s picture: Main profile, the level its
+/// size takes, the main tier, 8 bits.
+pub fn codec_string(geometry: &Geometry) -> String {
+    let level = salsa_aom::level_index(
+        u32::from(geometry.coded_width),
+        u32::from(geometry.coded_height),
+    );
+    format!("av01.0.{level:02}M.08")
+}
+
+/// A libaom encoder for one geometry.
+pub struct Av1 {
+    encoder: Encoder,
+    codec: String,
+    /// An active map was set ([`Av1::active`]).
+    mapped: bool,
+}
+
+impl Av1 {
+    /// Real-time, CBR at the settings' bitrate and frame rate, no lookahead and no dropped
+    /// frames, key frames only when asked, the settings' temporal layers (1 on the native rung;
+    /// 3 on the watch rung, whose top layer no temporal unit refers to), quantizers from the QP
+    /// floor's up, and `picture`'s colour in the sequence header; coded at the settings' QP, if
+    /// they have one.
+    pub fn new(settings: &Settings, picture: &I420) -> Result<Self, String> {
+        let g = &picture.geometry;
+        let (width, height) = (u32::from(g.coded_width), u32::from(g.coded_height));
+        let mut encoder = Encoder::new(&Config {
+            width,
+            height,
+            fps: settings.max_fps,
+            bitrate: settings.bitrate,
+            layers: settings.layers,
+            threads: threads(width * height),
+            speed: SPEED,
+            min_quantizer: quantizer_of(settings.qp_floor),
+            max_quantizer: 63,
+            color: match picture.color {
+                VideoColor::Bt709Full => Color::Bt709Full,
+                VideoColor::Bt601Limited => Color::Bt601Limited,
+            },
+        })?;
+        if let Some(qp) = settings.qp {
+            encoder.set_quantizer(quantizer_of(qp))?;
+        }
+        Ok(Self {
+            encoder,
+            codec: codec_string(g),
+            mapped: false,
+        })
+    }
+
+    /// Retargets it to the settings' bitrate (the edge's rate control) and QP (the stream's own,
+    /// [`crate::cbr`]) as it goes, with no key frame. False when it can't: libaom keeps the
+    /// last quantizer it was given, so settings that give the QP back to its rate control need a
+    /// new encoder.
+    pub fn retarget(&mut self, settings: &Settings) -> Result<bool, String> {
+        match settings.qp {
+            Some(qp) => self.encoder.set_quantizer(quantizer_of(qp))?,
+            None if self.encoder.quantizer().is_some() => return Ok(false),
+            None => {}
+        }
+        self.encoder.set_bitrate(settings.bitrate)?;
+        Ok(true)
+    }
+
+    /// The blocks the next access unit codes ([`crate::shown`]'s, 16 × 16 each, row by row):
+    /// libaom skips the others, which then show what its reference shows. `None`: all of them.
+    pub fn active(&mut self, blocks: Option<&[bool]>) -> Result<(), String> {
+        match blocks {
+            Some(blocks) => {
+                self.mapped = true;
+                self.encoder.set_active(blocks)
+            }
+            // A map once set stays: one of every block undoes it.
+            None if self.mapped => {
+                let (across, down) = self.encoder.blocks();
+                self.encoder.set_active(&vec![true; across * down])
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Encodes `picture` at `at_ms`: a key frame if `key`.
+    pub fn encode(&mut self, picture: &I420, at_ms: u64, key: bool) -> Result<AccessUnit, String> {
+        let (w, h) = (
+            usize::from(picture.geometry.coded_width),
+            usize::from(picture.geometry.coded_height),
+        );
+        let planes = Planes {
+            y: &picture.y,
+            u: &picture.u,
+            v: &picture.v,
+            strides: (w, w / 2, w / 2),
+            width: w,
+            height: h,
+        };
+        let unit = self.encoder.encode(planes, at_ms, key)?;
+        Ok(AccessUnit {
+            codec: unit.key.then(|| self.codec.clone()),
+            droppable: unit.droppable,
+            data: unit.data,
+            key: unit.key,
+            layer: unit.layer,
+            qp: Some(qp_of(unit.qindex)),
+        })
+    }
+
+    /// What its last temporal unit decodes to: the encoder's own reconstruction.
+    pub fn shown(&mut self) -> Option<Shows<'_>> {
+        let p = self.encoder.shown()?;
+        Some(Shows {
+            y: p.y,
+            u: p.u,
+            v: p.v,
+            strides: p.strides,
+            width: p.width,
+            height: p.height,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qps_and_quantizers_map_by_their_steps() {
+        // The scale's ends: AV1's finest quantizer is finer than QP 0, its coarsest about QP 51.
+        assert_eq!(qp_of(0), 0);
+        assert_eq!(qp_of(255), 51);
+        assert_eq!(quantizer_of(0), 0);
+        assert_eq!(quantizer_of(51), 63);
+        // One sample a step is QP 4, and each 6 doubles it.
+        assert_eq!(salsa_aom::step(1), 1.0);
+        assert_eq!(qp_of(1), 4);
+        assert_eq!(qp_of(9), 10, "a step of 2");
+        assert_eq!(qp_of(25), 16, "a step of 4");
+        // Monotonic both ways, and each QP comes back within a step of itself.
+        for qp in 0..MAX_QP {
+            assert!(quantizer_of(qp) <= quantizer_of(qp + 1), "QP {qp}");
+        }
+        for q in 0..255u8 {
+            assert!(qp_of(q) <= qp_of(q + 1), "qindex {q}");
+        }
+        for qp in 6..=MAX_QP {
+            let back = qp_of(QUANTIZERS[usize::from(quantizer_of(qp))]);
+            assert!(back.abs_diff(qp) <= 1, "QP {qp} comes back {back}");
+        }
+    }
+
+    #[test]
+    fn codec_strings_name_the_level_of_the_picture() {
+        assert_eq!(codec_string(&Geometry::of(1280, 800)), "av01.0.05M.08");
+        assert_eq!(codec_string(&Geometry::of(1920, 1080)), "av01.0.08M.08");
+        assert_eq!(codec_string(&Geometry::of(3840, 2160)), "av01.0.12M.08");
+        assert_eq!(codec_string(&Geometry::of(64, 48)), "av01.0.00M.08");
+    }
+
+    #[test]
+    fn small_pictures_take_one_thread() {
+        assert_eq!(threads(64 * 48), 1);
+        assert!((1..=2).contains(&threads(1280 * 800)));
+        assert!((1..=4).contains(&threads(3840 * 2160)));
+    }
+}

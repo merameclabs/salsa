@@ -29,6 +29,9 @@ salsa-edge = { path = "crates/salsa-edge" }
 salsa-encode = { path = "crates/salsa-encode" }
 salsa-frame = { path = "crates/salsa-frame" }
 salsa-h264 = { path = "crates/salsa-h264" }
+# libaom's real-time AV1 encoder behind a safe encoder: outside the workspace, which forbids
+# unsafe. vendor/salsa-aom/SALSA.md says what it is.
+salsa-aom = { path = "vendor/salsa-aom" }
 salsa-ipc = { path = "crates/salsa-ipc" }
 salsa-keys = { path = "crates/salsa-keys" }
 salsa-proto = { path = "crates/salsa-proto" }
@@ -164,6 +167,14 @@ debug = "line-tables-only"
 opt-level = 3
 
 [profile.dev.package.openh264]
+opt-level = 3
+
+# libaom too: its C is compiled at the crate's opt-level (libaom-sys builds it with CMake's Debug
+# configuration in a debug build, which adds its assertions and no more).
+[profile.dev.package.libaom-sys]
+opt-level = 3
+
+[profile.dev.package.salsa-aom]
 opt-level = 3
 
 [profile.dev.package.zstd-sys]

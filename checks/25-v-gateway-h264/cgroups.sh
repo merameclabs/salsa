@@ -65,7 +65,7 @@ for d in "$D_SID" "$D_SID.frame" "$D_SID.encode"; do
 done
 class_files "$D_SID" 134217728 32 "20000 20000"
 class_files "$D_SID.frame" 402653184 16 "20000 20000"
-class_files "$D_SID.encode" 268435456 16 "20000 20000"
+class_files "$D_SID.encode" 1073741824 16 "40000 20000"
 grep -qx "$D_FRAME" "$CG/$D_SID.frame/cgroup.procs" || fail "salsa frame $D_FRAME isn't in $CG/$D_SID.frame"
 grep -qx "$D_ENCODE" "$CG/$D_SID.encode/cgroup.procs" || fail "salsa encode $D_ENCODE isn't in $CG/$D_SID.encode"
 grep -qx "$D_PID" "$CG/$D_SID/cgroup.procs" || fail "the adapter $D_PID isn't in $CG/$D_SID"

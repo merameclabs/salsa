@@ -1,0 +1,14 @@
+[package]
+name = "salsa-aom"
+description = "A safe encoder over libaom's real-time AV1 encoder, as salsa encode uses it"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "BUSL-1.1"
+
+[dependencies]
+# libaom itself, built from the source the crate carries (CMake; nasm for its x86_64 assembly).
+# Its decoder too: Salsa's tests and development tools check the encoder's streams with it. A
+# program that calls no decoder links none of it.
+libaom-sys = "=0.18.1"

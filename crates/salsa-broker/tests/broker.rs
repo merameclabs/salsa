@@ -14,6 +14,7 @@ use openh264::formats::YUVSource;
 use salsa_broker::pool::{PoolStats, class_of};
 use salsa_broker::software::{Software, SoftwarePicture, SoftwareSession};
 use salsa_broker::{Device, DeviceInfo, SessionBackend, Shared};
+use salsa_encode::backend::DEFAULT_CODEC;
 use salsa_encode::backend::{AccessUnit, Backend, Picture, Settings};
 use salsa_encode::picture::{Geometry, Memfd, bt601_limited};
 use salsa_encode::stream::StreamError;
@@ -904,7 +905,7 @@ fn software_backend_converts_with_bt601_limited_range() {
     let device = Arc::new(Software::new());
     let (w, h) = (96, 32);
     let geometry = Geometry::fit(w, h, Rung::Native.fit_box());
-    let mut picture = SoftwarePicture::new(device.clone(), geometry).unwrap();
+    let mut picture = SoftwarePicture::new(device.clone(), geometry, DEFAULT_CODEC).unwrap();
     // A new picture is black at limited range.
     assert!(picture.i420().y.iter().all(|&y| y == 16));
     let fd = memfd(&stripes(h), sealed());
@@ -1004,7 +1005,7 @@ fn scaled_rungs_upload_the_mean_of_each_block() {
         }
     }
     let memfd = Memfd::check(memfd(&rgba, sealed()), w, h).unwrap();
-    let mut picture = SoftwarePicture::new(device, geometry).unwrap();
+    let mut picture = SoftwarePicture::new(device, geometry, DEFAULT_CODEC).unwrap();
     // Two damaged rects: one at odd offsets, and one at the right edge.
     let damage = [
         Rect {

@@ -12,7 +12,10 @@ nix.workspace = true
 # C inside the encoder's sandbox (D12): OpenH264, built from source. The
 # workspace patches it with vendor/openh264 (the temporal-layer count).
 openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
-# The access units' NAL headers, for the stats' droppable count.
+# C inside the encoder's sandbox too: libaom's real-time AV1 encoder, built from source, behind
+# vendor/salsa-aom's safe encoder (the workspace forbids unsafe).
+salsa-aom.workspace = true
+# The access units' NAL headers, for an H.264 one's droppability.
 salsa-h264.workspace = true
 salsa-ipc.workspace = true
 salsa-sandbox.workspace = true
@@ -23,8 +26,10 @@ tracing-subscriber.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 
 [dev-dependencies]
-# Decoding the watch rung's stream with its upper layer removed.
+# Decoding the watch rung's stream with its upper layers removed: an H.264 one, and an AV1 one
+# (libaom's decoder).
 openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
+salsa-aom.workspace = true
 # A paused clock for refinement's timing.
 tokio = { workspace = true, features = ["test-util"] }
 

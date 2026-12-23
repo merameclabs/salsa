@@ -1,16 +1,17 @@
 //! The software stand-in: the same broker, with each rung encoded by
-//! OpenH264 exactly as `salsa encode` configures it, except that the picture is converted to I420
+//! `salsa encode`'s own software encoder exactly as it configures it, except that the picture is converted to I420
 //! at BT.601 limited range, as NVENC converts RGB, and tagged so. Its surfaces are host memory in
 //! the same classes and pool as NVENC's. It exists so that a machine with no GPU runs the
 //! broker end to end; `salsa serve` takes it only with `--dev`.
 
 use std::sync::Arc;
 
-use salsa_encode::backend::{AccessUnit, Backend, Picture, Settings, encode_i420};
-use salsa_encode::h264::H264;
+use salsa_encode::backend::{
+    AccessUnit, Backend, Coder, DEFAULT_CODEC, Picture, Settings, encode_i420,
+};
 use salsa_encode::picture::{Geometry, I420, Memfd, RgbSource, Scratch, damage_area, scale_into};
 use salsa_encode::stream::StreamError;
-use salsa_ipc::encode::{Rung, VideoColor};
+use salsa_ipc::encode::{Rung, VideoCodec, VideoColor};
 use salsa_ipc::picture::Rect;
 
 use crate::pool::{Class, HostSurface, Pool, surface_class};
@@ -47,7 +48,12 @@ impl Device for Software {
             backend: "software",
             device: 0,
             name: "software".into(),
-            driver: "openh264".into(),
+            // The library that encodes for it: `salsa encode`'s own.
+            driver: match DEFAULT_CODEC {
+                VideoCodec::Av1 => "libaom",
+                VideoCodec::H264 => "openh264",
+            }
+            .into(),
             preset: None,
         }
     }
@@ -56,6 +62,7 @@ impl Device for Software {
         SoftwareSession {
             device: self.clone(),
             shared,
+            codec: DEFAULT_CODEC,
         }
     }
 
@@ -68,6 +75,9 @@ impl Device for Software {
 pub struct SoftwareSession {
     device: Arc<Software>,
     shared: Arc<Shared>,
+    /// The codec its next pictures' streams are made in: `salsa encode`'s own choice, or the
+    /// one its edge names.
+    codec: VideoCodec,
 }
 
 impl crate::SessionBackend for SoftwareSession {
@@ -83,12 +93,17 @@ impl Backend for SoftwareSession {
         VideoColor::Bt601Limited
     }
 
-    fn codec(&self) -> salsa_ipc::encode::VideoCodec {
-        salsa_ipc::encode::VideoCodec::H264
+    fn codec(&self) -> VideoCodec {
+        self.codec
+    }
+
+    fn set_codec(&mut self, codec: VideoCodec) -> Result<(), StreamError> {
+        self.codec = codec;
+        Ok(())
     }
 
     fn picture(&mut self, _rung: Rung, geometry: Geometry) -> Result<SoftwarePicture, StreamError> {
-        SoftwarePicture::new(self.device.clone(), geometry)
+        SoftwarePicture::new(self.device.clone(), geometry, self.codec)
     }
 
     fn encoder(&self) -> serde_json::Value {
@@ -102,20 +117,25 @@ impl Backend for SoftwareSession {
 }
 
 /// A rung's picture on the software stand-in: its surface (host memory, from the pool), the I420
-/// picture converted from it at BT.601 limited range, and OpenH264.
+/// picture converted from it at BT.601 limited range, and its software encoder.
 pub struct SoftwarePicture {
     device: Arc<Software>,
     class: Class,
     /// Always Some until dropped, when it goes back to the pool.
     surface: Option<HostSurface>,
     i420: I420,
-    h264: Option<H264>,
+    codec: VideoCodec,
+    coder: Option<Coder>,
     scratch: Scratch,
 }
 
 impl SoftwarePicture {
     /// A picture of `geometry`, on a surface from `device`'s pool (zeroed).
-    pub fn new(device: Arc<Software>, geometry: Geometry) -> Result<Self, StreamError> {
+    pub fn new(
+        device: Arc<Software>,
+        geometry: Geometry,
+        codec: VideoCodec,
+    ) -> Result<Self, StreamError> {
         let class = surface_class(&geometry, (16, 16))?;
         let surface = device.pool.take(class).map_err(StreamError::Encoder)?;
         Ok(Self {
@@ -123,7 +143,8 @@ impl SoftwarePicture {
             class,
             surface: Some(surface),
             i420: I420::with_color(geometry, VideoColor::Bt601Limited, false),
-            h264: None,
+            codec,
+            coder: None,
             scratch: Scratch::default(),
         })
     }
@@ -179,11 +200,24 @@ impl Picture for SoftwarePicture {
     }
 
     fn has_encoder(&self) -> bool {
-        self.h264.is_some()
+        self.coder.is_some()
+    }
+
+    /// As `salsa encode`'s of the codec, refined whole: no access unit here is given only what
+    /// changed.
+    fn model(&self) -> salsa_encode::cbr::Model {
+        match self.codec {
+            VideoCodec::Av1 => salsa_encode::cbr::Model::AV1_LAYERS,
+            VideoCodec::H264 => salsa_encode::cbr::Model::H264,
+        }
+    }
+
+    fn rate_control(&self) -> bool {
+        self.codec == VideoCodec::H264
     }
 
     fn drop_encoder(&mut self) {
-        self.h264 = None;
+        self.coder = None;
     }
 
     fn encode(
@@ -192,6 +226,13 @@ impl Picture for SoftwarePicture {
         at_ms: u64,
         key: bool,
     ) -> Result<Option<AccessUnit>, StreamError> {
-        encode_i420(&mut self.h264, &self.i420, settings, at_ms, key)
+        encode_i420(
+            &mut self.coder,
+            self.codec,
+            &self.i420,
+            settings,
+            at_ms,
+            key,
+        )
     }
 }

@@ -1,7 +1,8 @@
 //! `salsa encode`: one per desktop session (the `full` class), started by the supervisor beside
 //! the session's adapter and `salsa frame`.
 //!
-//! It turns `salsa frame`'s picture into H.264 with OpenH264 ([`backend::OpenH264`]). Its stream
+//! It turns `salsa frame`'s picture into video, AV1 with libaom or H.264 with OpenH264
+//! ([`backend::Software`]). Its stream
 //! logic and serve loop ([`serve_with`]) are the GPU encode broker's too, on the
 //! broker's backends. It reads the picture from a sealed
 //! memfd ([`picture`]; [`salsa_ipc::picture`], fd 4), and takes only fixed messages from the edge
@@ -23,6 +24,7 @@ use salsa_ipc::picture::{EncodeToFrame, FrameToEncode};
 use salsa_ipc::{Channel, IpcError, IpcSocket};
 use tokio::time::Instant;
 
+pub mod av1;
 pub mod backend;
 pub mod cbr;
 pub mod constraint;
@@ -33,7 +35,7 @@ pub mod sandbox;
 pub mod shown;
 pub mod stream;
 
-use backend::{Backend, OpenH264};
+use backend::{Backend, Software};
 use stream::{Stream, StreamError};
 
 /// The edge's IPC socket.
@@ -72,8 +74,9 @@ pub fn main(args: Args) -> ExitCode {
     init_logging();
     // Before the sandbox, after which nothing under /proc opens.
     salsa_sandbox::pss::open();
-    // One thread: tokio's current-thread runtime starts none, and OpenH264 runs with one thread,
-    // so the sandbox can be applied.
+    // One thread: tokio's current-thread runtime starts none, and no encoder exists before the
+    // sandbox is applied (`run`): OpenH264 runs with one thread, and libaom starts its workers
+    // when its encoder is made, at the first `Geometry`, as threads of the sandboxed process.
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -148,10 +151,10 @@ async fn run(session: &str, edge: OwnedFd, picture: OwnedFd) -> Result<(), Fatal
 }
 
 /// Serves the edge's and `salsa frame`'s sockets, after their hellos, until `Shutdown` or the
-/// end of the edge's socket: [`serve_with`] on [`OpenH264`], ending the process as `salsa encode`
+/// end of the edge's socket: [`serve_with`] on [`Software`], ending the process as `salsa encode`
 /// does.
 pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
-    let stream = Stream::new(OpenH264, Instant::now());
+    let stream = Stream::new(Software::default(), Instant::now());
     match serve_with(edge, picture, stream, stats, std::future::pending()).await {
         Ok(()) => Ok(()),
         Err(ServeError::Stream(e)) => Err(e.into()),
@@ -324,6 +327,6 @@ pub fn percentiles(samples: &std::collections::VecDeque<u64>) -> serde_json::Val
 }
 
 /// `salsa encode`'s stats: [`stats_json`].
-fn stats(stream: &Stream<OpenH264>) -> String {
+fn stats(stream: &Stream<Software>) -> String {
     serde_json::Value::Object(stats_json(stream)).to_string()
 }
