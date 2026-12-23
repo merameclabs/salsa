@@ -64,6 +64,10 @@ cat >"$W/bin/npm" <<EOF2
   echo "SALSA_DEV_BIN=\${SALSA_DEV_BIN:-}"
   echo "args=\$*"
 } >"$W/npm.txt"
+{
+  echo "SALSA_H264_BIN=\${SALSA_H264_BIN:-}"
+  echo "SALSA_H264_DEV_BIN=\${SALSA_H264_DEV_BIN:-}"
+} >"$W/npm-h264.txt"
 out=
 for arg; do [[ \$arg == --output=* ]] && out=\${arg#--output=}; done
 [[ -n \$out ]] || exit 0
@@ -108,14 +112,27 @@ suite
 grep -q "target/release/salsa-dev is missing" <<<"$out" || fail "it didn't name the missing salsa-dev: $out"
 [[ ! -e $W/npm.txt ]] || fail "it ran the suite with no release salsa-dev"
 
-# With the build: the suite gets its two binaries.
+# The whole suite's `video` server is a build with Salsa's own H.264 (a cargo feature the build
+# that ships doesn't have), which gate 36's step makes in target/h264: without it, it fails,
+# names what is missing, and the suite never starts.
 cp "$W/root/target/release/salsa" "$W/root/target/release/salsa-dev"
+suite
+((rc == 1)) || fail "with no build with H.264 it exited $rc, not 1: $out"
+grep -q "target/h264/release/salsa is missing: 36.build.h264 builds it" <<<"$out" || fail "it didn't name the missing H.264 build: $out"
+[[ ! -e $W/npm.txt ]] || fail "it ran the suite with no build with H.264"
+mkdir -p "$W/root/target/h264/release"
+cp "$W/root/target/release/salsa" "$W/root/target/h264/release/salsa"
+cp "$W/root/target/release/salsa" "$W/root/target/h264/release/salsa-dev"
+
+# With the builds: the suite gets its two binaries, and the two with H.264.
 want="SALSA_BIN=$W/root/target/release/salsa
 SALSA_DEV_BIN=$W/root/target/release/salsa-dev
 args=--prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-1"
 suite
 ((rc == 0)) || fail "with the release build it exited $rc: $out"
 [[ $(cat "$W/npm.txt") == "$want" ]] || fail "the suite was run with: $(cat "$W/npm.txt")"
+[[ $(cat "$W/npm-h264.txt") == "SALSA_H264_BIN=$W/root/target/h264/release/salsa
+SALSA_H264_DEV_BIN=$W/root/target/h264/release/salsa-dev" ]] || fail "the suite's H.264 build was: $(cat "$W/npm-h264.txt")"
 
 # A debug build beside it, named by the caller's environment, changes nothing.
 cp "$W/root/target/release/salsa" "$W/root/target/debug/salsa"
@@ -143,6 +160,9 @@ suite GATE_SCOPE=merge GATE_AREAS="desktop terminal"
 ((rc == 0)) || fail "for a change to two spec files it exited $rc: $out"
 grep -qx "args=--prefix web run e2e -- tests/e2e/terminal.spec.ts tests/e2e/desktop.spec.ts $once" "$W/npm.txt" ||
   fail "for a change to two spec files, the suite was run with: $(cat "$W/npm.txt")"
+# Neither is on the `video` server: no build with H.264 is made or named for them.
+[[ $(cat "$W/npm-h264.txt") == "SALSA_H264_BIN=
+SALSA_H264_DEV_BIN=" ]] || fail "for a change to two spec files off the video server, the H.264 build was: $(cat "$W/npm-h264.txt")"
 
 # A change that touches no spec file, and nothing a spec pins: nothing to run, and it says so.
 suite GATE_SCOPE=merge GATE_CHANGED="$W/changed-no-spec.txt"

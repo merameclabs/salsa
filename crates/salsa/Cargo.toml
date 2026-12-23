@@ -58,6 +58,18 @@ webpki-roots.workspace = true
 zeroize.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 
+[features]
+# Salsa's own H.264, with OpenH264 compiled from source: `salsa encode` makes a desktop's V as
+# H.264 for a browser that doesn't decode AV1, `salsa frame` decodes an RDP host's AVC (`[rdp]
+# h264_decoder`), and `salsa gpu check` decodes NVENC's stream. Off by default, and no shipped
+# build has it (docs/design/display-and-media.md §7.2): H.264 is not royalty-free.
+h264 = [
+    "salsa-broker/h264",
+    "salsa-edge/h264",
+    "salsa-encode/h264",
+    "salsa-frame/h264-decoder",
+]
+
 [dev-dependencies]
 rcgen.workspace = true
 # The audit tests change salsa.db behind the CLIs' backs, as someone with the file would.

@@ -603,6 +603,9 @@ pub struct Config {
     /// choice. The Video profile needs it: without it every session is Text, whatever a target's
     /// readiness data says.
     pub h264_decoder: Option<H264Decoder>,
+    /// `[gpu] backend` is `nvenc`: the GPU broker makes H.264, and takes the desktops whose
+    /// opener decodes that.
+    pub nvenc: bool,
     /// `[admin] roles`: a user or a service principal with one of them is
     /// an admin. `["admin"]` without the table in login mode, and empty in
     /// `--dev`, whose principals are admins.
@@ -2027,6 +2030,12 @@ fn push_services(table: Option<toml::Table>) -> Result<Vec<PushService>> {
     Ok(out)
 }
 
+/// Why `[rdp] h264_decoder` is refused by a build without Salsa's own H.264 (the cargo feature
+/// `h264`): what every shipped build is.
+pub const NO_H264_DECODER: &str = "this build of Salsa has no H.264 decoder of its own (it is \
+    built without the cargo feature `h264`): remove the key, and an RDP host's AVC reaches a \
+    browser over passthrough, which decodes it itself";
+
 /// `[rdp] h264_decoder`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum H264Decoder {
@@ -2064,7 +2073,12 @@ impl RdpSettings {
         }
         let h264_decoder = match table.h264_decoder {
             None => None,
-            Some(toml::Value::String(s)) if s == "openh264" => Some(H264Decoder::OpenH264),
+            Some(toml::Value::String(s)) if s == "openh264" => {
+                if !cfg!(feature = "h264") {
+                    bail!("[rdp] h264_decoder: {NO_H264_DECODER}");
+                }
+                Some(H264Decoder::OpenH264)
+            }
             Some(v) => bail!(
                 "[rdp] h264_decoder is {}; it must be \"openh264\"",
                 toml_value(&v)
@@ -2614,6 +2628,7 @@ impl Default for Config {
             resync: Resync::default(),
             pre_auth: PreAuth::default(),
             h264_decoder: None,
+            nvenc: false,
             admin_roles: Vec::new(),
             sysadmin_roles: Vec::new(),
             approver_roles: Vec::new(),
@@ -2808,7 +2823,7 @@ struct File {
     #[serde(rename = "compartments")]
     _compartments: Option<toml::Value>,
     #[serde(rename = "gpu")]
-    _gpu: Option<toml::Value>,
+    gpu: Option<toml::Value>,
     /// `[rdp]`, checked by [`RdpSettings::parse`].
     rdp: Option<RdpTable>,
     /// `[sandboxes]`, checked by [`crate::dialer::allow::Sandboxes::parse`].
@@ -4125,6 +4140,13 @@ impl Config {
             Some(_) => PreAuth::parse(file.pre_auth)?,
         };
         let rdp = RdpSettings::parse(file.rdp)?;
+        // `salsa serve` checks `[gpu]`; the edge reads its backend alone.
+        let nvenc = file
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.get("backend"))
+            .and_then(toml::Value::as_str)
+            == Some("nvenc");
         let AdminKeys {
             rest: admin_table,
             step_up,
@@ -4179,6 +4201,7 @@ impl Config {
             resync,
             pre_auth,
             h264_decoder: rdp.h264_decoder,
+            nvenc,
             admin_roles,
             sysadmin_roles,
             approver_roles,
@@ -7245,8 +7268,19 @@ mod tests {
             let err = |rdp: &str| format!("{:#}", parse(rdp).unwrap_err());
             assert_eq!(parse("").unwrap().h264_decoder, None, "{mode:?}");
             assert_eq!(parse("[rdp]").unwrap().h264_decoder, None);
-            let c = parse("[rdp]\nh264_decoder = \"openh264\"").unwrap();
-            assert_eq!(c.h264_decoder, Some(H264Decoder::OpenH264));
+            // The decoder is Salsa's own H.264, a cargo feature: a build without it refuses the
+            // key, saying why, and the rest of this test is what a build with it holds.
+            if !cfg!(feature = "h264") {
+                assert_eq!(
+                    err("[rdp]\nh264_decoder = \"openh264\""),
+                    format!("[rdp] h264_decoder: {NO_H264_DECODER}"),
+                    "{mode:?}"
+                );
+                assert!(NO_H264_DECODER.contains("cargo feature `h264`"));
+            } else {
+                let c = parse("[rdp]\nh264_decoder = \"openh264\"").unwrap();
+                assert_eq!(c.h264_decoder, Some(H264Decoder::OpenH264));
+            }
             for (bad, shown) in [
                 ("\"ffmpeg\"", "\"ffmpeg\""),
                 ("\"\"", "\"\""),

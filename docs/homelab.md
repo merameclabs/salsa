@@ -472,7 +472,7 @@ certificate, not the VNC server's, and takes no `--cert-ca`.
   without Tight. Salsa decodes both in the sandboxed adapter. Raw and CopyRect too, the server's
   own cursor shape, and the server resizing its desktop;
 - Tight's JPEG, for the person who opened the desktop when their browser is on the same LAN as
-  Salsa: the page opens over V (the gateway's H.264), and a moment later, once the link proves a
+  Salsa: the page opens over V (the gateway's video), and a moment later, once the link proves a
   LAN's (its round trip at most 5 ms), Salsa asks the server for JPEG and passes each JPEG to the
   page as the server made it, a fraction of the lossless bytes for photos and video. Everyone
   else watching, the recording and agents get the picture Salsa decodes from the same JPEGs, as
@@ -513,7 +513,7 @@ server's certificate (or name its CA).
 
 ### Video (V)
 
-By default a desktop reaches the browser as **H.264 video**, which the browser decodes with
+By default a desktop reaches the browser as **AV1 video**, which the browser decodes with
 WebCodecs: video plays and the screen scrolls smoothly, at a fraction of the bandwidth of every
 pixel. Salsa calls this egress **V**.
 
@@ -521,7 +521,8 @@ pixel. Salsa calls this egress **V**.
   is (no file, no network, no credential), each in a cgroup of its own:
   - `salsa frame` keeps the session's decoded picture: it takes the adapter's display stream,
     checks every display rule again, and composes the screen;
-  - `salsa encode` turns that picture into H.264 with OpenH264. It reads the picture from a sealed
+  - `salsa encode` turns that picture into AV1 with libaom, in its real-time mode with the
+    screen-content tools. It reads the picture from a sealed
     memory file that `salsa frame` writes, so it never parses a byte the desktop sent. On a server
     with an NVIDIA GPU, the GPU encode broker encodes people's desktops instead (see "GPU
     encoding").
@@ -530,15 +531,21 @@ pixel. Salsa calls this egress **V**.
   `the session's display failed`.
 - **The lossless option:** open the session as `https://HOST/app/targets/NAME?egress=rects` to get
   the desktop's exact pixels instead, as compressed rectangles (`Egress: Lossless rectangles` in
-  the session's details). Browsers without H.264 in WebCodecs get rects by themselves: Chrome and
-  Edge have it; others may not, and fall back.
+  the session's details).
+- **Browsers:** the app asks WebCodecs which video it decodes and tells the server. Chrome, Edge
+  and Firefox decode AV1, in software and in hardware. Safari decodes AV1 only on a device with
+  a hardware AV1 decoder: Apple's M3 and later, iPhone 15 Pro and later. A browser without AV1
+  gets rects for a VNC desktop by itself (exact pixels, more bytes on a busy screen), passthrough
+  for an RDP desktop (below), and stills as a watcher of an RDP desktop. A VP9 fallback for such
+  browsers is planned and not built.
 - **Bitrate:** 8 Mbps for a 1920 × 1080 picture, in proportion to the picture's area, from 1 to
   16 Mbps. A 1024 × 768 desktop gets about 3 Mbps.
-- **Large desktops:** H.264 goes up to 3840 × 2160 (2160 × 3840 upright). A larger desktop is scaled
+- **Large desktops:** V goes up to 3840 × 2160 (2160 × 3840 upright). A larger desktop is scaled
   down by the smallest whole factor that fits, each pixel the mean of its block: a 4096 × 2160
   desktop is sent as 2048 × 1080 and drawn over the whole canvas. Use rects for every pixel.
-- **Sharp text:** when the screen stops changing, the encoder sends the still picture again at a
-  higher quality, up to 30 times over about a second, until its text is close to lossless.
+- **Sharp text:** when the screen stops changing, the encoder sends what changed again at its
+  finest quality, a band of the screen at a time as the link allows, until its text is close to
+  lossless.
 - **Its limits:** the adapter of a desktop session takes `[cgroups.full]`, its `salsa frame`
   `[cgroups.frame]`, and its `salsa encode` `[cgroups.encode]` (see "Sandboxes, uids and cgroups").
 - **Two encoders, two rungs**: the person who opens a desktop over V has an encoder of
@@ -561,16 +568,27 @@ pixel. Salsa calls this egress **V**.
   watcher on V that is getting stills reads `Egress: V (catching up)`, or `V (over capacity)`
   under the frame budget (below).
 
-**A licensing note.** Salsa compiles OpenH264 from source into the `salsa` binary: its encoder for
-V, and its decoder. A server's sessions decode an RDP host's H.264 with it only
-where the admin sets `[rdp] h264_decoder = "openh264"` (see "H.264 passthrough and the Video
-profile" under "RDP desktops"). The admin's tools decode with it too whenever they ask for H.264:
-`salsa rdp probe --profile video`, and `salsa-dev gfx replay --profile video`, draw their pictures
-from the host's H.264 whatever `h264_decoder` says. OpenH264's code is BSD-licensed, but H.264 is
-covered by patents, and Cisco's royalty coverage applies only to the OpenH264 binaries Cisco itself
-distributes. Check what applies to you before you distribute builds of Salsa, set `h264_decoder`,
-or probe with `--profile video`; for your own use, `?egress=rects` needs no H.264 at all, and the
-Text profile (the default) asks no RDP host for any.
+**A licensing note.** This states what Salsa ships; it is not legal advice.
+
+- **What ships.** V is AV1, encoded with libaom 3.15.3, which is compiled from source into the
+  `salsa` binary. libaom is under the BSD 2-Clause licence with the Alliance for Open Media
+  Patent License 1.0, whose grant reads: "each Licensor, on behalf of itself and successors in
+  interest and assigns, grants Licensee a non-sublicensable, perpetual, worldwide, non-exclusive,
+  no-charge, royalty-free, irrevocable (except as expressly stated in this License) patent
+  license to its Necessary Claims to make, use, sell, offer for sale, import or distribute any
+  Implementation." Both texts are in `NOTICE`. `just release`, the container image, the
+  quick-start bundle and the CI release contain no H.264 encoder or decoder.
+- **Salsa's own H.264 is an opt-in build feature.** `cargo build --release -p salsa --features
+  h264` compiles OpenH264 from source too: an H.264 encoder for V, for a browser without AV1,
+  and `salsa frame`'s H.264 decoder, which `[rdp] h264_decoder = "openh264"` then turns on (see
+  "H.264 passthrough and the Video profile" under "RDP desktops"). OpenH264's code is
+  BSD-licensed; Cisco's statement of royalty coverage is about the OpenH264 binaries Cisco
+  itself distributes, and a build from source is not one of them. The feature is for an operator
+  who has decided the H.264 licensing question for themselves.
+- **A host's own H.264.** An RDP host that encodes its screen as H.264 (the Video profile) is
+  relayed to the browser, whose own decoder decodes it. No encoder or decoder of Salsa's is
+  involved. With an NVIDIA GPU (see "GPU encoding"), the H.264 is made by the GPU's NVENC, under
+  NVIDIA's terms for it.
 
 ## RDP desktops
 
@@ -578,7 +596,7 @@ Salsa opens RDP desktops too: click an `rdp` target, and its desktop is in the p
 adapter speaks RDP with IronRDP, in the same sandbox as a VNC session's: it logs in with NLA, asks
 for the graphics pipeline (GFX), checks every graphics command, and relays it. The adapter itself
 decodes no pixel: it relays what the host sends, once it has checked it. A capable browser gets it
-as passthrough, and any other as H.264 video (below).
+as passthrough, and any other as video (V, below).
 
 **Passthrough**: the host's own codec payloads go to the browser, which decodes and
 composes the desktop itself.
@@ -586,14 +604,17 @@ composes the desktop itself.
   WebAssembly, and composes with WebGL2: fills, copies, the bitmap cache and the surfaces' places,
   once a frame. Its picture is `salsa frame`'s, bit for bit. Progressive is decoded in a few
   workers at once, each with a share of the 64-pixel tiles.
-- **A capable browser** has WebGL2, WebAssembly SIMD and WebCodecs' H.264: current Chrome, Edge and
-  Firefox on a desktop. The app opens an `rdp` target over passthrough there, and the session's
+- **A capable browser** has WebGL2 and WebAssembly SIMD: current Chrome, Edge and Firefox
+  on a desktop. WebCodecs' H.264 is needed only for a host's own H.264 (the Video
+  profile, below), which a browser without it is never sent. The app opens an `rdp` target over passthrough there, and the session's
   details read `Egress: Passthrough`. `?egress=v` in the app's address (`/app/?egress=v`, read
   when it loads) asks for V instead.
 - **Everyone else gets V** (see "Video (V)"): a viewer who joins, a primary that comes back past
-  what the gateway kept for it (below), and a browser without WebGL2, WebAssembly SIMD or
-  WebCodecs. `salsa frame` decodes the session's graphics as before, and `salsa encode` makes the
-  H.264. While no V viewer is attached, `salsa encode` is held and encodes nothing. A primary
+  what the gateway kept for it (below), and a browser without WebGL2 or WebAssembly SIMD. A
+  viewer whose browser doesn't decode the session's video (AV1: see "Browsers" under "Video
+  (V)") gets stills in V's place, and an open that asks for V from such a browser is refused
+  (`egress_unsupported`), since an RDP desktop has no rects. `salsa frame` decodes the session's graphics as before, and `salsa encode` makes the
+  video. While no V viewer is attached, `salsa encode` is held and encodes nothing. A primary
   that went to V comes back to passthrough at the session's next `Epoch` (below); joiners and
   `lean` sessions stay as they are for now.
 - **A dropped connection resumes over passthrough**: the gateway keeps the stream the
@@ -663,27 +684,40 @@ composes the desktop itself.
 | Profile | What the host sends | Who gets it |
 |---|---|---|
 | **Text** (the default) | ClearCodec, Planar and Progressive, never H.264 (`AVC_DISABLED`) | every session but those Video takes ("Who stays on Text", below) |
-| **Video** (H.264 allowed) | Windows Server without the AVC group policy: ClearCodec and Progressive, as under Text (no H.264 on any build of "Tested hosts", below). With the `AVC444ModePreferred` group policy: the whole screen as H.264 from Windows' software encoder (AVC444 on Server 2016, AVC444v2 from 2019) | a person's `full` rdp session opened over passthrough, on a server with `[rdp] h264_decoder`, of a target whose Video probe found AVC allowed, and either sent H.264 or is opened at a device pixel ratio of 2 or more ("Choosing it", below) |
+| **Video** (H.264 allowed) | Windows Server without the AVC group policy: ClearCodec and Progressive, as under Text (no H.264 on any build of "Tested hosts", below). With the `AVC444ModePreferred` group policy: the whole screen as H.264 from Windows' software encoder (AVC444 on Server 2016, AVC444v2 from 2019) | a person's rdp session opened over passthrough, of a target whose Video probe found AVC allowed, and either sent H.264 or is opened at a device pixel ratio of 2 or more ("Choosing it", below): a `lean` session on any server, a `full` one only on a server with `[rdp] h264_decoder` ("Which sessions", below) |
 
 - **What it gives:** the host encodes the screen as H.264 (Windows Server with the group policy),
   the gateway checks it and passes it through, and the browser decodes it with WebCodecs, in
   hardware where it can, instead of decoding Progressive in WebAssembly. On a 1080p test host
   playing a video, H.264 took a twentieth of Progressive's bytes.
-- **Not with a GPU's encoder yet:** on Windows Server 2022 with an NVIDIA T4 (NVENC), a Video
-  session's display ends (`display_failed`): the GPU's AVC444v2 has a view that OpenH264 can't
-  decode. Such a host works with the Text profile.
-- **Setting it up:** in `salsa.toml`, the server's decoder:
+- **Which sessions:** the builds Salsa ships have no H.264 decoder, so there the Video profile
+  is a **`lean`** session's (a `lean` target's, or a lean launch: see "Session classes and `[cgroups]`"). The
+  gateway checks the host's H.264 and relays it to the browser's own WebCodecs decoder, and
+  decodes none of it. Such a session has no `salsa frame`, and can't be given one: nobody can
+  join it (the join is refused `lean_session`), since `salsa frame` couldn't draw its picture. A
+  `full` rdp session, which watchers can join and agents can observe, takes the Text profile.
+- **Setting it up:** set the target's class to `lean`, then probe the host as Video, with
+  `--epoch` ("Choosing it", below).
+- **A `full` session on Video needs a build with Salsa's own H.264.** `salsa frame` decodes a
+  `full` session's graphics (for watchers, agents' observations and a primary that went to V),
+  and with Video that includes the host's H.264. Only a build with the cargo feature `h264` has
+  a decoder for it: OpenH264 compiled from source, inside `salsa frame`'s sandbox (see the
+  licensing note under "Video (V)", and "Build from source" in the
+  [operator guide](guides/operator.md#build-from-source)). On such a build, in `salsa.toml`:
 
   ```toml
   [rdp]
   h264_decoder = "openh264"
   ```
 
-  then probe each host as Video ("Choosing it", below). `h264_decoder` is required with Video: `salsa frame` still decodes the session's graphics (for
-  watchers, agents' observations and a primary that went to V), and with Video that includes the
-  host's H.264. It decodes with OpenH264 compiled from source (see the licensing note under "Video
-  (V)"), inside its sandbox.
-- **What it costs the server:** `salsa frame` decodes every frame in software. The design's estimate
+  A build without the feature refuses the key when it loads its config: ``[rdp] h264_decoder:
+  this build of Salsa has no H.264 decoder of its own (it is built without the cargo feature
+  `h264`): remove the key, and an RDP host's AVC reaches a browser over passthrough, which
+  decodes it itself``.
+- **Not with a GPU's encoder yet** (a `full` session on an `h264` build): on Windows Server 2022
+  with an NVIDIA T4 (NVENC), a Video session's display ends (`display_failed`): the GPU's
+  AVC444v2 has a view that OpenH264 can't decode. Such a host works with the Text profile.
+- **What it costs the server** (a `full` session on an `h264` build)**:** `salsa frame` decodes every frame in software. The design's estimate
   for a full-motion 1080p60 AVC444 session is 0.7–1.4 cores and 30–60 MB more; on a 7-core arm64 VM a
   1080p AVC420 desktop playing a 640 × 360 video at 30 fps cost `salsa frame` about 6% of a core.
   Give `[cgroups.frame]` the CPU it needs on a Video server.
@@ -692,21 +726,23 @@ composes the desktop itself.
   `h264:` line with what it sent when H.264 came. No `h264:` line means the host sent none, though
   its confirm allows it: every Windows Server without the AVC group policy, and GNOME Remote
   Desktop without a GPU ("Tested hosts"). `(the host declined AVC)` is a host whose confirm has
-  `AVC_DISABLED`. The probe stores what it found for the target, and the target's sessions follow
+  `AVC_DISABLED`. In a build without the `h264` feature the probe reports all of this and counts
+  the H.264 views, but draws none of them: its `desktop.png` lacks those regions. The probe stores what it found for the target, and the target's sessions follow
   it from their next open: Video for a host that sent H.264 (Windows with the group policy saves 2
   to 5 times the bytes there), and for one that only allows it, when the person's screen has a
   device pixel ratio of 2 or more (where Text's codecs' bytes grow with the pixels); Text
   otherwise, as for a target never probed as Video. See "Profiles, `Epoch`s and the probe's stored
   readiness", below.
 - **Who stays on Text:** an opener that asks for V (`?egress=v`, or a browser without WebGL2,
-  WebAssembly SIMD or WebCodecs' H.264), agents' desktops, VNC desktops, and a `lean` session
+  WebAssembly SIMD or WebCodecs' H.264), agents' desktops, VNC desktops, a `full` session on a
+  server without `[rdp] h264_decoder` (every server of a build Salsa ships), and a `lean` session
   whose host was never asked for an `Epoch` as Video (an `--epoch` probe with `--profile video`
   stores what it found, a reset in-channel or not: either way its `Epoch`s come, the second by
   ARC): a `lean` page that was away, or lost its decoders, gets a fresh H.264 picture only at an
-  `Epoch` of its own. A `lean` session of such a host takes Video by
-  the same rule as a `full` one. A session keeps its profile for its whole life: joins, resumes
+  `Epoch` of its own. A `lean` session of a host that was asked takes Video by
+  the rule in the table. A session keeps its profile for its whole life: joins, resumes
   and returns don't change it.
-- **AVC444** is shown as its *main view*, a 4:2:0 picture: the browser and `salsa frame` decode its
+- **AVC444** is shown as its *main view*, a 4:2:0 picture: the browser (and `salsa frame`, where it has a decoder) decode its
   auxiliary view (the extra colour) and don't draw it, so fine coloured text is a little softer than
   on the host. Full-colour recombination is later work.
 - **Colours** are BT.709 at full range, as RDP's H.264 is: the gateway tags the stream so, and
@@ -716,7 +752,7 @@ composes the desktop itself.
   among them), or a frame with no picture a second after it went in. The page then drops its
   passthrough picture and says so (`Lost`), and in a `full` session the primary goes to V and
   comes back to passthrough at the next `Epoch` (above), where the host starts its H.264 afresh
-  from a key frame.
+  from a key frame. A `lean` session's page asks for an `Epoch` of its own.
 - **What a host must do:** start each surface's H.264 with a key frame (an IDR with its SPS and
   PPS), also after a reset. One that doesn't breaks the protocol (`target_protocol`, below).
 
@@ -961,10 +997,13 @@ a host that doesn't reset (`rdp hosts: stock (no in-channel reset, and no sound 
 A third desktop, `dev-rdp-avc` (the vault's `dev-rdp-avc-password`), sends H.264 to a session of
 the Video profile: AVC420, or AVC444 with `SALSA_DEV_RDP_AVC=444 just dev-ssh` (its line says which).
 It always runs the patched shadow server, which restarts its H.264 with a key frame after a reset.
-`just dev-ssh` sets the Video profile, `lean` or `full`, and prints `rdp
-profile: video (salsa frame decodes H.264 with OpenH264)`: it sets `[rdp] h264_decoder` and probes
-dev-rdp-avc as Video once the server is up, printing a line `rdp readiness: dev-rdp-avc: video
-allowed, H.264 sent; …`. `dev-rdp` and `dev-rdp-progressive` still send Planar and Progressive,
+`just dev-ssh` probes dev-rdp-avc as Video once the server is up, printing a line `rdp readiness:
+dev-rdp-avc: video allowed, H.264 sent; …`, so a `lean` session of it takes the Video profile: the
+gateway relays the host's H.264 to the browser and decodes none of it (`rdp profile: video for a
+lean session, …`). A `full` session's needs `salsa frame`'s H.264 decoder, which the build that
+ships doesn't have: `SALSA_DEV_H264=1 just dev-ssh` builds Salsa with it (the cargo feature
+`h264`), sets `[rdp] h264_decoder`, and prints `rdp profile: video (salsa frame decodes H.264 with
+OpenH264)`. `dev-rdp` and `dev-rdp-progressive` still send Planar and Progressive,
 since their hosts decline H.264. `SALSA_DEV_RDP_PROFILE=text just dev-ssh` keeps the Text profile
 (`rdp profile: text`).
 
@@ -1198,8 +1237,11 @@ Windows' software encoder sends the main view only, so views equal payloads; its
 host without the policy prints
 `profile: video (the host allows AVC)`, Text's codecs and no `h264:` line: its sessions get Text's
 codecs even on a Video server. `profile: video (the host declined AVC)` is a host whose confirm
-has `AVC_DISABLED`, and a probe without `--profile` says `profile: text`. `desktop.png` is drawn from the
-H.264's main view, as `salsa frame` draws it. A recording made with `--record --profile video`
+has `AVC_DISABLED`, and a probe without `--profile` says `profile: text`. In a build with the
+`h264` feature `desktop.png` is drawn from the
+H.264's main view, as `salsa frame` draws it; in any other the probe counts the views and draws
+none, so `desktop.png` lacks the regions H.264 covered (all of it, where the host sends the whole
+screen so). A recording made with `--record --profile video`
 replays with `salsa-dev gfx replay FILE --profile video`.
 
 **Whether a host resets in-channel.** With `--epoch` the summary gains one line. A host that
@@ -2581,13 +2623,14 @@ checkpoints = true        # false: desktops record no display checkpoints (a see
   under `fail_closed`) records every frame the host draws.
 - **`audit_track`:** off by default. On, a desktop session (any but a lean RDP one, which has no
   `salsa frame`) also records its audit track: `salsa frame` encodes the picture it already keeps
-  as H.264 while the session runs, two pictures a second at most, each only when the screen
+  as AV1 while the session runs, two pictures a second at most, each only when the screen
   changed, and a key frame each minute, fitted into 1920 × 1080. The recording's video (below)
   is then muxed from it at once, where without it the gateway decodes the whole recording again
-  the first time the video is asked for (about 30 s for 3 minutes of a busy RDP desktop). It
-  costs each session about 30 MB more of `salsa frame`'s memory at 1080p, and about 1.5% of a core
-  while the screen changes (one encode at most twice a second); the recording grows by the video,
-  about 90 kbit/s for office work. What an agent's `type_secret` typed is grey in it as in the
+  the first time the video is asked for (about 30 s for 3 minutes of a busy RDP desktop). Measured
+  while the track was H.264, it cost each session about 30 MB more of `salsa frame`'s memory at
+  1080p, and about 1.5% of a core while the screen changes (one encode at most twice a second),
+  and the recording grew by the video, about 90 kbit/s for office work; those figures haven't been
+  measured again with the AV1 encoder. What an agent's `type_secret` typed is grey in it as in the
   agent's screens (below), painted as it is encoded: a recording made before this greys nothing
   in a video muxed from its track.
 - **`checkpoints`:** on by default. A desktop session (any but a lean RDP one) also records
@@ -2634,7 +2677,12 @@ once; else from the recording's records (a fresh `salsa replay`, a batch
 second at most, each the desktop as it was then, with a key frame at least each minute, and the
 session's sound; what an agent's `type_secret` typed is grey in it, as in the player
 below): the browser's own player plays it, seeks it at once, and plays its sound at every
-speed. The video is kept in `STATE/video/ID.mp4`. A live session's is made of what is recorded so far
+speed. The video is AV1 in an MP4 (an `av01` track), which a browser plays where it decodes AV1
+(see "Browsers" under "Video (V)"). A recording whose audit track was made as H.264, before
+Salsa's video was AV1, is muxed as it is (an `avc1` track), and still exports and plays. The
+records of a `full` session of the Video profile hold the host's H.264, which only a build with
+the `h264` feature can replay into a video; the forensic replay, in the page, decodes it with
+the browser's decoder. The video is kept in `STATE/video/ID.mp4`. A live session's is made of what is recorded so far
 each time the player starts, and kept for that playback while it asks for it (ten minutes after
 its last request). When the player fails, the page asks the gateway again: a video it couldn't
 make says why, with a Try again button; when the video is there, the player starts again by itself,
@@ -2685,7 +2733,7 @@ salsa recording list                    # newest first: target, owner, when, len
 salsa recording verify s-…              # complete, incomplete (live, or its writer died), or not
 salsa recording export s-… > s.cast     # asciicast v2; --format jsonl for every byte, for audits
 salsa recording export s-… --format trajectory --images DIR > s.jsonl   # an agent's calls, call by call
-salsa recording export s-… --format mp4 > s.mp4   # a desktop's video, which any player plays
+salsa recording export s-… --format mp4 > s.mp4   # a desktop's video (AV1), for any player that plays AV1
 ```
 
 **The evidence of an agent's desktop acts.** An agent session's recording also says what each act
@@ -3504,7 +3552,10 @@ On a server with an NVIDIA GPU, **the GPU encode broker** (`salsa broker`) encod
 people's desktops over V on the GPU with NVENC, instead of a `salsa encode` each. It keeps each
 desktop's picture in surfaces on the GPU, updates them from the damaged areas `salsa frame` names,
 and has NVENC convert the colour and encode H.264 High with CABAC, for both rungs. What the person
-sees is as before: first frame, typing, refinement, joins, watchers, the frame budget. It costs
+sees is as before: first frame, typing, refinement, joins, watchers, the frame budget. NVENC makes
+H.264 where `salsa encode` makes AV1 (AV1 from NVENC is future work), so the broker takes a
+desktop only when the browser of the person who opens it decodes H.264; the session's watchers
+then get H.264 too, and one that can't decode it gets rects or stills. It costs
 the server's CPU far less per stream, and adds a little less latency. S9's record (below) has the numbers.
 
 ```toml
@@ -3531,6 +3582,8 @@ A bad value is a refusal at start that names the key and its range, as the other
   session=S process=broker pid=P device=N` for each, and `display detached session=S
   process=broker reason=closed` (or `failed: …`) when it ends.
 - **What keeps its own `salsa encode`:**
+  - a desktop whose opener's browser doesn't decode H.264, with `nvenc`: its `salsa encode` makes
+    AV1;
   - an agent's desktop: it is encoded only while someone watches it, and many idle agent desktops
     would fill the broker's places (no log line: it is the normal case);
   - a person's desktop beyond `[gpu] sessions`: `gpu broker full (N of N); session S gets its own
@@ -3601,7 +3654,17 @@ It runs nine checks (`load`, `caps`, `zeroing`, `colour`, `stream`, `keyframe`, 
 the GPU or its driver is unavailable (saying why). `--device N` (0–15) picks another GPU and
 `--preset pN` another preset. `--driver-dir` is checked as `[gpu] driver_dir` is (an absolute
 directory holding `libcuda.so.1` and no `libc.so.6`), and a refusal is a usage error, exit 2. `salsa gpu check --backend software` checks the stand-in, anywhere
-(it refuses `--preset` and `--driver-dir`, as `[gpu]` does with `backend = "software"`).
+(it refuses `--preset` and `--driver-dir`, as `[gpu]` does with `backend = "software"`). The
+stand-in makes what `salsa encode` would, AV1 with libaom, in NVENC's colour; its `caps` line
+reads `libaom, the stand-in: AV1 Main, RGBA input, pictures up to 3840x2400 both ways; temporal
+SVC: supported`.
+
+The check decodes what the encoder made, to measure its colour and to show that the stream
+decodes without its upper layer. NVENC's stream is H.264, which only a build with the `h264`
+feature decodes (see the licensing note under "Video (V)"). In any other build, `colour` reports
+what the stream's VUI says and that it was not decoded and not measured, and `layers` counts the
+droppable access units and doesn't decode the rest; both say ``this build has no H.264 decoder
+(the cargo feature `h264`)``. The stand-in's AV1 is decoded in every build.
 
 `salsa gpu bench` measures how many streams the GPU carries:
 
@@ -3622,7 +3685,7 @@ NVENC converts the desktop's RGB to YUV itself, on the GPU, as BT.601 at limited
 says so in the stream (its VUI) and in V's `VideoConfig` (`color: bt601-limited`), and the page's
 decoder is configured with it, so colours show as the X screen has them. A `salsa encode` stream
 is BT.709 at full range, as before. The dev stats (`--dev`, `GET /api/dev/sessions/S/stats`) say
-which: `video.encode.encoder` is `{"kind": "process", "backend": "openh264"}` for a `salsa encode`
+which: `video.encode.encoder` is `{"kind": "process", "backend": "libaom"}` for a `salsa encode`
 and `{"kind": "broker", "backend": "nvenc", "device": 0, "name": "NVIDIA L4", "driver": "…",
 "preset": "p1"}` for the broker; `video.encode.color` is `bt709-full` or `bt601-limited`; a
 broker session's stats add `upload_us` (its pictures' copies to the GPU) and `broker`
@@ -3642,7 +3705,11 @@ mean of 21 runs, because one run's p50 varies by several milliseconds from sessi
 and the ranges in brackets are five instances' (the record and four repeats, in
 `docs/reports/s9-repeats/`):
 
-| | Software | GPU broker (P1) |
+The software column was measured with OpenH264, which `salsa encode` used then; it now encodes
+AV1 with libaom, whose costs are in `docs/design/display-and-media.md` §7.2 ("Why AV1:
+measurements"), and S9 has not been run again with it.
+
+| | Software (OpenH264) | GPU broker (P1) |
 |---|---|---|
 | V's added latency over the rects path, p50 | + 7.7 ms (+ 3.6 to + 7.7) | + 5.4 ms (+ 1.4 to + 5.6) |
 | Text legibility (minimum luma PSNR) | 52.6 dB | 48.1 dB |
@@ -3902,7 +3969,9 @@ display process killed for memory logs `display process killed by the OOM killer
   - **What it costs:** only the opener views the session. A join is refused with `lean_session`,
     unless the target's `--epoch` probe asked its host for an `Epoch` (it makes one in-channel, or
     by an ARC reconnect where it doesn't reset): then a join promotes the session to `full` at an
-    `Epoch`, its display processes started, and they stop 10 s after the last joiner left.
+    `Epoch`, its display processes started, and they stop 10 s after the last joiner left. A
+    Video session (the host sends H.264) is promoted only on a server with `[rdp] h264_decoder`,
+    which `salsa frame` needs to draw it; elsewhere its joins are refused `lean_session`.
   - **A dropped connection:** the session waits for its opener for the session linger
     (`--session-linger`, 60 s by default), and a resume within the replay bound continues over
     passthrough. Past it, where the target's host makes an `Epoch` (its `--epoch` probe stored
@@ -3925,7 +3994,11 @@ display process killed for memory logs `display process killed by the OOM killer
     browser that asks for V, such as one without WebGL2, WebAssembly SIMD or WebCodecs: it runs
     `full` from its start, whatever the target's class.
 - **`[rdp] h264_decoder`**, in both modes: absent (the default) or `"openh264"`: `salsa
-  frame`'s H.264 decoder, which the Video profile needs. See "H.264 passthrough and the Video
+  frame`'s H.264 decoder, which a `full` session of the Video profile needs. Only a build with
+  the cargo feature `h264` takes it, and no build Salsa ships has the feature: any other stops
+  on ``[rdp] h264_decoder: this build of Salsa has no H.264 decoder of its own (it is built
+  without the cargo feature `h264`): remove the key, and an RDP host's AVC reaches a browser over
+  passthrough, which decodes it itself``. See "H.264 passthrough and the Video
   profile" under "RDP desktops". `salsa serve` stops on `[rdp] h264_decoder is "ffmpeg"; it must be
   "openh264"`.
 - **Profiles, `Epoch`s and the probe's stored readiness.** `salsa rdp probe`

@@ -333,7 +333,7 @@ impl Term {
             egress: None,
             audio: None,
             pack: None,
-            video: None,
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
         };
         client.send(&join).await.map_err(other)?;
         match answer(&mut client).await? {
@@ -383,7 +383,7 @@ impl Term {
             display_seq: None,
             audio: None,
             pack: None,
-            video: None,
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
         };
         client.send(&resume).await.map_err(other)?;
         match answer(&mut client).await? {

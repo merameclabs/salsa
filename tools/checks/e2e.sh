@@ -111,6 +111,26 @@ if [[ ${1:-} == changed ]]; then
   echo "e2e.changed: $edited spec file(s) the change adds or edits, $((${#specs[@]} - edited)) test(s) or file(s) that pin what it changes"
 fi
 # Which check this try is of: e2e and e2e.changed both keep their tries here.
+# The `video` server (global-setup.ts) is a salsa with its own H.264, which the build that ships
+# doesn't have, and salsa frame's picture of a host's H.264 is such a salsa-dev's
+# (desktop-helpers.ts's h264DevBin): tools/checks/h264-build.sh's. The whole suite has it from the step 36.build.h264
+# (discover.py); a change's run builds it here, and only when a test it runs is on that server.
+h264=$GATE_ROOT/target/h264/release/salsa
+if [[ ${1:-} == changed ]]; then
+  for spec in "${specs[@]}"; do
+    if grep -q 'SALSA_E2E_VIDEO_STATE\|h264DevBin' "web/${spec%%:*}"; then
+      bash "$here/h264-build.sh" >&2
+      export SALSA_H264_BIN=$h264 SALSA_H264_DEV_BIN=$h264-dev
+      break
+    fi
+  done
+else
+  [[ -x $h264 ]] || {
+    echo "e2e: $h264 is missing: 36.build.h264 builds it" >&2
+    exit 1
+  }
+  export SALSA_H264_BIN=$h264 SALSA_H264_DEV_BIN=$h264-dev
+fi
 who=${GATE_CHECK:-e2e${1:+.$1}}
 kept=$run/tmp/e2e
 mkdir -p "$kept"

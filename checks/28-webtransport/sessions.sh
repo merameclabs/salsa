@@ -82,7 +82,7 @@ hold_desktop D dev-vnc 6000 "${T[@]}" --egress v --type 'echo typed-over-wt > wt
 typed() { [[ -f $V_DIR/wt.txt ]] && grep -qx 'typed-over-wt' "$V_DIR/wt.txt"; }
 wait_for 5 typed || fail "typing over WebTransport didn't reach the shell: $(cat "$V_DIR/wt.txt" 2>/dev/null)"
 probe_done D 30 || fail "the desktop probe over WebTransport didn't end"
-is D '.error == null and .transport == "webtransport" and .egress == "v" and (.codec | test("^avc1\\.[0-9a-f]{6}$"))
+is D '.error == null and .transport == "webtransport" and .egress == "v" and (.codec | test("^av01\\.0\\.[0-9]{2}M\\.08$"))
   and (.first_frame_ms | type == "number" and . <= 5000) and .surface == [1024, 768] and .picture == [1024, 768]
   and .frames >= 1 and .keyframes >= 1 and .cursor_shapes >= 1 and .bulk_streams == [17]
   and .closed == "client_closed"'

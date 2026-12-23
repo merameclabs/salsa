@@ -336,7 +336,7 @@ pub const GPU_PRESET: &str = "p1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuBackend {
     Nvenc,
-    /// OpenH264 at BT.601 limited range: a stand-in for tests, `--dev` only.
+    /// `salsa encode`'s own encoder at BT.601 limited range: a stand-in for tests, `--dev` only.
     Software,
 }
 

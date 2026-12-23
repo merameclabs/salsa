@@ -683,9 +683,17 @@ async fn run(state: &AppState, target: &Target, actor: &str) -> (Outcome, Option
     // codecs a full session does: a host that prefers RemoteFX or NSCodec sends them, as it does
     // to a person's session and to `salsa rdp probe`.
     let spawned = if target.kind == TargetKind::Rdp {
-        Session::spawn_in(&state.supervisor, plan, open, None, SessionClass::Lean).await
+        Session::spawn_in(
+            &state.supervisor,
+            plan,
+            open,
+            None,
+            SessionClass::Lean,
+            false,
+        )
+        .await
     } else {
-        Session::spawn_as(&state.supervisor, plan, open, None, false).await
+        Session::spawn_as(&state.supervisor, plan, open, None, false, false).await
     };
     let mut session = match spawned {
         Ok(session) => session,

@@ -97,6 +97,7 @@ impl Step {
         Some(match self {
             Self::Hold(_) => return None,
             Self::Open(target) => ControlMessage::Open(Open {
+                video: Some(salsa_proto::video::VideoCodecs::ALL),
                 target: target.clone(),
                 cols: Some(80),
                 rows: Some(24),
@@ -107,7 +108,7 @@ impl Step {
                 egress: None,
                 audio: None,
                 pack: None,
-                video: None,
+                video: Some(salsa_proto::video::VideoCodecs::ALL),
             },
             Self::Resume(session, viewer) => ControlMessage::Resume {
                 session_id: session.clone(),
@@ -117,7 +118,7 @@ impl Step {
                 display_seq: None,
                 audio: None,
                 pack: None,
-                video: None,
+                video: Some(salsa_proto::video::VideoCodecs::ALL),
             },
             Self::Close => ControlMessage::Close,
         })

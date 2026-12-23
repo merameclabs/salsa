@@ -706,8 +706,13 @@ when { resource.tags.contains("watched") };
   // A fifth, with `[rdp] h264_decoder = "openh264"`: a person's `full` rdp
   // open over passthrough of a target whose probe found AVC allowed asks its host for H.264 there,
   // with forced Epochs where the probe found it resetting (desktop-h264.spec.ts
-  // probes its targets as Video).
-  await startConfigured('video', '[rdp]\nh264_decoder = "openh264"\n', bin, env);
+  // probes its targets as Video). The decoder is Salsa's own H.264, a cargo feature (`h264`) that
+  // the build that ships doesn't have and refuses the key without: the server is a build with it,
+  // `SALSA_H264_BIN` (tools/checks/h264-build.sh's in a check run, `just e2e-h264`'s by hand).
+  // Without one there is no such server, and the tests on it fail saying so (desktop-helpers.ts's
+  // `env`).
+  const h264Bin = process.env['SALSA_H264_BIN'];
+  if (h264Bin) await startConfigured('video', '[rdp]\nh264_decoder = "openh264"\n', path.resolve(webDir, '..', h264Bin), env);
   // A sixth, with the GPU encode broker's software stand-in: people's desktops there are
   // encoded by `salsa broker` (desktop-broker.spec.ts).
   await startConfigured('broker', '[gpu]\nbackend = "software"\n', bin, env);

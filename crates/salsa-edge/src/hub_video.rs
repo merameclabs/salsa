@@ -194,6 +194,39 @@ impl HubTask {
         self.video.codec.unwrap_or(ENCODERS[0])
     }
 
+    /// The session's display processes are new (its start, its promotion, a restart): the codec
+    /// of its V is its encoder's. The GPU broker's where that took it, else its own `salsa
+    /// encode`'s, both of which its opener decodes. A viewer on V that decodes only the other
+    /// one fails at the next key frame, and gets rects or stills when it resumes.
+    pub(super) fn encoder_changed(&mut self) {
+        self.video.codec_told = false;
+        let Some((software, broker)) = self.video.codecs else {
+            return;
+        };
+        let on_broker = self
+            .session
+            .display
+            .as_ref()
+            .is_some_and(|d| matches!(d.encoder, salsa_ipc::control::Encoder::Broker { .. }));
+        let codec = match broker {
+            Some(broker) if on_broker => broker,
+            _ => software,
+        };
+        if self.video.codec.is_some_and(|was| was != codec) {
+            tracing::info!(
+                codec = codec.as_str(),
+                "the session's V changes codec with its encoder"
+            );
+        }
+        self.video.codec = Some(codec);
+    }
+
+    /// Whether the GPU broker may take the session's display: a person's, whose opener decodes
+    /// what the broker makes.
+    pub(super) fn broker_may_encode(&self) -> bool {
+        self.agent.is_none() && self.video.codecs.is_none_or(|(_, broker)| broker.is_some())
+    }
+
     pub(super) fn rung_of(&self, slot: &Slot) -> Option<Rung> {
         if !self.desktop || !slot.v() {
             return None;
@@ -271,6 +304,16 @@ impl HubTask {
             return;
         }
         self.report_budget();
+        // The codec, before any rung starts on this encoder.
+        if !self.video.codec_told {
+            self.video.codec_told = true;
+            if let (Some(m), Some(display)) = (
+                codec_message(self.video_codec()),
+                self.session.display.as_ref(),
+            ) {
+                display.encode(m);
+            }
+        }
         let now = Instant::now();
         for rung in Rung::ALL {
             let wanted = self.wanted(rung);

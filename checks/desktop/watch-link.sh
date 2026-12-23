@@ -29,11 +29,11 @@ wait_for 30 ev A '[.[] | select(.type == "VideoFrame")] | length >= 150' || fail
 
 # --- What each layer carries, from what A gets ----------------------------------------------------
 frames_of A >"$W/a.frames"
-# Each layer's rate in kbit/s (base, middle, top: OpenH264's nal_ref_idc 3, 1, 0), over A's frames
+# Each layer's rate in kbit/s (base, middle, top: AV1's temporal ids 0, 1, 2), over A's frames
 # after the first 30 (the key frame's settling).
 rates=$(jq -c '
   .[30:] as $f | (($f[-1].at_ms - $f[0].at_ms) / 1000) as $s
-  | [3, 1, 0] | map(. as $r | ([$f[] | select(.ref_idc == $r) | .bytes] | add) * 8 / 1000 / $s)' \
+  | [0, 1, 2] | map(. as $r | ([$f[] | select(.layer == $r) | .bytes] | add) * 8 / 1000 / $s)' \
   "$W/a.frames")
 LINK_KBPS=$(jq -n --argjson r "$rates" '$r[0] + $r[1] + $r[2] / 3 | ceil')
 echo "ok: the watch rung's layers at $rates kbit/s (base, middle, top); L's link: $LINK_KBPS kbit/s"
@@ -72,10 +72,10 @@ jq -s -e '[.[] | select(.type == "Still" and .reason != "join")] | length == 0' 
 jq -e '
   ([.[] | select(.key)] | length) == 1
   and (.[-1].t_ms as $end | [.[] | select(.t_ms >= $end - 15000)] | length) >= 180
-  and ([.[] | select(.ref_idc == 0)] | length) < ([.[] | select(.ref_idc == 3)] | length)' \
+  and ([.[] | select(.layer == 2)] | length) < ([.[] | select(.layer == 0)] | length)' \
   "$W/l.frames" >/dev/null ||
-  fail "L's picture didn't keep moving: $(jq -c 'map([.frame, .ref_idc, .t_ms])' "$W/l.frames" | head -c 1500)"
-echo "ok: L's link took $(jq .link.dropped <<<"$L_SLOT") access units away ($(jq .dropped <<<"$L_SLOT") missed in all), its queue delay's p95 $(jq .link.queue_ms.p95 <<<"$L_SLOT") ms; it got $(jq 'length' "$W/l.frames") frames ($(jq -c 'group_by(.ref_idc) | map({(.[0].ref_idc | tostring): length}) | add' "$W/l.frames"))"
+  fail "L's picture didn't keep moving: $(jq -c 'map([.frame, .layer, .t_ms])' "$W/l.frames" | head -c 1500)"
+echo "ok: L's link took $(jq .link.dropped <<<"$L_SLOT") access units away ($(jq .dropped <<<"$L_SLOT") missed in all), its queue delay's p95 $(jq .link.queue_ms.p95 <<<"$L_SLOT") ms; it got $(jq 'length' "$W/l.frames") frames ($(jq -c 'group_by(.layer) | map({(.[0].layer | tostring): length}) | add' "$W/l.frames"))"
 
 # --- A missed nothing; every watcher decoded every frame it got; the opener went on ---------------
 jq -e '.dropped == 0 and .state == "live"' <<<"$(slot_of "$A_NUM")" >/dev/null ||

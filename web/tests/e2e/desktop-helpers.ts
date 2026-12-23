@@ -36,6 +36,12 @@ const START_TIMEOUT_MS = 20_000;
 
 export function env(name: string): string {
   const value = process.env[name];
+  if (!value && (name === 'SALSA_E2E_VIDEO_STATE' || name === 'SALSA_VIDEO_URL')) {
+    throw new Error(
+      `${name} is unset: the \`video\` server needs a salsa built with its own H.264 (the cargo feature ` +
+        `\`h264\`, which the build that ships doesn't have). Run \`just e2e-h264 FILE\`, or set SALSA_H264_BIN`,
+    );
+  }
   if (!value) throw new Error(`${name} is unset: global-setup.ts sets it`);
   return value;
 }
@@ -577,9 +583,27 @@ export interface GfxReplayReport {
   frames?: { frame: number; sha256: string }[];
 }
 
-/** `salsa-dev gfx replay` of `file` with these options: its report. */
+/** The `salsa-dev` built with Salsa's own H.264 (the cargo feature `h264`, which the build that
+ * ships doesn't have): its `gfx replay` draws a host's AVC with salsa frame's decoder. */
+export function h264DevBin(): string {
+  const bin = process.env['SALSA_H264_DEV_BIN'];
+  if (!bin) {
+    throw new Error(
+      'SALSA_H264_DEV_BIN is unset: salsa frame\'s picture of a host\'s H.264 needs a salsa-dev built with the ' +
+        'cargo feature `h264`. Run `just e2e-h264 FILE`',
+    );
+  }
+  return bin;
+}
+
+/** `salsa-dev gfx replay` of `file` with these options: its report. `bin`: another `salsa-dev`
+ * than the run's ([`h264DevBin`]). */
 export function gfxReplay(file: string, ...options: string[]): GfxReplayReport {
-  const run = spawnSync(env('SALSA_E2E_DEV_BIN'), ['gfx', 'replay', file, '--json', ...options], {
+  return gfxReplayWith(env('SALSA_E2E_DEV_BIN'), file, ...options);
+}
+
+export function gfxReplayWith(bin: string, file: string, ...options: string[]): GfxReplayReport {
+  const run = spawnSync(bin, ['gfx', 'replay', file, '--json', ...options], {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });

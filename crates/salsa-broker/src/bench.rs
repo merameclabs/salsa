@@ -211,7 +211,7 @@ pub fn run<D: Bench>(device: Arc<D>, p: Params) -> Result<serde_json::Value, Str
     let frames = Arc::new(device.prepare(&frames(p.content, p.size), &geometry)?);
     let settings = Settings {
         qp_floor: 0,
-        bitrate: salsa_encode::h264::bitrate(&geometry),
+        bitrate: salsa_encode::backend::bitrate(&geometry),
         max_fps: p.fps as f32,
         layers: 1,
         qp: None,

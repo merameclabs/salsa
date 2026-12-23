@@ -195,7 +195,7 @@ pub(crate) async fn join(client: &mut Client, handle: &str, egress: Egress) {
             egress: Some(egress),
             audio: None,
             pack: None,
-            video: None,
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
         })
         .await
         .unwrap();
@@ -304,6 +304,7 @@ async fn view_tickets_are_key_bound_single_use_and_join_only() {
     let ticket = edge.mint(&Principal::Dev, view(), &key);
     let (mut c, _) = handshake(&edge.url("/swp/live"), None, &ticket, &edge_id, &key).await;
     c.send(&ControlMessage::Open(salsa_proto::control::Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "desk".into(),
         ..Default::default()
     }))
@@ -321,7 +322,7 @@ async fn view_tickets_are_key_bound_single_use_and_join_only() {
         display_seq: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();

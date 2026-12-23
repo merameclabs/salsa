@@ -16,7 +16,9 @@ import {
 import { type Desktop, type Vnc, env, fileHolds, patchesOn, rdpDesktopFor, typeKeys } from './desktop-helpers.ts';
 
 // H.264 passthrough and the Video profile, on the fifth `--dev` server
-// (`[rdp] h264_decoder = "openh264"`), each target probed as Video (`salsa rdp probe --profile video
+// (`[rdp] h264_decoder = "openh264"`: a build with Salsa's own H.264, global-setup.ts says which;
+// the lean session's test is on the lean server, the build that ships, which relays its host's
+// H.264 and decodes none of it), each target probed as Video (`salsa rdp probe --profile video
 // --epoch`, which stores that its host allows AVC). Each test has a testenv of its own:
 // AVC420 from the patched shadow server (`--codec avc420 --gfx-reset`), or AVC444v2 from the stock
 // one. The colour patches are two flat xterms, light grey and pure red, whose centres
@@ -98,13 +100,16 @@ test('a reclaimed H.264 decoder loses the picture, and the primary comes back at
 
 test('a lean Video session draws H.264, and comes back from away and a lost picture at Epochs of its own', async ({ page }) => {
   // A lean target of a host that resets as Video takes the Video
-  // profile by full's rule, with no salsa frame to decode it.
-  desktop = await rdpDesktopFor(env('SALSA_E2E_VIDEO_STATE'), ['--codec', 'avc420', '--gfx-reset'], { lean: true, probe: ['--profile', 'video'] });
+  // profile by full's rule, with no salsa frame to decode it: on a server with no H.264 decoder
+  // of its own (the lean server has no `[rdp] h264_decoder`), whose probe counted the host's
+  // views and drew none.
+  const url = env('SALSA_LEAN_URL');
+  desktop = await rdpDesktopFor(env('SALSA_E2E_LEAN_STATE'), ['--codec', 'avc420', '--gfx-reset'], { lean: true, probe: ['--profile', 'video'] });
   const v = desktop.vnc;
-  await openDesktop(page, desktop.target, undefined, '', env('SALSA_VIDEO_URL'));
+  await openDesktop(page, desktop.target, undefined, '', url);
   await egressShown(page, 'passthrough');
   await expect.poll(async () => (await desktopStats(page)).passthrough?.codecs['avc420'] ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
-  const stats = await devStats(page, env('SALSA_VIDEO_URL'));
+  const stats = await devStats(page, url);
   expect(stats['video']['class']).toBe('lean');
   expect(stats['video']['profile']).toBe('video');
   expect(stats['video']['frame']).toBeNull();
@@ -126,7 +131,7 @@ test('a lean Video session draws H.264, and comes back from away and a lost pict
   await page.keyboard.press('Enter');
   await fileHolds(v, 'lean-avc.txt', 'lean-avc', 3000);
   await psnrAtLeast(page, v, 33);
-  const after = await devStats(page, env('SALSA_VIDEO_URL'));
+  const after = await devStats(page, url);
   expect(after['video']['epochs']['forced']).toBe(2);
   expect(after['gfx']['h264']['idr']).toBeGreaterThanOrEqual(3);
 });

@@ -159,9 +159,11 @@ struct Decoded {
     colour: Option<((u32, u32, u32), bool)>,
 }
 
-/// A decoder of `CODEC`'s streams: libaom's for AV1, OpenH264's for H.264.
+/// A decoder of `CODEC`'s streams: libaom's for AV1, OpenH264's for H.264 (in a build with the
+/// `h264` feature, the only one whose tests name that codec).
 enum Decoder {
     Av1(salsa_aom::Decoder),
+    #[cfg(feature = "h264")]
     H264(openh264::decoder::Decoder),
 }
 
@@ -169,7 +171,10 @@ impl Decoder {
     fn new() -> Self {
         match CODEC {
             VideoCodec::Av1 => Self::Av1(salsa_aom::Decoder::new().unwrap()),
+            #[cfg(feature = "h264")]
             VideoCodec::H264 => Self::H264(openh264::decoder::Decoder::new().unwrap()),
+            #[cfg(not(feature = "h264"))]
+            VideoCodec::H264 => unreachable!("H.264's tests need the h264 feature"),
         }
     }
 
@@ -186,6 +191,7 @@ impl Decoder {
                     colour: Some(((p.primaries, p.transfer, p.matrix), p.full_range)),
                 })
             }),
+            #[cfg(feature = "h264")]
             Self::H264(d) => {
                 use openh264::formats::YUVSource;
                 let Some(p) = d.decode(data).map_err(|e| e.to_string())? else {
@@ -1374,6 +1380,18 @@ async fn the_watch_rung_has_three_temporal_layers() {
             .expect("the IDR's SPS");
         let sps = salsa_h264::sps::Sps::parse(sps.bytes).unwrap();
         assert!(sps.gaps_in_frame_num_value_allowed_flag, "{sps:?}");
+    }
+
+    // The browsers' copy of the stream (`testdata/av1/README.md`), written when asked: the first
+    // 32 access units, each as its layer, its key flag, its length and its bytes.
+    if let Ok(path) = std::env::var("SALSA_WATCH_L1T3_OUT") {
+        let mut out = Vec::new();
+        for a in &watch[..32] {
+            out.extend([a.layer, u8::from(a.key)]);
+            out.extend((a.data.len() as u32).to_be_bytes());
+            out.extend(&a.data);
+        }
+        std::fs::write(path, out).unwrap();
     }
 
     // Decoded as a watcher gets it (`kept` says which access units it got): each picture, by

@@ -62,6 +62,7 @@ pub(crate) fn adapter_open(
     agent: bool,
 ) -> ToAdapter {
     let open = Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "desk".into(),
         keyboard: keyboard.map(String::from),
         ..Open::default()
@@ -143,6 +144,7 @@ fn rdp_open_carries_the_keyboard_layout() {
     // Only the decoder's ids name a layout: anything else (which the decoder refuses) is none.
     for other in ["xx", "", "DE", "ja"] {
         let open = Open {
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
             target: "desk".into(),
             keyboard: Some(other.into()),
             ..Open::default()

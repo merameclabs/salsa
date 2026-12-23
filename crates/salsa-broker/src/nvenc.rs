@@ -643,9 +643,7 @@ impl Picture for NvencPicture {
         // At most two layers: the upper one is the droppable access units.
         let droppable = !key && salsa_h264::nal::droppable(&data);
         Ok(Some(AccessUnit {
-            codec: key
-                .then(|| salsa_encode::h264::codec_string(&data))
-                .flatten(),
+            codec: key.then(|| salsa_h264::nal::codec_string(&data)).flatten(),
             droppable,
             data,
             key,

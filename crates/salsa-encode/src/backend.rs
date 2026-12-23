@@ -13,9 +13,10 @@ use salsa_ipc::encode::{Rung, VideoCodec, VideoColor};
 use salsa_ipc::picture::Rect;
 
 use crate::av1::Av1;
+#[cfg(feature = "h264")]
 use crate::h264::H264;
 use crate::picture::{Geometry, I420, Memfd};
-use crate::shown::{Sent, Shown, Shows};
+use crate::shown::{Sent, Shown};
 use crate::stream::StreamError;
 
 /// The coarsest QP. The streams' QPs are on one scale whatever the codec, H.264's: 0 to 51, the
@@ -168,11 +169,23 @@ pub trait Picture {
     }
 }
 
+/// The bitrate rule: 8 Mbps per 1080p of picture, from 1 to 16 Mbps.
+pub fn bitrate(geometry: &Geometry) -> u32 {
+    let pixels = f64::from(geometry.picture_width) * f64::from(geometry.picture_height);
+    (8_000_000.0 * pixels / 2_073_600.0)
+        .round()
+        .clamp(1_000_000.0, 16_000_000.0) as u32
+}
+
+/// Why a build without the `h264` feature makes no H.264.
+pub const NO_H264: &str = "this build has no H.264 encoder: Salsa's streams are AV1, and its H.264      encoder (OpenH264) is a cargo feature, `h264`, that the builds Salsa ships leave out";
+
 /// A software encoder of one stream, in one of the codecs `salsa encode` makes.
 pub enum Coder {
     /// libaom ([`crate::av1`]).
     Av1(Box<Av1>),
-    /// OpenH264 ([`crate::h264`]).
+    /// OpenH264 ([`crate::h264`]), in a build with the `h264` feature.
+    #[cfg(feature = "h264")]
     H264(Box<H264>),
 }
 
@@ -181,13 +194,17 @@ impl Coder {
     pub fn new(codec: VideoCodec, settings: &Settings, picture: &I420) -> Result<Self, String> {
         match codec {
             VideoCodec::Av1 => Ok(Self::Av1(Box::new(Av1::new(settings, picture)?))),
+            #[cfg(feature = "h264")]
             VideoCodec::H264 => Ok(Self::H264(Box::new(H264::new(settings, picture.color)?))),
+            #[cfg(not(feature = "h264"))]
+            VideoCodec::H264 => Err(NO_H264.into()),
         }
     }
 
     pub fn codec(&self) -> VideoCodec {
         match self {
             Self::Av1(_) => VideoCodec::Av1,
+            #[cfg(feature = "h264")]
             Self::H264(_) => VideoCodec::H264,
         }
     }
@@ -197,6 +214,7 @@ impl Coder {
     fn retarget(&mut self, settings: &Settings) -> Result<bool, String> {
         match self {
             Self::Av1(av1) => av1.retarget(settings),
+            #[cfg(feature = "h264")]
             Self::H264(h264) => h264.retarget(settings.bitrate, settings.qp).map(|()| true),
         }
     }
@@ -209,6 +227,7 @@ impl Coder {
     ) -> Result<Option<AccessUnit>, String> {
         match self {
             Self::Av1(av1) => av1.encode(picture, at_ms, key).map(Some),
+            #[cfg(feature = "h264")]
             Self::H264(h264) => h264.encode(picture, at_ms, key),
         }
     }
@@ -222,7 +241,15 @@ pub struct Software {
 }
 
 /// The codec `salsa encode` makes unless its edge names another (`ToEncode::Codec`).
-pub const DEFAULT_CODEC: VideoCodec = VideoCodec::H264;
+pub const DEFAULT_CODEC: VideoCodec = VideoCodec::Av1;
+
+/// The codecs this build's software encoder makes, its first choice first: AV1, and H.264 with
+/// the `h264` feature.
+pub const CODECS: &[VideoCodec] = &[
+    VideoCodec::Av1,
+    #[cfg(feature = "h264")]
+    VideoCodec::H264,
+];
 
 impl Default for Software {
     fn default() -> Self {
@@ -247,6 +274,7 @@ pub struct SoftwarePicture {
     /// An H.264 stream's decoder, which says what each access unit shows ([`crate::shown`]):
     /// none before the first, nor after one that didn't decode until the next key frame. An AV1
     /// stream has none: its encoder says.
+    #[cfg(feature = "h264")]
     decoder: Option<openh264::decoder::Decoder>,
     /// Its encoder was primed, and has made no access unit of the stream since.
     primed: bool,
@@ -279,6 +307,7 @@ impl SoftwarePicture {
                 }
             }
             // Decoded.
+            #[cfg(feature = "h264")]
             Some(Coder::H264(_)) => {
                 if !au.key && !shown.has_reference() && self.decoder.is_none() {
                     // Nothing to decode it against.
@@ -290,7 +319,7 @@ impl SoftwarePicture {
                 let shows = decoded.as_ref().map(|d| {
                     use openh264::formats::YUVSource;
                     let (width, height) = d.dimensions();
-                    Shows {
+                    crate::shown::Shows {
                         y: d.y(),
                         u: d.u(),
                         v: d.v(),
@@ -319,6 +348,7 @@ impl SoftwarePicture {
 }
 
 /// Decodes `data` with `decoder`, made first if there is none.
+#[cfg(feature = "h264")]
 fn decode<'a>(
     decoder: &'a mut Option<openh264::decoder::Decoder>,
     data: &[u8],
@@ -341,6 +371,9 @@ impl Backend for Software {
     }
 
     fn set_codec(&mut self, codec: VideoCodec) -> Result<(), StreamError> {
+        if !CODECS.contains(&codec) {
+            return Err(StreamError::Encoder(NO_H264.into()));
+        }
         self.codec = codec;
         Ok(())
     }
@@ -356,6 +389,7 @@ impl Backend for Software {
             i420,
             coder: None,
             shown,
+            #[cfg(feature = "h264")]
             decoder: None,
             primed: false,
             // The native rung's stream has one layer.
@@ -406,13 +440,15 @@ impl Picture for SoftwarePicture {
             at_ms,
             true,
         )?;
-        if let (Some(au), Some(_), Some(Coder::H264(_))) = (au, &self.shown, &self.coder) {
+        #[cfg(feature = "h264")]
+        if let (Some(au), Some(_), Some(Coder::H264(_))) = (&au, &self.shown, &self.coder) {
             // Decoded, so that the decoder is made and its memory touched before the stream's
             // first access unit; no viewer is sent it, and no reference comes of it.
             if decode(&mut self.decoder, &au.data).is_none() {
                 self.decoder = None;
             }
         }
+        drop(au);
         self.primed = true;
         Ok(())
     }
@@ -420,7 +456,10 @@ impl Picture for SoftwarePicture {
     fn drop_encoder(&mut self) {
         self.coder = None;
         self.primed = false;
-        self.decoder = None;
+        #[cfg(feature = "h264")]
+        {
+            self.decoder = None;
+        }
         if let Some(shown) = self.shown.as_mut() {
             shown.reset();
         }
@@ -525,9 +564,53 @@ pub fn encode_i420(
 mod tests {
     use super::*;
 
-    /// A picture primed before any is taken has its encoder, and the decoder of what it shows,
-    /// at once; its stream's first access unit is still an IDR with its SPS, of the picture
-    /// whole, that settles it, and the one after is coded against it.
+    /// A picture primed before any is taken has its encoder at once; its stream's first access
+    /// unit is still a key frame that names the codec, of the picture whole, that settles it; the
+    /// one after codes what was damaged against it; and a build without the `h264` feature makes
+    /// no H.264.
+    #[test]
+    fn a_primed_picture_starts_its_stream_with_a_key_frame() {
+        let geometry = Geometry::of(64, 48);
+        assert_eq!(Software::default().codec(), VideoCodec::Av1);
+        let mut p = Software::default().picture(Rung::Native, geometry).unwrap();
+        let settings = Settings {
+            qp_floor: 0,
+            bitrate: bitrate(&geometry),
+            max_fps: 30.0,
+            layers: 1,
+            qp: Some(20),
+        };
+        assert!(!p.has_encoder());
+        p.prime(&settings, 0).unwrap();
+        assert!(p.has_encoder(), "made before any picture");
+        // A grey picture, as taken from the memfd.
+        p.i420.y.fill(128);
+        p.shown.as_mut().unwrap().damaged((0, 0, 64, 48));
+        let first = p.encode(&settings, 33, false).unwrap().unwrap();
+        assert!(first.key, "the stream's first access unit is a key frame");
+        assert_eq!(first.codec.as_deref(), Some("av01.0.00M.08"));
+        assert!(!p.refining(), "a flat picture shown as it is");
+        p.i420.y[..64 * 16].fill(30);
+        p.shown.as_mut().unwrap().damaged((0, 0, 64, 16));
+        let fresh: Vec<bool> = p.shown.as_ref().unwrap().fresh().to_vec();
+        assert_eq!(fresh.iter().filter(|f| **f).count(), 4, "one row of blocks");
+        let next = p.encode(&settings, 66, false).unwrap().unwrap();
+        assert!(!next.key && next.codec.is_none() && !next.droppable);
+        p.drop_encoder();
+        let rebuilt = p.encode(&settings, 99, false).unwrap().unwrap();
+        assert!(rebuilt.key, "a new encoder's first access unit");
+
+        let mut software = Software::default();
+        let h264 = software.set_codec(VideoCodec::H264);
+        assert_eq!(h264.is_ok(), cfg!(feature = "h264"));
+        assert_eq!(CODECS.contains(&VideoCodec::H264), cfg!(feature = "h264"));
+        assert_eq!(CODECS[0], DEFAULT_CODEC);
+    }
+
+    /// An H.264 picture primed before any is taken has its encoder, and the decoder of what it
+    /// shows, at once; its stream's first access unit is still an IDR with its SPS, of the
+    /// picture whole, that settles it, and the one after is coded against it.
+    #[cfg(feature = "h264")]
     #[test]
     fn a_primed_picture_starts_its_stream_with_an_idr() {
         let geometry = Geometry::of(64, 48);
@@ -536,7 +619,7 @@ mod tests {
             .unwrap();
         let settings = Settings {
             qp_floor: 0,
-            bitrate: crate::h264::bitrate(&geometry),
+            bitrate: bitrate(&geometry),
             max_fps: 30.0,
             layers: 1,
             qp: None,
@@ -566,6 +649,7 @@ mod tests {
 
     /// An access unit that doesn't decode leaves no reference until the next key frame: its
     /// decoder lost a picture, so what it decodes after it isn't what the viewers show.
+    #[cfg(feature = "h264")]
     #[test]
     fn an_access_unit_that_doesnt_decode_leaves_no_reference_until_a_key_frame() {
         let geometry = Geometry::of(64, 48);

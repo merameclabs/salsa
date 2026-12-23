@@ -4,7 +4,8 @@
 //! - **Who may join:** a lean session admits joiners only when its host makes an `Epoch` when
 //!   asked, in-channel or by an ARC reconnect, as the target's stored readiness says (`salsa rdp
 //!   probe --epoch`; the session's [`crate::epochs::RdpEpochs::makes_epochs`]) and no `NewEpoch`
-//!   of this session has been refused. Any other is refused `lean_session`, with
+//!   of this session has been refused; and whose display stream `salsa frame` could draw (not a
+//!   host's H.264 on a server with no decoder for it: `Spawn::frame_draws`). Any other is refused `lean_session`, with
 //!   [`LEAN_REFUSED`].
 //! - **Promotion:** the first joiner takes a place in the frame budget (none left: `at_capacity`)
 //!   and the hub asks the supervisor for the session's display processes. Once they run, it asks
@@ -33,8 +34,8 @@ pub(crate) const HOLD_DOWN: Duration = Duration::from_secs(10);
 
 /// Why a lean session refuses a joiner: its host makes no `Epoch` when asked.
 pub(crate) const LEAN_REFUSED: &str = "only its opener views this lean session: its host was never \
-     asked for an Epoch (by `salsa rdp probe --epoch`), or refused one in this session, so no one \
-     else can join";
+     asked for an Epoch (by `salsa rdp probe --epoch`), or refused one in this session, or sends \
+     H.264 that this server has no decoder for, so no one else can join";
 
 /// A lean session's promotion, as the dev stats' `promotion` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -151,7 +152,7 @@ impl HubTask {
 
     /// A `Join` of a lean session: refused, or admitted, its promotion begun if it isn't.
     pub(super) fn promote_for_join(&mut self) -> Result<(), Refused> {
-        if !self.hub.promotable || self.epochs.incapable() {
+        if !self.hub.promotable || !self.hub.frame_draws || self.epochs.incapable() {
             return Err(Refused::lean());
         }
         self.promote.hold_down = None;
@@ -172,7 +173,7 @@ impl HubTask {
         };
         self.budget = place;
         tracing::info!("a joiner promotes the lean session: its display processes start");
-        self.promote.answer = Some(self.session.request_display(true));
+        self.promote.answer = Some(self.session.request_display(self.broker_may_encode()));
         self.promote.state = Promotion::Spawning;
         Ok(())
     }
@@ -201,6 +202,7 @@ impl HubTask {
             place.name(&self.session.id, link.encoder);
         }
         self.session.display = Some(link);
+        self.encoder_changed();
         self.promote.state = Promotion::Epoch;
         tracing::info!("the lean session's display processes run; asking for an Epoch");
         self.epochs.asked(Instant::now());

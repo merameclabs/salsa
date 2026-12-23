@@ -368,6 +368,9 @@ fn probe(args: &ProbeArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<
 
     // 4 and 5. Connect as a session does, and watch: every display message into the model.
     let mut model = Model::default();
+    // A build without the H.264 decoder counts a host's views and draws none: what the probe
+    // finds of AVC is for a lean session, whose H.264 only the browser decodes.
+    model.count_h264 = !salsa_frame::h264::DECODES;
     let tap_error: Arc<Mutex<Option<String>>> = Arc::default();
     let watched = match tcp {
         Ok(tcp) => {

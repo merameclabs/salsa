@@ -1,8 +1,14 @@
 # openh264 0.9.9, with the temporal-layer count settable
 
 This is openh264 0.9.9 from crates.io (BSD-2-Clause, Ralf Biedert), vendored and used
-through `[patch.crates-io]` in the workspace's `Cargo.toml`. Its only changes are in
-`src/encoder.rs`:
+through `[patch.crates-io]` in the workspace's `Cargo.toml`.
+
+It is compiled only into a build with the cargo feature `h264` (`cargo build -p salsa --features
+h264`) and into tests. The builds Salsa ships have no H.264 encoder or decoder of Salsa's: their
+video is AV1, from libaom (`vendor/salsa-aom/SALSA.md`). What follows is about a build with the
+feature.
+
+Its only changes are in `src/encoder.rs`:
 
 - `EncoderConfig` gains a `temporal_layers` field (default 1) and the builder
   `EncoderConfig::temporal_layers(n: u8)`, 1–4 (it panics outside that range).
@@ -23,8 +29,8 @@ through `[patch.crates-io]` in the workspace's `Cargo.toml`. Its only changes ar
   which OpenH264 takes without a reset), the mode through `ENCODER_OPTION_RC_MODE`. And
   `Encoder::average_qp()`: the last frame's average QP, from `ENCODER_OPTION_GET_STATISTICS`.
 
-Why: `salsa encode`'s `watch` rung encodes with two temporal layers (L1T2).
-OpenH264 writes the upper layer's slices with `nal_ref_idc` 0, so the edge can drop them for a
+Why: `salsa encode`'s `watch` rung encodes with temporal layers (L1T2 at first, L1T3 since).
+OpenH264 writes the top layer's slices with `nal_ref_idc` 0, so the edge can drop them for a
 congested watcher and leave a stream that still decodes. The stock crate fixes the count at 1
 and offers no setting, and the workspace forbids `unsafe`, so its `raw_api()` is out. And V's
 rate control retargets the native rung's bitrate to the viewer's link as it goes, which

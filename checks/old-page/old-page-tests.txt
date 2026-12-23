@@ -174,7 +174,7 @@ desktop-video.spec.ts moved
   a viewer who joins over V starts from a key frame
   a dropped connection resumes over V from a key frame
   the V stream follows the server's resize
-  a browser without H.264 in WebCodecs falls back to rects
+  a browser without the gateway's video codec in WebCodecs falls back to rects
   a desktop larger than H.264 allows is scaled to fit
 desktop-watch.spec.ts moved
   a viewer who joins sees a still at once, then video, and the opener's stream doesn't restart

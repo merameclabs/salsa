@@ -16,6 +16,10 @@ Vendored Rust crates (vendor/, each with a SALSA.md that says what was changed)
   vendor/sspi/LICENSE-MIT, vendor/sspi/LICENSE-APACHE
 - openh264 0.9.9 (Rust bindings to OpenH264), by Ralf Biedert. BSD-2-Clause.
   vendor/openh264/LICENSE
+  It is compiled, with the OpenH264 source its openh264-sys2 crate carries (Cisco Systems,
+  BSD-2-Clause), only into a build with the cargo feature `h264` and into tests: not into the
+  builds Salsa ships (`just release`, the container image, the quick-start bundle, the CI
+  release).
 - moq-nvenc 0.1.2 (the Media-over-QUIC project's fork of nvidia-video-codec-sdk),
   copyright 2023 Viliam Vadocz. MIT.
   vendor/moq-nvenc/LICENSE
@@ -29,7 +33,8 @@ Libraries compiled into the salsa binary
 
 - libaom 3.15.3 (the Alliance for Open Media's AV1 codec library), copyright (c) 2016, Alliance
   for Open Media. BSD-2-Clause, with the Alliance for Open Media Patent License 1.0. The AV1
-  encoder: `salsa encode` makes desktops' video with it. The libaom-sys crate (0.18.1) builds it
+  encoder: `salsa encode` makes desktops' video with it, and `salsa frame` and `salsa replay`
+  recordings' video. The libaom-sys crate (0.18.1) builds it
   from the source it carries (vendor/LICENSE and vendor/PATENTS there). Both texts are at the end
   of this file, and in vendor/salsa-aom/LICENSE-libaom and vendor/salsa-aom/PATENTS-libaom.
 

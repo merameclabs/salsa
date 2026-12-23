@@ -342,6 +342,7 @@ impl I420 {
     }
 }
 
+#[cfg(feature = "h264")]
 impl openh264::formats::YUVSource for I420 {
     fn dimensions(&self) -> (usize, usize) {
         (

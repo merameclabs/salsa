@@ -445,6 +445,7 @@ async fn desktop(o: &Options, target: &str) -> Result<(Vec<Duration>, Vec<Durati
         .with_context(|| format!("opening {target} at {}", place(o, false)))?;
     client
         .send(&ControlMessage::Open(Open {
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
             target: target.into(),
             egress: Some(Egress::Rects),
             size: Some([800, 600]),
@@ -478,7 +479,7 @@ async fn desktop(o: &Options, target: &str) -> Result<(Vec<Duration>, Vec<Durati
                     display_seq: None,
                     audio: None,
                     pack: None,
-                    video: None,
+                    video: Some(salsa_proto::video::VideoCodecs::ALL),
                 })
                 .await?;
             attached(&mut client)

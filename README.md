@@ -50,8 +50,11 @@ something names the test that shows it. [`VISION.md`](VISION.md) says what Salsa
 ### It feels local
 
 - **WebTransport** (QUIC) where UDP gets through, and WSS otherwise.
-- **Desktops as H.264 video** decoded with WebCodecs, or exact pixels on request. RDP desktops as
+- **Desktops as AV1 video** decoded with WebCodecs, or exact pixels on request. RDP desktops as
   passthrough: the host's own codecs, decoded in the browser with WebAssembly and WebGL2.
+  Chrome, Edge and Firefox decode AV1. Safari decodes it only on a device with a hardware AV1
+  decoder (Apple's M3 and later, iPhone 15 Pro and later); elsewhere it gets a VNC desktop's
+  exact pixels and an RDP desktop as passthrough, until the planned VP9 fallback is built.
 - **Terminal state sync**, so a slow link skips lines instead of falling behind, and the session's
   recording gives them back.
 

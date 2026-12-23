@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 
 import { hookOf } from './app-helpers.ts';
 import { replayPage } from './desktop-app-helpers.ts';
-import { gfxReplay, lumaPsnr } from './desktop-helpers.ts';
+import { gfxReplay, gfxReplayWith, h264DevBin, lumaPsnr } from './desktop-helpers.ts';
 
 // Real Windows hosts' recordings: the interop matrix's fixtures, in
 // testdata/rdp/gfx/hosts/, drawn by the page's compositor as salsa frame draws them. The lossless and
@@ -90,7 +90,8 @@ for (const f of h264) {
       removeTarget = await replayPage(page, true);
       const out = path.join(dir, `${f.file}.swpd`);
       const rgb = path.join(dir, `${f.file}.rgb`);
-      const report = replay(f, '--swp', out, '--rgb', rgb);
+      // salsa frame's picture of H.264 is a build with its decoder's (desktop-helpers.ts).
+      const report = gfxReplayWith(h264DevBin(), path.join(hosts, f.file), '--profile', f.profile, '--swp', out, '--rgb', rgb);
       expect(report.ended, f.file).toBe('end');
       const swpd = readFileSync(out).toString('base64');
       const result = await hookOf(page).replayDisplay(swpd, { lastRgb: true });

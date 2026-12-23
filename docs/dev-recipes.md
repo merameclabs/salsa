@@ -222,7 +222,7 @@ makes a new one, which you accept again.
   pixels, with the screen's scale (Windows draws at 200% on a Mac's screen), shown one device
   pixel a pixel, and follows the window and full screen through RDP's Display Control channel.
   See [`homelab.md`](homelab.md)'s "Display size and HiDPI".
-- **Desktops reach the browser as H.264**, a VNC desktop by default and an RDP one
+- **Desktops reach the browser as AV1 video**, a VNC desktop by default and an RDP one
   where the browser can't take passthrough or with `?egress=v`: two sandboxed
   processes per session, `salsa frame` and `salsa encode`, turn the desktop into video that the
   browser decodes with WebCodecs; `?egress=rects` gives the lossless rectangles instead. See

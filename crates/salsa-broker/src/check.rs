@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use salsa_encode::backend::{Backend, Picture, Settings};
+use salsa_encode::av1::{obu, obus};
+use salsa_encode::backend::{AccessUnit, Backend, Picture, Settings};
 use salsa_encode::picture::{Geometry, Memfd};
 use salsa_encode::stream::Stream;
 use salsa_h264::bits::BitReader;
@@ -18,15 +19,21 @@ use crate::pool::{Pool, Surface, classes};
 use crate::software::Software;
 use crate::{Device, shared_for};
 
-/// What a backend's stream must be: its SPS's `profile_idc`, CABAC or not, and its codec string's
-/// start. NVENC's is H.264 High with CABAC; the software stand-in's is OpenH264's,
-/// Constrained Baseline with CAVLC, the only profile OpenH264 writes.
+/// What a backend's stream must be. The software stand-in's is `salsa encode`'s own, AV1 from
+/// libaom: Main profile, 8 bits. NVENC's is H.264 High with CABAC: its SPS's `profile_idc`, CABAC
+/// or not, and its codec string's start.
 #[derive(Debug, Clone, Copy)]
-pub struct Expect {
-    pub profile_idc: u8,
-    pub cabac: bool,
-    pub codec: &'static str,
+pub enum Expect {
+    Av1,
+    H264 {
+        profile_idc: u8,
+        cabac: bool,
+        codec: &'static str,
+    },
 }
+
+/// Why a build without Salsa's H.264 decoder leaves an H.264 stream undecoded.
+const NO_H264: &str = "this build has no H.264 decoder (the cargo feature `h264`)";
 
 /// A backend `salsa gpu` can check and bench.
 pub trait Tool: Device {
@@ -49,17 +56,13 @@ pub const CAP: usize = 32 * 1024;
 
 impl Tool for Software {
     fn expect(&self) -> Expect {
-        Expect {
-            profile_idc: 66,
-            cabac: false,
-            codec: "avc1.42",
-        }
+        Expect::Av1
     }
 
     fn caps(&self) -> Result<String, String> {
         Ok(
-            "OpenH264, the stand-in: Constrained Baseline, RGBA input, pictures up to 3840x2400 \
-            both ways; temporal SVC: supported"
+            "libaom, the stand-in: AV1 Main, RGBA input, pictures up to 3840x2400 both ways; \
+            temporal SVC: supported"
                 .into(),
         )
     }
@@ -82,7 +85,7 @@ impl Tool for Nvenc {
     }
 
     fn expect(&self) -> Expect {
-        Expect {
+        Expect::H264 {
             profile_idc: 100,
             cabac: true,
             codec: "avc1.64",
@@ -171,8 +174,8 @@ pub struct Check {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub checks: Vec<Check>,
-    /// The colour the stream decodes to, from its VUI: `bt601-limited`, `bt709-full`, or what
-    /// else it says.
+    /// The colour the stream decodes to, from its sequence header (AV1) or its VUI (H.264):
+    /// `bt601-limited`, `bt709-full`, or what else it says.
     pub color: String,
     /// The watch rung's temporal layers: 2, or 1 without temporal SVC.
     pub layers: u8,
@@ -235,8 +238,7 @@ fn patches() -> Vec<u8> {
 
 /// Noise, opaque: the `cap` check's picture. Each pixel is mid-grey plus noise of ±48 in each
 /// channel: near QP 0 every access unit is far over the check's cap, and a higher QP floor
-/// quantizes the noise away. Full-range noise would stay over the cap even at QP 51 in OpenH264's
-/// Constrained Baseline, which has no CABAC.
+/// quantizes the noise away, which full-range noise would not let every encoder do.
 fn noise(w: u16, h: u16) -> Vec<u8> {
     let mut x = 0x9E37_79B9u32;
     (0..usize::from(w) * usize::from(h) * 4)
@@ -254,7 +256,7 @@ fn settings(layers: u8) -> Settings {
     let g = Geometry::fit(1280, 720, Rung::Native.fit_box());
     Settings {
         qp_floor: 0,
-        bitrate: salsa_encode::h264::bitrate(&g),
+        bitrate: salsa_encode::backend::bitrate(&g),
         max_fps: 30.0,
         layers,
         qp: None,
@@ -299,38 +301,142 @@ fn sps_of(au: &[u8]) -> Option<(u8, salsa_h264::sps::VideoSignal)> {
     Some((sps.profile_idc, sps.vui?.video_signal?))
 }
 
-/// The colour a VUI's matrix and range name.
-fn color_name(signal: &salsa_h264::sps::VideoSignal) -> String {
-    match (signal.colour.map(|c| c.2), signal.video_full_range_flag) {
-        (Some(6), false) => "bt601-limited".into(),
-        (Some(1), true) => "bt709-full".into(),
-        (m, full) => format!(
-            "matrix {} {} range",
-            m.map_or("unset".into(), |m| m.to_string()),
-            if full { "full" } else { "limited" }
-        ),
+/// What a stream says of its colour: its matrix (a CICP number), if it names one, and its range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Signal {
+    matrix: Option<u32>,
+    full: bool,
+}
+
+impl Signal {
+    fn of_vui(signal: &salsa_h264::sps::VideoSignal) -> Self {
+        Self {
+            matrix: signal.colour.map(|c| u32::from(c.2)),
+            full: signal.video_full_range_flag,
+        }
+    }
+
+    /// The colour the matrix and the range name.
+    fn name(self) -> String {
+        match (self.matrix, self.full) {
+            (Some(6), false) => "bt601-limited".into(),
+            (Some(1), true) => "bt709-full".into(),
+            (m, full) => format!(
+                "matrix {} {} range",
+                m.map_or("unset".into(), |m| m.to_string()),
+                if full { "full" } else { "limited" }
+            ),
+        }
+    }
+
+    /// Y′CbCr to RGB with the matrix (BT.601's or BT.709's coefficients) and the range.
+    fn to_rgb(self, y: f32, cb: f32, cr: f32) -> [f32; 3] {
+        let (kr, kb) = match self.matrix {
+            Some(1) => (0.2126, 0.0722),
+            _ => (0.299, 0.114),
+        };
+        let (y, cb, cr) = if self.full {
+            (y, cb - 128.0, cr - 128.0)
+        } else {
+            (
+                (y - 16.0) * 255.0 / 219.0,
+                (cb - 128.0) * 255.0 / 224.0,
+                (cr - 128.0) * 255.0 / 224.0,
+            )
+        };
+        let r = y + 2.0 * (1.0 - kr) * cr;
+        let b = y + 2.0 * (1.0 - kb) * cb;
+        let g = (y - kr * r - kb * b) / (1.0 - kr - kb);
+        [r, g, b]
     }
 }
 
-/// Y′CbCr to RGB with the VUI's matrix (BT.601's or BT.709's coefficients) and range.
-fn to_rgb(y: f32, cb: f32, cr: f32, signal: &salsa_h264::sps::VideoSignal) -> [f32; 3] {
-    let (kr, kb) = match signal.colour.map(|c| c.2) {
-        Some(1) => (0.2126, 0.0722),
-        _ => (0.299, 0.114),
-    };
-    let (y, cb, cr) = if signal.video_full_range_flag {
-        (y, cb - 128.0, cr - 128.0)
-    } else {
-        (
-            (y - 16.0) * 255.0 / 219.0,
-            (cb - 128.0) * 255.0 / 224.0,
-            (cr - 128.0) * 255.0 / 224.0,
-        )
-    };
-    let r = y + 2.0 * (1.0 - kr) * cr;
-    let b = y + 2.0 * (1.0 - kb) * cb;
-    let g = (y - kr * r - kb * b) / (1.0 - kr - kb);
-    [r, g, b]
+/// Whether an access unit is a key frame's, and what it is made of: for AV1 a temporal delimiter,
+/// a sequence header and a frame the encoder says is a key frame; for H.264 an SPS, a PPS, then
+/// an IDR.
+fn key_shape(expect: Expect, au: &AccessUnit) -> (bool, String) {
+    match expect {
+        Expect::Av1 => {
+            let t: Vec<u8> = obus(&au.data)
+                .map(|o| o.iter().map(|o| o.kind).collect())
+                .unwrap_or_default();
+            let ok = au.key
+                && t.first() == Some(&obu::TEMPORAL_DELIMITER)
+                && t.get(1) == Some(&obu::SEQUENCE_HEADER)
+                && t.iter()
+                    .any(|t| [obu::FRAME, obu::FRAME_HEADER].contains(t));
+            (ok, format!("OBU types {t:?}"))
+        }
+        Expect::H264 { .. } => {
+            let t = types(&au.data);
+            (sps_pps_idr(&t), format!("NAL types {t:?}"))
+        }
+    }
+}
+
+/// A decoded picture's planes.
+struct Yuv {
+    y: Vec<u8>,
+    u: Vec<u8>,
+    v: Vec<u8>,
+    strides: (usize, usize, usize),
+    /// What its stream says of its colour, where the decoder tells.
+    signal: Option<Signal>,
+}
+
+/// The decoder for a backend's stream.
+enum Decode {
+    Av1(salsa_aom::Decoder),
+    #[cfg(feature = "h264")]
+    H264(Box<openh264::decoder::Decoder>),
+}
+
+impl Decode {
+    /// `None`: this build has no decoder for the stream ([`NO_H264`]).
+    fn new(expect: Expect) -> Result<Option<Self>, String> {
+        match expect {
+            Expect::Av1 => Ok(Some(Self::Av1(salsa_aom::Decoder::new()?))),
+            #[cfg(feature = "h264")]
+            Expect::H264 { .. } => Ok(Some(Self::H264(Box::new(
+                openh264::decoder::Decoder::new().map_err(|e| e.to_string())?,
+            )))),
+            #[cfg(not(feature = "h264"))]
+            Expect::H264 { .. } => Ok(None),
+        }
+    }
+
+    /// The picture an access unit decodes to, if it shows one.
+    fn decode(&mut self, au: &[u8]) -> Result<Option<Yuv>, String> {
+        match self {
+            Self::Av1(d) => {
+                let p = d.decode(au)?;
+                Ok(Some(Yuv {
+                    strides: (p.width, p.width.div_ceil(2), p.width.div_ceil(2)),
+                    signal: Some(Signal {
+                        matrix: Some(p.matrix),
+                        full: p.full_range,
+                    }),
+                    y: p.y,
+                    u: p.u,
+                    v: p.v,
+                }))
+            }
+            #[cfg(feature = "h264")]
+            Self::H264(d) => {
+                use openh264::formats::YUVSource;
+                let Some(yuv) = d.decode(au).map_err(|e| e.to_string())? else {
+                    return Ok(None);
+                };
+                Ok(Some(Yuv {
+                    strides: yuv.strides(),
+                    signal: None,
+                    y: yuv.y().to_vec(),
+                    u: yuv.u().to_vec(),
+                    v: yuv.v().to_vec(),
+                }))
+            }
+        }
+    }
 }
 
 /// Runs the checks on `device`. `load` passed already: the caller loaded it.
@@ -351,8 +457,7 @@ pub fn run<D: Tool>(device: Arc<D>, loaded: String) -> Report {
     push("zeroing", device.zeroing());
     let mut color = "unknown".to_string();
     push("colour", colour(&device, &mut color));
-    let expect = device.expect();
-    push("stream", stream(&device, expect));
+    push("stream", stream(&device));
     push("keyframe", keyframe(&device));
     let mut layers = 1;
     push("layers", temporal_layers(&device, &mut layers));
@@ -380,46 +485,61 @@ fn picture<D: Tool>(device: &Arc<D>, rgba: &[u8]) -> Result<Pic<D>, String> {
     Ok(p)
 }
 
-fn encode<P: Picture>(p: &mut P, s: &Settings, t: u64, key: bool) -> Result<Vec<u8>, String> {
+fn encode<P: Picture>(p: &mut P, s: &Settings, t: u64, key: bool) -> Result<AccessUnit, String> {
     p.encode(s, t * 33, key)
         .map_err(|e| format!("{e:?}"))?
-        .map(|au| au.data)
         .ok_or_else(|| "the encoder made nothing".into())
 }
 
 fn colour<D: Tool>(device: &Arc<D>, color: &mut String) -> Result<String, String> {
-    // An IDR and 10 refinements, decoded; the last picture is measured.
+    // A key frame and 10 refinements, decoded; the last picture is measured.
+    let expect = device.expect();
     let mut p = picture(device, &patches())?;
     let s = settings(1);
     let mut aus = vec![encode(&mut p, &s, 0, true)?];
     for t in 1..=10 {
         aus.push(encode(&mut p, &s, t, false)?);
     }
-    let (_, signal) = sps_of(&aus[0]).ok_or("the IDR has no SPS with a VUI")?;
-    *color = color_name(&signal);
-    let mut decoder = openh264::decoder::Decoder::new().map_err(|e| e.to_string())?;
+    // An H.264 stream's colour is in its VUI; an AV1 one's the decoder reads.
+    let mut signal = match expect {
+        Expect::Av1 => None,
+        Expect::H264 { .. } => {
+            let (_, vui) = sps_of(&aus[0].data).ok_or("the IDR has no SPS with a VUI")?;
+            let signal = Signal::of_vui(&vui);
+            *color = signal.name();
+            Some(signal)
+        }
+    };
+    let Some(mut decoder) = Decode::new(expect)? else {
+        return Ok(format!(
+            "the stream says {color}; not decoded and not measured: {NO_H264}"
+        ));
+    };
     let mut worst = (0f32, "");
     let mut means = Vec::new();
     for (i, au) in aus.iter().enumerate() {
-        let Some(yuv) = decoder.decode(au).map_err(|e| e.to_string())? else {
+        let Some(yuv) = decoder.decode(&au.data)? else {
             continue;
         };
+        if let Some(said) = yuv.signal {
+            *color = said.name();
+            signal = Some(said);
+        }
         if i + 1 < aus.len() {
             continue;
         }
-        use openh264::formats::YUVSource;
-        let (ys, us, vs) = yuv.strides();
+        let signal = signal.ok_or("the stream doesn't say its colour")?;
+        let (ys, us, vs) = yuv.strides;
         means.clear();
         for (n, (name, want)) in PATCHES.iter().enumerate() {
             let cx = n * 160 + 80;
             let mut sum = [0f32; 3];
             for y in 360 - 32..360 + 32 {
                 for x in cx - 32..cx + 32 {
-                    let rgb = to_rgb(
-                        f32::from(yuv.y()[y * ys + x]),
-                        f32::from(yuv.u()[y / 2 * us + x / 2]),
-                        f32::from(yuv.v()[y / 2 * vs + x / 2]),
-                        &signal,
+                    let rgb = signal.to_rgb(
+                        f32::from(yuv.y[y * ys + x]),
+                        f32::from(yuv.u[y / 2 * us + x / 2]),
+                        f32::from(yuv.v[y / 2 * vs + x / 2]),
                     );
                     for c in 0..3 {
                         sum[c] += rgb[c].clamp(0.0, 255.0);
@@ -440,7 +560,7 @@ fn colour<D: Tool>(device: &Arc<D>, color: &mut String) -> Result<String, String
         }
     }
     if means.is_empty() {
-        return Err("OpenH264 decoded no picture of the stream".into());
+        return Err("the decoder decoded no picture of the stream".into());
     }
     if worst.0 > 6.0 {
         return Err(format!(
@@ -456,21 +576,103 @@ fn colour<D: Tool>(device: &Arc<D>, color: &mut String) -> Result<String, String
     ))
 }
 
-fn stream<D: Tool>(device: &Arc<D>, expect: Expect) -> Result<String, String> {
+fn stream<D: Tool>(device: &Arc<D>) -> Result<String, String> {
+    let expect = device.expect();
     let mut p = picture(device, &patches())?;
     let s = settings(1);
     let mut aus = Vec::new();
     for t in 0..10 {
         aus.push(encode(&mut p, &s, t, t == 0)?);
     }
+    match expect {
+        Expect::Av1 => stream_av1(&aus),
+        Expect::H264 {
+            profile_idc,
+            cabac,
+            codec,
+        } => stream_h264(&aus, profile_idc, cabac, codec),
+    }
+}
+
+/// An AV1 stream as a browser's decoder is given it: temporal units of a temporal delimiter and
+/// frames, a sequence header on the key frame, Main profile, the colour said, and a codec string
+/// that names it.
+fn stream_av1(aus: &[AccessUnit]) -> Result<String, String> {
     for (i, au) in aus.iter().enumerate() {
-        if let Some(t) = types(au)
+        let obus = obus(&au.data).map_err(|e| format!("temporal unit {i}: {e}"))?;
+        if obus.first().map(|o| o.kind) != Some(obu::TEMPORAL_DELIMITER) {
+            return Err(format!(
+                "temporal unit {i} doesn't start with a temporal delimiter"
+            ));
+        }
+        let known = [
+            obu::SEQUENCE_HEADER,
+            obu::TEMPORAL_DELIMITER,
+            obu::FRAME_HEADER,
+            obu::TILE_GROUP,
+            obu::FRAME,
+        ];
+        if let Some(o) = obus.iter().find(|o| !known.contains(&o.kind)) {
+            return Err(format!("temporal unit {i} has an OBU of type {}", o.kind));
+        }
+        if i > 0 && au.key {
+            return Err(format!("temporal unit {i} is a key frame nobody asked for"));
+        }
+    }
+    let first = &aus[0];
+    let (key, shape) = key_shape(Expect::Av1, first);
+    if !key {
+        return Err(format!(
+            "the first temporal unit is {shape}, not a temporal delimiter, a sequence header and \
+            a key frame"
+        ));
+    }
+    let obus = obus(&first.data)?;
+    let header = obus
+        .iter()
+        .find(|o| o.kind == obu::SEQUENCE_HEADER)
+        .ok_or("no sequence header")?;
+    let profile = header.payload.first().ok_or("an empty sequence header")? >> 5;
+    if profile != 0 {
+        return Err(format!("seq_profile {profile}, not 0 (Main)"));
+    }
+    let shown = salsa_aom::Decoder::new()?.decode(&first.data)?;
+    let said = (
+        shown.primaries,
+        shown.transfer,
+        shown.matrix,
+        shown.full_range,
+    );
+    if said != (1, 13, 6, false) {
+        return Err(format!(
+            "the sequence header's colour is {said:?}, not (primaries 1, transfer 13, matrix 6, \
+            limited)"
+        ));
+    }
+    let codec = first.codec.clone().unwrap_or_default();
+    if !(codec.starts_with("av01.0.") && codec.ends_with("M.08")) {
+        return Err(format!("the codec string is {codec}, not av01.0.…M.08"));
+    }
+    Ok(format!(
+        "OBU types 1, 2, 3, 4 and 6 only, one key frame, seq_profile 0, colour 1/13/6/limited, \
+        {codec}"
+    ))
+}
+
+fn stream_h264(
+    aus: &[AccessUnit],
+    profile_idc: u8,
+    with_cabac: bool,
+    codec_start: &str,
+) -> Result<String, String> {
+    for (i, au) in aus.iter().enumerate() {
+        if let Some(t) = types(&au.data)
             .into_iter()
             .find(|t| ![kind::SLICE, kind::IDR, kind::SPS, kind::PPS].contains(t))
         {
             return Err(format!("access unit {i} has a NAL unit of type {t}"));
         }
-        for n in nal::split(au).map_err(|e| e.to_string())? {
+        for n in nal::split(&au.data).map_err(|e| e.to_string())? {
             if matches!(n.kind(), kind::SLICE | kind::IDR)
                 && matches!(slice_type(n.bytes), Some(1 | 6))
             {
@@ -478,7 +680,7 @@ fn stream<D: Tool>(device: &Arc<D>, expect: Expect) -> Result<String, String> {
             }
         }
     }
-    let first = &aus[0];
+    let first = &aus[0].data;
     let t = types(first);
     if !sps_pps_idr(&t) {
         return Err(format!(
@@ -486,18 +688,17 @@ fn stream<D: Tool>(device: &Arc<D>, expect: Expect) -> Result<String, String> {
         ));
     }
     let (profile, signal) = sps_of(first).ok_or("no SPS with a VUI")?;
-    if profile != expect.profile_idc {
-        return Err(format!("profile_idc {profile}, not {}", expect.profile_idc));
+    if profile != profile_idc {
+        return Err(format!("profile_idc {profile}, not {profile_idc}"));
     }
     let pps = nal::split(first)
         .map_err(|e| e.to_string())?
         .into_iter()
         .find(|n| n.kind() == kind::PPS)
         .and_then(|n| cabac(n.bytes));
-    if pps != Some(expect.cabac) {
+    if pps != Some(with_cabac) {
         return Err(format!(
-            "entropy_coding_mode_flag {pps:?}, not {}",
-            expect.cabac
+            "entropy_coding_mode_flag {pps:?}, not {with_cabac}"
         ));
     }
     let vui = (
@@ -510,16 +711,13 @@ fn stream<D: Tool>(device: &Arc<D>, expect: Expect) -> Result<String, String> {
             "the VUI is {vui:?}, not (5, limited, primaries 1, transfer 13, matrix 6)"
         ));
     }
-    let codec = salsa_encode::h264::codec_string(first).unwrap_or_default();
-    if !codec.starts_with(expect.codec) {
-        return Err(format!(
-            "the codec string is {codec}, not {}…",
-            expect.codec
-        ));
+    let codec = salsa_h264::nal::codec_string(first).unwrap_or_default();
+    if !codec.starts_with(codec_start) {
+        return Err(format!("the codec string is {codec}, not {codec_start}…"));
     }
     Ok(format!(
         "NAL types 1, 5, 7 and 8 only, no B slices, profile_idc {profile}, {}, VUI 5/limited/1/13/6, {codec}",
-        if expect.cabac { "CABAC" } else { "CAVLC" }
+        if with_cabac { "CABAC" } else { "CAVLC" }
     ))
 }
 
@@ -530,16 +728,17 @@ fn keyframe<D: Tool>(device: &Arc<D>) -> Result<String, String> {
         encode(&mut p, &s, t, t == 0)?;
     }
     let au = encode(&mut p, &s, 5, true)?;
-    let t = types(&au);
-    if sps_pps_idr(&t) {
-        Ok(format!("a Keyframe's access unit is NAL types {t:?}"))
+    let (ok, shape) = key_shape(device.expect(), &au);
+    if ok {
+        Ok(format!("a Keyframe's access unit is {shape}"))
     } else {
-        Err(format!("a Keyframe's access unit is NAL types {t:?}"))
+        Err(format!("a Keyframe's access unit is {shape}"))
     }
 }
 
 fn temporal_layers<D: Tool>(device: &Arc<D>, layers: &mut u8) -> Result<String, String> {
     // The watch rung's: two layers where the backend can, at 30 fps.
+    let expect = device.expect();
     let mut p = picture(device, &patches())?;
     let s = settings(2);
     let mut aus = Vec::new();
@@ -559,7 +758,23 @@ fn temporal_layers<D: Tool>(device: &Arc<D>, layers: &mut u8) -> Result<String, 
         .map_err(|e| format!("{e:?}"))?;
         aus.push(encode(&mut p, &s, t, t == 0)?);
     }
-    let droppable: Vec<bool> = aus.iter().map(|a| nal::droppable(a)).collect();
+    // What the stream itself says an access unit is: H.264's `nal_ref_idc`, and an AV1 temporal
+    // unit's layer, the top one of the layers its sequence header names. The decoding below
+    // holds it to that.
+    let av1_layers = salsa_encode::av1::layers_of(&aus[0].data).unwrap_or(1);
+    let droppable: Vec<bool> = aus
+        .iter()
+        .map(|a| match expect {
+            Expect::Av1 => av1_layers > 1 && salsa_encode::av1::layer_of(&a.data) == av1_layers - 1,
+            Expect::H264 { .. } => nal::droppable(&a.data),
+        })
+        .collect();
+    if let Some(i) = (0..60).find(|i| aus[*i].droppable != droppable[*i]) {
+        return Err(format!(
+            "access unit {i}: the encoder says it is {}droppable, and its stream doesn't",
+            if aus[i].droppable { "" } else { "not " }
+        ));
+    }
     let n = droppable.iter().filter(|d| **d).count();
     if n == 0 {
         *layers = 1;
@@ -572,10 +787,15 @@ fn temporal_layers<D: Tool>(device: &Arc<D>, layers: &mut u8) -> Result<String, 
             if droppable[i] { "" } else { "not " }
         ));
     }
-    let mut decoder = openh264::decoder::Decoder::new().map_err(|e| e.to_string())?;
+    let Some(mut decoder) = Decode::new(expect)? else {
+        return Ok(format!(
+            "two layers: {n} of 60 access units droppable, every second one; the rest not \
+            decoded: {NO_H264}"
+        ));
+    };
     for (i, au) in aus.iter().enumerate().filter(|(i, _)| !droppable[*i]) {
         decoder
-            .decode(au)
+            .decode(&au.data)
             .map_err(|e| format!("without the upper layer, access unit {i} doesn't decode: {e}"))?;
     }
     Ok(format!(
@@ -651,10 +871,10 @@ fn memfd_fd(rgba: &[u8]) -> Result<std::os::fd::OwnedFd, String> {
 fn refine<D: Tool>(device: &Arc<D>) -> Result<String, String> {
     let mut p = picture(device, &patches())?;
     let s = settings(1);
-    let first = encode(&mut p, &s, 0, true)?.len();
+    let first = encode(&mut p, &s, 0, true)?.data.len();
     let mut tenth = 0;
     for t in 1..=10 {
-        tenth = encode(&mut p, &s, t, false)?.len();
+        tenth = encode(&mut p, &s, t, false)?.data.len();
     }
     if tenth < first {
         Ok(format!(

@@ -1118,6 +1118,50 @@ async fn an_open_asking_for_stills_is_refused() {
     let (_s, _) = join(&rdp, Egress::Stills).await;
 }
 
+/// The server's own video is AV1, and H.264 only from a build with Salsa's H.264 (the cargo
+/// feature); NVENC makes H.264 alone, so the GPU broker takes the desktops whose opener decodes
+/// that, and its software stand-in makes what `salsa encode` would. A host's H.264 needs the
+/// opener's decoder, and the server's unless the session is lean.
+#[test]
+fn the_server_makes_av1_and_the_broker_takes_what_its_opener_decodes() {
+    use salsa_proto::video::{VideoCodec, VideoCodecs};
+    assert_eq!(ENCODERS[0], VideoCodec::Av1);
+    assert_eq!(ENCODERS.contains(&VideoCodec::H264), cfg!(feature = "h264"));
+    assert_eq!(session_codec(VideoCodecs::ALL), Some(VideoCodec::Av1));
+    // A client older than `video` decodes H.264 alone: V only from a build that makes it.
+    assert_eq!(
+        session_codec(VideoCodecs::LEGACY),
+        cfg!(feature = "h264").then_some(VideoCodec::H264)
+    );
+    let av1 = VideoCodecs::of(&[VideoCodec::Av1]);
+    assert_eq!(
+        broker_codec(true, VideoCodecs::ALL, VideoCodec::Av1),
+        Some(VideoCodec::H264)
+    );
+    assert_eq!(broker_codec(true, av1, VideoCodec::Av1), None);
+    assert_eq!(
+        broker_codec(false, av1, VideoCodec::Av1),
+        Some(VideoCodec::Av1)
+    );
+    // The encoders' own first choice needs no telling; another is asked for.
+    assert_eq!(codec_message(VideoCodec::Av1), None);
+    assert_eq!(
+        codec_message(VideoCodec::H264),
+        Some(ToEncode::Codec {
+            codec: salsa_ipc::encode::VideoCodec::H264
+        })
+    );
+    for (opener, server, lean, decoders) in [
+        (true, true, false, true),
+        (true, false, false, false),
+        (true, false, true, true),
+        (false, true, false, false),
+        (false, false, true, false),
+    ] {
+        assert_eq!(video_decoders(opener, server, lean), decoders);
+    }
+}
+
 /// A viewer names the codecs it decodes (`video`): one that decodes the session's is served V,
 /// and one that doesn't the lossless rects in its place, or stills of an rdp desktop (whose
 /// display stream the rects path doesn't decode) and for a live view (which draws no rects). An

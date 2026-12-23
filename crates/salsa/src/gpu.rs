@@ -31,7 +31,7 @@ enum GpuCommand {
 
 #[derive(clap::Args, Debug)]
 struct Common {
-    /// nvenc, or software (the broker's stand-in, OpenH264).
+    /// nvenc, or software (the broker's stand-in, libaom).
     #[arg(long, default_value = "nvenc", value_parser = ["nvenc", "software"])]
     backend: String,
     /// The CUDA device, 0 to 15 ([gpu] device's range).

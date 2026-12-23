@@ -3410,7 +3410,9 @@ mod tests {
                 audit: state.audit.clone(),
                 budget: None,
                 ledger: None,
-                video: salsa_proto::video::VideoCodec::H264,
+                video: crate::hub::ENCODERS[0],
+                broker: Some(crate::hub::ENCODERS[0]),
+                frame_draws: true,
             },
             crate::hub::Link {
                 events,

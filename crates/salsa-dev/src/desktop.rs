@@ -828,6 +828,7 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
     let mut client = Client::attach(&o.url, o.insecure, &Launch::Open(o.target.clone())).await?;
     client
         .send(&ControlMessage::Open(Open {
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
             target: o.target.clone(),
             egress: o.egress,
             size: o.size,
@@ -1216,7 +1217,7 @@ async fn drop_and_resume(
             display_seq,
             audio: None,
             pack: None,
-            video: None,
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
         })
         .await?;
     let mut deadline = Deadline::after(OPEN_TIMEOUT);
@@ -1292,7 +1293,7 @@ async fn resume_after_loss(
                     display_seq: None,
                     audio: None,
                     pack: None,
-                    video: None,
+                    video: Some(salsa_proto::video::VideoCodecs::ALL),
                 })
                 .await?;
             loop {

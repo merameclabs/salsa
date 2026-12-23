@@ -162,7 +162,7 @@ impl Session {
         open: ToAdapter,
         recording: Option<crate::recording::Plan>,
     ) -> Result<Self, String> {
-        Self::spawn_as(supervisor, plan, open, recording, false).await
+        Self::spawn_as(supervisor, plan, open, recording, false, true).await
     }
 
     /// [`Session::spawn`], and with `lean` an rdp desktop runs as [`SessionClass::Lean`]: its
@@ -173,9 +173,10 @@ impl Session {
         mut open: ToAdapter,
         recording: Option<crate::recording::Plan>,
         lean: bool,
+        broker: bool,
     ) -> Result<Self, String> {
         let class = class_of(&mut open, lean);
-        Self::spawn_in(supervisor, plan, open, recording, class).await
+        Self::spawn_in(supervisor, plan, open, recording, class, broker).await
     }
 
     /// [`Session::spawn_as`] in `class`, with `open` sent as it is. Test connection's rdp
@@ -188,6 +189,7 @@ impl Session {
         mut open: ToAdapter,
         recording: Option<crate::recording::Plan>,
         class: SessionClass,
+        broker: bool,
     ) -> Result<Self, String> {
         let id = session_id();
         use crate::recording::Kind;
@@ -225,9 +227,10 @@ impl Session {
             }
             _ => None,
         };
-        // A person's desktop may be encoded by the GPU broker; an agent's
-        // keeps its own salsa encode.
-        let gpu = class == SessionClass::Full
+        // A person's desktop may be encoded by the GPU broker, where its opener decodes what
+        // that makes (`broker`); an agent's keeps its own salsa encode.
+        let gpu = broker
+            && class == SessionClass::Full
             && matches!(
                 &open,
                 ToAdapter::OpenVnc { agent: false, .. } | ToAdapter::OpenRdp { agent: false, .. }

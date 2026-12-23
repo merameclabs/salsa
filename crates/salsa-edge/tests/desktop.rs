@@ -307,6 +307,7 @@ async fn desktop_viewers_start_at_an_epoch() {
         .unwrap();
     // Over rects.
     a.send(&ControlMessage::Open(Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-vnc".into(),
         egress: Some(Egress::Rects),
         ..Open::default()
@@ -344,7 +345,7 @@ async fn desktop_viewers_start_at_an_epoch() {
         egress: Some(Egress::Rects),
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -407,7 +408,7 @@ async fn desktop_viewers_start_at_an_epoch() {
         display_seq: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -561,6 +562,7 @@ async fn open_target_on(
     shape: bool,
 ) -> (String, String) {
     let open = Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: target.into(),
         egress,
         ..Open::default()
@@ -602,7 +604,7 @@ async fn join(url: &str, session: &str, egress: Option<Egress>) -> (Client, Stri
         egress,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -987,7 +989,7 @@ async fn v_viewers_start_at_a_key_frame() {
         display_seq: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -1319,6 +1321,7 @@ async fn desktop_opens_beyond_the_budget_are_refused_at_capacity() {
         .await
         .unwrap();
     b.send(&ControlMessage::Open(Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-vnc".into(),
         ..Open::default()
     }))
@@ -1341,6 +1344,7 @@ async fn desktop_opens_beyond_the_budget_are_refused_at_capacity() {
     assert_eq!(vnc_spawns(d), 1, "nothing spawned");
     // A lean session takes no place: it opens.
     let lean = Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-rdp".into(),
         egress: Some(Egress::Passthrough),
         ..Open::default()
@@ -1387,6 +1391,7 @@ async fn desktop_opens_beyond_the_budget_are_refused_at_capacity() {
             .await
             .unwrap();
         e.send(&ControlMessage::Open(Open {
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
             target: "dev-vnc".into(),
             ..Open::default()
         }))
@@ -1424,6 +1429,7 @@ async fn a_full_rdp_desktop_opens_lean_when_the_budget_has_no_place() {
             .await
             .unwrap();
         b.send(&ControlMessage::Open(Open {
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
             target: target.into(),
             egress,
             ..Open::default()
@@ -1535,6 +1541,7 @@ async fn a_failed_open_names_the_certificate_the_target_presented() {
             .await
             .unwrap();
         c.send(&ControlMessage::Open(Open {
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
             target: "dev-vnc".into(),
             ..Open::default()
         }))
@@ -1610,7 +1617,7 @@ async fn v_viewers_get_the_current_cursor() {
         display_seq: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -1775,6 +1782,7 @@ async fn sync_reaches_the_adapter_from_the_controller_only() {
         .await
         .unwrap();
     let open = Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-rdp".into(),
         keyboard: Some("de".into()),
         ..Open::default()
@@ -1877,6 +1885,7 @@ async fn desktop_resize_reaches_a_persons_desktop_adapter_from_its_controller_al
         .await
         .unwrap();
     let open = Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-rdp".into(),
         size: Some([2560, 1600]),
         scale: Some(200),
@@ -1985,6 +1994,7 @@ async fn rdp_sessions_refuse_rects() {
         .await
         .unwrap();
     r.send(&ControlMessage::Open(Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-rdp".into(),
         egress: Some(Egress::Rects),
         ..Open::default()
@@ -2022,7 +2032,7 @@ async fn rdp_sessions_refuse_rects() {
         egress: Some(Egress::Rects),
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -2051,7 +2061,7 @@ async fn rdp_sessions_refuse_rects() {
         display_seq: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -2065,7 +2075,7 @@ async fn rdp_sessions_refuse_rects() {
         display_seq: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -2120,6 +2130,7 @@ async fn rdp_openers_that_ask_get_codec_payloads_packed() {
             .await
             .unwrap();
         let open = Open {
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
             target: "dev-rdp".into(),
             egress: Some(Egress::Passthrough),
             pack,
@@ -2240,7 +2251,7 @@ async fn resume_on(client: &mut Client, session: &str, viewer: &str, last_seq: u
             display_seq: None,
             audio: None,
             pack: None,
-            video: None,
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
         })
         .await
         .unwrap();
@@ -2399,7 +2410,7 @@ async fn wt_frames_ride_their_streams() {
         egress: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -2641,7 +2652,7 @@ async fn wt_droppable_access_units_ride_frame_streams() {
         egress: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();
@@ -2869,6 +2880,7 @@ async fn wt_resume_crosses_transports() {
     // A terminal, opened over WebTransport: it uses the main stream alone.
     let mut a = attach(WT, &url, &Launch::Open("dev-ssh".into())).await;
     a.send(&ControlMessage::Open(Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-ssh".into(),
         cols: Some(80),
         rows: Some(24),
@@ -3854,6 +3866,7 @@ async fn clipboard_channel_is_open_for_desktop_sessions_only() {
         .await
         .unwrap();
     t.send(&ControlMessage::Open(Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
         target: "dev-ssh".into(),
         cols: Some(80),
         rows: Some(24),
@@ -4141,7 +4154,7 @@ async fn clipboard_goes_to_the_controller_only() {
         display_seq: None,
         audio: None,
         pack: None,
-        video: None,
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
     })
     .await
     .unwrap();

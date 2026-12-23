@@ -647,8 +647,10 @@ def discover(lint: bool = False, pins: bool = True) -> dict:
     # gives it six workers there, and a change's part of it three.
     # What keeps the whole suite under its timeout as specs are added is e2e.sh's comment: its
     # workers, and tools/checks/e2e-room, which fails when a run of it passes 80% of the timeout.
+    # The whole suite's `video` server is a build with Salsa's own H.264 (web/tests/e2e/global-setup.ts),
+    # which gate 36's step makes; a change's part builds it itself when it runs a test on that server.
     checks.append({"name": "e2e", "run": "bash tools/checks/e2e.sh", "timeout": 2400, "when": "main", "alone": True,
-                   **browser})
+                   **browser, "needs": [*browser["needs"], "36.build.h264"]})
     checks.append({"name": "e2e.changed", "run": "bash tools/checks/e2e.sh changed", "timeout": 1200, "ceiling": 300,
                    **browser})
     known = {c["name"] for c in checks}

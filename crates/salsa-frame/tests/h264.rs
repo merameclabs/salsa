@@ -138,6 +138,40 @@ fn near(got: [u8; 3], want: [u8; 3], by: u8) -> bool {
     got.iter().zip(want).all(|(&g, w)| g.abs_diff(w) <= by)
 }
 
+/// `salsa rdp probe` in a build without the decoder: the views are checked and counted, and
+/// nothing of them is drawn; a stream that doesn't start with an IDR still breaks rule 8.
+#[test]
+fn a_model_that_counts_h264_draws_none_of_it() {
+    let mut e = encoder();
+    let grey = encode(&mut e, &flat(223, 128, 128));
+    let dark = encode(&mut e, &flat(40, 128, 128));
+    let mut m = Model::default();
+    m.count_h264 = true;
+    opened(&mut m, 1);
+    // A P-slice first: rule 8.
+    assert!(
+        frame(
+            &mut m,
+            1,
+            vec![codec(1, CODEC_AVC420, avc420(&[(0, 0, 32, 48)], &dark))]
+        )
+        .is_err()
+    );
+    let mut m = Model::default();
+    m.count_h264 = true;
+    opened(&mut m, 1);
+    for (n, view) in [&grey, &dark].into_iter().enumerate() {
+        frame(
+            &mut m,
+            n as u64 + 1,
+            vec![codec(1, CODEC_AVC420, avc420(&[(0, 0, 32, 48)], view))],
+        )
+        .unwrap();
+    }
+    assert_eq!((m.h264_decoders(), m.h264_views), (0, 2));
+    assert_eq!(pixel(&m, 5, 5), [0, 0, 0], "nothing is drawn");
+}
+
 /// AVC420 and AVC444 payloads decode; only the main view's region rects change the picture; a
 /// P-slice first, or a view that doesn't decode, breaks the rules; an `Epoch` drops the decoders.
 #[test]

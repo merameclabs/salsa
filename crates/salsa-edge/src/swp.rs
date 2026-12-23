@@ -1937,12 +1937,15 @@ impl Conn {
         // The profile and forced Epochs, from the target's readiness data, the
         // server's decoder, the served egress, the class and the client's DPR.
         // The Video profile relays the host's H.264 to the opener's own decoder.
+        let server_h264 = self.state.config.targets.h264_decoder.is_some();
         let (profile, epochs) = hub::rdp_profile(
             readiness.as_ref(),
-            self.state.config.targets.h264_decoder.is_some()
-                && self
-                    .asked_video
+            hub::video_decoders(
+                self.asked_video
                     .contains(salsa_proto::video::VideoCodec::H264),
+                server_h264,
+                lean,
+            ),
             target.kind == TargetKind::Rdp,
             egress,
             false,
@@ -2018,6 +2021,8 @@ impl Conn {
                 // for passthrough on an rdp target.
                 egress,
                 video,
+                broker: hub::broker_codec(self.state.config.targets.nvenc, self.asked_video, video),
+                frame_draws: server_h264 || profile != salsa_ipc::GfxProfile::Video,
                 // A vnc opener that asked for passthrough returns to it on a LAN (Tight's JPEG).
                 asked: open.egress.unwrap_or_default(),
                 lean,

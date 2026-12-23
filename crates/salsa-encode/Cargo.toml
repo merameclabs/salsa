@@ -1,6 +1,6 @@
 [package]
 name = "salsa-encode"
-description = "salsa encode: a desktop session's H.264 encoder (OpenH264), which reads only salsa frame's sealed picture memfd and never parses a byte the target sent"
+description = "salsa encode: a desktop session's video encoder (AV1, with libaom), which reads only salsa frame's sealed picture memfd and never parses a byte the target sent"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -9,13 +9,14 @@ publish.workspace = true
 
 [dependencies]
 nix.workspace = true
-# C inside the encoder's sandbox (D12): OpenH264, built from source. The
-# workspace patches it with vendor/openh264 (the temporal-layer count).
-openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
-# C inside the encoder's sandbox too: libaom's real-time AV1 encoder, built from source, behind
-# vendor/salsa-aom's safe encoder (the workspace forbids unsafe).
+# C inside the encoder's sandbox (D12): libaom's real-time AV1 encoder, built from source,
+# behind vendor/salsa-aom's safe encoder (the workspace forbids unsafe).
 salsa-aom.workspace = true
-# The access units' NAL headers, for an H.264 one's droppability.
+# With the `h264` feature only: OpenH264, built from source. The workspace patches it with
+# vendor/openh264 (the temporal-layer count).
+openh264 = { version = "=0.9.9", default-features = false, features = ["source"], optional = true }
+# An H.264 access unit's NAL headers, for its droppability and its codec string (a parser: no
+# codec).
 salsa-h264.workspace = true
 salsa-ipc.workspace = true
 salsa-sandbox.workspace = true
@@ -26,12 +27,26 @@ tracing-subscriber.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 
 [dev-dependencies]
-# Decoding the watch rung's stream with its upper layers removed: an H.264 one, and an AV1 one
-# (libaom's decoder).
-openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
+# Decoding the watch rung's stream with its upper layers removed: libaom's decoder (and
+# OpenH264's, the `h264` feature's, for an H.264 stream).
 salsa-aom.workspace = true
 # A paused clock for refinement's timing.
 tokio = { workspace = true, features = ["test-util"] }
+
+[features]
+# The H.264 encoder (OpenH264, built from source) beside AV1's, for a session whose opener
+# decodes no AV1. Off in every build Salsa ships: who distributes an H.264 encoder built from
+# source answers for its patent licences (docs/design/display-and-media.md, 7.2).
+h264 = ["dep:openh264"]
+
+# The same tests on H.264's encoder: only a build with it has them.
+[[test]]
+name = "encode_h264"
+required-features = ["h264"]
+
+[[test]]
+name = "cbr_h264"
+required-features = ["h264"]
 
 [lints]
 workspace = true

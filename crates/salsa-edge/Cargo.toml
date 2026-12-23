@@ -55,6 +55,11 @@ zeroize.workspace = true
 zstd.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 
+[features]
+# Salsa's own H.264: `[rdp] h264_decoder` is taken, and a session's V is H.264 for an opener that
+# doesn't decode AV1. For a `salsa` built with its `h264` feature, which no shipped build is.
+h264 = []
+
 [dev-dependencies]
 # The display processes' stand-ins decode what the edge sends them.
 postcard.workspace = true

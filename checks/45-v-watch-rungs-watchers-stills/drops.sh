@@ -5,8 +5,8 @@
 # - While S is congested it misses droppable frames first. On L1T3's watch rung it may then miss
 #   middle-layer frames, after each of which it gets only base-layer frames until the base layer's
 #   next; once it misses a base-layer frame it gets nothing until a key frame. The layers are told
-#   apart by nal_ref_idc (OpenH264's: 3 for the base layer, 1 for the middle, 0 for the top), as
-#   checks/desktop/watch-layers.sh does.
+#   apart by each temporal unit's layer (AV1's temporal id, which probe watch logs as `layer`: 0
+#   for the base layer, 1 for the middle, 2 for the top), as checks/desktop/watch-layers.sh does.
 # - After the stall: a Still (behind), then a VideoConfig and a key frame; S decodes every frame it
 #   got. The dev stats count S's drops and show it live again.
 # - A and B get the same frames, gap for gap, over the whole time; the opener gets no key frame
@@ -59,7 +59,7 @@ jq -s -e '
   | ($s | map(.frame) | map(select(. < $rejoin))) as $got
   | ($a | to_entries | map(.value) | map(select(.frame >= $s[0].frame and .frame < $rejoin)) | map(.frame)) as $sent
   | ($sent - $got) as $missed
-  | def base: $a[tostring] | .key or .ref_idc == 3;
+  | def base: $a[tostring] | .key or .layer == 0;
   # every frame S got before its rejoin is one A got
   ($got - ($a | keys | map(tonumber))) == []
   # it missed some while congested, and the first ones it missed were droppable

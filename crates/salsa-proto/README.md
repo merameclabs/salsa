@@ -87,7 +87,8 @@ a stream of its own, so a desktop's display and video can't hold up the rest.
   the channel's frames go on it, in order, and nothing else does, but for channel 17's frame
   streams. Only the server sends on such channels today.
 - **Frame streams** (channel 17 only): a watcher's droppable access unit on the watch rung (§6c:
-  not a key frame, and every VCL NAL unit with `nal_ref_idc` 0) goes on a unidirectional stream of
+  not a key frame, and one no later access unit refers to: the top temporal layer, which the
+  server's encoder names; in an H.264 stream, every VCL NAL unit has `nal_ref_idc` 0) goes on a unidirectional stream of
   its own, as one `VideoFrame` whose `after` names the frame channel 17's stream carried to the
   slot before it. The server gives frame streams a lower priority than channel 17's stream, and
   **resets** one (`RESET_STREAM`, code 0, with what it hadn't sent of it) that falls behind: once

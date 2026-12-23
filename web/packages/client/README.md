@@ -117,7 +117,7 @@ session's DOM inside `container` and its workers (a terminal's own net worker; a
 display worker and a codec pool). `options` is `{tickets, assets?, transport?}`; `transport` is
 `auto` (the default: WebTransport where it works, else WSS), `webtransport` or `wss`. A desktop's
 `options` also take `egress`, the egress it asks for: `auto` (the default: V, rects where the
-browser can't decode H.264, passthrough for an open in desktop mode, which the gateway serves a
+browser can't decode the server's video codec (AV1), passthrough for an open in desktop mode, which the gateway serves a
 vnc opener only on a LAN; another value reads as it), `v`, `rects` (lossless), `passthrough`, or `stills` (a join's; an open sends V). The
 constructor throws a `TypeError` when `tickets` isn't a function.
 

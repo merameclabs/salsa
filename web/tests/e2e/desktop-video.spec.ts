@@ -13,7 +13,7 @@ import {
 } from './desktop-app-helpers.ts';
 import { type Desktop, desktopFor, env, fileHolds, x11 } from './desktop-helpers.ts';
 
-// Desktops over V: the gateway encodes the desktop as H.264, and the page decodes it with
+// Desktops over V: the gateway encodes the desktop as AV1, and the page decodes it with
 // WebCodecs. V is lossy, so pictures are compared with the X server's by their luma PSNR,
 // not pixel for pixel; `?egress=rects` keeps the lossless stream. A vnc open
 // asks for passthrough in desktop mode, and the loopback is a LAN, where the gateway moves it to
@@ -41,7 +41,7 @@ test('a vnc desktop opens over V, shows egress: v, and takes typing', async ({ p
   const stats = await desktopStats(page);
   expect(stats.egress).toBe('v');
   expect(stats.surface).toEqual([1024, 768]);
-  expect(stats.video?.codec).toMatch(/^avc1\.[0-9a-f]{6}$/);
+  expect(stats.video?.codec).toMatch(/^av01\.0\.\d{2}M\.08$/);
   expect(stats.video?.keyframes).toBeGreaterThanOrEqual(1);
   expect([stats.video?.width, stats.video?.height, stats.video?.pictureWidth, stats.video?.pictureHeight]).toEqual([
     1024, 768, 1024, 768,
@@ -133,13 +133,16 @@ test("the V stream follows the server's resize", async ({ page }) => {
   await psnrAtLeast(page, v, PSNR_DB);
 });
 
-test("a browser without H.264 in WebCodecs falls back to rects", async ({ page }) => {
-  // The page's probe runs on the main thread: this browser now says it can't decode H.264.
+test("a browser without the gateway's video codec in WebCodecs falls back to rects", async ({ page }) => {
+  // The page's probe runs on the main thread: this browser now says it can't decode any codec
+  // (AV1, which the gateway makes, among them).
   await page.addInitScript(() => {
     VideoDecoder.isConfigSupported = () => Promise.resolve({ supported: false } as VideoDecoderSupport);
   });
+  // Asked for V, as a page outside desktop mode asks by default (in it, a vnc open asks for
+  // passthrough, which needs no video codec).
   desktop = await desktopFor(env('SALSA_E2E_STATE'));
-  await openDesktop(page, desktop.target);
+  await openDesktop(page, desktop.target, 'v');
   await egressShown(page, 'rects');
   expect((await desktopStats(page)).video).toBeNull();
   await pixelsEqualXwd(page, desktop.vnc);

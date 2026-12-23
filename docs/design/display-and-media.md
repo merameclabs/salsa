@@ -52,7 +52,7 @@ validates each command before forwarding it.
 |---|---|
 | RDP | ClearCodec, Planar, Progressive (per-tile decoder state), Alpha, Uncompressed, AVC420, AVC444/AVC444v2 (LC 0/1/2) |
 | VNC | zstd-raw, JPEG (Tight passthrough), CopyRect (as `SurfaceToSurface`) |
-| V | H.264 (on its own `video/*` channels) |
+| V | AV1; H.264 from a GPU's NVENC, or a server built with the `h264` feature (on its own `video/*` channels) |
 
 ### 1.2 Rules
 
@@ -367,7 +367,12 @@ without the AVC GPO, after which the host waits for the acks; GNOME Remote Deskt
 
 ---
 
-## 4. H.264 hygiene (passthrough and V)
+## 4. Video hygiene: H.264 (passthrough) and AV1 (V)
+
+Two kinds of video reach a browser's WebCodecs decoder. An RDP host's own AVC goes over
+passthrough: the host encoded it, and the rules for it below (the SPS rewrite, the codec string,
+the IDR check) are about a stream Salsa didn't make. V is Salsa's own, and is AV1 (§7.2). The
+decoder configuration is the same for both.
 
 **Decoder configuration:**
 - `optimizeForLatency: true` is **mandatory**. Firefox's VideoToolbox and WMF paths, and Android
@@ -375,7 +380,7 @@ without the AVC GPO, after which the host waits for the acks; GNOME Remote Deskt
 - Capabilities are probed with `hardwareAcceleration: "prefer-hardware"` and the real dimensions.
   Otherwise Chrome reports software support for any size.
 
-**SPS rewrite (gateway):**
+**SPS rewrite (gateway, a host's H.264):**
 - Set `max_dec_frame_buffering = max_num_ref_frames`.
 - POC type 2: inject `max_num_reorder_frames = 0` unconditionally.
 - POC types 0 and 1: inject it only after monotonic POC has been observed.
@@ -387,28 +392,53 @@ without the AVC GPO, after which the host waits for the acks; GNOME Remote Deskt
 
 **Codec string:** derived from the SPS.
 
+**V's AV1:**
+- A V stream is a sequence of temporal units, one per picture, each sent whole as one access
+  unit, in the low-overhead format (every OBU has its size).
+- A key frame's temporal unit starts with the sequence header, so a decoder can start at any key
+  frame with no out-of-band configuration.
+- No frame is reordered and none is hidden: the encoder has no lookahead and makes no alternate
+  reference frames, so each temporal unit decodes to one picture, shown at once. This is what "no
+  B-frames" is to H.264.
+- The colour is signalled in the sequence header and in `VideoConfig.color`: BT.709 at full range
+  from `salsa encode`, BT.601 at limited range from the GPU broker's software stand-in (§7.2).
+- The codec string is `av01.0.LLM.08`: Main profile, the level the picture's size takes, the main
+  tier, 8 bits. `av01.0.05M.08` at 1280 × 800, `av01.0.08M.08` at 1920 × 1080, `av01.0.12M.08` at
+  3840 × 2160.
+- A temporal layer's unit says its layer in its OBU headers; `salsa encode` also names it to the
+  edge, which drops by that (§7.2).
+
 **Checks:**
-- The gateway verifies that the first frame after an `Epoch` is an IDR. If it isn't, it falls
-  back to ARC.
+- The gateway verifies that the first frame of a host's H.264 after an `Epoch` is an IDR. If it
+  isn't, it falls back to ARC.
 - A decoder-lag probe at startup checks one frame out per frame in, and a watchdog runs after
   that.
 
 > **As built: the Video profile.**
-> - **Who gets Video:** a person's `full` rdp session opened over passthrough, under
->   `[rdp] profile = "video"` with `h264_decoder = "openh264"`. `lean`'s Video waits for a `lean`
->   primary's own `Epoch`s, which Salsa doesn't make yet, and the client's DPR, which
->   comes as `Open.scale` and profiles per target will use.
-> - **"Byte-identical across repeats" means a pure function of the SPS.** OpenH264 gives each IDR a
->   new SPS id, so repeats differ in their ids, and the rewrite adds nothing that changes between
->   them. POC types 0 and 1 get `max_num_reorder_frames = max_num_ref_frames`; injecting 0 once
+> - **Who gets Video:** a person's rdp session opened over passthrough whose host allows AVC
+>   (§7.3, "Classes per target") and whose browser decodes H.264 (`Open.video`). A `lean` session
+>   takes it in any build, where its host's probe also asked for an `Epoch` as Video (§7.3): the
+>   gateway relays the host's H.264 to the browser's own decoder and decodes none of it. A `full`
+>   session takes it only on a server with an H.264 decoder for `salsa frame`: a build with the
+>   cargo feature `h264`, and `[rdp] h264_decoder = "openh264"`. No build Salsa ships has the
+>   feature: there a `full` rdp session takes the Text profile, and the key is refused at config
+>   load.
+> - **"Byte-identical across repeats" means a pure function of the SPS.** An encoder may give
+>   each IDR a new SPS id (OpenH264 does), so repeats differ in their ids, and the rewrite adds
+>   nothing that changes between them. POC types 0 and 1 get `max_num_reorder_frames = max_num_ref_frames`; injecting 0 once
 >   monotonic POC is observed isn't built yet (the interop matrix met POC type 2
 >   alone).
 > - **The IDR check covers each surface's first H.264 frame,** and so every `Epoch`'s. A host that
 >   fails it is reconnected by ARC (§7.3), once before its next IDR; failing again, the session
 >   ends (`target_protocol`).
-> - **`salsa-frame` decodes with OpenH264 built from source,** behind the operator's
->   `h264_decoder`, with FreeRDP's integer BT.709 full-range conversion. libavcodec and hardware
->   decoders come with the GPU work.
+> - **`salsa-frame` decodes a host's H.264 with OpenH264 built from source,** in a build with the
+>   `h264` feature and behind the operator's `h264_decoder`, with FreeRDP's integer BT.709
+>   full-range conversion. A build without the feature has no H.264 decoder: a lean Video
+>   session can't be promoted for a joiner (refused `lean_session`), since `salsa frame` couldn't
+>   draw it; `salsa rdp probe --profile video` still reports whether the host allows AVC and
+>   counts its H.264 views, and draws none of them; and replaying or exporting a recording of a
+>   `full` Video session needs a build with the feature. libavcodec and hardware decoders come
+>   with the GPU work.
 > - **The browser loses its picture** (V in `full`) when a decoder fails or gives no picture within
 >   a second. It reports the lag; a lagging decoder's fallback, with S2, isn't decided yet.
 
@@ -536,10 +566,14 @@ leads to the terminal path.
 
 **Decoders:** pinned, pure-Rust codecs (ClearCodec, Planar, Progressive, RLE, RFX, NSCodec).
 
-**H.264, needed only for the Video profile or legacy AVC:**
+**H.264, needed only for a `full` session's Video profile or legacy AVC:**
 - libavcodec in the sandbox, with the operator accepting the patent terms, or a hardware decoder;
 - Cisco's OpenH264 binary only if it passes T8 on AVC444v2 (some versions produced artifacts);
 - otherwise the session is forced onto the Text profile.
+
+> **As built.** OpenH264 compiled from source, only in a build with the cargo feature `h264` and
+> under `[rdp] h264_decoder = "openh264"` (§4). A build without the feature, which is every build
+> Salsa ships, has no H.264 decoder, and its `full` rdp sessions take the Text profile.
 
 **Memory:**
 - Progressive tiles are allocated **lazily**, and their coefficients are freed after the final
@@ -569,25 +603,74 @@ input away from encoder state.
   - Per-session memfds are sealed.
   - Surfaces are zeroed on reassignment.
   - The broker parses only its own fixed-format IPC.
-- **`salsa-encode`:** a software encoder process, one per session. OpenH264 in camera real-time
-  mode, or libvpx VP9 for air-gapped sites where clients can decode it.
+- **`salsa-encode`:** a software encoder process, one per session. AV1, with libaom's real-time
+  encoder and its screen-content tools.
 
 **Encoder settings:**
-- H.264 High with CABAC (hardware), no B-frames, infinite GOP;
-- low-delay CBR with a 1–2-frame VBV, and an IDR size cap;
+- AV1 Main, 8 bit (software); H.264 High with CABAC (NVENC); no reordered frames, infinite GOP;
+- low-delay CBR with a 1–2-frame VBV, and a key-frame size cap;
 - a low-QP refinement pass once content goes static;
 - no refinement where the access unit already shows each changed block within 48 dB (an MSE
   of 1);
-- OpenH264 is given only what changed: the stream's reference (its last reference access unit,
-  decoded in `salsa encode`) outside the 16 × 16 blocks that changed since refinement last settled
-  them, so an unchanged noisy area (a dithered wallpaper) isn't coded again in every access unit
-  at the rate control's low QP (`salsa-encode`'s `shown.rs`); up to 2560 × 1600, since the
-  decoder holds about as much as the encoder (94 MB at 4K), and a larger picture is encoded whole;
+- the encoder is given only what changed: the stream's reference (what its last reference access
+  unit decodes to, which is the encoder's own reconstruction of it) outside the 16 × 16 blocks
+  that changed since refinement last settled them, so an unchanged noisy area (a dithered
+  wallpaper) isn't coded again in every access unit at the rate control's low QP
+  (`salsa-encode`'s `shown.rs`); at any picture size, since no decoder runs beside the encoder;
 - text nobody is typing at goes at most 15 times a second on the opener's stream, and nothing
   else is paced: `salsa encode` tells text from a video's frames by the brightness steps between
   neighbouring pixels of what changed (`salsa-encode`'s `look.rs`: text is edges close together,
   a video small steps nearly everywhere), so a video keeps the frame rate the desktop draws;
 - font smoothing turned off for V-first and `strict` sessions, which reduces 4:2:0 fringes.
+
+> **As built: the encoder.**
+> - **libaom 3.15.3,** compiled from source by the `libaom-sys` crate (0.18.1; CMake, and nasm
+>   on x86_64) into the `salsa` binary. The workspace forbids `unsafe`, so the calls into libaom
+>   are in `vendor/salsa-aom`, outside it, which gives `salsa encode` a safe encoder
+>   (`vendor/salsa-aom/SALSA.md`).
+> - **Its settings** (`salsa-encode`'s `av1.rs`): real-time usage at `cpu-used` 10, screen-content
+>   tuning with the palette tool on and intra block copy off, no lookahead, no dropped frames, key
+>   frames only when asked. One thread for a small picture, two from 250,000 pixels, four from
+>   2.5 million. The native rung is one layer; the watch rung three temporal layers (L1T3).
+> - **The stream:** §4's. The codec string is `av01.0.LLM.08`, the level from the picture's size.
+>   The colour is BT.709 at full range.
+> - **One codec a session:** the server's first choice among those its opener's browser decodes
+>   (`Open.video`: `av1`, `vp9`, `h264`; without the field, `h264` alone, an older client). A
+>   server makes `av1`. A viewer that would get V and can't decode the session's codec gets
+>   `rects` (lossless), or `stills` of an rdp desktop or on a live view; an rdp `Open` that asks
+>   for `v` with no codec the server makes is refused `egress_unsupported` (the web client asks
+>   for passthrough on rdp in desktop mode).
+> - **H.264 is a cargo feature, off by default:** `cargo build -p salsa --features h264` compiles
+>   OpenH264 from source (the `openh264` crate, vendored for three settings:
+>   `vendor/openh264/SALSA.md`) as a second encoder in `salsa encode` and the broker's stand-in,
+>   and as `salsa frame`'s H.264 decoder (§4). Such a server makes `h264` for an opener that
+>   doesn't decode `av1`. `just release`, the container image, the quick-start bundle and the CI
+>   release build without it.
+> - **Not built:** a VP9 encoder (libvpx), for browsers that decode no AV1 (Safari on a device
+>   with no hardware AV1 decoder: §8.1). The wire and the web client's probe have `vp9` already.
+
+> **Why AV1: measurements.** Encoders were compared on synthetic desktop scenes at 1280 × 800,
+> at real-time settings, against OpenH264 (Constrained Baseline, as Salsa configured it).
+>
+> | | libaom AV1 | OpenH264 |
+> |---|---|---|
+> | Bits for the same PSNR: text (typing, scrolling a terminal or a document) | 9–13% | 100% |
+> | Bits for the same PSNR: window drags, video | about 50% | 100% |
+> | A scroll at a fixed 500 kbit/s | 51.7 dB | 31.9 dB |
+> | A key frame at 1280 × 800, one core | about 30 ms (20 on two threads, 16 on four) | 13 ms |
+> | Later access units | 1–3 ms | |
+> | `salsa encode` resident, 1280 × 800 native | 62 MB | 46 MB |
+> | 1080p, native and watch | 178 MB | 155 MB |
+> | 4K, native and watch | 422 MB | 231 MB |
+>
+> - **Decode:** 0.7–2.2 ms a frame in Chromium's software decoder. Chromium and Firefox decode
+>   AV1, VP9 and VP8; Playwright's Firefox build has no H.264. Safari decodes AV1 only where the
+>   device has a hardware AV1 decoder.
+> - **The build:** libaom adds about 6.4 MB to the `salsa` binary and about 68 s to a clean build.
+> - **Passed over as the first codec:** VP9 with libvpx, which every current browser decodes,
+>   and which is less efficient on screen content than AV1 with its palette tool: it is the
+>   planned fallback. VP8 has no screen-content tools. SVT-AV1 and rav1e have no real-time
+>   screen-content mode comparable to libaom's at these latencies.
 
 **Rungs:**
 - **`native`:** a primary on V always gets its **own** encoder.
@@ -595,25 +678,24 @@ input away from encoder state.
   per viewer at egress, and droppable layers ride per-frame QUIC streams on WebTransport.
 
 **Joins:**
-- at most one join IDR per rung every 2 s;
+- at most one join key frame per rung every 2 s;
 - the joiner sees an immediate still from `salsa-frame` while it waits;
-- intra refresh can't serve joins, because Chromium requires key chunks to be IDRs.
+- intra refresh can't serve joins, because a WebCodecs decoder starts only at a key frame.
 
 > **As built: the watch rungs.**
 > - **Two rungs in one `salsa encode`:** `native` (the opener's own, 3840 × 2160 box, every
 >   picture, one layer) and `watch` (1920 × 1080 box by whole factors, at most 30 access units a
 >   second, 15 at `half_rate`). Frame numbers count both rungs.
-> - **L1T2 by a vendored crate:** the `openh264` crate fixes the temporal-layer count at 1 and the
->   workspace forbids `unsafe`, so `vendor/openh264` (0.9.9 plus a `temporal_layers` setting) is
->   taken through `[patch.crates-io]`. OpenH264 writes the upper layer with `nal_ref_idc` 0, and the
->   edge reads droppability from the NAL headers alone.
-> - **L1T3 later:** three layers on `salsa encode`'s
->   watch rung (NVENC's stays at two until a GPU shows its third), each access unit's layer named
->   by `salsa encode` (`FromEncode::Frame`'s `layer`, OpenH264's `uiTemporalId`). A watcher queued
->   128 KiB misses the middle layer too, and every upper-layer access unit after it until the base
->   layer's next, which refers to none of them; only a base-layer one at 256 KiB makes it `behind`.
->   Its decoder takes the gaps in `frame_num` (the SPS allows them): Chromium's and Firefox's
->   WebCodecs decode the stream so, each picture as the whole stream's.
+> - **L1T3:** three temporal layers on `salsa encode`'s watch rung, by libaom's SVC settings
+>   (NVENC's stays at two until a GPU shows its third). Each access unit's layer, and whether any
+>   later one refers to it, are named by `salsa encode` (`FromEncode::Frame`'s `layer` and
+>   `droppable`): the edge parses no access unit to drop one. The top layer is droppable. A
+>   watcher queued 128 KiB misses the middle layer too, and every upper-layer access unit after
+>   it until the base layer's next, which refers to none of them; only a base-layer one at
+>   256 KiB makes it `behind`. An AV1 decoder misses nothing it refers to, and decodes what is
+>   left as the whole stream. (An H.264 stream, NVENC's or an `h264` build's, writes its
+>   droppable layer with `nal_ref_idc` 0, and its decoder takes the gaps in `frame_num`, which
+>   the SPS allows.)
 > - **Drops before the queue:** a watcher's droppable access units are skipped while its queue
 >   is at 64 KiB or more; any other skipped access unit makes it `behind` until it drains, then it
 >   rejoins with a still and a key frame. No watcher holds the watch rung. Per-frame QUIC streams
@@ -651,7 +733,7 @@ input away from encoder state.
 >   edge sent, 1 to 2: with no input `salsa encode` sends 15 a second of text, so half its target);
 >   150 kbit/s to 16 Mbit/s. `salsa encode` hears it as
 >   `ToEncode::Rate` when it moved 5%, takes at most the bitrate rule's (8 Mbit/s per 1080p of picture, from 1 to 16), and retargets as it goes,
->   with no IDR (OpenH264 through the vendored crate's `set_bitrate`; NVENC's reconfigure).
+>   with no key frame (libaom's `aom_codec_enc_config_set`; NVENC's reconfigure).
 > - **Encoder input dropped first:** for 2 s after an overuse the bytes in flight (sent, not yet
 >   received) stay within the arriving rate × (the least round trip + 66 ms; the least of 10 s,
 >   kept while the smoothed queue delay is over 40 ms, since no round trip measures the path's
@@ -665,15 +747,15 @@ input away from encoder state.
 >   each coded, the first at least 2.7 s old, at least 8 of them) at 44 or more takes the next
 >   step: every picture, then at most 15 a second (text's pace already), then 15 of a picture
 >   fitted into half the full one's box (a quarter of the pixels; a new stream, its `Config` and
->   an IDR, which the edge and the page take as a resize's; the bitrate rule, and so the
+>   a key frame, which the edge and the page take as a resize's; the bitrate rule, and so the
 >   constraint, stay the full picture's). Each step waits 3 s. Back one step when the window's
 >   QP plus the model's cost of it (6 × log2 of the pictures a second gained, 12 for the
 >   pixels) is at most 40; a step back taken down again within 6 s doubles the next one's wait,
 >   to 24 s. A rate at the rule or over it, or none, is every picture of the full picture at
 >   once. Passed over: a step at 10 a second: `desktop.cbr.links`'s page,
 >   back every 2 s, then saw under its 8 a second, and half the pixels gain twice what a third
->   fewer pictures do. The encoder is still made for 30 a second: OpenH264 picks the stream's
->   level from it, and one made for 10 refused a higher bitrate later. On the CBR's test desktop
+>   fewer pictures do. The encoder is still made for 30 a second. The steps' numbers
+>   were measured with OpenH264, before AV1: on the CBR's test desktop
 >   (dense text over a noisy wallpaper, 1024 × 768) scrolling at 300 kbit/s the QP was 51 at 30
 >   and 15 a second (a scroll further apart costs more), and 42.8 halved; at 2.5 Mbit/s the full
 >   picture came back, a step at a time. The stats: `video.encode.rungs.native.constraint`.
@@ -717,26 +799,39 @@ input away from encoder state.
 >   would lower every other's picture. The edge's queue (64 KiB and on) still drops for a page
 >   that sends no `VideoReceived`, or a link that falls faster than this follows.
 > - **The encoder's CBR** (`salsa-encode`'s `cbr.rs`):
->   while the edge's rate is under the bitrate rule's, `salsa encode` picks each access unit's QP and
->   OpenH264 codes it with its rate control off (the vendored crate's `set_fixed_qp`, live, no
->   IDR), because OpenH264's own can't hold an access unit to a slow link (key frames stop at QP
->   40; a frame's QP moves at most 4 from the last). The VBV is two intervals at the edge's rate:
->   a content access unit targets an interval less half of what is queued on such a link (with a
->   credit of an interval, so the stream makes its rate on average), a key frame a quarter second
->   of it and is coded again over 1.5 times that, and a refinement waits for the queue to drain
->   and goes as far under the QP shown as 100 ms of the link pays for (one to four steps; one it
->   doesn't pay for while the model puts it within 150 ms, and refinement ends there: a step of
->   the whole picture costs more the finer it is). Each kind's bytes come from a model learnt
->   from the last ones, those OpenH264's rate control picked included (its average QP, from its
->   statistics): `k × pixels × 2^(-QP/6)`, a content access unit's pixels the damage's, the first
->   after a refinement costed as a key frame, and a refinement's `k × pixels × (2^(-QP/6) -
->   2^(-shown/6))`, learnt afresh by each run of refinements (its `k` was several times as much
->   at QP 46 as at QP 23, so the last run's finest steps misled the next one's first), and
->   checked against the rate in force as each refinement goes; a content QP falls at most 3 a
->   frame. Once the CBR runs the encoder it keeps it over the rule (at the rule's rate) until a
->   key frame's new encoder: OpenH264's rate control would take up from the state it had before
->   (its QP then, moved at most 4 a frame), with frames of 6 to 15 intervals. Dropping the encoder's input stays the window's, above: it reads
->   the real link, where the edge's rate is an estimate under it.
+>   `salsa encode` picks every access unit's QP and libaom codes it at that quantizer
+>   (`AV1E_SET_QUANTIZER_ONE_PASS`, live, no key frame); libaom's own rate control is not used.
+>   The CBR holds the stream to the edge's rate while that is under the bitrate rule's, and to the
+>   rule's rate otherwise. QPs are counted on H.264's scale, 0 to 51, on which the quantizer's
+>   step doubles every 6, and mapped to the nearest of libaom's 64 quantizers (`av1.rs`), so the
+>   models, the constraint's thresholds and the stats read the same whatever the codec. The VBV
+>   is two intervals at the rate: a content access unit targets an interval less half of what is
+>   queued on such a link (with a credit of an interval, so the stream makes its rate on
+>   average), and a key frame a quarter second of it, coded again over 1.5 times that. Each
+>   kind's bytes come from a model learnt from the last ones: `k × pixels × 2^(-QP/6)`, a content
+>   access unit's pixels the damage's, the first after a refinement costed as a key frame; a
+>   content QP falls at most 3 a frame. libaom's bytes fall far less with the QP on text than the
+>   model says (a 1280 × 800 desktop's key frame: 57 kB at QP 25, 42 at 38, 27 at 50), so the
+>   first guesses are a middling QP's and the model learns from the first key frame. Dropping the
+>   encoder's input stays the window's, above: it reads the real link, where the edge's rate is
+>   an estimate under it.
+> - **Refinement of a still screen:** a refinement waits for the queue to drain. libaom codes
+>   nothing for a small QP step: a picture coded again a few QPs finer is skipped whole (what the
+>   coarser quantizer left is under the finer one's threshold), and only from about 9 QPs finer
+>   is it coded. A step that long of a whole picture is more than a slow link's refinement may
+>   take (a 1024 × 768 desktop's from QP 26 to 18: 89 kB). So a one-layer stream is sharpened a
+>   band at a time: each refinement codes as many of the changed 16 × 16 blocks as 100 ms of the
+>   link pays for, straight at the finest QP (12 at the rule's rate, 18 under it), and libaom is
+>   told through its active map to code those blocks and skip the rest; a band coded is settled.
+>   An access unit for new content likewise codes only the blocks that changed. A layered stream
+>   (the watch rung) uses no active map, since which blocks an access unit must code depends on
+>   which earlier one it refers to: its refinements are the whole picture's, 9 to 18 QPs finer
+>   at a time, with a model of the form `k × pixels × (2^(-QP/6) - 2^(-shown/6))`.
+> - **In a build with the `h264` feature,** an H.264 stream keeps the scheme OpenH264 was given:
+>   its own rate control picks the QPs at the bitrate rule's rate, and under it the CBR does
+>   (OpenH264's key frames stop at QP 40, and a frame's QP moves at most 4 from the last, which
+>   can't hold an access unit to a slow link), keeping the encoder until a key frame's new one;
+>   a still picture is refined whole, one to four QPs at a time, which OpenH264 codes.
 > - **WSS's delivery** follows the same rate (`transport.md` §3): chunks of the native rung's target × 2 ms, the socket's unsent bytes at
 >   × 5 ms, and channels 0–15 ahead of the video.
 
@@ -748,7 +843,12 @@ Firefox can't measure it.
 > - **One broker per GPU** (`salsa broker`), started by the supervisor when the config has
 >   `[gpu]`, encoding people's desktops (`Spawn.gpu`) up to `[gpu] sessions`; agents' desktops,
 >   the overflow, a missing GPU or driver, and every desktop after the broker dies keep their own
->   `salsa encode`. Each attached session is served as `salsa encode` serves one, from the same
+>   `salsa encode`.
+> - **The codec:** NVENC makes H.264 (NVENC's AV1 is future work), so with `[gpu] backend =
+>   "nvenc"` the broker takes a person's desktop only when its opener's browser decodes H.264
+>   (`Open.video`); any other keeps its own `salsa encode`, which makes AV1. The software
+>   stand-in (`--dev` only) makes what `salsa encode` would, AV1 with libaom, as BT.601 at
+>   limited range, which is NVENC's colour. Each attached session is served as `salsa encode` serves one, from the same
 >   `Stream` logic (a backend seam in `salsa-encode`), on a thread of its own.
 > - **Surfaces:** fixed classes (1280 × 800 to 3840 × 2400, landscape and portrait), the rung's
 >   picture in NVENC's ABGR layout (`salsa frame`'s RGBA bytes), in device memory, registered with
@@ -760,7 +860,10 @@ Firefox can't measure it.
 >   says matrix 6 and limited range, and V's `VideoConfig` gains `color` (`bt601-limited`), which
 >   the page's decoders honour. A kernel of Salsa's own for BT.709 at full range would need
 >   `unsafe` to launch (not built yet, and only if a cost shows). The L4 confirmed it: `salsa gpu
->   check`'s patches decode within 0.9 of their source as BT.601 at limited range.
+>   check`'s patches decode within 0.9 of their source as BT.601 at limited range. (`salsa gpu
+>   check` decodes NVENC's H.264 only in a build with the `h264` feature. Without it, its
+>   `colour` check reports the VUI and says the picture was not decoded, and its `layers` check
+>   doesn't decode the base layer. The stand-in's AV1 is decoded in every build.)
 > - **NVENC's settings:** H.264 High, CABAC, the preset (`p1` by default, S9's), ultra-low-latency
 >   tuning, no B-frames, an infinite GOP, CBR at the bitrate rule's rate with a one-frame VBV and the
 >   QP floor, the SPS and PPS before each IDR, one slice, no AUD or SEI; two temporal layers on the
@@ -791,7 +894,7 @@ Firefox can't measure it.
     - a client-mode change;
     - the tab being hidden for more than 60 s.
   - **What happens:**
-    - V starts with an IDR from the current state;
+    - V starts with a key frame from the current state;
     - the adapter keeps logging the primary's passthrough commands in its replay buffer
       (min(1 MB, 30 s)).
 - **V → passthrough:**
@@ -861,14 +964,16 @@ Firefox can't measure it.
 > **Classes per target, from stored readiness data.** `salsa rdp probe` stores what it found
 > of a target's host (for the address probed): whether a Video probe found AVC allowed and H.264
 > sent, and whether an `--epoch` re-advertise reset in-channel, asked as Text and as Video. A
-> person's session reads it at its open: Video for a `full` passthrough opener on a server with a
-> decoder when the host allows AVC and either sent H.264 or the client's `Open.scale` is 200 or
+> person's session reads it at its open: Video for a `full` passthrough opener whose browser decodes
+> H.264, on a server with a decoder (`[rdp] h264_decoder`, in a build with the `h264` feature: §4),
+> when the host allows AVC and either sent H.264 or the client's `Open.scale` is 200 or
 > more (PLAN §5.2's DPR); forced `Epoch`s when the host reset as the session's profile. A target's
 > class (`full` or `lean`) is a setting of its own. `[rdp] class`, `profile` and `epochs` are gone.
 
 > **Promotion for a joiner, and demotion.** A lean session admits a joiner
 > when its host makes an `Epoch` when asked, in-channel or by ARC (its target's stored readiness,
-> as for forced `Epoch`s) and no `NewEpoch` of the session was refused. The first joiner takes a place in the frame budget (none
+> as for forced `Epoch`s), no `NewEpoch` of the session was refused, and `salsa frame` can draw its
+> stream: a Video session on a server with no H.264 decoder (§4) admits none, refused `lean_session`. The first joiner takes a place in the frame budget (none
 > left: the join is refused `at_capacity`), and the supervisor starts the session's display
 > processes (`SpawnDisplay`); the hub then asks the adapter for an `Epoch`, and `salsa frame` gets
 > the display stream from it. The joiner is a V viewer as any, owed a still of `salsa frame`'s first
@@ -897,7 +1002,8 @@ Firefox can't measure it.
 > unanswered `NewEpoch` ends the session `display_lost`; elsewhere a lost picture still ends it so,
 > and a resume that can't continue is refused `lean_session`, where its host was never asked for an
 > `Epoch`; where it doesn't reset, the `Epoch` is an ARC reconnect's. A lean session
-> takes the Video profile by `full`'s rule where its host's probe also asked for an `Epoch` as Video: back from away (its
+> takes the Video profile by `full`'s rule, but that it needs no decoder on the server (the browser
+> decodes the host's H.264, and the gateway none of it), where its host's probe also asked for an `Epoch` as Video: back from away (its
 > page closed its H.264 decoders), its stream goes on, numbered as before, from an `Epoch` it asks
 > for. A promoted lean session's opener takes the same way back.
 
@@ -962,8 +1068,8 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
 
 - **Display checkpoints:** zstd-compressed surface snapshots, deduplicated by tile hash. Used for
   visual seek and thumbnails. They are **not** decoder restart points.
-- **Audit track:** for `full`/`strict` sessions, by policy. A low-fps H.264 stream (2–5 fps) with an
-  IDR every 60 s, encoded from `salsa-frame`. It gives auditors seekable MP4.
+- **Audit track:** for `full`/`strict` sessions, by policy. A low-fps video stream (2–5 fps) with a
+  key frame every 60 s, encoded from `salsa-frame`. It gives auditors seekable MP4.
 - **Forensic replay** uses the raw source recording, decoded from the last `Epoch` in a sandboxed
   batch worker. That is slow seek by design.
 
@@ -985,17 +1091,22 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
 
 > **The audit track: built, off by default.** `[recording] audit_track =
 > true` asks each full desktop's `salsa frame` for the track (`ToFrame::Audit`). It samples its own
-> picture on a half-second grid with the encoder `salsa replay` uses (OpenH264, a quarter of the
-> bitrate rule), sending a picture only when it changed and an IDR each minute, fitted into
-> 1920 × 1080; the edge records each sample as an `audit` record (kind 36), so it is sealed, chained
+> picture on a half-second grid with the encoder `salsa replay` uses (AV1, `salsa encode`'s libaom,
+> a quarter of the bitrate rule), sending a picture only when it changed and a key frame each
+> minute, fitted into 1920 × 1080; the edge records each sample as an `audit` record (kind 36), so it is sealed, chained
 > and anchored with the raw stream. `recording_video` and `salsa recording export --format mp4`
 > mux the track at once when it is whole (sized within 5 s of the first `FrameEnd`, once; no gap
 > over 70 s; no lost records; not stopped), and replay the raw stream otherwise. Lean sessions have
 > no `salsa frame` and record none.
-> - **Its cost (S7, a 7-core arm64 VM, 1080p office content with a V viewer):** salsa frame's CPU 1.6 % of
+> - **Its codec:** the MP4's sample entry is `av01` with an `av1C`, and its brand `av01`. The
+>   track's size record names the codec in a fifth byte (1 is AV1); a record of four bytes is
+>   H.264's, as every recording made before AV1 has it. Such a track, `avc1` in the MP4, still
+>   exports and plays: muxing decodes nothing.
+> - **Its cost, measured while the track was H.264, with OpenH264** (S7, a 7-core arm64 VM, 1080p office content with a V viewer): salsa frame's CPU 1.6 % of
 >   a core (0.1 % without), its PSS plus memfd 48.8 MB (about 20 MB without), the track 86 kbit/s
 >   (`office_audit`). On a Progressive session the same encoder took salsa frame from 52 MB to 81 MB,
->   past T5f's 60 MB: an OpenH264 encoder at 1080p is about 30 MB wherever it runs. So the policy
+>   past T5f's 60 MB: an OpenH264 encoder at 1080p is about 30 MB wherever it runs, and libaom's
+>   holds more (§7.2's measurements). So the policy
 >   is off by default; making it small enough to be on (a smaller box, or the encoder in `salsa
 >   encode`, whose PSS has room for one) is open.
 
@@ -1008,13 +1119,22 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
 | Mode | Needs | Gets |
 |---|---|---|
 | desktop | WebGL2, WebCodecs, WASM | passthrough or V |
-| basic | WebCodecs; WebGL2 or Canvas2D | V only. Canvas2D `drawImage(VideoFrame)` is capped at 1080p30 without a GPU. VDI admins can be pointed at the temporary `EnableUnsafeSwiftShader` policy |
+| basic | WebCodecs with an AV1 decoder; WebGL2 or Canvas2D | V only. Canvas2D `drawImage(VideoFrame)` is capped at 1080p30 without a GPU. VDI admins can be pointed at the temporary `EnableUnsafeSwiftShader` policy |
 | lite | JS only: no WASM, no workers | V via WebCodecs on the main thread, or stills via `createImageBitmap`. For MCP Apps iframes and embeds |
 
 > **As built.** The lite mode is the MCP Apps live view: one HTML
 > file with its script and styles inline, over WSS only (`/swp/live`, `client_mode` `lite`), V
 > decoded by a `VideoDecoder` on the iframe's main thread, and stills (`stills` egress) where
 > `VideoDecoder` is missing.
+
+> **V needs an AV1 decoder.** The web client probes `VideoDecoder.isConfigSupported` for AV1
+> (`av01`), VP9 and H.264, and names what it decodes in `Open.video` (§7.2). Chromium and Firefox
+> decode AV1 in software and in hardware. Safari decodes AV1 only where the device has a hardware
+> AV1 decoder: Apple's M3 and later, iPhone 15 Pro and later. A VP9 fallback is planned and not
+> built; the server makes no VP9 yet. Until it is, a browser without AV1 gets `rects` for a vnc
+> desktop (lossless, more bytes on a busy screen) and passthrough for an rdp one in desktop mode;
+> as a watcher of an rdp desktop it gets stills. A server built with the `h264` feature serves
+> such an opener H.264.
 
 ### 8.2 Threads
 
@@ -1071,8 +1191,8 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
   main thread. Multi-session dashboards use stills on 2D canvases.
 - **Memory:** budgeted per device class, including Progressive state, on which iOS is
   conservative.
-- **Pixels:** remote resolution is capped by H.264 level limits (Level 5.2 is 4096×2304) and by
-  host encode cost. Anything larger is scaled on the client.
+- **Pixels:** remote resolution is capped by the codec's level limits (H.264's Level 5.2 is
+  4096×2304; V's AV1 pictures are fitted into 3840 × 2160, §7.2) and by host encode cost. Anything larger is scaled on the client.
 
 ---
 

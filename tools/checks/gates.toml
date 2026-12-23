@@ -316,6 +316,10 @@ areas = ["records"]
 [lines."49.s9.record"]
 areas = ["records"]
 
+[lines."desktop.h264.feature"]
+build = false  # cargo tree, the justfile and the build scripts
+areas = ["core", "shared"]  # Cargo.toml and Cargo.lock, the justfile
+
 [lines."desktop.t9.record"]
 areas = ["records"]
 
@@ -553,6 +557,8 @@ lines = [
   "35.pt.returns",  # 52 s
   "36.probe.h264",  # 28 s
   "36.pt.h264",  # 47 s
+  "36.s1.fixtures.h264",  # the hosts' AVC fixtures on the build with Salsa's own H.264
+  "36.rust.h264",  # the Rust tests of the build with Salsa's own H.264: a second build of them
   "37.kb.layouts",  # 82 s
   "37.kb.sync",  # 25 s
   "38.audio.rdp",  # 27 s
@@ -788,7 +794,13 @@ build = false
 "35.e2e.required" = { needs = ["00.web.install"] }
 "35.swp.vector-cases" = { build = false }
 "35.swp.vectors" = { build = false }
+"36.build.h264" = { needs = ["00.web.build"] }  # salsa-web embeds web/dist
 "36.e2e.required" = { needs = ["00.web.install"] }
+"36.probe.h264" = { needs = ["36.build.h264"] }
+"36.pt.h264" = { needs = ["36.build.h264"] }
+"36.pt_h264" = { needs = ["36.build.h264"] }
+"36.rust.h264" = { needs = ["36.build.h264"] }
+"36.s1.fixtures.h264" = { needs = ["36.build.h264"], areas = ["records"] }
 "36.swp.vector-cases" = { build = false }
 "36.swp.vectors" = { build = false }
 "37.e2e.required" = { needs = ["00.web.install"] }

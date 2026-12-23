@@ -34,7 +34,7 @@ AG=$(sid_of "$H")
 wait_for 5 encode_of "$AG" || fail "the agent's desktop $AG has no 'salsa encode' of its own"
 ! log_has 'display attached' "$(regex_quote "$AG")" || fail "the agent's desktop $AG was attached to the broker"
 stats_at ag1 "$AG"
-enc ag1 '.encoder.kind == "process" and .encoder.backend == "openh264" and .color == "bt709-full"' ||
+enc ag1 '.encoder.kind == "process" and .encoder.backend == "libaom" and .color == "bt709-full"' ||
   fail "the agent's desktop's encoder stats: $(jq -c .video.encode "$W/ag1.json" | head -c 600)"
 echo "ok: an agent's desktop keeps its own salsa encode"
 

@@ -56,6 +56,102 @@ pub fn codec_string(geometry: &Geometry) -> String {
     format!("av01.0.{level:02}M.08")
 }
 
+/// AV1's OBU types.
+pub mod obu {
+    pub const SEQUENCE_HEADER: u8 = 1;
+    pub const TEMPORAL_DELIMITER: u8 = 2;
+    pub const FRAME_HEADER: u8 = 3;
+    pub const TILE_GROUP: u8 = 4;
+    pub const FRAME: u8 = 6;
+}
+
+/// One OBU of a temporal unit: its type, its temporal layer if its header says one, and its
+/// payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Obu<'a> {
+    pub kind: u8,
+    pub layer: Option<u8>,
+    pub payload: &'a [u8],
+}
+
+/// The OBUs of an AV1 temporal unit in the low-overhead format (each has its size), for the
+/// tools that check a stream: `salsa gpu check` and `salsa-dev`.
+pub fn obus(mut data: &[u8]) -> Result<Vec<Obu<'_>>, String> {
+    let mut out = Vec::new();
+    while let Some((&header, rest)) = data.split_first() {
+        if header & 0x80 != 0 {
+            return Err("an OBU whose forbidden bit is set".into());
+        }
+        if header & 0x02 == 0 {
+            return Err("an OBU without its size".into());
+        }
+        let (layer, mut rest) = if header & 0x04 != 0 {
+            let (&extension, rest) = rest.split_first().ok_or("an OBU cut short")?;
+            (Some(extension >> 5), rest)
+        } else {
+            (None, rest)
+        };
+        let mut size = 0usize;
+        for i in 0..8 {
+            let (&byte, after) = rest.split_first().ok_or("an OBU cut short")?;
+            rest = after;
+            size |= usize::from(byte & 0x7F) << (7 * i);
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        let payload = rest.get(..size).ok_or("an OBU cut short")?;
+        out.push(Obu {
+            kind: (header >> 3) & 0x0F,
+            layer,
+            payload,
+        });
+        data = &rest[size..];
+    }
+    Ok(out)
+}
+
+/// A temporal unit's temporal layer: its frame's OBU's, 0 where no header says one (a stream of
+/// one layer).
+pub fn layer_of(unit: &[u8]) -> u8 {
+    obus(unit)
+        .ok()
+        .and_then(|obus| {
+            obus.iter()
+                .find(|o| [obu::FRAME, obu::FRAME_HEADER].contains(&o.kind))
+                .and_then(|o| o.layer)
+        })
+        .unwrap_or(0)
+}
+
+/// The temporal layers of the stream a key frame's temporal unit starts: those of its sequence
+/// header's first operating point, which is every layer. `None` without a sequence header, or
+/// with one that carries timing information (libaom's doesn't).
+pub fn layers_of(unit: &[u8]) -> Option<u8> {
+    let obus = obus(unit).ok()?;
+    let header = obus
+        .iter()
+        .find(|o| o.kind == obu::SEQUENCE_HEADER)?
+        .payload;
+    let bits = u32::from_be_bytes([
+        *header.first()?,
+        *header.get(1)?,
+        *header.get(2)?,
+        *header.get(3)?,
+    ]);
+    // seq_profile (3), still_picture, reduced_still_picture_header, timing_info_present_flag,
+    // initial_display_delay_present_flag, operating_points_cnt_minus_1 (5), then the first
+    // operating_point_idc (12), whose low 8 bits are its temporal layers.
+    if bits & (1 << 27) != 0 {
+        return Some(1);
+    }
+    if bits & (1 << 26) != 0 {
+        return None;
+    }
+    let idc = (bits >> 8) & 0xFFF;
+    Some(((idc & 0xFF).count_ones() as u8).max(1))
+}
+
 /// A libaom encoder for one geometry.
 pub struct Av1 {
     encoder: Encoder,
@@ -203,6 +299,44 @@ mod tests {
         assert_eq!(codec_string(&Geometry::of(1920, 1080)), "av01.0.08M.08");
         assert_eq!(codec_string(&Geometry::of(3840, 2160)), "av01.0.12M.08");
         assert_eq!(codec_string(&Geometry::of(64, 48)), "av01.0.00M.08");
+    }
+
+    /// The tools' reading of a stream: a temporal unit's OBUs, its layer, and the stream's
+    /// layers from its sequence header.
+    #[test]
+    fn temporal_units_tell_their_obus_and_layers() {
+        let geometry = Geometry::of(64, 48);
+        let picture = I420::new(geometry);
+        for (layers, pattern) in [(1u8, [0u8, 0, 0, 0]), (2, [0, 1, 0, 1]), (3, [0, 2, 1, 2])] {
+            let settings = Settings {
+                qp_floor: 0,
+                bitrate: 500_000,
+                max_fps: 30.0,
+                layers,
+                qp: None,
+            };
+            let mut av1 = Av1::new(&settings, &picture).unwrap();
+            for (i, layer) in pattern.into_iter().enumerate() {
+                let unit = av1.encode(&picture, i as u64 * 33, i == 0).unwrap();
+                let kinds: Vec<u8> = obus(&unit.data).unwrap().iter().map(|o| o.kind).collect();
+                assert_eq!(
+                    kinds[0],
+                    obu::TEMPORAL_DELIMITER,
+                    "{layers} layers, unit {i}"
+                );
+                assert_eq!(
+                    kinds.contains(&obu::SEQUENCE_HEADER),
+                    i == 0,
+                    "{layers} layers, unit {i}: {kinds:?}"
+                );
+                assert_eq!(layer_of(&unit.data), layer, "{layers} layers, unit {i}");
+                assert_eq!(unit.layer, layer);
+                assert_eq!(layers_of(&unit.data), (i == 0).then_some(layers));
+            }
+        }
+        assert!(obus(&[0x80]).is_err());
+        assert!(obus(&[0x0A, 5, 0]).is_err(), "cut short");
+        assert_eq!(layers_of(&[]), None);
     }
 
     #[test]

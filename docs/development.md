@@ -44,6 +44,19 @@ uses.
 | `just sdk-gen` | Regenerates the REST clients (Python and TypeScript) from `api/openapi.json` |
 | `just web-build`, `just fmt` | Builds the web client into `web/dist`; formats the Rust code |
 
+**The video codec's build.** Every recipe builds Salsa as it ships: desktops' video is AV1,
+encoded with libaom, which the `libaom-sys` crate compiles from source with CMake (and nasm on
+x86_64; the dev shell has both). That adds about 68 s to a clean build. Salsa's own H.264
+(OpenH264 compiled from source: an H.264 encoder for V, and `salsa frame`'s decoder for an RDP
+host's AVC) is a cargo feature, off by default, that no recipe and no shipped build turns on:
+
+```sh
+cargo build -p salsa --features h264
+```
+
+`tools/checks/h264-build.sh` builds that variant (`salsa` and `salsa-dev`, release) into
+`target/h264`, beside the build that ships, for the deep checks of what only it does.
+
 The dev recipes keep their state under `${XDG_STATE_HOME:-$HOME/.local/state}/` (`salsa/` for
 `just dev` and `dev-ssh`). To run two checkouts side by side, set `SALSA_SLOT=N` in the second:
 its recipes listen 100 × N above the usual ports and keep their state in directories of their own
@@ -113,7 +126,7 @@ Other things worth knowing:
 | `testdata/` | Golden vectors that the Rust and TypeScript codecs both read |
 | `checks/` | The gate's checks: `NN-<name>/` and `<area>/`, each with its `gate.sh` |
 | `tools/` | `checks/` (the gate's machinery), `harness/` (driving Salsa without a screen), `walk/` (the browser walk), `container/`, `quick-start/` and `client/` (packaging) |
-| `vendor/` | Vendored crates with a backported fix, outside the workspace; each one's `SALSA.md` says what changed and why |
+| `vendor/` | Vendored crates with a backported fix, and `salsa-aom` (Salsa's safe encoder over libaom, which calls C), outside the workspace; each one's `SALSA.md` says what changed and why |
 | `flake.nix`, `nix/` | The dev shell, and the patches its test servers (FreeRDP's shadow server, MIT's KDC) are built with |
 | `docs/` | [`PLAN.md`](PLAN.md) (architecture), [`design/`](design/), [`guides/`](guides/README.md) (users, administrators, operators, agents, embedders), [`homelab.md`](homelab.md), [`reports/`](reports/) (measured results) |
 | `site/` | The documentation site: VitePress over `docs/` (`just docs`) |

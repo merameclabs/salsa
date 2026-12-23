@@ -68,7 +68,10 @@ TERMS = {
         "UDP", "salsa ca show", "TrustedUserCAKeys", "AuthorizedPrincipalsFile", "--kind vnc",
         "--kind rdp", "salsa rdp probe", "salsa secret set", "salsa user grant",
         # The session's details in the app.
-        "Transport: WebTransport", "Egress: V", "OpenH264", "salsa recording list",
+        "Transport: WebTransport", "Egress: V",
+        # The video codec: AV1 with libaom in every build, and OpenH264 only behind the cargo
+        # feature `h264`, whose build command the guide gives.
+        "AV1 video", "libaom", "OpenH264", "--features h264", "salsa recording list",
         "salsa audit list", "just demo", "just dev-ssh",
     ],
     AGENTS: [

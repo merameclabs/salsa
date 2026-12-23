@@ -14,9 +14,12 @@ moq-nvenc.workspace = true
 nix.workspace = true
 # The GPU's encoder and memory use, for the telemetry: NVML, loaded at run time.
 nvml-wrapper.workspace = true
-# C inside the broker's sandbox (D12): the software stand-in's encoder, OpenH264 from source, as
-# salsa encode has it (the workspace patches it with vendor/openh264).
-openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
+# OpenH264 from source, as salsa encode has it (the workspace patches it with vendor/openh264):
+# only with the `h264` feature, for `salsa gpu check` to decode NVENC's H.264 with.
+openh264 = { version = "=0.9.9", default-features = false, features = ["source"], optional = true }
+# C inside the broker's sandbox (D12): the software stand-in's encoder, libaom, as salsa encode
+# has it; and its decoder, for `salsa gpu check`.
+salsa-aom.workspace = true
 # The stream logic, the serve loop and the picture's reads: salsa encode's.
 salsa-encode.workspace = true
 salsa-h264.workspace = true
@@ -27,6 +30,11 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[features]
+# Salsa's own H.264: the stand-in can make it (salsa encode's OpenH264), and `salsa gpu check`
+# decodes NVENC's stream. No shipped build has it.
+h264 = ["dep:openh264", "salsa-encode/h264"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

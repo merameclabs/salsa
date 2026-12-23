@@ -57,6 +57,6 @@ metric office v_frame_cpu .frame_cpu_pct le 3 % "T5f: decode <= 10% of a core pe
 metric office v_gateway_p50 .gateway_ms.p50 le 10 ms "T2v: the gateway's share of software V's 20 ms"
 metric office v_gateway_p95 .gateway_ms.p95 le 20 ms "T2v, as above"
 metric office v_frame_memory .frame_mb le 60 MB "T5f: <= 60 MB per full 1080p session (PSS plus the picture memfd)"
-metric office v_encode_pss .encode_pss_mb le 72 MB "none: T5v budgets CPU; OpenH264 adds about 27 MB at 1080p"
+metric office v_encode_pss .encode_pss_mb le 110 MB "none: T5v budgets CPU. libaom's encoder at 1080p: expected about 86 (OpenH264's, which the limit was 72 for, held about 30 less: display-and-media §7.2's measurements)"
 metric office v_office_kbps .kbps le 8000 kbps "none: T6 is S3's; the 1080p bitrate rule's 8 Mbps"
 metric office v_office_frames .frames ge 100 frames "access units made in the window"

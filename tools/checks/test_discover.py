@@ -405,9 +405,20 @@ class GatesToml(unittest.TestCase):
         self.assertNotIn("setup", checks["51.fuzz.check"])  # the build's quick part is a change's check still
         self.assertEqual(checks["51.fuzz.check"].get("when", "merge"), "merge")
         self.assertIn("51.fuzz.build", self.lines)  # a gate's line still: its settings are gates.toml's
+        # Gate 36's is the other: the build with Salsa's own H.264 (a cargo feature the build that
+        # ships doesn't have), which its deep lines and the whole e2e suite's `video` server run.
+        h264 = checks["36.build.h264"]
+        self.assertIs(h264.get("setup"), True)
+        self.assertNotIn("when", h264)
+        self.assertEqual(h264["needs"], ["00.web.build"])  # salsa-web embeds web/dist
+        for name in ("36.probe.h264", "36.pt.h264", "36.rust.h264", "36.pt_h264"):
+            self.assertIn("36.build.h264", checks[name]["needs"], name)
+            self.assertEqual(checks[name]["when"], "main", name)  # deep: no change waits for a second build
+        self.assertIn("36.build.h264", checks["e2e"]["needs"])
+        self.assertNotIn("36.build.h264", checks["e2e.changed"]["needs"])  # e2e.sh builds it when a test needs it
         # No other line is a step, and no need is listed that isn't one.
         steps = {c["name"] for c in repo()["checks"] if c.get("setup")}
-        self.assertEqual({n for n in steps if not n.startswith("00.")}, {"51.fuzz.build"})
+        self.assertEqual({n for n in steps if not n.startswith("00.")}, {"36.build.h264", "51.fuzz.build"})
         self.assertEqual([(c["name"], n) for c in repo()["checks"] for n in c.get("needs", []) if n not in steps], [])
 
     def test_a_need_adds_to_what_the_line_needs(self):

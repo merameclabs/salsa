@@ -893,10 +893,25 @@ decode can use AVX2. For an older CPU, `just release_x86_cpu=x86-64 image` (or `
 aarch64 machine and once on an x86_64 one, from the same commit. With `SALSA_COMMIT` set to the
 commit's hash, `salsa version` in each image names it.
 
-**A licensing note.** Salsa compiles OpenH264 into the binary, for desktops as H.264 video.
-H.264 is covered by patents, and Cisco's royalty coverage applies only to the OpenH264 binaries
-Cisco distributes: check what applies to you before you distribute builds
-([Video (V)](../homelab.md#video-v)).
+**The video codec, and a licensing note.** Salsa compiles libaom into the binary, for desktops
+as AV1 video. libaom is under the BSD 2-Clause licence with the Alliance for Open Media Patent
+License 1.0; both texts are in `NOTICE`. `just release`, `just image` and `just bundle` build no
+H.264 encoder or decoder.
+
+Salsa's own H.264 is a cargo feature, off by default. In the dev shell:
+
+```sh
+just web-build
+cargo build --release --locked -p salsa --features h264
+```
+
+That build also compiles OpenH264 from source. It makes desktops' video as H.264 for a browser
+that doesn't decode AV1, and it takes `[rdp] h264_decoder = "openh264"`, with which `salsa frame`
+decodes an RDP host's H.264 for a `full` session. Cisco's statement of royalty coverage is about
+the OpenH264 binaries Cisco distributes, and a build from source is not one of them: the feature
+is for an operator who has decided the H.264 licensing question for themselves
+([Video (V)](../homelab.md#video-v)). `just web-build` comes first so that the binary carries the
+web client, as `just release`'s does; `salsa version` says whether it does.
 
 ## First run
 
@@ -1466,14 +1481,18 @@ confirmation's `/?confirm=…`, a join link's `/?join=…`) opens the same thing
   later.
   Browsers try only the first address of a name for WebTransport: use a name that resolves to an
   address Salsa listens on ([WebTransport](../homelab.md#webtransport)).
-- **Desktops** come as H.264 video decoded by the browser (`Egress: V` in the session's details).
-  `?egress=rects` in the session's address gives a VNC desktop's exact pixels instead.
+- **Desktops** come as AV1 video decoded by the browser (`Egress: V` in the session's details).
+  `?egress=rects` in the session's address gives a VNC desktop's exact pixels instead. Chrome,
+  Edge and Firefox decode AV1; Safari does only on a device with a hardware AV1 decoder (Apple's
+  M3 and later, iPhone 15 Pro and later). A browser without it gets a VNC desktop's exact pixels
+  by itself (`Egress: Lossless rectangles`) and an RDP desktop as passthrough
+  ([Video (V)](../homelab.md#video-v)).
 - **RDP desktops** come as passthrough in a capable browser (`Egress: Passthrough`: WebGL2,
   WebAssembly SIMD and WebCodecs), the host's own codecs decoded in the page
-  ([RDP desktops](../homelab.md#rdp-desktops)); `?egress=v` asks for H.264 video instead.
+  ([RDP desktops](../homelab.md#rdp-desktops)); `?egress=v` asks for video instead.
 - **VNC desktops** on the same LAN as Salsa come as passthrough a moment after they open
   (`Egress: Passthrough`), the server's own JPEG for photos and video decoded in the page
-  ([VNC desktops](../homelab.md#vnc-desktops)); `?egress=v` keeps H.264 video.
+  ([VNC desktops](../homelab.md#vnc-desktops)); `?egress=v` keeps video.
 - **The keys toolbar** above a desktop sends Ctrl+Alt+Del, Win and Alt+Tab, which your own
   machine would otherwise take.
 - **The clipboard** carries text both ways, and on RDP HTML and images, as each target's

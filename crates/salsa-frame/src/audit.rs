@@ -58,7 +58,7 @@ pub struct Video {
 pub fn settings(geometry: &Geometry) -> Settings {
     Settings {
         qp_floor: 0,
-        bitrate: (salsa_encode::h264::bitrate(geometry) / 4).max(500_000),
+        bitrate: (salsa_encode::backend::bitrate(geometry) / 4).max(500_000),
         max_fps: FPS as f32,
         layers: 1,
         qp: None,

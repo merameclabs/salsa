@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate 26: opening rdp desktops, black-box, with `salsa-dev testenv rdp` (FreeRDP's shadow server on
 # Xvfb) and `salsa-dev probe desktop`.
-# - The default open: egress v, an avc1 codec, surface and picture 1024x768, a first frame within
+# - The default open: egress v, an AV1 codec, surface and picture 1024x768, a first frame within
 #   5 s, a key frame, one epoch, closed by Close. `rdp connected` is logged with the server, the
 #   confirmed GFX version and the size asked for (1024x768, or Open.size's).
 # - --egress rects is refused with egress_unsupported.
@@ -27,7 +27,7 @@ secret dev-rdp-pw dev-rdp "$A_PASSWORD"
 # --- The default open --------------------------------------------------------------------------------
 desktop o1 dev-rdp --hold-ms 2000
 [[ $RC == 0 ]] || fail "o1: the probe exited $RC: $(tail -c 600 "$W/o1.err")"
-jq -e '.error == null and .egress == "v" and (.codec | test("^avc1\\.[0-9a-f]{6}$"))
+jq -e '.error == null and .egress == "v" and (.codec | test("^av01\\.0\\.[0-9]{2}M\\.08$"))
     and (.first_frame_ms | type == "number" and . <= 5000) and .surface == [1024, 768] and .picture == [1024, 768]
     and .frames >= 1 and .keyframes >= 1 and .epochs == 1 and .closed == "client_closed"' "$W/o1.json" >/dev/null ||
   fail "o1: $(cat "$W/o1.json") $(tail -c 400 "$W/o1.err")"

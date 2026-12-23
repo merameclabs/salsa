@@ -146,6 +146,12 @@ if not any({"avc444", "avc444v2"} & set(f["codecs"]) for f in good):
 finish()
 
 # --- Each replays to its picture --------------------------------------------------------------------------
+# A fixture with AVC is drawn by salsa frame's H.264 decoder, which is a cargo feature (`h264`) that
+# the build that ships doesn't have: there its replay must stop saying so, and nothing else. Gate
+# 36's `s1.fixtures.h264` runs this script on the build with it (SALSA_H264_BUILD=1), where every
+# fixture replays to its picture.
+H264_BUILD = os.environ.get("SALSA_H264_BUILD") == "1"
+undecoded = 0
 for f in good:
     path = HOSTS / f["file"]
     args = [DEV, "gfx", "replay", str(path), "--json"]
@@ -156,6 +162,12 @@ for f in good:
         out = json.loads(run.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         problem(f"{f['file']}: salsa-dev gfx replay printed no JSON (exit {run.returncode}): {run.stderr[-400:]}")
+        continue
+    if not H264_BUILD and any(c.startswith("avc") for c in f["codecs"]):
+        if out.get("ended") == "end" or "no H.264 decoder" not in str(out.get("detail")):
+            problem(f"{f['file']}: a build without the H.264 decoder ended its replay {out.get('ended')!r}, "
+                    f"not at its first H.264 view for want of a decoder: {out.get('detail')}")
+        undecoded += 1
         continue
     if run.returncode != 0 or out.get("ended") != "end":
         problem(f"{f['file']}: the replay ended {out.get('ended')!r}: {out.get('detail')}")
@@ -176,5 +188,6 @@ if run.returncode != 0 or not run.stdout.rstrip().endswith("ok"):
     tail = (run.stdout[-1200:] + run.stderr[-800:]).strip()
     problem(f"FreeRDP's oracle disagrees with a Text fixture (exit {run.returncode}): {tail}")
 finish()
-print(f"ok: {len(good)} fixtures ({total} bytes) replay to their pictures, and FreeRDP agrees with "
-      f"the {len(text)} Text ones")
+print(f"ok: {len(good) - undecoded} fixtures replay to their pictures"
+      + (f" ({undecoded} with AVC stop for want of the H.264 decoder, which this build doesn't have)" if undecoded else "")
+      + f", {total} bytes in all, and FreeRDP agrees with the {len(text)} Text ones")

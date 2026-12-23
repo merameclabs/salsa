@@ -18,6 +18,8 @@ feature-detected at runtime.
 | WebTransport `reliability` attributes | ≈ 157 | ≈ 158 | ✓ | Assert `supports-unreliable` |
 | `serverCertificateHashes` | 100+ (ECDSA) | 125+ | 26.4 (`allowPooling:false`) | Self-signed homelab, ≤ 14-day certificates |
 | WebCodecs video / audio | ✓ / ✓ | ✓ / ✓ (130+) | ✓ / ✓ (26.0+) | `optimizeForLatency` is mandatory |
+| AV1 in `VideoDecoder` (the gateway's video, V) | ✓ software and hardware | ✓ software and hardware | Only on a device with a hardware AV1 decoder (Apple's M3 and later, iPhone 15 Pro and later); no software decoder | The page probes `av01` and names what it decodes in `Open`'s `video`. A browser without it gets the lossless rects for a VNC desktop, and passthrough for an RDP one, until the gateway makes VP9 (planned, not built) |
+| H.264 in `VideoDecoder` (an RDP host's AVC over passthrough; V from a gateway built with its own H.264) | ✓ | ✓ with the system's libavcodec on Linux | ✓ | The gateway relays a host's AVC and decodes none of it; its own H.264 is a build feature no shipped build has (`display-and-media.md` §7.2) |
 | `isConfigSupported` | Software "yes" for any size unless `prefer-hardware` | Varies | Varies | Probe with `prefer-hardware` and the real dimensions |
 | `copyTo` from GPU-backed frames | Synchronous unless the destination is a SharedArrayBuffer | GPU frames give RGB only | IOSurface can be mapped | No browser full colour until Phase 3 |
 | `desynchronized` | `HTMLCanvasElement` only | ✗ | ✗ | Main-thread presenter spike (S2) |

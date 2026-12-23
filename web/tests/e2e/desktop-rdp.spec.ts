@@ -23,7 +23,7 @@ import { type Desktop, env, fileHolds, pointerAt, presses, rdpDesktopFor, typeKe
 // (desktop-passthrough.spec.ts): the tests here that test V ask for it with `?egress=v`, and the
 // rest don't depend on the egress. The adapter speaks RDP
 // with IronRDP to FreeRDP's shadow server, `salsa frame` decodes its Planar stream (or its
-// Progressive one), and the page shows the gateway's H.264. Keys go as scancodes. Each test has its own testenv (an Xvfb desktop with
+// Progressive one), and the page shows the gateway's AV1. Keys go as scancodes. Each test has its own testenv (an Xvfb desktop with
 // its xterm, and the shadow server) and its own target, password and pin, as desktop.spec.ts's do.
 // V is lossy, so pictures are compared with the X server's by their luma PSNR. In the app:
 // physical mode is the person's choice of a layout in Preferences (the old
@@ -53,7 +53,7 @@ test('an rdp desktop opens over V and takes typing as scancodes', async ({ page 
   const stats = await desktopStats(page);
   expect(stats.egress).toBe('v');
   expect(stats.surface).toEqual([1024, 768]);
-  expect(stats.video?.codec).toMatch(/^avc1\.[0-9a-f]{6}$/);
+  expect(stats.video?.codec).toMatch(/^av01\.0\.\d{2}M\.08$/);
   // The open asked for the desktop panel's size, though the panel was hidden until this open,
   // the page's first: a host that honours `Open.size` gives a desktop that fills the panel (the
   // shadow server keeps its screen's size). The box's bounding size, floored so that a

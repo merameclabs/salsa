@@ -3,9 +3,9 @@
 # (every picture changes). An opener over V; watcher A over WebTransport on a fast link, and watcher
 # L over WebTransport on a link that carries the base layer and part of the middle one (probe watch
 # --link-kbps, with a 64 KiB QUIC receive window: the edge's queue to it is a slow link's).
-# - A gets three temporal layers, told apart by nal_ref_idc (OpenH264's: 3 for the base layer, 1
-#   for the middle one, 0 for the top one), in OpenH264's order: a quarter of the access units
-#   each base and middle, half top.
+# - A gets three temporal layers, told apart by each temporal unit's layer (AV1's temporal id,
+#   which probe watch logs as `layer`: 0 for the base layer, 1 for the middle one, 2 for the top
+#   one), in L1T3's order: a quarter of the access units each base and middle, half top.
 # - L's link is set from what A gets: the base layer's rate and 40% of the middle one's. The edge
 #   misses L's top layer and then its middle one (the dev stats count them), and its picture
 #   keeps moving: it stays live (no still but its join's, no second key frame), and gets the base
@@ -32,12 +32,12 @@ frames_of A >"$W/a.frames"
 # From its first key frame: base, top, middle, top, ...
 jq -e '
   (map(.key) | index(true)) as $k | .[$k:] as $f
-  | [range(0; $f | length) | select($f[.].ref_idc != ([3, 0, 1, 0][. % 4]))] | length == 0' \
-  "$W/a.frames" >/dev/null || fail "A's frames aren't three layers: $(jq -c 'map([.frame, .ref_idc])' "$W/a.frames" | head -c 1500)"
+  | [range(0; $f | length) | select($f[.].layer != ([0, 2, 1, 2][. % 4]))] | length == 0' \
+  "$W/a.frames" >/dev/null || fail "A's frames aren't three layers: $(jq -c 'map([.frame, .layer])' "$W/a.frames" | head -c 1500)"
 # Each layer's rate in kbit/s, over A's frames after the first 30 (the key frame's settling).
 rates=$(jq -c '
   .[30:] as $f | (($f[-1].at_ms - $f[0].at_ms) / 1000) as $s
-  | [3, 1, 0] | map(. as $r | ([$f[] | select(.ref_idc == $r) | .bytes] | add) * 8 / 1000 / $s)' \
+  | [0, 1, 2] | map(. as $r | ([$f[] | select(.layer == $r) | .bytes] | add) * 8 / 1000 / $s)' \
   "$W/a.frames")
 LINK_KBPS=$(jq -n --argjson r "$rates" '$r[0] + 0.4 * $r[1] | ceil')
 echo "ok: A got three layers at $rates kbit/s (base, middle, top); L's link: $LINK_KBPS kbit/s"
@@ -68,10 +68,10 @@ jq -s -e '[.[] | select(.type == "Still" and .reason != "join")] | length == 0' 
 jq -e '
   ([.[] | select(.key)] | length) == 1
   and (.[-1].t_ms as $end | [.[] | select(.t_ms >= $end - 10000)] | length) >= 60
-  and ([.[] | select(.ref_idc == 1)] | length) < ([.[] | select(.ref_idc == 3)] | length)' \
+  and ([.[] | select(.layer == 1)] | length) < ([.[] | select(.layer == 0)] | length)' \
   "$W/l.frames" >/dev/null ||
-  fail "L's picture didn't keep moving on the base layer: $(jq -c 'map([.frame, .ref_idc, .t_ms])' "$W/l.frames" | head -c 1500)"
-echo "ok: L missed $(jq --argjson n "$L_NUM" '.video.slots[] | select(.number == $n) | .dropped_middle' "$W/stats.json") middle-layer access units and got $(jq 'length' "$W/l.frames") frames ($(jq -c 'group_by(.ref_idc) | map({(.[0].ref_idc | tostring): length}) | add' "$W/l.frames"))"
+  fail "L's picture didn't keep moving on the base layer: $(jq -c 'map([.frame, .layer, .t_ms])' "$W/l.frames" | head -c 1500)"
+echo "ok: L missed $(jq --argjson n "$L_NUM" '.video.slots[] | select(.number == $n) | .dropped_middle' "$W/stats.json") middle-layer access units and got $(jq 'length' "$W/l.frames") frames ($(jq -c 'group_by(.layer) | map({(.[0].layer | tostring): length}) | add' "$W/l.frames"))"
 
 # --- Every watcher decoded every frame it got -------------------------------------------------------
 for n in A L; do

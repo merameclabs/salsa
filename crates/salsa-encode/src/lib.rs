@@ -1,8 +1,9 @@
 //! `salsa encode`: one per desktop session (the `full` class), started by the supervisor beside
 //! the session's adapter and `salsa frame`.
 //!
-//! It turns `salsa frame`'s picture into video, AV1 with libaom or H.264 with OpenH264
-//! ([`backend::Software`]). Its stream
+//! It turns `salsa frame`'s picture into video: AV1, with libaom ([`backend::Software`]; H.264
+//! with OpenH264 too in a build with the crate's `h264` feature, which no build Salsa ships
+//! has). Its stream
 //! logic and serve loop ([`serve_with`]) are the GPU encode broker's too, on the
 //! broker's backends. It reads the picture from a sealed
 //! memfd ([`picture`]; [`salsa_ipc::picture`], fd 4), and takes only fixed messages from the edge
@@ -28,6 +29,7 @@ pub mod av1;
 pub mod backend;
 pub mod cbr;
 pub mod constraint;
+#[cfg(feature = "h264")]
 pub mod h264;
 pub mod look;
 pub mod picture;

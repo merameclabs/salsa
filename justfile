@@ -100,7 +100,7 @@ dev: web-build
 # `[cgroups.CLASS]` tables: each session class's (terminal, agent) memory_max_mib,
 # pids_max and cpu_percent, such as `terminal.cpu_percent=20`.
 # `SALSA_DEV_GPU=software|nvenc just dev-ssh` writes a `[gpu]` table: the GPU encode
-# broker encodes people's desktops; `software` is its stand-in (OpenH264 at BT.601 limited range),
+# broker encodes people's desktops; `software` is its stand-in (libaom at BT.601 limited range),
 # which runs here, and `nvenc` needs an NVIDIA GPU and driver (without them its log says `gpu broker
 # unavailable`, and desktops encode in software). `SALSA_DEV_GPU_DRIVER_DIR`, `SALSA_DEV_GPU_PRESET`
 # and `SALSA_DEV_GPU_SESSIONS` write its driver_dir, preset and sessions.
@@ -238,7 +238,14 @@ _dev-ssh mode: (_dev-settings if mode == "embed" { "dev-embed" } else { "dev-ssh
     #!/usr/bin/env bash
     set -euo pipefail
     embed={{ mode }}
-    cargo build -p salsa -p salsa-dev -p salsa-client --locked
+    # SALSA_DEV_H264=1: salsa with its own H.264 built in (the cargo feature `h264`, OpenH264 from
+    # source, which the build that ships doesn't have), for `[rdp] h264_decoder`, below.
+    case ${SALSA_DEV_H264:-} in
+      "") h264=() ;;
+      1) h264=(--features salsa/h264) ;;
+      *) echo "SALSA_DEV_H264: $SALSA_DEV_H264 isn't 1" >&2; exit 1 ;;
+    esac
+    cargo build -p salsa -p salsa-dev -p salsa-client --locked "${h264[@]}"
     embed_ports=(--plain {{ port_embed_plain }} --react {{ port_embed_react }} --iframe {{ port_embed_iframe }})
     if [[ -n $embed ]]; then
       echo "Building the React example (web/examples/react/dist)"
@@ -370,8 +377,9 @@ _dev-ssh mode: (_dev-settings if mode == "embed" { "dev-embed" } else { "dev-ssh
       [[ $SALSA_DEV_RDP_CLASS == lean || $SALSA_DEV_RDP_CLASS == full ]] ||
         { echo "SALSA_DEV_RDP_CLASS: $SALSA_DEV_RDP_CLASS isn't lean or full" >&2; exit 1; }
     fi
-    # The Video profile: the default, which needs salsa frame's H.264 decoder (a lean
-    # session's too, where its host resets as Video);
+    # The Video profile: the default. A lean session takes it where its host resets as Video
+    # (the gateway relays the host's H.264 to the browser, and decodes none of it); a full
+    # session's needs salsa frame's H.264 decoder, which is SALSA_DEV_H264=1's build's.
     # SALSA_DEV_RDP_PROFILE=text keeps the Text profile.
     case ${SALSA_DEV_RDP_PROFILE:-video} in
       video) rdp_profile=video ;;
@@ -392,12 +400,14 @@ _dev-ssh mode: (_dev-settings if mode == "embed" { "dev-embed" } else { "dev-ssh
     esac
     # The decoder alone in [rdp]: the class goes in each rdp target's table, and the
     # profile and forced Epochs follow the probes, below.
-    if [[ $rdp_profile == video ]]; then printf '[rdp]\nh264_decoder = "openh264"\n\n' >>"$tmp/salsa.toml"; fi
+    if [[ $rdp_profile == video && ${#h264[@]} -gt 0 ]]; then printf '[rdp]\nh264_decoder = "openh264"\n\n' >>"$tmp/salsa.toml"; fi
     if [[ $rdp_epochs == in-channel ]]; then rdp_epoch=(--epoch); else rdp_epoch=(); fi
     echo "rdp epochs: ${rdp_epochs:-off}"
     if [[ -n ${SALSA_DEV_RDP_CLASS:-} ]]; then echo "rdp class: $SALSA_DEV_RDP_CLASS"; fi
-    if [[ $rdp_profile == video ]]; then
+    if [[ $rdp_profile == video && ${#h264[@]} -gt 0 ]]; then
       echo "rdp profile: video (salsa frame decodes H.264 with OpenH264)"
+    elif [[ $rdp_profile == video ]]; then
+      echo "rdp profile: video for a lean session, which the browser alone decodes (SALSA_DEV_H264=1 builds salsa frame's H.264 decoder in, for a full one)"
     else
       echo "rdp profile: text"
     fi
@@ -1385,6 +1395,22 @@ e2e *args:
 _e2e *args: web-build
     cargo build -p salsa -p salsa-dev -p salsa-client --locked
     tools/e2e-run/e2e-run "$@"
+
+# `just e2e`, with the tests' `video` server too: a salsa built with its own H.264 (the cargo
+# feature `h264`, OpenH264 from source, which the build that ships doesn't have), into target/h264.
+# The tests of an RDP host's AVC decoded by salsa frame run on it (desktop-h264.spec.ts), and
+# with its salsa-dev (desktop-interop.spec.ts's H.264 fixtures).
+[positional-arguments]
+e2e-h264 *args:
+    tools/checks/turn --why "just e2e-h264 in {{ justfile_directory() }}" -- {{ just_executable() }} _e2e-h264 "$@"
+
+[private]
+[positional-arguments]
+_e2e-h264 *args: web-build
+    cargo build -p salsa -p salsa-dev -p salsa-client --locked
+    cargo build -p salsa -p salsa-dev --features salsa/h264,salsa-dev/h264 --locked --target-dir target/h264
+    SALSA_H264_BIN={{ justfile_directory() }}/target/h264/debug/salsa \
+      SALSA_H264_DEV_BIN={{ justfile_directory() }}/target/h264/debug/salsa-dev tools/e2e-run/e2e-run "$@"
 
 # `--browser chromium`, `--steps sign_in,ssh,agent` (the check browsers.walk's) and `--out DIR` narrow
 # it; a step that fails leaves a screenshot beside its record, and exits 1. It starts a signed-in

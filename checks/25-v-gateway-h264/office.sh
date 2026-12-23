@@ -76,7 +76,7 @@ wait_for 20 quiet || fail "the stream didn't go quiet within 20 s: $(head -c 400
 dev_stats "$D_SID" "$W/s0.json"
 t0=$(stamp)
 text=""
-for line in "Salsa sends this desktop to the browser as H.264, decoded by" \
+for line in "Salsa sends this desktop to the browser as video, decoded by" \
   "WebCodecs; this line is typed at six characters a second, as" \
   "a person types a document, while the wheel scrolls the page."; do
   text+="${line:0:59}"$'\n'

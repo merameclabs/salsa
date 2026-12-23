@@ -277,6 +277,7 @@ paths = [
   "crates/salsa-adapter/src/ws.rs", "crates/salsa-adapter/src/clipnote.rs", "crates/salsa-adapter/src/probe.rs",
   "crates/salsa-frame/**", "crates/salsa-encode/**", "crates/salsa-h264/**", "crates/salsa-codecs/**",
   "crates/salsa-broker/**", "crates/salsa/src/rdp.rs", "crates/salsa/src/gpu.rs",
+  "tools/checks/h264-build.sh",  # the build with Salsa's own H.264 that gate 36's deep checks and the e2e `video` server run
   "crates/salsa-edge/src/desktop*.rs", "crates/salsa-edge/src/display.rs", "crates/salsa-edge/src/hub*.rs",
   "crates/salsa-edge/src/epochs*.rs", "crates/salsa-edge/src/primary*.rs", "crates/salsa-edge/src/audio*.rs",
   "crates/salsa-edge/src/clipboard.rs", "crates/salsa-edge/src/settle*.rs", "crates/salsa-edge/src/watch.rs",

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Gate 25: opening desktops over V, black-box, with `salsa-dev testenv vnc` and `salsa-dev probe
 # desktop`.
-# - With no egress and with --egress v: egress v, a codec `avc1.` and six hex digits, surface and
+# - With no egress and with --egress v: egress v, an AV1 codec string (`av01.0.`, its level, `M.08`), surface and
 #   picture 1024x768, a first frame within 5 s, a key frame, one config, and refinements while
-#   the desktop is idle. `video stream` is logged with the codec.
+#   the desktop is idle (with a still picture on it that one key frame doesn't settle). `video
+#   stream` is logged with the codec.
 # - --egress rects: egress rects, no codec, frames, no key frames.
 # - xrandr --fb 800x600 during a V session: a second config, of 800x600, with another key frame.
 # - A 4096x2160 desktop: surface 4096x2160, picture 2048x1080.
@@ -23,20 +24,35 @@ salsa_start --config "$W/salsa.toml"
 # opened_v NAME: probe NAME opened a 1024x768 desktop over V, drew it, and closed with Close.
 opened_v() {
   [[ $RC == 0 ]] || fail "$1: the probe exited $RC: $(tail -c 600 "$W/$1.err")"
-  jq -e '.error == null and .egress == "v" and (.codec | test("^avc1\\.[0-9a-f]{6}$"))
+  jq -e '.error == null and .egress == "v" and (.codec | test("^av01\\.0\\.[0-9]{2}M\\.08$"))
       and (.first_frame_ms | type == "number" and . <= 5000) and .surface == [1024, 768] and .picture == [1024, 768]
       and .frames >= 1 and .keyframes >= 1 and .epochs == 1 and .refines >= 1 and .cursor_shapes >= 1
       and .closed == "client_closed"' "$W/$1.json" >/dev/null ||
     fail "$1: $(cat "$W/$1.json") $(tail -c 400 "$W/$1.err")"
 }
 
+# A picture that a key frame alone doesn't settle. The idle desktop's own doesn't do: AV1's palette
+# codes an xterm's text on its flat background exactly whatever the quantizer, and a picture shown
+# as it is has nothing left to refine. A still frame of ffplay's testsrc2 (its gradients) has.
+x11 A env SDL_VIDEODRIVER=x11 ffplay -loglevel quiet -f lavfi -i testsrc2=size=640x360:rate=1:duration=1 \
+  -left 200 -top 150 >/dev/null 2>&1 </dev/null &
+PICTURE=$!
+sleep 3
+alive "$PICTURE" || fail "ffplay didn't stay with its last frame on testenv A"
+
 # The default is V; refinements come within a 3 s hold on an idle desktop.
 desktop dflt dev-vnc --hold-ms 3000
 opened_v dflt
 desktop v1 dev-vnc --egress v --hold-ms 3000
 opened_v v1
-log_has 'video stream' 'codec="?avc1\.[0-9a-f]{6}' 'width="?1024' 'height="?768' ||
-  fail "no 'video stream' line with an avc1 codec and 1024x768"
+# The picture goes, and the xterm has the focus again (no window manager gives it back).
+kill "$PICTURE" 2>/dev/null || true
+wait "$PICTURE" 2>/dev/null || true
+x11 A xdotool search --class XTerm windowfocus --sync >/dev/null 2>&1 ||
+  fail "testenv A's xterm didn't take the focus back"
+sleep 1
+log_has 'video stream' 'codec="?av01\.0\.[0-9]{2}M\.08' 'width="?1024' 'height="?768' ||
+  fail "no 'video stream' line with an av01 codec and 1024x768"
 
 # Rects, as in gate 24.
 desktop r1 dev-vnc --egress rects --hold-ms 1000

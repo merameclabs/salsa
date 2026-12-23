@@ -384,6 +384,13 @@ pub struct Model {
     nsc_planes: [Vec<u8>; 4],
     /// Each surface's H.264 stream (rule 8), by the surface's id.
     h264: HashMap<u16, Stream>,
+    /// Set by `salsa rdp probe` in a build with no H.264 decoder ([`crate::h264::DECODES`]): an avc
+    /// payload is checked (rules 6 and 8) and its views counted, and nothing of it is drawn,
+    /// where it would break rule 6 as a view that doesn't decode. The probe then says what a
+    /// host sends, for a lean session, whose H.264 only the browser decodes.
+    pub count_h264: bool,
+    /// The surfaces whose H.264 stream has started, while its views are only counted.
+    h264_counted: std::collections::HashSet<u16>,
     /// The epoch's cache (rule 7): bitmaps by slot, and their summed bytes.
     cache: HashMap<u16, Cached>,
     cache_bytes: u64,
@@ -529,6 +536,7 @@ impl Model {
                 self.progressive = ProgressiveDecoder::new();
                 self.refining.clear();
                 self.h264.clear();
+                self.h264_counted.clear();
                 self.cache.clear();
                 self.cache_bytes = 0;
                 self.fresh = true;
@@ -552,6 +560,7 @@ impl Model {
                 self.progressive.delete_surface(*surface);
                 self.refining.delete_surface(*surface);
                 self.h264.remove(surface);
+                self.h264_counted.remove(surface);
                 if let Some(area) = p.on_output().and_then(|r| l.clip(r)) {
                     l.compose(area);
                     self.damage.add(area);
@@ -887,6 +896,7 @@ impl Model {
     ) -> Result<Option<Ready>, RuleError> {
         // A new surface starts a new H.264 stream (rule 8).
         self.h264.remove(&id);
+        self.h264_counted.remove(&id);
         match &mut self.shape {
             Shape::Undecided => {
                 if self.open.is_some() {
@@ -1399,7 +1409,13 @@ impl Model {
         let avc = AvcCodec::from_swp(codec).expect("an avc codec");
         let (parsed, views) = salsa_h264::avc::checked(avc, sw, sh, payload)
             .map_err(|e| broke(6, format!("an {name} payload on surface {id}: {e}")))?;
-        if let std::collections::hash_map::Entry::Vacant(slot) = self.h264.entry(id) {
+        let counted = self.count_h264;
+        let started = if counted {
+            self.h264_counted.contains(&id)
+        } else {
+            self.h264.contains_key(&id)
+        };
+        if !started {
             let first = &views[0];
             let Some(picture) = first.picture.filter(|_| first.starts_stream()) else {
                 return Err(broke(
@@ -1409,7 +1425,16 @@ impl Model {
                     ),
                 ));
             };
-            slot.insert(Stream::new(picture).map_err(|e| broke(6, e))?);
+            if counted {
+                self.h264_counted.insert(id);
+            } else {
+                self.h264
+                    .insert(id, Stream::new(picture).map_err(|e| broke(6, e))?);
+            }
+        }
+        if counted {
+            self.h264_views += views.len() as u64;
+            return Ok(None);
         }
         let mut changes = Vec::new();
         for (view, info) in parsed.views.iter().zip(&views) {

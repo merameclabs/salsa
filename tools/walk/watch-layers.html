@@ -2,13 +2,15 @@
 <!--
   L1T3 on V's watch rung: does this browser's WebCodecs
   decode the watch rung's stream as the edge sends a congested watcher it, with the middle layer
-  missed? The stream is testdata/h264/watch-l1t3.bin (its README). Its middle layer is a reference
-  layer, so a decoder that misses it sees a gap in frame_num, which the SPS allows. Each kept
-  access unit has to decode, and to the picture the whole stream decodes to: nothing it refers to
-  was missed. In software and, where the browser has one, in hardware.
+  missed? The stream is testdata/av1/watch-l1t3.bin (its README): AV1, which the gateway makes.
+  With `?codec=h264` it is testdata/h264/watch-l1t3.bin, what a gateway built with its own H.264
+  sends a browser that decodes no AV1; there the middle layer is a reference layer, so a decoder
+  that misses it sees a gap in frame_num, which the SPS allows. Each kept access unit has to
+  decode, and to the picture the whole stream decodes to: nothing it refers to was missed. In
+  software and, where the browser has one, in hardware.
 
   - A person: from the repository's root, `python3 -m http.server 8000`, then open
-    http://localhost:8000/tools/walk/watch-layers.html (localhost is a secure context, which
+    http://localhost:8000/tools/walk/watch-layers.html, or …/watch-layers.html?codec=h264 (localhost is a secure context, which
     WebCodecs needs). The page shows a row per decoder and check.
   - A test: web/tests/e2e/desktop-watch-layers.spec.ts serves it at an https URL of its own, and
     reads `window.watchLayers` once `document.title` is `done`. A page with `window.FIXTURE` (the
@@ -35,11 +37,15 @@
     <script>
       'use strict';
 
-      /** The stream's access units: each one's layer, key flag and Annex B bytes. */
+      /** The stream asked for: `av1`, or `h264` with `?codec=h264`. */
+      const STREAM = new URLSearchParams(location.search).get('codec') === 'h264' ? 'h264' : 'av1';
+
+      /** The stream's access units: each one's layer, key flag and bytes (AV1's temporal unit, or
+       * H.264's Annex B access unit). */
       async function accessUnits() {
         const bytes = window.FIXTURE
           ? Uint8Array.from(atob(window.FIXTURE), (c) => c.charCodeAt(0))
-          : new Uint8Array(await (await fetch('/testdata/h264/watch-l1t3.bin')).arrayBuffer());
+          : new Uint8Array(await (await fetch(`/testdata/${STREAM}/watch-l1t3.bin`)).arrayBuffer());
         const view = new DataView(bytes.buffer);
         const aus = [];
         for (let i = 0; i < bytes.length; ) {
@@ -50,8 +56,35 @@
         return aus;
       }
 
+      /** The WebCodecs codec string of an AV1 key frame's sequence header: `av01.`, its profile,
+       * its first operating point's level and tier, and 8 bits. */
+      function av1CodecOf(data) {
+        for (let i = 0; i < data.length; ) {
+          const header = data[i++];
+          if (header & 0x04) i++; // the extension: the layer
+          let size = 0;
+          for (let shift = 0; ; shift += 7) {
+            const byte = data[i++];
+            size |= (byte & 0x7f) << shift;
+            if (!(byte & 0x80)) break;
+          }
+          if (((header >> 3) & 0x0f) === 1) {
+            // seq_profile (3), still_picture, reduced_still_picture_header, timing_info_present_flag,
+            // initial_display_delay_present_flag, operating_points_cnt_minus_1 (5),
+            // operating_point_idc (12), then seq_level_idx (5) and, from level 4.0, seq_tier.
+            if (data[i] & 0x0c) throw new Error('a sequence header this page does not read');
+            const level = data[i + 3] >> 3;
+            const tier = level > 7 && (data[i + 3] & 0x04) ? 'H' : 'M';
+            return `av01.${data[i] >> 5}.${String(level).padStart(2, '0')}${tier}.08`;
+          }
+          i += size;
+        }
+        throw new Error('no sequence header in the first temporal unit');
+      }
+
       /** The WebCodecs codec string of the IDR's SPS: `avc1.` and the three bytes after its header. */
       function codecOf(data) {
+        if (STREAM === 'av1') return av1CodecOf(data);
         for (let i = 0; i + 6 < data.length; i++) {
           if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1 && (data[i + 3] & 0x1f) === 7) {
             return `avc1.${[data[i + 4], data[i + 5], data[i + 6]].map((x) => x.toString(16).padStart(2, '0')).join('')}`;

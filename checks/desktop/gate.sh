@@ -466,7 +466,7 @@ check watch-layers.tests-required -- bash "$C0/require-rust-tests.sh" \
   a_webtransport_watcher_past_a_missed_middle_layer_gets_no_frame_stream
 
 # L1T3 on V's watch rung, black-box (watch-layers.sh): a vnc desktop of moving video, watched over
-# WebTransport on a fast link (three layers, by nal_ref_idc) and on a link that carries the base
+# WebTransport on a fast link (three layers, by each temporal unit's layer) and on a link that carries the base
 # layer and part of the middle one: the edge misses its top and middle layers, and its picture keeps
 # moving, every frame decoded.
 check watch-layers --timeout 120 -- bash "$C/watch-layers.sh"
@@ -519,10 +519,15 @@ check audit-track.tests-required -- bash "$C0/require-rust-tests.sh" \
   a_recording_with_an_audit_track_exports_without_a_replay
 
 # The audit track, black-box (audit-track.sh): a vnc desktop under `[recording] audit_track =
-# true` records it (its size, then an IDR), salsa frame's stats count it, and the recording's
-# video, the CLI's export and the edge's alike, is muxed from it with no replay: H.264 at the
-# desktop's 1024 x 768 to ffprobe.
+# true` records it (its size and codec, then a key frame), salsa frame's stats count it, and the
+# recording's video, the CLI's export and the edge's alike, is muxed from it with no replay: AV1
+# at the desktop's 1024 x 768 to ffprobe.
 check audit.track --timeout 60 -- bash "$C/audit-track.sh"
+
+# Salsa's own H.264 is a cargo feature that no shipped build has (h264-feature.sh): from the
+# manifests and the build scripts, no OpenH264 in `salsa` by default, and no feature named by
+# `just release`, the quick-start bundle or the container image.
+check h264.feature -- bash "$C/h264-feature.sh"
 
 # VNC server coverage, black-box: VNC servers beyond x11vnc. TigerVNC in RFB 3.8 and 3.3, with VNC
 # authentication and without; Tight (VNC Tight) from TigerVNC and from x11vnc, over its fill,

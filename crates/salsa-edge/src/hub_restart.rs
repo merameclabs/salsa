@@ -267,7 +267,7 @@ impl HubTask {
         let held = self.resyncs().and_then(|b| b.take(Instant::now()).err());
         self.restart.due = held;
         if held.is_none() {
-            self.restart.answer = Some(self.session.request_display(self.agent.is_none()));
+            self.restart.answer = Some(self.session.request_display(self.broker_may_encode()));
         }
     }
 
@@ -329,6 +329,7 @@ impl HubTask {
             "the session's display processes run again; they wait for an Epoch"
         );
         self.session.display = Some(link);
+        self.encoder_changed();
         self.frame_records_start();
         self.restart.state = Restarting::Epoch;
         // A detach's `Epoch` waits for the forced `Epoch`s' rules (`epoch_rules`).

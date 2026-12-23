@@ -1,4 +1,5 @@
-//! OpenH264, as Salsa configures it, and the codec string from an SPS.
+//! OpenH264, as Salsa configures it, and the codec string from an SPS. Built only with the
+//! crate's `h264` feature, which no build Salsa ships has: its streams are AV1 ([`crate::av1`]).
 
 use openh264::encoder::{
     BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod,
@@ -9,15 +10,7 @@ use salsa_ipc::encode::VideoColor;
 
 pub use crate::backend::AccessUnit;
 use crate::backend::Settings;
-use crate::picture::{Geometry, I420};
-
-/// The bitrate rule: 8 Mbps per 1080p of picture, from 1 to 16 Mbps.
-pub fn bitrate(geometry: &Geometry) -> u32 {
-    let pixels = f64::from(geometry.picture_width) * f64::from(geometry.picture_height);
-    (8_000_000.0 * pixels / 2_073_600.0)
-        .round()
-        .clamp(1_000_000.0, 16_000_000.0) as u32
-}
+use crate::picture::I420;
 
 /// An OpenH264 encoder for one geometry.
 pub struct H264 {
@@ -132,14 +125,4 @@ pub fn vui(color: VideoColor) -> VuiConfig {
     }
 }
 
-/// The WebCodecs codec string of an access unit that holds an SPS: `avc1.` and the hex of its
-/// `profile_idc`, constraint flags and `level_idc`, the three bytes after the SPS NAL's header.
-pub fn codec_string(access_unit: &[u8]) -> Option<String> {
-    // Each NAL follows a start code, 00 00 01 (or 00 00 00 01): its header, then its payload.
-    access_unit.windows(7).find_map(|w| match *w {
-        [0, 0, 1, header, profile, flags, level] if header & 0x1f == 7 => {
-            Some(format!("avc1.{profile:02x}{flags:02x}{level:02x}"))
-        }
-        _ => None,
-    })
-}
+pub use salsa_h264::nal::codec_string;

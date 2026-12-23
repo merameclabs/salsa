@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use nix::fcntl::{FcntlArg, SealFlag, fcntl};
 use nix::sys::memfd::{MFdFlags, memfd_create};
-use openh264::formats::YUVSource;
 use salsa_broker::pool::{PoolStats, class_of};
 use salsa_broker::software::{Software, SoftwarePicture, SoftwareSession};
 use salsa_broker::{Device, DeviceInfo, SessionBackend, Shared};
@@ -59,17 +58,11 @@ fn whole(w: u16, h: u16) -> Vec<Rect> {
     }]
 }
 
-/// The VUI's video signal of an access unit's SPS: (video_format, full range, colour).
-fn vui(data: &[u8]) -> (u8, bool, Option<(u8, u8, u8)>) {
-    let nals = salsa_h264::nal::split(data).unwrap();
-    let sps = nals.iter().find(|n| n.kind() == 7).expect("an SPS");
-    let s = salsa_h264::sps::Sps::parse(sps.bytes)
-        .unwrap()
-        .vui
-        .expect("a VUI")
-        .video_signal
-        .expect("a video signal");
-    (s.video_format, s.video_full_range_flag, s.colour)
+/// What a key frame's sequence header says of its colour: the CICP primaries, transfer and
+/// matrix, and whether it is full range.
+fn colour(data: &[u8]) -> (u32, u32, u32, bool) {
+    let d = salsa_aom::Decoder::new().unwrap().decode(data).unwrap();
+    (d.primaries, d.transfer, d.matrix, d.full_range)
 }
 
 /// A broker serving on `device`, and the supervisor's end of its channel.
@@ -336,7 +329,7 @@ async fn a_session_is_served_as_salsa_encode_serves_it() {
             backend: "software".into(),
             device: 0,
             name: "software".into(),
-            driver: "openh264".into(),
+            driver: "libaom".into(),
             preset: None,
         }
     );
@@ -405,7 +398,7 @@ async fn a_session_is_served_as_salsa_encode_serves_it() {
     assert_eq!(
         stats["encoder"],
         serde_json::json!({"kind": "broker", "backend": "software", "device": 0,
-            "name": "software", "driver": "openh264", "preset": null})
+            "name": "software", "driver": "libaom", "preset": null})
     );
     assert_eq!(stats["color"], "bt601-limited");
     assert_eq!(stats["upload_us"]["n"], 3, "a sample per picture: {stats}");
@@ -415,15 +408,15 @@ async fn a_session_is_served_as_salsa_encode_serves_it() {
     assert_eq!(stats["broker"]["surfaces"]["free"], 1, "{stats}");
     assert_eq!(stats["rungs"]["watch"], serde_json::Value::Null);
 
-    // Its key frames carry BT.601 limited range's VUI: video_format 5, limited range, primaries
-    // BT.709, transfer sRGB, matrix SMPTE 170M.
+    // Its key frames say BT.601 at limited range: primaries BT.709, transfer sRGB, matrix
+    // SMPTE 170M.
     s.send(ToEncode::Keyframe { rung: Rung::Native }).await;
     match s.next_new().await {
         FromEncode::Frame {
             key: true, data, ..
         } => {
             assert!(data.len() <= MAX_ACCESS_UNIT);
-            assert_eq!(vui(&data), (5, false, Some((1, 13, 6))));
+            assert_eq!(colour(&data), (1, 13, 6, false));
         }
         other => panic!("expected a key frame, got {other:?}"),
     }
@@ -932,7 +925,8 @@ fn software_backend_converts_with_bt601_limited_range() {
         [255, 0, 0, 255]
     );
 
-    // Encoded: an IDR whose VUI is BT.601 limited range's, which decodes back to the stripes.
+    // Encoded: a key frame whose sequence header says BT.601 at limited range, which decodes
+    // back to the stripes.
     let settings = Settings {
         qp_floor: 0,
         bitrate: 8_000_000,
@@ -942,23 +936,21 @@ fn software_backend_converts_with_bt601_limited_range() {
     };
     let au = picture.encode(&settings, 0, true).unwrap().unwrap();
     assert!(au.key);
-    assert_eq!(vui(&au.data), (5, false, Some((1, 13, 6))));
-    let mut decoder = openh264::decoder::Decoder::new().unwrap();
-    let mut decoded = decoder.decode(&au.data).unwrap();
+    let mut decoder = salsa_aom::Decoder::new().unwrap();
+    let mut d = decoder.decode(&au.data).unwrap();
+    assert_eq!(
+        (d.primaries, d.transfer, d.matrix, d.full_range),
+        (1, 13, 6, false)
+    );
     // Refinements bring it to the source.
     for t in 1..10 {
         let au = picture.encode(&settings, t * 33, false).unwrap().unwrap();
-        decoded = decoder.decode(&au.data).unwrap();
+        d = decoder.decode(&au.data).unwrap();
     }
-    let d = decoded.expect("a picture");
-    let (ys, us, _) = d.strides();
+    let (ys, us) = (d.width, d.width.div_ceil(2));
     for (n, (y, cb, cr)) in expected.iter().enumerate() {
         let x = n * 16 + 8;
-        let got = (
-            d.y()[16 * ys + x],
-            d.u()[8 * us + x / 2],
-            d.v()[8 * us + x / 2],
-        );
+        let got = (d.y[16 * ys + x], d.u[8 * us + x / 2], d.v[8 * us + x / 2]);
         for (g, w) in [(got.0, *y), (got.1, *cb), (got.2, *cr)] {
             assert!(
                 (i32::from(g) - i32::from(w)).abs() <= 2,

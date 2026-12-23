@@ -523,13 +523,28 @@ mod tests {
             let profile = f["profile"].as_str().unwrap();
             let profile = salsa_adapter::rdp::gfx::GfxProfile::parse(profile)
                 .unwrap_or_else(|| panic!("{name}: profile {profile}"));
-            let report = run(&Replay {
+            let replayed = run(&Replay {
                 file: fixture(&format!("hosts/{name}")),
                 json: true,
                 profile,
                 ..Replay::default()
-            })
-            .unwrap();
+            });
+            // A host's AVC is drawn by salsa frame's H.264 decoder, which is a cargo feature: a
+            // build without it stops at the first view, saying why.
+            let avc = (f["codecs"].as_array().unwrap().iter())
+                .any(|c| c.as_str().unwrap().starts_with("avc"));
+            if avc && !salsa_frame::h264::DECODES {
+                let said = match replayed {
+                    Ok(report) => {
+                        assert_ne!(report["ended"], "end", "{name}");
+                        report["detail"].to_string()
+                    }
+                    Err(e) => format!("{e:#}"),
+                };
+                assert!(said.contains("no H.264 decoder"), "{name}: {said}");
+                continue;
+            }
+            let report = replayed.unwrap();
             assert_eq!(report["ended"], "end", "{name}: {}", report["detail"]);
             assert_eq!(
                 report["picture"]["sha256"], f["picture_sha256"],

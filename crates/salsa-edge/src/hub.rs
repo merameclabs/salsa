@@ -189,6 +189,10 @@ pub(crate) struct Hub {
     /// A lean session whose host makes an `Epoch`, in-channel or by ARC: a joiner
     /// promotes it to `full`.
     promotable: bool,
+    /// `salsa frame` could draw the session's display stream (`Spawn::frame_draws`): a lean
+    /// session whose host's H.264 this server has no decoder for admits no joiner, promotable
+    /// or not (its opener's own `Epoch`s go on).
+    frame_draws: bool,
     /// A desktop session's pointer datagrams, counted by its connections.
     pub(crate) input: Arc<crate::dgram::InputStats>,
     /// A desktop session's sound sent, counted by the hub and its connections.
@@ -257,6 +261,7 @@ impl Hub {
             rdp,
             lean,
             promotable: false,
+            frame_draws: true,
             input: Arc::default(),
             audio_out: Arc::default(),
             frozen: Arc::new(watch::channel(false).0),
@@ -1011,8 +1016,43 @@ pub(crate) fn legacy_lean() -> String {
     )
 }
 
-/// The codecs this server's `salsa encode` makes a session's V in, its first choice first.
-pub(crate) const ENCODERS: &[VideoCodec] = &[VideoCodec::H264];
+/// The codecs this server's `salsa encode` makes a session's V in, its first choice first: AV1,
+/// and H.264 in a build with Salsa's own H.264 (the cargo feature `h264`, which no shipped build
+/// has).
+#[cfg(not(feature = "h264"))]
+pub(crate) const ENCODERS: &[VideoCodec] = &[VideoCodec::Av1];
+#[cfg(feature = "h264")]
+pub(crate) const ENCODERS: &[VideoCodec] = &[VideoCodec::Av1, VideoCodec::H264];
+
+/// The codec the GPU broker would make the V of a session in, whose own `salsa encode` would
+/// make it in `session`, for an opener that decodes `offered`; or none, when the broker may not
+/// take it. NVENC (`nvenc`) makes H.264 alone, so it takes the sessions whose opener decodes
+/// that; the software stand-in makes what `salsa encode` would.
+pub(crate) fn broker_codec(
+    nvenc: bool,
+    offered: VideoCodecs,
+    session: VideoCodec,
+) -> Option<VideoCodec> {
+    if nvenc {
+        offered
+            .contains(VideoCodec::H264)
+            .then_some(VideoCodec::H264)
+    } else {
+        Some(session)
+    }
+}
+
+/// The `ToEncode::Codec` that asks a session's encoder for `codec`, unless it is every
+/// encoder's own first choice.
+pub(crate) fn codec_message(codec: VideoCodec) -> Option<ToEncode> {
+    let codec = match codec {
+        VideoCodec::Av1 => return None,
+        VideoCodec::H264 => salsa_ipc::encode::VideoCodec::H264,
+        // No encoder makes it: `ENCODERS` and `broker_codec` never choose it.
+        VideoCodec::Vp9 => return None,
+    };
+    Some(ToEncode::Codec { codec })
+}
 
 /// The codec of a session's V for an opener that decodes `offered`: the server's first choice
 /// among them, or none when it makes none of them.
@@ -1088,8 +1128,13 @@ pub(crate) const VIDEO_SCALE: u16 = 200;
 
 /// A person's rdp session's GFX profile and forced `Epoch`s, a pure function of
 /// the target's stored readiness data (for its address; `None` when no probe stored any), whether
-/// the server has an H.264 decoder (`[rdp] h264_decoder`), the target, the served egress, whether
+/// the host's H.264 has its decoders (`decoder`), the target, the served egress, whether
 /// the session is lean or an agent's, and the `Open`'s scale.
+///
+/// `decoder`: the opener's browser decodes H.264, and so does `salsa frame` (`[rdp]
+/// h264_decoder`, which only a build with Salsa's own H.264 takes). A lean session has no `salsa
+/// frame`: the gateway relays its host's H.264 to the opener's decoder and decodes none of it, so
+/// the opener's alone is enough ([`video_decoders`]).
 ///
 /// - **Video** for a person's `full` rdp session served passthrough, on a server with a decoder,
 ///   whose target's Video probe found AVC allowed, and either sent H.264 (a host that streams the
@@ -1134,12 +1179,18 @@ pub(crate) fn rdp_profile(
     (profile, epochs)
 }
 
+/// [`rdp_profile`]'s `decoder`: the opener decodes H.264 (`opener`), and the server does
+/// (`server`: `[rdp] h264_decoder`) unless the session is lean.
+pub(crate) fn video_decoders(opener: bool, server: bool, lean: bool) -> bool {
+    opener && (server || lean)
+}
+
 /// Why a `Join` or `Resume` of `hub` over `egress` is refused, if it is: a
 /// lean session admits no one but its opener's first attachment, whatever the egress, unless its
 /// host makes `Epoch`s (the hub then decides); an rdp session
 /// refuses rects.
 pub(crate) fn attach_refused(hub: &Hub, egress: Egress) -> Option<&'static str> {
-    if hub.lean && !hub.promotable {
+    if hub.lean && !(hub.promotable && hub.frame_draws) {
         Some("lean_session")
     } else if rdp_refuses(hub.rdp, egress) {
         Some("egress_unsupported")
@@ -1482,6 +1533,13 @@ pub(crate) struct Spawn {
     pub(crate) egress: Egress,
     /// The codec of a desktop's V ([`session_codec`] of what the opener decodes).
     pub(crate) video: VideoCodec,
+    /// The codec the GPU broker would make it in ([`broker_codec`]); `None`: it may not take
+    /// the session.
+    pub(crate) broker: Option<VideoCodec>,
+    /// `salsa frame` could draw the session's display stream: not that of a lean session whose
+    /// host sends H.264 (the Video profile) on a server with no decoder for it, which no joiner
+    /// then promotes.
+    pub(crate) frame_draws: bool,
     /// The egress the `Open` asked for: a vnc opener that asked for passthrough is served V,
     /// and returns to passthrough on a LAN (Tight's JPEG, [`hub_link`]).
     pub(crate) asked: Egress,
@@ -1570,6 +1628,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
         open,
         Some(spawn.recording),
         lean,
+        spawn.broker.is_some(),
     )
     .await;
     let session = match spawned {
@@ -1591,6 +1650,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
     handle.opener = Some(Arc::new(spawn.opener));
     // A joiner promotes a lean session whose host makes `Epoch`s.
     handle.promotable = lean && spawn.epochs.makes_epochs();
+    handle.frame_draws = spawn.frame_draws;
     // A terminal moves files: a person's own, and an embed's, with a file
     // grant (embed-terminal-files).
     if !desktop {
@@ -1616,7 +1676,8 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
     );
     opener.asked = spawn.asked;
     hub.slots = HashMap::from([(controller.clone(), opener)]);
-    hub.video.codec = Some(spawn.video);
+    hub.video.codecs = Some((spawn.video, spawn.broker));
+    hub.encoder_changed();
     hub.linger = spawn.linger;
     hub.registry = spawn.registry;
     hub.profile = profile;
@@ -2208,9 +2269,15 @@ const ENCODE_INPUT_EVERY: Duration = Duration::from_millis(50);
 /// A desktop session's V state.
 #[derive(Default)]
 struct Video {
-    /// The codec its streams are made in ([`session_codec`]); `None`, the server's first
-    /// choice: an agent's desktop, which no opener's browser decides.
+    /// The codec its streams are made in ([`session_codec`], or the GPU broker's while that
+    /// encodes it); `None`, the server's first choice: an agent's desktop, which no opener's
+    /// browser decides.
     codec: Option<VideoCodec>,
+    /// The codec its own `salsa encode` makes them in, and the one the GPU broker would
+    /// ([`broker_codec`]; `None`: it may not take the session).
+    codecs: Option<(VideoCodec, Option<VideoCodec>)>,
+    /// The encoder was told the codec (`ToEncode::Codec`), or needs no telling.
+    codec_told: bool,
     /// The rungs, native then watch ([`video`]).
     rungs: [video::RungState; 2],
     /// The last access unit's number, across both rungs.

@@ -12,9 +12,9 @@ publish.workspace = true
 ironrdp-graphics = "=0.11.0"
 # The decoders' CPU time (CLOCK_THREAD_CPUTIME_ID), for the stats.
 nix = { workspace = true, features = ["time"] }
-# The Video profile's H.264, decoded with OpenH264 compiled from source (as
-# salsa encode's encoder), inside this process's sandbox, behind [rdp] h264_decoder = "openh264".
-openh264 = { version = "=0.9.9", default-features = false, features = ["source"] }
+# With the `h264-decoder` feature only: the Video profile's H.264, decoded with OpenH264 compiled
+# from source, inside this process's sandbox, behind [rdp] h264_decoder = "openh264".
+openh264 = { version = "=0.9.9", default-features = false, features = ["source"], optional = true }
 # Tight's JPEG (codec 13), decoded inside this process's sandbox, and the stills' tests decode
 # theirs (src/jpeg.rs makes them). Without rayon, whose pool would start before the sandbox; it
 # still starts a thread for each component of a JPEG over 128 wide, which the sandbox allows.
@@ -47,6 +47,16 @@ salsa-aom.workspace = true
 # T5f: Progressive streams made in the tests, at salsa-codecs' and the adapter's pin.
 ironrdp-pdu = "=0.11.0"
 sha2.workspace = true
+
+[features]
+# The H.264 decoder (OpenH264, built from source) for an rdp host's own H.264 (the Video
+# profile). Off in every build Salsa ships, as salsa encode's `h264` is.
+h264-decoder = ["dep:openh264"]
+
+# Decoding hosts' H.264 views: only a build with the decoder has it.
+[[test]]
+name = "h264"
+required-features = ["h264-decoder"]
 
 [lints]
 workspace = true

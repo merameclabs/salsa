@@ -585,7 +585,7 @@ async fn view_resume(
             display_seq: None,
             audio: None,
             pack: None,
-            video: None,
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
         })
         .await
         .unwrap();
@@ -746,6 +746,7 @@ async fn a_killed_embedders_tickets_attach_nothing() {
 
         welcomed
             .send(&ControlMessage::Open(salsa_proto::control::Open {
+                video: Some(salsa_proto::video::VideoCodecs::ALL),
                 target: "dev-ssh".into(),
                 cols: Some(80),
                 rows: Some(24),

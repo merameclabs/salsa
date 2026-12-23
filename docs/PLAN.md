@@ -15,7 +15,7 @@ connector's place is the Salsa client's, and the cell is the instance.
 
 | Document | Covers |
 |---|---|
-| [`display-and-media.md`](design/display-and-media.md) | SWP display model, RDP GFX relay, acks, H.264, VNC, `salsa-frame`, V, stills, browser renderer, audio |
+| [`display-and-media.md`](design/display-and-media.md) | SWP display model, RDP GFX relay, acks, H.264 and AV1, VNC, `salsa-frame`, V, stills, browser renderer, audio |
 | [`transport.md`](design/transport.md) | SWP transport and channels |
 | [`terminal.md`](design/terminal.md) | Terminals |
 | [`input-clipboard-files.md`](design/input-clipboard-files.md) | Input, clipboard, files, printing |
@@ -57,8 +57,8 @@ only in forks.
 2. **Per viewer, one of three egresses:**
    - **passthrough** forwards the target's own codec payloads (for example ClearCodec,
      Progressive and H.264) to a capable primary viewer, and the gateway does no pixel work;
-   - **V** is gateway-encoded H.264 from `salsa-frame`, a sandboxed Rust engine that holds the
-     decoded state;
+   - **V** is gateway-encoded video (AV1) from `salsa-frame`, a sandboxed Rust engine that holds
+     the decoded state;
    - **stills** are JPEG/WebP snapshots for thumbnails and embeds.
 3. **Three session classes chosen by policy:**
    - `lean` is passthrough only, with no server pixel work;
@@ -190,7 +190,7 @@ WebGL2.
 
 **The V data path:**
 adapter → `salsa-frame`, which decodes once on the CPU → raw damaged frames over sealed shared
-memory → `salsa-encode` or the GPU broker (H.264) → edge → browser (WebCodecs, hardware decode).
+memory → `salsa-encode` (AV1) or the GPU broker (NVENC: H.264) → edge → browser (WebCodecs).
 
 **Deployment shapes** (`design/reliability-and-scale.md`, "Several nodes"):
 - **All-in-one:** `salsa serve` runs every process from one distribution, with SQLite and a
@@ -239,7 +239,7 @@ client's DPR, the workload and the class.
 | Profile | What Windows sends | When |
 |---|---|---|
 | **Text** (`AVC_DISABLED`) | ClearCodec, Planar and Progressive. Progressive is lossy until its final pass | Agents (with SMALL_CACHE). `full` and `strict` by default, because they then need no server-side H.264 decoder. DPR-1 desktops |
-| **Video** (AVC allowed) | Default policy: mostly Progressive, with AVC for detected video. With the `AVC444ModePreferred` GPO: full-screen AVC444, about 2–5× less bandwidth on GPU hosts | `lean` on GPO hosts at DPR ≥ 2 or with video-heavy use. `full` only with a configured server H.264 decoder (libavcodec in the sandbox, or hardware) |
+| **Video** (AVC allowed) | Default policy: mostly Progressive, with AVC for detected video. With the `AVC444ModePreferred` GPO: full-screen AVC444, about 2–5× less bandwidth on GPU hosts | `lean` on GPO hosts at DPR ≥ 2 or with video-heavy use. `full` only with a configured server H.264 decoder (libavcodec in the sandbox, or hardware; as built, OpenH264 in a build with the `h264` feature) |
 
 Browsers render only the AVC444 *main view* (4:2:0). Full-colour recombination is Phase 3.
 
@@ -252,11 +252,11 @@ These are estimates, validated in S7 and S9.
 | Server pixel work | none | decode once (Rust codecs) | decode once, including H.264 (licensed decoder) | decode plus encode per viewer |
 | CPU | ≤ 3 vCPU/Gbps | + ≤ 10% of a core at p95 per active session | + 0.7–1.4 cores per full-motion 1080p60 AVC444 session (software decode) | + encode (GPU broker preferred) |
 | Memory (PSS) | ≤ 20 MB | 60–240 MB, by resolution and cache | + 30–60 MB | + encoder state |
-| Client | WASM and WebCodecs | the same for the primary; V viewers use hardware H.264 | the same | hardware H.264 only |
+| Client | WASM and WebCodecs | the same for the primary; V viewers use WebCodecs AV1 | the same | WebCodecs AV1 only |
 | Sessions per 16 vCPU / 64 GB, office mix (indicative) | ≈ 1,000 at ≤ 3 Mbps average (network-bound) | ≈ 250–400 (memory-bound at 1080p) | ≈ 30–100 (CPU-bound) | bound by GPU: 50–100 per GPU |
 
-Against Guacamole: even `strict`, the most expensive class, is one decode plus one H.264 encode
-per viewer stream. Clients then decode in hardware. Guacamole encodes PNG/JPEG on the CPU for
+Against Guacamole: even `strict`, the most expensive class, is one decode plus one video encode
+per viewer stream. Clients then decode with WebCodecs, in hardware where they have it. Guacamole encodes PNG/JPEG on the CPU for
 every session.
 
 ---
@@ -285,7 +285,7 @@ Kerberos mutual auth, before any secret leaves the gateway.
 **Autodetect:** answered at the gateway, from the primary's link when it is on passthrough. Without
 one, it reports min(target-leg capacity, k × the top rung's rate).
 
-**H.264 hygiene:**
+**H.264 hygiene** (a host's AVC over passthrough):
 - `optimizeForLatency` is mandatory;
 - the SPS is rewritten (reorder = 0, POC-aware, byte-identical across repeats) with explicit
   colour tags;
@@ -307,8 +307,13 @@ one, it reports min(target-leg capacity, k × the top rung's rate).
 ### V
 
 **Encoder:**
-- **Shape:** H.264 High, CABAC, no B-frames, infinite GOP.
-- **Rate control:** low-delay CBR with a 1–2-frame VBV, plus an IDR size cap.
+- **Shape:** AV1 Main, 8 bit, from libaom's real-time encoder with its screen-content tools
+  (`design/display-and-media.md` §7.2, with the measurements behind the choice); H.264 High,
+  CABAC from a GPU's NVENC. No reordered frames, infinite GOP.
+- **Negotiation:** a viewer names the codecs it decodes (`av1`, `vp9`, `h264`), and a session's
+  V is one codec, the server's first choice among its opener's. A viewer that can't decode it
+  gets rects or stills.
+- **Rate control:** low-delay CBR with a 1–2-frame VBV, plus a key-frame size cap.
 - **Static content:** a low-QP refinement pass.
 - **Encoder placement:** in the GPU broker (GPU-resident surfaces, damage-rect uploads, GPU colour
   conversion) or in `salsa-encode` (software). Never inside `salsa-frame`.
@@ -316,7 +321,7 @@ one, it reports min(target-leg capacity, k × the top rung's rate).
 **Delivery:**
 - A primary on V gets its own encoder. Shared `watch` rungs use temporal layers that are dropped
   per viewer.
-- At most one join IDR per rung every 2 s, masked by an immediate still.
+- At most one join key frame per rung every 2 s, masked by an immediate still.
 - Font smoothing is turned off for V-first sessions.
 
 ### Terminals
@@ -527,7 +532,7 @@ The full detail is in `design/reliability-and-scale.md`.
 **Edge restarts:**
 - The supervisor holds the sockets, so adapters keep their target legs for at least 60 s.
 - Stateless-reset keys are derived from a node secret, plus a 1 s heartbeat.
-- Resyncs, including V IDRs, pass through a token bucket (about 50/s and about 50 MB/s per node).
+- Resyncs, including V key frames, pass through a token bucket (about 50/s and about 50 MB/s per node).
 - Make-before-break is used for planned maintenance.
 
 **Outage model** (one definition for the whole plan). "Control" is the store and a node's
@@ -703,7 +708,15 @@ Not in M2: watcher rungs, the GPU broker, stills.
    Video mid-session.
 2. What is W on each Windows build?
 3. How does the H.264 decoder for `salsa-frame` get licensed under the Video profile: libavcodec
-   with patent terms accepted by the operator, or hardware decode?
+   with patent terms accepted by the operator, or hardware decode? **Decided, for V and for the
+   builds Salsa ships:** V is AV1, made with libaom (BSD 2-Clause, with the Alliance for Open
+   Media Patent License 1.0), and no shipped build has an H.264 encoder or decoder of Salsa's.
+   Salsa's own H.264 (OpenH264 compiled from source: an encoder for V and `salsa-frame`'s
+   decoder for the Video profile) is a cargo feature, `h264`, off by default, for an operator
+   who has settled the H.264 licensing question for themselves. Without it the Video profile
+   is a `lean` session's: the gateway relays the host's AVC to the browser's own decoder. A VP9
+   encoder, for browsers with no AV1 decoder, is planned. Still open: libavcodec or hardware
+   decode for `salsa-frame`.
 4. How many forced `Epoch`s per hour will users tolerate?
 
 ---
@@ -714,7 +727,7 @@ Not in M2: watcher rungs, the GPU broker, stills.
 |---|---|
 | **SWP** | Salsa Wire Protocol: binary, multiplexed channels over WebTransport or WSS |
 | **passthrough** | Egress that forwards the target's validated codec payloads; the gateway does no pixel work |
-| **V** | Egress of gateway-encoded H.264 from `salsa-frame`'s state |
+| **V** | Egress of gateway-encoded video from `salsa-frame`'s state: AV1 (H.264 from a GPU's NVENC, or a server built with the `h264` feature) |
 | **stills** | Egress of JPEG/WebP snapshots at ≤ 2 fps |
 | **rung** | A shared V encoder: `native` (a primary's own) or `watch` (shared, temporal layers) |
 | **`salsa-frame`** | Per-session, credential-less decoder and compositor holding the authoritative decoded state |
@@ -743,9 +756,9 @@ Not in M2: watcher rungs, the GPU broker, stills.
 
 | | Guacamole 1.6 | Salsa |
 |---|---|---|
-| Server pixel work | decode and re-encode every session (CPU, images) | `lean`: none · `full`: decode once · V: H.264 per viewer stream (GPU broker preferred) |
-| Client decode | images onto Canvas2D | hardware H.264 plus WASM RDP codecs, on WebGL2 |
-| Joins, lag, weak clients | images per client | local IDR or still; the target stream is untouched (`full`/`strict`) |
+| Server pixel work | decode and re-encode every session (CPU, images) | `lean`: none · `full`: decode once · V: AV1 per viewer stream (H.264 on a GPU broker) |
+| Client decode | images onto Canvas2D | WebCodecs video (AV1, and a host's H.264) plus WASM RDP codecs, on WebGL2 |
+| Joins, lag, weak clients | images per client | local key frame or still; the target stream is untouched (`full`/`strict`) |
 | Wire and transport | text plus base64, WebSocket through Java | binary SWP over WebTransport or tuned WSS to a Rust edge |
 | Flow control | per hop | end to end: shaped GFX acks, BDP-paced VNC, terminal state sync |
 | Terminal | server-rendered images | authoritative emulator plus diffs, rendered on the client GPU |

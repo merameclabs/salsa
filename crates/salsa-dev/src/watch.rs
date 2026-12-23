@@ -346,16 +346,104 @@ struct Watcher {
     link_free: Option<Instant>,
     /// `--video-received`: whether to send them.
     video_received: bool,
+    /// The current stream is AV1, and its temporal layers.
+    av1: bool,
+    layers: u8,
 }
 
-/// `--decode`'s video.
-#[derive(Default)]
+/// The decoder of a stream: libaom's for AV1, and OpenH264 for H.264 in a build with it (the
+/// cargo feature `h264`; without it an H.264 stream's frames all count as decode errors).
+enum Decoder {
+    Av1(salsa_aom::Decoder),
+    H264(salsa_frame::h264::Stream),
+}
+
+impl Decoder {
+    fn new(codec: &str, picture: (u32, u32)) -> Option<Self> {
+        if codec.starts_with("av01") {
+            salsa_aom::Decoder::new().ok().map(Self::Av1)
+        } else {
+            salsa_frame::h264::Stream::new(picture).ok().map(Self::H264)
+        }
+    }
+
+    /// The size of the picture an access unit decodes to.
+    fn decode(&mut self, data: &[u8]) -> Result<(u32, u32), String> {
+        match self {
+            Self::Av1(d) => d.decode(data).map(|p| (p.width as u32, p.height as u32)),
+            Self::H264(s) => s.decode(data).map(|_| ()).map(|()| s.picture),
+        }
+    }
+}
+
+/// `--decode`'s video, decoded on a thread of its own, as a page's decoder runs off the thread
+/// that receives: a decoder slower than the stream then delays no arrival, which `--link-kbps`
+/// times and `--video-received` reports.
 struct Decoded {
-    stream: Option<salsa_frame::h264::Stream>,
+    jobs: Option<std::sync::mpsc::Sender<Job>>,
+    thread: Option<std::thread::JoinHandle<Tally>>,
+}
+
+/// What the decoding thread is given, in the stream's order.
+enum Job {
+    /// A `VideoConfig`: a new stream of its codec and picture.
+    Config(String, (u32, u32)),
+    /// A `VideoFrame`'s access unit.
+    Frame(Vec<u8>),
+}
+
+/// What `--decode` did.
+#[derive(Default)]
+struct Tally {
     configs: u64,
     decoded: u64,
     errors: u64,
     picture: Option<(u32, u32)>,
+}
+
+impl Decoded {
+    fn start() -> Self {
+        let (jobs, todo) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let mut tally = Tally::default();
+            // The decoder is made here: neither library's is sent between threads.
+            let mut stream = None;
+            for job in todo {
+                match job {
+                    Job::Config(codec, picture) => {
+                        tally.configs += 1;
+                        stream = Decoder::new(&codec, picture);
+                    }
+                    Job::Frame(data) => match stream.as_mut().map(|s| s.decode(&data)) {
+                        Some(Ok(picture)) => {
+                            tally.decoded += 1;
+                            tally.picture = Some(picture);
+                        }
+                        _ => tally.errors += 1,
+                    },
+                }
+            }
+            tally
+        });
+        Self {
+            jobs: Some(jobs),
+            thread: Some(thread),
+        }
+    }
+
+    fn give(&self, job: Job) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+    }
+
+    /// Everything given is decoded: the tally.
+    fn finish(&mut self) -> Tally {
+        self.jobs = None;
+        (self.thread.take())
+            .and_then(|t| t.join().ok())
+            .unwrap_or_default()
+    }
 }
 
 impl Watcher {
@@ -442,13 +530,14 @@ impl Watcher {
                     "keys": a.keys}));
             }
             Event::Video(VideoMessage::VideoConfig(c), _) => {
-                if let Some(v) = self.video.as_mut() {
-                    v.configs += 1;
+                if let Some(v) = &self.video {
                     let picture = (u32::from(c.picture_width), u32::from(c.picture_height));
-                    v.stream = salsa_frame::h264::Stream::new(picture).ok();
+                    v.give(Job::Config(c.codec.clone(), picture));
                 }
+                self.av1 = c.codec.starts_with("av01");
+                self.layers = 1;
                 self.log(
-                    json!({"type": "VideoConfig", "width": c.width, "height": c.height,
+                    json!({"type": "VideoConfig", "codec": c.codec, "width": c.width, "height": c.height,
                     "picture_width": c.picture_width, "picture_height": c.picture_height,
                     "color": c.color.as_str()}),
                 );
@@ -468,25 +557,45 @@ impl Watcher {
                 if f.key {
                     self.keys += 1;
                 }
-                let droppable = !f.key && salsa_h264::nal::droppable(&f.data);
-                let ref_idc = salsa_h264::nal::split(&f.data).ok().and_then(|nals| {
-                    nals.iter()
-                        .filter(|n| matches!(n.kind(), 1 | 5))
-                        .map(|n| n.bytes[0] >> 5 & 3)
-                        .max()
-                });
-                if let Some(v) = self.video.as_mut() {
-                    match v.stream.as_mut().map(|s| s.decode(&f.data).map(|_| ())) {
-                        Some(Ok(())) => {
-                            v.decoded += 1;
-                            v.picture = v.stream.as_ref().map(|s| s.picture);
-                        }
-                        _ => v.errors += 1,
+                // The frame's temporal layer (0, the base), and whether no later frame needs it:
+                // an AV1 temporal unit's is in its OBU headers, and the top one of the layers its
+                // stream's sequence header names is droppable; an H.264 access unit says it by
+                // its `nal_ref_idc` (OpenH264's: 3 for the base layer, 1 for a middle one, 0 for
+                // the top one).
+                let (droppable, layer, ref_idc) = if self.av1 {
+                    if f.key {
+                        self.layers = salsa_encode::av1::layers_of(&f.data).unwrap_or(1);
                     }
+                    let layer = salsa_encode::av1::layer_of(&f.data);
+                    (
+                        self.layers > 1 && layer == self.layers - 1,
+                        Some(layer),
+                        None,
+                    )
+                } else {
+                    let ref_idc = salsa_h264::nal::split(&f.data).ok().and_then(|nals| {
+                        nals.iter()
+                            .filter(|n| matches!(n.kind(), 1 | 5))
+                            .map(|n| n.bytes[0] >> 5 & 3)
+                            .max()
+                    });
+                    let layer = ref_idc.map(|r| match r {
+                        0 => 2,
+                        1 => 1,
+                        _ => 0,
+                    });
+                    (
+                        !f.key && salsa_h264::nal::droppable(&f.data),
+                        layer,
+                        ref_idc,
+                    )
+                };
+                if let Some(v) = &self.video {
+                    v.give(Job::Frame(f.data));
                 }
                 self.log(json!({"type": "VideoFrame", "frame": f.frame, "key": f.key,
-                    "refine": f.refine, "droppable": droppable, "ref_idc": ref_idc, "bytes": len,
-                    "after": f.after}));
+                    "refine": f.refine, "droppable": droppable, "layer": layer,
+                    "ref_idc": ref_idc, "bytes": len, "after": f.after}));
             }
             Event::Video(VideoMessage::Still(s), len) => {
                 self.carry(len).await;
@@ -792,7 +901,7 @@ pub async fn run(opts: &Options) -> Result<(Value, bool)> {
             egress: opts.egress,
             audio: None,
             pack: None,
-            video: None,
+            video: Some(salsa_proto::video::VideoCodecs::ALL),
         })
         .await?;
     let events = std::fs::File::create(opts.out.join("events.jsonl"))?;
@@ -837,11 +946,13 @@ pub async fn run(opts: &Options) -> Result<(Value, bool)> {
         stills: 0,
         keys: 0,
         watchers: None,
-        video: opts.decode.then(Decoded::default),
+        video: opts.decode.then(Decoded::start),
         newest_still: None,
         link_kbps: opts.link_kbps,
         link_free: None,
         video_received: opts.video_received,
+        av1: false,
+        layers: 1,
         model: if desktop {
             None
         } else {
@@ -906,7 +1017,7 @@ pub async fn run(opts: &Options) -> Result<(Value, bool)> {
 /// Writes a terminal's screen: `DIR/screen.json`; with `--decode`, `DIR/video.json` and the
 /// newest still, `DIR/still.jpg`.
 fn finish(w: &mut Watcher, out: &Path) -> Result<()> {
-    if let Some(v) = &w.video {
+    if let Some(v) = w.video.as_mut().map(Decoded::finish) {
         write_json(
             &out.join("video.json"),
             &json!({"configs": v.configs, "frames": v.decoded + v.errors, "decoded": v.decoded,

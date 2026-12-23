@@ -24,6 +24,8 @@ rcgen.workspace = true
 ring.workspace = true
 rustls.workspace = true
 salsa-adapter.workspace = true
+# `probe watch --decode` decodes a desktop's AV1 with libaom.
+salsa-aom.workspace = true
 # `salsa-dev sandbox broker`.
 salsa-broker.workspace = true
 # `salsa-dev node hello` checks a node's answer against the store's keys.
@@ -51,6 +53,16 @@ tokio-tungstenite.workspace = true
 url.workspace = true
 zeroize.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[features]
+# As `salsa`'s: its checks' tools decode H.264 with OpenH264 (`probe watch --decode` of an H.264
+# stream), and the processes they run in-process are built with it.
+h264 = [
+    "salsa-broker/h264",
+    "salsa-edge/h264",
+    "salsa-encode/h264",
+    "salsa-frame/h264-decoder",
+]
 
 [lints]
 workspace = true

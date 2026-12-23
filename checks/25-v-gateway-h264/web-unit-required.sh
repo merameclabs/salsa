@@ -10,4 +10,4 @@ exec bash "$REPO_ROOT/checks/00-walking-skeleton/require-web-tests.sh" \
   "video.test.ts: a scaled picture is drawn over the whole surface" \
   "egress.test.ts: the page asks for V by default" \
   "egress.test.ts: ?egress=rects asks for rects" \
-  "egress.test.ts: a browser that can't decode H.264 asks for rects"
+  "egress.test.ts: a browser that can't decode the gateway's video asks for rects"

@@ -86,6 +86,18 @@ pub fn split(stream: &[u8]) -> Result<Vec<Nal<'_>>, Error> {
     Ok(nals)
 }
 
+/// The WebCodecs codec string of an Annex B access unit that holds an SPS: `avc1.` and the hex of
+/// its `profile_idc`, constraint flags and `level_idc`, the three bytes after the SPS NAL's header.
+pub fn codec_string(access_unit: &[u8]) -> Option<String> {
+    // Each NAL follows a start code, 00 00 01 (or 00 00 00 01): its header, then its payload.
+    access_unit.windows(7).find_map(|w| match *w {
+        [0, 0, 1, header, profile, flags, level] if header & 0x1f == 7 => {
+            Some(format!("avc1.{profile:02x}{flags:02x}{level:02x}"))
+        }
+        _ => None,
+    })
+}
+
 /// Whether an Annex B access unit is droppable: it splits, holds at least
 /// one VCL NAL unit (types 1 and 5), none of them an IDR slice, and every one has `nal_ref_idc` 0,
 /// so that no later picture refers to it. SPS, PPS, SEI and the other non-VCL units are ignored.

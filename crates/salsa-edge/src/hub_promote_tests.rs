@@ -95,6 +95,11 @@ async fn a_joiner_promotes_a_lean_session_and_its_leaving_demotes_it() {
         attach_refused(&played.hub, Egress::V).is_none(),
         "the hub decides"
     );
+    // One whose display stream `salsa frame` couldn't draw (its host's H.264, on a server with
+    // no decoder for it) admits no joiner, whatever its host's `Epoch`s.
+    let mut undrawn = played.hub.clone();
+    undrawn.frame_draws = false;
+    assert_eq!(attach_refused(&undrawn, Egress::V), Some("lean_session"));
     let v = video_stats(&mut played).await;
     assert_eq!(
         (v["class"].as_str(), v["promotion"]["state"].as_str()),

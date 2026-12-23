@@ -281,7 +281,7 @@ impl<P: Picture> RungStream<P> {
 
     /// The rule's bitrate for `geometry` at its level.
     fn rule_of(&self, geometry: &Geometry) -> u32 {
-        let full = crate::h264::bitrate(geometry);
+        let full = crate::backend::bitrate(geometry);
         match self.level {
             Level::Full => full,
             Level::HalfRate => full / 2,
