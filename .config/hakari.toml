@@ -11,7 +11,7 @@ hakari-package = "salsa-workspace-hack"
 dep-format-version = "4"
 resolver = "2"
 
-# What Salsa is built for natively (deny.toml's targets): arm64 and x86_64 Linux.
+# What Salsa is built for natively (the first two of deny.toml's targets): arm64 and x86_64 Linux.
 platforms = [
     "aarch64-unknown-linux-gnu",
     "x86_64-unknown-linux-gnu",

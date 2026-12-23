@@ -1,6 +1,6 @@
 # What every pull request and every commit on main must pass: the quick bar of
-# docs/development.md (`just check`, `just test`, `just sdk-test`), `cargo deny`, and the workflows'
-# own lint. The gate's deeper checks and the browser suite aren't run here.
+# docs/development.md (`just check`, `just test`, `just sdk-test`), `cargo deny`, the npm packages'
+# licences, and the workflows' own lint. The gate's deeper checks and the browser suite aren't run here.
 #
 # The commands are the justfile's, run in the flake's dev shell (.github/actions/dev-shell), so a
 # failure here is one `nix develop -c …` reproduces. Tools no build needs (actionlint, zizmor,
@@ -290,10 +290,30 @@ jobs:
       - name: The checks' map
         run: python3 -I tools/checks/discover.py --lint
 
+  # The npm packages' licences, as `cargo deny` holds the crates' (deny.toml): read from every
+  # package-lock.json, with no install (checks/crates/npm-licences.py), and its own tests.
+  npm-licences:
+    name: npm licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Its own tests
+        run: python3 -m unittest discover -s checks/crates -p 'test_*.py'
+
+      - name: The lockfiles' licences
+        if: success() || failure()
+        run: python3 -I checks/crates/npm-licences.py
+
   ok:
     name: ci ok
     if: always()
-    needs: [changes, rust-lint, rust-test, web, sdk-python, workflows, gate-map]
+    needs: [changes, rust-lint, rust-test, web, sdk-python, workflows, gate-map, npm-licences]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

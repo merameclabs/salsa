@@ -128,7 +128,8 @@ Other things worth knowing:
 - **`unsafe` is forbidden** across the workspace (`unsafe_code = "forbid"` in `Cargo.toml`), and
   clippy runs with `-D warnings`.
 - **Dependencies are held by `cargo deny`** (`deny.toml`): advisories, yanked crates, licences and
-  sources. An exception there carries its reason.
+  sources. An exception there carries its reason. The npm packages' licences are held to the same
+  list, from every `package-lock.json` (`checks/crates/npm-licences.py`).
 - **Builds are `--locked`.** Change `Cargo.lock` and `web/package-lock.json` on purpose, and never
   let an install script run.
 - **The contract comes first.** A change to the REST API changes `api/openapi.json`, and the
