@@ -1,0 +1,43 @@
+# The network profiles of the benchmark (bench/README.md, "The shaped link").
+#
+# Each is a link between the browser and the two products, the same for both:
+#
+#   rtt_ms      the round trip the link adds; half of it is the delay each way
+#   jitter_ms   how much each way's delay varies (netem's jitter), each way
+#   loss_pct    the share of packets dropped at random, each way
+#   down_kbit   the rate from the products to the browser
+#   up_kbit     the rate from the browser to the products
+#   queue_ms    how much each bottleneck's buffer holds, as time at its rate (100 by default)
+#
+# A key left out is unshaped. Packets stay in order, with jitter too.
+
+[lan]
+
+[broadband]
+rtt_ms = 20
+down_kbit = 50000
+up_kbit = 20000
+
+[transcontinental]
+rtt_ms = 120
+down_kbit = 20000
+up_kbit = 10000
+
+[lossy-wifi]
+rtt_ms = 40
+jitter_ms = 4
+loss_pct = 2
+down_kbit = 20000
+up_kbit = 10000
+
+[mobile]
+rtt_ms = 150
+jitter_ms = 20
+loss_pct = 1
+down_kbit = 5000
+up_kbit = 1000
+
+[constrained]
+rtt_ms = 250
+down_kbit = 1000
+up_kbit = 512

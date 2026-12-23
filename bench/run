@@ -1,0 +1,1348 @@
+#!/usr/bin/env python3
+"""Salsa beside Apache Guacamole 1.6.0, on the same targets, behind a shaped link. README.md
+beside this file says what it is; this is the tool.
+
+    bench/run up [--guacamole nix|docker] [--netns unshare|sudo] [--state DIR] [--salsa BIN]
+        starts the targets, both products and the link, and prints the state (also DIR/state.json)
+    bench/run status          the state, and whether each thing still runs
+    bench/run down            stops everything `up` started
+    bench/run link PROFILE    puts a profile of profiles.toml on the link, live
+    bench/run link --verify [PROFILE…]   measures what each profile really delivers (all by default)
+    bench/run bytes           the link's byte counters now, each way
+    bench/run smoke [--profile NAME] [--browser-channel NAME | --browser-executable PATH]
+        opens ssh, vnc and rdp in each product in a headless browser behind the link, waits for a
+        real picture of each, keeps a screenshot of each, and prints a JSON summary
+    bench/run measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--out FILE]
+        measures both products and writes one results file; --quick is two profiles and fewer of everything
+    bench/run report [RESULTS] [--readme]   a results file as tables; --readme rewrites the docs' blocks from it
+    bench/run scene vnc|rdp type|scroll|text|video   a desktop's scene, started afresh
+    bench/run exec [--browser] [--root] -- CMD…   runs CMD in the products' (or the browser's) namespace
+
+Run it inside the bench dev shell: `nix develop .#bench -c bench/run up`.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import grp
+import hashlib
+import json
+import os
+import pwd
+import secrets as pysecrets
+import shutil
+import signal
+import ssl
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import configs  # noqa: E402
+import link  # noqa: E402
+
+MARK = "SALSA_BENCH_STATE"
+
+
+class Failed(Exception):
+    pass
+
+
+def log(msg: str) -> None:
+    print(f"bench: {msg}", file=sys.stderr, flush=True)
+
+
+def need_env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise Failed(f"{name} isn't set: run inside the bench dev shell (nix develop .#bench -c bench/run …)")
+    return value
+
+
+def which(name: str) -> str:
+    path = shutil.which(name)
+    if not path:
+        raise Failed(f"{name} isn't on PATH: run inside the bench dev shell (nix develop .#bench -c bench/run …)")
+    return path
+
+
+def tools() -> dict:
+    util = need_env("SALSA_BENCH_UTIL_LINUX")
+    return {"ip": which("ip"), "tc": which("tc"), "ethtool": which("ethtool"),
+            "unshare": f"{util}/unshare", "nsenter": f"{util}/nsenter", "mount": f"{util}/mount"}
+
+
+def default_state() -> Path:
+    slot = int(os.environ.get("SALSA_SLOT") or 0)
+    return ROOT / ".bench" / ("state" if slot == 0 else f"state-slot{slot}")
+
+
+def default_salsa() -> Path:
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target")
+    return target / "release" / "salsa"
+
+
+# --- The state ------------------------------------------------------------------------------------------
+
+def state_file(state_dir: Path) -> Path:
+    return state_dir / "state.json"
+
+
+def load_state(state_dir: Path) -> dict:
+    try:
+        return json.loads(state_file(state_dir).read_text())
+    except FileNotFoundError:
+        raise Failed(f"no bench in {state_dir}: bench/run up first") from None
+
+
+def save_state(st: dict) -> None:
+    path = state_file(Path(st["layout"]["state"]))
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(st, f, indent=1)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def public(st: dict) -> dict:
+    """The state without its secrets' values, for printing."""
+    out = json.loads(json.dumps(st))
+    out["secrets"] = {k: "(in state.json)" for k in out.get("secrets", {})}
+    return out
+
+
+# --- The namespaces ----------------------------------------------------------------------------------------
+
+class Net:
+    """How a command is run in each of the link's two namespaces. `root` is the namespace's
+    root, for tc; otherwise the command runs as this user."""
+
+    def __init__(self, st: dict) -> None:
+        self.kind = st["netns"]["kind"]
+        self.st = st
+        self.tools = st["tools"]
+
+    def _enter(self, holder: str) -> list[str]:
+        pid = self.st["netns"]["holders"][holder]
+        return [self.tools["nsenter"], "-t", str(pid), "-U", "-n", "--preserve-credentials", "--"]
+
+    def server(self, argv: list[str], root: bool = False) -> list[str]:
+        if self.kind == "unshare":
+            return [*self._enter("server-root" if root else "server-user"), *argv]
+        return ["sudo", *argv] if root else list(argv)
+
+    def browser(self, argv: list[str], root: bool = False, env: dict | None = None) -> list[str]:
+        """`env` is the environment the command is to have: sudo passes none of its own on, so
+        with sudo it is given again inside (the unprivileged way inherits it as it is)."""
+        if self.kind == "unshare":
+            return [*self._enter("browser-root" if root else "browser-user"), *argv]
+        inside = ["sudo", self.tools["ip"], "netns", "exec", configs.SUDO_NETNS]
+        if root:
+            return [*inside, *argv]
+        user = pwd.getpwuid(os.getuid()).pw_name
+        given = [f"{k}={v}" for k, v in (env if env is not None else os.environ).items() if "\n" not in v]
+        return [*inside, "sudo", "-u", user, "env", *given, *argv]
+
+
+def run_ok(argv: list[str], **kw) -> subprocess.CompletedProcess:
+    p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, **kw)
+    if p.returncode != 0:
+        raise Failed(f"{' '.join(argv[:6])}… exited {p.returncode}: {(p.stderr or p.stdout).strip()[-1500:]}")
+    return p
+
+
+# --- Services -------------------------------------------------------------------------------------------
+
+def child_env(st: dict, extra: dict | None = None) -> dict:
+    env = dict(os.environ)
+    env[MARK] = st["layout"]["state"]
+    # A home of the bench's own: nothing it starts reads or writes the person's.
+    home = Path(st["layout"]["state"]) / "home"
+    home.mkdir(exist_ok=True)
+    env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), XDG_CACHE_HOME=str(home / ".cache"),
+               XDG_DATA_HOME=str(home / ".local/share"))
+    env.pop("XDG_RUNTIME_DIR", None)
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+        env.pop(name, None)
+    env.update(extra or {})
+    return env
+
+
+def start(st: dict, name: str, argv: list[str], env: dict | None = None, cwd: str | None = None) -> int:
+    """Starts a service in a session of its own, its output in logs/NAME.log, and records it."""
+    logs = Path(st["layout"]["dirs"]["logs"])
+    out = open(logs / f"{name}.log", "ab")
+    p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                         env=child_env(st, env), cwd=cwd, start_new_session=True)
+    out.close()
+    st["services"][name] = {"pid": p.pid, "argv": argv, "env": env or {}, "cwd": cwd}
+    save_state(st)
+    return p.pid
+
+
+def stop_service(st: dict, name: str) -> None:
+    """Stops one service's process group and waits until it is gone."""
+    pgid = st["services"][name]["pid"]
+    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
+        try:
+            os.killpg(pgid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                return
+            time.sleep(0.05)
+
+
+def start_again(st: dict, name: str) -> int:
+    """Starts a stopped service as `up` started it."""
+    s = st["services"][name]
+    return start(st, name, s["argv"], env=s.get("env") or None, cwd=s.get("cwd"))
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # a zombie isn't alive
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def log_tail(st: dict, name: str, n: int = 1500) -> str:
+    try:
+        return (Path(st["layout"]["dirs"]["logs"]) / f"{name}.log").read_text(errors="replace")[-n:]
+    except OSError:
+        return ""
+
+
+def wait_for(st: dict, name: str, what: str, check, timeout: float = 60) -> None:
+    """Waits until check() is true, or fails with the service's log when it exits or time runs out."""
+    pid = st["services"][name]["pid"]
+    end = time.monotonic() + timeout
+    while True:
+        if check():
+            return
+        if not alive(pid):
+            raise Failed(f"{name} exited before {what}:\n{log_tail(st, name)}")
+        if time.monotonic() > end:
+            raise Failed(f"{name}: no {what} within {timeout:.0f} s:\n{log_tail(st, name)}")
+        time.sleep(0.15)
+
+
+def listening(net: Net, host: str, port: int) -> bool:
+    """Whether a TCP connect to host:port in the products' namespace succeeds."""
+    code = f"import socket,sys\ns=socket.socket()\ns.settimeout(1)\nsys.exit(0 if s.connect_ex(({host!r},{port}))==0 else 1)"
+    return subprocess.run(net.server([sys.executable, "-I", "-c", code]), stdin=subprocess.DEVNULL,
+                          capture_output=True).returncode == 0
+
+
+def marked_pids(state: str) -> list[int]:
+    """Every process of this user that carries the bench's mark in its environment."""
+    want = f"{MARK}={state}".encode()
+    out = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit() or int(entry) == os.getpid():
+            continue
+        try:
+            env = Path(f"/proc/{entry}/environ").read_bytes()
+        except OSError:
+            continue
+        if want in env.split(b"\0"):
+            out.append(int(entry))
+    return out
+
+
+def stop_all(st: dict) -> list[int]:
+    """Stops every service's process group (TERM, then KILL after 5 s), then anything else that
+    still carries the bench's mark. Returns the pids that survived all of it."""
+    services = st.get("services", {})
+    net = st.get("netns", {})
+    if st["layout"]["guacamole_mode"] == "docker":
+        ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=salsa-bench={st['layout']['state']}"],
+                             capture_output=True, text=True).stdout.split()
+        if ids:
+            subprocess.run(["docker", "rm", "-f", *ids], capture_output=True)
+    groups = [s["pid"] for s in reversed(list(services.values()))]
+    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
+        for pgid in groups:
+            try:
+                os.killpg(pgid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        for pid in marked_pids(st["layout"]["state"]):
+            try:
+                os.kill(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        end = time.monotonic() + wait
+        while time.monotonic() < end and marked_pids(st["layout"]["state"]):
+            time.sleep(0.1)
+    if net.get("kind") == "sudo":
+        for argv in configs.netns_sudo_commands(st["layout"], st["tools"])["down"]:
+            subprocess.run(argv, capture_output=True)
+    for display in st["layout"]["displays"].values():  # Xvnc killed leaves its lock behind
+        for path in (f"/tmp/.X{display}-lock", f"/tmp/.X11-unix/X{display}"):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    return marked_pids(st["layout"]["state"])
+
+
+# --- up ----------------------------------------------------------------------------------------------------
+
+def write(path: Path, text: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, mode)
+
+
+def token(n: int = 16) -> str:
+    return pysecrets.token_hex(n)
+
+
+def self_signed(cert: Path, key: Path, rsa: bool = False) -> str:
+    """A self-signed certificate for localhost and the link's address; the SHA-256 of its DER."""
+    alg = ["-newkey", "rsa:2048"] if rsa else ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
+    run_ok([which("openssl"), "req", "-x509", *alg, "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "30",
+            "-subj", "/CN=localhost", "-addext",
+            f"subjectAltName=DNS:localhost,IP:127.0.0.1,IP:{configs.SERVER_ADDR}"])
+    os.chmod(key, 0o600)
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+
+
+def spki_sha256(cert: Path) -> str:
+    """The SHA-256 of a certificate's public key (its SubjectPublicKeyInfo), in base64: what
+    Chromium's --ignore-certificate-errors-spki-list takes."""
+    openssl = which("openssl")
+    pem = run_ok([openssl, "x509", "-in", str(cert), "-pubkey", "-noout"]).stdout
+    der = subprocess.run([openssl, "pkey", "-pubin", "-outform", "DER"], input=pem.encode(), capture_output=True, check=True).stdout
+    return base64.b64encode(hashlib.sha256(der).digest()).decode()
+
+
+def ca_signed(d: Path) -> None:
+    """d/ca.crt, an authority of the bench's own, and d/tls.crt with d/tls.key, a server
+    certificate it signed for localhost and the link's address: for a client that checks one."""
+    openssl = which("openssl")
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    run_ok([openssl, "req", "-x509", *ec, "-keyout", str(d / "ca.key"), "-out", str(d / "ca.crt"), "-days", "30",
+            "-subj", "/CN=Salsa bench authority", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign"])
+    run_ok([openssl, "req", "-x509", *ec, "-keyout", str(d / "tls.key"), "-out", str(d / "tls.crt"), "-days", "30",
+            "-CA", str(d / "ca.crt"), "-CAkey", str(d / "ca.key"), "-subj", "/CN=localhost",
+            "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "keyUsage=critical,digitalSignature",
+            "-addext", "extendedKeyUsage=serverAuth",
+            "-addext", f"subjectAltName=DNS:localhost,IP:127.0.0.1,IP:{configs.SERVER_ADDR}"])
+    for name in ("ca.key", "tls.key"):
+        os.chmod(d / name, 0o600)
+
+
+def tty_gid_unmapped(kind: str) -> bool:
+    """Whether sshd's chown of a PTY to the `tty` group would fail where the services run: the
+    group exists, and its gid isn't mapped into that user namespace."""
+    try:
+        gid = grp.getgrnam("tty").gr_gid
+    except KeyError:
+        return False
+    if kind == "unshare":
+        return True  # the services' namespace maps this user's own uid and gid alone
+    for line in Path("/proc/self/gid_map").read_text().splitlines():
+        inside, _, count = (int(x) for x in line.split())
+        if inside <= gid < inside + count:
+            return False
+    return True
+
+
+def up_netns(st: dict) -> None:
+    lay, t = st["layout"], st["tools"]
+    net_dir = Path(lay["dirs"]["net"])
+    if st["netns"]["kind"] == "sudo":
+        for argv in configs.netns_sudo_commands(lay, t)["up"]:
+            run_ok(argv)
+        return
+    script = net_dir / "netns.sh"
+    write(script, configs.netns_unshare_sh(lay, os.getuid(), os.getgid(), t), 0o755)
+    start(st, "netns", [t["unshare"], "--user", "--map-root-user", "--net", "--", which("bash"), str(script)])
+    wait_for(st, "netns", "its namespaces", lambda: (net_dir / "ready").exists(), 20)
+    st["netns"]["holders"] = {name: int((net_dir / f"{name}.pid").read_text())
+                              for name in ("server-root", "server-user", "browser-root", "browser-user")}
+    save_state(st)
+
+
+def up_targets(st: dict, settings: dict) -> None:
+    lay, net, t = st["layout"], Net(st), st["tools"]
+    ports, screen = lay["ports"], settings["screen"]
+    user = pwd.getpwuid(os.getuid()).pw_name
+    bash = which("bash")
+
+    # sshd.
+    d = Path(lay["dirs"]["ssh"])
+    (d / "home").mkdir(parents=True, exist_ok=True)
+    keygen = which("ssh-keygen")
+    run_ok([keygen, "-q", "-t", "ed25519", "-N", "", "-C", "bench-host", "-f", str(d / "host_key")])
+    # Guacamole's key: RSA in PEM, which every guacd build reads.
+    run_ok([keygen, "-q", "-t", "rsa", "-b", "3072", "-m", "PEM", "-N", "", "-C", "guacamole", "-f", str(d / "guac_key")])
+    st["secrets"]["guacamole_ssh_key"] = (d / "guac_key").read_text()
+    shutil.copy(d / "guac_key.pub", d / "authorized_keys")
+    write(d / "principals", f"{configs.TARGETS['ssh']}/{user}\n")
+    write(d / "session.sh", configs.session_sh(str(d / "home"), bash), 0o755)
+    write(d / "sshd_config", configs.sshd_config(lay, str(d)))
+    host_pub = (d / "host_key.pub").read_text().split()
+    st["facts"].update(
+        ssh_user=user,
+        ssh_host_key_sha256=run_ok([keygen, "-lf", str(d / "host_key.pub")]).stdout.split()[1],
+        ssh_known_hosts=f"[127.0.0.1]:{ports['sshd']} {host_pub[0]} {host_pub[1]}",
+    )
+    # Salsa's user CA signs its sessions' certificates; the sshd trusts it. `salsa ca show` makes
+    # it in the empty state directory.
+    salsa_state = Path(lay["dirs"]["salsa"]) / "state"
+    salsa_state.mkdir(parents=True, mode=0o700)
+    write(d / "user_ca.pub", run_ok([st["salsa"]["bin"], "ca", "show", "--state-dir", str(salsa_state)]).stdout)
+    sshd = [which("sshd"), "-D", "-e", "-f", str(d / "sshd_config")]
+    if tty_gid_unmapped(st["netns"]["kind"]):
+        # sshd chowns a PTY to the tty group, whose gid isn't mapped here: it runs where
+        # /etc/group has no such group, and falls back to the user's own.
+        write(d / "group", "".join(line for line in Path("/etc/group").read_text().splitlines(True)
+                                   if not line.startswith("tty:")))
+        inner = (f'{t["mount"]} --bind "$1" /etc/group && shift && '
+                 f'exec {t["unshare"]} --user --map-user={os.getuid()} --map-group={os.getgid()} -- "$@"')
+        sshd = [t["unshare"], "--user", "--map-root-user", "--mount", "--", bash, "-c", inner, "bash",
+                str(d / "group"), *sshd]
+    start(st, "sshd", net.server(sshd))
+
+    # The desktops: one for VNC, one behind xrdp for RDP.
+    dbus_conf = str(Path(which("dbus-daemon")).resolve().parent.parent / "share/dbus-1/session.conf")
+    st["secrets"]["vnc_password"] = token(4)
+    st["secrets"]["rdp_vnc_password"] = token(4)
+    st["secrets"]["rdp_password"] = token(12)
+    for name, port_key, secret in (("vnc", "vnc", "vnc_password"), ("rdp", "rdp_vnc", "rdp_vnc_password")):
+        d = Path(lay["dirs"][name])
+        d.mkdir(parents=True, exist_ok=True)
+        p = subprocess.run([which("vncpasswd"), "-f"], input=st["secrets"][secret].encode(), capture_output=True, check=True)
+        (d / "passwd").write_bytes(p.stdout)
+        os.chmod(d / "passwd", 0o600)
+        write(d / "desktop.sh", configs.desktop_sh(str(d), lay["displays"][name], ports[port_key], screen, dbus_conf, resize=name == "rdp",
+                                                    xdg_config_dirs=need_env("SALSA_BENCH_XDG_CONFIG_DIRS")), 0o755)
+        start(st, f"desktop-{name}", net.server([bash, str(d / "desktop.sh")]))
+
+    # xrdp in front of the second.
+    d = Path(lay["dirs"]["rdp"])
+    st["facts"]["rdp_cert_sha256"] = self_signed(d / "cert.pem", d / "key.pem", rsa=True)
+    xrdp = need_env("SALSA_BENCH_XRDP")
+    write(d / "xrdp.ini", configs.xrdp_ini(lay, str(d), st["secrets"]["rdp_vnc_password"], xrdp), 0o600)
+    # xrdp reads its keymaps beside its configuration: its own, as installed.
+    for src in Path(xrdp, "etc/xrdp").iterdir():
+        if src.name.startswith("km-") or src.name == "xrdp_keyboard.ini":
+            os.symlink(src, d / src.name)
+    for name in ("vnc", "rdp"):
+        wait_for(st, f"desktop-{name}", "its desktop", lambda n=name: "desktop ready" in log_tail(st, f"desktop-{n}"), 60)
+    start(st, "xrdp", net.server([f"{xrdp}/bin/xrdp", "--nodaemon", "--config", str(d / "xrdp.ini")]))
+    for name, port in (("sshd", ports["sshd"]), ("desktop-vnc", ports["vnc"]), ("xrdp", ports["rdp"])):
+        wait_for(st, name, f"a listener on {port}", lambda p=port: listening(net, "127.0.0.1", p), 30)
+
+
+def up_salsa(st: dict, settings: dict) -> None:
+    lay, net = st["layout"], Net(st)
+    salsa = st["salsa"]["bin"]
+    d = Path(lay["dirs"]["salsa"])
+    S = ["--state-dir", str(d / "state")]
+
+    # Dex, the identity provider.
+    x = Path(lay["dirs"]["dex"])
+    x.mkdir(parents=True, exist_ok=True)
+    ca_signed(x)
+    secret = token(32)
+    write(x / "client-secret", secret + "\n", 0o600)
+    write(x / "config.json", configs.dex_config(lay, need_env("SALSA_DEX_WEB"), secret), 0o600)
+    start(st, "dex", net.server([which("dex"), "serve", str(x / "config.json")]))
+
+    # The targets, their secrets and the person's role, with Salsa's CLI, as an operator does.
+    for args in configs.salsa_targets(lay, settings, st["facts"]):
+        run_ok([salsa, "target", "add", *args, *S])
+    for ref, target, key in (("bench-vnc-password", configs.TARGETS["vnc"], "vnc_password"),
+                             ("bench-rdp-password", configs.TARGETS["rdp"], "rdp_password")):
+        p = subprocess.run([salsa, "secret", "set", ref, "--target", target, *S], input=st["secrets"][key] + "\n",
+                           capture_output=True, text=True)
+        if p.returncode != 0:
+            raise Failed(f"salsa secret set {ref}: {p.stderr.strip()}")
+    run_ok([salsa, "user", "grant", configs.SALSA_USER, configs.ROLE, *S])
+    write(d / "salsa.toml", configs.salsa_toml(lay))
+    (d / "run").mkdir(exist_ok=True)
+
+    wait_for(st, "dex", "a listener", lambda: listening(net, lay["server_addr"], lay["ports"]["dex"]), 30)
+    start(st, "salsa", net.server(configs.salsa_serve_argv(lay, salsa)), cwd=str(d / "run"))
+    wait_for(st, "salsa", "a listener", lambda: listening(net, lay["server_addr"], lay["ports"]["salsa"]), 60)
+    # The certificates the browser is to take as trusted: Salsa's own, and Dex's.
+    st["facts"]["spki"] = {"salsa": spki_sha256(d / "state/tls/cert.pem"), "dex": spki_sha256(x / "tls.crt")}
+    st["salsa"]["version"] = run_ok([salsa, "version"]).stdout.splitlines()[0]
+    commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True)
+    dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True)
+    st["salsa"]["commit"] = commit.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
+
+
+def up_guacamole(st: dict, settings: dict) -> None:
+    lay, net = st["layout"], Net(st)
+    ports = lay["ports"]
+    g = Path(lay["dirs"]["guacamole"])
+    n = Path(lay["dirs"]["nginx"])
+    docker = lay["guacamole_mode"] == "docker"
+    (g / "recordings").mkdir(parents=True, exist_ok=True)
+    # guacd writes the recordings: in docker mode as its image's own user.
+    os.chmod(g / "recordings", 0o777 if docker else 0o755)
+    st["secrets"]["guacamole_password"] = token(12)
+    connections = configs.guacamole_connections(lay, settings, st["facts"], st["secrets"])
+    write(g / "home/user-mapping.xml", configs.user_mapping_xml(connections, st["secrets"]["guacamole_password"]),
+          0o644 if docker else 0o600)
+    write(g / "home/guacamole.properties", configs.guacamole_properties(lay))
+    for sub in ("body", "proxy", "fastcgi", "uwsgi", "scgi"):
+        (n / "tmp" / sub).mkdir(parents=True, exist_ok=True)
+    self_signed(n / "tls.crt", n / "tls.key")
+    st["facts"]["spki"]["guacamole"] = spki_sha256(n / "tls.crt")
+    write(n / "nginx.conf", configs.nginx_conf(lay))
+
+    if docker:
+        which("docker")
+        runs = configs.docker_runs(lay, os.getuid(), os.getgid())
+        versions = {}
+        for name in ("guacd", "guacamole", "nginx"):
+            image = runs[name][runs[name].index(configs.DOCKER_IMAGES[name])]
+            run_ok(["docker", "pull", "-q", image])
+            versions[name] = run_ok(["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image]).stdout.strip()
+            start(st, f"guacamole-{name}" if name != "guacamole" else "guacamole-web", ["docker", "run", *runs[name]])
+        st["guacamole"]["versions"] = versions
+    else:
+        tomcat, java = need_env("SALSA_BENCH_TOMCAT"), need_env("SALSA_BENCH_JAVA")
+        base = g / "tomcat"
+        for sub in ("logs", "temp", "work", "webapps"):
+            (base / sub).mkdir(parents=True, exist_ok=True)
+        shutil.copytree(f"{tomcat}/conf", base / "conf", dirs_exist_ok=True)
+        for path in (base / "conf").rglob("*"):
+            os.chmod(path, 0o755 if path.is_dir() else 0o644)
+        os.chmod(base / "conf", 0o755)
+        write(base / "conf/server.xml", configs.tomcat_server_xml(lay))
+        war = base / "webapps/guacamole.war"
+        if not war.exists():
+            os.symlink(need_env("SALSA_BENCH_GUACAMOLE_WAR"), war)
+        start(st, "guacamole-guacd", net.server([which("guacd"), "-f", "-b", "127.0.0.1", "-l", str(ports["guacd"]), "-L", os.environ.get("SALSA_BENCH_GUACD_LOG", "info")]))
+        start(st, "guacamole-web", net.server([f"{tomcat}/bin/catalina.sh", "run"]),
+              env={"CATALINA_HOME": tomcat, "CATALINA_BASE": str(base), "JAVA_HOME": java, "JRE_HOME": java,
+                   "GUACAMOLE_HOME": str(g / "home"), "CATALINA_OPTS": "-Djava.awt.headless=true"})
+        start(st, "guacamole-nginx", net.server([which("nginx"), "-e", str(n / "error.log"), "-c", str(n / "nginx.conf")]))
+        st["guacamole"]["versions"] = {k: v for k, v in json.loads(need_env("SALSA_BENCH_VERSIONS")).items()
+                                       if k in ("guacamole-server", "guacamole-client", "guacd-freerdp", "tomcat", "java", "nginx")}
+        st["guacamole"]["versions"]["guacd"] = run_ok([which("guacd"), "-v"]).stdout.strip()
+
+    wait_for(st, "guacamole-guacd", "a listener", lambda: listening(net, "127.0.0.1", ports["guacd"]), 120 if docker else 30)
+
+    def web_ready() -> bool:
+        code = ("import sys,urllib.request\n"
+                f"r=urllib.request.urlopen('http://127.0.0.1:{ports['tomcat']}/guacamole/api/languages',timeout=3)\n"
+                "sys.exit(0 if r.status==200 else 1)")
+        return subprocess.run(net.server([sys.executable, "-I", "-c", code]), stdin=subprocess.DEVNULL,
+                              capture_output=True).returncode == 0
+
+    wait_for(st, "guacamole-web", "the web application", web_ready, 180)
+    wait_for(st, "guacamole-nginx", "a listener", lambda: listening(net, lay["server_addr"], ports["guacamole"]), 60)
+
+
+def cmd_up(args) -> int:
+    state_dir = Path(args.state).resolve()
+    slot = int(os.environ.get("SALSA_SLOT") or 0)
+    if state_file(state_dir).exists():
+        raise Failed(f"{state_dir} holds a bench already: bench/run down first")
+    need_env("SALSA_BENCH_SHELL")
+    if args.guacamole == "docker" and args.netns == "unshare":
+        raise Failed("--guacamole docker needs --netns sudo: Docker's containers are on the host's network, "
+                     "which an unprivileged namespace can't join to the link")
+    salsa = Path(args.salsa).resolve()
+    if not salsa.is_file():
+        raise Failed(f"{salsa} isn't there: build it with `nix develop -c just release` (or name one with --salsa)")
+    built_in = run_ok([str(salsa), "version"]).stdout.splitlines()
+    if len(built_in) < 2 or not built_in[1].startswith("web client: built in"):
+        raise Failed(f"{salsa} has no web client built in: build it with `just release`")
+    settings = configs.load_settings()
+    lay = configs.layout(state_dir, slot, args.guacamole)
+    if state_dir.exists() and any(state_dir.iterdir()):
+        if not (state_dir / ".salsa-bench").exists():
+            raise Failed(f"{state_dir} isn't empty, and isn't a bench's")
+        shutil.rmtree(state_dir)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / ".salsa-bench").touch()
+    os.chmod(state_dir, 0o700)
+    for d in lay["dirs"].values():
+        Path(d).mkdir(parents=True, exist_ok=True)
+    st = {
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "layout": lay,
+        "netns": {"kind": args.netns, "holders": {}, "devices": {"down": configs.SERVER_DEV, "up": configs.BROWSER_DEV}},
+        "tools": tools(),
+        "versions": json.loads(need_env("SALSA_BENCH_VERSIONS")),
+        "settings": settings,
+        "profile": "lan",
+        "salsa": {"bin": str(salsa), "user": configs.SALSA_USER, "password": configs.DEX_PASSWORD},
+        "guacamole": {"mode": args.guacamole, "user": configs.GUACAMOLE_USER},
+        "targets": configs.TARGETS,
+        "facts": {},
+        "secrets": {},
+        "services": {},
+    }
+    save_state(st)
+    try:
+        log("the link's namespaces")
+        up_netns(st)
+        log("the targets: sshd, the VNC desktop, the RDP desktop behind xrdp")
+        up_targets(st, settings)
+        log("Salsa and its identity provider")
+        up_salsa(st, settings)
+        log(f"Guacamole {configs.GUACAMOLE_VERSION} ({args.guacamole}): guacd, Tomcat, nginx")
+        up_guacamole(st, settings)
+    except BaseException as e:
+        log(f"up failed ({type(e).__name__}); stopping what it started (logs stay in {lay['dirs']['logs']})")
+        stop_all(st)
+        state_file(state_dir).unlink(missing_ok=True)
+        raise
+    st["up"] = True
+    save_state(st)
+    print(json.dumps(public(st), indent=1))
+    log(f"up: Salsa {lay['urls']['salsa']}, Guacamole {lay['urls']['guacamole']} (from the browser's namespace); "
+        f"state in {state_file(state_dir)}")
+    return 0
+
+
+def cmd_down(args) -> int:
+    state_dir = Path(args.state).resolve()
+    st = load_state(state_dir)
+    left = stop_all(st)
+    if left:
+        log(f"NOT ALL DOWN: still running: {left}")
+        return 1
+    state_file(state_dir).unlink()
+    log(f"down; logs and recordings stay in {state_dir}")
+    return 0
+
+
+def cmd_status(args) -> int:
+    st = load_state(Path(args.state).resolve())
+    out = public(st)
+    out["running"] = {name: alive(s["pid"]) for name, s in st["services"].items()}
+    print(json.dumps(out, indent=1))
+    return 0 if all(out["running"].values()) else 1
+
+
+# --- The link -----------------------------------------------------------------------------------------------
+
+def apply_profile(st: dict, profile: link.Profile) -> None:
+    net = Net(st)
+    tc = st["tools"]["tc"]
+    commands = link.tc_commands(profile, st["netns"]["devices"])
+    for direction, wrap in (("down", net.server), ("up", net.browser)):
+        for args in commands[direction]:
+            p = subprocess.run(wrap([tc, *args], root=True), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            # Removing a qdisc that isn't there is the one failure that is fine.
+            if p.returncode != 0 and args[1] != "del":
+                raise Failed(f"tc {' '.join(args)}: {p.stderr.strip()}")
+    st["profile"] = profile.name
+    save_state(st)
+
+
+def link_counters(st: dict) -> dict:
+    net = Net(st)
+    ip = st["tools"]["ip"]
+    text = run_ok(net.browser([ip, "-s", "-j", "link", "show", "dev", st["netns"]["devices"]["up"]])).stdout
+    return {"t": time.time(), **link.parse_link_stats(text)}
+
+
+def get_profile(name: str) -> link.Profile:
+    profiles = link.load_profiles()
+    if name not in profiles:
+        raise Failed(f"no profile {name!r} in bench/profiles.toml: {', '.join(profiles)}")
+    return profiles[name]
+
+
+def verify(st: dict, names: list[str]) -> list[dict]:
+    net = Net(st)
+    lay = st["layout"]
+    before = st["profile"]
+    probe = str(HERE / "linkprobe.py")
+    server = subprocess.Popen(net.server([sys.executable, "-I", probe, "serve", lay["server_addr"], str(lay["ports"]["probe"])]),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, env=child_env(st), start_new_session=True)
+    results = []
+    try:
+        server.stdout.readline()
+        for name in names:
+            profile = get_profile(name)
+            apply_profile(st, profile)
+            p = run_ok(net.browser([sys.executable, "-I", probe, "probe", lay["server_addr"], str(lay["ports"]["probe"]),
+                                    "--down-kbit", str(profile.down_kbit), "--up-kbit", str(profile.up_kbit)],
+                                   env=child_env(st)),
+                       env=child_env(st))
+            measured = json.loads(p.stdout)
+            bad = link.verdict(profile, measured)
+            results.append({"profile": profile.as_dict(), "expected": link.expectations(profile), "measured": measured,
+                            "ok": not bad, "outside": bad})
+            log(f"{name}: {'ok' if not bad else 'OUTSIDE: ' + '; '.join(bad)} "
+                f"(rtt {measured.get('rtt_ms')} ms, down {measured.get('down_kbit')} kbit/s, up {measured.get('up_kbit')} kbit/s, "
+                f"loss {measured.get('round_trip_loss_pct')} % of {measured.get('probes')} echoes)")
+    finally:
+        os.killpg(server.pid, signal.SIGTERM)
+        server.wait()
+        apply_profile(st, get_profile(before))
+    return results
+
+
+def cmd_link(args) -> int:
+    st = load_state(Path(args.state).resolve())
+    if args.verify:
+        results = verify(st, args.profiles or list(link.load_profiles()))
+        print(json.dumps(results, indent=1))
+        return 0 if all(r["ok"] for r in results) else 1
+    if len(args.profiles) != 1:
+        raise Failed("link takes one profile (or --verify)")
+    profile = get_profile(args.profiles[0])
+    apply_profile(st, profile)
+    print(json.dumps({"profile": profile.as_dict(), "commands": link.tc_commands(profile, st["netns"]["devices"])}))
+    return 0
+
+
+def cmd_bytes(args) -> int:
+    print(json.dumps(link_counters(load_state(Path(args.state).resolve()))))
+    return 0
+
+
+# --- The browser -----------------------------------------------------------------------------------------------
+
+def browser_env(st: dict) -> dict:
+    """The browser's environment: a home of its own, so that it reads and leaves nothing of the
+    person's."""
+    home = Path(st["layout"]["state"]) / "browser-home"
+    home.mkdir(exist_ok=True)
+    return child_env(st, {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache")})
+
+
+def rig_config(st: dict, args, out_dir: Path) -> dict:
+    lay = st["layout"]
+    return {
+        "urls": lay["urls"],
+        "resolve": {"localhost": lay["server_addr"]},
+        "trust_spki": sorted(st["facts"]["spki"].values()),
+        "viewport": {"width": st["settings"]["screen"]["width"], "height": st["settings"]["screen"]["height"]},
+        "targets": st["targets"],
+        "salsa": {"user": st["salsa"]["user"], "password": st["salsa"]["password"]},
+        "guacamole": {"user": st["guacamole"]["user"], "password": st["secrets"]["guacamole_password"]},
+        "browser": {"channel": args.browser_channel, "executable": args.browser_executable},
+        "link": {"device": st["netns"]["devices"]["up"], "ip": st["tools"]["ip"]},
+        "profile": st["profile"],
+        "only": getattr(args, "only", []),
+        "out_dir": str(out_dir),
+    }
+
+
+def cmd_smoke(args) -> int:
+    st = load_state(Path(args.state).resolve())
+    profile = get_profile(args.profile)
+    apply_profile(st, profile)
+    out_dir = Path(st["layout"]["dirs"]["shots"]) / f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{profile.name}"
+    out_dir.mkdir(parents=True)
+    cfg = out_dir / "config.json"
+    write(cfg, json.dumps(rig_config(st, args, out_dir), indent=1), 0o600)
+    net = Net(st)
+    env = browser_env(st)
+    p = subprocess.run(net.browser([which("node"), str(HERE / "smoke.mjs"), str(cfg)], env=env), stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
+    try:
+        summary = json.loads(p.stdout)
+    except ValueError:
+        raise Failed(f"smoke.mjs exited {p.returncode} with no summary: {p.stdout[-800:]}") from None
+    # The codec Salsa encoded each desktop's picture with, from its own log.
+    try:
+        streams = configs.video_streams((Path(st["layout"]["dirs"]["logs"]) / "salsa.log").read_text(errors="replace"))
+    except OSError:
+        streams = {}
+    for row in summary.get("sessions", []):
+        if row.get("product") == "salsa":
+            row["video_streams"] = streams.get(row.get("session") or "", [])
+    summary["profile"] = profile.as_dict()
+    summary["salsa"] = {"version": st["salsa"].get("version"), "commit": st["salsa"].get("commit")}
+    summary["guacamole"] = st["guacamole"]
+    write(out_dir / "summary.json", json.dumps(summary, indent=1) + "\n")
+    print(json.dumps(summary, indent=1))
+    return 0 if summary.get("ok") else 1
+
+
+def stop_group(pid_file: Path) -> None:
+    """Stops the process group a scene's pid file names, and waits until it is gone."""
+    try:
+        pgid = int(pid_file.read_text())
+    except (OSError, ValueError):
+        return
+    for sig, wait in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 1.0)):
+        try:
+            os.killpg(pgid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                break
+            time.sleep(0.03)
+    pid_file.unlink(missing_ok=True)
+
+
+SCENES = ("type", "scroll", "text", "video", "video-over", "video-stop")
+
+
+def scene(st: dict, desktop: str, mode: str) -> dict:
+    """Puts a scene on a desktop: the terminal (`type`, `scroll`, `text`), which replaces
+    whatever was there; the motion scene in its place (`video`); the motion scene over what is
+    there (`video-over`), or gone again (`video-stop`). Returns when it was done (`t`, ms)."""
+    if mode not in SCENES:
+        raise Failed(f"scene {mode!r}: {', '.join(SCENES)}")
+    net = Net(st)
+    d = Path(st["layout"]["dirs"][desktop])
+    env = child_env(st, {"HOME": str(d / "home"), "XDG_CONFIG_HOME": str(d / "xdg/config"), "XDG_CACHE_HOME": str(d / "xdg/cache"),
+                         "XDG_DATA_HOME": str(d / "xdg/data"), "XDG_RUNTIME_DIR": str(d / "xdg/runtime"),
+                         "DISPLAY": f":{st['layout']['displays'][desktop]}"})
+
+    def run(name: str, argv: list[str]) -> None:
+        with open(d / f"{name}.log", "ab") as out:
+            p = subprocess.Popen(net.server(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env,
+                                 start_new_session=True)
+        write(d / f"{name}.pid", f"{p.pid}\n")
+        time.sleep(0.6)
+        if p.poll() is not None:
+            raise Failed(f"the {name} scene exited: {(d / (name + '.log')).read_text(errors='replace')[-600:]}")
+
+    stop_group(d / "motion.pid")
+    if mode in ("type", "scroll", "text", "video"):
+        stop_group(d / "terminal.pid")
+    if mode in ("type", "scroll", "text"):
+        text = d / "scene-text.txt"
+        if mode == "text":
+            write(text, configs.scene_text())
+        argv = configs.terminal_argv(mode, st["settings"]["screen"], str(text))
+        run("terminal", [which(argv[0]), *argv[1:]])
+    elif mode in ("video", "video-over"):
+        run("motion", [which("bash"), "-c", configs.motion_sh(sys.executable, which("ffplay"), str(HERE / "motion.py"))])
+    return {"t": time.time() * 1000}
+
+
+def cmd_scene(args) -> int:
+    scene(load_state(Path(args.state).resolve()), args.desktop, args.mode)
+    print("scene ready")
+    return 0
+
+
+# --- The measures ---------------------------------------------------------------------------------------------
+
+TICKS = os.sysconf("SC_CLK_TCK")
+PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024
+
+
+def proc_table() -> dict[int, dict]:
+    out = {}
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                out[int(entry)] = configs.parse_proc_stat(Path(f"/proc/{entry}/stat").read_text())
+            except (OSError, ValueError, IndexError):
+                pass
+    return out
+
+
+def tree_stats(table: dict[int, dict], roots: list[int], only=None) -> dict:
+    """The CPU seconds a process tree has used (its live processes', and those they waited for)
+    and its memory: PSS where the kernel lets this user read it, and RSS."""
+    pids = configs.descendants({pid: p["ppid"] for pid, p in table.items()}, roots)
+    if only:
+        pids = [pid for pid in pids if only(table[pid]["comm"])]
+    rss = pss = 0
+    exact = True
+    for pid in pids:
+        try:
+            kb = int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * PAGE_KB
+        except (OSError, ValueError, IndexError):
+            continue
+        rss += kb
+        try:
+            for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+                if line.startswith("Pss:"):
+                    pss += int(line.split()[1])
+                    break
+        except OSError:
+            pss += kb
+            exact = False
+    return {"cpu_s": sum(table[pid]["ticks"] for pid in pids) / TICKS, "rss_mb": round(rss / 1024, 2),
+            "pss_mb": round(pss / 1024, 2), "pss_exact": exact, "processes": len(pids)}
+
+
+def product_roots(st: dict) -> dict[str, list[int]]:
+    """The processes each product is: Salsa's own tree (not its identity provider), and guacd,
+    Tomcat and nginx. In docker mode a container's first process, as the host sees it."""
+    if st["layout"]["guacamole_mode"] == "docker":
+        guac = []
+        for name in ("guacd", "guacamole", "nginx"):
+            p = subprocess.run(["docker", "inspect", "-f", "{{.State.Pid}}", f"salsa-bench{st['layout']['slot']}-{name}"],
+                               capture_output=True, text=True)
+            if p.returncode == 0 and p.stdout.strip().isdigit():
+                guac.append(int(p.stdout))
+    else:
+        guac = [st["services"][n]["pid"] for n in ("guacamole-guacd", "guacamole-web", "guacamole-nginx")]
+    return {"salsa": [st["services"]["salsa"]["pid"]], "guacamole": guac}
+
+
+def snapshot(st: dict, browser_root: int | None = None) -> dict:
+    table = proc_table()
+    out = {"t": time.time(), "products": {name: tree_stats(table, roots) for name, roots in product_roots(st).items()}}
+    if browser_root is not None:
+        out["browser"] = tree_stats(table, [browser_root], only=lambda comm: "chrom" in comm or "headless" in comm)
+    return out
+
+
+def https_200(st: dict, url: str, timeout: float = 120) -> subprocess.Popen:
+    """A process in the products' namespace that asks `url` until it answers 200, and prints the
+    time it did."""
+    code = ("import ssl,sys,time,urllib.request\n"
+            "c=ssl._create_unverified_context()\n"
+            f"end=time.time()+{timeout}\n"
+            "while time.time()<end:\n"
+            "    try:\n"
+            f"        if urllib.request.urlopen({url!r},context=c,timeout=2).status==200:\n"
+            "            print(time.time()); sys.exit(0)\n"
+            "    except Exception:\n"
+            "        pass\n"
+            "    time.sleep(0.01)\n"
+            "sys.exit(1)\n")
+    return subprocess.Popen(Net(st).server([sys.executable, "-I", "-c", code]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            text=True, env=child_env(st))
+
+
+def start_times(st: dict, n: int) -> dict[str, list[float]]:
+    """Each product stopped and started again `n` times: the time from its processes' start to
+    its first HTTPS 200, in ms. Guacamole's three processes start together; its web application
+    is already unpacked, as on any start but the first."""
+    lay = st["layout"]
+    docker = lay["guacamole_mode"] == "docker"
+    groups = {
+        "salsa": (["salsa"], f"https://{lay['server_addr']}:{lay['ports']['salsa']}/healthz"),
+        "guacamole": (["guacamole-guacd", "guacamole-web", "guacamole-nginx"],
+                      f"https://{lay['server_addr']}:{lay['ports']['guacamole']}/guacamole/"),
+    }
+    out: dict[str, list[float]] = {name: [] for name in groups}
+    for _ in range(n):
+        for name, (services, url) in groups.items():
+            for service in reversed(services):
+                if docker:  # the container, which `--rm` then removes; untested
+                    subprocess.run(["docker", "stop", f"salsa-bench{lay['slot']}-{service.removeprefix('guacamole-').replace('web', 'guacamole')}"],
+                                   capture_output=True)
+                stop_service(st, service)
+            poll = https_200(st, url)
+            time.sleep(0.5)
+            t0 = time.time()
+            for service in services:
+                start_again(st, service)
+            answered = poll.communicate()[0].strip()
+            if poll.returncode != 0 or not answered:
+                raise Failed(f"{name} didn't answer {url} after a restart:\n{log_tail(st, services[-1])}")
+            out[name].append(round((float(answered) - t0) * 1000, 1))
+    return out
+
+
+def closure_bytes(paths: list[str]) -> int | None:
+    """The size of the Nix store closure of `paths` (each counted once); None without nix."""
+    if not paths or not shutil.which("nix"):
+        return None
+    p = subprocess.run(["nix", "path-info", "-r", "-s", *paths], capture_output=True, text=True)
+    if p.returncode != 0:
+        return None
+    sizes = {}
+    for line in p.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-1].isdigit():
+            sizes[parts[0]] = int(parts[-1])
+    return sum(sizes.values()) or None
+
+
+def store_root(path: str) -> str | None:
+    parts = Path(path).resolve().parts
+    return str(Path(*parts[:4])) if parts[:3] == ("/", "nix", "store") and len(parts) >= 4 else None
+
+
+def footprint(st: dict) -> dict:
+    """What each product takes on disk to run. Salsa: its one binary, and the shared libraries
+    it loads (their Nix closure). Guacamole in nix mode: guacd with its libraries, Tomcat and
+    the JRE (one closure), and the .war; in docker mode Apache's two images."""
+    salsa = Path(st["salsa"]["bin"])
+    libs = set()
+    ldd = subprocess.run(["ldd", str(salsa)], capture_output=True, text=True).stdout
+    for word in ldd.split():
+        root = store_root(word) if word.startswith("/nix/store/") else None
+        if root:
+            libs.add(root)
+    out = {"salsa": {"binary_bytes": salsa.stat().st_size, "libraries_closure_bytes": closure_bytes(sorted(libs))}}
+    if st["layout"]["guacamole_mode"] == "docker":
+        sizes = {}
+        for name in ("guacd", "guacamole"):
+            p = subprocess.run(["docker", "image", "inspect", "-f", "{{.Size}}", configs.DOCKER_IMAGES[name]], capture_output=True, text=True)
+            sizes[name] = int(p.stdout) if p.returncode == 0 and p.stdout.strip().isdigit() else None
+        out["guacamole"] = {"images_bytes": sizes}
+        total = sum(v for v in sizes.values() if v) or None
+    else:
+        roots = [r for r in (store_root(which("guacd")), store_root(os.environ.get("SALSA_BENCH_TOMCAT", "")),
+                             store_root(os.environ.get("SALSA_BENCH_JAVA", ""))) if r]
+        war = Path(os.environ.get("SALSA_BENCH_GUACAMOLE_WAR", "")).resolve()
+        closure = closure_bytes(roots)
+        out["guacamole"] = {"guacd_tomcat_jre_closure_bytes": closure, "guacd_closure_bytes": closure_bytes(roots[:1]),
+                            "war_bytes": war.stat().st_size if war.is_file() else None}
+        total = (closure or 0) + (out["guacamole"]["war_bytes"] or 0) or None
+    s = out["salsa"]
+    out["salsa"]["total_bytes"] = s["binary_bytes"] + (s["libraries_closure_bytes"] or 0)
+    out["guacamole"]["total_bytes"] = total
+    return out
+
+
+class Load:
+    """This machine's load while the measures run, every 5 s: the share of its CPU that was busy
+    (the run's own browser and both products included) and the 1-minute load average."""
+
+    def __init__(self) -> None:
+        import threading
+        self.samples: list[dict] = []
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    @staticmethod
+    def _busy() -> tuple[int, int]:
+        f = [int(x) for x in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+        return f[3] + f[4], sum(f)
+
+    def _run(self) -> None:
+        idle0, total0 = self._busy()
+        while not self._stop.wait(5):
+            idle1, total1 = self._busy()
+            if total1 > total0:
+                self.samples.append({"t": round(time.time(), 1), "busy_pct": round((1 - (idle1 - idle0) / (total1 - total0)) * 100, 1),
+                                     "load1": float(Path("/proc/loadavg").read_text().split()[0])})
+            idle0, total0 = idle1, total1
+
+    def summary(self, t0: float = 0, t1: float = float("inf")) -> dict:
+        mine = [x for x in self.samples if t0 <= x["t"] <= t1]
+        if not mine:
+            return {"n": 0}
+        busy = sorted(x["busy_pct"] for x in mine)
+        return {"n": len(mine), "cpu_busy_mean_pct": round(sum(busy) / len(busy), 1), "cpu_busy_p90_pct": busy[min(len(busy) - 1, round(0.9 * (len(busy) - 1)))],
+                "load1_mean": round(sum(x["load1"] for x in mine) / len(mine), 2), "load1_max": max(x["load1"] for x in mine)}
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def drop_link(st: dict, on: bool, profile: str) -> dict:
+    """The link cut (every packet lost, both ways), or as the profile has it again."""
+    if on:
+        net, tc = Net(st), st["tools"]["tc"]
+        for dev, wrap in ((st["netns"]["devices"]["down"], net.server), (st["netns"]["devices"]["up"], net.browser)):
+            run_ok(wrap([tc, "qdisc", "replace", "dev", dev, "root", "handle", "1:", "netem", "loss", "100%", "limit", str(link.NETEM_LIMIT)], root=True))
+    else:
+        apply_profile(st, get_profile(profile))
+    return {"t": time.time() * 1000}
+
+
+def xshot(st: dict, desktop: str, tmp: Path) -> dict:
+    """A desktop's own framebuffer, now, as RGB bytes in a file."""
+    display = st["layout"]["displays"][desktop]
+    p = subprocess.run(Net(st).server([which("xwd"), "-root", "-silent", "-display", f":{display}"]), stdin=subprocess.DEVNULL,
+                       capture_output=True, env=child_env(st))
+    if p.returncode != 0:
+        raise Failed(f"xwd on :{display}: {p.stderr.decode(errors='replace')[-300:]}")
+    width, height, rgb = configs.parse_xwd(p.stdout)
+    path = tmp / f"xshot-{desktop}-{time.time_ns()}.rgb"
+    path.write_bytes(rgb)
+    return {"path": str(path), "width": width, "height": height, "t": time.time() * 1000}
+
+
+def scene_delay(st: dict, desktop: str, n: int = 9) -> dict:
+    """How old the motion scene's frame is on the desktop's own screen: `n` dumps of the
+    framebuffer, each read for its frame's time against the middle of the dump."""
+    import motion
+    import statistics
+    display = st["layout"]["displays"][desktop]
+    argv = Net(st).server([which("xwd"), "-root", "-silent", "-display", f":{display}"])
+    ages = []
+    for _ in range(n):
+        t0 = time.time()
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=child_env(st))
+        t1 = time.time()
+        if p.returncode != 0:
+            continue
+        width, _, rgb = configs.parse_xwd(p.stdout)
+        code = motion.read_code(rgb, width, configs.MOTION["x"], configs.MOTION["y"])
+        if code is not None:
+            ages.append(motion.age((t0 + t1) / 2 * 1000, code))
+        time.sleep(0.05)
+    return {"median_ms": statistics.median(ages) if ages else None, "ages_ms": ages, "dump_ms": round((t1 - t0) * 1000, 1)}
+
+
+def machine() -> dict:
+    import platform
+    mem = next((int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemTotal:")), 0)
+    return {"cores": os.cpu_count(), "arch": platform.machine(), "kernel": platform.release(), "memory_gb": round(mem / 1048576, 1)}
+
+
+def cmd_measure(args) -> int:
+    import report
+    st = load_state(Path(args.state).resolve())
+    lay = st["layout"]
+    try:
+        plan = configs.measure_plan(args.quick, args.profiles.split(",") if args.profiles else None,
+                                    args.protocols.split(",") if args.protocols else None)
+    except ValueError as e:
+        raise Failed(str(e)) from None
+    plan["skip"] = [x for x in (args.skip or "").split(",") if x]
+    started = time.time()
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(started))
+    work = Path(lay["state"]) / "measure" / stamp
+    work.mkdir(parents=True)
+    out_path = Path(args.out).resolve() if args.out else work / "results.json"
+    load = Load()
+    phases: list[dict] = []
+    samples: list[dict] = []
+    notes: list[str] = []
+
+    def phase(name: str) -> None:
+        now = time.time()
+        if phases:
+            phases[-1]["seconds"] = round(now - phases[-1]["t"], 1)
+            phases[-1]["load"] = load.summary(phases[-1]["t"], now)
+            log(f"  {phases[-1]['name']}: {phases[-1]['seconds']:.0f} s")
+        if name != "done":
+            phases.append({"name": name, "t": round(now, 1)})
+            log(name)
+
+    def add(row_id: str, product: str, values: list, protocol: str = "all", profile: str = "lan") -> None:
+        samples.append({"id": row_id, "protocol": protocol, "profile": profile, "product": product, "values": values})
+
+    try:
+        apply_profile(st, get_profile("lan"))
+        phase("the servers: start, idle memory, installed size")
+        for product, values in start_times(st, plan["starts"]).items():
+            add("server.start_ms", product, values)
+        time.sleep(plan["idle_seconds"])
+        idle = snapshot(st)
+        for product, stats in idle["products"].items():
+            add("server.mem_idle_mb", product, [stats["pss_mb"]])
+            if not stats["pss_exact"]:
+                notes.append(f"{product}: some processes' PSS couldn't be read; their RSS was counted")
+        sizes = footprint(st)
+        for product in ("salsa", "guacamole"):
+            if sizes[product]["total_bytes"]:
+                add("server.install_mb", product, [round(sizes[product]["total_bytes"] / 1e6, 1)])
+
+        phase("the link: each profile, as measured")
+        measured = {r["profile"]["name"]: r for r in verify(st, plan["profiles"])}
+        for name, r in measured.items():
+            if not r["ok"]:
+                notes.append(f"the link didn't hold the {name} profile: {'; '.join(r['outside'])}")
+
+        cfg = rig_config(st, args, work)
+        cfg.update(plan=plan, out=str(work / "browser.json"), profiles={n: p.as_dict() for n, p in link.load_profiles().items()},
+                   motion=configs.MOTION, scroll_line=configs.SCROLL_LINE,
+                   terminal=dict(zip(("x", "y"), (int(v) for v in configs.TERMINAL_GEOMETRY.split("+")[1:]))))
+        write(work / "config.json", json.dumps(cfg, indent=1), 0o600)
+        net = Net(st)
+        env = browser_env(st)
+        node = subprocess.Popen(net.browser([which("node"), str(HERE / "measure.mjs"), str(work / "config.json")], env=env),
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
+        ssh_home = Path(lay["dirs"]["ssh"]) / "home"
+        try:
+            for line in node.stdout:
+                try:
+                    m = json.loads(line)
+                except ValueError:
+                    continue
+                cmd = m.get("cmd")
+                try:
+                    if cmd == "link":
+                        apply_profile(st, get_profile(m["profile"]))
+                        result = {}
+                    elif cmd == "drop":
+                        result = drop_link(st, m["on"], m.get("profile", st["profile"]))
+                    elif cmd == "scene":
+                        result = scene(st, m["desktop"], m["mode"])
+                    elif cmd == "proc":
+                        result = snapshot(st, node.pid)
+                    elif cmd == "scene_delay":
+                        result = scene_delay(st, m["desktop"])
+                    elif cmd == "xshot":
+                        result = xshot(st, m["desktop"], work)
+                    elif cmd == "file":
+                        if m["name"] not in ("pid.before", "pid.after"):
+                            raise Failed(f"no file {m['name']}")
+                        path = ssh_home / m["name"]
+                        if m.get("remove"):
+                            path.unlink(missing_ok=True)
+                        result = {"text": path.read_text(errors="replace") if path.exists() else ""}
+                    elif cmd == "phase":
+                        phase(m["name"])
+                        result = {}
+                    else:
+                        raise Failed(f"no command {cmd!r}")
+                    answer = {"id": m["id"], "result": result}
+                except (Failed, OSError, subprocess.SubprocessError, KeyError) as e:
+                    answer = {"id": m["id"], "error": str(e)}
+                node.stdin.write(json.dumps(answer) + "\n")
+                node.stdin.flush()
+        finally:
+            if node.poll() is None:
+                try:
+                    os.killpg(node.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            node.wait()
+        phase("done")
+        try:
+            browser = json.loads((work / "browser.json").read_text())
+        except (OSError, ValueError):
+            raise Failed(f"measure.mjs exited {node.returncode} and left no results") from None
+    finally:
+        load.stop()
+        try:
+            for desktop in ("vnc", "rdp"):
+                scene(st, desktop, "type")
+            apply_profile(st, get_profile("lan"))
+        except (Failed, OSError):
+            pass
+
+    streams = configs.video_streams((Path(lay["dirs"]["logs"]) / "salsa.log").read_text(errors="replace"))
+    for row in browser.get("sessions", []):
+        if row["product"] == "salsa":
+            row["video_streams"] = streams.get(row.get("session") or "", [])
+    reasons = configs.session_failures((Path(lay["dirs"]["logs"]) / "salsa.log").read_text(errors="replace"))
+    for f in browser.get("outcomes", {}).get("failures", []):
+        if f.get("session") in reasons:
+            f["why"] = reasons[f["session"]]
+    samples += browser.get("samples", [])
+    notes += browser.get("notes", [])
+    if browser.get("error"):
+        notes.append(f"the run stopped early: {browser['error'].splitlines()[0]}")
+    results = {
+        "schema": report.SCHEMA, "kind": "salsa-bench", "mode": plan["mode"],
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
+        "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "elapsed_s": round(time.time() - started),
+        "salsa": {"version": st["salsa"].get("version"), "commit": st["salsa"].get("commit")},
+        "guacamole": st["guacamole"], "browser": browser.get("browser", {}), "capabilities": browser.get("capabilities", {}),
+        "machine": machine(), "netns": st["netns"]["kind"], "versions": st.get("versions", {}), "settings": st["settings"],
+        "plan": plan, "pages": browser.get("pages"),
+        "profiles": {name: {k: r[k] for k in ("profile", "expected", "measured", "ok")} for name, r in measured.items()},
+        "footprint": sizes, "idle": idle["products"], "scene_delay_ms": browser.get("scene_delay_ms", {}),
+        "sessions": browser.get("sessions", []),
+        "outcomes": browser.get("outcomes", {}), "phases": phases, "load": load.summary(), "load_samples": load.samples,
+        "notes": notes, "samples": samples, "rows": report.build_rows(samples),
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    write(out_path, json.dumps(results, indent=1) + "\n")
+    log(f"{report.score_line(results['rows']).strip('*')} In {results['elapsed_s'] / 60:.1f} min; the results: {out_path}")
+    return 1 if browser.get("error") else 0
+
+
+def cmd_report(args) -> int:
+    import report
+    path = Path(args.results).resolve() if args.results else report.RESULTS
+    try:
+        data = report.load(path)
+        if args.readme:
+            for name in report.write(data):
+                log(f"wrote {name}")
+        else:
+            print(report.render_page(data))
+    except report.Failed as e:
+        raise Failed(str(e)) from None
+    return 0
+
+
+def cmd_exec(args) -> int:
+    st = load_state(Path(args.state).resolve())
+    net = Net(st)
+    argv = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not argv:
+        raise Failed("exec needs a command")
+    if args.browser:
+        env = browser_env(st)
+        return subprocess.run(net.browser(argv, root=args.root, env=env), env=env).returncode
+    return subprocess.run(net.server(argv, root=args.root), env=child_env(st)).returncode
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--state", default=str(default_state()), help="the bench's state directory [.bench/state]")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def add(name, fn):
+        p = sub.add_parser(name)
+        p.add_argument("--state", default=argparse.SUPPRESS)
+        p.set_defaults(fn=fn)
+        return p
+
+    p = add("up", cmd_up)
+    p.add_argument("--guacamole", choices=("nix", "docker"), default="nix")
+    p.add_argument("--netns", choices=("unshare", "sudo"), default=None,
+                   help="how the link's namespaces are made [unshare; sudo with --guacamole docker]")
+    p.add_argument("--salsa", default=str(default_salsa()), help="the release binary [target/release/salsa]")
+    add("down", cmd_down)
+    add("status", cmd_status)
+    p = add("link", cmd_link)
+    p.add_argument("profiles", nargs="*")
+    p.add_argument("--verify", action="store_true")
+    add("bytes", cmd_bytes)
+    p = add("smoke", cmd_smoke)
+    p.add_argument("--profile", default="lan")
+    p.add_argument("--only", action="append", default=[], metavar="PRODUCT:PROTOCOL",
+                   help="one session of the six, such as salsa:vnc; repeat it for more")
+    p.add_argument("--browser-channel", default=None, help="a Playwright channel, such as chrome")
+    p.add_argument("--browser-executable", default=None, help="a browser's executable, in place of Playwright's Chromium")
+    p = add("scene", cmd_scene)
+    p.add_argument("desktop", choices=("vnc", "rdp"))
+    p.add_argument("mode", choices=SCENES)
+    p = add("measure", cmd_measure)
+    p.add_argument("--profiles", default=None, help="the profiles to measure on, with commas [all; lan,mobile with --quick]")
+    p.add_argument("--protocols", default=None, help="ssh,vnc,rdp or some of them [all]")
+    p.add_argument("--quick", action="store_true", help="two profiles and fewer of everything: about 10 min")
+    p.add_argument("--out", default=None, help="the results file [STATE/measure/TIME/results.json]")
+    p.add_argument("--skip", default=None, help="parts to leave out, with commas: first, input, workloads, motion, clarity, cold, outages")
+    p.add_argument("--browser-channel", default=None)
+    p.add_argument("--browser-executable", default=None)
+    p = add("report", cmd_report)
+    p.add_argument("results", nargs="?", default=None, help="a results file [bench/results/latest.json]")
+    p.add_argument("--readme", action="store_true", help="rewrite the block in docs/reports/bench.md, and in README.md if it has one")
+    p = add("exec", cmd_exec)
+    p.add_argument("--browser", action="store_true")
+    p.add_argument("--root", action="store_true")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    args = ap.parse_args()
+    if args.cmd == "up" and args.netns is None:
+        args.netns = "sudo" if args.guacamole == "docker" else "unshare"
+    try:
+        return args.fn(args)
+    except Failed as e:
+        log(str(e))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -232,6 +232,7 @@ export default defineConfig({
         text: 'Compared with Guacamole',
         items: [
           { text: 'Salsa against Guacamole 1.6, feature by feature', link: '/guacamole-parity' },
+          { text: 'The benchmark', link: '/reports/bench' },
           { text: 'Side by side, in numbers', link: '/reports/guacamole-measures' },
           { text: 'Side by side: the report', link: '/reports/product' },
           { text: 'Seven tasks in both', link: '/reports/guacamole-walk' },

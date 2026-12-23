@@ -96,8 +96,7 @@
           krb5Kdc = pkgs.krb5.overrideAttrs (old: {
             patches = (old.patches or [ ]) ++ krb5KdcPatches;
           });
-        in {
-        default = pkgs.mkShell ({
+          shell = {
           packages = [
             rust
             pkgs.cargo-nextest
@@ -300,7 +299,77 @@
           # Nixpkgs' Claude Code (2.1.308), for the MCP checks only. Off PATH: a claude there
           # would shadow the person's own Claude Code.
           SALSA_CLAUDE = "${pkgs.claude-code}/bin/claude";
-        } // lld);
+        } // lld;
+          # The benchmark beside Apache Guacamole (bench/README.md): the default shell, and what
+          # only the benchmark runs. Test-time tools, never linked or vendored; bench/README.md
+          # lists their licences.
+          # nixpkgs lists both of Guacamole's packages for x86 alone. Its guacamole-client is
+          # Apache's own guacamole-1.6.0.war, fetched as released, and a .war runs wherever Java
+          # does; guacd builds on aarch64 as it is (Apache's own images are built for arm64 too).
+          anyLinux = p: p.overrideAttrs (old: {
+            meta = old.meta // { platforms = pkgs.lib.platforms.linux; };
+          });
+          guacamoleClient = anyLinux pkgs.guacamole-client;
+          # guacd sets up FreeRDP's GDI before it connects, which FreeRDP took until 3.30;
+          # from 3.31 that asserts (the GDI needs the cache a connection makes) and every RDP
+          # connection ends there. So this guacd is built with FreeRDP 3.30.0, the last it runs with.
+          freerdpForGuacd = pkgs.freerdp.overrideAttrs (old: {
+            version = "3.30.0";
+            src = old.src.override {
+              tag = "3.30.0";
+              hash = "sha256-Fy7TB7cRHXB86deb86eg05Cwf9SHU0C/Qnfj5Ylmjug=";
+            };
+          });
+          guacamoleServer = anyLinux (pkgs.guacamole-server.override { freerdp = freerdpForGuacd; });
+          benchVersions = {
+            guacamole-server = pkgs.guacamole-server.version;
+            guacamole-client = pkgs.guacamole-client.version;
+            tomcat = pkgs.tomcat9.version;
+            java = pkgs.jdk21_headless.version;
+            nginx = pkgs.nginx.version;
+            xrdp = pkgs.xrdp.version;
+            guacd-freerdp = freerdpForGuacd.version;
+            tigervnc = pkgs.tigervnc.version;
+            openssh = pkgs.openssh.version;
+            ethtool = pkgs.ethtool.version;
+            xfwm4 = pkgs.xfwm4.version;
+            xfdesktop = pkgs.xfdesktop.version;
+            xfce4-panel = pkgs.xfce4-panel.version;
+            xfce4-terminal = pkgs.xfce4-terminal.version;
+            iproute2 = pkgs.iproute2.version;
+            dex = pkgs.dex-oidc.version;
+          };
+        in {
+        default = pkgs.mkShell shell;
+        bench = pkgs.mkShell (shell // {
+          packages = shell.packages ++ [
+            # Guacamole as its manual deploys it: guacd, and the web application on Tomcat 9
+            # behind nginx.
+            guacamoleServer
+            pkgs.nginx
+            # The desktops: Xfce on TigerVNC's Xvnc (xfconf is its settings' D-Bus service), and
+            # xrdp in front of one for RDP.
+            pkgs.xfwm4
+            pkgs.xfconf
+            pkgs.xfdesktop
+            pkgs.xfce4-panel
+            pkgs.xfce4-terminal
+            pkgs.xrdp
+            # The shaped link: tc's netem and tbf (iproute2, above) shape it, and ethtool turns
+            # segmentation offload off on it.
+            pkgs.ethtool
+          ];
+          SALSA_BENCH_SHELL = "1";
+          SALSA_BENCH_GUACAMOLE_WAR = "${guacamoleClient}/webapps/guacamole.war";
+          SALSA_BENCH_TOMCAT = "${pkgs.tomcat9}";
+          SALSA_BENCH_JAVA = "${pkgs.jdk21_headless}";
+          SALSA_BENCH_XRDP = "${pkgs.xrdp}";
+          # Where the desktops' Xfce finds its menu (garcon's xfce-applications.menu).
+          SALSA_BENCH_XDG_CONFIG_DIRS = "${pkgs.garcon}/etc/xdg";
+          # util-linux's nsenter, unshare and mount, off PATH as SALSA_UNSHARE is.
+          SALSA_BENCH_UTIL_LINUX = "${pkgs.util-linux.bin}/bin";
+          SALSA_BENCH_VERSIONS = builtins.toJSON benchVersions;
+        });
       });
     };
 }

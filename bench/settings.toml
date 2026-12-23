@@ -1,0 +1,43 @@
+# Every choice the benchmark makes so that both products show the same picture of the same
+# targets (bench/README.md, "What is made the same"). bench/configs.py reads it; nothing else
+# sets a connection's parameters.
+
+[screen]
+# One size for every desktop, the browser's viewport and its window: one remote pixel is one
+# page pixel in both products.
+width = 1280
+height = 800
+depth = 24
+
+# Guacamole's connection parameters, beyond each target's address and credentials. A parameter
+# that isn't here is at Guacamole's default.
+[guacamole.ssh]
+
+[guacamole.vnc]
+
+[guacamole.rdp]
+# The size is the screen's, as it would be anyway in a browser of that size: said outright, so
+# that it doesn't follow the window.
+width = "1280"
+height = "800"
+dpi = "96"
+# Salsa pins the host's certificate; Guacamole's way is to check it against the machine's
+# authorities or not at all.
+ignore-cert = "true"
+# Salsa's sessions ask an RDP host for its wallpaper and themes; Guacamole's defaults turn both
+# off. The stand-in host draws the same desktop either way; a Windows host would not.
+enable-wallpaper = "true"
+enable-theming = "true"
+
+# Salsa records every session. Guacamole records when a connection names a path, so each does.
+[guacamole.recording]
+create-recording-path = "true"
+
+# Salsa's targets, beyond each target's address and credentials: `salsa target add`'s flags.
+[salsa.ssh]
+
+[salsa.vnc]
+
+[salsa.rdp]
+# The stand-in host is xrdp, which has TLS and no NLA.
+auth = "tls"
