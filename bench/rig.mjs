@@ -510,7 +510,24 @@ export function failure(session) {
   return session.page.evaluate(PRODUCTS[session.product].failed).catch((e) => `the page: ${String(e.message).split('\n')[0]}`);
 }
 
+/**
+ * Closes a session and its page. Salsa's session is closed as its own Close does it (the
+ * element's `close()`): a page that just goes away leaves its session on the server for a
+ * minute, waiting for the page to come back, and it would still be there, and still connected
+ * to the target, under the next measure. Guacamole's session ends with its page.
+ */
 export async function close(session) {
   await session.cast.stop();
+  if (session.product === 'salsa') {
+    await session.page
+      .evaluate(async () => {
+        const el = document.querySelector('salsa-terminal, salsa-desktop');
+        if (!el || typeof el.close !== 'function') return;
+        el.close();
+        const end = Date.now() + 2000;
+        while (Date.now() < end && !['closed', 'error', 'idle'].includes(window.__bench?.status?.status)) await new Promise((r) => setTimeout(r, 30));
+      })
+      .catch(() => {});
+  }
   await session.page.close();
 }
