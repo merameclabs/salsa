@@ -373,9 +373,23 @@ fn audit_records_have_their_three_shapes() {
     let file = build(std::slice::from_ref(&records), true);
     let v = verify(&file, ID, |_| Ok(key()), |_| {}).unwrap();
     assert_eq!((v.records, kind::AUDIT), (4, 36));
+    // A size names its codec in a fifth byte: AV1's. (Without one the video is H.264.)
+    let av1 = build(
+        &[vec![
+            event(0, json!({"event": "opened"})),
+            (10, kind::AUDIT, vec![1, 0, 64, 0, 32, 1]),
+            (11, kind::AUDIT, vec![2, 1, 0x12, 0, 0x0A]),
+        ]],
+        true,
+    );
+    assert_eq!(verify(&av1, ID, |_| Ok(key()), |_| {}).unwrap().records, 3);
     for bad in [
         vec![],
         vec![1, 0, 64, 0],
+        // A codec no record names, and the byte that H.264 leaves out.
+        vec![1, 0, 64, 0, 32, 2],
+        vec![1, 0, 64, 0, 32, 0],
+        vec![1, 0, 64, 0, 32, 1, 0],
         vec![2, 1],
         vec![2, 2, 0, 0, 1],
         vec![4, 0],

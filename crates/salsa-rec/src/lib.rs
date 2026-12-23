@@ -451,7 +451,9 @@ pub fn check_payload(kind: u8, payload: &[u8]) -> Result<(), String> {
             }
         }
         kind::AUDIT => match payload {
+            // A size's four bytes, and its codec's byte where the video isn't H.264.
             [crate::mp4::out::SIZE, _, _, _, _]
+            | [crate::mp4::out::SIZE, _, _, _, _, crate::mp4::out::AV1]
             | [crate::mp4::out::VIDEO, 0 | 1, _, ..]
             | [crate::mp4::out::END] => Ok(()),
             _ => Err(format!(
