@@ -589,10 +589,16 @@ ALL_PROFILES = ["lan", "broadband", "transcontinental", "lossy-wifi", "mobile", 
 PROTOCOLS = ["ssh", "vnc", "rdp"]
 
 
-def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list[str] | None = None) -> dict:
+#: The products `bench/run measure` measures, in the order of a turn that Salsa starts.
+MEASURED = ("salsa", "guacamole")
+
+
+def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list[str] | None = None,
+                 products: list[str] | None = None) -> dict:
     """How much `bench/run measure` does: the whole matrix, or `quick`'s (two profiles and fewer
     of everything, for a pull request). An indicator that is measured on named profiles only is
-    measured on those of them the run has."""
+    measured on those of them the run has. `products` names the products whose sessions are
+    measured (both by default): one alone, to see what a change to it did."""
     if quick:
         plan = {
             "mode": "quick", "profiles": ["lan", "mobile"], "opens": 2, "keys": 6,
@@ -622,6 +628,10 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
     unknown = [p for p in plan["protocols"] if p not in PROTOCOLS]
     if unknown:
         raise ValueError(f"no protocol {unknown[0]!r}")
+    plan["products"] = list(products or MEASURED)
+    unknown = [p for p in plan["products"] if p not in MEASURED]
+    if unknown or not plan["products"]:
+        raise ValueError(f"no product {unknown[0]!r}" if unknown else "no product")
     have = plan["profiles"]
     for key in ("bandwidth_profiles", "clarity_profiles", "cold_profiles"):
         plan[key] = [p for p in plan[key] if p in have]

@@ -248,6 +248,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(quick["profiles"], ["lan", "mobile"])
         for key in ("opens", "keys", "bandwidth_repeats", "clarity_repeats", "cold_opens", "starts"):
             self.assertLess(quick[key], full[key], key)
+        # Both products unless the run names them.
+        self.assertEqual(full["products"], ["salsa", "guacamole"])
+        self.assertEqual(configs.measure_plan(False, None, None, ["salsa"])["products"], ["salsa"])
+        for bad in (["both"], ["salsa", "guac"]):
+            with self.assertRaises(ValueError):
+                configs.measure_plan(False, None, None, bad)
         # The brief's floors for the whole matrix.
         self.assertGreaterEqual(full["opens"], 5)
         self.assertGreaterEqual(full["keys"], 20)

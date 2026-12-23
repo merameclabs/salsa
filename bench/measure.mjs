@@ -56,8 +56,10 @@ const DESKTOP = { vnc: 'vnc', rdp: 'rdp' };
 const skip = new Set(plan.skip ?? []);
 const TIMEOUT = 90000;
 let turn = 0;
-/** Both products, in an order that alternates each time it is asked for. */
-const order = () => (turn++ % 2 === 0 ? ['salsa', 'guacamole'] : ['guacamole', 'salsa']);
+/** The products measured (`--products`: both by default), in an order that alternates each time
+ * it is asked for. */
+const measured = plan.products ?? ['salsa', 'guacamole'];
+const order = () => (turn++ % 2 === 0 ? ['salsa', 'guacamole'] : ['guacamole', 'salsa']).filter((p) => measured.includes(p));
 
 async function note(session, profile, purpose) {
   const info = await session.page.evaluate(PRODUCTS[session.product].info).catch(() => ({}));

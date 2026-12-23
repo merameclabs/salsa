@@ -12,7 +12,7 @@ beside this file says what it is; this is the tool.
     bench/run smoke [--profile NAME] [--browser-channel NAME | --browser-executable PATH]
         opens ssh, vnc and rdp in each product in a headless browser behind the link, waits for a
         real picture of each, keeps a screenshot of each, and prints a JSON summary
-    bench/run measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--out FILE]
+    bench/run measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--products salsa] [--out FILE]
         measures both products and writes one results file; --quick is two profiles and fewer of everything
     bench/run report [RESULTS] [--readme]   a results file as tables; --readme rewrites the docs' blocks from it
     bench/run scene vnc|rdp type|scroll|text|video   a desktop's scene, started afresh
@@ -1111,7 +1111,8 @@ def cmd_measure(args) -> int:
     lay = st["layout"]
     try:
         plan = configs.measure_plan(args.quick, args.profiles.split(",") if args.profiles else None,
-                                    args.protocols.split(",") if args.protocols else None)
+                                    args.protocols.split(",") if args.protocols else None,
+                                    args.products.split(",") if args.products else None)
     except ValueError as e:
         raise Failed(str(e)) from None
     plan["skip"] = [x for x in (args.skip or "").split(",") if x]
@@ -1322,6 +1323,7 @@ def main() -> int:
     p = add("measure", cmd_measure)
     p.add_argument("--profiles", default=None, help="the profiles to measure on, with commas [all; lan,mobile with --quick]")
     p.add_argument("--protocols", default=None, help="ssh,vnc,rdp or some of them [all]")
+    p.add_argument("--products", default=None, help="salsa,guacamole or one of them: whose sessions are measured [both]")
     p.add_argument("--quick", action="store_true", help="two profiles and fewer of everything: about 10 min")
     p.add_argument("--out", default=None, help="the results file [STATE/measure/TIME/results.json]")
     p.add_argument("--skip", default=None, help="parts to leave out, with commas: first, input, workloads, motion, clarity, cold, outages")
