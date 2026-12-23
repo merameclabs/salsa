@@ -593,15 +593,15 @@ INDICATORS = ["servers", "link", "first", "cold", "input", "workloads", "motion"
 def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list[str] | None = None,
                  indicators: list[str] | None = None, products: list[str] | None = None) -> dict:
     """How much `bench/run measure` does: the whole matrix, or `quick`'s (two profiles and fewer
-    of everything, for a pull request). An indicator that is measured on named profiles only is
+    of everything, for a pull request; of the workloads, those `seconds` names). An indicator that is measured on named profiles only is
     measured on those of them the run has. `indicators` keeps only the named parts of the run
     (INDICATORS), and `products` one product: for measuring one thing alone, in a minute or two."""
     if quick:
         plan = {
             "mode": "quick", "profiles": ["lan", "mobile"], "opens": 2, "keys": 5, "keys_slow_desktop": 5,
             "bandwidth_profiles": ["lan"], "bandwidth_repeats": {"lan": 1},
-            "seconds": {"idle": 4, "typing": 3, "scroll": 3, "drag": 3, "video": 4}, "motion_seconds": 4,
-            "clarity_profiles": ["lan"], "clarity_repeats": 1,
+            "seconds": {"idle": 4, "typing": 3, "video": 4}, "motion_seconds": 4,
+            "clarity_profiles": ["lan"], "clarity_repeats": 1, "sharp_wait": {"fast": 3, "slow": 8},
             "cold_profiles": ["lan"], "cold_opens": {"lan": 1},
             "resilience_profile": "lan", "drops": {"vnc": {"5": 1}},
             "memory_profile": "lan", "starts": 1, "idle_seconds": 3,
@@ -613,7 +613,7 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
             # them, once on the unshaped link.
             "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": {"lan": 1, "broadband": 2},
             "seconds": {"idle": 8, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "motion_seconds": 6,
-            "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 3,
+            "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 3, "sharp_wait": {"fast": 6, "slow": 15},
             "cold_profiles": ["lan", "mobile"], "cold_opens": {"lan": 3, "mobile": 2},
             # A desktop's outages three times each; an SSH shell's 20 s once, for whether the
             # same shell is there after it (its time is the desktop's, the same transport).

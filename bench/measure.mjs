@@ -419,7 +419,8 @@ async function sharpness(s, profile) {
   await sleep(250);
   const want = await target(desktop);
   const series = [];
-  const end = Date.now() + (slowLink(profile) ? 15000 : 6000);
+  const wait = slowLink(profile) ? plan.sharp_wait.slow : plan.sharp_wait.fast;
+  const end = Date.now() + wait * 1000;
   let good = 0;
   while (Date.now() < end && good < 3) {
     const x = await shot(s);
@@ -440,7 +441,7 @@ async function sharpness(s, profile) {
   sample('clarity.ssim', s.protocol, profile, s.product, c.ssim);
   sample('clarity.exact_pct', s.protocol, profile, s.product, c.exact_pct);
   out.outcomes.sharp.push({ profile, protocol: s.protocol, product: s.product, sharp_ms: ms === null ? null : Math.round(ms), reached_db: +c.psnr_db.toFixed(1),
-    best_db: +Math.max(...series.map((x) => x.psnr)).toFixed(1), window_s: slowLink(profile) ? 15 : 6 });
+    best_db: +Math.max(...series.map((x) => x.psnr)).toFixed(1), window_s: wait });
 }
 
 /** One product's session of one protocol on one profile, and the work done in it, a step at a
@@ -504,12 +505,12 @@ async function block(context, profile, protocol, product, repeat) {
         await surface(s, 'type');
         await work(s, profile, 'typing', plan.seconds.typing, typing(s));
       });
-      await step('scroll', async () => {
+      if (plan.seconds.scroll) await step('scroll', async () => {
         await surface(s, 'scroll');
         await work(s, profile, 'scroll', plan.seconds.scroll, idle);
         await endSurface(s, 'scroll');
       });
-      if (DESKTOP[protocol]) {
+      if (DESKTOP[protocol] && plan.seconds.drag) {
         await step('drag', async () => {
           await surface(s, 'type');
           await work(s, profile, 'drag', plan.seconds.drag, dragging(s));

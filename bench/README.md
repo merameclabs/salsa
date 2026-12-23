@@ -321,7 +321,7 @@ is and how it is read; this is how much of each a run takes (`configs.py`, `meas
 | First picture, cached | 5 opens, every profile, after one uncounted on the first | 2 |
 | First picture, empty cache | 3 on `lan`, 2 on `mobile` | 1, on `lan` |
 | Key to picture | 20 keys; 10 on a desktop where the link is slower than `broadband` | 5 |
-| Bandwidth, the servers' CPU, the browser's | idle 8 s, the others 5 s (video 6 s): twice on `broadband`, once on `lan` | 4 s and 3 s, once, on `lan` |
+| Bandwidth, the servers' CPU, the browser's | idle 8 s, the others 5 s (video 6 s): twice on `broadband`, once on `lan` | idle, typing and video alone, 4 s and 3 s, once, on `lan` |
 | Motion | 6 s, every profile, read two seconds at a time | 4 s |
 | Settled picture, time to sharp | three times, on `lan` and `constrained` | once, on `lan` |
 | Outages | a desktop's: 5 s and 20 s, three times each; an SSH shell's 20 s once; on `broadband` | a desktop's 5 s, once, on `lan` |
