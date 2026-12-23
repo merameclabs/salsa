@@ -854,6 +854,7 @@ build = false
 "app.bundle-size.unit" = { build = false }
 "app.transcript.unit" = { build = false }
 "bench.frames" = { needs = ["00.web.install"] }
+"bench.report" = { build = false }
 "bench.unit" = { build = false }
 "browsers.unit" = { build = false }
 "container.guide" = { build = false }
