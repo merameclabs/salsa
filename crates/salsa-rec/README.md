@@ -109,7 +109,7 @@ A segment's plaintext is records back to back, each:
 | 33 | `cursor` | one cursor-channel (4) SWP message, as sent: 1–1,048,640 bytes |
 | 34 | `pointer` | one cursor-channel (4) `CursorPosition` message: where the pointer is after an input the adapter passed to the target moved it. 1–16 bytes; 9 at most for x, y ≤ 8191 |
 | 35 | `audio` | one audio-channel (7) `OpusFrame` message without `red`: one 20 ms Opus frame the adapter encoded, with its `seq`; or (AAC passthrough) one `AacFrame`: an AAC-LC access unit the host sent, with its `seq` and config. 1–1,600 bytes; an `OpusFrame` is 1,289 at most (an 8-byte `seq` and 1,275 bytes of Opus), an `AacFrame` 1,570 (a 10-byte `seq`, 1,536 bytes of AAC and a 16-byte config) |
-| 36 | `audit` | one sample of the audit track, a byte then its payload: `1` and the video's coded width and height (2 bytes each), once; `2`, a key byte (1 for an IDR) and an H.264 access unit in Annex B (at least 3 bytes in all); or `4` alone: the track stopped before the session did |
+| 36 | `audit` | one sample of the audit track, a byte then its payload: `1`, the video's coded width and height (2 bytes each) and its codec (a byte: 1 for AV1; a size without it is H.264's, as every track made before AV1 has it), once; `2`, a key byte (1 for a key frame) and an access unit of the codec, an AV1 temporal unit or an H.264 access unit in Annex B (at least 3 bytes in all); or `4` alone: the track stopped before the session did |
 | 37 | `checkpoint` | one part of a display checkpoint: a snapshot of the picture as zstd tiles, deduplicated by tile hash (`src/checkpoint.rs` gives its layout) |
 
 **Events:**
@@ -150,10 +150,12 @@ sent it to every viewer: each `display` and `cursor` message, recorded before it
   `ttl_ms` passed). The `end` event ends the rest (`closed`). A person's dismissal of a mark on their
   own view isn't recorded. `src/marks.rs` follows them; the trajectory export lists each as a
   `{"mark": …}` line, with when and why it ended;
-- **the audit track,** when `[recording] audit_track` is on: `audit` records, a low-rate H.264
+- **the audit track,** when `[recording] audit_track` is on: `audit` records, a low-rate AV1
   video of the session's picture that `salsa frame` encoded while the session ran, at most 2
-  pictures a second, each only when the picture changed, and an IDR at least every 60 s. The
-  first is its size, recorded within a second or so of the session's first picture. The
+  pictures a second, each only when the picture changed, and a key frame at least every 60 s.
+  The first is its size and its codec, recorded within a second or so of the session's first
+  picture. (A recording made before AV1 has an H.264 track, whose size record names no codec;
+  its video is muxed from it all the same: muxing decodes nothing.) The
   recording's video (`recording_video`, `salsa recording export --format mp4`) is muxed from it
   when it is whole (`salsa_rec::mp4::AuditTrack`), and made by a replay of the display stream
   otherwise;

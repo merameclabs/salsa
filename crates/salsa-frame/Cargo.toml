@@ -26,7 +26,7 @@ salsa-h264.workspace = true
 # The picture's 64 x 64 tile hashes (FxHasher; already in Cargo.lock).
 rustc-hash = "=2.1.3"
 # `salsa replay`, a batch salsa frame, encodes a recording's video with salsa encode's
-# OpenH264, and reads and writes records in the recording format.
+# libaom, as the audit track is, and reads and writes records in the recording format.
 salsa-encode.workspace = true
 salsa-ipc.workspace = true
 salsa-proto.workspace = true
@@ -42,6 +42,8 @@ zstd.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 
 [dev-dependencies]
+# What a recording's video shows: its AV1 samples decoded, with libaom's decoder.
+salsa-aom.workspace = true
 # T5f: Progressive streams made in the tests, at salsa-codecs' and the adapter's pin.
 ironrdp-pdu = "=0.11.0"
 sha2.workspace = true

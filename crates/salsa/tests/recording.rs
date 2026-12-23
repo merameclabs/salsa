@@ -319,7 +319,8 @@ fn a_desktop_recording_exports_as_an_mp4() {
     assert_eq!(at, mp4.len());
     let has = |name: &[u8]| mp4.windows(name.len()).filter(|w| w == &name).count();
     assert_eq!(has(b"trak"), 2);
-    assert_eq!((has(b"avcC"), has(b"dOps")), (1, 1));
+    // The video is AV1 (salsa replay's libaom, in that sandbox).
+    assert_eq!((has(b"av1C"), has(b"avcC"), has(b"dOps")), (1, 0, 1));
 
     // Audited, with its format.
     let audit = Command::new(env!("CARGO_BIN_EXE_salsa"))

@@ -2120,6 +2120,33 @@ async fn frame_tells_the_edge_of_xrdps_log_window_once() {
     f.edge.send(&ToFrame::Shutdown).await.unwrap();
 }
 
+/// A decoder of the audit track's AV1, and each picture's pixels as `salsa frame` converts them.
+struct AuditDecoder(salsa_aom::Decoder);
+
+struct AuditPicture(salsa_aom::Decoded);
+
+impl AuditDecoder {
+    fn new() -> Self {
+        Self(salsa_aom::Decoder::new().unwrap())
+    }
+
+    fn decode(&mut self, access_unit: &[u8]) -> Result<AuditPicture, String> {
+        self.0.decode(access_unit).map(AuditPicture)
+    }
+}
+
+impl AuditPicture {
+    /// Row `row` from `x`, `width` pixels, as RGBA, appended to `out`.
+    fn rgba_row(&self, x: usize, row: usize, width: usize, out: &mut Vec<u8>) {
+        let p = &self.0;
+        for col in x..x + width {
+            let c = (row / 2) * p.width.div_ceil(2) + col / 2;
+            let [r, g, b] = salsa_frame::h264::yuv_to_rgb(p.y[row * p.width + col], p.u[c], p.v[c]);
+            out.extend([r, g, b, 255]);
+        }
+    }
+}
+
 /// The audit track recorded at the source: once the edge asks for it, `salsa frame` sends the
 /// video's size and an IDR of its first picture, then a picture each time it changes, on its
 /// half-second grid; its stats count them.
@@ -2153,13 +2180,21 @@ async fn frame_sends_the_audit_track_once_asked() {
         sample().await,
         AuditSample::Size {
             width: 64,
-            height: 48
+            height: 48,
+            codec: salsa_ipc::encode::VideoCodec::Av1,
         }
     );
     let key = sample().await;
+    // A key frame that decodes on its own, to the track's size: it has its sequence header.
+    let decodes = |data: &[u8]| {
+        salsa_aom::Decoder::new()
+            .unwrap()
+            .decode(data)
+            .is_ok_and(|p| (p.width, p.height) == (64, 48))
+    };
     assert!(
-        matches!(&key, AuditSample::Video { key: true, data } if data.windows(4).any(|w| w == [0, 0, 1, 0x67] || w == [0, 0, 1, 0x27])),
-        "an IDR with its SPS: {key:?}"
+        matches!(&key, AuditSample::Video { key: true, data } if decodes(data)),
+        "a key frame with its sequence header: {key:?}"
     );
     f.display(&[
         DisplayMessage::FrameBegin { frame: 2 },
@@ -2220,7 +2255,7 @@ async fn the_audit_track_greys_what_the_agents_screens_greyed() {
         DisplayMessage::FrameEnd { frame: 1 },
     ])
     .await;
-    let mut stream = salsa_frame::h264::Stream::new((w.into(), h.into())).unwrap();
+    let mut stream = AuditDecoder::new();
     // The next picture of the track: (`x`, `y`)'s red at each of `points`.
     let mut next = async |points: &[(usize, usize)]| loop {
         let m = tokio::time::timeout(WAIT, f.edge.recv::<FromFrame>())
@@ -2470,7 +2505,7 @@ async fn an_echo_that_scrolls_is_greyed_where_it_went_between_the_agents_screens
         matches!(m, FromFrame::Audit(AuditSample::Video { .. }))
     })
     .await;
-    let mut stream = salsa_frame::h264::Stream::new((w.into(), h.into())).unwrap();
+    let mut stream = AuditDecoder::new();
     let mut last = None;
     for m in &seen {
         if let FromFrame::Audit(AuditSample::Video { data, .. }) = m {

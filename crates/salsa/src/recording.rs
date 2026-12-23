@@ -125,7 +125,7 @@ enum Format {
     /// An agent session's calls, approvals and images: a line per call and per
     /// approval event, between a header line and an end line.
     Trajectory,
-    /// A desktop recording's video: H.264 at two pictures a second, with a key frame
+    /// A desktop recording's video: AV1 at two pictures a second, with a key frame
     /// at least each minute, and the session's sound as Opus, in an MP4.
     Mp4,
 }

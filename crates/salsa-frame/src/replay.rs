@@ -435,7 +435,7 @@ mod tests {
             [(0, true), (500, false), (1500, false), (3500, false)]
         );
         // Decoded: the field's middle and a pixel beside it, at each sample.
-        let mut stream = crate::h264::Stream::new((128, 64)).unwrap();
+        let mut stream = crate::audit::decoding::Stream::new();
         let mut seen = Vec::new();
         for (_, _, p) in sent.iter().filter(|s| s.1 == out::VIDEO) {
             let picture = stream.decode(&p[1..]).unwrap();
@@ -496,7 +496,7 @@ mod tests {
             ]
         );
         // Decoded: where the field was typed, where it moved, the echo there, and beside them.
-        let mut stream = crate::h264::Stream::new((128, 64)).unwrap();
+        let mut stream = crate::audit::decoding::Stream::new();
         let points = [(64, 48), (90, 24), (40, 24), (64, 4)];
         let (g, w) = (BLANK_RGB[0], 255);
         let want = [
@@ -533,7 +533,7 @@ mod tests {
         ));
         let sent = replay(&records);
         assert_eq!(sent[0].1, out::SIZE);
-        assert_eq!(sent[0].2, [0, 64, 0, 32]);
+        assert_eq!(sent[0].2, [0, 64, 0, 32, out::AV1], "its size, and AV1");
         assert_eq!(
             videos(&sent),
             [
@@ -660,7 +660,7 @@ mod tests {
     fn a_recording_without_a_picture_is_black() {
         let sent = replay(&[(1500, kind::EVENT, b"{}".to_vec())]);
         assert_eq!(sent[0].1, out::SIZE);
-        assert_eq!(sent[0].2, [0, 16, 0, 16]);
+        assert_eq!(sent[0].2, [0, 16, 0, 16, out::AV1]);
         assert_eq!(videos(&sent), [(0, true)]);
         assert_eq!(sent.last().unwrap().1, out::END);
     }

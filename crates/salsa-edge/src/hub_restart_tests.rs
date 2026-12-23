@@ -461,6 +461,7 @@ async fn the_audit_track_goes_to_the_recording_and_ends_where_its_display_fails(
         AuditSample::Size {
             width: 1024,
             height: 768,
+            codec: salsa_ipc::encode::VideoCodec::Av1,
         },
         AuditSample::Video {
             key: true,
@@ -491,7 +492,8 @@ async fn the_audit_track_goes_to_the_recording_and_ends_where_its_display_fails(
     assert_eq!(
         audits(&mut played),
         [
-            vec![1, 4, 0, 3, 0],
+            // The size, and AV1's codec byte.
+            vec![1, 4, 0, 3, 0, 1],
             vec![2, 1, 0, 0, 1, 0x65],
             vec![4],
             vec![4]

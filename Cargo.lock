@@ -5142,6 +5142,7 @@ dependencies = [
  "openh264",
  "png",
  "rustc-hash",
+ "salsa-aom",
  "salsa-encode",
  "salsa-h264",
  "salsa-ipc",
@@ -5229,6 +5230,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "ring",
+ "salsa-aom",
  "serde",
  "serde_json",
  "tempfile",

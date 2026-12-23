@@ -4819,10 +4819,19 @@ impl HubTask {
         }
         use salsa_rec::mp4::out;
         let payload = match sample {
-            AuditSample::Size { width, height } => [
+            AuditSample::Size {
+                width,
+                height,
+                codec,
+            } => [
                 &[out::SIZE][..],
                 &width.to_be_bytes(),
                 &height.to_be_bytes(),
+                // H.264's size is the four bytes alone, as every record before AV1 has it.
+                match codec {
+                    salsa_ipc::encode::VideoCodec::Av1 => &[out::AV1][..],
+                    salsa_ipc::encode::VideoCodec::H264 => &[],
+                },
             ]
             .concat(),
             AuditSample::Video { key, data } if data.len() <= MAX_AUDIT_ACCESS_UNIT => {

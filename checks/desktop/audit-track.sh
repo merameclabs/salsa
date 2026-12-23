@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The audit track recorded at the source (`docs/design/display-and-media.md` §7.5), black-box: a
 # vnc desktop under `[recording] audit_track = true`, held for 2.5 s while the probe types.
-# - Its recording verifies complete, and its JSONL holds `audit` records: the track's size first
-#   (the testenv's, 1024 x 768), then an IDR, and any other access unit after it.
+# - Its recording verifies complete, and its JSONL holds `audit` records: the track's size and
+#   codec first (the testenv's 1024 x 768, AV1), then a key frame, and any other access unit
+#   after it.
 # - `salsa recording export --format mp4` says its video is muxed from its audit track (no
-#   replay), and ffprobe reads one H.264 stream of that size from it.
+#   replay), and ffprobe reads one AV1 stream of that size from it.
 # - The edge's `recording_video` serves the same bytes, made from the audit track too (its log).
 # - The dev stats of a session that runs count the track's pictures, keys and bytes.
 set -euo pipefail
@@ -50,8 +51,8 @@ import sys
 audit = [base64.b64decode(r["data"]) for r in map(json.loads, open(sys.argv[1]))
          if r.get("kind") == "audit"]
 assert len(audit) >= 2, f"{len(audit)} audit records"
-assert audit[0] == bytes([1, 4, 0, 3, 0]), f"the first isn't the size 1024 x 768: {audit[0][:5]}"
-assert audit[1][:2] == bytes([2, 1]), f"the second isn't an IDR: {audit[1][:2]}"
+assert audit[0] == bytes([1, 4, 0, 3, 0, 1]), f"the first isn't the size 1024 x 768 and AV1: {audit[0][:6]}"
+assert audit[1][:2] == bytes([2, 1]), f"the second isn't a key frame: {audit[1][:2]}"
 assert all(a[0] == 2 and a[1] in (0, 1) for a in audit[1:]), "an audit record after the size isn't an access unit"
 print(f"ok: {len(audit)} audit records")
 PY
@@ -62,7 +63,7 @@ grep -qF "$SID: its video is muxed from its audit track" "$W/mp4.err" ||
   fail "the export didn't use the audit track: $(cat "$W/mp4.err")"
 ffprobe -v error -show_entries stream=codec_name,width,height -of json "$W/mp4.out" >"$W/probe.json" 2>"$W/probe.err" ||
   fail "ffprobe can't read the export: $(cat "$W/probe.err")"
-jq -e '.streams == [{"codec_name": "h264", "width": 1024, "height": 768}]' "$W/probe.json" >/dev/null ||
+jq -e '.streams == [{"codec_name": "av1", "width": 1024, "height": 768}]' "$W/probe.json" >/dev/null ||
   fail "the export's streams: $(cat "$W/probe.json")"
 
 code=$(curl -sSk -o "$W/video.mp4" -w '%{http_code}' "$SALSA_URL/api/v1/recordings/$SID/video") ||

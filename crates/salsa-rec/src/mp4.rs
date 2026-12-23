@@ -1,15 +1,18 @@
 //! A desktop recording's video as an MP4: what auditors play by default, and what
 //! `salsa recording export --format mp4` writes.
 //!
-//! [`Muxer`] takes the samples of a sandboxed replay of the recording (`salsa replay`): H.264
-//! access units in Annex B, a few a second with an IDR at least every 60 s, and the session's
-//! 20 ms Opus frames. It writes their bytes to a scratch file as they come, and [`Muxer::finish`]
+//! [`Muxer`] takes the samples of a sandboxed replay of the recording (`salsa replay`): access
+//! units of AV1 (temporal units) or of H.264 (Annex B: what a server built with its H.264
+//! encoder made, and every recording made before AV1), a few a second with a key frame at least
+//! every 60 s, and the session's 20 ms Opus frames. It writes their bytes to a scratch file as they come, and [`Muxer::finish`]
 //! writes one MP4 with its index first, so that a player seeks it by range requests:
 //!
 //! - `ftyp`, then `moov`, then one `mdat` (always a 64-bit size);
-//! - track 1, the video: `avc1` with the first IDR's SPS and PPS in its `avcC` (parameter sets
-//!   are dropped from the samples), a millisecond timescale, a sample per chunk, and every IDR in
-//!   `stss`. Its first sample starts at 0, its last lasts until the recording's end;
+//! - track 1, the video: `av01` with the first key frame's sequence header in its `av1C`
+//!   (temporal delimiters are dropped from the samples), or `avc1` with the first IDR's SPS and
+//!   PPS in its `avcC` (parameter sets are dropped from the samples); a millisecond timescale, a
+//!   sample per chunk, and every key frame in `stss`. Its first sample starts at 0, its last
+//!   lasts until the recording's end;
 //! - track 2, the sound, only when the recording has some: `Opus` with its `dOps` (stereo, 48 kHz,
 //!   no pre-skip), a frame per 20 ms from 0. A frame goes in the 20 ms slot its time names, or
 //!   after the last one if that slot is taken; the slots between are filled with a silent frame,
@@ -28,11 +31,16 @@ use std::io::{Read, Seek, SeekFrom, Write};
 /// [`from_replay`] muxes. Each is `t_us` (8 bytes), `kind` (1), `len` (4) and the payload, as a
 /// recording's records are.
 pub mod out {
-    /// The video's coded size: width and height, two bytes each. Once, before the first
-    /// access unit.
+    /// The video's coded size, width and height, two bytes each, then its codec, a byte
+    /// ([`AV1`]); without the fifth byte the video is H.264, as every record made before it
+    /// was. Once, before the first access unit.
     pub const SIZE: u8 = 1;
-    /// An access unit shown from `t_us`: a byte, 1 for an IDR, then Annex B.
+    /// An access unit shown from `t_us`: a byte, 1 for a key frame, then the access unit: an AV1
+    /// temporal unit, or an H.264 one in Annex B.
     pub const VIDEO: u8 = 2;
+    /// [`SIZE`]'s codec byte: H.264 (what four bytes mean too), and AV1.
+    pub const H264: u8 = 0;
+    pub const AV1: u8 = 1;
     /// One 20 ms Opus frame recorded at `t_us`.
     pub const AUDIO: u8 = 3;
     /// The end: `t_us` is the recording's last record's time. Nothing follows.
@@ -115,6 +123,46 @@ fn aac_lc(config: &[u8]) -> Option<(u32, u16)> {
     (object == 2 && rate <= 48_000 && matches!(channels, 1 | 2)).then_some((rate, channels))
 }
 
+/// The video's codec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    /// AV1: each sample a temporal unit, its OBUs with their sizes.
+    Av1,
+    /// H.264: each sample an access unit in Annex B.
+    H264,
+}
+
+impl Codec {
+    /// The codec a [`out::SIZE`] record's fifth byte names.
+    pub fn of(byte: u8) -> Option<Self> {
+        match byte {
+            out::H264 => Some(Self::H264),
+            out::AV1 => Some(Self::Av1),
+            _ => None,
+        }
+    }
+
+    /// Its byte in a [`out::SIZE`] record.
+    pub fn byte(self) -> u8 {
+        match self {
+            Self::H264 => out::H264,
+            Self::Av1 => out::AV1,
+        }
+    }
+}
+
+/// What an AV1 stream's first key frame says of it, for its `av1C`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Av1Config {
+    /// The sequence header OBU, whole.
+    sequence: Vec<u8>,
+    profile: u8,
+    level: u8,
+    tier: u8,
+    high_bitdepth: bool,
+    monochrome: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct VideoSample {
     offset: u64,
@@ -129,8 +177,10 @@ pub struct Muxer<S> {
     /// The bytes written to the scratch so far.
     len: u64,
     size: Option<(u16, u16)>,
+    codec: Codec,
     sps: Option<Vec<u8>>,
     pps: Option<Vec<u8>>,
+    av1: Option<Av1Config>,
     video: Vec<VideoSample>,
     /// Each Opus (or AAC) frame's offset and size in the scratch.
     audio: Vec<(u64, u32)>,
@@ -147,8 +197,10 @@ impl<S: Read + Write + Seek> Muxer<S> {
             scratch,
             len: 0,
             size: None,
+            codec: Codec::H264,
             sps: None,
             pps: None,
+            av1: None,
             video: Vec::new(),
             audio: Vec::new(),
             sound: None,
@@ -157,8 +209,8 @@ impl<S: Read + Write + Seek> Muxer<S> {
     }
 
     /// The video's size, before its first sample: the coded picture's, even and at most
-    /// [`MAX_SIDE`]. The same size again is accepted; another isn't.
-    pub fn video_size(&mut self, width: u16, height: u16) -> Result<(), String> {
+    /// [`MAX_SIDE`]; and its codec. The same again is accepted; another isn't.
+    pub fn video_size(&mut self, width: u16, height: u16, codec: Codec) -> Result<(), String> {
         if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
             return Err(format!("a video of {width} × {height}"));
         }
@@ -167,21 +219,39 @@ impl<S: Read + Write + Seek> Muxer<S> {
                 "the video's size changed from {} × {} to {width} × {height}",
                 s.0, s.1
             )),
+            Some(_) if self.codec != codec => Err("the video's codec changed".into()),
             _ => {
                 self.size = Some((width, height));
+                self.codec = codec;
                 Ok(())
             }
         }
     }
 
-    /// An access unit, Annex B, shown from `t_ms`: later than the one before, and a key frame
-    /// (with its SPS and PPS) if it is the first.
-    pub fn video(&mut self, t_ms: u64, key: bool, annex_b: &[u8]) -> Result<(), String> {
+    /// The video's size and codec from a [`out::SIZE`] record's payload: four bytes (H.264), or
+    /// five.
+    pub fn video_size_record(&mut self, payload: &[u8]) -> Result<(), String> {
+        let (size, codec) = match *payload {
+            [w0, w1, h0, h1] => ([w0, w1, h0, h1], Some(Codec::H264)),
+            [w0, w1, h0, h1, codec] => ([w0, w1, h0, h1], Codec::of(codec)),
+            _ => return Err(format!("a video size of {} bytes", payload.len())),
+        };
+        let codec = codec.ok_or("a video of a codec this build doesn't know")?;
+        self.video_size(
+            u16::from_be_bytes([size[0], size[1]]),
+            u16::from_be_bytes([size[2], size[3]]),
+            codec,
+        )
+    }
+
+    /// An access unit of the video's codec shown from `t_ms`: later than the one before, and a
+    /// key frame (with its sequence header, or its SPS and PPS) if it is the first.
+    pub fn video(&mut self, t_ms: u64, key: bool, access_unit: &[u8]) -> Result<(), String> {
         if self.size.is_none() {
             return Err("a video sample before the video's size".into());
         }
-        if annex_b.len() > MAX_ACCESS_UNIT {
-            return Err(format!("an access unit of {} bytes", annex_b.len()));
+        if access_unit.len() > MAX_ACCESS_UNIT {
+            return Err(format!("an access unit of {} bytes", access_unit.len()));
         }
         if let Some(last) = self.video.last()
             && t_ms <= last.t_ms
@@ -194,6 +264,52 @@ impl<S: Read + Write + Seek> Muxer<S> {
         if self.video.is_empty() && !key {
             return Err("the first video sample isn't a key frame".into());
         }
+        let sample = match self.codec {
+            Codec::Av1 => self.av1_sample(t_ms, access_unit)?,
+            Codec::H264 => self.avc_sample(t_ms, access_unit)?,
+        };
+        let offset = self.store(&sample)?;
+        self.video.push(VideoSample {
+            offset,
+            size: sample.len() as u32,
+            t_ms,
+            key,
+        });
+        Ok(())
+    }
+
+    /// An AV1 temporal unit as its sample: its OBUs but the temporal delimiters, which an MP4's
+    /// samples go without. The first sequence header is kept for the `av1C`.
+    fn av1_sample(&mut self, t_ms: u64, unit: &[u8]) -> Result<Vec<u8>, String> {
+        let mut sample = Vec::with_capacity(unit.len());
+        let mut picture = false;
+        for obu in obus(unit) {
+            let obu = obu.map_err(|e| format!("the temporal unit at {t_ms} ms: {e}"))?;
+            match obu.kind {
+                OBU_TEMPORAL_DELIMITER => continue,
+                OBU_SEQUENCE_HEADER if self.av1.is_none() => {
+                    self.av1 = Some(
+                        av1_config(obu.whole, obu.payload)
+                            .map_err(|e| format!("the sequence header at {t_ms} ms: {e}"))?,
+                    );
+                }
+                OBU_FRAME | OBU_FRAME_HEADER => picture = true,
+                _ => {}
+            }
+            sample.extend_from_slice(obu.whole);
+        }
+        if !picture {
+            return Err(format!("the temporal unit at {t_ms} ms has no picture"));
+        }
+        if self.av1.is_none() {
+            return Err("the first key frame has no sequence header".into());
+        }
+        Ok(sample)
+    }
+
+    /// An H.264 access unit in Annex B as its sample: each NAL unit after its length, the
+    /// parameter sets (kept for the `avcC`) and the delimiters left out.
+    fn avc_sample(&mut self, t_ms: u64, annex_b: &[u8]) -> Result<Vec<u8>, String> {
         let mut sample = Vec::with_capacity(annex_b.len() + 16);
         for nal in nal_units(annex_b) {
             match nal[0] & 0x1f {
@@ -220,14 +336,7 @@ impl<S: Read + Write + Seek> Muxer<S> {
         if self.sps.is_none() || self.pps.is_none() {
             return Err("the first key frame has no SPS and PPS".into());
         }
-        let offset = self.store(&sample)?;
-        self.video.push(VideoSample {
-            offset,
-            size: sample.len() as u32,
-            t_ms,
-            key,
-        });
-        Ok(())
+        Ok(sample)
     }
 
     /// An Opus frame of 20 ms recorded at `t_us`.
@@ -301,18 +410,21 @@ impl<S: Read + Write + Seek> Muxer<S> {
     /// Writes the MP4 to `out`: its last video sample lasts until `end_ms`, the recording's
     /// end. An MP4 needs a picture: a recording that showed none has no video.
     pub fn finish(mut self, end_ms: u64, out: &mut impl Write) -> Result<Made, String> {
-        let (Some((width, height)), Some(sps), Some(pps)) = (self.size, &self.sps, &self.pps)
-        else {
+        let config = match (self.codec, &self.av1, &self.sps, &self.pps) {
+            (Codec::Av1, Some(av1), _, _) => Some(Config::Av1(av1)),
+            (Codec::H264, _, Some(sps), Some(pps)) => Some(Config::Avc { sps, pps }),
+            _ => None,
+        };
+        let (Some((width, height)), Some(config)) = (self.size, config) else {
             return Err("the recording shows no picture".into());
         };
         let last = self.video.last().expect("a picture means a sample").t_ms;
         let duration_ms = end_ms.max(last + 1);
-        let ftyp = ftyp();
+        let ftyp = ftyp(self.codec);
         let layout = Layout {
             width,
             height,
-            sps,
-            pps,
+            config,
             video: &self.video,
             audio: &self.audio,
             sound: self.sound.as_ref().unwrap_or(&Sound::Opus),
@@ -384,10 +496,7 @@ pub fn from_replay<S: Read + Write + Seek>(
             .read_exact(&mut payload)
             .map_err(|e| format!("the replay ended early: {e}"))?;
         match head[8] {
-            out::SIZE if len == 4 => muxer.video_size(
-                u16::from_be_bytes([payload[0], payload[1]]),
-                u16::from_be_bytes([payload[2], payload[3]]),
-            )?,
+            out::SIZE => muxer.video_size_record(&payload)?,
             out::VIDEO if len > 1 => muxer.video(t_us / 1000, payload[0] == 1, &payload[1..])?,
             out::AUDIO => muxer.audio(t_us, &payload)?,
             out::AAC if len > 1 && 1 + usize::from(payload[0]) < len => {
@@ -465,14 +574,11 @@ impl<S: Read + Write + Seek> AuditTrack<S> {
         let at_s = t_us as f64 / 1e6;
         match (kind, payload) {
             (crate::kind::LOST, _) => Err(format!("the recording lost records at {at_s:.1} s")),
-            (crate::kind::AUDIT, [out::SIZE, w0, w1, h0, h1]) => {
+            (crate::kind::AUDIT, [out::SIZE, size @ ..]) if matches!(size.len(), 4 | 5) => {
                 if self.last_us.is_some() {
                     return Err(format!("the audit track started again at {at_s:.1} s"));
                 }
-                self.muxer.video_size(
-                    u16::from_be_bytes([*w0, *w1]),
-                    u16::from_be_bytes([*h0, *h1]),
-                )?;
+                self.muxer.video_size_record(size)?;
                 self.last_us = Some(t_us);
                 Ok(())
             }
@@ -550,11 +656,221 @@ pub fn nal_units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
+/// The video's decoder configuration.
+#[derive(Clone, Copy)]
+enum Config<'a> {
+    Av1(&'a Av1Config),
+    Avc { sps: &'a [u8], pps: &'a [u8] },
+}
+
+/// AV1's OBU types that the muxer tells apart.
+const OBU_SEQUENCE_HEADER: u8 = 1;
+const OBU_TEMPORAL_DELIMITER: u8 = 2;
+const OBU_FRAME_HEADER: u8 = 3;
+const OBU_FRAME: u8 = 6;
+
+/// One OBU of a temporal unit: its type, its bytes whole (header, size and payload) and its
+/// payload.
+struct Obu<'a> {
+    kind: u8,
+    whole: &'a [u8],
+    payload: &'a [u8],
+}
+
+/// The OBUs of an AV1 temporal unit in the low-overhead format: each has its size.
+fn obus(mut data: &[u8]) -> impl Iterator<Item = Result<Obu<'_>, String>> {
+    std::iter::from_fn(move || {
+        if data.is_empty() {
+            return None;
+        }
+        let mut next = || -> Result<Obu<'_>, String> {
+            let header = data[0];
+            if header & 0x80 != 0 {
+                return Err("an OBU whose forbidden bit is set".into());
+            }
+            if header & 0x02 == 0 {
+                return Err("an OBU without its size".into());
+            }
+            let mut at = if header & 0x04 != 0 { 2 } else { 1 };
+            // leb128, at most 8 bytes.
+            let mut size = 0u64;
+            for i in 0..8 {
+                let byte = *data.get(at).ok_or("an OBU cut short in its size")?;
+                at += 1;
+                size |= u64::from(byte & 0x7f) << (7 * i);
+                if byte & 0x80 == 0 {
+                    break;
+                }
+                if i == 7 {
+                    return Err("an OBU size of more than 8 bytes".into());
+                }
+            }
+            let end = usize::try_from(size)
+                .ok()
+                .and_then(|size| at.checked_add(size))
+                .filter(|end| *end <= data.len())
+                .ok_or("an OBU longer than its temporal unit")?;
+            let obu = Obu {
+                kind: header >> 3 & 0x0f,
+                whole: &data[..end],
+                payload: &data[at..end],
+            };
+            data = &data[end..];
+            Ok(obu)
+        };
+        let obu = next();
+        if obu.is_err() {
+            data = &[];
+        }
+        Some(obu)
+    })
+}
+
+/// Reads an AV1 sequence header's bits, most significant first.
+struct Bits<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl Bits<'_> {
+    fn f(&mut self, n: u32) -> Result<u32, String> {
+        let mut value = 0;
+        for _ in 0..n {
+            let byte = *self
+                .data
+                .get(self.at / 8)
+                .ok_or("a sequence header cut short")?;
+            value = value << 1 | u32::from(byte >> (7 - self.at % 8) & 1);
+            self.at += 1;
+        }
+        Ok(value)
+    }
+
+    fn flag(&mut self) -> Result<bool, String> {
+        Ok(self.f(1)? == 1)
+    }
+
+    /// uvlc(): a count of leading zeros, a one, then that many bits.
+    fn uvlc(&mut self) -> Result<(), String> {
+        let mut zeros = 0;
+        while !self.flag()? {
+            zeros += 1;
+            if zeros > 32 {
+                return Err("a sequence header's uvlc of over 32 bits".into());
+            }
+        }
+        if zeros < 32 {
+            self.f(zeros)?;
+        }
+        Ok(())
+    }
+}
+
+/// What a sequence header OBU (`whole`, with `payload` its payload) says for the `av1C`: its
+/// profile, its first operating point's level and tier, its bit depth and whether it is
+/// monochrome. The Main profile only (4:2:0), which is what Salsa's streams are.
+fn av1_config(whole: &[u8], payload: &[u8]) -> Result<Av1Config, String> {
+    let mut b = Bits {
+        data: payload,
+        at: 0,
+    };
+    let profile = b.f(3)? as u8;
+    if profile != 0 {
+        return Err(format!("an AV1 stream of profile {profile}"));
+    }
+    let _still_picture = b.flag()?;
+    let reduced = b.flag()?;
+    let (mut level, mut tier) = (0, 0);
+    let mut decoder_model = None;
+    if reduced {
+        level = b.f(5)? as u8;
+    } else {
+        if b.flag()? {
+            // timing_info()
+            b.f(32)?;
+            b.f(32)?;
+            if b.flag()? {
+                b.uvlc()?;
+            }
+            if b.flag()? {
+                // decoder_model_info()
+                let delay_bits = b.f(5)? + 1;
+                b.f(32)?;
+                b.f(5)?;
+                b.f(5)?;
+                decoder_model = Some(delay_bits);
+            }
+        }
+        let initial_display_delay = b.flag()?;
+        let points = b.f(5)? + 1;
+        for i in 0..points {
+            b.f(12)?;
+            let l = b.f(5)? as u8;
+            let t = if l > 7 { b.f(1)? as u8 } else { 0 };
+            if i == 0 {
+                (level, tier) = (l, t);
+            }
+            if let Some(bits) = decoder_model
+                && b.flag()?
+            {
+                b.f(bits)?;
+                b.f(bits)?;
+                b.f(1)?;
+            }
+            if initial_display_delay && b.flag()? {
+                b.f(4)?;
+            }
+        }
+    }
+    let (width_bits, height_bits) = (b.f(4)? + 1, b.f(4)? + 1);
+    b.f(width_bits)?;
+    b.f(height_bits)?;
+    if !reduced && b.flag()? {
+        // Frame ids.
+        b.f(4)?;
+        b.f(3)?;
+    }
+    // use_128x128_superblock, enable_filter_intra, enable_intra_edge_filter.
+    b.f(3)?;
+    if !reduced {
+        // enable_interintra_compound, enable_masked_compound, enable_warped_motion,
+        // enable_dual_filter.
+        b.f(4)?;
+        let order_hint = b.flag()?;
+        if order_hint {
+            // enable_jnt_comp, enable_ref_frame_mvs.
+            b.f(2)?;
+        }
+        // seq_choose_screen_content_tools: the tools are the frames' choice (2), or forced.
+        let screen_content = if b.flag()? { 2 } else { b.f(1)? };
+        if screen_content > 0 && !b.flag()? {
+            // seq_force_integer_mv.
+            b.f(1)?;
+        }
+        if order_hint {
+            b.f(3)?;
+        }
+    }
+    // enable_superres, enable_cdef, enable_restoration.
+    b.f(3)?;
+    // color_config(), as far as the av1C goes: the Main profile is 8 or 10 bits, 4:2:0 or
+    // monochrome.
+    let high_bitdepth = b.flag()?;
+    let monochrome = b.flag()?;
+    Ok(Av1Config {
+        sequence: whole.to_vec(),
+        profile,
+        level,
+        tier,
+        high_bitdepth,
+        monochrome,
+    })
+}
+
 struct Layout<'a> {
     width: u16,
     height: u16,
-    sps: &'a [u8],
-    pps: &'a [u8],
+    config: Config<'a>,
     video: &'a [VideoSample],
     audio: &'a [(u64, u32)],
     sound: &'a Sound,
@@ -590,7 +906,10 @@ impl Layout<'_> {
             .collect();
         let sizes: Vec<u32> = self.video.iter().map(|s| s.size).collect();
         let offsets: Vec<u64> = self.video.iter().map(|s| base + s.offset).collect();
-        let mut stbl = stsd(&self.avc1());
+        let mut stbl = stsd(&match self.config {
+            Config::Av1(av1) => self.av01(av1),
+            Config::Avc { sps, pps } => self.avc1(sps, pps),
+        });
         stbl.extend(stts(&durations));
         stbl.extend(full(b"stss", 0, 0, &u32s(&keys, true)));
         stbl.extend(stsc());
@@ -607,13 +926,42 @@ impl Layout<'_> {
         boxed(b"trak", &trak)
     }
 
-    fn avc1(&self) -> Vec<u8> {
-        let mut avcc = vec![1, self.sps[1], self.sps[2], self.sps[3], 0xFF, 0xE1];
-        avcc.extend((self.sps.len() as u16).to_be_bytes());
-        avcc.extend(self.sps);
+    /// AV1's sample entry (AV1 Codec ISO Media File Format Binding, 2.2 and 2.3): `av01` with
+    /// its `av1C`, the stream's profile, level, tier and sample format, then its sequence header.
+    fn av01(&self, av1: &Av1Config) -> Vec<u8> {
+        let mut av1c = vec![
+            // marker and version 1.
+            0x81,
+            av1.profile << 5 | av1.level & 0x1f,
+            // seq_tier_0, high_bitdepth, twelve_bit (0), monochrome, the Main profile's 4:2:0
+            // subsampling, and a chroma sample position that isn't said.
+            av1.tier << 7
+                | u8::from(av1.high_bitdepth) << 6
+                | u8::from(av1.monochrome) << 4
+                | 0b1100,
+            // No initial presentation delay.
+            0,
+        ];
+        av1c.extend(&av1.sequence);
+        let mut b = self.visual_sample_entry();
+        b.extend(boxed(b"av1C", &av1c));
+        boxed(b"av01", &b)
+    }
+
+    fn avc1(&self, sps: &[u8], pps: &[u8]) -> Vec<u8> {
+        let mut avcc = vec![1, sps[1], sps[2], sps[3], 0xFF, 0xE1];
+        avcc.extend((sps.len() as u16).to_be_bytes());
+        avcc.extend(sps);
         avcc.push(1);
-        avcc.extend((self.pps.len() as u16).to_be_bytes());
-        avcc.extend(self.pps);
+        avcc.extend((pps.len() as u16).to_be_bytes());
+        avcc.extend(pps);
+        let mut b = self.visual_sample_entry();
+        b.extend(boxed(b"avcC", &avcc));
+        boxed(b"avc1", &b)
+    }
+
+    /// A visual sample entry's fields, before its codec's configuration box.
+    fn visual_sample_entry(&self) -> Vec<u8> {
         let mut b = sample_entry_head();
         b.extend([0; 16]); // pre_defined, reserved, pre_defined[3]
         b.extend(self.width.to_be_bytes());
@@ -625,8 +973,7 @@ impl Layout<'_> {
         b.extend([0; 32]); // compressorname
         b.extend(0x0018u16.to_be_bytes());
         b.extend((-1i16).to_be_bytes());
-        b.extend(boxed(b"avcC", &avcc));
-        boxed(b"avc1", &b)
+        b
     }
 
     fn audio_trak(&self, base: u64) -> Vec<u8> {
@@ -702,8 +1049,11 @@ fn u32s(values: &[u32], counted: bool) -> Vec<u8> {
     b
 }
 
-fn ftyp() -> Vec<u8> {
-    boxed(b"ftyp", b"isom\0\0\x02\0isomiso2avc1mp41")
+fn ftyp(codec: Codec) -> Vec<u8> {
+    match codec {
+        Codec::Av1 => boxed(b"ftyp", b"isom\0\0\x02\0isomiso2av01mp41"),
+        Codec::H264 => boxed(b"ftyp", b"isom\0\0\x02\0isomiso2avc1mp41"),
+    }
 }
 
 const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
@@ -921,7 +1271,7 @@ mod tests {
     fn an_mp4_has_its_index_first_and_every_sample_where_its_offset_says() {
         let (out, made) = mux(
             |m| {
-                m.video_size(64, 32).unwrap();
+                m.video_size(64, 32, Codec::H264).unwrap();
                 m.video(0, true, &au(true, 1)).unwrap();
                 m.video(500, false, &au(false, 2)).unwrap();
                 m.video(1000, false, &au(false, 3)).unwrap();
@@ -988,7 +1338,7 @@ mod tests {
     fn the_first_sample_starts_at_zero_and_sound_fills_its_gaps_with_silence() {
         let (out, made) = mux(
             |m| {
-                m.video_size(16, 16).unwrap();
+                m.video_size(16, 16, Codec::H264).unwrap();
                 m.video(1200, true, &au(true, 1)).unwrap();
                 m.audio(40_000, &[0xFC, 1, 2]).unwrap();
                 // Late by 3 ms: still slot 3.
@@ -1037,7 +1387,7 @@ mod tests {
         let asc = [0x12, 0x10];
         let (out, made) = mux(
             |m| {
-                m.video_size(16, 16).unwrap();
+                m.video_size(16, 16, Codec::H264).unwrap();
                 m.video(0, true, &au(true, 1)).unwrap();
                 // Slot 2 starts at 46.4 ms: 47 ms is in it.
                 m.aac(47_000, &asc, &[0x21, 1, 2]).unwrap();
@@ -1107,8 +1457,8 @@ mod tests {
     fn samples_out_of_order_or_without_a_key_frame_are_refused() {
         let mut m = Muxer::new(Cursor::new(Vec::new()));
         assert!(m.video(0, true, &au(true, 1)).is_err(), "no size yet");
-        m.video_size(16, 16).unwrap();
-        assert!(m.video_size(32, 16).is_err());
+        m.video_size(16, 16, Codec::H264).unwrap();
+        assert!(m.video_size(32, 16, Codec::H264).is_err());
         assert!(m.video(0, false, &au(false, 1)).is_err(), "not a key frame");
         m.video(10, true, &au(true, 1)).unwrap();
         assert!(m.video(10, false, &au(false, 1)).is_err(), "not later");
@@ -1126,14 +1476,173 @@ mod tests {
         );
         assert!(
             Muxer::new(Cursor::new(Vec::new()))
-                .video_size(0, 16)
+                .video_size(0, 16, Codec::H264)
                 .is_err()
         );
         assert!(
             Muxer::new(Cursor::new(Vec::new()))
-                .video_size(MAX_SIDE + 1, 16)
+                .video_size(MAX_SIDE + 1, 16, Codec::H264)
                 .is_err()
         );
+    }
+
+    /// Three AV1 temporal units of a 64 × 48 stream, as libaom makes them: a key frame and two
+    /// more.
+    fn av1_units() -> Vec<(bool, Vec<u8>)> {
+        let mut encoder = salsa_aom::Encoder::new(&salsa_aom::Config {
+            width: 64,
+            height: 48,
+            fps: 2.0,
+            bitrate: 500_000,
+            layers: 1,
+            threads: 1,
+            speed: 10,
+            min_quantizer: 0,
+            max_quantizer: 63,
+            color: salsa_aom::Color::Bt709Full,
+        })
+        .unwrap();
+        (0..3u8)
+            .map(|n| {
+                let y: Vec<u8> = (0..64 * 48)
+                    .map(|i| ((i % 64) as u8).wrapping_mul(3).wrapping_add(n * 40))
+                    .collect();
+                let c = vec![128u8; 32 * 24];
+                let planes = salsa_aom::Planes {
+                    y: &y,
+                    u: &c,
+                    v: &c,
+                    strides: (64, 32, 32),
+                    width: 64,
+                    height: 48,
+                };
+                let unit = encoder.encode(planes, u64::from(n) * 500, false).unwrap();
+                (unit.key, unit.data)
+            })
+            .collect()
+    }
+
+    /// An AV1 video: `av01` with the key frame's sequence header in its `av1C`, each sample its
+    /// temporal unit without the temporal delimiter, and what a decoder shows of the samples
+    /// what it shows of the temporal units.
+    #[test]
+    fn an_av1_video_is_an_av01_track_with_its_sequence_header() {
+        let units = av1_units();
+        assert_eq!(
+            units.iter().map(|u| u.0).collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        let (out, made) = mux(
+            |m| {
+                m.video_size_record(&[0, 64, 0, 48, out::AV1]).unwrap();
+                for (n, (key, unit)) in units.iter().enumerate() {
+                    m.video(n as u64 * 500, *key, unit).unwrap();
+                }
+            },
+            2_000,
+        );
+        assert_eq!((made.width, made.height), (64, 48));
+        assert_eq!((made.video_samples, made.key_samples), (3, 1));
+        assert_eq!(find(&out, &["ftyp"]), b"isom\0\0\x02\0isomiso2av01mp41");
+        let path = |name: &'static str| ["moov", "trak", "mdia", "minf", "stbl", name];
+        let stsd = find(&out, &path("stsd"));
+        // One entry, an av01 visual sample entry of 64 × 48 whose one box is the av1C.
+        assert_eq!(be32(stsd, 4), 1);
+        let entry = &boxes(&stsd[8..])[0];
+        assert_eq!(entry.0, "av01");
+        assert_eq!(entry.1[24..28], [0, 64, 0, 48]);
+        let inner = boxes(&entry.1[78..]);
+        assert_eq!(inner.len(), 1);
+        assert_eq!(inner[0].0, "av1C");
+        let av1c = inner[0].1;
+        // Version 1; the Main profile at level 2.0; the main tier, 8 bits, 4:2:0.
+        assert_eq!(av1c[..4], [0x81, 0x00, 0x0C, 0x00]);
+        // Then the sequence header OBU, which the key frame's sample still begins with.
+        let sequence = &av1c[4..];
+        assert_eq!(sequence[0] >> 3 & 0x0f, OBU_SEQUENCE_HEADER);
+        let sizes = find(&out, &path("stsz"));
+        let offsets = find(&out, &path("co64"));
+        let mut decoder = salsa_aom::Decoder::new().unwrap();
+        let mut whole = salsa_aom::Decoder::new().unwrap();
+        for (n, (_, unit)) in units.iter().enumerate() {
+            let size = be32(sizes, 12 + 4 * n) as usize;
+            let at = u64::from_be_bytes(offsets[8 + 8 * n..16 + 8 * n].try_into().unwrap());
+            let sample = &out[at as usize..at as usize + size];
+            // The temporal unit less its temporal delimiter (two bytes).
+            assert_eq!(unit[0] >> 3 & 0x0f, OBU_TEMPORAL_DELIMITER);
+            assert_eq!(sample, &unit[2..], "sample {n}");
+            assert_eq!(
+                decoder.decode(sample).unwrap(),
+                whole.decode(unit).unwrap(),
+                "sample {n}"
+            );
+        }
+        assert!(sample_starts_with(&out, &path("co64"), sequence));
+        assert_eq!(find(&out, &path("stss"))[4..], [0, 0, 0, 1, 0, 0, 0, 1]);
+    }
+
+    /// Whether the first sample begins with `bytes`.
+    fn sample_starts_with(out: &[u8], co64: &[&str], bytes: &[u8]) -> bool {
+        let offsets = find(out, co64);
+        let at = u64::from_be_bytes(offsets[8..16].try_into().unwrap()) as usize;
+        out[at..].starts_with(bytes)
+    }
+
+    /// What isn't an AV1 temporal unit the muxer can keep is refused, and so is a video size
+    /// record of a codec it doesn't know.
+    #[test]
+    fn av1_samples_that_dont_parse_are_refused() {
+        let units = av1_units();
+        let key = &units[0].1;
+        let av1 = || {
+            let mut m = Muxer::new(Cursor::new(Vec::new()));
+            m.video_size(64, 48, Codec::Av1).unwrap();
+            m
+        };
+        // Cut short, inside an OBU.
+        let err = av1().video(0, true, &key[..key.len() - 3]).unwrap_err();
+        assert!(err.contains("longer than its temporal unit"), "{err}");
+        // An OBU without its size, and one with the forbidden bit.
+        let mut unsized_ = key.clone();
+        unsized_[0] &= !0x02;
+        assert!(
+            av1()
+                .video(0, true, &unsized_)
+                .unwrap_err()
+                .contains("without its size")
+        );
+        let mut forbidden = key.clone();
+        forbidden[0] |= 0x80;
+        assert!(
+            av1()
+                .video(0, true, &forbidden)
+                .unwrap_err()
+                .contains("forbidden")
+        );
+        // A first sample that is no key frame's: it has no sequence header.
+        let err = av1().video(0, true, &units[1].1).unwrap_err();
+        assert!(err.contains("no sequence header"), "{err}");
+        // Only a temporal delimiter: no picture.
+        let err = av1().video(0, true, &key[..2]).unwrap_err();
+        assert!(err.contains("no picture"), "{err}");
+        // H.264 where AV1 was said, and AV1 where H.264 was.
+        assert!(av1().video(0, true, &au(true, 1)).is_err());
+        let mut m = Muxer::new(Cursor::new(Vec::new()));
+        m.video_size(64, 48, Codec::H264).unwrap();
+        assert!(m.video(0, true, key).is_err());
+        // The codec is the size record's fifth byte; four bytes are H.264's.
+        let mut m = Muxer::new(Cursor::new(Vec::new()));
+        m.video_size_record(&[0, 64, 0, 48]).unwrap();
+        assert!(
+            m.video_size(64, 48, Codec::Av1).is_err(),
+            "the codec changed"
+        );
+        m.video(0, true, &au(true, 1)).unwrap();
+        let mut m = Muxer::new(Cursor::new(Vec::new()));
+        assert!(m.video_size_record(&[0, 64, 0, 48, 9]).is_err());
+        assert!(m.video_size_record(&[0, 64, 0]).is_err());
+        assert_eq!(Codec::of(Codec::Av1.byte()), Some(Codec::Av1));
+        assert_eq!(Codec::of(Codec::H264.byte()), Some(Codec::H264));
     }
 
     #[test]
@@ -1213,5 +1722,25 @@ mod tests {
         // The muxer's own rules: the first sample is a key frame.
         let delta = vec![(0.2, AUDIT, sized()), (0.5, AUDIT, sample(false, 1))];
         assert!(not(delta, 1.0).contains("isn't a key frame"));
+
+        // An AV1 track: its size record names the codec, and its samples are temporal units.
+        let units = av1_units();
+        let av1 =
+            |key: bool, unit: &[u8]| audit(out::VIDEO, &[&[u8::from(key)][..], unit].concat());
+        let track_av1 = vec![
+            (0.2, 0, Vec::new()),
+            (0.9, AUDIT, audit(out::SIZE, &[0, 64, 0, 48, out::AV1])),
+            (0.9, AUDIT, av1(true, &units[0].1)),
+            (1.4, AUDIT, av1(false, &units[1].1)),
+            (1.9, AUDIT, av1(false, &units[2].1)),
+        ];
+        let made = track(&track_av1, 30.0).unwrap();
+        assert_eq!((made.width, made.height), (64, 48));
+        assert_eq!((made.video_samples, made.key_samples), (3, 1));
+        // A size record of a codec this build doesn't know, or of no size.
+        let unknown = vec![(0.2, AUDIT, audit(out::SIZE, &[0, 64, 0, 48, 7]))];
+        assert!(not(unknown, 1.0).contains("a codec this build doesn't know"));
+        let short = vec![(0.2, AUDIT, audit(out::SIZE, &[0, 64, 0]))];
+        assert!(not(short, 1.0).contains("out of its place"));
     }
 }

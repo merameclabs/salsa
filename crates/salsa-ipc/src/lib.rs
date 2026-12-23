@@ -3909,8 +3909,9 @@ mod tests {
         // ToFrame::Audit and FromFrame::Audit (10). Display checkpoints (11). What an agent's
         // screens greyed: Observation.inks and Typing::Before's field (12). What is around a
         // secret's ink, laid out alike on another page: Laid.marks (13). A typed secret's echo
-        // found again between the agent's screens: FromFrame::Greyed (14).
-        assert_eq!(frame::FRAME_IPC_VERSION, 14);
+        // found again between the agent's screens: FromFrame::Greyed (14). The audit track's
+        // codec: AuditSample::Size.codec (15).
+        assert_eq!(frame::FRAME_IPC_VERSION, 15);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
         assert_eq!(encode::ENCODE_IPC_VERSION, 7);

@@ -1,4 +1,4 @@
-//! The audit track (D11, `docs/design/display-and-media.md` §7.5): a low-rate H.264 stream of the
+//! The audit track (D11, `docs/design/display-and-media.md` §7.5): a low-rate AV1 stream of the
 //! session's picture, encoded while the session runs, which the session's recording keeps beside
 //! its raw display stream (kind `audit`, `salsa_rec::kind::AUDIT`). An auditor's video of the
 //! recording is then muxed from it at once (`salsa_rec::mp4::AuditTrack`), with no replay.
@@ -6,26 +6,27 @@
 //! - **On by policy** (`[recording] audit_track`): the edge sends `ToFrame::Audit` once the
 //!   display processes run, and [`Track`] starts.
 //! - **Its grid** is `salsa replay`'s: [`FPS`] pictures a second at most, each only when the
-//!   picture changed since the last, and an IDR at least every [`KEY_MS`], changed or not, so a
+//!   picture changed since the last, and a key frame at least every [`KEY_MS`], changed or not, so a
 //!   seek decodes at most a minute of it.
 //! - **Its size** is the first picture's, fitted into the watch rung's box (1920 × 1080, so that a
 //!   large desktop's encoder stays small); a later picture of another size is scaled into it,
-//!   letterboxed. Nothing is sent before the first picture: its first sample is an IDR of it.
+//!   letterboxed. Nothing is sent before the first picture: its first sample is a key frame of it.
 //! - **What the agent's screens greyed** (the fields a `type_secret` typed into, and what the
 //!   typing drew, wherever it is found: [`crate::greying`]) is painted over its pictures, as
 //!   `salsa replay`'s video and the desktop player grey them from the recording's marks.
-//! - **What it sends** is what a replay sends ([`salsa_rec::mp4::out`]): the size once, then
-//!   each access unit. The edge records each as it comes, timed by the recorder.
+//! - **What it sends** is what a replay sends ([`salsa_rec::mp4::out`]): the size and the codec
+//!   once, then each access unit. The edge records each as it comes, timed by the recorder.
+//! - **Its codec** is AV1, with `salsa encode`'s libaom, whatever the session's viewers get:
+//!   a recording made before it has an H.264 track, which its video is still muxed from.
 //!
 //! [`Video`] is the encoder both use: `salsa replay` on its grid of record times, the track on the
 //! clock.
 
 use std::time::Instant;
 
-use salsa_encode::backend::{AccessUnit, Settings};
-use salsa_encode::h264::H264;
+use salsa_encode::backend::{AccessUnit, Coder, Settings, encode_i420};
 use salsa_encode::picture::{Geometry, I420, RgbSource};
-use salsa_ipc::encode::VideoColor;
+use salsa_ipc::encode::{VideoCodec, VideoColor};
 use salsa_ipc::picture::Rect;
 
 use crate::model::Model;
@@ -33,14 +34,17 @@ use crate::model::Model;
 /// The video's pictures a second at most (the design's audit track: 2 to 5).
 pub const FPS: u64 = 2;
 pub const TICK_MS: u64 = 1000 / FPS;
-/// An IDR at least this often.
+/// A key frame at least this often.
 pub const KEY_MS: u64 = 60_000;
+/// The video's codec.
+pub const CODEC: VideoCodec = VideoCodec::Av1;
 
 /// The video's encoder, once the first picture fixed its size.
 pub struct Video {
     pub geometry: Geometry,
     i420: I420,
-    h264: H264,
+    /// Its encoder, made at the first access unit.
+    coder: Option<Coder>,
     /// The picture, `picture_width` × `picture_height` RGB, scratch for the scaling.
     rgb: Vec<u8>,
     pub last_key_ms: u64,
@@ -49,7 +53,8 @@ pub struct Video {
 }
 
 /// The video's encoder settings: at its few pictures a second, a quarter of `salsa encode`'s
-/// bitrate rule is plenty, and a desktop that doesn't move costs nearly nothing.
+/// bitrate rule is plenty, and a desktop that doesn't move costs nearly nothing. The encoder's
+/// own rate control picks the QPs: nothing waits on these access units.
 pub fn settings(geometry: &Geometry) -> Settings {
     Settings {
         qp_floor: 0,
@@ -66,20 +71,25 @@ impl Video {
         Ok(Self {
             geometry,
             i420: I420::with_color(geometry, VideoColor::Bt709Full, false),
-            h264: H264::new(&settings(&geometry), VideoColor::Bt709Full)?,
+            coder: None,
             rgb: Vec::new(),
             last_key_ms: 0,
             last_ms: 0,
         })
     }
 
-    /// The video's coded size, as [`salsa_rec::mp4::out::SIZE`]'s payload.
+    /// The video's coded size and its codec, as [`salsa_rec::mp4::out::SIZE`]'s payload.
     pub fn size_payload(&self) -> Vec<u8> {
-        [
+        let mut payload = [
             self.geometry.coded_width.to_be_bytes(),
             self.geometry.coded_height.to_be_bytes(),
         ]
-        .concat()
+        .concat();
+        payload.push(match CODEC {
+            VideoCodec::Av1 => salsa_rec::mp4::out::AV1,
+            VideoCodec::H264 => salsa_rec::mp4::out::H264,
+        });
+        payload
     }
 
     /// Draws a `width` × `height` RGBA picture into the video's: at its scale when it is the
@@ -153,10 +163,16 @@ impl Video {
         self.rgb = rgb;
     }
 
-    /// Encodes the picture as it is at `t` ms: an IDR if `key`. `None` when the encoder made
-    /// nothing.
+    /// Encodes the picture as it is at `t` ms: a key frame if `key`. `None` when the encoder
+    /// made nothing.
     pub fn encode(&mut self, t: u64, key: bool) -> Result<Option<AccessUnit>, String> {
-        let Some(au) = self.h264.encode(&self.i420, t, key)? else {
+        let settings = settings(&self.geometry);
+        let made = encode_i420(&mut self.coder, CODEC, &self.i420, &settings, t, key);
+        let au = made.map_err(|e| match e {
+            salsa_encode::stream::StreamError::Encoder(e)
+            | salsa_encode::stream::StreamError::Memfd(e) => e,
+        })?;
+        let Some(au) = au else {
             return Ok(None);
         };
         if au.key {
@@ -170,6 +186,39 @@ impl Video {
     #[cfg(test)]
     pub(crate) fn rgb(&self) -> &[u8] {
         &self.rgb
+    }
+}
+
+/// Decoding the video's access units, for this crate's tests of what a recording's video shows.
+#[cfg(test)]
+pub(crate) mod decoding {
+    /// A decoder of the video's stream.
+    pub struct Stream(salsa_aom::Decoder);
+
+    /// One decoded picture.
+    pub struct Picture(salsa_aom::Decoded);
+
+    impl Stream {
+        pub fn new() -> Self {
+            Self(salsa_aom::Decoder::new().unwrap())
+        }
+
+        /// Decodes one access unit: its picture, if it decodes to one.
+        pub fn decode(&mut self, access_unit: &[u8]) -> Option<Picture> {
+            self.0.decode(access_unit).ok().map(Picture)
+        }
+    }
+
+    impl Picture {
+        /// Row `row` from `x`, `width` pixels, as RGBA, appended to `out`.
+        pub fn rgba_row(&self, x: usize, row: usize, width: usize, out: &mut Vec<u8>) {
+            let p = &self.0;
+            for col in x..x + width {
+                let c = (row / 2) * p.width.div_ceil(2) + col / 2;
+                let [r, g, b] = crate::h264::yuv_to_rgb(p.y[row * p.width + col], p.u[c], p.v[c]);
+                out.extend([r, g, b, 255]);
+            }
+        }
     }
 }
 
@@ -251,6 +300,7 @@ impl Track {
             out.push(Sample::Size {
                 width: video.geometry.coded_width,
                 height: video.geometry.coded_height,
+                codec: CODEC,
             });
             self.video = Some(video);
         }
@@ -382,7 +432,8 @@ mod tests {
             first[0],
             Sample::Size {
                 width: 64,
-                height: 32
+                height: 32,
+                codec: CODEC,
             }
         );
         // Unchanged: nothing until the minute's key frame.
@@ -446,7 +497,7 @@ mod tests {
         }
         // The same screen again sent nothing.
         assert_eq!(kinds(&sent), ["size", "key", "delta", "delta", "delta"]);
-        let mut stream = crate::h264::Stream::new((128, 64)).unwrap();
+        let mut stream = crate::audit::decoding::Stream::new();
         let points = [(64, 48), (90, 24), (40, 24), (64, 4)];
         let (g, w) = (crate::observe::BLANK_RGB[0], 255);
         let want = [[w, w, w, w], [g, w, w, w], [w, g, g, w], [w, w, w, w]];
@@ -480,7 +531,8 @@ mod tests {
             first[0],
             Sample::Size {
                 width: 1280,
-                height: 720
+                height: 720,
+                codec: CODEC,
             }
         );
     }

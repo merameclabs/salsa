@@ -24,8 +24,8 @@ use crate::picture::Rect;
 /// [`ToFrame::Checkpoints`] and [`FromFrame::Checkpoint`]; version 12
 /// [`Observation::inks`], and [`Typing::Before`]'s field; version 13 (a
 /// type_secret's ink greys a field of another page laid out like its form) [`Laid::marks`];
-/// version 14 [`FromFrame::Greyed`].
-pub const FRAME_IPC_VERSION: u32 = 14;
+/// version 14 [`FromFrame::Greyed`]; version 15 [`AuditSample::Size`]'s `codec`.
+pub const FRAME_IPC_VERSION: u32 = 15;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
 /// picture.
@@ -163,10 +163,15 @@ pub const MAX_AUDIT_ACCESS_UNIT: usize = 1_048_640 - 2;
 /// `Debug` gives an access unit's size, never its bytes.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuditSample {
-    /// The video's coded size (even sides, at most 1920 × 1080), once, before its first access
-    /// unit.
-    Size { width: u16, height: u16 },
-    /// An access unit, Annex B; the first is an IDR with its SPS and PPS.
+    /// The video's coded size (even sides, at most 1920 × 1080) and its codec, once, before its
+    /// first access unit.
+    Size {
+        width: u16,
+        height: u16,
+        codec: crate::encode::VideoCodec,
+    },
+    /// An access unit of the codec (an AV1 temporal unit; an H.264 one in Annex B); the first is
+    /// a key frame with the stream's headers.
     Video { key: bool, data: Vec<u8> },
     /// The track stopped (its encoder failed): nothing more of it comes.
     Stopped,
@@ -175,8 +180,13 @@ pub enum AuditSample {
 impl std::fmt::Debug for AuditSample {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Size { width, height } => f
+            Self::Size {
+                width,
+                height,
+                codec,
+            } => f
                 .debug_struct("Size")
+                .field("codec", codec)
                 .field("width", width)
                 .field("height", height)
                 .finish(),
