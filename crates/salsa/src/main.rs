@@ -653,7 +653,16 @@ fn run(command: Command, matches: Option<&clap::ArgMatches>) -> ExitCode {
             Some(matches) => gpu::gpu(args, matches),
             None => unreachable!("salsa gpu is parsed with the whole command line"),
         },
-        Command::Recording(args) => recording::recording(args, default_state_dir),
+        Command::Recording(args) => {
+            // An export starts `salsa replay`, which refuses to run with fds it wasn't given, and
+            // a parent (a terminal, an IDE, a CI runner) can leave fds open without close-on-exec.
+            // Nothing owns an fd above stdio yet, so they are dropped first, as `salsa serve` does.
+            if let Err(e) = salsa_edge::session::close_inherited_fds(&[]) {
+                eprintln!("salsa recording: closing inherited fds: {e}");
+                return ExitCode::FAILURE;
+            }
+            recording::recording(args, default_state_dir)
+        }
         Command::Anchor(args) => anchors::anchor(args, default_state_dir),
         Command::Audit(args) => anchors::audit(args, default_state_dir),
         Command::Keys(args) => salsa_keys::main(

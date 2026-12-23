@@ -239,8 +239,16 @@ jobs:
           if [[ -n $(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number') ]]; then
             gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
           else
-            gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" \
-              --title "docs: the guides' pictures retaken" --body-file "$RUNNER_TEMP/body.md"
+            # A repository that doesn't let workflows open pull requests (Settings, Actions,
+            # General) still has the branch: say where to open it, and don't fail the run for it.
+            if ! gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" \
+              --title "docs: the guides' pictures retaken" --body-file "$RUNNER_TEMP/body.md" 2>"$RUNNER_TEMP/pr.err"; then
+              cat "$RUNNER_TEMP/pr.err" >&2
+              grep -qF 'not permitted to create or approve pull requests' "$RUNNER_TEMP/pr.err" || exit 1
+              open="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$BRANCH?expand=1"
+              echo "::warning::the pictures are on the branch $BRANCH, and this repository doesn't let workflows open pull requests: open it at $open"
+              echo "The retaken pictures are on \`$BRANCH\`: [open the pull request]($open)." >>"$GITHUB_STEP_SUMMARY"
+            fi
           fi
         env:
           GH_TOKEN_IS_OWN: ${{ secrets.GUIDE_SHOTS_TOKEN != '' }}
