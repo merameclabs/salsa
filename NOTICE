@@ -6,7 +6,7 @@ Salsa is licensed under the Business Source License 1.1 (see LICENSE).
 This repository carries, or ships built from, the work of others. Each is under its own licence,
 which is in the file named beside it. The Rust and npm dependencies that are not vendored here are
 listed, with their licences, by Cargo.lock and web/package-lock.json; `cargo deny check` holds
-them to the licences deny.toml allows.
+the crates to the licences deny.toml allows, and checks/crates/npm-licences.py the npm packages.
 
 Vendored Rust crates (vendor/, each with a SALSA.md that says what was changed)
 
@@ -19,6 +19,46 @@ Vendored Rust crates (vendor/, each with a SALSA.md that says what was changed)
 - moq-nvenc 0.1.2 (the Media-over-QUIC project's fork of nvidia-video-codec-sdk),
   copyright 2023 Viliam Vadocz. MIT.
   vendor/moq-nvenc/LICENSE
+
+Libraries compiled into the salsa binary
+
+The build scripts of the crates named here compile these from source, and the binary carries
+them. Each one's licence is in its crate's directory, in cargo's registry, at the path given.
+
+- OpenH264 2.7.0, copyright (c) 2013 Cisco Systems. BSD-2-Clause. The H.264 decoder and
+  encoder. openh264-sys2 0.9.10: upstream/LICENSE
+- Opus 1.6.1 (libopus), copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin,
+  Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla,
+  Amazon. BSD-3-Clause. opusic-sys 0.7.7: opus/COPYING
+- Zstandard 1.5.7, copyright (c) Meta Platforms, Inc. and affiliates. BSD-3-Clause, the one
+  taken of the two it is offered under. zstd-sys 2.1.2: zstd/LICENSE
+- SQLite 3.54.1. Public domain: its authors disclaim copyright.
+  libsqlite3-sys 0.39.1: sqlite3/sqlite3.c
+- ring 0.17.14's C and assembly, copyright 2015-2025 Brian Smith, ISC, with code from BoringSSL
+  (The BoringSSL Authors, Google Inc., The OpenSSL Project Authors and others; Apache-2.0 and
+  ISC) and from fiat-crypto (copyright 2015-2020 the fiat-crypto authors; Apache-2.0). Also in
+  the Salsa client (salsa-client).
+  ring 0.17.14: LICENSE, LICENSE-BoringSSL, LICENSE-other-bits, third_party/fiat/LICENSE
+- Ghostty's terminal emulator (libghostty-vt) at commit
+  a887df42c56f6de86c0fe6da9c4eeca37931e083, copyright (c) 2024 Mitchell Hashimoto, Ghostty
+  contributors. MIT. libghostty-vt-sys 0.2.2 builds it with Zig 0.15.2 from the Ghostty
+  repository (https://github.com/ghostty-org/ghostty), whose LICENSE has the text. That build
+  links Zig's standard library (copyright Zig contributors, MIT), tables generated from the
+  Unicode Character Database (copyright Unicode, Inc., Unicode-3.0), and two C++ libraries
+  from Ghostty's pkg/: simdutf 5.2.8 (Apache-2.0 OR MIT) and Highway 1.2.0 (copyright Google
+  LLC, Apache-2.0 OR BSD-3-Clause).
+- zlib 1.3.2, copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler. Zlib. The dev shell's
+  (nixpkgs'), linked statically.
+
+Beside the binary
+
+- The quick start's tarball (tools/quick-start/bundle.sh) holds the libstdc++.so.6 and
+  libgcc_s.so.1 the binary was linked with, from GCC as nixpkgs builds it. GPL-3.0-or-later
+  with the GCC Runtime Library Exception 3.1.
+- The container image (tools/container/image.py) holds the Nix store paths the binary loads
+  its libraries from, with what they need in turn: the GNU C Library (LGPL-2.1-or-later), the
+  same two GCC libraries, zlib, libidn2 and libunistring (each LGPL-3.0-or-later OR
+  GPL-2.0-or-later), and nixpkgs' CA certificates (Mozilla's, MPL-2.0).
 
 In the web client
 
@@ -39,7 +79,7 @@ In the web client
 The published @salsa packages each carry a THIRD-PARTY-NOTICES.md, written when they are packed
 (web/scripts/pack-packages.mjs), with the licence of every work their files hold.
 
-Test data (testdata/)
+Test data
 
 - testdata/rdp/gfx/haven/: graphics captures from the IronRDP repository
   (https://github.com/Devolutions/IronRDP), made with Haven. MIT OR Apache-2.0.
@@ -51,6 +91,17 @@ Test data (testdata/)
 - testdata/dpop/rfc9449.json: example values from RFC 9449, copyright 2023 IETF Trust and the
   persons identified as the document authors. Revised BSD License.
   testdata/dpop/NOTICE
+
+- crates/salsa-control/testdata/guacamole/: database dumps whose tables are Apache Guacamole
+  1.6.0's own schema (apache/guacamole-client, guacamole-auth-jdbc), of The Apache Software
+  Foundation. Apache-2.0. crates/salsa-control/testdata/guacamole/README.md
+
+Constants
+
+- crates/salsa-frame/src/h264.rs: the integer coefficients of the YUV to RGB conversion are
+  those of FreeRDP's client (https://github.com/FreeRDP/FreeRDP, prim_internal.h). Apache-2.0.
+- web/packages/client/src/scancode.ts: the key codes' scancodes are the "win" column of
+  Chromium's dom_code_data.inc, copyright The Chromium Authors. BSD-3-Clause.
 
 Trademarks
 
