@@ -3,8 +3,7 @@
 that goes between the markers in README.md and docs/reports/bench.md.
 
     report.py render [RESULTS]            prints the docs page's block
-    report.py write  [RESULTS]            rewrites the block in docs/reports/bench.md, and in README.md
-                                          when it has the markers
+    report.py write  [RESULTS]            rewrites the block in docs/reports/bench.md and in README.md
     report.py check  [RESULTS]            both blocks are what the results file renders (the check bench.report)
 
 RESULTS is bench/results/latest.json unless named. Nothing here measures anything: `bench/run
@@ -28,6 +27,10 @@ BEGIN, END = "<!-- bench:begin -->", "<!-- bench:end -->"
 SCHEMA = 1
 PRODUCTS = {"salsa": "Salsa", "guacamole": "Guacamole"}
 PROTOCOLS = {"ssh": "SSH", "vnc": "VNC", "rdp": "RDP", "all": "–"}
+# Where the videos are: a branch the benchmark's workflow writes, which holds nothing else.
+MEDIA = "https://github.com/merameclabs/salsa/raw/bench-media"
+# The profiles whose videos README.md shows.
+README_VIDEOS = ("lan", "mobile", "constrained")
 # A lead needs the medians more than this far apart, or spreads that don't overlap.
 LEVEL_WITHIN = 0.05
 # The spreads of fewer samples than this say nothing.
@@ -55,11 +58,11 @@ INDICATORS: dict[str, dict] = {
     "bandwidth.video.up": {"label": "Bandwidth up, video in a window", "unit": "kbit/s", "better": "lower", "headline": "broadband"},
     "smooth.fps": {"label": "Motion: distinct frames shown", "unit": "fps", "better": "higher", "headline": "broadband"},
     "smooth.freeze_ms": {"label": "Motion: longest freeze", "unit": "ms", "better": "lower", "headline": "broadband"},
-    "smooth.lag_ms": {"label": "Motion: age of the frame shown", "unit": "ms", "better": "lower", "headline": "broadband"},
+    "smooth.lag_ms": {"label": "Motion: age of the frame shown, less the target's own delay", "unit": "ms", "better": "lower", "headline": "broadband"},
     "clarity.psnr_db": {"label": "Settled picture against the target's, PSNR", "unit": "dB", "better": "higher", "headline": "constrained"},
     "clarity.ssim": {"label": "Settled picture against the target's, SSIM", "unit": "", "better": "higher", "headline": "constrained"},
     "clarity.exact_pct": {"label": "Settled picture: pixels exactly the target's", "unit": "%", "better": "higher", "headline": "constrained"},
-    "clarity.sharp_ms": {"label": "Time to sharp after motion stops", "unit": "ms", "better": "lower", "headline": "constrained"},
+    "clarity.sharp_ms": {"label": "Time to sharp (45 dB) after motion stops", "unit": "ms", "better": "lower", "headline": "constrained"},
     "resilience.recover_5s": {"label": "Back after a 5 s outage", "unit": "ms", "better": "lower", "headline": "broadband"},
     "resilience.recover_20s": {"label": "Back after a 20 s outage", "unit": "ms", "better": "lower", "headline": "broadband"},
     "server.start_ms": {"label": "Server: start to first HTTPS 200", "unit": "ms", "better": "lower", "headline": "lan"},
@@ -240,16 +243,33 @@ def run_line(data: dict) -> str:
             f"{m.get('cores', '?')} cores, {m.get('arch', '?')}, Linux {m.get('kernel', '?')}.")
 
 
+def video_lines(profiles: list[str], sheet: bool) -> list[str]:
+    """The VNC desktop's side-by-side video on each profile: the animation, which links to the
+    whole video; with `sheet`, the still pictures under it."""
+    out: list[str] = []
+    for profile in profiles:
+        stem = f"{MEDIA}/vnc-{profile}"
+        out += [f"**`{profile}`**", "",
+                f"[![Salsa and Guacamole side by side on a VNC desktop, {profile} profile]({stem}.webp)]({stem}.webm)", ""]
+        if sheet:
+            out += [f"![The same at a few instants, {profile} profile]({stem}-sheet.png)", ""]
+    return out
+
+
 def render_readme(data: dict) -> str:
-    """README.md's block: the run, the summary, the score, and where the rest is."""
+    """README.md's block: the run, the summary, the score, where the rest is, and three videos."""
     rows = data["rows"]
+    shown = [p for p in README_VIDEOS if p in data.get("profiles", {})] or list(README_VIDEOS)
     return "\n".join([
         run_line(data), "",
         "Each cell is Salsa / Guacamole, the medians, the leader's in bold.", "",
         *summary_table(rows), "",
         score_line(rows) + " Every row, every profile, and each row where Guacamole leads: "
-        "[docs/reports/bench.md](docs/reports/bench.md).",
-    ])
+        "[docs/reports/bench.md](docs/reports/bench.md).", "",
+        "The same scene in both, recorded one after the other on the same link and shown side by side at its true "
+        "speed, Salsa on the left (each picture links to the whole video; the other profiles are in the report):", "",
+        *video_lines(shown, False),
+    ]).rstrip("\n")
 
 
 def guacamole_leads(rows: list[dict]) -> list[str]:
@@ -291,17 +311,18 @@ def profiles_table(data: dict) -> list[str]:
 
 
 def sessions_table(data: dict) -> list[str]:
-    """How Salsa's sessions travelled, by profile and protocol: every transport, egress and
-    codec that was seen, with how many sessions."""
+    """How Salsa's sessions travelled, by profile and protocol: every transport (and why it
+    was that one), egress and codec that was seen, with how many sessions."""
     seen: dict[tuple, dict] = {}
     for s in data.get("sessions", []):
         if s.get("product") != "salsa":
             continue
         codecs = "+".join(sorted({v.get("codec", "?") for v in s.get("video_streams", [])})) or "–"
-        what = f"{s.get('transport') or '?'}, {s.get('egress') or '–'}, {codecs}"
+        why = f" ({s['transport_why']})" if s.get("transport_why") else ""
+        what = f"{s.get('transport') or '?'}{why}, {s.get('egress') or '–'}, {codecs}"
         counts = seen.setdefault((s["profile"], s["protocol"]), {})
         counts[what] = counts.get(what, 0) + 1
-    out = ["| Profile | Protocol | Transport, egress, video codec (sessions) |", "|---|---|---|"]
+    out = ["| Profile | Protocol | Transport (why), egress, video codec (sessions) |", "|---|---|---|"]
     for (profile, protocol), counts in seen.items():
         text = "; ".join(f"{what} ({n})" for what, n in sorted(counts.items()))
         out.append(f"| {profile} | {PROTOCOLS.get(protocol, protocol)} | {text} |")
@@ -316,6 +337,32 @@ def outcomes_table(data: dict) -> list[str]:
         out.append(f"| {PROTOCOLS.get(o['protocol'], o['protocol'])} | {o['drop_s']} s | {PRODUCTS.get(o['product'], o['product'])} | "
                    f"{back} | {yes(o.get('same_session'))} | {yes(o.get('acted'))} |")
     return out
+
+
+def sharp_table(data: dict) -> list[str]:
+    """Time to sharp, try by try: a try that never got there has no time, and says how close
+    the picture was when the wait ended."""
+    tries = data.get("outcomes", {}).get("sharp", [])
+    if not tries:
+        return ["Not measured in this run."]
+    groups: dict[tuple, list] = {}
+    for t in tries:
+        groups.setdefault((t["profile"], t["protocol"], t["product"]), []).append(t)
+    out = ["| Profile | Protocol | Product | Sharp within the wait | Each try |", "|---|---|---|---|---|"]
+    for (profile, protocol, product), mine in groups.items():
+        each = ", ".join(f"{num(t['sharp_ms'])} ms" if t["sharp_ms"] is not None else f"never ({num(t['reached_db'])} dB after {t['window_s']} s)"
+                         for t in mine)
+        out.append(f"| {profile} | {PROTOCOLS.get(protocol, protocol)} | {PRODUCTS.get(product, product)} | "
+                   f"{sum(t['sharp_ms'] is not None for t in mine)} of {len(mine)} | {each} |")
+    return out
+
+
+def scene_delay_line(data: dict) -> str:
+    delays = sorted(d["ms"] for d in data.get("scene_delays", []) if isinstance(d.get("ms"), (int, float)))
+    if not delays:
+        return "The motion scene's own display delay wasn't measured in this run."
+    return (f"The motion scene's own display delay, measured before each watch and taken off the frames' age: "
+            f"{num(statistics.median(delays))} ms at the median ({num(delays[0])}–{num(delays[-1])}, n={len(delays)}).")
 
 
 def failures_table(data: dict) -> list[str]:
@@ -341,15 +388,23 @@ def render_page(data: dict) -> str:
         "Each cell is Salsa / Guacamole, the medians, the leader's in bold. The last column counts "
         "who leads over every profile and protocol the indicator was measured on.", "",
         *summary_table(rows), "", score_line(rows), "",
+        "## Side by side", "",
+        "The same scene in both products, recorded one after the other on the same link and put side by side at its "
+        "true speed, Salsa on the left: the connection opened from the home page, a line typed, text scrolling, a "
+        "window dragged, a video played, and stillness. Each animation links to the whole video.", "",
+        *video_lines(list(data.get("profiles", {})) or list(README_VIDEOS), True),
         "## Where Guacamole leads", "",
         *(leads or ["Nowhere in this run."]), "",
         "## Every row", "",
         "The median, then (p10–p90, n). A row with one sample has no spread.",
         *full_tables(rows), "",
+        "## Time to sharp, try by try", "",
+        "Sharp is 45 dB PSNR or better against the target's own framebuffer, and staying so.", "",
+        *sharp_table(data), "",
         "## Sessions that failed", "", *failures_table(data), "",
         "## How Salsa's sessions travelled", "", *sessions_table(data), "",
         "## Outages", "", *outcomes_table(data), "",
-        "## The link, as measured", "", *profiles_table(data), "",
+        "## The link, as measured", "", *profiles_table(data), "", scene_delay_line(data), "",
         "## The machine while it ran", "",
         f"{num(load.get('cpu_busy_mean_pct'))} % of its CPU busy on average ({num(load.get('cpu_busy_p90_pct'))} % at p90, "
         f"the run's own browser and both products included); the 1-minute load {num(load.get('load1_mean'))} on average, "
@@ -394,8 +449,9 @@ def with_block(text: str, body: str) -> str:
 
 
 def targets(data: dict) -> list[tuple[Path, str, bool]]:
-    """Each file with a block, what the block must be, and whether the file must have one."""
-    return [(PAGE, render_page(data), True), (README, render_readme(data), False)]
+    """Each file with a block, what the block must be, and whether the file must have one:
+    both must."""
+    return [(PAGE, render_page(data), True), (README, render_readme(data), True)]
 
 
 def write(data: dict) -> list[str]:

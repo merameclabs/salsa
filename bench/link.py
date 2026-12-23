@@ -87,7 +87,7 @@ def _num(x: float) -> str:
     return f"{x:.3f}".rstrip("0").rstrip(".")
 
 
-def netem_args(profile: Profile, direction: str = "down") -> list[str]:
+def netem_args(profile: Profile, direction: str = "down", turn: int = 0) -> list[str]:
     """netem's arguments for one direction: the delay, its jitter and the loss, the same each
     way, and each way's own seed for what is random in them."""
     delay = profile.rtt_ms / 2
@@ -101,9 +101,10 @@ def netem_args(profile: Profile, direction: str = "down") -> list[str]:
     if profile.jitter_ms:
         args += ["rate", ORDER_RATE]
     if profile.loss_pct or profile.jitter_ms:
-        # The same draws each time the profile is put on the link: what one product's measure
-        # loses and when, the other's does.
-        args += ["seed", str(SEEDS[direction])]
+        # The same draws each time the profile is put on the link for the same turn: what one
+        # product's measure loses and when, the other's does. Another turn (a repeat) has
+        # other draws: with one seed for all, every open would lose the same packet.
+        args += ["seed", str(SEEDS[direction] + 2 * turn)]
     return args + ["limit", str(NETEM_LIMIT)]
 
 
@@ -118,7 +119,7 @@ def tbf_args(kbit: int, queue_ms: float) -> list[str]:
     return ["rate", f"{int(kbit)}kbit", "burst", str(burst), "limit", str(limit)]
 
 
-def tc_commands(profile: Profile, devices: dict[str, str]) -> dict[str, list[list[str]]]:
+def tc_commands(profile: Profile, devices: dict[str, str], turn: int = 0) -> dict[str, list[list[str]]]:
     """The tc commands that put `profile` on the link: {"down": [...], "up": [...]}, each a list
     of argument lists (without `tc` itself), run in order. `devices` names each direction's
     device: `down` the products' end of the veth pair, `up` the browser's.
@@ -135,7 +136,7 @@ def tc_commands(profile: Profile, devices: dict[str, str]) -> dict[str, list[lis
         if not profile.shaped:
             out[direction] = [["qdisc", "del", "dev", dev, "root"]]
             continue
-        commands = [["qdisc", "replace", "dev", dev, "root", "handle", "1:", "netem", *netem_args(profile, direction)]]
+        commands = [["qdisc", "replace", "dev", dev, "root", "handle", "1:", "netem", *netem_args(profile, direction, turn)]]
         if kbit:
             commands.append(["qdisc", "replace", "dev", dev, "parent", "1:1", "handle", "10:", "tbf",
                              *tbf_args(kbit, profile.queue_ms)])

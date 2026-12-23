@@ -9,7 +9,7 @@
 // stdout, the answer a line on stdin. So stdout is that channel's alone; progress goes to stderr.
 
 import fs from 'node:fs';
-import readline from 'node:readline';
+import { control } from './control.mjs';
 import { codeAge, compare, firstPicture, keyLatency, motionStats, pictureStats, psnr, readCode, realPicture, sharpAt } from './frames.mjs';
 import {
   PRODUCTS, capabilities, close, decode, decodePng, key, launch, linkCounters, newContext, oneToOne, open, quiet, regionOf,
@@ -19,26 +19,8 @@ import {
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const plan = cfg.plan;
 const log = (msg) => process.stderr.write(`measure: ${msg}\n`);
-const out = { started: new Date().toISOString(), sessions: [], samples: [], outcomes: { resilience: [], failures: [] }, notes: [], scene_delay_ms: {} };
+const out = { started: new Date().toISOString(), sessions: [], samples: [], outcomes: { resilience: [], failures: [], sharp: [] }, notes: [], scene_delays: [] };
 const save = () => fs.writeFileSync(cfg.out, JSON.stringify(out));
-
-// --- bench/run, on the other end of stdout and stdin -----------------------------------------------
-
-const waiting = new Map();
-let seq = 0;
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
-  const m = JSON.parse(line);
-  const done = waiting.get(m.id);
-  waiting.delete(m.id);
-  done?.(m);
-});
-function control(cmd, args = {}) {
-  const id = ++seq;
-  return new Promise((resolve, reject) => {
-    waiting.set(id, (m) => (m.error ? reject(new Error(`${cmd}: ${m.error}`)) : resolve(m.result)));
-    process.stdout.write(JSON.stringify({ id, cmd, ...args }) + '\n');
-  });
-}
 
 // --- Samples -----------------------------------------------------------------------------------------
 
@@ -56,12 +38,40 @@ const DESKTOP = { vnc: 'vnc', rdp: 'rdp' };
 const skip = new Set(plan.skip ?? []);
 const TIMEOUT = 90000;
 let turn = 0;
-/** Both products, in an order that alternates each time it is asked for. */
-const order = () => (turn++ % 2 === 0 ? ['salsa', 'guacamole'] : ['guacamole', 'salsa']);
+/** The products measured, in an order that alternates each time it is asked for. */
+const order = () => (turn++ % 2 === 0 ? ['salsa', 'guacamole'] : ['guacamole', 'salsa']).filter((p) => plan.products.includes(p));
+/** The parts of the run done in a session kept open (`block`). */
+const blockRuns = ['input', 'workloads', 'motion', 'clarity'].some((part) => !skip.has(part));
 
+/** What Salsa's app remembers of WebTransport here: the edges where it lost a race, which get
+ * WSS alone for an hour (the app's `transport-memory.ts`). */
+const MEMORY_KEY = 'salsa.transport.webtransport-lost';
+const remembered = (page) => page.evaluate((key) => localStorage.getItem(key), MEMORY_KEY).catch(() => null);
+
+/** A profile is another network: what the app learned of WebTransport on the last one (or
+ * under an outage the rig made) isn't true of it, as a person's browser on that network would
+ * never have learned it. Within a profile the memory is the product's own, and stays. */
+async function forgetTransport(context) {
+  const page = await context.newPage();
+  try {
+    await page.goto(cfg.urls.salsa + '/healthz', { timeout: TIMEOUT });
+    await page.evaluate((key) => localStorage.removeItem(key), MEMORY_KEY);
+  } finally {
+    await page.close();
+  }
+}
+
+/** Records a session: what carried it and why, and how its picture came. */
 async function note(session, profile, purpose) {
   const info = await session.page.evaluate(PRODUCTS[session.product].info).catch(() => ({}));
-  out.sessions.push({ profile, protocol: session.protocol, product: session.product, purpose, transport: info.transport ?? null, egress: info.egress ?? null, session: info.session ?? null });
+  const row = { profile, protocol: session.protocol, product: session.product, purpose, transport: info.transport ?? null, egress: info.egress ?? null, session: info.session ?? null };
+  if (session.product === 'salsa') {
+    const after = await remembered(session.page);
+    row.transport_why = row.transport === 'webtransport' ? 'won the race'
+      : session.memory ? 'the app remembered a lost race: WSS alone'
+        : after ? 'lost the race' : row.transport === 'wss' ? 'WebTransport not offered or failed' : null;
+  }
+  out.sessions.push(row);
 }
 
 // --- First picture -----------------------------------------------------------------------------------
@@ -69,31 +79,40 @@ async function note(session, profile, purpose) {
 const urls = { salsa: {}, guacamole: {} };
 
 async function opened(context, product, protocol, extra = {}) {
-  const s = await open(context, cfg, product, protocol, { timeout: TIMEOUT, quietMs: protocol === 'rdp' ? 2000 : 1000, pause: 300, ...extra });
+  let memory = null;
+  const s = await open(context, cfg, product, protocol, {
+    timeout: TIMEOUT, quietMs: protocol === 'rdp' ? 1500 : 800, pause: 200, ...extra,
+    beforeClick: async (page) => { if (product === 'salsa') memory = await remembered(page); },
+  });
+  s.memory = memory;
   urls[product][protocol] = s.url;
   return s;
 }
 
+/** A warm open's first picture, sampled: null, and a failure recorded, without a real picture. */
+async function sampleFirst(s, profile) {
+  const last = s.cast.last();
+  const real = last !== null && realPicture(pictureStats(decode(last), s.region), s.protocol) && (await failure(s)) === null;
+  const ok = s.connected && s.settled && real;
+  if (!ok) out.outcomes.failures.push({ profile, protocol: s.protocol, product: s.product, during: 'an open', why: (await failure(s)) ?? (s.connected ? 'no picture of the session' : 'never connected'), session: null });
+  sample('first_picture.warm', s.protocol, profile, s.product, ok ? s.first_picture_ms : null);
+}
+
 /** Warm opens: each a page of its own from the product's home. On the run's first profile one
  * open comes first that isn't counted: it fills the browser's cache, which the later profiles
- * then have. */
+ * then have. One of the counted opens is the one the session's work is then done in (`block`). */
 async function firstPictures(context, profile, protocol) {
-  // One open all the same when the first pictures are skipped: it finds each session's address.
-  const first = profile === plan.profiles[0] ? 0 : 1;
-  for (let i = first; i <= (skip.has('first') ? first : plan.opens); i++) {
+  const warm = profile === plan.profiles[0] ? 1 : 0;
+  const counted = skip.has('first') ? 0 : plan.opens - (blockRuns ? 1 : 0);
+  for (let i = -warm; i < counted; i++) {
     for (const product of order()) {
-      await control('link', { profile });
+      // The link as new for this turn: both products' i-th open meets the same losses.
+      await control('link', { profile, turn: i + 1 });
       const s = await opened(context, product, protocol);
-      if (i > 0) {
-        const last = s.cast.last();
-        const real = last !== null && realPicture(pictureStats(decode(last), s.region), protocol) && (await failure(s)) === null;
-        const ok = s.connected && s.settled && real;
-        if (!ok) out.outcomes.failures.push({ profile, protocol, product, during: 'an open', why: (await failure(s)) ?? (s.connected ? 'no picture of the session' : 'never connected'), session: null });
-        sample('first_picture.warm', protocol, profile, product, ok ? s.first_picture_ms : null);
-      }
-      await note(s, profile, i > 0 ? 'open' : 'warm-up');
+      if (i >= 0) await sampleFirst(s, profile);
+      await note(s, profile, i >= 0 ? 'open' : 'warm-up');
       await close(s);
-      await sleep(200);
+      await sleep(150);
     }
   }
   save();
@@ -102,11 +121,16 @@ async function firstPictures(context, profile, protocol) {
 /** Cold opens: a browser profile with nothing cached, signed in, straight to the session's
  * address. The time is from the navigation; the weight is what crossed the link by then. */
 async function coldOpens(browser, state, profile, protocol) {
-  for (let i = 0; i < plan.cold_opens; i++) {
+  for (let i = 0; i < (plan.cold_opens[profile] ?? 1); i++) {
     for (const product of order()) {
-      const url = urls[product][protocol];
-      if (!url) continue;
-      await control('link', { profile });
+      let url = urls[product][protocol];
+      if (!url) {
+        // Nothing was opened warm in this run: one open finds the session's address.
+        const s = await opened(context, product, protocol);
+        url = s.url;
+        await close(s);
+      }
+      await control('link', { profile, turn: 20 + i });
       const context = await newContext(browser, cfg, { viewport: cfg.pages[product], storageState: state });
       try {
         const page = await context.newPage();
@@ -129,7 +153,11 @@ async function coldOpens(browser, state, profile, protocol) {
         const last = cast.last();
         const real = last !== null && realPicture(pictureStats(decode(last), region), protocol) && (await page.evaluate(p.failed)) === null;
         const first = ok && settled && real ? firstPicture(cast.since(t0), t0, region, decode) : null;
-        if (process.env.SALSA_BENCH_DEBUG) await page.screenshot({ path: `${cfg.out_dir}/cold-${profile}-${protocol}-${product}-${i}.png` });
+        if (process.env.SALSA_BENCH_DEBUG) {
+          await page.screenshot({ path: `${cfg.out_dir}/cold-${profile}-${protocol}-${product}-${i}.png` });
+          log(`  cold ${product} ${protocol}: ${finished.length} requests, workers ${page.workers().length}: ` +
+            finished.map((f) => f.request.url().split('/').pop().split('?')[0]).filter((n) => /wasm|worker/.test(n)).join(' '));
+        }
         if (first === null) out.outcomes.failures.push({ profile, protocol, product, during: 'a cold open', why: (await page.evaluate(p.failed).catch(() => null)) ?? (ok ? 'no picture of the session' : 'never connected'), session: null });
         sample('first_picture.cold', protocol, profile, product, first);
         if (first !== null) {
@@ -205,16 +233,18 @@ async function endSurface(s, mode) {
 /** Keys into the surface, one at a time: each from its DevTools event to the first frame that
  * shows half of what it changed. */
 async function latencies(s, profile) {
-  for (let k = 0; k < plan.keys; k++) {
+  // On a slow link a desktop's key is the link's round trip in both products: fewer of them.
+  const n = DESKTOP[s.protocol] && !plan.bandwidth_profiles.includes(profile) ? plan.keys_slow_desktop : plan.keys;
+  for (let k = 0; k < n; k++) {
     if (k > 0 && k % 30 === 0) {
       await clearLine(s);
       await sleep(600);
     }
     s.cast.trim();
-    await sleep(120 + Math.random() * 120);
+    await sleep(80 + Math.random() * 100);
     const t0 = Date.now();
     await key(s.cdp, 'x');
-    await quiet(s.cast, t0);
+    await quiet(s.cast, t0, { quietMs: 280 });
     sample('input.latency', s.protocol, profile, s.product, keyLatency(s.cast.since(t0), t0, s.region, decode));
   }
   await clearLine(s);
@@ -317,14 +347,14 @@ async function castScaled(s, scale) {
   await sleep(300);
 }
 
-/** The motion scene in a window, watched for `seconds`: the frames shown, the longest freeze,
- * their age; and, where the profile's bandwidth is measured, the work's bytes and CPU. */
+/** The motion scene in a window, watched for a few seconds, two seconds at a time: for each
+ * two seconds the frames shown, the longest freeze and the frames' age, less what the target's
+ * own screen took to show them (measured just before, and recorded); and, where the profile's
+ * bandwidth is measured, the work's bytes and CPU. */
 async function video(s, profile, bandwidth) {
   const desktop = DESKTOP[s.protocol];
   s.surface = null;
   await control('scene', { desktop, mode: 'video' });
-  // How old a frame already is when the target's own screen shows it: once a desktop.
-  out.scene_delay_ms[desktop] ??= (await control('scene_delay', { desktop })).median_ms;
   await castScaled(s, 0.5);
   await s.page.mouse.move(s.region.x + 100, s.region.y + 700);
   const up = await live(s, Date.now(), 20000);
@@ -332,15 +362,20 @@ async function video(s, profile, bandwidth) {
     out.notes.push(`${s.product} ${s.protocol} on ${profile}: the motion scene never showed`);
     for (const id of ['smooth.fps', 'smooth.freeze_ms', 'smooth.lag_ms']) sample(id, s.protocol, profile, s.product, null);
   } else {
-    await sleep(1500);
+    await sleep(1200);
+    const delay = (await control('scene_delay', { desktop })).median_ms ?? 0;
+    out.scene_delays.push({ profile, protocol: s.protocol, product: s.product, ms: delay });
     s.cast.trim();
     const t0 = Date.now();
     await work(s, profile, 'video', bandwidth ? plan.seconds.video : plan.motion_seconds, idle, bandwidth);
     const t1 = Date.now();
-    const stats = motionStats(s.cast.since(t0).map((f) => ({ t: f.t, code: codeOf(s, f) })), t0, t1);
-    sample('smooth.fps', s.protocol, profile, s.product, stats.fps);
-    sample('smooth.freeze_ms', s.protocol, profile, s.product, stats.freeze_ms);
-    sample('smooth.lag_ms', s.protocol, profile, s.product, stats.lag_ms);
+    const readings = s.cast.since(t0).map((f) => ({ t: f.t, code: codeOf(s, f) }));
+    for (let a = t0; a + 2000 <= t1; a += 2000) {
+      const stats = motionStats(readings, a, a + 2000);
+      sample('smooth.fps', s.protocol, profile, s.product, stats.fps);
+      sample('smooth.freeze_ms', s.protocol, profile, s.product, stats.freeze_ms);
+      sample('smooth.lag_ms', s.protocol, profile, s.product, stats.lag_ms === null ? null : Math.max(0, stats.lag_ms - delay));
+    }
   }
   if (s.cast.scale !== 1) await castScaled(s, 1);
 }
@@ -365,37 +400,47 @@ async function textScene(s, profile) {
   await sleep(slowLink(profile) ? 3000 : 1000);
 }
 
-/** A text-heavy screen: how close the page's settled picture is to the target's own, taken at
- * the same moment. */
-async function settledPicture(s, profile) {
-  await textScene(s, profile);
-  const [want, got] = await Promise.all([target(DESKTOP[s.protocol]), shot(s)]);
-  const c = compare(decodePng(got.png), want);
-  if (process.env.SALSA_BENCH_DEBUG) fs.writeFileSync(`${cfg.out_dir}/clarity-${profile}-${s.protocol}-${s.product}.png`, got.png);
-  sample('clarity.psnr_db', s.protocol, profile, s.product, c.psnr_db);
-  sample('clarity.ssim', s.protocol, profile, s.product, c.ssim);
-  sample('clarity.exact_pct', s.protocol, profile, s.product, c.exact_pct);
-}
+/** What counts as sharp: this close to the target's own framebuffer. */
+const SHARP_DB = 45;
 
-/** Motion over the text, then none: the text is uncovered and stays. How long the page's
- * picture takes from then to be as sharp as it gets. */
-async function timeToSharp(s, profile, i) {
+/**
+ * A screen of small type. Motion is shown over it, then removed: the text is uncovered and
+ * stays. `clarity.sharp_ms` is the time from then until the page's picture is within SHARP_DB of
+ * the target's own framebuffer and stays so; when it never is within the window, there is no
+ * time, and the outcome says how close it came. The picture at the window's end against the
+ * target's, taken at the same moment, is the settled picture's PSNR, SSIM and exact pixels.
+ */
+async function sharpness(s, profile) {
   const desktop = DESKTOP[s.protocol];
   await textScene(s, profile);
   await control('scene', { desktop, mode: 'video-over' });
   await sleep(3000);
   const stopped = await control('scene', { desktop, mode: 'video-stop' });
-  const shots = [];
-  const end = Date.now() + (slowLink(profile) ? 15000 : 4000);
-  while (Date.now() < end) {
-    shots.push(await shot(s));
-    await sleep(150);
+  await sleep(250);
+  const want = await target(desktop);
+  const series = [];
+  const end = Date.now() + (slowLink(profile) ? 15000 : 6000);
+  let good = 0;
+  while (Date.now() < end && good < 3) {
+    const x = await shot(s);
+    const db = psnr(decodePng(x.png), want);
+    series.push({ t: x.t, psnr: db });
+    good = db >= SHARP_DB ? good + 1 : 0;
+    await sleep(120);
   }
-  await sleep(500);
-  const [want, last] = await Promise.all([target(desktop), shot(s)]);
-  shots.push(last);
-  const series = shots.map((x) => ({ t: x.t, psnr: psnr(decodePng(x.png), want) }));
-  sample('clarity.sharp_ms', s.protocol, profile, s.product, sharpAt(series, stopped.t));
+  const [now, last] = await Promise.all([target(desktop), shot(s)]);
+  const c = compare(decodePng(last.png), now);
+  series.push({ t: last.t, psnr: c.psnr_db });
+  if (process.env.SALSA_BENCH_DEBUG) fs.writeFileSync(`${cfg.out_dir}/clarity-${profile}-${s.protocol}-${s.product}.png`, last.png);
+  let first = series.length;
+  while (first > 0 && series[first - 1].psnr >= SHARP_DB) first--;
+  const ms = first < series.length ? Math.max(0, series[first].t - stopped.t) : null;
+  sample('clarity.sharp_ms', s.protocol, profile, s.product, ms);
+  sample('clarity.psnr_db', s.protocol, profile, s.product, c.psnr_db);
+  sample('clarity.ssim', s.protocol, profile, s.product, c.ssim);
+  sample('clarity.exact_pct', s.protocol, profile, s.product, c.exact_pct);
+  out.outcomes.sharp.push({ profile, protocol: s.protocol, product: s.product, sharp_ms: ms === null ? null : Math.round(ms), reached_db: +c.psnr_db.toFixed(1),
+    best_db: +Math.max(...series.map((x) => x.psnr)).toFixed(1), window_s: slowLink(profile) ? 15 : 6 });
 }
 
 /** One product's session of one protocol on one profile, and the work done in it, a step at a
@@ -404,8 +449,9 @@ async function timeToSharp(s, profile, i) {
  * session. */
 async function block(context, profile, protocol, product, repeat) {
   const bandwidth = plan.bandwidth_profiles.includes(profile);
-  await control('link', { profile });
+  await control('link', { profile, turn: 10 + repeat });
   let s = null;
+  let firstOpen = true;
   const step = async (name, fn) => {
     const mark = journal.length;
     const began = Date.now();
@@ -413,6 +459,9 @@ async function block(context, profile, protocol, product, repeat) {
     try {
       if (s === null) {
         s = await opened(context, product, protocol);
+        // The session's own open is one of the first pictures, the first time.
+        if (firstOpen && repeat === 0 && !skip.has('first')) await sampleFirst(s, profile);
+        firstOpen = false;
         await oneToOne(s, cfg);
       }
       await fn();
@@ -439,7 +488,7 @@ async function block(context, profile, protocol, product, repeat) {
         await latencies(s, profile);
       });
     }
-    if (repeat === 0 && profile === plan.memory_profile) {
+    if (repeat === 0 && profile === plan.memory_profile && !skip.has('input')) {
       await step('memory', async () => {
         await sleep(1000);
         const p = await control('proc');
@@ -469,7 +518,6 @@ async function block(context, profile, protocol, product, repeat) {
     }
     if (DESKTOP[protocol]) {
       const clear = repeat === 0 && plan.clarity_profiles.includes(profile) && !skip.has('clarity');
-      if (clear) await step('settled picture', () => settledPicture(s, profile));
       if ((repeat === 0 || bandwidth) && !skip.has('motion')) {
         await step('video', () => video(s, profile, bandwidth));
         // The motion scene's end, a step of its own: a session it ends had its video measured.
@@ -478,7 +526,7 @@ async function block(context, profile, protocol, product, repeat) {
           await settle(s.cast, s.region, { quietMs: 800, deadlineMs: 10000 });
         });
       }
-      if (clear) for (let i = 0; i < plan.clarity_repeats; i++) await step('time to sharp', () => timeToSharp(s, profile, i));
+      if (clear) for (let i = 0; i < plan.clarity_repeats; i++) await step('time to sharp', () => sharpness(s, profile));
     }
     if (s) await note(s, profile, 'work');
   } finally {
@@ -506,9 +554,10 @@ async function reconnectButton(s) {
 }
 
 async function outages(context, profile) {
-  for (const protocol of plan.resilience_protocols.filter((p) => cfg.plan.protocols.includes(p))) {
+  for (const protocol of Object.keys(plan.drops).filter((p) => plan.protocols.includes(p))) {
+    const drops = Object.entries(plan.drops[protocol]).flatMap(([seconds, n]) => Array(n).fill(Number(seconds)));
     for (const product of order()) {
-      await control('link', { profile });
+      await control('link', { profile, turn: 30 });
       const s = await opened(context, product, protocol);
       try {
         await oneToOne(s, cfg);
@@ -523,7 +572,7 @@ async function outages(context, profile) {
           await live(s, Date.now(), 20000);
         }
         await sleep(1500);
-        for (const seconds of plan.drops) {
+        for (const seconds of drops) {
           const info0 = await s.page.evaluate(PRODUCTS[product].info);
           const before = protocol === 'ssh' ? (await control('file', { name: 'pid.before' })).text.trim() : null;
           if (protocol === 'ssh') await control('file', { name: 'pid.after', remove: true });
@@ -563,7 +612,7 @@ async function outages(context, profile) {
           sample(`resilience.recover_${seconds}s`, protocol, profile, product, ms);
           out.outcomes.resilience.push({ protocol, profile, product, drop_s: seconds, recover_ms: ms, same_session: same, acted, dialog: lost });
           log(`outage ${seconds} s, ${product} ${protocol}: ${ms === null ? 'not back' : `${Math.round(ms)} ms`}${same ? ', the same session' : ', another session'}${acted ? ', after a person acted' : ''}`);
-          await sleep(3000);
+          await sleep(1500);
         }
         if (protocol !== 'ssh') await control('scene', { desktop: DESKTOP[protocol], mode: 'type' });
         await note(s, profile, 'outage');
@@ -589,13 +638,16 @@ try {
   out.pages = cfg.pages;
   const state = await context.storageState();
   for (const profile of plan.profiles) {
+    await forgetTransport(context);
     await control('phase', { name: `${profile}: first picture` });
     for (const protocol of plan.protocols) await firstPictures(context, profile, protocol);
-    await control('phase', { name: `${profile}: input, workloads, motion${plan.clarity_profiles.includes(profile) ? ', clarity' : ''}` });
-    for (const protocol of plan.protocols) {
-      for (const product of order()) await block(context, profile, protocol, product, 0);
-      if (plan.bandwidth_profiles.includes(profile)) {
-        for (let r = 1; r < plan.bandwidth_repeats; r++) for (const product of order()) await block(context, profile, protocol, product, r);
+    if (blockRuns) {
+      await control('phase', { name: `${profile}: input, workloads, motion${plan.clarity_profiles.includes(profile) ? ', clarity' : ''}` });
+      for (const protocol of plan.protocols) {
+        for (const product of order()) await block(context, profile, protocol, product, 0);
+        if (plan.bandwidth_profiles.includes(profile) && !skip.has('workloads')) {
+          for (let r = 1; r < (plan.bandwidth_repeats[profile] ?? 1); r++) for (const product of order()) await block(context, profile, protocol, product, r);
+        }
       }
     }
     if (plan.cold_profiles.includes(profile) && !skip.has('cold')) {
@@ -605,6 +657,7 @@ try {
     if (profile === plan.resilience_profile && !skip.has('outages')) {
       await control('phase', { name: `${profile}: outages` });
       await outages(context, profile);
+      await forgetTransport(context);
     }
   }
   await control('phase', { name: 'done' });

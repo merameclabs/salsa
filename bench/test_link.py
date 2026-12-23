@@ -64,6 +64,10 @@ class Commands(unittest.TestCase):
         # Each way its own seed, the same every time; none where nothing is random.
         self.assertEqual(link.tc_commands(p, DEVICES)["up"][0][-4:], ["seed", "20262", "limit", "100000"])
         self.assertNotIn("seed", link.netem_args(link.Profile("x", rtt_ms=40)))
+        # A repeat has draws of its own, the same for whichever product's turn it is.
+        third = link.tc_commands(p, DEVICES, turn=3)
+        self.assertEqual((third["down"][0][-3], third["up"][0][-3]), ("20267", "20268"))
+        self.assertEqual(link.tc_commands(p, DEVICES, turn=3), third)
         # No jitter: nothing for netem to keep in order, so no rate there.
         self.assertNotIn("rate", link.netem_args(link.Profile("x", rtt_ms=40, loss_pct=2)))
         self.assertEqual(link.netem_args(link.Profile("x", rtt_ms=0.5)), ["delay", "0.25ms", "limit", "100000"])

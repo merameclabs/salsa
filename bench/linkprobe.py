@@ -5,11 +5,11 @@ with UDP datagrams across the shaped link, so that no transport's own recovery h
     linkprobe.py serve ADDR PORT            in the products' namespace, until stopped
     linkprobe.py probe ADDR PORT [--down-kbit N] [--up-kbit N]     in the browser's; prints JSON
 
-- **Round trip and loss:** 1000 small datagrams, one every 5 ms, each echoed by the server. The
+- **Round trip and loss:** 600 small datagrams, one every 5 ms, each echoed by the server. The
   round trip is the echoes' median; the loss is the share that never came back (a datagram
   crosses the link twice, so each way's loss counts once).
-- **Rate:** a 4 s flood of full-size datagrams one way at 1.5 times the profile's rate, the far
-  end counting what arrives between its 2nd and 4th second, in Ethernet frames as netem counts
+- **Rate:** a 3 s flood of full-size datagrams one way at 1.5 times the profile's rate, the far
+  end counting what arrives from 0.8 s to 2.6 s of it, in Ethernet frames as netem counts
   them (the payload, 28 bytes of UDP and IP header, 14 of Ethernet). Only a direction the
   profile paces is flooded.
 """
@@ -25,10 +25,10 @@ import time
 
 PAYLOAD = 1400
 OVERHEAD = 42  # UDP, IPv4 and Ethernet headers
-ECHOES = 1000
+ECHOES = 600
 ECHO_GAP = 0.005
-FLOOD_SECONDS = 4.0
-WINDOW = (1.0, 3.5)  # of the flood, from its first datagram
+FLOOD_SECONDS = 3.0
+WINDOW = (0.8, 2.6)  # of the flood, from its first datagram
 
 
 def flood(sock: socket.socket, addr, kbit: int) -> None:

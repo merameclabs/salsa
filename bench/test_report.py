@@ -46,16 +46,19 @@ def results(samples=SAMPLES):
         "profiles": {"broadband": {"measured": {"rtt_ms": 20.2, "down_kbit": 50001.6, "up_kbit": 19994, "round_trip_loss_pct": 0.0}, "ok": True},
                      "lan": {"measured": {"rtt_ms": 0.08, "down_kbit": None, "up_kbit": None, "round_trip_loss_pct": 0.0}, "ok": True}},
         "sessions": [
-            {"profile": "lan", "protocol": "vnc", "product": "salsa", "transport": "webtransport", "egress": "passthrough", "video_streams": []},
-            {"profile": "lan", "protocol": "vnc", "product": "salsa", "transport": "webtransport", "egress": "passthrough", "video_streams": []},
+            {"profile": "lan", "protocol": "vnc", "product": "salsa", "transport": "webtransport", "transport_why": "won the race", "egress": "passthrough", "video_streams": []},
+            {"profile": "lan", "protocol": "vnc", "product": "salsa", "transport": "webtransport", "transport_why": "won the race", "egress": "passthrough", "video_streams": []},
             {"profile": "broadband", "protocol": "vnc", "product": "salsa", "transport": "wss", "egress": "v", "video_streams": [{"codec": "av01.0.04M.08"}]},
             {"profile": "lan", "protocol": "vnc", "product": "guacamole", "transport": None, "egress": None},
         ],
         "outcomes": {"resilience": [
             {"protocol": "ssh", "drop_s": 5, "product": "salsa", "recover_ms": 420.0, "same_session": True, "acted": False},
             {"protocol": "ssh", "drop_s": 20, "product": "guacamole", "recover_ms": None, "same_session": False, "acted": True}],
+                     "sharp": [{"profile": "constrained", "protocol": "vnc", "product": "salsa", "sharp_ms": None, "reached_db": 20.5, "best_db": 21, "window_s": 15},
+                               {"profile": "constrained", "protocol": "vnc", "product": "salsa", "sharp_ms": 4200, "reached_db": 47.1, "best_db": 47.1, "window_s": 15}],
                      "failures": [{"profile": "lan", "protocol": "vnc", "product": "salsa", "during": "sharp", "why": "target_protocol"}]},
         "load": {"n": 10, "cpu_busy_mean_pct": 31.2, "cpu_busy_p90_pct": 60.0, "load1_mean": 2.5, "load1_max": 4.0},
+        "scene_delays": [{"ms": 40}, {"ms": 60}, {"ms": 90}, {"ms": None}],
         "notes": ["a note"], "samples": samples, "rows": report.build_rows(samples),
     }
 
@@ -164,7 +167,9 @@ class Text(unittest.TestCase):
                      "| broadband | SSH | 44 (40–48, n=5) | 64 (60–68, n=5) | Salsa |",
                      "| lan | SSH | 21 (20–22, n=3) | 21 (20.5–21.5, n=3) | level |",
                      "| lan | VNC | 99 | – | – |",
-                     "| lan | VNC | webtransport, passthrough, – (2) |",
+                     "| lan | VNC | webtransport (won the race), passthrough, – (2) |",
+                     "| constrained | VNC | Salsa | 1 of 2 | never (20.5 dB after 15 s), 4200 ms |",
+                     "taken off the frames' age: 60 ms at the median (40–90, n=3).",
                      "| broadband | VNC | wss, v, av01.0.04M.08 (1) |",
                      "| lan | VNC | Salsa | sharp | target_protocol |",
                      "| SSH | 5 s | Salsa | 420 ms | yes | no |",
@@ -177,6 +182,16 @@ class Text(unittest.TestCase):
         self.assertIn("**Salsa leads 3, level 1, Guacamole leads 1, of 5 rows.**", readme)
         self.assertIn("[docs/reports/bench.md](docs/reports/bench.md)", readme)
         self.assertNotIn("## Every row", readme)
+        # README shows the three profiles' videos it names, of those the run has: here lan alone.
+        self.assertIn("[![Salsa and Guacamole side by side on a VNC desktop, lan profile]"
+                      "(https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webp)]"
+                      "(https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webm)", readme)
+        self.assertNotIn("vnc-mobile", readme)
+        self.assertNotIn("sheet.png", readme)
+        # The page has every profile's, each with its still pictures.
+        for profile in ("broadband", "lan"):
+            self.assertIn(f"bench-media/vnc-{profile}.webm)", page)
+            self.assertIn(f"bench-media/vnc-{profile}-sheet.png)", page)
         self.assertIn("Nowhere in this run.", report.render_page(results(SAMPLES[:2])))
         self.assertIn("None: every session lived through its work.", report.render_page({**data, "outcomes": {}}))
 
@@ -199,33 +214,31 @@ class Files(unittest.TestCase):
         self.results.write_text(json.dumps(results()))
 
     def test_write_then_check(self):
-        data = report.load(self.results)
-        self.assertEqual(report.check(data), ["docs/reports/bench.md: its block isn't what the results render (bench/run report --readme)"])
-        # A README without the markers is left alone, and passes.
-        self.assertEqual(report.write(data), ["docs/reports/bench.md"])
-        self.assertEqual(report.check(data), [])
-        text = report.PAGE.read_text()
-        self.assertTrue(text.startswith("# The benchmark\n\nbefore\n\n<!-- bench:begin -->\nRun `2026"))
-        self.assertTrue(text.endswith("<!-- bench:end -->\n\nafter\n"))
-        self.assertEqual(report.README.read_text(), "# Salsa\n\nwords\n")
-        self.assertEqual(report.main(["check", str(self.results)]), 0)
-
-    def test_a_readme_with_the_markers_is_held_too(self):
         report.README.write_text(f"# Salsa\n\n{report.BEGIN}\n{report.END}\n\nmore\n")
         data = report.load(self.results)
         self.assertEqual(len(report.check(data)), 2)
         self.assertEqual(report.write(data), ["docs/reports/bench.md", "README.md"])
         self.assertEqual(report.check(data), [])
+        text = report.PAGE.read_text()
+        self.assertTrue(text.startswith("# The benchmark\n\nbefore\n\n<!-- bench:begin -->\nRun `2026"))
+        self.assertTrue(text.endswith("<!-- bench:end -->\n\nafter\n"))
         self.assertIn("| Indicator | Profile | SSH | VNC | RDP |", report.README.read_text())
         self.assertTrue(report.README.read_text().endswith("<!-- bench:end -->\n\nmore\n"))
+        self.assertEqual(report.main(["check", str(self.results)]), 0)
         # A number edited by hand fails.
         report.README.write_text(report.README.read_text().replace("**44** / 64", "**4** / 64"))
         self.assertEqual(report.check(data), ["README.md: its block isn't what the results render (bench/run report --readme)"])
         self.assertEqual(report.main(["check", str(self.results)]), 1)
 
+    def test_a_readme_without_its_markers_fails_too(self):
+        data = report.load(self.results)
+        self.assertIn(f"README.md has no {report.BEGIN} … {report.END}", report.check(data))
+        with self.assertRaises(report.Failed):
+            report.write(data)
+
     def test_a_page_without_its_markers_fails(self):
         report.PAGE.write_text("# The benchmark\n")
-        self.assertEqual(report.check(report.load(self.results)), [f"docs/reports/bench.md has no {report.BEGIN} … {report.END}"])
+        self.assertIn(f"docs/reports/bench.md has no {report.BEGIN} … {report.END}", report.check(report.load(self.results)))
         with self.assertRaises(report.Failed):
             report.write(report.load(self.results))
 

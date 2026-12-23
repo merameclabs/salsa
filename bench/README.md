@@ -38,8 +38,9 @@ with unprivileged user namespaces, and no root.
 | `link --verify [PROFILE…]` | Measures what each profile delivers (every profile by default) and holds it to the profile; exit 1 when one is outside |
 | `bytes` | The link's byte and packet counters now, each way |
 | `smoke [--profile NAME] [--only PRODUCT:PROTOCOL] [--browser-channel NAME \| --browser-executable PATH]` | Opens SSH, VNC and RDP in each product in a headless browser behind the link, and prints a JSON summary; exit 1 unless every session passed |
-| `measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--skip PARTS] [--out FILE]` | Takes the measures (below) and writes one results file: `STATE/measure/TIME/results.json` unless `--out` names it. Prints each part's time as it goes |
-| `report [RESULTS] [--readme]` | Prints a results file as the docs page's tables. `--readme` rewrites the block between `<!-- bench:begin -->` and `<!-- bench:end -->` in `docs/reports/bench.md`, and in `README.md` when it has the marks, from `bench/results/latest.json` (or the file named) |
+| `measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--indicators PARTS] [--products salsa] [--out FILE]` | Takes the measures (below) and writes one results file: `STATE/measure/TIME/results.json` unless `--out` names it. Prints each part's time as it goes. `--indicators` keeps only the named parts of the run (`servers`, `link`, `first`, `cold`, `input`, `workloads`, `motion`, `clarity`, `outages`): `measure --quick --indicators first --protocols rdp --profiles mobile` is one indicator on one protocol and profile, in a minute or two |
+| `video [--profiles a,b] [--protocols vnc] [--more] [--out DIR]` | Records the same scene in each product on each profile and makes each pair one side-by-side video (below) |
+| `report [RESULTS] [--readme]` | Prints a results file as the docs page's tables. `--readme` rewrites the block between `<!-- bench:begin -->` and `<!-- bench:end -->` in `docs/reports/bench.md` and in `README.md`, from `bench/results/latest.json` (or the file named) |
 | `scene vnc\|rdp type\|scroll\|text\|video` | Puts a scene on a desktop: a terminal with a shell, with text scrolling at a line every 20 ms, or with a screen of small type; or the motion scene, a 480 × 360 video whose frames carry their time (`motion.py`) |
 | `exec [--browser] [--root] -- CMD…` | Runs a command in the products' namespace, or the browser's: `bench/run exec -- curl -k https://10.77.0.1:18443/healthz` |
 
@@ -122,7 +123,7 @@ tc qdisc replace dev DEV parent 1:1 handle 10: tbf rate 5000kbit burst 3028 limi
 
 **Verified, not assumed.** `bench/run link --verify` puts each profile on the link and measures
 it with UDP datagrams across it (`linkprobe.py`), so that no transport's own recovery hides the
-link: 1000 echoes for the round trip (their median) and the loss, then a 4 s flood each way at
+link: 600 echoes for the round trip (their median) and the loss, then a 3 s flood each way at
 1.5 times the profile's rate, the far end counting what arrives. A profile passes when the round
 trip is within 15 % + 3 ms over its own, each rate within 8 % (less the loss), and the loss
 within four standard errors of the expected share (`link.py`, `verdict`). It prints every
@@ -228,7 +229,7 @@ it):
 | For | A machine without Docker | A CI runner; the published numbers |
 | guacd | nixpkgs' `guacamole-server` `1.6.0-unstable-2026-08-16`, a commit of Apache's repository after 1.6.0 that calls itself 1.6.1, built with FreeRDP 3.30.0 | Apache's `guacamole/guacd:1.6.0` (FreeRDP 2) |
 | Web application | Apache's `guacamole-1.6.0.war` on nixpkgs' Tomcat 9 and OpenJDK 21 | Apache's `guacamole/guacamole:1.6.0` |
-| nginx | nixpkgs' 1.30 | `nginx:1.30` |
+| nginx | nixpkgs' 1.30 | the same |
 | Network | In the bench's namespace | The host's (`--network host`), so guacd reaches the targets on loopback and every address in the files is the same |
 | Link | `--netns unshare` or `sudo` | `--netns sudo` |
 
@@ -241,7 +242,8 @@ the images' digests in docker mode).
   connects, which FreeRDP stopped allowing in 3.31. So the bench shell builds it with FreeRDP
   3.30.0 (`flake.nix`). Docker mode is Apache's own build, and the one to publish numbers from.
 - **Docker mode has not been run** where this was written (no Docker there). It is kept thin:
-  three `docker run` lines (`configs.py`, `docker_runs`) around the files nix mode runs on.
+  two `docker run` lines (`configs.py`, `docker_runs`), Apache's images each by its digest,
+  around the files nix mode runs on.
 
 ## What is made the same, and what isn't
 
@@ -317,20 +319,31 @@ is and how it is read; this is how much of each a run takes (`configs.py`, `meas
 |---|---|---|
 | Profiles | all six | `lan`, `mobile` |
 | First picture, cached | 5 opens, every profile, after one uncounted on the first | 2 |
-| First picture, empty cache | 3, on `lan` and `mobile` | 1, on `lan` |
-| Key to picture | 20 keys, every profile | 6 |
-| Bandwidth, the servers' CPU, the browser's | idle 10 s, the others 6 s, twice, on `lan` and `broadband` | 5 s and 4 s, once, on `lan` |
-| Motion | 6 s, every profile | 4 s |
-| Settled picture, time to sharp | once and twice, on `lan` and `constrained` | once each, on `lan` |
-| Outages | 5 s and 20 s, SSH and VNC, on `broadband` | 5 s, VNC, on `lan` |
+| First picture, empty cache | 3 on `lan`, 2 on `mobile` | 1, on `lan` |
+| Key to picture | 20 keys; 10 on a desktop where the link is slower than `broadband` | 5 |
+| Bandwidth, the servers' CPU, the browser's | idle 8 s, the others 5 s (video 6 s): twice on `broadband`, once on `lan` | 4 s and 3 s, once, on `lan` |
+| Motion | 6 s, every profile, read two seconds at a time | 4 s |
+| Settled picture, time to sharp | three times, on `lan` and `constrained` | once, on `lan` |
+| Outages | a desktop's: 5 s and 20 s, three times each; an SSH shell's 20 s once; on `broadband` | a desktop's 5 s, once, on `lan` |
 | The servers' start | 3 | 1 |
-| Time, on the machine this was written on | about 75 min | about 10 min |
+
+Where it trims, it trims what says least: a desktop's key on a slow link is the link's round
+trip in both products, the rates of a workload are the same from one repeat to the next, and an
+SSH session's outage is its desktop's (the same transport), so it is run once, for whether the
+same shell is there afterwards.
 
 - **What only the bench's side can do** (put a profile on the link, start a scene, read the
   servers' CPU and memory from `/proc`, dump a desktop's framebuffer with `xwd`) the browser's
   side asks `bench/run` for, over its stdout and stdin (`measure.mjs`, `control`).
 - **The link is put on again before each product's turn,** and netem's loss and jitter are
-  seeded (`link.py`, `SEEDS`): both products meet the same losses in the same order.
+  seeded by the turn (`link.py`, `SEEDS`): both products' third open meets the same losses in
+  the same order, and the fourth meets others. (One seed for every turn would lose the same
+  packet of every open.)
+- **Salsa's memory of WebTransport is cleared when the profile changes,** and after the
+  outages. Its app remembers for an hour a network where WebTransport lost the race to WSS, and
+  offers WSS alone meanwhile; a profile is another network, on which a person's browser would
+  have learned nothing yet. Within a profile the memory is the product's own. Each session's
+  transport is recorded with why it was that one.
 - **A session that ends under its work** is listed in the results (`outcomes.failures`) with
   the product's own reason, that step has no number, and the next step gets a new session.
 - **The servers' numbers** are each product's whole process tree: Salsa's (not its identity
@@ -349,6 +362,32 @@ more than 5 % of the larger, or when both have at least three samples and their 
 spreads don't overlap. Otherwise the row is level. The check `bench.report` fails when the
 block in `docs/reports/bench.md` (or `README.md`'s, once it has one) isn't what
 `bench/results/latest.json` renders.
+
+## The videos
+
+`bench/run video` records the same scene in each product, one after the other on the same link
+(put on afresh for each, with the same seed), and `compose.py` makes each pair one video with
+ffmpeg: Salsa on the left, Guacamole on the right, each cut to its session's box (so Salsa's app
+around the session isn't shown, and neither is anything of Guacamole's), a header with both
+products' versions and the profile, and a clock that is at zero at the click.
+
+- **The scene is a clock, not a script that waits** (`video.mjs`, `SCENE`): the connection is
+  clicked in the product's home page, and each act comes at its second after the click whether
+  or not the product has caught up. On a desktop: a line typed at 6 s, text scrolling at 9.5 s,
+  a window dragged at 14 s, the motion scene from 17.5 s to 22.5 s, then stillness to 25.5 s.
+  In an SSH terminal: the line at 4 s, the scrolling at 7.5 s, the end at 13 s.
+- **The timing is the page's own.** Every picture DevTools' screencast gave is kept with its
+  time and shown until the next one: a stall is as long in the video as it was in the page.
+  Nothing is sped up and nothing is dropped.
+- **Three files a profile:** `vnc-PROFILE.webm` (VP9, 1280 × 456, 30 frames a second),
+  `vnc-PROFILE.webp` (an animation 900 pixels wide and under 4 MB, for a page to show inline) and
+  `vnc-PROFILE-sheet.png` (both products at the same few instants). No H.264 anywhere.
+  `media.json` lists them, with what carried Salsa's session.
+- **Which:** the VNC desktop on every profile; with `--more`, SSH and RDP too on `lan`, `mobile`
+  and `constrained`.
+
+The docs show them from the branch `bench-media`, which the workflow
+(`.github/workflows/bench.yml`) writes: `report.py`'s `MEDIA`.
 
 ## What `smoke` prints
 
@@ -377,10 +416,11 @@ warm-up: a sign that the rig works, not a measure.
 - `run`: the tool. `configs.py`: every port, path, configuration file and script, as text.
   `settings.toml`: the like-for-like choices. `link.py`, `profiles.toml`: the profiles and their
   tc commands. `linkprobe.py`: the link's self-test.
-- `rig.mjs`, `frames.mjs`, `smoke.mjs`, `measure.mjs`: the browser's side. `motion.py`: the
-  motion scene's frames.
+- `rig.mjs`, `frames.mjs`, `smoke.mjs`, `measure.mjs`, `video.mjs`, `control.mjs`: the browser's
+  side. `motion.py`: the motion scene's frames. `compose.py`: the videos' timing and ffmpeg's
+  arguments.
 - `report.py`: the results as tables, and the check. `results/latest.json`: the run the docs show.
-- `test_configs.py`, `test_link.py`, `test_report.py` (the check `bench.unit`) and
+- `test_configs.py`, `test_link.py`, `test_report.py`, `test_compose.py` (the check `bench.unit`) and
   `frames.test.mjs`, `rig.test.mjs` (`bench.frames`): the tests of everything that needs no
   namespace, server or browser. `checks/bench/gate.sh` runs them, and `bench.report`; `just gate
   --only bench.unit` runs one.

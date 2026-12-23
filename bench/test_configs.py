@@ -144,22 +144,18 @@ class Guacamole(unittest.TestCase):
         valve = root.find("Service/Engine/Host/Valve")
         self.assertTrue(valve.get("className").endswith("RemoteIpValve"))
 
-    def test_docker_runs_apaches_images_on_the_hosts_network(self):
+    def test_docker_runs_apaches_images_by_digest_on_the_hosts_network(self):
         lay = configs.layout(Path("/s"), guacamole="docker")
-        runs = configs.docker_runs(lay, 1000, 1000)
-        self.assertEqual(list(runs), ["guacd", "guacamole", "nginx"])
-        self.assertIn("guacamole/guacd:1.6.0", runs["guacd"])
-        self.assertIn("guacamole/guacamole:1.6.0", runs["guacamole"])
-        for args in runs.values():
+        runs = configs.docker_runs(lay)
+        self.assertEqual(list(runs), ["guacd", "guacamole"])
+        for name, args in runs.items():
             self.assertEqual(args[args.index("--network") + 1], "host")
             self.assertIn("salsa-bench=/s", args)
+            self.assertRegex(args[-1], rf"^guacamole/{name}:1\.6\.0@sha256:[0-9a-f]{{64}}$")
         web = runs["guacamole"]
         self.assertIn("GUACD_PORT=4822", web)
         self.assertIn("/s/guacamole/home:/bench-guacamole-home:ro", web)
         self.assertIn("/s/guacamole/recordings:/s/guacamole/recordings", runs["guacd"])
-        # nginx runs nix mode's file where it is.
-        self.assertEqual(runs["nginx"][-5:], ["nginx", "-e", "/s/nginx/error.log", "-c", "/s/nginx/nginx.conf"])
-        self.assertIn("/s/nginx:/s/nginx", runs["nginx"])
 
 
 class Targets(unittest.TestCase):
@@ -246,22 +242,32 @@ class Plan(unittest.TestCase):
         full, quick = configs.measure_plan(False), configs.measure_plan(True)
         self.assertEqual(full["profiles"], ["lan", "broadband", "transcontinental", "lossy-wifi", "mobile", "constrained"])
         self.assertEqual(quick["profiles"], ["lan", "mobile"])
-        for key in ("opens", "keys", "bandwidth_repeats", "clarity_repeats", "cold_opens", "starts"):
+        for key in ("opens", "keys", "clarity_repeats", "starts"):
             self.assertLess(quick[key], full[key], key)
-        # The brief's floors for the whole matrix.
+        # The whole matrix's floors: five opens, twenty keys, three of each clarity and outage row.
         self.assertGreaterEqual(full["opens"], 5)
         self.assertGreaterEqual(full["keys"], 20)
-        self.assertGreaterEqual(full["bandwidth_repeats"], 2)
-        self.assertEqual((full["bandwidth_profiles"], full["cold_profiles"], full["clarity_profiles"], full["resilience_profile"], full["drops"]),
-                         (["lan", "broadband"], ["lan", "mobile"], ["lan", "constrained"], "broadband", [5, 20]))
+        self.assertGreaterEqual(full["clarity_repeats"], 3)
+        self.assertTrue(all(n >= 3 for n in full["drops"]["vnc"].values()))
+        self.assertEqual((full["bandwidth_profiles"], full["cold_profiles"], full["clarity_profiles"], full["resilience_profile"]),
+                         (["lan", "broadband"], ["lan", "mobile"], ["lan", "constrained"], "broadband"))
+        self.assertEqual((full["skip"], full["products"]), ([], ["salsa", "guacamole"]))
 
     def test_what_is_measured_on_named_profiles_follows_the_runs_own(self):
         plan = configs.measure_plan(False, ["mobile", "constrained"], ["vnc"])
         self.assertEqual((plan["bandwidth_profiles"], plan["cold_profiles"], plan["clarity_profiles"]), ([], ["mobile"], ["constrained"]))
         self.assertEqual((plan["resilience_profile"], plan["memory_profile"], plan["protocols"]), ("mobile", "mobile", ["vnc"]))
-        for bad in ((["wan"], None), (None, ["telnet"])):
+        for bad in ((["wan"], None), (None, ["telnet"]), (None, None, ["speed"]), (None, None, None, ["vnc"])):
             with self.assertRaises(ValueError):
                 configs.measure_plan(True, *bad)
+
+    def test_one_indicator_alone(self):
+        plan = configs.measure_plan(True, ["mobile"], ["rdp"], ["first"], ["salsa"])
+        self.assertEqual(plan["skip"], ["servers", "link", "cold", "input", "workloads", "motion", "clarity", "outages"])
+        self.assertEqual((plan["profiles"], plan["protocols"], plan["products"]), (["mobile"], ["rdp"], ["salsa"]))
+        # Named with a profile, an indicator is measured there, whatever the matrix would do.
+        plan = configs.measure_plan(False, ["mobile"], ["vnc"], ["clarity", "workloads"])
+        self.assertEqual((plan["clarity_profiles"], plan["bandwidth_profiles"], plan["cold_profiles"]), (["mobile"], ["mobile"], ["mobile"]))
 
 
 class Processes(unittest.TestCase):

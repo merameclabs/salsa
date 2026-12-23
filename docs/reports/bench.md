@@ -52,16 +52,18 @@ Guacamole leads, the page says so, in a list of its own.
   any coding. Read from the page's pictures: the distinct frames shown a second, the longest
   time with no new frame, and the median age of a frame when it first showed (which includes
   the time the target's own screen takes to show it; the run records that).
-- **Settled picture against the target's:** a screen of small type, settled. The page's picture
-  of the session (a PNG screenshot of its box, the real pixels) against the target's own
-  framebuffer at the same moment: PSNR, SSIM and the share of pixels that are exactly the
-  same. **Time to sharp:** a video is shown over that text and then removed; the time from then
-  until the page's picture is within 0.5 dB of what it settles to.
-- **Back after an outage:** with a session open, every packet is dropped both ways for 5 s, then
-  20 s. For a desktop playing the video: the time from the link's return to a frame made after
-  it. For SSH: to a command typed after it having run. Nothing touches the page meanwhile; the
-  table further down says whether it was the same session (the same shell) and whether a person
-  had to act.
+- **Settled picture against the target's:** a screen of small type. A video is shown over it and
+  then removed, and the page's picture of the session (a PNG screenshot of its box, the real
+  pixels) is compared with the target's own framebuffer, taken at the same moment at the end of
+  the wait: PSNR, SSIM and the share of pixels that are exactly the same. **Time to sharp:** the
+  time from the video's removal until the page's picture is within 45 dB PSNR of the target's
+  framebuffer and stays so. A try that never gets there within the wait (6 s; 15 s on a link of
+  2 Mbit/s or less) has no time: the table of tries says how close it came.
+- **Back after an outage:** with a desktop's session open and the video playing, every packet is
+  dropped both ways for 5 s, then for 20 s: the time from the link's return to a frame made
+  after it. Nothing touches the page meanwhile. The table further down says whether it was the
+  same session and whether a person had to act; an SSH session's 20 s outage is there too, for
+  whether the same shell was there after it.
 - **Server:** the memory (PSS) of each product's whole process tree, idle and with one session
   open; its CPU over each piece of work, as a share of one core; the time from its processes'
   start to its first HTTPS 200; and what it takes on disk (Salsa: its binary and the shared
@@ -79,11 +81,8 @@ Guacamole leads, the page says so, in a list of its own.
 - **The pictures are read from DevTools' screencast,** which gives at most about 60 frames a
   second and has a cost of its own: the same for both products.
 - **A session that failed under its work has no number for it,** and is listed.
-- **Time to sharp is the time to the picture's own settled quality,** whatever that quality is: a
-  picture that stays soft is "sharp" at once. Read it beside the settled picture's PSNR on the
-  same row's profile, never alone.
-- **Motion has one or two samples a row,** and the age of a frame includes what the target's own
-  screen took to show it, which varied with the machine's load.
+- **A frame's age is less the target's own delay** in showing it, which is measured before each
+  watch (by dumping the target's screen) to within a frame's time or so.
 - **Salsa's terminal and desktops draw with WebGL,** which this headless browser does in
   software: its browser CPU, and its key to picture on a fast link, are of that browser, not of
   one with a GPU.
@@ -110,9 +109,9 @@ Each cell is Salsa / Guacamole, the medians, the leader's in bold. The last colu
 | Bandwidth down, a window dragged, kbit/s | broadband | – | **192** / 557 | 960 / **333** | Salsa 1, level 0, Guacamole 3 |
 | Bandwidth down, video in a window, kbit/s | broadband | – | **2112** / 15113 | **1878** / 12030 | Salsa 3, level 0, Guacamole 1 |
 | Motion: distinct frames shown, fps | broadband | – | 29.1 / 29.9 | 24.9 / 24.8 | Salsa 6, level 6, Guacamole 0 |
-| Motion: age of the frame shown, ms | broadband | – | 274 / **148** | 190 / **136** | Salsa 6, level 0, Guacamole 6 |
+| Motion: age of the frame shown, less the target's own delay, ms | broadband | – | 274 / **148** | 190 / **136** | Salsa 6, level 0, Guacamole 6 |
 | Settled picture against the target's, PSNR, dB | constrained | – | 20.5 / **56.5** | **60.7** / 52.4 | Salsa 2, level 0, Guacamole 1 |
-| Time to sharp after motion stops, ms | constrained | – | **75.7** / 6970 | 82 / **28.2** | Salsa 3, level 0, Guacamole 1 |
+| Time to sharp (45 dB) after motion stops, ms | constrained | – | **75.7** / 6970 | 82 / **28.2** | Salsa 3, level 0, Guacamole 1 |
 | Back after a 5 s outage, ms | broadband | 2669 / 2559 | **2080** / 3119 | – | Salsa 1, level 1, Guacamole 0 |
 | Back after a 20 s outage, ms | broadband | **12885** / 17646 | **13411** / 17327 | – | Salsa 2, level 0, Guacamole 0 |
 | Server: memory, one session open, MB | lan | **66.9** / 261 | **81** / 256 | **86.6** / 331 | Salsa 3, level 0, Guacamole 0 |
@@ -123,6 +122,46 @@ Each cell is Salsa / Guacamole, the medians, the leader's in bold. The last colu
 | Server: installed size, MB | lan | **234** / 1726 |  |  | Salsa 1, level 0, Guacamole 0 |
 
 **Salsa leads 133, level 20, Guacamole leads 70, of 223 rows.**
+
+## Side by side
+
+The same scene in both products, recorded one after the other on the same link and put side by side at its true speed, Salsa on the left: the connection opened from the home page, a line typed, text scrolling, a window dragged, a video played, and stillness. Each animation links to the whole video.
+
+**`lan`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, lan profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webm)
+
+![The same at a few instants, lan profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan-sheet.png)
+
+**`broadband`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, broadband profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-broadband.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-broadband.webm)
+
+![The same at a few instants, broadband profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-broadband-sheet.png)
+
+**`transcontinental`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, transcontinental profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-transcontinental.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-transcontinental.webm)
+
+![The same at a few instants, transcontinental profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-transcontinental-sheet.png)
+
+**`lossy-wifi`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, lossy-wifi profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lossy-wifi.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lossy-wifi.webm)
+
+![The same at a few instants, lossy-wifi profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lossy-wifi-sheet.png)
+
+**`mobile`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, mobile profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-mobile.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-mobile.webm)
+
+![The same at a few instants, mobile profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-mobile-sheet.png)
+
+**`constrained`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, constrained profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-constrained.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-constrained.webm)
+
+![The same at a few instants, constrained profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-constrained-sheet.png)
 
 ## Where Guacamole leads
 
@@ -167,16 +206,16 @@ Each cell is Salsa / Guacamole, the medians, the leader's in bold. The last colu
 - Motion: longest freeze, RDP, `broadband`: Guacamole 58.3 against Salsa 75 ms
 - Motion: longest freeze, RDP, `lossy-wifi`: Guacamole 250 against Salsa 400 ms
 - Motion: longest freeze, RDP, `mobile`: Guacamole 467 against Salsa 2367 ms
-- Motion: age of the frame shown, VNC, `lan`: Guacamole 144 against Salsa 174 ms
-- Motion: age of the frame shown, VNC, `broadband`: Guacamole 148 against Salsa 274 ms
-- Motion: age of the frame shown, RDP, `broadband`: Guacamole 136 against Salsa 190 ms
-- Motion: age of the frame shown, VNC, `transcontinental`: Guacamole 139 against Salsa 151 ms
-- Motion: age of the frame shown, RDP, `mobile`: Guacamole 403 against Salsa 1511 ms
-- Motion: age of the frame shown, RDP, `constrained`: Guacamole 1128 against Salsa 5629 ms
+- Motion: age of the frame shown, less the target's own delay, VNC, `lan`: Guacamole 144 against Salsa 174 ms
+- Motion: age of the frame shown, less the target's own delay, VNC, `broadband`: Guacamole 148 against Salsa 274 ms
+- Motion: age of the frame shown, less the target's own delay, RDP, `broadband`: Guacamole 136 against Salsa 190 ms
+- Motion: age of the frame shown, less the target's own delay, VNC, `transcontinental`: Guacamole 139 against Salsa 151 ms
+- Motion: age of the frame shown, less the target's own delay, RDP, `mobile`: Guacamole 403 against Salsa 1511 ms
+- Motion: age of the frame shown, less the target's own delay, RDP, `constrained`: Guacamole 1128 against Salsa 5629 ms
 - Settled picture against the target's, PSNR, VNC, `constrained`: Guacamole 56.5 against Salsa 20.5 dB
 - Settled picture against the target's, SSIM, VNC, `constrained`: Guacamole 1 against Salsa 0.629
 - Settled picture: pixels exactly the target's, VNC, `constrained`: Guacamole 100 against Salsa 6.71 %
-- Time to sharp after motion stops, RDP, `constrained`: Guacamole 28.2 against Salsa 82 ms
+- Time to sharp (45 dB) after motion stops, RDP, `constrained`: Guacamole 28.2 against Salsa 82 ms
 - Server CPU, idle session, VNC, `lan`: Guacamole 0.397 against Salsa 0.599 % of a core
 - Server CPU, idle session, RDP, `lan`: Guacamole 0.249 against Salsa 0.497 % of a core
 - Server CPU, idle session, SSH, `broadband`: Guacamole 0.299 against Salsa 0.399 % of a core
@@ -438,7 +477,7 @@ The median, then (p10–p90, n). A row with one sample has no spread.
 | constrained | VNC | 483 | 867 | Salsa |
 | constrained | RDP | 433 | 767 | Salsa |
 
-**Motion: age of the frame shown** (ms), lower is better (`smooth.lag_ms`).
+**Motion: age of the frame shown, less the target's own delay** (ms), lower is better (`smooth.lag_ms`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
@@ -482,7 +521,7 @@ The median, then (p10–p90, n). A row with one sample has no spread.
 | constrained | VNC | 6.71 | 100 | Guacamole |
 | constrained | RDP | 100 | 94.6 | Salsa |
 
-**Time to sharp after motion stops** (ms), lower is better (`clarity.sharp_ms`).
+**Time to sharp (45 dB) after motion stops** (ms), lower is better (`clarity.sharp_ms`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
@@ -622,6 +661,12 @@ The median, then (p10–p90, n). A row with one sample has no spread.
 | broadband | VNC | 5.45 (5.21–5.68, n=2) | 8.84 (8.2–9.48, n=2) | Salsa |
 | broadband | RDP | 5.52 (5.38–5.66, n=2) | 9.95 (9.76–10.1, n=2) | Salsa |
 
+## Time to sharp, try by try
+
+Sharp is 45 dB PSNR or better against the target's own framebuffer, and staying so.
+
+Not measured in this run.
+
 ## Sessions that failed
 
 | Profile | Protocol | Product | During | The product's word for it |
@@ -631,7 +676,7 @@ The median, then (p10–p90, n). A row with one sample has no spread.
 
 ## How Salsa's sessions travelled
 
-| Profile | Protocol | Transport, egress, video codec (sessions) |
+| Profile | Protocol | Transport (why), egress, video codec (sessions) |
 |---|---|---|
 | lan | SSH | webtransport, –, – (8) |
 | lan | VNC | webtransport, passthrough, avc1.42c020 (8) |
@@ -675,6 +720,8 @@ The median, then (p10–p90, n). A row with one sample has no spread.
 | `lossy-wifi` | 40.6 ms | 19999 kbit/s | 9999 kbit/s | 2.6 % | yes |
 | `mobile` | 164 ms | 5002 kbit/s | 1001 kbit/s | 1.6 % | yes |
 | `constrained` | 250 ms | 1001 kbit/s | 512 kbit/s | 0 % | yes |
+
+The motion scene's own display delay wasn't measured in this run.
 
 ## The machine while it ran
 

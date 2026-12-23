@@ -1,0 +1,361 @@
+# The benchmark beside Apache Guacamole (bench/README.md), measured again and published.
+#
+# It builds Salsa from this commit, brings both products up on a runner (Guacamole from Apache's
+# own images, by digest), runs the whole matrix and records the side-by-side videos. The numbers
+# go to bench/results/latest.json, the tables to README.md and docs/reports/bench.md, and the
+# videos to the branch bench-media.
+#
+# Two jobs, so that the one that runs the repository's code holds no permission to write:
+#   measure  builds, measures, records and renders (contents: read), and hands all of it on as
+#            artifacts
+#   publish  puts the videos on the orphan branch bench-media (one commit, pushed over the last,
+#            so the history doesn't grow), and the results and the two rendered blocks on the
+#            branch bench/results with a pull request, or straight on main when the repository
+#            variable BENCH_PUSH_TO_MAIN is `true`. It runs none of the repository's code.
+#
+# A pull request that touches bench/ or this file runs `measure` alone, with --quick: the
+# workflow and the tool are tried before they merge, and nothing is published.
+#
+# Set in the repository:
+#   - Either the secret BENCH_TOKEN: a fine-grained personal access token (or a GitHub App's token)
+#     for this repository with Contents and Pull requests: Read and write. Its pull requests run
+#     the repository's checks like anyone's, and with BENCH_PUSH_TO_MAIN it must be let past
+#     main's protection.
+#   - Or, with no such secret, Settings, Actions, General, "Allow GitHub Actions to create and
+#     approve pull requests". GITHUB_TOKEN then opens the pull request, but GitHub starts no
+#     workflow for it: its checks run only once a person closes and reopens it, or pushes to it.
+#
+# The runner is x64, where the runner image has Google Chrome: the browser most people use, with
+# its whole set of codecs and no GPU. Without it the run uses Playwright's Chromium, and the
+# results say which.
+name: bench
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/**
+      - vendor/**
+      - web/app/**
+      - web/packages/**
+      - web/scripts/**
+      - web/package.json
+      - web/package-lock.json
+      - Cargo.toml
+      - Cargo.lock
+      - flake.nix
+      - flake.lock
+      - rust-toolchain.toml
+      - bench/**
+      - .github/workflows/bench.yml
+      # What this workflow itself writes: merging its pull request starts no run.
+      - '!bench/results/**'
+      - '!bench/README.md'
+  pull_request:
+    paths:
+      - bench/**
+      - .github/workflows/bench.yml
+      - '!bench/results/**'
+  schedule:
+    - cron: '41 3 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The newest commit's numbers are the ones wanted: a run it overtakes is ended.
+concurrency:
+  group: bench-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    # A fork's schedule doesn't spend two hours a week on this.
+    if: github.event_name != 'schedule' || github.repository == 'merameclabs/salsa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    env:
+      QUICK: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The dev shell's Nix closure and cargo's build don't fit beside what the runner image
+      # comes with (as in image.yml). Docker's own images go too; Guacamole's are pulled later.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          sudo docker image prune --all --force >/dev/null
+          df -h /
+
+      # Salsa's sandbox, the test sshd and the browser each make user namespaces, which Ubuntu
+      # 24.04's AppArmor keeps from programs without a profile (docs/guides/operator.md, "The full
+      # sandbox").
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: bench-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'flake.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            bench-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build Salsa
+        run: nix develop -c just release
+
+      # Google Chrome, if the runner image has it; else Playwright's Chromium.
+      - name: The browser
+        id: browser
+        run: |
+          if command -v google-chrome >/dev/null && google-chrome --version; then
+            echo "args=--browser-channel chrome" >>"$GITHUB_OUTPUT"
+          else
+            echo "args=" >>"$GITHUB_OUTPUT"
+            echo "::warning::the runner has no Google Chrome: the benchmark runs in Playwright's Chromium"
+          fi
+
+      # Both products, the targets and the link. Guacamole is Apache's two images; the link's
+      # namespace is made with sudo, since Docker's containers are on the host's network.
+      - name: Bring the bench up
+        run: nix develop .#bench -c bench/run up --guacamole docker | tee "$RUNNER_TEMP/up.json"
+
+      - name: Every session opens
+        env:
+          BROWSER: ${{ steps.browser.outputs.args }}
+        run: |
+          # shellcheck disable=SC2086 # two words, or none
+          nix develop .#bench -c bench/run smoke --profile lan $BROWSER >"$RUNNER_TEMP/smoke.json"
+          jq -c '.sessions[] | {product, protocol, ok, transport, egress, first_picture_ms}' "$RUNNER_TEMP/smoke.json"
+
+      - name: Measure
+        env:
+          BROWSER: ${{ steps.browser.outputs.args }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          quick=()
+          [[ $QUICK == true ]] && quick=(--quick)
+          # shellcheck disable=SC2086
+          nix develop .#bench -c bench/run measure "${quick[@]}" $BROWSER --out "$RUNNER_TEMP/results/latest.json"
+
+      - name: Record the videos
+        env:
+          BROWSER: ${{ steps.browser.outputs.args }}
+        run: |
+          which=(--more)
+          [[ $QUICK == true ]] && which=(--profiles lan)
+          # shellcheck disable=SC2086
+          nix develop .#bench -c bench/run video "${which[@]}" $BROWSER --out "$RUNNER_TEMP/media"
+          ls -l "$RUNNER_TEMP/media"
+
+      - name: Take the bench down
+        if: always()
+        run: nix develop .#bench -c bench/run down || true
+
+      # The tables, from the results: the two blocks as files, which `publish` puts in place
+      # without running anything of the repository's.
+      - name: Render the report
+        run: |
+          cp "$RUNNER_TEMP/results/latest.json" bench/results/latest.json
+          nix develop .#bench -c bench/run report --readme
+          python3 -I bench/report.py check
+          for f in README.md docs/reports/bench.md; do
+            out="$RUNNER_TEMP/results/$(basename "$f").block"
+            sed -n '/^<!-- bench:begin -->$/,/^<!-- bench:end -->$/p' "$f" | sed '1d;$d' >"$out"
+            [[ -s $out ]] || { echo "::error::$f has no block"; exit 1; }
+          done
+          {
+            echo '### The benchmark'
+            echo
+            cat "$RUNNER_TEMP/results/README.md.block"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Hand the results on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Hand the videos on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-media
+          path: ${{ runner.temp }}/media/
+          if-no-files-found: error
+          retention-days: 30
+
+      # A failed run's logs: every service's, and what the measures left.
+      - name: Keep a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-failed-run
+          path: |
+            .bench/state/logs/
+            .bench/state/measure/
+            .bench/state/shots/
+            .bench/state/rdp/xrdp.log
+            ${{ runner.temp }}/up.json
+            ${{ runner.temp }}/smoke.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: measure
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: bench/results
+      MEDIA_BRANCH: bench-media
+      GH_TOKEN: ${{ secrets.BENCH_TOKEN || github.token }}
+      PUSH_TO_MAIN: ${{ vars.BENCH_PUSH_TO_MAIN }}
+    steps:
+      # The commit the benchmark ran at. No token is left in the checkout: the pushes below name
+      # it, and this job runs nothing from the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-results
+          path: ${{ runner.temp }}/results
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-media
+          path: ${{ runner.temp }}/media
+
+      # Only videos, animations, pictures and their index, by name and by their first bytes, go
+      # on the media branch: one commit with no parent, pushed over the last.
+      - name: Publish the videos
+        env:
+          MEDIA: ${{ runner.temp }}/media
+        run: |
+          shopt -s nullglob
+          tree="$RUNNER_TEMP/media-tree"
+          mkdir "$tree"
+          magic() { head -c "$2" "$1" | od -An -tx1 | tr -d ' \n'; }
+          for f in "$MEDIA"/*; do
+            name=$(basename "$f")
+            [[ -f $f && ! -L $f ]] || { echo "::error::not a file: $name"; exit 1; }
+            case $name in
+              media.json) jq -e 'type == "object" and (.videos | type == "array")' "$f" >/dev/null || { echo "::error::media.json isn't the videos' index"; exit 1; } ;;
+              *.webm) [[ $name =~ ^[a-z0-9-]+\.webm$ && $(magic "$f" 4) == 1a45dfa3 ]] || { echo "::error::not a WebM video: $name"; exit 1; } ;;
+              *.webp) [[ $name =~ ^[a-z0-9-]+\.webp$ && $(magic "$f" 4) == 52494646 ]] || { echo "::error::not a WebP picture: $name"; exit 1; } ;;
+              *.png) [[ $name =~ ^[a-z0-9-]+\.png$ && $(magic "$f" 8) == 89504e470d0a1a0a ]] || { echo "::error::not a PNG: $name"; exit 1; } ;;
+              *) echo "::error::not a video, an animation or a picture: $name"; exit 1 ;;
+            esac
+            cp -- "$f" "$tree/$name"
+          done
+          [[ -n $(ls -A "$tree") ]] || { echo "::error::no videos were recorded"; exit 1; }
+          printf '%s\n' "The side-by-side videos of the benchmark (bench/README.md), as the bench workflow" \
+            "recorded them at $GITHUB_SHA. This branch holds nothing else, and is one commit: each run" \
+            "replaces it." >"$tree/README.md"
+          cd "$tree"
+          git init -q -b "$MEDIA_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "The benchmark's videos, recorded at $GITHUB_SHA"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$MEDIA_BRANCH"
+
+      # The results file as it is, once it is what it says; and each rendered block between its
+      # two marks, the rest of each page untouched.
+      - name: Put the results in place
+        env:
+          RESULTS: ${{ runner.temp }}/results
+        run: |
+          jq -e '.schema == 1 and .kind == "salsa-bench" and (.rows | type == "array") and (.samples | type == "array")' \
+            "$RESULTS/latest.json" >/dev/null || { echo "::error::latest.json isn't a results file"; exit 1; }
+          cp -- "$RESULTS/latest.json" bench/results/latest.json
+          for f in README.md docs/reports/bench.md; do
+            block="$RESULTS/$(basename "$f").block"
+            [[ -s $block ]] || { echo "::error::no block for $f"; exit 1; }
+            ! grep -qE '^<!-- bench:(begin|end) -->$' "$block" || { echo "::error::the block for $f holds a mark"; exit 1; }
+            [[ $(grep -cE '^<!-- bench:begin -->$' "$f") == 1 && $(grep -cE '^<!-- bench:end -->$' "$f") == 1 ]] ||
+              { echo "::error::$f doesn't have the two marks once each"; exit 1; }
+            awk -v block="$block" '
+              /^<!-- bench:begin -->$/ { print; while ((getline line < block) > 0) print line; skip = 1; next }
+              /^<!-- bench:end -->$/ { skip = 0 }
+              !skip { print }
+            ' "$f" >"$RUNNER_TEMP/page" && cp "$RUNNER_TEMP/page" "$f"
+          done
+          git status --porcelain
+
+      - name: Commit, and push or open the pull request
+        run: |
+          git add -- bench/results/latest.json README.md docs/reports/bench.md
+          if git diff --cached --quiet; then
+            echo "Nothing changed after all."
+            exit 0
+          fi
+          score=$(grep -m1 -oE 'Salsa leads [0-9]+, level [0-9]+, Guacamole leads [0-9]+, of [0-9]+ rows' README.md || true)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [[ $PUSH_TO_MAIN == true ]]; then
+            git commit -q -m "bench: the benchmark, measured again" -m "Measured by the bench workflow at $GITHUB_SHA. $score."
+            # main may have moved on while the benchmark ran: only these three files are this commit's.
+            git fetch -q "$remote" "$GITHUB_REF_NAME"
+            git rebase -q FETCH_HEAD
+            git push "$remote" "HEAD:$GITHUB_REF_NAME"
+            echo "The results are on \`$GITHUB_REF_NAME\`. $score." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git switch -C "$BRANCH"
+          git commit -q -m "bench: the benchmark, measured again" -m "Measured by the bench workflow at $GITHUB_SHA. $score."
+          git push --force "$remote" "$BRANCH"
+
+          {
+            echo "The benchmark beside Apache Guacamole, measured again at $GITHUB_SHA by"
+            echo "[this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) of \`bench/run measure\`."
+            echo
+            echo "**$score.**"
+            echo
+            echo "\`bench/results/latest.json\` holds every sample; the blocks in \`README.md\` and"
+            echo "\`docs/reports/bench.md\` are rendered from it (the check \`bench.report\` holds them to it)."
+            echo "The videos are on the branch \`$MEDIA_BRANCH\` already. A later run updates this pull"
+            echo "request in place."
+            if [[ $GH_TOKEN_IS_OWN != true ]]; then
+              echo
+              echo "**Checks:** opened with \`GITHUB_TOKEN\`, so GitHub started no workflow for it. Close and"
+              echo "reopen it to run them (or set the secret \`BENCH_TOKEN\`: .github/workflows/bench.yml)."
+            fi
+          } >"$RUNNER_TEMP/body.md"
+
+          if [[ -n $(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number') ]]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            # A repository that doesn't let workflows open pull requests (Settings, Actions,
+            # General) still has the branch: say where to open it, and don't fail the run for it.
+            if ! gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" \
+              --title "bench: the benchmark, measured again" --body-file "$RUNNER_TEMP/body.md" 2>"$RUNNER_TEMP/pr.err"; then
+              cat "$RUNNER_TEMP/pr.err" >&2
+              grep -qF 'not permitted to create or approve pull requests' "$RUNNER_TEMP/pr.err" || exit 1
+              open="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$BRANCH?expand=1"
+              echo "::warning::the results are on the branch $BRANCH, and this repository doesn't let workflows open pull requests: open it at $open"
+              echo "The results are on \`$BRANCH\`: [open the pull request]($open)." >>"$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+        env:
+          GH_TOKEN_IS_OWN: ${{ secrets.BENCH_TOKEN != '' }}

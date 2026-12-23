@@ -27,10 +27,11 @@ BROWSER_DEV = "salsab1"
 SUDO_NETNS = "salsa-bench"
 
 GUACAMOLE_VERSION = "1.6.0"
+# Apache's own images of the release, each by its digest (the multi-architecture image's, as
+# docs/reports/guacamole-measures.md recorded them): a tag can be moved, a digest can't.
 DOCKER_IMAGES = {
-    "guacd": f"guacamole/guacd:{GUACAMOLE_VERSION}",
-    "guacamole": f"guacamole/guacamole:{GUACAMOLE_VERSION}",
-    "nginx": "nginx:1.30",
+    "guacd": f"guacamole/guacd:{GUACAMOLE_VERSION}@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f",
+    "guacamole": f"guacamole/guacamole:{GUACAMOLE_VERSION}@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40",
 }
 # Apache's images listen where they listen: guacd on 4822, Tomcat on 8080.
 DOCKER_GUACD_PORT = 4822
@@ -435,8 +436,7 @@ def tomcat_server_xml(lay: dict) -> str:
 
 def nginx_conf(lay: dict) -> str:
     """nginx in front of Guacamole, as its manual's "Proxying Guacamole" has it, with TLS and
-    HTTP/2. A whole configuration, under the state directory, so that the same file runs as
-    this user (nix mode) and in nginx's image (docker mode, the directory mounted where it is)."""
+    HTTP/2. A whole configuration, under the state directory, run as this user in both modes."""
     d = lay["dirs"]["nginx"]
     return f"""# The benchmark's nginx (bench/configs.py).
 daemon off;
@@ -472,12 +472,12 @@ http {{
 """
 
 
-def docker_runs(lay: dict, uid: int, gid: int) -> dict[str, list[str]]:
-    """Docker mode's three containers: `docker run`'s arguments, by name. Each is on the host's
-    network, so that guacd reaches the targets on loopback and every address in the generated
-    files is the one nix mode uses. The files are nix mode's, mounted where they are."""
+def docker_runs(lay: dict) -> dict[str, list[str]]:
+    """Docker mode's two containers, Apache's guacd and web application: `docker run`'s
+    arguments, by name. Each is on the host's network, so that guacd reaches the targets on
+    loopback and every address in the generated files is the one nix mode uses. nginx is the
+    dev shell's in both modes, on the same file."""
     g = lay["dirs"]["guacamole"]
-    n = lay["dirs"]["nginx"]
     slot = lay["slot"]
     name = lambda s: f"salsa-bench{slot}-{s}"  # noqa: E731
     common = ["--rm", "--network", "host", "--label", f"salsa-bench={lay['state']}"]
@@ -488,8 +488,6 @@ def docker_runs(lay: dict, uid: int, gid: int) -> dict[str, list[str]]:
                       "-e", "GUACD_HOSTNAME=127.0.0.1", "-e", f"GUACD_PORT={lay['ports']['guacd']}",
                       "-e", "GUACAMOLE_HOME=/bench-guacamole-home", "-e", "REMOTE_IP_VALVE_ENABLED=true",
                       "-v", f"{g}/home:/bench-guacamole-home:ro", DOCKER_IMAGES["guacamole"]],
-        "nginx": ["--name", name("nginx"), *common, "--user", f"{uid}:{gid}", "-v", f"{n}:{n}",
-                  DOCKER_IMAGES["nginx"], "nginx", "-e", f"{n}/error.log", "-c", f"{n}/nginx.conf"],
     }
 
 
@@ -589,29 +587,38 @@ ALL_PROFILES = ["lan", "broadband", "transcontinental", "lossy-wifi", "mobile", 
 PROTOCOLS = ["ssh", "vnc", "rdp"]
 
 
-def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list[str] | None = None) -> dict:
+INDICATORS = ["servers", "link", "first", "cold", "input", "workloads", "motion", "clarity", "outages"]
+
+
+def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list[str] | None = None,
+                 indicators: list[str] | None = None, products: list[str] | None = None) -> dict:
     """How much `bench/run measure` does: the whole matrix, or `quick`'s (two profiles and fewer
     of everything, for a pull request). An indicator that is measured on named profiles only is
-    measured on those of them the run has."""
+    measured on those of them the run has. `indicators` keeps only the named parts of the run
+    (INDICATORS), and `products` one product: for measuring one thing alone, in a minute or two."""
     if quick:
         plan = {
-            "mode": "quick", "profiles": ["lan", "mobile"], "opens": 2, "keys": 6,
-            "bandwidth_profiles": ["lan"], "bandwidth_repeats": 1,
-            "seconds": {"idle": 5, "typing": 4, "scroll": 4, "drag": 4, "video": 4}, "motion_seconds": 4,
+            "mode": "quick", "profiles": ["lan", "mobile"], "opens": 2, "keys": 5, "keys_slow_desktop": 5,
+            "bandwidth_profiles": ["lan"], "bandwidth_repeats": {"lan": 1},
+            "seconds": {"idle": 4, "typing": 3, "scroll": 3, "drag": 3, "video": 4}, "motion_seconds": 4,
             "clarity_profiles": ["lan"], "clarity_repeats": 1,
-            "cold_profiles": ["lan"], "cold_opens": 1,
-            "resilience_profile": "lan", "resilience_protocols": ["vnc"], "drops": [5],
-            "memory_profile": "lan", "starts": 1, "idle_seconds": 5,
+            "cold_profiles": ["lan"], "cold_opens": {"lan": 1},
+            "resilience_profile": "lan", "drops": {"vnc": {"5": 1}},
+            "memory_profile": "lan", "starts": 1, "idle_seconds": 3,
         }
     else:
         plan = {
-            "mode": "full", "profiles": list(ALL_PROFILES), "opens": 5, "keys": 20,
-            "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": 2,
-            "seconds": {"idle": 10, "typing": 6, "scroll": 6, "drag": 6, "video": 6}, "motion_seconds": 6,
-            "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 2,
-            "cold_profiles": ["lan", "mobile"], "cold_opens": 3,
-            "resilience_profile": "broadband", "resilience_protocols": ["ssh", "vnc"], "drops": [5, 20],
-            "memory_profile": "lan", "starts": 3, "idle_seconds": 10,
+            "mode": "full", "profiles": list(ALL_PROFILES), "opens": 5, "keys": 20, "keys_slow_desktop": 10,
+            # The rates are steady from one repeat to the next: twice where the link shapes
+            # them, once on the unshaped link.
+            "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": {"lan": 1, "broadband": 2},
+            "seconds": {"idle": 8, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "motion_seconds": 6,
+            "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 3,
+            "cold_profiles": ["lan", "mobile"], "cold_opens": {"lan": 3, "mobile": 2},
+            # A desktop's outages three times each; an SSH shell's 20 s once, for whether the
+            # same shell is there after it (its time is the desktop's, the same transport).
+            "resilience_profile": "broadband", "drops": {"vnc": {"5": 3, "20": 3}, "ssh": {"20": 1}},
+            "memory_profile": "lan", "starts": 3, "idle_seconds": 8,
         }
     if profiles:
         unknown = [p for p in profiles if p not in ALL_PROFILES]
@@ -622,9 +629,22 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
     unknown = [p for p in plan["protocols"] if p not in PROTOCOLS]
     if unknown:
         raise ValueError(f"no protocol {unknown[0]!r}")
+    plan["products"] = list(products or ["salsa", "guacamole"])
+    unknown = [p for p in plan["products"] if p not in ("salsa", "guacamole")]
+    if unknown or not plan["products"]:
+        raise ValueError(f"no product {unknown[0] if unknown else ''!r}")
+    unknown = [i for i in indicators or [] if i not in INDICATORS]
+    if unknown:
+        raise ValueError(f"no indicator {unknown[0]!r}: {', '.join(INDICATORS)}")
+    plan["skip"] = [i for i in INDICATORS if i not in indicators] if indicators else []
     have = plan["profiles"]
     for key in ("bandwidth_profiles", "clarity_profiles", "cold_profiles"):
         plan[key] = [p for p in plan[key] if p in have]
+    if indicators:
+        # One thing alone is measured on whatever profiles the run names.
+        for key, part in (("bandwidth_profiles", "workloads"), ("clarity_profiles", "clarity"), ("cold_profiles", "cold")):
+            if part in indicators and profiles:
+                plan[key] = list(have)
     for key in ("resilience_profile", "memory_profile"):
         if plan[key] not in have:
             plan[key] = have[0]

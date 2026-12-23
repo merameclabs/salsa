@@ -110,6 +110,59 @@ something names the test that shows it. [`VISION.md`](VISION.md) says what Salsa
 - **Coming from Guacamole?** `salsa import guacamole` brings its connections, users and groups:
   [Moving from Guacamole](docs/guides/admin.md#moving-from-guacamole).
 
+## Salsa and Guacamole, measured
+
+Salsa beside [Apache Guacamole](https://guacamole.apache.org/) 1.6.0 on the same SSH, VNC and RDP
+targets, in the same browser, behind a network link shaped with real packets
+([`bench/`](bench/README.md)). A workflow measures both again and rewrites this section, so the
+numbers are those of the run it names. Where Guacamole leads, the
+[full report](docs/reports/bench.md) lists every row.
+
+<!-- bench:begin -->
+Run `2026-12-23T19:33:55Z`: Salsa `salsa 0.2.0` at `b6f4c2f33e50`; Guacamole (nix mode: guacamole-client 1.6.0, guacamole-server 1.6.0-unstable-2026-08-16, guacd-freerdp 3.30.0, java 21.0.12.1+1, nginx 1.30.6, tomcat 9.0.120, guacd Guacamole proxy daemon (guacd) version 1.6.1); chromium 156.0.8078.4, headless; 7 cores, aarch64, Linux 7.0.0-38-generic.
+
+Each cell is Salsa / Guacamole, the medians, the leader's in bold.
+
+| Indicator | Profile | SSH | VNC | RDP | Over all profiles |
+|---|---|---|---|---|---|
+| First picture, web client cached, ms | broadband | 269 / **250** | 303 / **203** | 1730 / **380** | Salsa 3, level 0, Guacamole 15 |
+| First picture, empty cache, ms | mobile | 9704 / 9496 | **9133** / 9995 | 10759 / 11240 | Salsa 2, level 2, Guacamole 2 |
+| Key to picture, ms | broadband | 81.7 / **39** | **50.3** / 64.5 | 94.5 / **60.7** | Salsa 9, level 5, Guacamole 4 |
+| Bandwidth down, idle, kbit/s | broadband | **0.85** / 3.63 | **0.806** / 1.92 | **0.706** / 2.15 | Salsa 6, level 0, Guacamole 0 |
+| Bandwidth down, typing, kbit/s | broadband | **28.2** / 32.9 | **35.6** / 41.6 | **23.8** / 34.3 | Salsa 5, level 1, Guacamole 0 |
+| Bandwidth down, scrolling text, kbit/s | broadband | **54.5** / 171 | **602** / 1764 | **129** / 922 | Salsa 5, level 0, Guacamole 1 |
+| Bandwidth down, a window dragged, kbit/s | broadband | – | **192** / 557 | 960 / **333** | Salsa 1, level 0, Guacamole 3 |
+| Bandwidth down, video in a window, kbit/s | broadband | – | **2112** / 15113 | **1878** / 12030 | Salsa 3, level 0, Guacamole 1 |
+| Motion: distinct frames shown, fps | broadband | – | 29.1 / 29.9 | 24.9 / 24.8 | Salsa 6, level 6, Guacamole 0 |
+| Motion: age of the frame shown, less the target's own delay, ms | broadband | – | 274 / **148** | 190 / **136** | Salsa 6, level 0, Guacamole 6 |
+| Settled picture against the target's, PSNR, dB | constrained | – | 20.5 / **56.5** | **60.7** / 52.4 | Salsa 2, level 0, Guacamole 1 |
+| Time to sharp (45 dB) after motion stops, ms | constrained | – | **75.7** / 6970 | 82 / **28.2** | Salsa 3, level 0, Guacamole 1 |
+| Back after a 5 s outage, ms | broadband | 2669 / 2559 | **2080** / 3119 | – | Salsa 1, level 1, Guacamole 0 |
+| Back after a 20 s outage, ms | broadband | **12885** / 17646 | **13411** / 17327 | – | Salsa 2, level 0, Guacamole 0 |
+| Server: memory, one session open, MB | lan | **66.9** / 261 | **81** / 256 | **86.6** / 331 | Salsa 3, level 0, Guacamole 0 |
+| Server CPU, video in a window, % of a core | broadband | – | **17.8** / 36.5 | **16.8** / 33.6 | Salsa 4, level 0, Guacamole 0 |
+| Browser CPU, video in a window, % of a core | broadband | – | **36.7** / 47.6 | 52.4 / **35.5** | Salsa 2, level 0, Guacamole 2 |
+| Web client's code as sent (JS, WASM, CSS), kB | lan | **1378** / 1398 | **1378** / 1398 | **1378** / 1398 | Salsa 6, level 0, Guacamole 0 |
+| Server: start to first HTTPS 200, ms | lan | **23.2** / 1524 |  |  | Salsa 1, level 0, Guacamole 0 |
+| Server: installed size, MB | lan | **234** / 1726 |  |  | Salsa 1, level 0, Guacamole 0 |
+
+**Salsa leads 133, level 20, Guacamole leads 70, of 223 rows.** Every row, every profile, and each row where Guacamole leads: [docs/reports/bench.md](docs/reports/bench.md).
+
+The same scene in both, recorded one after the other on the same link and shown side by side at its true speed, Salsa on the left (each picture links to the whole video; the other profiles are in the report):
+
+**`lan`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, lan profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webm)
+
+**`mobile`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, mobile profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-mobile.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-mobile.webm)
+
+**`constrained`**
+
+[![Salsa and Guacamole side by side on a VNC desktop, constrained profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-constrained.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-constrained.webm)
+<!-- bench:end -->
+
 ## Quick start
 
 On a Linux machine with [Docker Engine](https://docs.docker.com/engine/install/), arm64 or amd64

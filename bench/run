@@ -12,8 +12,12 @@ beside this file says what it is; this is the tool.
     bench/run smoke [--profile NAME] [--browser-channel NAME | --browser-executable PATH]
         opens ssh, vnc and rdp in each product in a headless browser behind the link, waits for a
         real picture of each, keeps a screenshot of each, and prints a JSON summary
-    bench/run measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--out FILE]
-        measures both products and writes one results file; --quick is two profiles and fewer of everything
+    bench/run measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--indicators first,input,…]
+                      [--products salsa] [--out FILE]
+        measures both products and writes one results file; --quick is two profiles and fewer of
+        everything; --indicators, one part of the run alone
+    bench/run video [--profiles a,b] [--protocols vnc] [--more] [--out DIR]
+        records the same scene in each product on each profile and makes them one video, side by side
     bench/run report [RESULTS] [--readme]   a results file as tables; --readme rewrites the docs' blocks from it
     bench/run scene vnc|rdp type|scroll|text|video   a desktop's scene, started afresh
     bench/run exec [--browser] [--root] -- CMD…   runs CMD in the products' (or the browser's) namespace
@@ -516,13 +520,14 @@ def up_guacamole(st: dict, settings: dict) -> None:
 
     if docker:
         which("docker")
-        runs = configs.docker_runs(lay, os.getuid(), os.getgid())
+        runs = configs.docker_runs(lay)
         versions = {}
-        for name in ("guacd", "guacamole", "nginx"):
-            image = runs[name][runs[name].index(configs.DOCKER_IMAGES[name])]
+        for name in ("guacd", "guacamole"):
+            image = configs.DOCKER_IMAGES[name]
             run_ok(["docker", "pull", "-q", image])
-            versions[name] = run_ok(["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image]).stdout.strip()
+            versions[name] = image
             start(st, f"guacamole-{name}" if name != "guacamole" else "guacamole-web", ["docker", "run", *runs[name]])
+        versions["nginx"] = json.loads(need_env("SALSA_BENCH_VERSIONS")).get("nginx")
         st["guacamole"]["versions"] = versions
     else:
         tomcat, java = need_env("SALSA_BENCH_TOMCAT"), need_env("SALSA_BENCH_JAVA")
@@ -541,10 +546,10 @@ def up_guacamole(st: dict, settings: dict) -> None:
         start(st, "guacamole-web", net.server([f"{tomcat}/bin/catalina.sh", "run"]),
               env={"CATALINA_HOME": tomcat, "CATALINA_BASE": str(base), "JAVA_HOME": java, "JRE_HOME": java,
                    "GUACAMOLE_HOME": str(g / "home"), "CATALINA_OPTS": "-Djava.awt.headless=true"})
-        start(st, "guacamole-nginx", net.server([which("nginx"), "-e", str(n / "error.log"), "-c", str(n / "nginx.conf")]))
         st["guacamole"]["versions"] = {k: v for k, v in json.loads(need_env("SALSA_BENCH_VERSIONS")).items()
                                        if k in ("guacamole-server", "guacamole-client", "guacd-freerdp", "tomcat", "java", "nginx")}
         st["guacamole"]["versions"]["guacd"] = run_ok([which("guacd"), "-v"]).stdout.strip()
+    start(st, "guacamole-nginx", net.server([which("nginx"), "-e", str(n / "error.log"), "-c", str(n / "nginx.conf")]))
 
     wait_for(st, "guacamole-guacd", "a listener", lambda: listening(net, "127.0.0.1", ports["guacd"]), 120 if docker else 30)
 
@@ -645,10 +650,10 @@ def cmd_status(args) -> int:
 
 # --- The link -----------------------------------------------------------------------------------------------
 
-def apply_profile(st: dict, profile: link.Profile) -> None:
+def apply_profile(st: dict, profile: link.Profile, turn: int = 0) -> None:
     net = Net(st)
     tc = st["tools"]["tc"]
-    commands = link.tc_commands(profile, st["netns"]["devices"])
+    commands = link.tc_commands(profile, st["netns"]["devices"], turn)
     for direction, wrap in (("down", net.server), ("up", net.browser)):
         for args in commands[direction]:
             p = subprocess.run(wrap([tc, *args], root=True), stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -896,11 +901,12 @@ def product_roots(st: dict) -> dict[str, list[int]]:
     Tomcat and nginx. In docker mode a container's first process, as the host sees it."""
     if st["layout"]["guacamole_mode"] == "docker":
         guac = []
-        for name in ("guacd", "guacamole", "nginx"):
+        for name in ("guacd", "guacamole"):
             p = subprocess.run(["docker", "inspect", "-f", "{{.State.Pid}}", f"salsa-bench{st['layout']['slot']}-{name}"],
                                capture_output=True, text=True)
             if p.returncode == 0 and p.stdout.strip().isdigit():
                 guac.append(int(p.stdout))
+        guac.append(st["services"]["guacamole-nginx"]["pid"])
     else:
         guac = [st["services"][n]["pid"] for n in ("guacamole-guacd", "guacamole-web", "guacamole-nginx")]
     return {"salsa": [st["services"]["salsa"]["pid"]], "guacamole": guac}
@@ -947,7 +953,7 @@ def start_times(st: dict, n: int) -> dict[str, list[float]]:
     for _ in range(n):
         for name, (services, url) in groups.items():
             for service in reversed(services):
-                if docker:  # the container, which `--rm` then removes; untested
+                if docker and service != "guacamole-nginx":  # the container, which `--rm` then removes; untested
                     subprocess.run(["docker", "stop", f"salsa-bench{lay['slot']}-{service.removeprefix('guacamole-').replace('web', 'guacamole')}"],
                                    capture_output=True)
                 stop_service(st, service)
@@ -1105,16 +1111,73 @@ def machine() -> dict:
     return {"cores": os.cpu_count(), "arch": platform.machine(), "kernel": platform.release(), "memory_gb": round(mem / 1048576, 1)}
 
 
+def serve(st: dict, node: subprocess.Popen, work: Path, phase=None) -> None:
+    """Answers the browser's side (control.mjs) until it ends: each line of its stdout is a
+    request for something only this side can do, and the answer goes to its stdin."""
+    ssh_home = Path(st["layout"]["dirs"]["ssh"]) / "home"
+    try:
+        for line in node.stdout:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            cmd = m.get("cmd")
+            try:
+                if cmd == "link":
+                    apply_profile(st, get_profile(m["profile"]), int(m.get("turn", 0)))
+                    result = {}
+                elif cmd == "drop":
+                    result = drop_link(st, m["on"], m.get("profile", st["profile"]))
+                elif cmd == "scene":
+                    result = scene(st, m["desktop"], m["mode"])
+                elif cmd == "proc":
+                    result = snapshot(st, node.pid)
+                elif cmd == "scene_delay":
+                    result = scene_delay(st, m["desktop"])
+                elif cmd == "xshot":
+                    result = xshot(st, m["desktop"], work)
+                elif cmd == "file":
+                    if m["name"] not in ("pid.before", "pid.after"):
+                        raise Failed(f"no file {m['name']}")
+                    path = ssh_home / m["name"]
+                    if m.get("remove"):
+                        path.unlink(missing_ok=True)
+                    result = {"text": path.read_text(errors="replace") if path.exists() else ""}
+                elif cmd == "phase" and phase is not None:
+                    phase(m["name"])
+                    result = {}
+                else:
+                    raise Failed(f"no command {cmd!r}")
+                answer = {"id": m["id"], "result": result}
+            except (Failed, OSError, subprocess.SubprocessError, KeyError) as e:
+                answer = {"id": m["id"], "error": str(e)}
+            try:
+                node.stdin.write(json.dumps(answer) + "\n")
+                node.stdin.flush()
+            except BrokenPipeError:
+                break
+    finally:
+        if node.poll() is None:
+            try:
+                node.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(node.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        node.wait()
+
+
 def cmd_measure(args) -> int:
     import report
     st = load_state(Path(args.state).resolve())
     lay = st["layout"]
     try:
-        plan = configs.measure_plan(args.quick, args.profiles.split(",") if args.profiles else None,
-                                    args.protocols.split(",") if args.protocols else None)
+        split = lambda x: x.split(",") if x else None  # noqa: E731
+        plan = configs.measure_plan(args.quick, split(args.profiles), split(args.protocols), split(args.indicators), split(args.products))
     except ValueError as e:
         raise Failed(str(e)) from None
-    plan["skip"] = [x for x in (args.skip or "").split(",") if x]
+    skip = set(plan["skip"])
     started = time.time()
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(started))
     work = Path(lay["state"]) / "measure" / stamp
@@ -1140,25 +1203,27 @@ def cmd_measure(args) -> int:
 
     try:
         apply_profile(st, get_profile("lan"))
-        phase("the servers: start, idle memory, installed size")
-        for product, values in start_times(st, plan["starts"]).items():
-            add("server.start_ms", product, values)
-        time.sleep(plan["idle_seconds"])
-        idle = snapshot(st)
-        for product, stats in idle["products"].items():
-            add("server.mem_idle_mb", product, [stats["pss_mb"]])
-            if not stats["pss_exact"]:
-                notes.append(f"{product}: some processes' PSS couldn't be read; their RSS was counted")
-        sizes = footprint(st)
-        for product in ("salsa", "guacamole"):
-            if sizes[product]["total_bytes"]:
-                add("server.install_mb", product, [round(sizes[product]["total_bytes"] / 1e6, 1)])
-
-        phase("the link: each profile, as measured")
-        measured = {r["profile"]["name"]: r for r in verify(st, plan["profiles"])}
-        for name, r in measured.items():
-            if not r["ok"]:
-                notes.append(f"the link didn't hold the {name} profile: {'; '.join(r['outside'])}")
+        sizes, idle, measured = {}, {"products": {}}, {}
+        if "servers" not in skip:
+            phase("the servers: start, idle memory, installed size")
+            for product, values in start_times(st, plan["starts"]).items():
+                add("server.start_ms", product, values)
+            time.sleep(plan["idle_seconds"])
+            idle = snapshot(st)
+            for product, stats in idle["products"].items():
+                add("server.mem_idle_mb", product, [stats["pss_mb"]])
+                if not stats["pss_exact"]:
+                    notes.append(f"{product}: some processes' PSS couldn't be read; their RSS was counted")
+            sizes = footprint(st)
+            for product in ("salsa", "guacamole"):
+                if sizes[product]["total_bytes"]:
+                    add("server.install_mb", product, [round(sizes[product]["total_bytes"] / 1e6, 1)])
+        if "link" not in skip:
+            phase("the link: each profile, as measured")
+            measured = {r["profile"]["name"]: r for r in verify(st, plan["profiles"])}
+            for name, r in measured.items():
+                if not r["ok"]:
+                    notes.append(f"the link didn't hold the {name} profile: {'; '.join(r['outside'])}")
 
         cfg = rig_config(st, args, work)
         cfg.update(plan=plan, out=str(work / "browser.json"), profiles={n: p.as_dict() for n, p in link.load_profiles().items()},
@@ -1169,52 +1234,7 @@ def cmd_measure(args) -> int:
         env = browser_env(st)
         node = subprocess.Popen(net.browser([which("node"), str(HERE / "measure.mjs"), str(work / "config.json")], env=env),
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
-        ssh_home = Path(lay["dirs"]["ssh"]) / "home"
-        try:
-            for line in node.stdout:
-                try:
-                    m = json.loads(line)
-                except ValueError:
-                    continue
-                cmd = m.get("cmd")
-                try:
-                    if cmd == "link":
-                        apply_profile(st, get_profile(m["profile"]))
-                        result = {}
-                    elif cmd == "drop":
-                        result = drop_link(st, m["on"], m.get("profile", st["profile"]))
-                    elif cmd == "scene":
-                        result = scene(st, m["desktop"], m["mode"])
-                    elif cmd == "proc":
-                        result = snapshot(st, node.pid)
-                    elif cmd == "scene_delay":
-                        result = scene_delay(st, m["desktop"])
-                    elif cmd == "xshot":
-                        result = xshot(st, m["desktop"], work)
-                    elif cmd == "file":
-                        if m["name"] not in ("pid.before", "pid.after"):
-                            raise Failed(f"no file {m['name']}")
-                        path = ssh_home / m["name"]
-                        if m.get("remove"):
-                            path.unlink(missing_ok=True)
-                        result = {"text": path.read_text(errors="replace") if path.exists() else ""}
-                    elif cmd == "phase":
-                        phase(m["name"])
-                        result = {}
-                    else:
-                        raise Failed(f"no command {cmd!r}")
-                    answer = {"id": m["id"], "result": result}
-                except (Failed, OSError, subprocess.SubprocessError, KeyError) as e:
-                    answer = {"id": m["id"], "error": str(e)}
-                node.stdin.write(json.dumps(answer) + "\n")
-                node.stdin.flush()
-        finally:
-            if node.poll() is None:
-                try:
-                    os.killpg(node.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-            node.wait()
+        serve(st, node, work, phase)
         phase("done")
         try:
             browser = json.loads((work / "browser.json").read_text())
@@ -1250,7 +1270,7 @@ def cmd_measure(args) -> int:
         "machine": machine(), "netns": st["netns"]["kind"], "versions": st.get("versions", {}), "settings": st["settings"],
         "plan": plan, "pages": browser.get("pages"),
         "profiles": {name: {k: r[k] for k in ("profile", "expected", "measured", "ok")} for name, r in measured.items()},
-        "footprint": sizes, "idle": idle["products"], "scene_delay_ms": browser.get("scene_delay_ms", {}),
+        "footprint": sizes, "idle": idle["products"], "scene_delays": browser.get("scene_delays", []),
         "sessions": browser.get("sessions", []),
         "outcomes": browser.get("outcomes", {}), "phases": phases, "load": load.summary(), "load_samples": load.samples,
         "notes": notes, "samples": samples, "rows": report.build_rows(samples),
@@ -1259,6 +1279,103 @@ def cmd_measure(args) -> int:
     write(out_path, json.dumps(results, indent=1) + "\n")
     log(f"{report.score_line(results['rows']).strip('*')} In {results['elapsed_s'] / 60:.1f} min; the results: {out_path}")
     return 1 if browser.get("error") else 0
+
+
+def product_names(st: dict) -> tuple[str, str]:
+    """Each product as a video's header names it."""
+    version = (st["salsa"].get("version") or "salsa").split()[-1]
+    commit = (st["salsa"].get("commit") or "")[:9]
+    return f"Salsa {version} ({commit})" if commit else f"Salsa {version}", f"Apache Guacamole {configs.GUACAMOLE_VERSION}"
+
+
+def cmd_video(args) -> int:
+    import compose
+    st = load_state(Path(args.state).resolve())
+    lay = st["layout"]
+    profiles = link.load_profiles()
+    names = args.profiles.split(",") if args.profiles else list(profiles)
+    for name in names:
+        get_profile(name)
+    protocols = args.protocols.split(",") if args.protocols else ["vnc"]
+    if any(p not in configs.PROTOCOLS for p in protocols):
+        raise Failed(f"--protocols: {', '.join(configs.PROTOCOLS)}")
+    # A desktop on every profile named; with --more, the other two protocols on three of them.
+    takes = [(profile, protocol) for protocol in protocols for profile in names]
+    if args.more:
+        takes += [(profile, protocol) for protocol in configs.PROTOCOLS if protocol not in protocols
+                  for profile in ("lan", "mobile", "constrained") if profile in names]
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    work = Path(lay["state"]) / "video" / stamp
+    work.mkdir(parents=True)
+    out_dir = Path(args.out).resolve() if args.out else work / "media"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cfg = rig_config(st, args, work)
+    cfg.update(takes=takes, out=str(work / "takes.json"),
+               terminal=dict(zip(("x", "y"), (int(v) for v in configs.TERMINAL_GEOMETRY.split("+")[1:]))))
+    write(work / "config.json", json.dumps(cfg, indent=1), 0o600)
+    env = browser_env(st)
+    node = subprocess.Popen(Net(st).browser([which("node"), str(HERE / "video.mjs"), str(work / "config.json")], env=env),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, start_new_session=True)
+    try:
+        serve(st, node, work)
+    finally:
+        try:
+            for desktop in ("vnc", "rdp"):
+                scene(st, desktop, "type")
+            apply_profile(st, get_profile("lan"))
+        except (Failed, OSError):
+            pass
+    try:
+        recorded = json.loads((work / "takes.json").read_text())
+    except (OSError, ValueError):
+        raise Failed(f"video.mjs exited {node.returncode} and left no recording") from None
+
+    ffmpeg = which("ffmpeg")
+    salsa, guacamole = product_names(st)
+    streams = configs.video_streams((Path(lay["dirs"]["logs"]) / "salsa.log").read_text(errors="replace"))
+    index = {"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "salsa": {"version": st["salsa"].get("version"), "commit": st["salsa"].get("commit")},
+             "guacamole": st["guacamole"], "browser": recorded.get("browser", {}), "videos": []}
+    by = {(t["profile"], t["protocol"], t["product"]): t for t in recorded.get("takes", [])}
+    for profile, protocol in takes:
+        pair = [by.get((profile, protocol, product)) for product in ("salsa", "guacamole")]
+        if None in pair:
+            log(f"{protocol} on {profile}: not recorded for both; no video")
+            continue
+        lead, seconds = pair[0]["lead_ms"] / 1000, (pair[0]["lead_ms"] + pair[0]["end_ms"]) / 1000
+        lists = []
+        for take in pair:
+            entries = compose.frame_list(take["frames"], take["t0"] - take["lead_ms"], take["t0"] + take["end_ms"])
+            path = Path(take["dir"]) / "list.txt"
+            write(path, compose.concat_text(entries))
+            lists.append(str(path))
+        texts = {}
+        for key, text in compose.header_texts(protocol, profiles[profile].as_dict(), salsa, guacamole).items():
+            texts[key] = str(work / f"{protocol}-{profile}-{key}.txt")
+            write(Path(texts[key]), text)
+        files = compose.media_names(protocol, profile)
+        video = out_dir / files["video"]
+        run_ok([ffmpeg, *compose.video_args((lists[0], lists[1]), (pair[0]["crop"], pair[1]["crop"]), texts, lead, seconds, str(video))])
+        inline = out_dir / files["inline"]
+        for fps, quality in compose.INLINE_TRIES:
+            run_ok([ffmpeg, *compose.inline_args(str(video), fps, quality, str(inline))])
+            if inline.stat().st_size <= compose.INLINE_BYTES:
+                break
+        kind = "desktop" if protocol in ("vnc", "rdp") else "terminal"
+        run_ok([ffmpeg, *compose.sheet_args(str(video), [t for t in compose.SHEET[kind] if t + lead < seconds], lead, str(out_dir / files["sheet"]))])
+        entry = {"profile": profile, "protocol": protocol, "seconds": seconds, **files,
+                 "bytes": {k: (out_dir / v).stat().st_size for k, v in files.items()},
+                 "inline_fps": fps, "pictures": {t["product"]: len(t["frames"]) for t in pair},
+                 "salsa": {"transport": pair[0]["transport"], "egress": pair[0]["egress"],
+                           "codecs": sorted({v.get("codec") for v in streams.get(pair[0].get("session") or "", [])} - {None})},
+                 "failed": {t["product"]: t["failed"] for t in pair if t.get("failed")}}
+        index["videos"].append(entry)
+        log(f"{protocol} on {profile}: {files['video']} {entry['bytes']['video'] / 1e6:.1f} MB, {files['inline']} {entry['bytes']['inline'] / 1e6:.1f} MB"
+            f"{', ' + str(entry['failed']) if entry['failed'] else ''}")
+    write(out_dir / "media.json", json.dumps(index, indent=1) + "\n")
+    if not args.keep_frames:
+        shutil.rmtree(work / "frames", ignore_errors=True)
+    log(f"the videos: {out_dir}")
+    return 1 if recorded.get("error") or len(index["videos"]) < len(takes) else 0
 
 
 def cmd_report(args) -> int:
@@ -1324,7 +1441,16 @@ def main() -> int:
     p.add_argument("--protocols", default=None, help="ssh,vnc,rdp or some of them [all]")
     p.add_argument("--quick", action="store_true", help="two profiles and fewer of everything: about 10 min")
     p.add_argument("--out", default=None, help="the results file [STATE/measure/TIME/results.json]")
-    p.add_argument("--skip", default=None, help="parts to leave out, with commas: first, input, workloads, motion, clarity, cold, outages")
+    p.add_argument("--indicators", default=None, help="only these parts of the run, with commas: " + ", ".join(configs.INDICATORS))
+    p.add_argument("--products", default=None, help="salsa or guacamole alone [both]")
+    p.add_argument("--browser-channel", default=None)
+    p.add_argument("--browser-executable", default=None)
+    p = add("video", cmd_video)
+    p.add_argument("--profiles", default=None, help="the profiles to record on, with commas [all]")
+    p.add_argument("--protocols", default=None, help="what to record on every profile named [vnc]")
+    p.add_argument("--more", action="store_true", help="also the other protocols, on lan, mobile and constrained")
+    p.add_argument("--out", default=None, help="where the videos go [STATE/video/TIME/media]")
+    p.add_argument("--keep-frames", action="store_true", help="keep each recording's pictures")
     p.add_argument("--browser-channel", default=None)
     p.add_argument("--browser-executable", default=None)
     p = add("report", cmd_report)

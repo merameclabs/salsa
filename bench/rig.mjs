@@ -370,6 +370,8 @@ export async function pageSizes(context, cfg, timeout = 60000) {
     await PRODUCTS.salsa.link(page, cfg.targets.ssh).click({ timeout });
     await page.waitForFunction(PRODUCTS.salsa.ready, null, { timeout, polling: 50 });
     const box = await regionOf(page, PRODUCTS.salsa.region, cfg.viewport);
+    // Where each product's session is in its page: the same place whatever the page's size.
+    cfg.boxes = { guacamole: { x: 0, y: 0 }, salsa: { x: Math.round(box.x), y: Math.round(box.y) } };
     return {
       guacamole: { width, height },
       salsa: { width: width + Math.round(width - box.width), height: height + Math.round(height - box.height) },
@@ -397,7 +399,7 @@ export async function regionOf(page, selector, viewport) {
  * settled. Returns the session: its page, screencast, region, the time from the click to the
  * first picture (ms; null when none), and what the product says of it.
  */
-export async function open(context, cfg, product, protocol, { timeout = 60000, quietMs = 1500, minMs = 0, pause = 500 } = {}) {
+export async function open(context, cfg, product, protocol, { timeout = 60000, quietMs = 1500, minMs = 0, pause = 500, beforeClick = null } = {}) {
   const p = PRODUCTS[product];
   const name = cfg.targets[protocol];
   const page = await context.newPage();
@@ -413,6 +415,7 @@ export async function open(context, cfg, product, protocol, { timeout = 60000, q
   const cast = new Screencast(cdp);
   await cast.start();
   await sleep(pause + 200);
+  if (beforeClick) await beforeClick(page);
   const box = await link.boundingBox();
   const bytes0 = linkCounters(cfg);
   const t0 = Date.now();
