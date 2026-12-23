@@ -247,6 +247,40 @@
           # Without this, debug builds and tests link an unoptimized (Debug) engine.
           LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast";
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
+          # The browsers' fonts, the same on every machine: the guides' pictures are compared with
+          # committed ones, and a host's own fonts would make them stale.
+          # Only these: fontconfig's own rules, less the two that read the user's and the
+          # machine's settings, so that a host's fonts and its /etc/fonts take no part.
+          FONTCONFIG_FILE =
+            let
+              rules = pkgs.runCommand "salsa-fonts-conf.d" { } ''
+                mkdir $out
+                for f in ${pkgs.fontconfig.out}/etc/fonts/conf.d/*.conf; do
+                  case $(basename $f) in
+                    50-user.conf | 51-local.conf) ;;
+                    *) ln -s $(readlink -f $f) $out/ ;;
+                  esac
+                done
+              '';
+            in
+            pkgs.writeText "salsa-fonts.conf" ''
+              <?xml version="1.0"?>
+              <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+              <fontconfig>
+                <include ignore_missing="yes">${rules}</include>
+                <dir>${pkgs.noto-fonts}</dir>
+                <dir>${pkgs.noto-fonts-color-emoji}</dir>
+                <dir>${pkgs.liberation_ttf}</dir>
+                <match target="pattern">
+                  <edit name="antialias" mode="assign"><bool>true</bool></edit>
+                  <edit name="hinting" mode="assign"><bool>true</bool></edit>
+                  <edit name="hintstyle" mode="assign"><const>hintslight</const></edit>
+                  <edit name="rgba" mode="assign"><const>rgb</const></edit>
+                  <edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit>
+                </match>
+                <cachedir prefix="xdg">fontconfig</cachedir>
+              </fontconfig>
+            '';
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
           SALSA_PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
           GH_REPO = "merameclabs/salsa";

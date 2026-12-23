@@ -324,8 +324,11 @@ async fn the_edge_and_the_supervisor_are_the_last_the_oom_killer_picks() {
     let (edge, keys, dialer, adapter) = (one("edge"), one("keys"), one("dialer"), env.adapter());
     // This test runs unprivileged: the protected two keep what the test started them with.
     let inherited = read(std::process::id(), "oom_score_adj");
+    // A session's processes are 500 above it, and 1000 is the largest there is: started higher
+    // than 500 (a CI runner's jobs are at 500), they would all be at 1000 and the sums below
+    // wouldn't hold.
     assert!(
-        inherited <= 400,
+        inherited <= 500,
         "the test runs at oom_score_adj {inherited}"
     );
     let above = inherited.max(0);

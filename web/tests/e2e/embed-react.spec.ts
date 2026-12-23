@@ -131,6 +131,15 @@ test('a React host directs an agent: a held act confirmed in place, its end, the
     ],
     moving: [page.getByTestId('host-agent-confirm'), page.getByTestId('host-agent-decline')],
   };
+  // The held act's random name is as wide as its letters, a fraction of a pixel included, and
+  // the buttons after it would be drawn that fraction along: their edges' shades would differ
+  // from run to run, and match nowhere in the committed picture. Its box is made a whole number
+  // of pixels wide, so the buttons stand on whole pixels wherever the name puts them.
+  await page.getByTestId('host-agent-held-text').evaluate((e) => {
+    const el = e as HTMLElement;
+    el.style.display = 'inline-block';
+    el.style.width = `${Math.ceil(el.getBoundingClientRect().width)}px`;
+  });
   const agent = page.getByTestId('host-agent-held').locator('..');
   await guideShot(agent, 'embedding-react-agent.png', agentShot);
   // A renamed button is stale, where it stands and where a random name moves it (whole
