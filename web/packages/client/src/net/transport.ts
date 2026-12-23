@@ -23,6 +23,12 @@
 //   Channel 17 has more streams than its own: a watcher's droppable access units come each on a
 //   frame stream (README §3a), which the server resets when it falls behind. So each channel-17
 //   stream's frames are handed over a whole message at a time, and a reset one's part is dropped.
+// - **The edge's `Challenge` ahead of `Hello`** (README §7): the page's dialers ask for it
+//   (`?challenge=early` on the connection's URL), and an edge that knows the parameter sends the
+//   connection's nonce as soon as the connection stands: over WSS as its first message, over
+//   WebTransport on a unidirectional stream of its own (one frame of channel 0). So the `Proof` goes
+//   right behind `Hello`, not a round trip later. Frames that come before the connection has taken
+//   the transport (one dialed ahead of its ticket) are kept for it, in order.
 // - **Datagrams** (README §3a): each is one whole frame of at most 1,000
 //   bytes. The page sends pointer motion on them and the server its sound (channel 7). The writer
 //   is made once a session: `datagrams.createWritable()` where that exists (Safari, which has
@@ -70,7 +76,8 @@ export interface Closing {
   reason: string;
 }
 
-/** A connected transport. The connection sets the handlers before anything can arrive. */
+/** A connected transport. Frames that arrive before the connection sets `onframes` are kept, and
+ * handed over, in order, as it is set. */
 export interface Transport {
   readonly name: TransportName;
   /** The server's next frames. `bulk`: they came on a unidirectional stream, so their order
@@ -306,6 +313,52 @@ function race(webtransport: (hashes: string[]) => Dialing, hashes: string[], dia
   };
 }
 
+/** A transport's frames until its connection takes them: the edge's early `Challenge` reaches a
+ * transport dialed ahead of its ticket before any connection listens. Bounded: an edge sends
+ * nothing else before `Hello`, so more than `EARLY_FRAMES` is a fault. */
+export const EARLY_FRAMES = 4;
+
+class EarlyFrames {
+  #handler: ((frames: Frame[], bulk: boolean) => void) | null = null;
+  #kept: [Frame[], boolean][] = [];
+  /** Told once when more came than may be kept. */
+  onoverflow: (() => void) | null = null;
+
+  get handler(): ((frames: Frame[], bulk: boolean) => void) | null {
+    return this.#handler;
+  }
+
+  set handler(handler: ((frames: Frame[], bulk: boolean) => void) | null) {
+    this.#handler = handler;
+    if (handler === null) return;
+    const kept = this.#kept;
+    this.#kept = [];
+    for (const [frames, bulk] of kept) handler(frames, bulk);
+  }
+
+  push(frames: Frame[], bulk: boolean): void {
+    if (this.#handler !== null) {
+      this.#handler(frames, bulk);
+    } else if (this.#kept.length < EARLY_FRAMES) {
+      this.#kept.push([frames, bulk]);
+    } else {
+      this.onoverflow?.();
+    }
+  }
+}
+
+/** `url` with `challenge=early` in its query: the edge's `Challenge` ahead of `Hello` (README §7).
+ * An edge that doesn't know the parameter ignores it, and sends its `Challenge` after `Hello`. */
+export function askEarlyChallenge(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.searchParams.has('challenge')) parsed.searchParams.append('challenge', 'early');
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
 /** Cuts a stream's bytes, which come in pieces of any size, into frames. Each byte is copied
  * into its buffer once, however small the pieces. */
 export class StreamFrames {
@@ -431,7 +484,7 @@ export function dialWebTransport(ctor: WebTransportConstructor, url: string, has
 /** An SWP connection's side of a WebTransport session. */
 class WebTransportLink implements Transport {
   readonly name = 'webtransport';
-  onframes: ((frames: Frame[], bulk: boolean) => void) | null = null;
+  readonly #early = new EarlyFrames();
   ondatagram: ((frame: Frame) => void) | null = null;
   onfault: ((detail: string) => void) | null = null;
   onerror: (() => void) | null = null;
@@ -442,9 +495,19 @@ class WebTransportLink implements Transport {
   readonly #datagrams: WritableStreamDefaultWriter<Uint8Array> | null;
   /** The channels that have a stream. */
   readonly #bulkChannels = new Set<number>();
+  /** Whether the edge's early `Challenge` stream came: there is at most one. */
+  #challenged = false;
   /** The close this side asked for, which the session's end reports. */
   #closing: Closing | null = null;
   #ended = false;
+
+  get onframes(): ((frames: Frame[], bulk: boolean) => void) | null {
+    return this.#early.handler;
+  }
+
+  set onframes(handler: ((frames: Frame[], bulk: boolean) => void) | null) {
+    this.#early.handler = handler;
+  }
 
   constructor(
     session: WebTransportLike,
@@ -455,6 +518,7 @@ class WebTransportLink implements Transport {
     this.#writer.closed.catch(() => {});
     this.#datagrams = datagramWriter(session.datagrams);
     this.#datagrams?.closed.catch(() => {});
+    this.#early.onoverflow = () => this.#fault('frames before Hello');
     void this.#readDatagrams();
     // The main stream is read continuously: a session's close errors its streams, and a stream
     // that errors drops what it hadn't handed over. The close is reported after its last frame.
@@ -530,7 +594,7 @@ class WebTransportLink implements Transport {
   /** Reads one stream to its end: the main stream (`bulk` null), or a unidirectional one, whose
    * channel its first frame names. A stream the server resets ends here, with what it hadn't
    * handed over: a frame stream's droppable access unit (README §3a). */
-  async #read(readable: ReadableStream<Uint8Array>, bulk: { channel: number | null } | null): Promise<void> {
+  async #read(readable: ReadableStream<Uint8Array>, bulk: { channel: number | null; early?: boolean } | null): Promise<void> {
     const frames = new StreamFrames();
     const reader = readable.getReader();
     // A channel-17 stream's frames of the message they begin, until its last frame: the frames
@@ -554,7 +618,8 @@ class WebTransportLink implements Transport {
           }
         }
         if (bulk?.channel !== VIDEO_CHANNEL) {
-          this.onframes?.(decoded, bulk !== null);
+          // The early `Challenge` is the main stream's first message, come by its own stream.
+          this.#early.push(decoded, bulk !== null && bulk.early !== true);
           continue;
         }
         let whole: Frame[] = [];
@@ -571,7 +636,7 @@ class WebTransportLink implements Transport {
             heldBytes = 0;
           }
         }
-        if (whole.length > 0) this.onframes?.(whole, true);
+        if (whole.length > 0) this.#early.push(whole, true);
       }
     } catch (e) {
       if (e instanceof DecodeError) this.#fault(`bad SWP from the server: ${e.code}`);
@@ -583,8 +648,17 @@ class WebTransportLink implements Transport {
     return frame.channel >= FIRST_DYNAMIC_CHANNEL ? `a frame of channel ${frame.channel} on the main stream` : null;
   }
 
-  #checkBulk(frame: Frame, bulk: { channel: number | null }): string | null {
+  #checkBulk(frame: Frame, bulk: { channel: number | null; early?: boolean }): string | null {
+    // The edge's `Challenge` ahead of `Hello` (README §7): one whole frame of channel 0, alone on
+    // the one stream that may carry it.
+    if (bulk.channel === null && frame.channel === Channel.control && (frame.flags & FLAG_MORE) === 0 && !this.#challenged) {
+      this.#challenged = true;
+      bulk.channel = Channel.control;
+      bulk.early = true;
+      return null;
+    }
     if (frame.channel < FIRST_DYNAMIC_CHANNEL) return `a frame of channel ${frame.channel} on a unidirectional stream`;
+    if (bulk.early === true) return 'a second frame on the early Challenge stream';
     if (bulk.channel === null) {
       // Channel 17's frame streams are the one exception.
       if (this.#bulkChannels.has(frame.channel) && frame.channel !== VIDEO_CHANNEL) {
@@ -652,7 +726,7 @@ export function dialWebSocket(url: string): Dialing {
 /** An SWP connection's side of a WebSocket: every frame in one order. */
 class WebSocketLink implements Transport {
   readonly name = 'wss';
-  onframes: ((frames: Frame[], bulk: boolean) => void) | null = null;
+  readonly #early = new EarlyFrames();
   ondatagram: ((frame: Frame) => void) | null = null;
   onfault: ((detail: string) => void) | null = null;
   onerror: (() => void) | null = null;
@@ -674,10 +748,19 @@ class WebSocketLink implements Transport {
         this.onfault?.(`bad SWP from the server: ${error.code}`);
         return;
       }
-      this.onframes?.(frames, false);
+      this.#early.push(frames, false);
     });
+    this.#early.onoverflow = () => this.onfault?.('frames before Hello');
     ws.addEventListener('error', () => this.onerror?.());
     ws.addEventListener('close', (e: CloseEvent) => this.onclose?.({ code: e.code, reason: e.reason }));
+  }
+
+  get onframes(): ((frames: Frame[], bulk: boolean) => void) | null {
+    return this.#early.handler;
+  }
+
+  set onframes(handler: ((frames: Frame[], bulk: boolean) => void) | null) {
+    this.#early.handler = handler;
   }
 
   send(bytes: Uint8Array<ArrayBuffer>): void {
@@ -705,11 +788,13 @@ export function isWebKit(userAgent: string): boolean {
  * (`connect-src 'self'`). */
 export function pageDialers(wssUrl: string): Dialers {
   const ctor = (globalThis as { WebTransport?: WebTransportConstructor }).WebTransport;
-  const url = wssUrl.replace(/^wss?:/, 'https:');
+  // Both ask the edge for its `Challenge` ahead of `Hello`.
+  const asked = askEarlyChallenge(wssUrl);
+  const url = asked.replace(/^wss?:/, 'https:');
   return {
     webtransport: ctor === undefined ? null : (hashes) => dialWebTransport(ctor, url, hashes),
     autoWebTransport: !isWebKit(globalThis.navigator?.userAgent ?? ''),
-    wss: () => dialWebSocket(wssUrl),
+    wss: () => dialWebSocket(asked),
     setTimeout: (run, ms) => setTimeout(run, ms),
     clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
   };

@@ -289,6 +289,8 @@ pub struct WebTransportLink {
     drop_audio_every: u64,
     /// Channel-7 datagrams received, the discarded ones included.
     audio_datagrams: u64,
+    /// The edge's `Challenge` ahead of `Hello` came, on its stream: there is at most one.
+    early_challenge: bool,
     /// Keeps the endpoint's socket for the connection's life.
     _endpoint: quinn::Endpoint,
 }
@@ -613,6 +615,7 @@ impl Client {
             certificate_sha256,
             drop_audio_every: 0,
             audio_datagrams: 0,
+            early_challenge: false,
             _endpoint: endpoint,
         }))))
     }
@@ -638,7 +641,12 @@ impl Client {
         match &self.link {
             Link::Ws(_) => Vec::new(),
             Link::Wt(link) => {
-                let mut channels: Vec<u64> = link.bulk.values().filter_map(|b| b.channel).collect();
+                let mut channels: Vec<u64> = link
+                    .bulk
+                    .values()
+                    .filter_map(|b| b.channel)
+                    .filter(|&c| c != salsa_proto::channel::CONTROL)
+                    .collect();
                 channels.sort_unstable();
                 channels
             }
@@ -899,6 +907,15 @@ impl Client {
                 stream.decoder.push(&bytes);
                 while let Some(frame) = stream.decoder.next_frame()? {
                     match stream.channel {
+                        // The edge's `Challenge` ahead of `Hello` (`?challenge=early`): one
+                        // whole frame of channel 0 on a stream of its own, the first of them.
+                        None if frame.channel == salsa_proto::channel::CONTROL
+                            && frame.flags & FLAG_MORE == 0
+                            && !link.early_challenge =>
+                        {
+                            link.early_challenge = true;
+                            stream.channel = Some(frame.channel);
+                        }
                         None if frame.channel < salsa_proto::channel::FIRST_DYNAMIC => {
                             bail!(
                                 "a frame of channel {} on a unidirectional stream",
@@ -938,7 +955,8 @@ impl Client {
                         stream.held_bytes = 0;
                     }
                 }
-                true
+                // The early `Challenge` is the main stream's first message, by its own stream.
+                stream.channel != Some(salsa_proto::channel::CONTROL)
             }
             Wire::BulkEnd(index, clean) => {
                 let stream = link.bulk.entry(index).or_default();

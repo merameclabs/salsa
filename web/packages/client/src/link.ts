@@ -10,7 +10,7 @@
 import { Inbox } from './net/delivery.ts';
 import type { FromWorker, Posted, ToWorker } from './net/protocol.ts';
 import { Ring } from './net/ring.ts';
-import { TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
+import { type DialAhead, TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
 import type { TransportMode } from './net/transport.ts';
 import { sessionWorker } from './workers.ts';
 
@@ -74,7 +74,7 @@ export class Link {
   init(keys: CryptoKeyPair, transport: TransportMode): void {
     if (this.#inited || this.#ended) return;
     this.#inited = true;
-    this.post({ type: 'init', keys, transport, dialAhead: (this.#tickets as { dialAhead?: string }).dialAhead, ...(this.#ring === undefined ? {} : { ring: this.#ring }) });
+    this.post({ type: 'init', keys, transport, dialAhead: (this.#tickets as { dialAhead?: string | DialAhead | null }).dialAhead, ...(this.#ring === undefined ? {} : { ring: this.#ring }) });
     for (const [message, transfer] of this.#beforeInit.splice(0)) this.post(message, transfer);
   }
 

@@ -13,10 +13,12 @@ import {
   type Transport,
   type WebTransportConstructor,
   type WebTransportLike,
+  EARLY_FRAMES,
   FALLBACK_DELAY_MS,
   StreamFrames,
   WSS_RACE_DELAY_MS,
   alone,
+  askEarlyChallenge,
   connect,
   dialWebTransport,
   isWebKit,
@@ -488,6 +490,60 @@ test('frames split across stream chunks reassemble, and a stream that ends insid
   ended.send(new Uint8Array([2, 3]));
   await settle();
   assert.deepEqual(cut.sessions[0]?.written, [new Uint8Array([1]), new Uint8Array([2, 3])]);
+});
+
+test("the edge's early Challenge: asked for in the URL, taken from a stream of its own, and kept until the connection listens", async () => {
+  // The page's dialers ask for it, beside whatever the ticket's URL asks.
+  assert.equal(askEarlyChallenge('wss://salsa.example/swp'), 'wss://salsa.example/swp?challenge=early');
+  assert.equal(askEarlyChallenge('wss://salsa.example/swp?dev_latency_ms=40'), 'wss://salsa.example/swp?dev_latency_ms=40&challenge=early');
+  assert.equal(askEarlyChallenge('wss://salsa.example/swp?challenge=early'), 'wss://salsa.example/swp?challenge=early');
+  assert.equal(askEarlyChallenge('not a url'), 'not a url');
+
+  // Over WebTransport it comes on a unidirectional stream: one frame of channel 0. It arrives
+  // before the connection has taken the transport (one dialed ahead of its ticket), and is handed
+  // over as the connection sets `onframes`, as the main stream's, before what follows.
+  const fake = fakeSession();
+  const transport = await dialWebTransport(fake.ctor, 'https://127.0.0.1:8443/swp?challenge=early', [HASH]).ready;
+  const session = fake.sessions[0];
+  assert.ok(session !== undefined);
+  const challenge = wire([{ channel: 0, flags: 0, payload: new Uint8Array([14, 1, 2]) }]);
+  session.streams.enqueue(new ReadableStream<Uint8Array>({ start: (c) => (c.enqueue(challenge), c.close()) }));
+  await settle();
+  const heard: [number, boolean, number][] = [];
+  const faults: string[] = [];
+  transport.onfault = (detail) => void faults.push(detail);
+  transport.onframes = (got, bulk) => void heard.push(...got.map((f): [number, boolean, number] => [f.channel, bulk, f.payload[0]!]));
+  assert.deepEqual(heard, [[0, false, 14]], 'kept, then handed over in order, not as bulk');
+  session.main.enqueue(wire([{ channel: 0, flags: 0, payload: new Uint8Array([2]) }]));
+  await settle();
+  assert.deepEqual(heard.slice(1), [[0, false, 2]]);
+  assert.deepEqual(faults, []);
+  // One such stream, of one whole frame: a second is refused, as any channel below 16 there.
+  session.streams.enqueue(new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(challenge) }));
+  await settle();
+  assert.deepEqual(faults, ['a frame of channel 0 on a unidirectional stream']);
+
+  // A message cut in frames isn't the early Challenge.
+  const cut = fakeSession();
+  const other = await dialWebTransport(cut.ctor, 'https://127.0.0.1:8443/swp', [HASH]).ready;
+  const cutFaults: string[] = [];
+  other.onfault = (detail) => void cutFaults.push(detail);
+  cut.sessions[0]?.streams.enqueue(
+    new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(wire([{ channel: 0, flags: 1, payload: new Uint8Array([14]) }])) }),
+  );
+  await settle();
+  assert.deepEqual(cutFaults, ['a frame of channel 0 on a unidirectional stream']);
+
+  // An edge sends nothing else before Hello: more than a few frames kept is a fault.
+  const flood = fakeSession();
+  const flooded = await dialWebTransport(flood.ctor, 'https://127.0.0.1:8443/swp', [HASH]).ready;
+  const floodFaults: string[] = [];
+  flooded.onfault = (detail) => void floodFaults.push(detail);
+  for (let i = 0; i <= EARLY_FRAMES; i++) {
+    flood.sessions[0]?.main.enqueue(wire([{ channel: 0, flags: 0, payload: new Uint8Array([9]) }]));
+    await settle();
+  }
+  assert.deepEqual(floodFaults, ['frames before Hello']);
 });
 
 test('datagrams use createWritable where it exists, else writable', async () => {

@@ -600,6 +600,158 @@ async fn an_open_behind_its_proof_is_answered_after_welcome() {
     }
 }
 
+/// A connection that asks (`?challenge=early`) gets its `Challenge` ahead of `Hello`, as its first
+/// message, and no other: the `Proof` signs that nonce, with `Hello` and the `Open` in the same
+/// flight. The proof proves what it did: a signature over another nonce is refused, and so is a
+/// ticket that fails its checks. A connection that doesn't ask gets nothing before its `Hello`.
+#[tokio::test]
+async fn a_challenge_asked_early_comes_before_hello_and_is_the_one_the_proof_signs() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = EdgeConfig {
+        web_root: Some(dir.path().to_path_buf()),
+        state_dir: dir.path().join("state"),
+        targets: crate::config::Config::parse(HELLO, dir.path()).unwrap(),
+        dev: true,
+        ..EdgeConfig::default()
+    };
+    let supervisor = crate::supervisor::in_process("/nonexistent".into()).await;
+    let state = crate::test_state(config, supervisor).await;
+    let tickets = state.tickets.clone();
+    let edge = tickets.edge().to_owned();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let swp = format!("wss://{}/swp", listener.local_addr().unwrap());
+    serve(state, listener).await;
+    let early = format!("{swp}?challenge=early");
+    let key = PopKey::generate();
+    let mint = || {
+        tickets
+            .mint(&Principal::Dev, &open("hello"), &jwk(&key))
+            .ticket
+            .to_string()
+    };
+    let open_message = ControlMessage::Open(Open {
+        target: "hello".into(),
+        cols: Some(80),
+        rows: Some(24),
+        ..Open::default()
+    });
+    let nonce_of = |event| match event {
+        Event::Message(ControlMessage::Challenge(challenge)) => challenge.nonce,
+        other => panic!("expected the Challenge first, got {other:?}"),
+    };
+
+    // The nonce comes before a word from the client; Hello, the Proof over it and the Open go
+    // without waiting for anything more, and are answered Welcome, then the Open's answer.
+    let mut nonces = Vec::new();
+    for signed_nonce in [true, false] {
+        let ticket = mint();
+        let mut c = Client::connect(&early, true).await.unwrap();
+        let nonce = nonce_of(c.recv().await.unwrap());
+        nonces.push(nonce);
+        c.hello(salsa_proto::SUPPORTED_VERSIONS, Some(&ticket))
+            .await
+            .unwrap();
+        // The other signs a nonce the edge didn't send this connection.
+        let signs = if signed_nonce { nonce } else { [7u8; 32] };
+        let input = pop_input(&signs, &ticket, &edge, "wss");
+        let proof = ControlMessage::Proof(Proof {
+            signature: key.sign(input.as_bytes()),
+        });
+        let mut wire = Vec::new();
+        salsa_proto::frame::encode_message(0, &proof.encode(), &mut wire);
+        salsa_proto::frame::encode_message(0, &open_message.encode(), &mut wire);
+        c.send_binary(wire).await.unwrap();
+        let mut heard = Vec::new();
+        loop {
+            match c.recv().await.unwrap() {
+                Event::Message(ControlMessage::Welcome(_)) => heard.push("Welcome".to_owned()),
+                Event::Message(ControlMessage::Challenge(_)) => heard.push("Challenge".to_owned()),
+                Event::Message(ControlMessage::Error { code, .. }) => {
+                    heard.push(code);
+                    if signed_nonce {
+                        break;
+                    }
+                }
+                Event::Message(ControlMessage::Ping { .. }) => {}
+                Event::Closed(code, _) => {
+                    heard.push(format!("closed {code:?}"));
+                    break;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        if signed_nonce {
+            // No second Challenge; the adapter can't start here, so the Open's answer is an error.
+            assert_eq!(heard.len(), 2, "{heard:?}");
+            assert_eq!(heard[0], "Welcome", "{heard:?}");
+            assert_ne!(heard[1], "ticket_refused", "{heard:?}");
+        } else {
+            assert_eq!(heard, ["ticket_refused", "closed Some(4003)"]);
+        }
+    }
+    assert_ne!(
+        nonces[0], nonces[1],
+        "each connection has a nonce of its own"
+    );
+    assert_ne!(nonces[0], [0u8; 32]);
+
+    // The ticket's checks are what they were: one that fails them is refused, proof or none.
+    let mut c = Client::connect(&early, true).await.unwrap();
+    nonce_of(c.recv().await.unwrap());
+    c.hello(salsa_proto::SUPPORTED_VERSIONS, Some("v4.public.nothing"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        c.recv().await.unwrap(),
+        Event::Message(ControlMessage::Error { code, .. }) if code == "ticket_refused"
+    ));
+    assert!(matches!(
+        c.recv().await.unwrap(),
+        Event::Closed(Some(4003), _)
+    ));
+    // A ticket is still spent once: the same one on a second connection is a replay.
+    let ticket = mint();
+    let mut c = Client::connect(&early, true).await.unwrap();
+    assert_eq!(
+        handshake(&mut c, Some(&ticket), &edge, Some(&key)).await,
+        Outcome::Welcome
+    );
+    let mut c = Client::connect(&early, true).await.unwrap();
+    nonce_of(c.recv().await.unwrap());
+    c.hello(salsa_proto::SUPPORTED_VERSIONS, Some(&ticket))
+        .await
+        .unwrap();
+    assert!(matches!(
+        c.recv().await.unwrap(),
+        Event::Message(ControlMessage::Error { code, .. }) if code == "ticket_refused"
+    ));
+
+    // Not asked for, or asked for in another word: nothing before Hello, and the handshake as
+    // it was.
+    for url in [
+        swp.clone(),
+        format!("{swp}?challenge=late"),
+        format!("{swp}?challenge"),
+    ] {
+        let mut c = Client::connect(&url, true).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), c.recv())
+                .await
+                .is_err(),
+            "{url}: a message before Hello"
+        );
+        assert_eq!(
+            handshake(&mut c, Some(&mint()), &edge, Some(&key)).await,
+            Outcome::Welcome,
+            "{url}"
+        );
+    }
+    assert!(crate::swp::early_challenge(Some("a=b&challenge=early&c")));
+    assert!(!crate::swp::early_challenge(Some("challenge=early2")));
+    assert!(!crate::swp::early_challenge(Some("xchallenge=early")));
+    assert!(!crate::swp::early_challenge(None));
+}
+
 /// A launch code issued at node 1 is redeemed for a ticket at node 2, and the
 /// ticket opens a connection at node 3, its proof made for node 2's edge, the one the ticket
 /// names. The same ticket at node 1 is a replay; a ticket of another instance is refused.
@@ -652,7 +804,17 @@ async fn a_launch_a_ticket_and_its_connection_reach_three_nodes() {
     let edge = answer["edge"].as_str().unwrap().to_owned();
     assert_eq!(edge, nodes[1].tickets.edge());
 
-    let mut c = Client::connect(&urls[2], true).await.unwrap();
+    // With other nodes in the store a connection may be another node's to carry, which its
+    // `Hello` says: a `Challenge` asked early isn't sent ahead of it, and comes after, once.
+    let mut c = Client::connect(&format!("{}?challenge=early", urls[2]), true)
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), c.recv())
+            .await
+            .is_err(),
+        "a message before Hello"
+    );
     assert_eq!(
         handshake(&mut c, Some(&ticket), &edge, Some(&key)).await,
         Outcome::Welcome

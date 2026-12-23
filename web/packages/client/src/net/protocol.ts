@@ -2,7 +2,7 @@
 
 import type { NetAudioStats } from '../audio/protocol.ts';
 import type { ClipboardFormats } from '../clipboard.ts';
-import type { TicketRequest } from './tickets.ts';
+import type { DialAhead, TicketRequest } from './tickets.ts';
 import type { TransportMode, TransportName } from './transport.ts';
 import type {
   Appearance,
@@ -174,8 +174,8 @@ export type ToWorker =
    * (`ticket`). `ring`, when the page is cross-origin isolated: the buffer of the worker's ring
    * (ring.ts). `keys`: the session's non-extractable proof-of-possession key pair (pop.ts).
    * `transport`: the session's transport mode (transport.ts). `dialAhead`: where its tickets are
-   * expected to go, dialed at each launch (`SwpConnection.dialAhead`). */
-  | { type: 'init'; keys: CryptoKeyPair; ring?: SharedArrayBuffer; transport: TransportMode; dialAhead?: string | null | undefined }
+   * expected to go, connected to at each launch (`SwpConnection.dialAhead`). */
+  | { type: 'init'; keys: CryptoKeyPair; ring?: SharedArrayBuffer; transport: TransportMode; dialAhead?: string | DialAhead | null | undefined }
   /** The page's answer to the worker's `ticket` request `id`: the host's
    * ticket, or its failure: a `TicketError`'s code, or null for any other failure. */
   | { type: 'ticket'; id: number; ticket: unknown; error: { code: string | null; message: string } | null }

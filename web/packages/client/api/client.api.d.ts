@@ -1,7 +1,7 @@
 // The public API of @salsa/client 0.2.0: tsc's declarations of src/index.ts and every module they reach.
 
 // src/index.d.ts
-export { type PublicJwk, type Ticket, TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
+export { type DialAhead, type PublicJwk, type Ticket, TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
 export type { ClipboardFormats } from './clipboard.ts';
 export { type ClipboardDetail, type DesktopSize, type ErrorDetail, type LeaseDetail, type LeaseRequestKind, type NoticeDetail, type PromptDetail, type ReadyDetail, SalsaSession, type SessionEventMap, type SessionOptions, type SessionStatus, type StatusDetail, type TerminalSize, type Transport, } from './session.ts';
 export { DEFAULT_ESCAPE_CHORD, type EscapeChord, parseEscapeChord } from './escape.ts';
@@ -56,12 +56,28 @@ export interface Ticket {
     } | null;
 }
 /** Asks the host for a ticket. `signal` aborts when the session closes, is disposed, or a newer
- * request replaces this one. The function's `dialAhead` property, if it has one (a string): where
- * the host expects the tickets to go (a ticket's `url`, `wss://AUTHORITY/swp`) when they'll offer no
- * WebTransport the session would race. The session dials that URL over WSS at each launch while
- * the ticket is asked; the ticket goes on that connection if it names the URL and the session would
- * dial WSS alone, and otherwise it is closed unused. */
+ * request replaces this one. The function's `dialAhead` property, if it has one (a string, or a
+ * `DialAhead`): where the host expects the tickets to go. The session connects there at each
+ * launch while the ticket is asked, as it would with such a ticket; the ticket goes on that
+ * connection if it names the same URL and the same WebTransport, and otherwise it is closed
+ * unused, having sent nothing. */
 export type TicketSource = (request: TicketRequest, signal: AbortSignal) => Promise<Ticket>;
+/** Where a host expects its tickets to go (a `TicketSource`'s `dialAhead`): a ticket's `url`
+ * (`wss://AUTHORITY/swp`), and its `webtransport`: the certificate hashes the tickets will offer
+ * (the session then races WebTransport and WSS there, as it does with a ticket), or null or absent
+ * when they'll offer none (it dials WSS alone). A string is the URL, with no WebTransport. */
+export interface DialAhead {
+    readonly url: string;
+    readonly webtransport?: {
+        readonly certificate_hashes: readonly string[];
+    } | null;
+}
+/** `value` as where to dial ahead: its URL as `URL` writes it, and its 64-hex hashes; null for
+ * anything else, or a URL the connection may not dial (`dialable`). */
+export declare function checkDialAhead(value: unknown): {
+    url: string;
+    hashes: string[];
+} | null;
 /** What a ticket source throws for a refusal it can name; `code` becomes the session's error. */
 export declare class TicketError extends Error {
     readonly code: string;
@@ -280,7 +296,7 @@ export declare class PointerOverlay {
 // src/net/protocol.d.ts
 import type { NetAudioStats } from '../audio/protocol.ts';
 import type { ClipboardFormats } from '../clipboard.ts';
-import type { TicketRequest } from './tickets.ts';
+import type { DialAhead, TicketRequest } from './tickets.ts';
 import type { TransportMode, TransportName } from './transport.ts';
 import type { Appearance, CursorShape, Diff, Egress, KeyboardLayoutId, Key, LeaseRequest, LeaseState, Modes, Mouse, VisibilityState, Notice, Pointer, Role, Marks, Act, VideoCodec } from '../swp/index.ts';
 /** `idle` until the first launch: the page connects only to attach. */
@@ -417,13 +433,13 @@ export type ToWorker =
  * (`ticket`). `ring`, when the page is cross-origin isolated: the buffer of the worker's ring
  * (ring.ts). `keys`: the session's non-extractable proof-of-possession key pair (pop.ts).
  * `transport`: the session's transport mode (transport.ts). `dialAhead`: where its tickets are
- * expected to go, dialed at each launch (`SwpConnection.dialAhead`). */
+ * expected to go, connected to at each launch (`SwpConnection.dialAhead`). */
 {
     type: 'init';
     keys: CryptoKeyPair;
     ring?: SharedArrayBuffer;
     transport: TransportMode;
-    dialAhead?: string | null | undefined;
+    dialAhead?: string | DialAhead | null | undefined;
 }
 /** The page's answer to the worker's `ticket` request `id`: the host's
  * ticket, or its failure: a `TicketError`'s code, or null for any other failure. */
@@ -785,7 +801,8 @@ export interface Closing {
     code: number;
     reason: string;
 }
-/** A connected transport. The connection sets the handlers before anything can arrive. */
+/** A connected transport. Frames that arrive before the connection sets `onframes` are kept, and
+ * handed over, in order, as it is set. */
 export interface Transport {
     readonly name: TransportName;
     /** The server's next frames. `bulk`: they came on a unidirectional stream, so their order
@@ -848,6 +865,13 @@ export declare function wssAlone(mode: TransportMode, hashes: string[], dialers:
 export declare function connect(mode: TransportMode, hashes: string[], dialers: Dialers): Race;
 /** A race of one transport already being dialed: a WSS connection dialed ahead of its ticket. */
 export declare function alone(dialing: Dialing): Race;
+/** A transport's frames until its connection takes them: the edge's early `Challenge` reaches a
+ * transport dialed ahead of its ticket before any connection listens. Bounded: an edge sends
+ * nothing else before `Hello`, so more than `EARLY_FRAMES` is a fault. */
+export declare const EARLY_FRAMES = 4;
+/** `url` with `challenge=early` in its query: the edge's `Challenge` ahead of `Hello` (README §7).
+ * An edge that doesn't know the parameter ignores it, and sends its `Challenge` after `Hello`. */
+export declare function askEarlyChallenge(url: string): string;
 /** Cuts a stream's bytes, which come in pieces of any size, into frames. Each byte is copied
  * into its buffer once, however small the pieces. */
 export declare class StreamFrames {

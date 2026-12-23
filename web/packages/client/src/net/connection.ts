@@ -18,7 +18,9 @@
 // ticket in `Hello` and signs the edge's `Challenge` (pop.ts), and the attachment follows its
 // `Proof` at once, before `Welcome`. The previous one, if any, is closed then. After a session
 // ends, its transport stays open until the next launch. A host that knows where its tickets go
-// has the WSS connection dialed while the ticket is asked (`dialAhead`).
+// has the connection made while the ticket is asked (`dialAhead`): WSS alone, or the race with
+// WebTransport, as the ticket's own connection would be. An edge that sends its `Challenge` ahead
+// of `Hello` (transport.ts) has its `Proof`, and the attachment, right behind `Hello`.
 //
 // A session outlives its WebSocket: after a drop the client launches a resume with backoff (100,
 // 200, 400 and 800 ms, then every 2 s) and sends `Resume` from the last diff it handed to the
@@ -102,12 +104,11 @@ import type {
 import { Liveness, livenessLookMs } from './liveness.ts';
 import { sessionBusy } from './protocol.ts';
 import { type PopJwk, popInput, publicJwk, signPop } from './pop.ts';
-import { type CheckedTicket, TicketError, type TicketRequest, type TicketSource, checkTicket, dialable } from './tickets.ts';
+import { type CheckedTicket, type DialAhead, TicketError, type TicketRequest, type TicketSource, checkDialAhead, checkTicket } from './tickets.ts';
 import {
   CLOSE_LOST,
   type Closing,
   type Dialers,
-  type Dialing,
   type Race,
   type Transport,
   type TransportMode,
@@ -318,6 +319,16 @@ function connectingStatus(pending: Pending): 'connecting' | 'reconnecting' {
  * whose store is away for now, while the session goes on there. */
 const RETRIED = new Set(['busy', 'store_away', 'launch_failed', 'ticket_refused', 'ticket_source']);
 
+/** A connection made ahead of its ticket (`dialAhead`): where, pinned to what, the attempt, and
+ * its transport once one is ready. */
+interface Ahead {
+  url: string;
+  hashes: string[];
+  race: Race;
+  link: Transport | null;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 /** Where the connection gets its tickets, and how it reaches the edge: `?transport=`'s mode, and
  * the dialers (the page's own, at each ticket's URL, unless a test brings its own: the same at
  * every URL, or each URL's). */
@@ -325,8 +336,8 @@ export interface ConnectionOptions {
   tickets: TicketSource;
   mode?: TransportMode;
   dialers?: Dialers | ((url: string) => Dialers);
-  /** Where the host expects the tickets to go, dialed at each launch (`dialAhead`). */
-  dialAhead?: string | null;
+  /** Where the host expects the tickets to go, connected to at each launch (`dialAhead`). */
+  dialAhead?: string | DialAhead | null;
 }
 
 export class SwpConnection {
@@ -337,12 +348,13 @@ export class SwpConnection {
   readonly #mode: TransportMode;
   readonly #tickets: TicketSource;
   readonly #dialers: Dialers | ((url: string) => Dialers) | null;
-  readonly #dialAheadUrl: string | null;
+  readonly #dialAhead: string | DialAhead | null;
   /** Aborts the ticket request in flight, when a newer one replaces it or the connection goes. */
   #ticketAbort: AbortController | null = null;
-  /** A WSS connection dialed while the current launch's ticket is asked (`dialAhead`), to `url`,
-   * until its ticket takes it or it is closed: each launch, and `close()`, closes the one before. */
-  #ahead: { url: string; dialing: Dialing; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** The connection made while the current launch's ticket is asked (`dialAhead`), to `url` with
+   * the certificate `hashes`, and its transport once one is ready, until its ticket takes it or it
+   * is closed: each launch, and `close()`, closes the one before. */
+  #ahead: Ahead | null = null;
   /** The transport that carries the connection, once the race is decided. */
   #link: Transport | null = null;
   /** The transports being tried, until one is ready. */
@@ -446,7 +458,7 @@ export class SwpConnection {
     this.#mode = options.mode ?? 'auto';
     this.#tickets = options.tickets;
     this.#dialers = options.dialers ?? null;
-    this.#dialAheadUrl = options.dialAhead ?? null;
+    this.#dialAhead = options.dialAhead ?? null;
     this.#userAgent = userAgent;
     this.#keys = keys;
     this.#jwk = publicJwk(keys.publicKey);
@@ -466,7 +478,7 @@ export class SwpConnection {
     this.#ticketAbort?.abort();
     const abort = new AbortController();
     this.#ticketAbort = abort;
-    if (this.#dialAheadUrl !== null) this.dialAhead(this.#dialAheadUrl);
+    if (this.#dialAhead !== null) this.dialAhead(this.#dialAhead);
     let issued: CheckedTicket | null;
     try {
       const request = await this.#request(pending);
@@ -487,43 +499,54 @@ export class SwpConnection {
   }
 
   /**
-   * The host expects the ticket being asked to name `url` (`wss://AUTHORITY/swp`), and the
-   * connection to go over WSS: it is dialed now, so that
-   * its TLS and upgrade overlap the launch and the redeem rather than follow them. The ticket goes
-   * on it when it names that URL and its connection would dial WSS alone (`wssAlone`: WebTransport's
-   * race stays as it is); otherwise, or after `DIAL_AHEAD_MS`, it is closed unused, having sent
-   * nothing. With no launch in flight, under `?transport=webtransport`, or a URL the connection
-   * may not dial, it does nothing.
+   * The host expects the ticket being asked to name this URL (`wss://AUTHORITY/swp`) and, with
+   * `webtransport`, to offer these certificate hashes: the connection is made now, as that
+   * ticket's would be (`connect`: WSS alone, or the race with WebTransport), so that its
+   * handshakes overlap the launch and the redeem rather than follow them. The ticket goes on it
+   * when it names that URL and would connect the same way (`#plan`); otherwise, or after
+   * `DIAL_AHEAD_MS`, it is closed unused, having sent nothing. With no launch in flight, under
+   * `?transport=webtransport` with no hash to pin, or a URL the connection may not dial, it does
+   * nothing.
    */
-  dialAhead(url: string): void {
-    if (this.#ticketAbort === null || this.#mode === 'webtransport' || this.#ahead !== null) return;
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return;
-    }
-    if (!dialable(parsed)) return;
-    const dialing = this.#dialersAt(parsed.href).wss();
+  dialAhead(where: string | DialAhead): void {
+    if (this.#ticketAbort === null || this.#ahead !== null) return;
+    const checked = checkDialAhead(where);
+    if (checked === null) return;
+    const dialers = this.#dialersAt(checked.url);
+    if (this.#mode === 'webtransport' && (checked.hashes.length === 0 || dialers.webtransport === null)) return;
+    const race = connect(this.#mode, checked.hashes, dialers);
     // Waited too long, or lost while it waits (the network, the edge's deadline): closed and
     // forgotten, so its ticket dials anew.
     const drop = () => {
       if (this.#ahead === ahead) this.#dropAhead();
     };
-    const ahead = { url: parsed.href, dialing, timer: setTimeout(drop, DIAL_AHEAD_MS) };
+    const ahead: Ahead = { ...checked, race, link: null, timer: setTimeout(drop, DIAL_AHEAD_MS) };
     this.#ahead = ahead;
-    dialing.ready.then((link) => {
-      if (this.#ahead === ahead) link.onclose = drop;
+    race.ready.then((link) => {
+      if (this.#ahead !== ahead) return;
+      ahead.link = link;
+      link.onclose = drop;
     }, drop);
   }
 
-  /** Closes the connection dialed ahead, if any. */
+  /** Closes the connection made ahead, if any: what still dials, and the transport that is ready. */
   #dropAhead(): void {
     const ahead = this.#ahead;
     if (ahead === null) return;
     this.#ahead = null;
     clearTimeout(ahead.timer);
-    ahead.dialing.abort();
+    ahead.race.cancel();
+    if (ahead.link !== null) {
+      ahead.link.onclose = null;
+      ahead.link.close(1000);
+    }
+  }
+
+  /** How a ticket with these certificate `hashes` connects at `dialers`: `wss` alone, or
+   * WebTransport pinned to them (raced, or alone under `?transport=webtransport`). Two tickets
+   * with the same plan to the same URL make the same connection. */
+  #plan(hashes: string[], dialers: Dialers): string {
+    return wssAlone(this.#mode, hashes, dialers) ? 'wss' : [...hashes].sort().join(',');
   }
 
   /** What the host is asked for: the attachment, and the session's public key. */
@@ -567,7 +590,7 @@ export class SwpConnection {
     return this.#link !== null || this.#race !== null;
   }
 
-  /** Connects with a ticket that is already redeemed: on the connection dialed ahead for it, when
+  /** Connects with a ticket that is already redeemed: on the connection made ahead for it, when
    * it fits (`dialAhead`); otherwise the transports race (or the page's `?transport=` picks one),
    * and `Hello` goes on the winner alone. The loser never sent a frame, so the single-use ticket is
    * spent once. */
@@ -584,10 +607,10 @@ export class SwpConnection {
     const dialers = this.#dialersAt(issued.url);
     const ahead = this.#ahead;
     let race: Race;
-    if (ahead !== null && ahead.url === issued.url && wssAlone(this.#mode, issued.hashes, dialers)) {
+    if (ahead !== null && ahead.url === issued.url && this.#plan(ahead.hashes, dialers) === this.#plan(issued.hashes, dialers)) {
       this.#ahead = null;
       clearTimeout(ahead.timer);
-      race = alone(ahead.dialing);
+      race = ahead.race;
     } else {
       this.#dropAhead();
       race = connect(this.#mode, issued.hashes, dialers);

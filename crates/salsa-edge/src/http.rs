@@ -1431,6 +1431,7 @@ fn upgrade(
         )
             .into_response();
     };
+    let early = swp::early_challenge(uri.query());
     // Pre-auth hardening: until `Welcome`, the connection is one of its address's unproven ones.
     let peer = crate::Peer::current().map_or(crate::Peer::UNKNOWN.0.ip(), |p| p.ip());
     let Some(slot) = state.pre_auth.admit(crate::pre_auth::Transport::Tcp, peer) else {
@@ -1448,7 +1449,7 @@ fn upgrade(
                 socket,
                 state,
                 upgraded_at,
-                latency,
+                (latency, early),
                 endpoint,
                 carry,
                 (held, tcp, slot),
