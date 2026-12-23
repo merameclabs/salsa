@@ -1,6 +1,7 @@
 # What a pull request does to the dependencies (Cargo.lock, web/package-lock.json, the Python
 # SDK's, the workflows' actions): it fails when it brings in a version with a known vulnerability
-# of moderate severity or worse. The licences of Rust crates are `cargo deny`'s (deny.toml, in ci).
+# of moderate severity or worse. The licences of Rust crates are `cargo deny`'s (deny.toml, in ci),
+# and those of npm packages checks/crates/npm-licences.py's (in ci too).
 #
 # The review reads the dependency graph, which a private repository has only with GitHub Advanced
 # Security: in a private copy of this one, the job doesn't run.

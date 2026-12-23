@@ -14,8 +14,8 @@
 #   13, Fedora 40 and later), and curl, tar and sha256sum. On Ubuntu, sudo once: AppArmor keeps programs
 #   from the user namespaces each Salsa session sandboxes itself in, and a profile lets this
 #   binary alone use them (docs/guides/operator.md, "The release binary").
-# - SALSA_HOME (default ~/.salsa) is where everything goes: bin/ and lib/ (the binary),
-#   salsa.toml, state/ (salsa serve's state directory), salsa.log (its log), serve.json (its
+# - SALSA_HOME (default ~/.salsa) is where everything goes: bin/ and lib/ (the binary), LICENSE
+#   and NOTICE (its licence, and those of the works of others it carries), salsa.toml, state/ (salsa serve's state directory), salsa.log (its log), serve.json (its
 #   listening line) and quick-start.lock (held while a run is going). SALSA_PORT (default 8443)
 #   is the port. SALSA_DOWNLOAD is where the files come from (tools/quick-start/bundle.sh sets
 #   its default).
@@ -210,6 +210,7 @@ tar -xzf "$tmp/$tarball" -C "$tmp"
 version=$("$tmp/salsa/bin/salsa" version </dev/null 2>&1) || die "the downloaded salsa doesn't run here: $version"
 rm -rf "${SALSA_HOME:?}/bin" "${SALSA_HOME:?}/lib"
 mv "$tmp/salsa/bin" "$tmp/salsa/lib" "$SALSA_HOME/"
+mv -f "$tmp/salsa/LICENSE" "$tmp/salsa/NOTICE" "$SALSA_HOME/"
 say "Installed $(printf '%s' "$version" | head -n 1) as $BIN"
 
 # Ubuntu 24.04 and later: user namespaces for this binary alone.

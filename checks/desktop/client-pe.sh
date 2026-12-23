@@ -3,7 +3,8 @@
 # is an x86-64 PE program of salsa-client's that imports Windows' own DLLs alone, so that it runs on
 # a stock Windows. On stand-ins (fake_pe.py), as no check here cross-builds the client:
 # - one importing kernel32.dll and the UCRT's api-ms-win-crt-* becomes
-#   DIR/salsa-client-windows-x86_64.exe, byte for byte, readable by all (0644);
+#   DIR/salsa-client-windows-x86_64.exe, byte for byte, readable by all (0644), with the
+#   repository's LICENSE and NOTICE beside it;
 # - one importing vcruntime140.dll (the Visual C++ runtime, which a stock Windows lacks) is refused
 #   with that DLL's name, and so are a 32-bit x86 program and one that isn't salsa-client: none
 #   leaves a file in DIR.
@@ -22,6 +23,9 @@ pe "$W/good.exe" --imports KERNEL32.dll,api-ms-win-crt-runtime-l1-1-0.dll,ws2_32
 bundle "$W/good.exe" "$W/out" >"$W/good.log" 2>&1 || fail "refused a build of Windows' own DLLs: $(cat "$W/good.log")"
 cmp -s "$W/good.exe" "$W/out/salsa-client-windows-x86_64.exe" || fail "the download isn't the build, byte for byte"
 [[ $(stat -c %a "$W/out/salsa-client-windows-x86_64.exe") == 644 ]] || fail "the download isn't 0644"
+for f in LICENSE NOTICE; do
+  cmp -s "$REPO_ROOT/$f" "$W/out/$f" || fail "the repository's $f isn't beside the download"
+done
 
 refused() { # NAME WANT FAKE_PE_ARGS…: bundle.sh refuses it, saying WANT, and writes nothing.
   local name=$1 want=$2

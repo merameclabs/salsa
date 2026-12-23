@@ -1,8 +1,15 @@
 # cargo-deny policy (design/security.md §12). The gate runs `cargo deny --locked check`, against
 # a RustSec advisory database fetched within the day (checks/00-walking-skeleton/deny.sh).
 
+# What Salsa ships for: the server on arm64 and x86_64 Linux, the Salsa client on Windows
+# (crates/salsa-client), and the codecs' WebAssembly in the browser (crates/salsa-codecs).
 [graph]
-targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+targets = [
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-gnu",
+  "wasm32-unknown-unknown",
+]
 
 [advisories]
 yanked = "deny"

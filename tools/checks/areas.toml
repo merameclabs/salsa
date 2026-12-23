@@ -100,8 +100,8 @@ paths = ["tools/walk/**"]
 [areas.sweep]  # what keeps a target/ in bounds (tools/sweep); the runner its tests run four at a time on
 paths = ["tools/sweep/**", "tools/checks/unittest_jobs.py"]
 
-[areas.crates]  # checks/crates: the crates' graph where it costs every build (no crate salsa-dev is built from depends on it; one build of each crate whatever a cargo command names: crates/salsa-workspace-hack), read from their manifests
-paths = ["crates/*/Cargo.toml", "Cargo.lock", "Cargo.toml", ".config/hakari.toml"]
+[areas.crates]  # checks/crates: the crates' graph where it costs every build (no crate salsa-dev is built from depends on it; one build of each crate whatever a cargo command names: crates/salsa-workspace-hack), read from their manifests; and the npm packages' licences, read from every package-lock.json
+paths = ["crates/*/Cargo.toml", "Cargo.lock", "Cargo.toml", ".config/hakari.toml", "package-lock.json", "**/package-lock.json"]
 
 [areas.link]  # checks/link: the salsa binary's link order (crates/salsa/build.rs, its link/ linker and order file, tools/idle-order, which writes the file), for gate 00's idle_pss
 paths = ["crates/salsa/build.rs", "crates/salsa/link/**", "tools/idle-order"]

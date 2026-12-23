@@ -21,6 +21,8 @@ The image holds no distribution. Its two layers:
   (salsa's, 0700: a volume Docker makes starts as it is); /tmp. Salsa writes nothing outside the
   volume, so the container runs with a read-only root (`docker run --read-only`): TMPDIR is the
   state directory, for what takes a temporary file (`salsa recording export --format mp4`).
+  And /usr/share/doc/salsa/LICENSE and NOTICE, the repository's: Salsa's licence, and whose work
+  the binary and the image's libraries are.
 - the binary: SALSA without its debug info, as /usr/local/bin/salsa, with a RUNPATH of its Nix
   store directories alone.
 
@@ -58,6 +60,10 @@ UID = GID = 10001
 STATE = "var/lib/salsa"
 BIN = "usr/local/bin/salsa"
 PORT = 8443
+# Salsa's licence and its notice of the works of others, from the repository's root, in the image.
+DOC = "usr/share/doc/salsa"
+NOTICES = ["LICENSE", "NOTICE"]
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ARCHES = {"AArch64": "arm64", "Advanced Micro Devices X86-64": "amd64"}
 
 COMMAND = [
@@ -227,6 +233,9 @@ def main() -> None:
     with open(a.ca_bundle, "rb") as f:
         base.file("etc/ssl/certs/ca-certificates.crt", f.read())
     base.file("etc/salsa/salsa.toml", CONFIG.encode())
+    for notice in NOTICES:
+        with open(os.path.join(ROOT, notice), "rb") as f:
+            base.file(f"{DOC}/{notice}", f.read())
     base.dir("tmp", 0o1777)
     base.dir(STATE, 0o700, UID, GID)
     base_tar = base.close()
@@ -280,7 +289,7 @@ def main() -> None:
         "history": [
             {
                 "created": created,
-                "created_by": "tools/container/image.py: the Nix store closure, /etc, /var/lib/salsa",
+                "created_by": "tools/container/image.py: the Nix store closure, /etc, /usr/share/doc/salsa, /var/lib/salsa",
             },
             {"created": created, "created_by": f"tools/container/image.py: /{BIN}"},
         ],

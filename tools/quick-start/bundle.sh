@@ -8,7 +8,8 @@
 #   the distributions' own (/lib/ld-linux-aarch64.so.1, /lib64/ld-linux-x86-64.so.2) and whose
 #   RUNPATH is $ORIGIN/../lib; and salsa/lib/, the libstdc++.so.6 and libgcc_s.so.1 it was linked
 #   with (from its RUNPATH), with the same RUNPATH. So it needs only the host's glibc, 2.39 or newer
-#   (what the Nix store's glibc built it to ask for), and nothing of Nix's.
+#   (what the Nix store's glibc built it to ask for), and nothing of Nix's. And salsa/LICENSE and
+#   salsa/NOTICE, the repository's: Salsa's licence, and whose work the binary and salsa/lib/ carry.
 # - SHA256SUMS: the tarball's sha256, as sha256sum writes it.
 # - quick-start.sh: tools/quick-start/quick-start.sh, with BASE as the place it downloads from
 #   (default: the repository's newest release on GitHub, where the files are published).
@@ -65,6 +66,10 @@ patchelf --set-interpreter "$interp" --set-rpath '$ORIGIN/../lib' "$OUT/salsa/bi
 if readelf -d -l "$OUT/salsa/bin/salsa" "$OUT/salsa/lib/"* | grep -q /nix/store; then
   die "a file of the bundle still names /nix/store"
 fi
+
+# The licence the binary is under, and the notice of the works of others it carries.
+cp "$HERE/../../LICENSE" "$HERE/../../NOTICE" "$OUT/salsa/"
+chmod 0644 "$OUT/salsa/LICENSE" "$OUT/salsa/NOTICE"
 
 tarball=salsa-linux-$arch.tar.gz
 tar -C "$OUT" --owner=0 --group=0 --numeric-owner -czf "$OUT/$tarball" salsa

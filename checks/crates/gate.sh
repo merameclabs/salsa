@@ -17,3 +17,10 @@ check named-tests -- python3 -I "$C/named-tests.py"
 # up to date, and every crate outside the workspace has the same features in each member's build
 # as in the workspace's (hack.py says what it cost before).
 check hack --timeout 120 -- python3 -I "$C/hack.py"
+
+# The npm packages' licences, as `cargo deny` holds the crates': every package of every
+# package-lock.json is under a licence deny.toml allows, and what isn't development-only under a
+# narrower list (npm-licences.py). It reads the lockfiles alone. A change to one, or to deny.toml,
+# runs it. Its own tests first.
+check npm-licences.unit --timeout 60 -- python3 -m unittest discover -s "$C" -p 'test_*.py'
+check npm-licences --timeout 10 -- python3 -I "$C/npm-licences.py"
