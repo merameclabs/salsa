@@ -113,6 +113,7 @@ Other things worth knowing:
 | `testdata/` | Golden vectors that the Rust and TypeScript codecs both read |
 | `checks/` | The gate's checks: `NN-<name>/` and `<area>/`, each with its `gate.sh` |
 | `tools/` | `checks/` (the gate's machinery), `harness/` (driving Salsa without a screen), `walk/` (the browser walk), `container/`, `quick-start/` and `client/` (packaging) |
+| `bench/` | The benchmark beside Apache Guacamole: both products on the same targets behind a shaped network link, and the browser that opens their sessions ([its README](../bench/README.md)). It has a dev shell of its own, `nix develop .#bench` |
 | `vendor/` | Vendored crates with a backported fix, outside the workspace; each one's `SALSA.md` says what changed and why |
 | `flake.nix`, `nix/` | The dev shell, and the patches its test servers (FreeRDP's shadow server, MIT's KDC) are built with |
 | `docs/` | [`PLAN.md`](PLAN.md) (architecture), [`design/`](design/), [`guides/`](guides/README.md) (users, administrators, operators, agents, embedders), [`homelab.md`](homelab.md), [`reports/`](reports/) (measured results) |

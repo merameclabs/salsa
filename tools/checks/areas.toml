@@ -97,6 +97,9 @@ paths = ["tools/walk/**", "web/app/src/**", "web/packages/elements/src/**"]
 [areas.walk-driver]  # checks/walk-driver: the walk's WebDriver server over the harness's browsers, and its page scripts on a fixture page. Not the app's: a change there doesn't run it
 paths = ["tools/walk/**"]
 
+[areas.bench]  # the benchmark beside Apache Guacamole (bench/): the tests of its link, its configuration files and its reading of pictures (checks/bench)
+paths = ["bench/**"]
+
 [areas.sweep]  # what keeps a target/ in bounds (tools/sweep); the runner its tests run four at a time on
 paths = ["tools/sweep/**", "tools/checks/unittest_jobs.py"]
 

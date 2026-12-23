@@ -1,0 +1,353 @@
+# Salsa beside Apache Guacamole: the benchmark
+
+`bench/` puts Salsa and [Apache Guacamole](https://guacamole.apache.org/) 1.6.0 side by side on
+one machine: the same three targets (an SSH shell, a VNC desktop, an RDP desktop), the same
+browser, and between the browser and the two products a network link that is shaped with real
+packets. It is made so that anyone can run it again and get the numbers for themselves.
+
+This is the benchmark's footing: the environment, the link and the browser. `bench/run smoke`
+shows that it stands (all six sessions come to a real picture, behind any profile of the link).
+The measures, their report and the side-by-side videos are built on it and are not here yet.
+
+```sh
+nix develop -c just release                      # Salsa's release binary, from this checkout
+nix develop .#bench -c bench/run up              # everything, in about 10 s; prints the state
+nix develop .#bench -c bench/run smoke --profile lan
+nix develop .#bench -c bench/run smoke --profile mobile
+nix develop .#bench -c bench/run link --verify   # what each profile really delivers
+nix develop .#bench -c bench/run down            # stops all of it
+```
+
+Everything runs inside the bench dev shell (`nix develop .#bench`): the default dev shell, and
+the programs only the benchmark runs (below, "The programs and their licences"). It needs Linux
+with unprivileged user namespaces, and no root.
+
+## The commands
+
+| Command | What it does |
+|---|---|
+| `up [--guacamole nix\|docker] [--netns unshare\|sudo] [--state DIR] [--salsa BIN]` | Starts the link's namespaces, the targets, Salsa with its identity provider, and Guacamole; writes `DIR/state.json` (mode 0600: it holds the bench's passwords) and prints it without them |
+| `status` | The state, and whether each thing it started still runs (exit 1 when one doesn't) |
+| `down` | Stops everything `up` started: each service's process group, then any process that still carries the bench's mark in its environment. Says `NOT ALL DOWN` and exits 1 if anything is left. Logs and recordings stay in the state directory |
+| `link PROFILE` | Puts a profile of `profiles.toml` on the link, live: open sessions stay open |
+| `link --verify [PROFILE…]` | Measures what each profile delivers (every profile by default) and holds it to the profile; exit 1 when one is outside |
+| `bytes` | The link's byte and packet counters now, each way |
+| `smoke [--profile NAME] [--only PRODUCT:PROTOCOL] [--browser-channel NAME \| --browser-executable PATH]` | Opens SSH, VNC and RDP in each product in a headless browser behind the link, and prints a JSON summary; exit 1 unless every session passed |
+| `scene vnc\|rdp type\|scroll` | Starts a desktop's terminal window afresh: a shell, or text scrolling at a line every 20 ms |
+| `exec [--browser] [--root] -- CMD…` | Runs a command in the products' namespace, or the browser's: `bench/run exec -- curl -k https://10.77.0.1:18443/healthz` |
+
+The state directory is `.bench/state` at the repository's top unless `--state` names another.
+`SALSA_SLOT=N` moves every port 100 × N up and the state to `.bench/state-slotN`, as it does for
+the repository's other tools.
+
+## What runs where
+
+```
+ the products' namespace                                 the browser's namespace
+┌───────────────────────────────────────────────┐       ┌───────────────────────────┐
+│ sshd            127.0.0.1:18401               │       │                           │
+│ Xvnc + Xfce     127.0.0.1:18402  (VNC)        │       │  headless Chromium        │
+│ xrdp            127.0.0.1:18403  (RDP)        │       │  (bench/rig.mjs)          │
+│  └ Xvnc + Xfce  127.0.0.1:18404               │       │                           │
+│                                               │       │  localhost = 10.77.0.1    │
+│ Salsa           10.77.0.1:18443  TCP and UDP ─┼─veth──┼─                          │
+│  └ Dex (OIDC)   10.77.0.1:18445               │ pair  │                           │
+│ nginx (TLS, h2) 10.77.0.1:18444 ──────────────┼─      │                           │
+│  └ Tomcat 9     127.0.0.1:18480  Guacamole    │       │                           │
+│     └ guacd     127.0.0.1:18422               │       │                           │
+│                              salsab0 10.77.0.1│       │10.77.0.2 salsab1          │
+└───────────────────────────────────────────────┘       └───────────────────────────┘
+        down: netem + tbf on salsab0's egress     up: netem + tbf on salsab1's egress
+```
+
+Both products are on one side of the link and reach the targets on loopback, so nothing between
+a product and a target is shaped. The browser is on the other side and reaches both products
+over the same pair of devices. Salsa is `https://localhost:18443` and Guacamole
+`https://localhost:18444/guacamole/` to the browser, which resolves `localhost` to the link's
+far end (Chromium's `--host-resolver-rules`).
+
+## The shaped link
+
+**Real packets, end to end.** The link is a veth pair between two network namespaces. The
+browser's TCP connections and Salsa's QUIC (WebTransport) end in the products' own sockets:
+nothing relays them, so a lost packet is recovered by the two ends' own TCP or QUIC, and a full
+buffer is felt by the product's own congestion control. (A user-space forwarder such as `pasta`
+or `slirp4netns` would end each TCP connection itself and open another to the product, and what
+was measured across the link would then be the forwarder's TCP, not the product's. That is why
+the products are in a namespace too, rather than on the host with only the browser inside one.)
+
+**Shaping.** A qdisc shapes a device's egress only, so each direction has its own, on its own end
+of the pair. A shaped direction is
+
+```
+tc qdisc replace dev DEV root handle 1: netem delay 75ms 20ms loss random 1% rate 10gbit limit 100000
+tc qdisc replace dev DEV parent 1:1 handle 10: tbf rate 5000kbit burst 3028 limit 62500
+```
+
+- **netem** has the delay (half the profile's round trip each way), the jitter and the loss.
+  Each direction drops its own packets at random, so a round trip loses about twice the
+  profile's share. With jitter netem is also given a rate that no packet ever waits for
+  (10 Gbit/s): it then never sends a packet before the one ahead of it, where on its own it would
+  reorder them. So jitter here delays packets and never reorders them, and it raises the median
+  round trip a little (mobile's 150 ms measures about 165).
+- **tbf**, under it, is the bottleneck: a token bucket at the profile's rate, whose buffer is
+  counted in bytes, as a real link's is. It holds `queue_ms` of the rate (100 ms by default) and
+  at least eight full frames; the bucket itself is 4 ms of the rate and at least two frames. A
+  packet that finds the buffer full is dropped. (netem's own `rate` counts its queue in packets,
+  which drops a burst of small packets, keystrokes and acknowledgements, long before the same
+  bytes in large ones.)
+- **Segmentation offload is off** on both ends of the pair (`ethtool -K … tso off gso off gro
+  off`), so what is delayed, dropped and paced is a packet of the link's 1500-byte MTU, not a
+  64 kB bundle.
+- `replace` changes a live qdisc in place: `bench/run link PROFILE` during a session changes its
+  link under it. The `lan` profile removes both qdiscs.
+
+**The profiles** are `profiles.toml`, which says what each key means:
+
+| Profile | Round trip | Jitter | Loss, each way | Down | Up |
+|---|---|---|---|---|---|
+| `lan` | – | – | – | – | – |
+| `broadband` | 20 ms | – | – | 50 Mbit/s | 20 Mbit/s |
+| `transcontinental` | 120 ms | – | – | 20 Mbit/s | 10 Mbit/s |
+| `lossy-wifi` | 40 ms | 4 ms | 2 % | 20 Mbit/s | 10 Mbit/s |
+| `mobile` | 150 ms | 20 ms | 1 % | 5 Mbit/s | 1 Mbit/s |
+| `constrained` | 250 ms | – | – | 1 Mbit/s | 512 kbit/s |
+
+**Verified, not assumed.** `bench/run link --verify` puts each profile on the link and measures
+it with UDP datagrams across it (`linkprobe.py`), so that no transport's own recovery hides the
+link: 1000 echoes for the round trip (their median) and the loss, then a 4 s flood each way at
+1.5 times the profile's rate, the far end counting what arrives. A profile passes when the round
+trip is within 15 % + 3 ms over its own, each rate within 8 % (less the loss), and the loss
+within four standard errors of the expected share (`link.py`, `verdict`). It prints every
+measurement as JSON. On the machine this was built on, all six pass:
+
+| Profile | Round trip | Down | Up | Echoes lost |
+|---|---|---|---|---|
+| `lan` | 0.07 ms | – | – | 0 % |
+| `broadband` | 20.2 ms | 50 011 kbit/s | 19 999 kbit/s | 0 % |
+| `transcontinental` | 120.3 ms | 19 999 kbit/s | 9 999 kbit/s | 0 % |
+| `lossy-wifi` | 40.6 ms | 19 999 kbit/s | 9 999 kbit/s | 3.7 % (3.96 expected) |
+| `mobile` | 165.5 ms | 5 002 kbit/s | 997 kbit/s | 2.4 % (1.99 expected) |
+| `constrained` | 250.2 ms | 1 001 kbit/s | 512 kbit/s | 0 % |
+
+**Counting bytes.** The browser's end of the pair counts every byte the browser received and
+sent, on the browser's side of the shaping: a packet the link dropped is in neither. `bench/run
+bytes` prints the counters (`down_bytes`, `up_bytes`, and packets), and the rig reads them itself
+around a piece of work (`rig.mjs`, `linkCounters`). They are Ethernet frames: each packet's IP
+bytes and 14 of header. They count the whole browser, so one product is measured at a time.
+
+**Two ways to make the namespaces,** one topology:
+
+- `--netns unshare` (the default): no root. `unshare --user --map-root-user --net` makes the
+  products' namespace, and a second one inside it for the browser. Each namespace has a holder
+  process as its root (for `tc`) and one as this user (for everything else); `bench/run` enters
+  them with `nsenter`. Everything the bench starts is inside, and nothing listens on the host.
+- `--netns sudo` (the default with `--guacamole docker`): the same pair, made with `sudo ip`:
+  its products' end in the host's namespace, the browser's in a named namespace `salsa-bench`.
+  For a CI runner, where Docker's containers are on the host's network. The addresses, the
+  devices and the shaping are the same.
+
+## The targets
+
+Both products open the same three, on loopback.
+
+- **SSH:** an unprivileged OpenSSH `sshd` (`ssh/sshd_config`) that logs in as the user who runs
+  the bench. Every session is `ssh/session.sh`: bash with no profile, the prompt `bench$`, and a
+  home of its own, so both products draw the same terminal on any machine.
+- **VNC:** TigerVNC's `Xvnc` at 1280 × 800, 24 bits, with Xfce on it: its window manager
+  (compositing off), desktop and panel, and an `xfce4-terminal` window in the middle. Its size is
+  fixed (`-AcceptSetDesktopSize=0`).
+- **RDP:** [xrdp](https://www.xrdp.org/) 0.10 in front of a second, identical Xvnc desktop
+  (xrdp's `libvnc` backend), with no session manager: every connection goes straight to that one
+  desktop. **It is a Linux stand-in, not Windows.** What that means for the numbers:
+  - xrdp has TLS and no NLA, so neither product does a CredSSP handshake, and no Windows logon
+    runs: an open here is quicker than against Windows, for both.
+  - Both products negotiate the graphics pipeline with it (RDPEGFX 10.7 with Salsa, as xrdp's
+    log says for each connection). nixpkgs builds xrdp with no H.264 encoder, so it never sends
+    AVC; a Windows host sends none either unless it is set up to.
+  - xrdp checks no account without its session manager. It listens on loopback, inside the
+    bench's namespace.
+  - **xrdp can't change a session's size with Salsa.** Salsa asks an RDP host for the size its
+    session is shown at, and again when that changes. xrdp answers a change by closing and
+    reopening the graphics channel, and Salsa's session then keeps its old size. So the rig
+    never changes the size of a session that is open ("The browser rig", below).
+  - FreeRDP's shadow server, which Salsa's own tests use, was tried and left: on an idle desktop
+    it sent a full frame 30 times a second (9.8 MB in 4 s, by `salsa rdp probe`), which would
+    have been most of every byte count.
+
+One resolution for everything: the desktops, Guacamole's RDP connection and the browser's
+viewport are all 1280 × 800 (`settings.toml`, `[screen]`).
+
+## Salsa
+
+The release build of this checkout (`just release`; `--salsa` names another binary), run as an
+operator runs it:
+
+```
+salsa serve --listen 10.77.0.1:18443 --public-url https://localhost:18443 --state-dir … --config salsa.toml
+```
+
+- `salsa.toml` names the identity provider (`[oidc]`) and allows targets on loopback (`[dialer]
+  allow_loopback`), and nothing else. So everything else is Salsa's default: TLS with the
+  certificate it makes for itself, WebTransport (HTTP/3 over QUIC) on the same port's UDP, its
+  own choice of transport, codec and egress for each session, and every session recorded.
+- The identity provider is [Dex](https://dexidp.io/) with one person, `alice@example.test`
+  (password `password`), who has the role `bench`. The browser signs in through it as a person
+  does.
+- The targets are added with Salsa's CLI, as the operator's guide has it: `bench-ssh` (the host
+  key pinned; Salsa logs in with a certificate from its own CA, which the sshd trusts),
+  `bench-vnc` (the password in Salsa's vault) and `bench-rdp` (`--auth tls`, the certificate
+  pinned).
+
+`bench/run smoke` records which transport each of Salsa's sessions took (`webtransport` or
+`wss`), the egress its desktop came by (`v`, `rects`, `passthrough`, `stills`: the element's own
+`details`), and the codec of any video stream Salsa encoded for it, read from Salsa's own log
+(`video_streams`). Nothing in the rig names a codec.
+
+## Guacamole
+
+Guacamole 1.6.0, deployed as its manual says: `guacd`, the web application on Tomcat 9, and nginx
+in front, terminating TLS with HTTP/2 and proxying as the manual's "Proxying Guacamole" does
+(buffering off, the WebSocket upgrade passed on). Its sign-in is the manual's file
+authentication: `user-mapping.xml`, one user (`bench`, a random password), the three connections.
+No database and no extension.
+
+Two modes, which get the same generated files (`configs.py`; `test_configs.py` holds them to
+it):
+
+| | `--guacamole nix` | `--guacamole docker` |
+|---|---|---|
+| For | A machine without Docker | A CI runner; the published numbers |
+| guacd | nixpkgs' `guacamole-server` `1.6.0-unstable-2026-08-16`, a commit of Apache's repository after 1.6.0 that calls itself 1.6.1, built with FreeRDP 3.30.0 | Apache's `guacamole/guacd:1.6.0` (FreeRDP 2) |
+| Web application | Apache's `guacamole-1.6.0.war` on nixpkgs' Tomcat 9 and OpenJDK 21 | Apache's `guacamole/guacamole:1.6.0` |
+| nginx | nixpkgs' 1.30 | `nginx:1.30` |
+| Network | In the bench's namespace | The host's (`--network host`), so guacd reaches the targets on loopback and every address in the files is the same |
+| Link | `--netns unshare` or `sudo` | `--netns sudo` |
+
+`up` records the versions it ran in the state (`guacamole.versions`: the packages' in nix mode,
+the images' digests in docker mode).
+
+- **nix mode's guacd isn't 1.6.0 exactly.** nixpkgs packages a later commit, and lists it for
+  x86 only; the bench shell builds it on aarch64 too, unchanged. With nixpkgs' current FreeRDP
+  (3.32) it ends every RDP connection at an assertion: guacd sets up FreeRDP's GDI before it
+  connects, which FreeRDP stopped allowing in 3.31. So the bench shell builds it with FreeRDP
+  3.30.0 (`flake.nix`). Docker mode is Apache's own build, and the one to publish numbers from.
+- **Docker mode has not been run** where this was written (no Docker there). It is kept thin:
+  three `docker run` lines (`configs.py`, `docker_runs`) around the files nix mode runs on.
+
+## What is made the same, and what isn't
+
+Every choice made for a like-for-like picture is in `settings.toml`, and nowhere else:
+
+- **One screen size:** 1280 × 800 for the desktops, Guacamole's RDP connection (`width`,
+  `height`, `dpi` 96) and the browser's viewport.
+- **RDP wallpaper and themes:** Salsa asks an RDP host for both; Guacamole's defaults turn both
+  off. Guacamole's connection asks for them (`enable-wallpaper`, `enable-theming`). The stand-in
+  draws the same desktop either way; a Windows host would not.
+- **Recording:** Salsa records every session. Each of Guacamole's connections names a
+  `recording-path`, so it records every session too.
+
+Everything else is each product's default. What stays different, because it is each product's
+way:
+
+- **The SSH login:** Salsa logs in with a certificate from its CA, Guacamole with a private key
+  of its own (an unprivileged sshd can't check a password). Both pin the host's key (Guacamole's
+  `host-key`).
+- **The RDP certificate:** Salsa pins it. Guacamole checks a certificate against the machine's
+  authorities or not at all, so its connection has `ignore-cert`.
+- **Where the session is drawn:** Guacamole's session is its whole page. Salsa's is inside its
+  app, which has a sidebar and a title bar around it. The rig makes Salsa's page larger by
+  exactly that much, so that both sessions are 1280 × 800 page pixels (below).
+- **The certificates of the products themselves:** both are of their own making (Salsa's own,
+  and a self-signed one for nginx). The browser is told to trust each by its public key
+  (Chromium's `--ignore-certificate-errors-spki-list`), both alike; Salsa's WebTransport is
+  trusted by the certificate's hash besides, which Salsa's app does by itself for a certificate
+  of its own.
+
+## The browser rig
+
+`rig.mjs` is the browser's side, for `smoke.mjs` now and the measures later: Playwright's
+Chromium from `web/node_modules`, headless, in the browser's namespace.
+
+- **Signed in to both** (`signIn`): Salsa through Dex's form, Guacamole through its own.
+- **The certificates are trusted, not waved through** (`launchArgs`). A browser told to ignore a
+  certificate's errors (Playwright's `ignoreHTTPSErrors`) keeps nothing of that site in its HTTP
+  cache, so every open downloads the product's web client again: on the `mobile` profile that
+  made an open about 1 MB and 5 to 16 s in both products, against tens of kB and 1 to 3 s with
+  the cache a person's browser has.
+- **`open(context, cfg, product, protocol)`** opens a connection as a person does: the product's
+  home page in a page of its own, then a click on the connection. It returns the page, its
+  screencast, the session's region in the page, the time from the click to the first picture
+  (`frames.mjs`, `firstPicture`), and the link's bytes over the open.
+- **One remote pixel is one page pixel, in both** (`pageSizes`, `oneToOne`). Guacamole's pages
+  are 1280 × 800. Salsa's are larger by what its app puts around a session (measured at sign-in:
+  1368 × 888 with this build), so that its session's box is 1280 × 800 as it opens, and its RDP
+  desktop asks the host for the same 1280 × 800 that Guacamole's does, from its first connection.
+  No full screen is used: it would change the size mid-session, which xrdp can't follow (above).
+  So Salsa's pictures have its app around the session and Guacamole's don't; times and changes
+  are read in the session's region alone.
+- **Pictures** are DevTools' screencast of the page (`Screencast`: JPEG, every frame, each with
+  its time), read by `frames.mjs`, which knows nothing of either product: how much of a region
+  changed, when a first picture or a key's picture arrived, and whether a region shows a real
+  picture.
+- **A real picture, not "connected"** (`frames.mjs`, `realPicture`): a terminal must show its
+  prompt's glyphs on its background; a desktop must have at least 5 % of its region off its
+  commonest colour and at least 12 colours, which a black or one-colour screen has not.
+- **What the browser can do** (`capabilities`) is recorded with every run: WebTransport, and for
+  H.264, VP8, VP9, AV1 and H.265 whether WebCodecs says it decodes them, with a hardware decoder
+  or not, and whether one picture encoded by the browser's own encoder really decodes.
+- **Another browser:** `--browser-channel chrome` (a Playwright channel: Google Chrome, where it
+  is installed) or `--browser-executable PATH`. Playwright's Chromium is the default.
+
+## What `smoke` prints
+
+One JSON object: the browser and its capabilities, each product's page size, the link's profile
+and bytes, and `sessions`, six of them:
+
+```json
+{"product": "salsa", "protocol": "vnc", "target": "bench-vnc", "ok": true,
+ "connected": true, "settled": true, "first_picture_ms": 250,
+ "transport": "webtransport", "egress": "passthrough", "video_streams": [],
+ "display": {"width": 1280, "height": 800, "scale": 100},
+ "region": {"x": 72, "y": 72, "width": 1280, "height": 800}, "frame": {"width": 1368, "height": 888},
+ "picture": {"points": 256000, "content": 0.447, "colours": 111}, "real_picture": true, "one_to_one": true,
+ "open_bytes": {"down": 239678, "up": 11851, "seconds": 2.0},
+ "screenshot": "…/shots/20261223T180203Z-lan/salsa-vnc.png", "seconds": 3.9}
+```
+
+`ok` is `connected` (the product said so), `settled` (the picture stopped changing),
+`real_picture` and `one_to_one`. A screenshot of each page, the run's config and the summary are
+kept in the state directory's `shots/TIME-PROFILE/`. `first_picture_ms` here is one open with no
+warm-up: a sign that the rig works, not a measure.
+
+## The files
+
+- `run`: the tool. `configs.py`: every port, path, configuration file and script, as text.
+  `settings.toml`: the like-for-like choices. `link.py`, `profiles.toml`: the profiles and their
+  tc commands. `linkprobe.py`: the link's self-test.
+- `rig.mjs`, `frames.mjs`, `smoke.mjs`: the browser's side.
+- `test_configs.py`, `test_link.py` (the check `bench.unit`) and `frames.test.mjs`, `rig.test.mjs`
+  (`bench.frames`): the tests of everything that needs no namespace, server or browser.
+  `checks/bench/gate.sh` runs them; `just gate --only bench.unit` runs one.
+
+## The programs and their licences
+
+The bench dev shell adds these to the default one. They are run as programs by the benchmark, and
+nothing of them is linked into Salsa or shipped with it.
+
+| Program | What for | Licence |
+|---|---|---|
+| Apache Guacamole (`guacamole-server`, `guacamole-client`) | The product compared | Apache-2.0 |
+| Apache Tomcat 9 | Guacamole's web application | Apache-2.0 |
+| OpenJDK 21 | Tomcat | GPL-2.0 with the Classpath exception |
+| nginx | TLS in front of Guacamole | BSD-2-Clause |
+| FreeRDP 3.30.0 | guacd's RDP | Apache-2.0 |
+| xrdp | The RDP stand-in | Apache-2.0 |
+| Xfce (`xfwm4`, `xfdesktop`, `xfce4-panel`, `xfce4-terminal`, `xfconf`, `garcon`) | The desktops | GPL-2.0-or-later, LGPL-2.0-or-later |
+| ethtool | Segmentation offload off on the link | GPL-2.0 |
+
+And from the default shell: TigerVNC (GPL-2.0-or-later), OpenSSH (BSD), iproute2's `ip` and `tc`
+(GPL-2.0), util-linux's `unshare` and `nsenter` (GPL-2.0 and others), Dex (Apache-2.0), OpenSSL
+(Apache-2.0), Playwright (Apache-2.0) and its Chromium (BSD-3-Clause). Docker mode runs Apache's
+and nginx's own images. Google Chrome, when a run names it, is the runner's own copy, under
+Google's terms.
