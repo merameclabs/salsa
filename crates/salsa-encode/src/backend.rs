@@ -14,14 +14,20 @@ use salsa_ipc::picture::Rect;
 
 use crate::h264::H264;
 use crate::picture::{Geometry, I420, Memfd};
-use crate::shown::Shown;
+use crate::shown::{Sent, Shown, Shows};
 use crate::stream::StreamError;
+
+/// The coarsest QP. The streams' QPs are on one scale whatever the codec, H.264's: 0 to 51, the
+/// quantizer's step doubling every 6. The rate control's models ([`crate::cbr`],
+/// [`crate::constraint`]) count in it, and a backend of another codec maps it to its own
+/// quantizer by that rule: the QP whose step is its quantizer's.
+pub const MAX_QP: u8 = 51;
 
 /// What a rung's encoder is made with: the `Stream` gives them at each encode, and a backend
 /// makes its encoder from them when it has none.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
-    /// The QP floor: 0, raised by 8 at each access unit over the cap.
+    /// The QP floor ([`MAX_QP`]'s scale): 0, raised by 8 at each access unit over the cap.
     pub qp_floor: u8,
     /// The bitrate rule for the rung's picture, halved at `half_rate`, and no more than
     /// the edge's rate control asks. A change of it alone retargets the encoder as it
@@ -149,8 +155,64 @@ pub struct OpenH264Picture {
     h264: Option<H264>,
     /// None for a picture over [`crate::shown::MAX_PIXELS`], encoded whole.
     shown: Option<Shown>,
+    /// The decoder of its stream, which says what each access unit shows ([`crate::shown`]):
+    /// none before the first, nor after one that didn't decode until the next key frame.
+    decoder: Option<openh264::decoder::Decoder>,
     /// Its encoder was primed, and has made no access unit of the stream since.
     primed: bool,
+}
+
+impl OpenH264Picture {
+    /// An access unit went out: what it shows, decoded, for [`Shown::sent`]. One no later access
+    /// unit refers to isn't decoded: the next is coded against the reference before it.
+    fn sent(&mut self, au: &AccessUnit) {
+        let Some(shown) = self.shown.as_mut() else {
+            return;
+        };
+        if !au.key && (au.droppable || (!shown.has_reference() && self.decoder.is_none())) {
+            // The second: nothing to decode it against.
+            shown.sent(false, Sent::Unchanged, &self.i420);
+            return;
+        }
+        let geometry = self.i420.geometry;
+        let decoded = decode(&mut self.decoder, &au.data);
+        let shows = decoded.as_ref().map(|d| {
+            use openh264::formats::YUVSource;
+            let (width, height) = d.dimensions();
+            Shows {
+                y: d.y(),
+                u: d.u(),
+                v: d.v(),
+                strides: d.strides(),
+                width,
+                height,
+            }
+        });
+        let lost = shows.is_none_or(|s| {
+            (s.width, s.height)
+                != (
+                    usize::from(geometry.coded_width),
+                    usize::from(geometry.coded_height),
+                )
+        });
+        shown.sent(au.key, Sent::Shows(shows), &self.i420);
+        drop(decoded);
+        if lost {
+            // Its decoder missed a picture: what it decodes next isn't what the viewers show.
+            self.decoder = None;
+        }
+    }
+}
+
+/// Decodes `data` with `decoder`, made first if there is none.
+fn decode<'a>(
+    decoder: &'a mut Option<openh264::decoder::Decoder>,
+    data: &[u8],
+) -> Option<openh264::decoder::DecodedYUV<'a>> {
+    if decoder.is_none() {
+        *decoder = Some(openh264::decoder::Decoder::new().ok()?);
+    }
+    decoder.as_mut()?.decode(data).ok()?
 }
 
 impl Backend for OpenH264 {
@@ -171,6 +233,7 @@ impl Backend for OpenH264 {
             i420,
             h264: None,
             shown,
+            decoder: None,
             primed: false,
         })
     }
@@ -205,8 +268,12 @@ impl Picture for OpenH264Picture {
             return Ok(());
         }
         let au = encode_i420(&mut self.h264, &self.i420, settings, at_ms, true)?;
-        if let (Some(au), Some(shown)) = (au, self.shown.as_mut()) {
-            shown.prime(&au.data);
+        if let (Some(au), Some(_)) = (au, self.shown.as_ref()) {
+            // Decoded, so that the decoder is made and its memory touched before the stream's
+            // first access unit; no viewer is sent it, and no reference comes of it.
+            if decode(&mut self.decoder, &au.data).is_none() {
+                self.decoder = None;
+            }
         }
         self.primed = true;
         Ok(())
@@ -215,6 +282,7 @@ impl Picture for OpenH264Picture {
     fn drop_encoder(&mut self) {
         self.h264 = None;
         self.primed = false;
+        self.decoder = None;
         if let Some(shown) = self.shown.as_mut() {
             shown.reset();
         }
@@ -234,8 +302,8 @@ impl Picture for OpenH264Picture {
             _ => &self.i420,
         };
         let au = encode_i420(&mut self.h264, input, settings, at_ms, key)?;
-        if let (Some(au), Some(shown)) = (&au, self.shown.as_mut()) {
-            shown.sent(&au.data, au.key, &self.i420);
+        if let Some(au) = &au {
+            self.sent(au);
         }
         Ok(au)
     }
@@ -296,10 +364,7 @@ mod tests {
         assert!(!p.has_encoder());
         p.prime(&settings, 0).unwrap();
         assert!(p.has_encoder(), "made before any picture");
-        assert!(
-            p.shown.as_ref().unwrap().decoding(),
-            "its decoder made before any picture"
-        );
+        assert!(p.decoder.is_some(), "its decoder made before any picture");
         // A grey picture, as taken from the memfd.
         p.i420.y.fill(128);
         p.shown.as_mut().unwrap().damaged((0, 0, 64, 48));
@@ -317,5 +382,51 @@ mod tests {
         p.drop_encoder();
         let rebuilt = p.encode(&settings, 99, false).unwrap().unwrap();
         assert!(rebuilt.key, "a new encoder's first access unit");
+    }
+
+    /// An access unit that doesn't decode leaves no reference until the next key frame: its
+    /// decoder lost a picture, so what it decodes after it isn't what the viewers show.
+    #[test]
+    fn an_access_unit_that_doesnt_decode_leaves_no_reference_until_a_key_frame() {
+        let geometry = Geometry::of(64, 48);
+        let mut p = OpenH264.picture(Rung::Native, geometry).unwrap();
+        let settings = Settings {
+            qp_floor: 0,
+            bitrate: 1_000_000,
+            max_fps: 30.0,
+            layers: 1,
+            qp: None,
+        };
+        let mut h264 = None;
+        let mut au = |picture: &mut I420, at_ms: u64, key| {
+            for (i, y) in picture.y.iter_mut().enumerate() {
+                *y = (i as u64 * 7 + at_ms * 13) as u8;
+            }
+            encode_i420(&mut h264, picture, &settings, at_ms, key)
+                .unwrap()
+                .expect("an access unit")
+        };
+        let has = |p: &OpenH264Picture| p.shown.as_ref().unwrap().has_reference();
+        let idr = au(&mut p.i420, 0, true);
+        p.sent(&idr);
+        assert!(has(&p), "the key frame decoded");
+        // An access unit cut short.
+        let mut cut = au(&mut p.i420, 33, false);
+        cut.data.truncate(cut.data.len() / 2);
+        p.sent(&cut);
+        assert!(!has(&p));
+        assert!(p.decoder.is_none());
+        let next = au(&mut p.i420, 66, false);
+        p.sent(&next);
+        assert!(!has(&p), "no reference until the next key frame");
+        let idr = au(&mut p.i420, 99, true);
+        p.sent(&idr);
+        assert!(has(&p));
+        // One no later access unit refers to isn't decoded, and changes nothing.
+        let mut top = au(&mut p.i420, 132, false);
+        top.droppable = true;
+        top.data.truncate(4);
+        p.sent(&top);
+        assert!(has(&p));
     }
 }

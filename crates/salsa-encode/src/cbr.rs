@@ -266,7 +266,7 @@ fn scale(qp: u8) -> f64 {
 /// The least QP from `floor` to 51 at which `k_pixels` × 2^(-QP / 6) is within `target`.
 fn qp_for(k_pixels: f64, target: f64, floor: u8) -> u8 {
     let qp = (6.0 * (k_pixels / target).log2() - ROUNDING).ceil();
-    qp.clamp(f64::from(floor), 51.0) as u8
+    qp.clamp(f64::from(floor), f64::from(crate::backend::MAX_QP)) as u8
 }
 
 /// The QP that would have coded an access unit of `bytes` at `qp` in `target`: the model's, at
@@ -275,7 +275,7 @@ pub fn again(qp: u8, bytes: usize, target: f64) -> u8 {
     let more = (6.0 * (bytes as f64 / target).log2() - ROUNDING)
         .ceil()
         .max(1.0);
-    (f64::from(qp) + more).min(51.0) as u8
+    (f64::from(qp) + more).min(f64::from(crate::backend::MAX_QP)) as u8
 }
 
 #[cfg(test)]

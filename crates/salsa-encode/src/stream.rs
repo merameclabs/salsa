@@ -24,7 +24,7 @@ use salsa_ipc::encode::{FromEncode, Level, MAX_ACCESS_UNIT, Rung, VideoColor};
 use salsa_ipc::picture::{MAX_DAMAGE_RECTS, Rect};
 use tokio::time::Instant;
 
-use crate::backend::{Backend, Picture, Settings};
+use crate::backend::{Backend, MAX_QP, Picture, Settings};
 use crate::cbr::{self, Cbr, KEY_OVER, Kind};
 use crate::constraint::Constraint;
 use crate::look::Look;
@@ -921,12 +921,12 @@ fn encode<P: Picture>(
         }
         let size = au.data.len();
         if size > cap {
-            if r.qp_floor >= 51 {
+            if r.qp_floor >= MAX_QP {
                 return Err(StreamError::Encoder(format!(
-                    "an access unit of {size} bytes at QP 51"
+                    "an access unit of {size} bytes at QP {MAX_QP}"
                 )));
             }
-            r.qp_floor = (r.qp_floor + QP_STEP).min(51);
+            r.qp_floor = (r.qp_floor + QP_STEP).min(MAX_QP);
             tracing::warn!(
                 rung = r.rung.name(),
                 bytes = size,
@@ -936,7 +936,7 @@ fn encode<P: Picture>(
             qp = qp.map(|q| q.max(r.qp_floor));
         } else if let (Some(target), Some(q)) = (key_target, qp)
             && au.key
-            && q < 51
+            && q < MAX_QP
             && size as f64 > KEY_OVER * target
         {
             qp = Some(cbr::again(q, size, target));

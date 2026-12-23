@@ -1,23 +1,23 @@
-//! What the viewers show: OpenH264 is given only what
-//! changed. Its input is the stream's reference (its last access unit, decoded: the picture every
-//! viewer's decoder shows) wherever the picture hasn't changed since refinement last settled it,
-//! and the picture itself in the 16 × 16 blocks that did.
+//! What the viewers show: the encoder is given only what
+//! changed. Its input is the stream's reference (what its last access unit decodes to: the picture
+//! every viewer's decoder shows) wherever the picture hasn't changed since refinement last settled
+//! it, and the picture itself in the 16 × 16 blocks that did.
 //!
-//! Without it, OpenH264's rate control, which a desktop's small changes leave far under its
+//! Without it, an encoder's rate control, which a desktop's small changes leave far under its
 //! bitrate, lowers the QP to its floor, and at that QP an unchanged but noisy area (a wallpaper's
 //! gradient, dithered) never converges: every access unit, a typed key's or a refinement of a
-//! still picture, coded the same residual again. On the Guacamole pair's Xfce desktop that was
-//! about 2.2 kB an access unit, where the key's own change takes about 100 bytes; given the
-//! reference there, the encoder has nothing to code and skips those blocks. The picture viewers
-//! see is the same: refinement still sharpens every block that changed, until the stream ends it
-//! ([`crate::stream::Refine`]), and a key frame is encoded from the picture whole.
+//! still picture, coded the same residual again. With OpenH264, on the Guacamole pair's Xfce
+//! desktop that was about 2.2 kB an access unit, where the key's own change takes about 100
+//! bytes; given the reference there, the encoder has nothing to code and skips those blocks. The
+//! picture viewers see is the same: refinement still sharpens every block that changed, until the
+//! stream ends it ([`crate::stream::Refine`]), and a key frame is encoded from the picture whole.
 //!
 //! Nor is a picture refined that needs none: once every changed block decodes within
 //! [`GOOD_MSE`] of the picture, the blocks are settled at once. A typed key, which the rate
 //! control's low QP codes nearly losslessly, is then one access unit, not two.
-
-use openh264::decoder::Decoder;
-use openh264::formats::YUVSource;
+//!
+//! What an access unit decodes to is its backend's to say ([`Shows`]): an encoder's own
+//! reconstruction of it, or a decoder's picture of it.
 
 use crate::picture::{Geometry, I420, damage_area};
 
@@ -39,6 +39,30 @@ pub fn applies(geometry: &Geometry) -> bool {
 /// samples together: 48 dB) needs no refinement.
 pub const GOOD_MSE: u64 = 1;
 
+/// What an access unit decodes to: the planes of a 4:2:0 picture, each row `stride` bytes apart.
+#[derive(Clone, Copy)]
+pub struct Shows<'a> {
+    pub y: &'a [u8],
+    pub u: &'a [u8],
+    pub v: &'a [u8],
+    /// The rows' strides: Y's, U's and V's.
+    pub strides: (usize, usize, usize),
+    /// The picture's size, which is the geometry's coded size.
+    pub width: usize,
+    pub height: usize,
+}
+
+/// What an access unit that went out did to the picture later ones are coded against.
+pub enum Sent<'a> {
+    /// Nothing: no later access unit refers to it (the watch rung's top layer), so the next is
+    /// coded against the reference before it, as a viewer that drops it decodes; or there was
+    /// nothing to decode it against.
+    Unchanged,
+    /// It is the reference now, and decodes to this; `None` when its backend can't say (its
+    /// decoder lost a picture): then there is no reference until the next key frame's.
+    Shows(Option<Shows<'a>>),
+}
+
 /// The reference, the encoder's input made from it, and which blocks changed.
 pub struct Shown {
     geometry: Geometry,
@@ -46,7 +70,6 @@ pub struct Shown {
     /// reference only while `reference` is true.
     input: I420,
     reference: bool,
-    decoder: Option<Decoder>,
     /// Blocks across and down.
     across: usize,
     down: usize,
@@ -62,7 +85,6 @@ impl Shown {
             geometry,
             input: I420::with_color(geometry, picture.color, false),
             reference: false,
-            decoder: None,
             across,
             down,
             changed: vec![true; across * down],
@@ -133,51 +155,29 @@ impl Shown {
         &self.input
     }
 
-    /// An access unit of `picture` went out: it is decoded, and becomes the reference (unless no
-    /// later one refers to it: then it changes nothing). A key
-    /// frame's every block is changed, for refinement to sharpen. When every changed block
+    /// An access unit of `picture` went out, and `sent` says what it decodes to: that becomes
+    /// the reference ([`Sent::Shows`]), unless no later one refers to it ([`Sent::Unchanged`]). A
+    /// key frame's every block is changed, for refinement to sharpen. When every changed block
     /// decodes within [`GOOD_MSE`] of the picture, they are settled. Should it not decode to a
     /// picture of the geometry's size (it always does), there is no reference until the next key
     /// frame, and each input is the picture whole, as before this module.
-    pub fn sent(&mut self, data: &[u8], key: bool, picture: &I420) {
+    pub fn sent(&mut self, key: bool, sent: Sent<'_>, picture: &I420) {
         if key {
-            // A key frame starts the stream afresh, as for a viewer's joining decoder: an IDR
-            // refers to nothing before it, so the decoder that has its memory already decodes it.
+            // A key frame starts the stream afresh, as for a viewer's joining decoder.
             self.changed.fill(true);
         }
-        if !key && !self.reference && self.decoder.is_none() {
-            // Nothing to decode it against.
+        let Sent::Shows(shows) = sent else {
             return;
-        }
-        if !key && salsa_h264::nal::droppable(data) {
-            // The watch rung's upper layer: no access unit refers to it, so the next
-            // is coded against the reference before it, as a viewer that drops it decodes.
-            return;
-        }
-        self.reference = self.decode(data).is_some();
-        if !self.reference {
-            // Its decoder missed a picture: what it decodes next isn't what the viewers show.
-            self.decoder = None;
-        }
+        };
+        self.reference = shows.is_some_and(|shows| self.take(shows));
         if self.reference && self.all_good(picture) {
             self.settled();
         }
     }
 
-    /// The access unit of a primed encoder ([`crate::backend::Picture::prime`]), which no viewer
-    /// is sent: decoded, so that the decoder is made and its memory touched before the stream's
-    /// first access unit. No reference comes of it.
-    pub fn prime(&mut self, data: &[u8]) {
-        if self.decode(data).is_none() {
-            self.decoder = None;
-        }
-        self.reference = false;
-    }
-
-    /// Whether it has a decoder of the stream.
-    #[cfg(test)]
-    pub(crate) fn decoding(&self) -> bool {
-        self.decoder.is_some()
+    /// Whether there is a reference: the last access unit that is one decoded.
+    pub fn has_reference(&self) -> bool {
+        self.reference
     }
 
     /// Whether refinement would sharpen anything: a block changed since it was settled.
@@ -226,32 +226,36 @@ impl Shown {
     /// No encoder: its next access unit is a key frame, and until it there is no reference.
     pub fn reset(&mut self) {
         self.reference = false;
-        self.decoder = None;
         self.changed.fill(true);
     }
 
-    fn decode(&mut self, data: &[u8]) -> Option<()> {
-        if self.decoder.is_none() {
-            self.decoder = Some(Decoder::new().ok()?);
-        }
-        let decoded = self.decoder.as_mut()?.decode(data).ok()??;
+    /// Copies what an access unit decodes to into the input; false if it isn't a picture of the
+    /// geometry's size.
+    fn take(&mut self, shows: Shows<'_>) -> bool {
         let (cw, ch) = (
             usize::from(self.geometry.coded_width),
             usize::from(self.geometry.coded_height),
         );
-        if decoded.dimensions() != (cw, ch) {
-            return None;
-        }
-        let (sy, su, sv) = decoded.strides();
-        for y in 0..ch {
-            self.input.y[y * cw..(y + 1) * cw].copy_from_slice(&decoded.y()[y * sy..y * sy + cw]);
-        }
+        let (sy, su, sv) = shows.strides;
         let c = cw / 2;
-        for y in 0..ch / 2 {
-            self.input.u[y * c..(y + 1) * c].copy_from_slice(&decoded.u()[y * su..y * su + c]);
-            self.input.v[y * c..(y + 1) * c].copy_from_slice(&decoded.v()[y * sv..y * sv + c]);
+        let rows = |plane: &[u8], stride: usize, w: usize, h: usize| {
+            stride >= w && h > 0 && plane.len() >= (h - 1) * stride + w
+        };
+        if (shows.width, shows.height) != (cw, ch)
+            || !rows(shows.y, sy, cw, ch)
+            || !rows(shows.u, su, c, ch / 2)
+            || !rows(shows.v, sv, c, ch / 2)
+        {
+            return false;
         }
-        Some(())
+        for y in 0..ch {
+            self.input.y[y * cw..(y + 1) * cw].copy_from_slice(&shows.y[y * sy..y * sy + cw]);
+        }
+        for y in 0..ch / 2 {
+            self.input.u[y * c..(y + 1) * c].copy_from_slice(&shows.u[y * su..y * su + c]);
+            self.input.v[y * c..(y + 1) * c].copy_from_slice(&shows.v[y * sv..y * sv + c]);
+        }
+        true
     }
 }
 
@@ -305,6 +309,22 @@ mod tests {
         assert!(!applies(&fit(2560, 1602, Rung::Native)));
     }
 
+    /// What `picture` decodes to when it is coded exactly.
+    fn shows(picture: &I420) -> Shows<'_> {
+        let (w, h) = (
+            usize::from(picture.geometry.coded_width),
+            usize::from(picture.geometry.coded_height),
+        );
+        Shows {
+            y: &picture.y,
+            u: &picture.u,
+            v: &picture.v,
+            strides: (w, w / 2, w / 2),
+            width: w,
+            height: h,
+        }
+    }
+
     #[test]
     fn without_a_reference_the_input_is_the_picture() {
         let g = Geometry::fit(64, 48, Rung::Native.fit_box());
@@ -312,51 +332,55 @@ mod tests {
         let mut s = Shown::new(g, &picture);
         assert!(std::ptr::eq(s.input(&picture), &picture));
         // An access unit that doesn't decode leaves none.
-        s.sent(&[0, 0, 0, 1, 0x65, 0, 0], true, &picture);
+        s.sent(true, Sent::Shows(None), &picture);
         assert!(std::ptr::eq(s.input(&picture), &picture));
+        assert!(!s.has_reference());
         assert_eq!(s.changed(), 12, "a key frame's every block is changed");
+        // Nor does one of another size.
+        let other = I420::new(Geometry::fit(32, 48, Rung::Native.fit_box()));
+        s.sent(true, Sent::Shows(Some(shows(&other))), &picture);
+        assert!(!s.has_reference());
     }
 
     #[test]
-    fn an_access_unit_that_doesnt_decode_leaves_no_reference_until_a_key_frame() {
+    fn the_reference_is_what_the_last_reference_access_unit_shows() {
         let g = Geometry::fit(64, 48, Rung::Native.fit_box());
         let mut picture = I420::new(g);
-        let settings = crate::backend::Settings {
-            qp_floor: 0,
-            bitrate: 1_000_000,
-            max_fps: 30.0,
-            layers: 1,
-            qp: None,
-        };
-        let mut h264 = None;
-        let mut au = |picture: &mut I420, at_ms: u64, key| {
-            for (i, y) in picture.y.iter_mut().enumerate() {
-                *y = (i as u64 * 7 + at_ms * 13) as u8;
-            }
-            crate::backend::encode_i420(&mut h264, picture, &settings, at_ms, key)
-                .unwrap()
-                .expect("an access unit")
-        };
+        picture.y.fill(100);
         let mut s = Shown::new(g, &picture);
-        let idr = au(&mut picture, 0, true);
-        s.sent(&idr.data, true, &picture);
-        assert!(
-            !std::ptr::eq(s.input(&picture), &picture),
-            "the key frame decoded"
-        );
-        // An access unit cut short: the decoder lost its picture, so what it decodes after it
-        // isn't what the viewers show.
-        let p = au(&mut picture, 33, false);
-        s.sent(&p.data[..p.data.len() / 2], false, &picture);
+        // A key frame that decodes to the picture exactly: a reference, and nothing to refine.
+        s.sent(true, Sent::Shows(Some(shows(&picture))), &picture);
+        assert!(s.has_reference());
+        assert!(!s.refining(), "every block within the bar: settled");
+        // A block changes: the input is the reference with that block of the picture.
+        let before = picture.y.clone();
+        picture.y[..16].fill(30);
+        s.damaged((0, 0, 16, 1));
+        assert_eq!(s.changed(), 1);
+        let mut coarse = I420::new(g);
+        coarse.y.copy_from_slice(&before);
+        let input = s.input(&picture);
+        assert_eq!(input.y[..16], [30; 16]);
+        assert_eq!(input.y[16..], before[16..]);
+        // Its access unit decodes coarsely: the block stays changed, for refinement.
+        coarse.y[..16].fill(40);
+        s.sent(false, Sent::Shows(Some(shows(&coarse))), &picture);
+        assert!(s.refining());
+        // One no later access unit refers to changes nothing, whatever it shows.
+        s.sent(false, Sent::Unchanged, &picture);
+        assert!(s.has_reference() && s.refining());
+        assert_eq!(s.input(&picture).y[..16], [30; 16]);
+        // A refinement that decodes within the bar settles it.
+        s.sent(false, Sent::Shows(Some(shows(&picture))), &picture);
+        assert!(!s.refining());
+        // One its backend can't say the picture of leaves no reference until a key frame's.
+        s.sent(false, Sent::Shows(None), &picture);
         assert!(std::ptr::eq(s.input(&picture), &picture));
-        let p = au(&mut picture, 66, false);
-        s.sent(&p.data, false, &picture);
-        assert!(
-            std::ptr::eq(s.input(&picture), &picture),
-            "no reference until the next key frame"
-        );
-        let idr = au(&mut picture, 99, true);
-        s.sent(&idr.data, true, &picture);
-        assert!(!std::ptr::eq(s.input(&picture), &picture));
+        s.sent(false, Sent::Unchanged, &picture);
+        assert!(!s.has_reference());
+        s.sent(true, Sent::Shows(Some(shows(&picture))), &picture);
+        assert!(s.has_reference());
+        s.reset();
+        assert!(!s.has_reference() && s.refining());
     }
 }
