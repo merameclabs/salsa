@@ -572,6 +572,15 @@ distributes. Check what applies to you before you distribute builds of Salsa, se
 or probe with `--profile video`; for your own use, `?egress=rects` needs no H.264 at all, and the
 Text profile (the default) asks no RDP host for any.
 
+Two more paths make H.264: `salsa recording export --format mp4` (and the recording's video in the
+app) encodes a desktop's recording with the same OpenH264 encoder; and with `[gpu]`, V's H.264 is
+NVENC's, encoded in NVIDIA's driver (the note under "GPU encoding" below says what Salsa ships of
+that).
+And one codec Salsa relays without holding any code for it: a Windows host's AAC sound goes to a
+browser that decodes AAC as the host sent it, and into that session's recording and its MP4, with
+no AAC encoder or decoder in Salsa. A host or a browser without AAC gets Opus, which Salsa encodes
+with libopus.
+
 ## RDP desktops
 
 Salsa opens RDP desktops too: click an `rdp` target, and its desktop is in the page. The session's
