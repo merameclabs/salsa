@@ -38,3 +38,6 @@ __pycache__/
 
 # A private lab's tooling, kept out of the repository.
 /tools/lab/
+
+# The benchmark's state (bench/)
+/.bench/
