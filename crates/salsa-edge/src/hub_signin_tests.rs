@@ -137,6 +137,79 @@ async fn the_held_open_goes_on_after_a_drawn_picture_shows_no_refusal() {
     assert_eq!(ch16(&take(&mut conn)), encoded(&frame(4)));
 }
 
+/// A host whose picture can't be xrdp's own (`Desktop`): the open goes on at once, with the
+/// stream kept since, and waits for no `SETTLE`. A `Desktop` after the open, or `XrdpLog` after
+/// it, changes nothing.
+#[tokio::test(start_paused = true)]
+async fn the_held_open_goes_on_at_once_at_a_picture_that_is_not_xrdps_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut conn, link) = Conn::new();
+    let (played, _controller, _frame_rx) =
+        tls_desktop(state.audit.clone(), Egress::Passthrough, link, false);
+    send(&played, Event::Message(FromAdapter::Opened)).await;
+    display(&played, &start()).await;
+    // xrdp's screen while it logs on: held.
+    done(&played, 1).await;
+    assert!(take(&mut conn).is_empty());
+    // The desktop: told before its `Done`, and the opener hears `Opened` with no time passed.
+    display(&played, &frame(2)).await;
+    assert!(take(&mut conn).is_empty(), "held until salsa frame tells");
+    send(&played, Event::Frame(FromFrame::Desktop)).await;
+    let events = take(&mut conn);
+    assert!(
+        matches!(events.first(), Some(ConnEvent::Opened)),
+        "{events:?}"
+    );
+    let mut kept = encoded(&start());
+    kept.extend(encoded(&frame(2)));
+    assert_eq!(ch16(&events), kept, "the kept stream, in order");
+    assert!(audited(&state).await.contains(&"session.opened".to_owned()));
+    done(&played, 2).await;
+    display(&played, &frame(3)).await;
+    assert_eq!(ch16(&take(&mut conn)), encoded(&frame(3)));
+    // Told again, a `Drawn`, or xrdp's window after the open: the session's own picture.
+    send(&played, Event::Frame(FromFrame::Desktop)).await;
+    send(&played, Event::Frame(FromFrame::Drawn)).await;
+    send(&played, Event::Frame(FromFrame::XrdpLog)).await;
+    tokio::time::sleep(MOST * 2).await;
+    settle(&played.hub).await;
+    display(&played, &frame(4)).await;
+    let events = take(&mut conn);
+    assert_eq!(ch16(&events), encoded(&frame(4)), "{events:?}");
+}
+
+/// A refusal is still a refusal where the log window's first part counted as drawn and no
+/// `Desktop` came: `XrdpLog` within `SETTLE` fails the open, as before. And a `Desktop` that no
+/// open is held for (a target that isn't tls) does nothing.
+#[tokio::test(start_paused = true)]
+async fn a_picture_that_may_be_xrdps_own_still_waits_for_its_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut conn, link) = Conn::new();
+    let (played, _controller, _frame_rx) =
+        tls_desktop(state.audit.clone(), Egress::Passthrough, link, false);
+    send(&played, Event::Message(FromAdapter::Opened)).await;
+    display(&played, &start()).await;
+    done(&played, 1).await;
+    display(&played, &frame(2)).await;
+    send(&played, Event::Frame(FromFrame::Drawn)).await;
+    done(&played, 2).await;
+    tokio::time::sleep(SETTLE / 2).await;
+    settle(&played.hub).await;
+    assert!(take(&mut conn).is_empty(), "held for the refusal");
+    send(&played, Event::Frame(FromFrame::XrdpLog)).await;
+    let events = take(&mut conn);
+    assert!(
+        matches!(
+            events.as_slice(),
+            [ConnEvent::OpenFailed(code, None)] if code == "auth_failed"
+        ),
+        "{events:?}"
+    );
+    assert!(!audited(&state).await.contains(&"session.opened".to_owned()));
+}
+
 /// A host that draws no desktop opens at `MOST`, as before the hold.
 #[tokio::test(start_paused = true)]
 async fn a_held_open_goes_on_at_the_most() {

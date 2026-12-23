@@ -3,8 +3,9 @@
 //! when that fails. Its own window manager draws its "Connection Log" window over its plain
 //! background instead, and waits for a person to read it. The edge asks no one: `salsa frame`
 //! tells it when a picture shows that window ([`log_window`]), and the edge ends a tls target's
-//! open `auth_failed` while it holds it; and when a picture is first more than a plain screen
-//! ([`drawn`]), after which the open goes on.
+//! open `auth_failed` while it holds it; when a picture is first more than a plain screen
+//! ([`drawn`]), after which the open goes on if no refusal follows; and when a picture can't be
+//! xrdp's own at all ([`desktop`]), at which the open goes on at once.
 //!
 //! The window is xrdp's `xrdp_wm_show_log`: at 10, 10 of the primary monitor (2, 2 on a screen
 //! too small for it), 400 × 400 unless xrdp scales it, drawn by `xrdp_bitmap_invalidate` as a
@@ -31,6 +32,40 @@ const TITLE: std::ops::RangeInclusive<usize> = 8..=64;
 /// one with no refusal.
 pub fn drawn((most, whole): (usize, usize)) -> bool {
     whole > 0 && most * 20 < whole * 19
+}
+
+/// How far inside the screen's top and left edges xrdp's log window begins, at the least
+/// ([`PLACES`]): the rows above and the columns left of it are xrdp's background.
+const EDGE: usize = 2;
+/// The most pixels of the edges that may differ from their commonest colour in a picture that
+/// can still be xrdp's own: a stray pixel or two, as xrdp 0.10 leaves on its plain screen.
+const STRAY: usize = 8;
+
+/// Whether `picture` can't be xrdp's own screen, with or without its log window, whole or
+/// drawn in part: xrdp draws its screen one colour and its log window from [`PLACES`] in, so the
+/// screen's top [`EDGE`] rows and left [`EDGE`] columns are one colour whatever it has drawn
+/// of the window so far. A picture whose edges have more than [`STRAY`] pixels of another colour
+/// is a desktop the host drew: its wallpaper, a panel, a window at the edge. A desktop whose
+/// edges are one colour isn't told apart here, and waits as before ([`drawn`]).
+pub fn desktop(picture: &Surface) -> bool {
+    let (w, h) = (usize::from(picture.width), usize::from(picture.height));
+    if w <= EDGE || h <= EDGE {
+        return false;
+    }
+    // The edges' pixels: the top rows whole, then the left columns under them.
+    let edges = (0..EDGE)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .chain((EDGE..h).flat_map(|y| (0..EDGE).map(move |x| (x, y))));
+    let mut colours: std::collections::HashMap<[u8; 3], usize> = std::collections::HashMap::new();
+    let mut total = 0usize;
+    for (x, y) in edges {
+        if let Some(colour) = at(picture, x, y) {
+            *colours.entry(colour).or_default() += 1;
+            total += 1;
+        }
+    }
+    let commonest = colours.values().copied().max().unwrap_or(0);
+    total - commonest > STRAY
 }
 
 /// Whether `picture` shows xrdp's Connection Log window, whole.
@@ -229,6 +264,62 @@ mod tests {
         }
         // The same host with the right password: its Xfce desktop's top left.
         assert!(!log_window(&saved("desktop-0.9.png")));
+    }
+
+    /// A picture that can't be xrdp's own: its edges have more than one colour. xrdp's plain
+    /// screen (0.10's with its stray pixel, wherever), its log window whole or drawn in part, at
+    /// either place, and a screen smaller than the window all keep the edges one colour.
+    #[test]
+    fn a_desktop_is_told_from_xrdps_own_screen_by_its_edges() {
+        // xrdp's own: plain, with strays, and with the window at each stage of being drawn.
+        let mut p = surface(1280, 800, SCREEN);
+        assert!(!desktop(&p));
+        fill(&mut p, 374, 3, 1, 1, BLUE);
+        fill(&mut p, 0, 0, 1, 1, BLUE);
+        fill(&mut p, 1279, 1, 2, 1, WHITE);
+        assert!(!desktop(&p), "strays");
+        for part in [40, 200, 400] {
+            let mut p = surface(1280, 800, SCREEN);
+            draw(&mut p, 10, 10, 400, 400, 18);
+            fill(&mut p, 0, 10 + part, 1280, 800, SCREEN);
+            assert!(!desktop(&p), "the window's first {part} rows");
+        }
+        let mut p = surface(320, 240, SCREEN);
+        draw(&mut p, 2, 2, 316, 236, 18);
+        assert!(!desktop(&p), "a small screen's window, at 2, 2");
+        let mut p = surface(1920, 1080, SCREEN);
+        draw(&mut p, 10, 10, 600, 600, 26);
+        assert!(!desktop(&p), "scaled");
+        for name in ["refused-0.9.png", "refused-0.10.png"] {
+            assert!(!desktop(&saved(name)), "{name}");
+        }
+        // A desktop: a panel along the top, a wallpaper that isn't one colour, a window at the
+        // left edge; and the lab's Xfce desktop.
+        let mut p = surface(1280, 800, SCREEN);
+        fill(&mut p, 0, 0, 1280, 24, DARK);
+        assert!(
+            desktop(&p),
+            "a panel along the top, over the wallpaper's left edge"
+        );
+        let mut p = surface(1280, 800, SCREEN);
+        for y in 0..800 {
+            fill(&mut p, 0, y, 1280, 1, [0, (y / 4) as u8, 0x57]);
+        }
+        assert!(desktop(&p), "a wallpaper that isn't one colour");
+        let mut p = surface(1280, 800, SCREEN);
+        fill(&mut p, 0, 300, 200, 200, WHITE);
+        assert!(desktop(&p), "a window at the left edge");
+        assert!(desktop(&saved("desktop-0.9.png")));
+        // A desktop of one colour at its edges isn't told apart: it waits, as before.
+        let mut p = surface(1280, 800, SCREEN);
+        fill(&mut p, 400, 300, 480, 200, WHITE);
+        assert!(!desktop(&p));
+        // All of one colour but the corner: still one colour.
+        let mut p = surface(1280, 800, SCREEN);
+        fill(&mut p, 0, 0, 2, 2, WHITE);
+        assert!(!desktop(&p));
+        // Nothing to read.
+        assert!(!desktop(&surface(2, 2, SCREEN)));
     }
 
     #[test]

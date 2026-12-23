@@ -3910,8 +3910,9 @@ mod tests {
         // screens greyed: Observation.inks and Typing::Before's field (12). What is around a
         // secret's ink, laid out alike on another page: Laid.marks (13). A typed secret's echo
         // found again between the agent's screens: FromFrame::Greyed (14). The audit track's
-        // codec: AuditSample::Size.codec (15).
-        assert_eq!(frame::FRAME_IPC_VERSION, 15);
+        // codec: AuditSample::Size.codec (15). A picture that can't be xrdp's own screen:
+        // FromFrame::Desktop (16).
+        assert_eq!(frame::FRAME_IPC_VERSION, 16);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
         assert_eq!(encode::ENCODE_IPC_VERSION, 7);

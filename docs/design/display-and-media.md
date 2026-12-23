@@ -104,9 +104,13 @@ validates each command before forwarding it.
 > `Opened` is held by the edge, its display stream going to `salsa frame` alone, until its picture
 > tells: `salsa frame` finds xrdp's log window by how its toolkit draws it (at 10, 10, its edges'
 > lines, its title bar: never by its colours, which are xrdp.ini's) and says `XrdpLog`, and the open
-> fails `auth_failed`, with no session audited; a picture more than a plain screen (`Drawn`: under
+> fails `auth_failed`, with no session audited. A picture that can't be xrdp's own opens it at
+> once (`Desktop`: xrdp's screen, with its log window or without, whole or drawn in part, is one
+> colour along the screen's top two rows and left two columns, and this picture isn't: a wallpaper,
+> a panel, a window at the edge); so does a picture more than a plain screen (`Drawn`: under
 > 95% of its whole tiles alike, where xrdp's own while it logs on is plain) with no refusal for 1 s,
-> or 20 s whatever came, opens it, and the stream kept goes to the viewers. A lean tls target opens full, as a legacy host's does: only
+> which is the wait of a desktop whose edges are one colour, and 20 s whatever came. Then the
+> stream kept goes to the viewers. A lean tls target opens full, as a legacy host's does: only
 > `salsa frame` tells the refusal.
 > `salsa rdp probe` ends `auth_failed` when its picture is that window.
 - **GFX DVC:** reassembled and ZGFX-decompressed at the gateway. ZGFX keeps about 2.5 MB of

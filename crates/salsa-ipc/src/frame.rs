@@ -24,8 +24,9 @@ use crate::picture::Rect;
 /// [`ToFrame::Checkpoints`] and [`FromFrame::Checkpoint`]; version 12
 /// [`Observation::inks`], and [`Typing::Before`]'s field; version 13 (a
 /// type_secret's ink greys a field of another page laid out like its form) [`Laid::marks`];
-/// version 14 [`FromFrame::Greyed`]; version 15 [`AuditSample::Size`]'s `codec`.
-pub const FRAME_IPC_VERSION: u32 = 15;
+/// version 14 [`FromFrame::Greyed`]; version 15 [`AuditSample::Size`]'s `codec`; version 16 (a
+/// tls target's open doesn't wait where the picture can't be xrdp's own) [`FromFrame::Desktop`].
+pub const FRAME_IPC_VERSION: u32 = 16;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
 /// picture.
@@ -701,6 +702,13 @@ pub enum FromFrame {
     /// for are those of the last observation with an image, and what a typing drew since
     /// ([`TileHashes::inks`]). Looked for again as the picture changes, at most 10 times a second.
     Greyed { inks: Vec<Rect> },
+    /// A composed picture can't be xrdp's own screen: neither its plain screen while it logs on
+    /// nor its Connection Log window, whole or in part, which lies inside the screen's top and
+    /// left edges with xrdp's one background colour around it. Here those edges have more than
+    /// one colour: the host draws a desktop of its own, so its sign-in wasn't refused. Sent once,
+    /// before the picture's `Done`; never for a picture that sent `XrdpLog`. A desktop whose
+    /// edges are one colour sends only `Drawn`.
+    Desktop,
 }
 
 /// The largest checkpoint part `salsa frame` sends: a record's largest payload
@@ -742,6 +750,7 @@ impl std::fmt::Debug for FromFrame {
                 .field("bytes", &p.len())
                 .finish(),
             Self::Greyed { inks } => f.debug_struct("Greyed").field("inks", inks).finish(),
+            Self::Desktop => f.write_str("Desktop"),
         }
     }
 }
