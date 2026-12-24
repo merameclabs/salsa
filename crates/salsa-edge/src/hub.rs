@@ -1114,8 +1114,9 @@ pub(crate) fn open_served(
     Ok((egress, lean))
 }
 
-/// The longest a connection's handshake may take (its `Challenge` to its `Proof`: a round trip
-/// and a signature) on a LAN.
+/// The longest round trip of a LAN's link, as the edge measures one of a connection: its TLS
+/// handshake's or its QUIC path's, or its `Challenge` to its `Proof` (a round trip and a
+/// signature) where that order is a round trip (`swp::Conn::on_lan`).
 pub(crate) const LAN_HANDSHAKE: Duration = Duration::from_millis(12);
 
 /// Whether a `full` rdp session's opener that asked for passthrough is served V instead: its

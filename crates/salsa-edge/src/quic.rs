@@ -111,6 +111,14 @@ pub(crate) struct QuicPath {
     pub(crate) congestion_events: AtomicU64,
 }
 
+impl QuicPath {
+    /// The path's round trip as quinn last smoothed it; none before it was first read.
+    pub(crate) fn trip(&self) -> Option<Duration> {
+        let srtt_us = self.srtt_us.load(Ordering::Relaxed);
+        (srtt_us > 0).then(|| Duration::from_micros(srtt_us))
+    }
+}
+
 impl Default for QuicPath {
     fn default() -> Self {
         Self {
