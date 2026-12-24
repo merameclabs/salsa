@@ -55,7 +55,11 @@ CVE policy can still force-cycle old ones (`security.md` §11).
 - Stateless-reset and token keys are derived from a node secret, so they survive edge restarts.
 - A 1 s application heartbeat.
 
-**Congestion control:** Cubic with pacing. BBRv3, with app-limited ProbeRTT exemptions, is
+**Congestion control:** Cubic with pacing, from an initial window of 32,000 bytes (quinn's own
+is 12,000): a desktop's first picture is larger than ten packets, and an opener on a long link
+otherwise waits a round trip or more for the rest of it. On a slow link with a short queue the
+larger start costs one overrun (`crates/salsa-edge/src/quic.rs`, `INITIAL_WINDOW`, has what was
+measured). BBRv3, with app-limited ProbeRTT exemptions, is
 compared in S3. quinn's BBR is experimental BBRv1.
 
 ## 3. WSS

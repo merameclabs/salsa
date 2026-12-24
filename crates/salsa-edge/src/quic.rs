@@ -62,6 +62,18 @@ const CERT_LOOK_EVERY: Duration = Duration::from_secs(600);
 /// How long a refused client may take to close its connection, before the edge does.
 const REFUSAL_LINGER: Duration = Duration::from_millis(500);
 
+/// The congestion window a connection starts with, in bytes: what the edge may send in a
+/// session's first round trip, paced. quinn's own start is 12,000 (ten packets), which a
+/// desktop's first picture doesn't fit in: an opener on a 120 ms link then waited one more round
+/// trip for a video stream's first access unit (about 29 kB), and two or three for a relayed RDP
+/// desktop (about 120 kB). Measured through a shaped link at 12, 24, 32, 40 and 64 thousand:
+/// from 24 up, a first picture over 120 ms came 100 ms sooner (video) and 100 to 200 ms sooner
+/// (RDP), and nothing changed where the round trip is short. It has a price where the link is
+/// slow and its queue short (1 Mbit/s, 250 ms, a queue of 100 ms): the larger start overruns the
+/// queue once, and a video desktop's first picture came about 85 ms later there, at every value
+/// above quinn's. At 64 thousand a 5 Mbit/s lossy link's RDP desktop was later too.
+pub(crate) const INITIAL_WINDOW: u64 = 32_000;
+
 /// The QUIC transport's settings. What isn't set here is quinn's default.
 const MAX_IDLE: Duration = Duration::from_secs(10);
 const SEND_WINDOW: u64 = 262_144;
@@ -139,7 +151,7 @@ async fn size_send_window(conn: quinn::Connection, path: Arc<QuicPath>) {
 }
 
 /// quinn's transport settings for every connection.
-/// - Cubic, which quinn paces.
+/// - Cubic, which quinn paces, from [`INITIAL_WINDOW`].
 /// - SWP's heartbeat decides liveness: the idle timeout is the net under it, and no keep-alive.
 /// - The send window bounds what queues behind a slow link before the hub hears of it.
 /// - The receive window is the most a client can make the edge buffer for one connection: the
@@ -148,8 +160,10 @@ async fn size_send_window(conn: quinn::Connection, path: Arc<QuicPath>) {
 ///   buffers are 64 KiB each way; the receive buffer drops the oldest beyond that.
 fn transport() -> Arc<quinn::TransportConfig> {
     let mut transport = quinn::TransportConfig::default();
+    let mut cubic = quinn::congestion::CubicConfig::default();
+    cubic.initial_window(INITIAL_WINDOW);
     transport
-        .congestion_controller_factory(Arc::new(quinn::congestion::CubicConfig::default()))
+        .congestion_controller_factory(Arc::new(cubic))
         .max_idle_timeout(Some(
             MAX_IDLE
                 .try_into()
