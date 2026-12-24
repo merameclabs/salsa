@@ -774,7 +774,8 @@ function onDisplay(payload: Uint8Array): void {
     }
     const presented = display(m);
     if (m.type === 'CreateSurface' && route === 'rects') post({ type: 'surface', width: m.width, height: m.height });
-    if (m.type === 'Layout') post({ type: 'surface', width: m.width, height: m.height });
+    // (A layout's pictures come on the WebGL canvas: the page shows it ahead of the first.)
+    if (m.type === 'Layout') post({ type: 'surface', width: m.width, height: m.height, gl: true });
     if (presented !== null && replay === null) present(presented);
   } catch (e) {
     if (e instanceof AwaitGl) {

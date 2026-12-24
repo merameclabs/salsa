@@ -1126,7 +1126,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         this.#lifecycle.recovered();
         break;
       case 'surface':
-        view.surface(m.width, m.height);
+        view.surface(m.width, m.height, m.gl === true);
         this.#surfaceChanged(m.width, m.height);
         break;
       case 'present':

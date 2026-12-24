@@ -583,10 +583,19 @@ export class DesktopView {
   /** The new epoch's surface: the canvas's CSS box takes its size at its first present; the
    * session's first surface's at once, when the canvas shows nothing a new size would
    * misplace, so that its first picture waits for no layout. */
-  surface(width: number, height: number): void {
+  surface(width: number, height: number, gl = false): void {
     const first = this.#surface === null;
     this.#surface = [width, height];
-    if (first) this.#sizeCanvas();
+    if (!first) return;
+    if (gl && !this.#presented) {
+      // A layout's pictures come on the WebGL canvas, which is the one shown from its first
+      // present (`egress`): shown now, with nothing on either yet, that present waits for no
+      // change of the page's.
+      this.#onGl = true;
+      this.#gl.hidden = false;
+      this.#canvas2d.hidden = true;
+    }
+    this.#sizeCanvas();
   }
 
   /** A frame went onto the canvas, which now shows the surface at its size. `refine` and `key`
