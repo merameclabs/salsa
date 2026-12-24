@@ -50,6 +50,18 @@ pub fn max_compressed(raw: u64) -> u64 {
     (raw + raw / 16 + 4096).min(MAX_LENGTH)
 }
 
+/// The most bytes a JPEG of a `w` × `h` rect may come as. A JPEG isn't bounded by its rect's
+/// pixels as deflated data is: it codes whole units of 16 × 16 (a rect a few rows high is mostly
+/// its padding: TigerVNC sent 1000 × 6 in 24,487 bytes and 480 × 3 in 9,381), carries its tables
+/// (a few hundred bytes, whatever its size), and at a high quality spends more than a byte a
+/// sample. So: 8 bytes for each sample of its three components at its padded size, which no
+/// baseline or progressive coder reaches, and 4096 for its tables; and never more than a Tight
+/// length holds.
+pub fn max_jpeg(w: u64, h: u64) -> u64 {
+    let padded = w.div_ceil(16) * 16 * (h.div_ceil(16) * 16);
+    (padded * 3 * 8 + 4096).min(MAX_LENGTH)
+}
+
 /// What a rect's header said it is.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Form {
@@ -146,9 +158,8 @@ impl Tight {
                 "a Tight JPEG rect, which the session didn't ask for",
             )),
             JPEG => {
-                // A JPEG is at most its pixels as TPIXELs, as basic data is.
                 let len = compact_length(reader)?;
-                if len > max_compressed(w * h * 3) {
+                if len > max_jpeg(w, h) {
                     return Err(violation(format!(
                         "a Tight JPEG of {w} × {h} in {len} bytes"
                     )));

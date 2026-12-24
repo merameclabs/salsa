@@ -1,0 +1,265 @@
+//! A still screen's pixels as they are, for the viewer of a desktop's video
+//! (`docs/design/display-and-media.md` §7.2, "Exact"): parts of the picture as PNGs, which the
+//! page draws over what its decoder shows there.
+//!
+//! - **What is asked for** is rects of the picture (what the video coded since the page last had
+//!   them exact), or all of it. They are taken as tiles of [`TILE`] pixels.
+//! - **What is sent** is each row of tiles' runs of plain tiles, one PNG a run: a tile of at most
+//!   [`MAX_COLOURS`] colours, which is text (smoothed, in colours), a window's furniture, a flat
+//!   or a shaded background. A tile of more is a photograph's or a video's: a PNG of it is most of its bytes, and the
+//!   video's refined picture of it is as good as a person sees. It is left as the video has it.
+//! - **A budget** in bytes ends an answer early: the rows it didn't reach are `left`, for the
+//!   next ask, so that a slow link carries a screen a part at a time and never queues behind one.
+
+use salsa_ipc::picture::Rect;
+
+use crate::model::Surface;
+
+/// The side of a tile.
+pub const TILE: u16 = 64;
+
+/// The most colours a tile sent as it is has, of its 4,096 pixels. Lines of smoothed text in
+/// several colours come to a few hundred (each colour's shades towards the background); a
+/// photograph's or a video's tile to thousands.
+pub const MAX_COLOURS: usize = 1024;
+
+/// The parts of `picture` within `rects` (all of it for `None`) as PNGs of RGB, until they come
+/// to `budget` bytes; and the rects not reached. No part holds a tile that `avoid` touches: what
+/// is still changing (a blinking cursor, a field being typed in) is left for when it is still.
+pub fn parts(
+    picture: &Surface,
+    rects: Option<&[Rect]>,
+    avoid: &[Rect],
+    budget: usize,
+) -> (Vec<(Rect, Vec<u8>)>, Vec<Rect>) {
+    let (w, h) = (picture.width, picture.height);
+    let (across, down) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    // The tiles asked for.
+    let mut wanted = vec![rects.is_none(); usize::from(across) * usize::from(down)];
+    let mut mark = |rects: &[Rect], to: bool| {
+        for r in rects {
+            let (x1, y1) = (
+                r.x.saturating_add(r.width).min(w),
+                r.y.saturating_add(r.height).min(h),
+            );
+            if r.x >= x1 || r.y >= y1 {
+                continue;
+            }
+            for ty in r.y / TILE..=(y1 - 1) / TILE {
+                for tx in r.x / TILE..=(x1 - 1) / TILE {
+                    wanted[usize::from(ty) * usize::from(across) + usize::from(tx)] = to;
+                }
+            }
+        }
+    };
+    mark(rects.unwrap_or_default(), true);
+    mark(avoid, false);
+    let tile = |tx: u16, ty: u16, count: u16| Rect {
+        x: tx * TILE,
+        y: ty * TILE,
+        width: (count * TILE).min(w - tx * TILE),
+        height: TILE.min(h - ty * TILE),
+    };
+    let (mut out, mut left, mut bytes) = (Vec::new(), Vec::new(), 0usize);
+    for ty in 0..down {
+        let row = &wanted[usize::from(ty) * usize::from(across)..][..usize::from(across)];
+        // Runs of wanted tiles; within the budget, of plain ones.
+        let spent = bytes >= budget;
+        let keep = |tx: u16| row[usize::from(tx)] && (spent || plain(picture, tile(tx, ty, 1)));
+        let mut tx = 0;
+        while tx < across {
+            if !keep(tx) {
+                tx += 1;
+                continue;
+            }
+            let start = tx;
+            while tx < across && keep(tx) {
+                tx += 1;
+            }
+            let rect = tile(start, ty, tx - start);
+            if spent {
+                left.push(rect);
+            } else if let Some(png) = png(picture, rect) {
+                bytes += png.len();
+                out.push((rect, png));
+            }
+        }
+    }
+    (out, left)
+}
+
+/// Whether the tile has at most [`MAX_COLOURS`] colours.
+fn plain(picture: &Surface, tile: Rect) -> bool {
+    let stride = usize::from(picture.width) * 4;
+    let mut colours = Vec::with_capacity(usize::from(tile.width) * usize::from(tile.height));
+    for y in tile.y..tile.y + tile.height {
+        let row = &picture.pixels[usize::from(y) * stride + usize::from(tile.x) * 4..]
+            [..usize::from(tile.width) * 4];
+        colours.extend(
+            (row.as_chunks::<4>().0.iter()).map(|p| u32::from_be_bytes([0, p[0], p[1], p[2]])),
+        );
+    }
+    colours.sort_unstable();
+    colours.dedup();
+    colours.len() <= MAX_COLOURS
+}
+
+/// The rect of the picture as a PNG: 8 bits, RGB.
+fn png(picture: &Surface, rect: Rect) -> Option<Vec<u8>> {
+    let stride = usize::from(picture.width) * 4;
+    let mut rgb = Vec::with_capacity(usize::from(rect.width) * usize::from(rect.height) * 3);
+    for y in rect.y..rect.y + rect.height {
+        let row = &picture.pixels[usize::from(y) * stride + usize::from(rect.x) * 4..]
+            [..usize::from(rect.width) * 4];
+        for p in row.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&p[..3]);
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, rect.width.into(), rect.height.into());
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    // The bytes are a slow link's seconds; the time is a few milliseconds a row of tiles.
+    encoder.set_compression(png::Compression::High);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(&rgb).ok()?;
+    writer.finish().ok()?;
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(w: u16, h: u16, at: impl Fn(u16, u16) -> [u8; 3]) -> Surface {
+        let mut pixels = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                pixels.extend_from_slice(&at(x, y));
+                pixels.push(255);
+            }
+        }
+        Surface {
+            id: 1,
+            width: w,
+            height: h,
+            pixels,
+        }
+    }
+
+    fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(
+            (info.color_type, info.bit_depth),
+            (png::ColorType::Rgb, png::BitDepth::Eight)
+        );
+        buf.truncate(info.buffer_size());
+        (info.width, info.height, buf)
+    }
+
+    /// A plain screen comes whole, a run of tiles a row, each PNG the picture's pixels there; a
+    /// screen's edge tiles are as small as what is left of it.
+    #[test]
+    fn a_plain_picture_comes_exact_a_row_of_tiles_at_a_time() {
+        let p = picture(200, 100, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
+        let (parts, left) = parts(&p, None, &[], usize::MAX);
+        assert!(left.is_empty());
+        let rects: Vec<Rect> = parts.iter().map(|(r, _)| *r).collect();
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(rects, [rect(0, 0, 200, 64), rect(0, 64, 200, 36)]);
+        for (r, png) in &parts {
+            let (w, h, rgb) = decode(png);
+            assert_eq!((w, h), (u32::from(r.width), u32::from(r.height)));
+            for (i, px) in rgb.as_chunks::<3>().0.iter().enumerate() {
+                let (x, y) = (r.x + (i % 200) as u16, r.y + (i / 200) as u16);
+                assert_eq!(*px, [(x / 8) as u8, (y / 8) as u8, 7], "({x}, {y})");
+            }
+        }
+    }
+
+    /// Only the tiles the rects touch are sent, and a tile of more than 1,024 colours (a
+    /// photograph's) is left to the video.
+    #[test]
+    fn only_what_is_asked_for_and_plain_is_sent() {
+        // Noise in the second tile of the first row; plain elsewhere.
+        let p = picture(256, 128, |x, y| {
+            if (64..128).contains(&x) && y < 64 {
+                [(x * 7 + y * 13) as u8, (x * 3 + y * 5) as u8, (x ^ y) as u8]
+            } else {
+                [10, 20, 30]
+            }
+        });
+        let all: Vec<Rect> = parts(&p, None, &[], usize::MAX)
+            .0
+            .into_iter()
+            .map(|p| p.0)
+            .collect();
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(
+            all,
+            [
+                rect(0, 0, 64, 64),
+                rect(128, 0, 128, 64),
+                rect(0, 64, 256, 64)
+            ]
+        );
+        // A rect inside one tile asks for that tile; one over a tile's edge for both; one off
+        // the picture, or empty, for nothing.
+        let asked = [
+            rect(130, 70, 4, 4),
+            rect(60, 100, 10, 1),
+            rect(300, 0, 5, 5),
+        ];
+        let some: Vec<Rect> = (parts(&p, Some(&asked), &[], usize::MAX).0.into_iter())
+            .map(|p| p.0)
+            .collect();
+        assert_eq!(some, [rect(0, 64, 192, 64)]);
+        assert!(parts(&p, Some(&[]), &[], usize::MAX).0.is_empty());
+        // What is to be avoided splits a run around its tiles, and is in no part.
+        let avoided: Vec<Rect> = (parts(&p, None, &[rect(200, 70, 2, 2)], usize::MAX)
+            .0
+            .into_iter())
+        .map(|p| p.0)
+        .collect();
+        assert_eq!(
+            avoided,
+            [
+                rect(0, 0, 64, 64),
+                rect(128, 0, 128, 64),
+                rect(0, 64, 192, 64)
+            ]
+        );
+    }
+
+    /// A budget ends the answer after the row that reaches it, and names what is left.
+    #[test]
+    fn a_budget_leaves_the_rest_for_the_next_ask() {
+        let p = picture(128, 256, |x, y| [(x % 16) as u8, (y % 16) as u8, 0]);
+        let (first, left) = parts(&p, None, &[], 1);
+        assert_eq!(first.len(), 1, "the first row alone");
+        let rect = |y| Rect {
+            x: 0,
+            y,
+            width: 128,
+            height: 64,
+        };
+        assert_eq!(left, [rect(64), rect(128), rect(192)]);
+        let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
+        assert_eq!(rest.len(), 3);
+        assert!(none.is_empty());
+    }
+}

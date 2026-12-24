@@ -524,6 +524,21 @@ check audit-track.tests-required -- bash "$C0/require-rust-tests.sh" \
 # at the desktop's 1024 x 768 to ffprobe.
 check audit.track --timeout 60 -- bash "$C/audit-track.sh"
 
+# A still screen's own pixels over the video (`Exact`): the encoder names what each access unit
+# codes and says when its picture is settled, salsa frame makes the parts, the hub keeps what is
+# stale; and a Tight JPEG larger than its rect's pixels, which TigerVNC sends, is taken.
+check exact.tests-required -- bash "$C0/require-rust-tests.sh" \
+  an_access_unit_names_what_it_codes_and_the_rung_says_when_it_is_settled \
+  a_plain_picture_comes_exact_a_row_of_tiles_at_a_time only_what_is_asked_for_and_plain_is_sent \
+  a_budget_leaves_the_rest_for_the_next_ask stale_is_what_access_units_coded \
+  a_settled_native_rung_s_viewer_is_sent_the_screen_exact a_far_rdp_opener_is_served_v_in_passthrough_s_place \
+  a_held_open_starts_no_rung_before_it_goes_on \
+  rfb_tight_takes_a_thin_jpeg_larger_than_its_pixels
+# Black-box (exact.sh): a vnc desktop of coloured text, opened over V by a probe that takes
+# `Exact`: the parts cover the screen and are the X screen's pixels, a key brings a few tiles
+# again, and a client that doesn't say it takes them gets none.
+check exact --timeout 90 -- bash "$C/exact.sh"
+
 # Salsa's own H.264 is a cargo feature that no shipped build has (h264-feature.sh): from the
 # manifests and the build scripts, no OpenH264 in `salsa` by default, and no feature named by
 # `just release`, the quick-start bundle or the container image.

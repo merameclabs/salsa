@@ -13,9 +13,15 @@ use crate::Message;
 /// added [`ToEncode::Input`]. Version 5
 /// added [`ToEncode::Rate`]. Version 6 added
 /// [`FromEncode::Frame`]'s `layer`. Version 7 added its `droppable`, for streams whose access
-/// units don't say it in a header the edge reads, and [`ToEncode::Codec`]. The GPU encode broker
+/// units don't say it in a header the edge reads, and [`ToEncode::Codec`]. Version 8 added its
+/// `coded`, and [`FromEncode::Settled`]. Version 9 added [`ToEncode::Exact`] and
+/// [`ToEncode::Sharpen`]. The GPU encode broker
 /// speaks this channel too, one per attached session.
-pub const ENCODE_IPC_VERSION: u32 = 7;
+pub const ENCODE_IPC_VERSION: u32 = 9;
+
+/// The most rects a [`FromEncode::Frame`]'s `coded` names (SWP's `VideoFrame.coded` takes as
+/// many).
+pub const MAX_CODED: usize = 64;
 
 /// How a stream's YUV maps to RGB, which the edge copies into each slot's
 /// SWP `VideoConfig.color`.
@@ -239,7 +245,25 @@ pub enum ToEncode {
         rung: Rung,
         bps: u32,
     },
+    /// `rung`'s one viewer is sent the still screen's pixels as they are, over the video
+    /// (`on`), or no longer is. While it is, the rung refines nothing on its own: most of a
+    /// still screen comes exact, and a refinement of that is bytes the exact parts then cover.
+    /// It refines when the edge says what is left to ([`ToEncode::Sharpen`]).
+    Exact {
+        rung: Rung,
+        on: bool,
+    },
+    /// What the viewer has exact since the last one (`exact`, at most [`MAX_EXACT`] rects of
+    /// surface pixels) needs no refinement; whatever else of `rung`'s picture changed is
+    /// refined now, as a rung that isn't told [`ToEncode::Exact`] refines by itself.
+    Sharpen {
+        rung: Rung,
+        exact: Vec<crate::picture::Rect>,
+    },
 }
+
+/// The most rects a [`ToEncode::Sharpen`] names.
+pub const MAX_EXACT: usize = 256;
 
 /// `salsa encode` → edge.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +294,15 @@ pub enum FromEncode {
         droppable: bool,
         refine: bool,
         data: Vec<u8>,
+        /// The parts of the picture it codes, where its encoder was told which (at most
+        /// [`MAX_CODED`] rects of picture pixels): everywhere else it decodes to what the access
+        /// unit before it does. `None`: the whole picture.
+        coded: Option<Vec<crate::picture::Rect>>,
     },
+    /// The rung's picture is as sharp as its stream makes it, and still: its last access unit
+    /// shows display frame `source`, and no refinement is left. Sent once each time that comes
+    /// true; the next `Frame` of the rung ends it.
+    Settled { rung: Rung, source: u64 },
     /// The answer to `Query{id}`: a JSON object.
     Reply { id: u64, json: String },
 }
@@ -306,6 +338,7 @@ impl std::fmt::Debug for FromEncode {
                 droppable,
                 refine,
                 data,
+                coded,
             } => f
                 .debug_struct("Frame")
                 .field("rung", rung)
@@ -316,6 +349,12 @@ impl std::fmt::Debug for FromEncode {
                 .field("droppable", droppable)
                 .field("refine", refine)
                 .field("data_len", &data.len())
+                .field("coded", &coded.as_ref().map(Vec::len))
+                .finish(),
+            Self::Settled { rung, source } => f
+                .debug_struct("Settled")
+                .field("rung", rung)
+                .field("source", source)
                 .finish(),
             Self::Reply { id, json } => f
                 .debug_struct("Reply")

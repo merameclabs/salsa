@@ -151,6 +151,9 @@ pub struct RungStream<P> {
     /// unit, after a rebuild, and after a level change.
     picture: Option<P>,
     config_sent: bool,
+    /// The codec of the `Config` sent ahead of the stream's first access unit, from its primed
+    /// encoder ([`Stream::pump`]): the edge's viewer makes its decoder meanwhile.
+    config_told: Option<String>,
     /// The next encoder made is a new stream's, a start's or a level's: it is logged.
     announce: bool,
     qp_floor: u8,
@@ -159,9 +162,15 @@ pub struct RungStream<P> {
     /// `Keyframe` asked for an IDR.
     keyframe: bool,
     held: bool,
+    /// Its viewer is sent exact parts ([`ToEncode::Exact`]): it refines when the edge says
+    /// ([`ToEncode::Sharpen`]), not by itself.
+    exact: bool,
     refine: Refine,
     /// The watch rung's pace: when its last access unit went out.
     last_au: Option<Instant>,
+    /// The edge was told the picture is settled ([`FromEncode::Settled`]) since its last access
+    /// unit.
+    settled_told: bool,
     /// The native rung's pace: when its last access unit with new content (not a refinement)
     /// went out.
     last_content: Option<Instant>,
@@ -194,13 +203,16 @@ impl<P: Picture> RungStream<P> {
             },
             picture: None,
             config_sent: false,
+            config_told: None,
             announce: true,
             qp_floor: 0,
             new_picture: false,
             keyframe: false,
             held: false,
+            exact: false,
             refine: Refine::default(),
             last_au: None,
+            settled_told: false,
             last_content: None,
             convert_us: 0,
             rate: None,
@@ -414,6 +426,7 @@ impl<P: Picture> RungStream<P> {
         }
         self.picture = Some(picture);
         self.config_sent = false;
+        self.config_told = None;
         self.announce = true;
         self.qp_floor = 0;
         self.new_picture = false;
@@ -460,6 +473,20 @@ impl<P: Picture> RungStream<P> {
             p.drop_encoder();
         }
         self.qp = None;
+    }
+
+    /// Refinement of what changed starts, if anything would sharpen: [`REFINE_AFTER`] after the
+    /// last new content. One under way goes on.
+    fn sharpen(&mut self, now: Instant) {
+        let refining = self.picture.as_ref().is_some_and(|p| p.refining());
+        if !refining || self.cbr_refines() == Some(false) {
+            self.refine = Refine::default();
+            if !refining {
+                self.cbr.settled();
+            }
+        } else if self.refine.next.is_none() {
+            self.refine.content(self.last_content.unwrap_or(now));
+        }
     }
 
     fn deadline(&self, have_picture: bool, waiting: &Waiting) -> Option<Instant> {
@@ -753,14 +780,43 @@ impl<B: Backend> Stream<B> {
         }
     }
 
+    /// `Exact{rung, on}`, for a started rung. One that no longer waits for the edge's word
+    /// refines what it held back; one that waits from now stops refining.
+    pub fn exact(&mut self, rung: Rung, on: bool, now: Instant) {
+        if let Some(r) = self.rungs[rung.index()].as_mut() {
+            let was = std::mem::replace(&mut r.exact, on);
+            if was && !on {
+                r.sharpen(now);
+            } else if on && !was {
+                // A refinement it started by itself waits for the edge's word too.
+                r.refine = Refine::default();
+            }
+        }
+    }
+
+    /// `Sharpen{rung, exact}`, for a started rung whose viewer is sent exact parts: `exact`
+    /// needs no refinement, and the rest of what changed is refined, [`REFINE_AFTER`] after
+    /// the rung's last new content as ever.
+    pub fn sharpen(&mut self, rung: Rung, exact: &[Rect], now: Instant) {
+        if let Some(r) = self.rungs[rung.index()].as_mut().filter(|r| r.exact) {
+            if let Some(p) = r.picture.as_mut() {
+                p.exact(exact);
+            }
+            r.sharpen(now);
+        }
+    }
+
     /// When [`Stream::pump`] next has something to do on its own: a paced picture or a
     /// refinement.
     pub fn deadline(&self) -> Option<Instant> {
-        self.rungs
-            .iter()
-            .flatten()
-            .filter_map(|r| r.deadline(self.have_picture, &self.waiting))
-            .min()
+        let rungs = (self.rungs.iter().flatten())
+            .filter_map(|r| r.deadline(self.have_picture, &self.waiting));
+        // A halved picture of a screen gone still goes back to the whole one with no access
+        // unit to say so.
+        let still = (self.rungs[Rung::Native.index()].as_ref())
+            .filter(|r| self.have_picture && !r.held && r.constrained())
+            .and_then(|r| r.constraint.still_at());
+        rungs.chain(still).min()
     }
 
     /// Makes whatever access units are due now, the native rung's first: the newest picture, an
@@ -768,6 +824,33 @@ impl<B: Backend> Stream<B> {
     pub fn pump(&mut self, now: Instant) -> Result<Vec<FromEncode>, StreamError> {
         let mut out = Vec::new();
         self.constrain(now)?;
+        // A primed encoder's stream is known before its first picture: its `Config` goes now,
+        // and the viewer's decoder is made while the target draws that picture.
+        let color = self.backend.color();
+        for r in self.rungs.iter_mut().flatten() {
+            // (The native rung's, whose viewer opened the session and waits for its first
+            // picture; a watcher joins a stream that runs.)
+            if r.rung != Rung::Native {
+                continue;
+            }
+            let Some(picture) = r.picture.as_ref().filter(|_| !r.config_sent) else {
+                continue;
+            };
+            let Some(codec) = picture.primed_codec().filter(|_| r.config_told.is_none()) else {
+                continue;
+            };
+            let (codec, geometry) = (codec.to_owned(), picture.geometry());
+            out.push(FromEncode::Config {
+                rung: r.rung,
+                codec: codec.clone(),
+                width: geometry.width,
+                height: geometry.height,
+                picture_width: geometry.picture_width,
+                picture_height: geometry.picture_height,
+                color,
+            });
+            r.config_told = Some(codec);
+        }
         if !self.have_picture {
             return Ok(out);
         }
@@ -843,7 +926,12 @@ impl<B: Backend> Stream<B> {
                 if r.picture.as_ref().is_some_and(|p| p.refining())
                     && r.cbr_refines() != Some(false)
                 {
-                    r.refine.content(now);
+                    if r.exact {
+                        // Held for the edge's word: most of it comes exact.
+                        r.refine = Refine::default();
+                    } else {
+                        r.refine.content(now);
+                    }
                 } else {
                     // Shown as well as a refinement would show it: none is due.
                     r.refine = Refine::default();
@@ -853,6 +941,23 @@ impl<B: Backend> Stream<B> {
                 r.cbr.settled();
             }
             out.extend(made);
+        }
+        // A rung whose picture is out and has nothing left to sharpen says so, once.
+        for r in self.rungs.iter_mut().flatten() {
+            let still = r.last_au.is_some()
+                && !r.held
+                && !r.new_picture
+                && !r.keyframe
+                && r.refine.next.is_none()
+                // (A refinement held for the edge's word is still to come.)
+                && !(r.exact && r.picture.as_ref().is_some_and(|p| p.refining()));
+            if still && !r.settled_told {
+                r.settled_told = true;
+                out.push(FromEncode::Settled {
+                    rung: r.rung,
+                    source: self.source,
+                });
+            }
         }
         Ok(out)
     }
@@ -1022,15 +1127,19 @@ fn encode<P: Picture>(
         );
     }
     if !r.config_sent {
-        out.push(FromEncode::Config {
-            rung: r.rung,
-            codec: codec.expect("made above"),
-            width: geometry.width,
-            height: geometry.height,
-            picture_width: geometry.picture_width,
-            picture_height: geometry.picture_height,
-            color,
-        });
+        // (Unless it went ahead of the stream, from the primed encoder, and is the same.)
+        let codec = codec.expect("made above");
+        if r.config_told.take().as_deref() != Some(codec.as_str()) {
+            out.push(FromEncode::Config {
+                rung: r.rung,
+                codec,
+                width: geometry.width,
+                height: geometry.height,
+                picture_width: geometry.picture_width,
+                picture_height: geometry.picture_height,
+                color,
+            });
+        }
         r.config_sent = true;
     }
     let c = &mut r.counts;
@@ -1046,6 +1155,8 @@ fn encode<P: Picture>(
         .push_back(t.elapsed().as_micros() as u64 + std::mem::take(&mut r.convert_us));
     r.last_au = Some(now);
     *frames += 1;
+    // A key frame is the picture whole, whatever its encoder was told before it.
+    let coded = (r.picture.as_mut().and_then(|p| p.coded())).filter(|_| !au.key);
     out.push(FromEncode::Frame {
         rung: r.rung,
         // The frame numbers count from 1 per session, across both rungs.
@@ -1056,7 +1167,9 @@ fn encode<P: Picture>(
         droppable: au.droppable,
         refine,
         data: au.data,
+        coded,
     });
+    r.settled_told = false;
     Ok(out)
 }
 

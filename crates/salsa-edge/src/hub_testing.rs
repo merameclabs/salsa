@@ -568,6 +568,7 @@ impl Conn {
             unlisted: false,
             owner: false,
             video_received: false,
+            exact: false,
             video: salsa_proto::video::VideoCodecs::ALL,
         };
         (

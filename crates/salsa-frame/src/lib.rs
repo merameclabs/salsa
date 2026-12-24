@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 pub mod audit;
 pub mod checkpoint;
+pub mod exact;
 pub mod greying;
 pub mod h264;
 pub mod ink;
@@ -352,6 +353,16 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                         greying.observed(&request.blank, &request.inks, answer.inks.clone());
                     }
                     edge.send(&FromFrame::Observation(answer)).await?;
+                }
+                Some(Ok((ToFrame::Exact { id, rects, avoid, budget }, _))) => {
+                    // In the loop, as a still is. Nothing of a picture half drawn.
+                    let (parts, left) = match model.picture().filter(|_| !model.half_drawn()) {
+                        Some(picture) => {
+                            exact::parts(picture, rects.as_deref(), &avoid, budget as usize)
+                        }
+                        None => (Vec::new(), rects.unwrap_or_default()),
+                    };
+                    edge.send(&FromFrame::Exact { id, source: composed.0, parts, left }).await?;
                 }
                 Some(Ok((ToFrame::Still { id }, _))) => {
                     // In the loop, as an observation is: one at a time.

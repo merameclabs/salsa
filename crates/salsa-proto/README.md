@@ -261,7 +261,7 @@ reports every message as `unknown_message_type`.
 
 | Type | Message | Direction | Fields (tag `name`: type) |
 |---|---|---|---|
-| 1 | `Hello` | client → server | 1 `versions`: uints, required, non-empty · 2 `client_mode`: string, required, one of `desktop`, `basic`, `lite` · 3 `user_agent`: string, optional, ≤ 256 bytes · 4 `ticket`: string, optional at decode, ≤ 4,096 bytes · 5 `video_received`: bool, optional, false when absent |
+| 1 | `Hello` | client → server | 1 `versions`: uints, required, non-empty · 2 `client_mode`: string, required, one of `desktop`, `basic`, `lite` · 3 `user_agent`: string, optional, ≤ 256 bytes · 4 `ticket`: string, optional at decode, ≤ 4,096 bytes · 5 `video_received`: bool, optional, false when absent · 6 `exact`: bool, optional, false when absent |
 | 2 | `Welcome` | server → client | 1 `version`: uint · 2 `connection_id`: string · 3 `server_version`: string · 4 `heartbeat_ms`: uint (all required) |
 | 3 | `Ping` | both ways | 1 `nonce`: uint, required |
 | 4 | `Pong` | both ways | 1 `nonce`: uint, required |
@@ -292,7 +292,10 @@ reports every message as `unknown_message_type`.
   each `VideoFrame` of a V attachment with its `VideoReceived` (§6e). The native rung's
   rate control then holds what is in flight from the attachment's first access unit, before the
   link has shown its rate; a client that doesn't say so is never held waiting for one.
-- `Hello` tags 6–15 are reserved for later capability reports. Today they are unknown tags, so
+- `Hello.exact` says the client draws a `VideoFrame`'s `coded` parts alone, and takes `Exact`
+  (§6c): the server may then send it a still screen's pixels as they are over the video. A
+  client that doesn't say so is never sent an `Exact`, and draws every frame whole.
+- `Hello` tags 7–15 are reserved for later capability reports. Today they are unknown tags, so
   they are ignored.
 - `Open` with `cols` or `rows` outside 1–1000, `Closed` with an unknown `reason`, and an
   unknown `role`, are `invalid_value`.
@@ -921,13 +924,16 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
 | Type | Message | Fields (tag `name`: type) |
 |---|---|---|
 | 1 | `VideoConfig` | 1 `codec`: string, a WebCodecs codec string (below) · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `picture_width`: uint, 1–`width` · 5 `picture_height`: uint, 1–`height` · 6 `color`: string, `bt709-full` or `bt601-limited`, optional |
-| 2 | `VideoFrame` | 1 `frame`: uint, ≥ 1 · 2 `key`: bool · 3 `refine`: bool · 4 `data`: bytes, non-empty · 5 `after`: uint, ≥ 1, optional |
+| 2 | `VideoFrame` | 1 `frame`: uint, ≥ 1 · 2 `key`: bool · 3 `refine`: bool · 4 `data`: bytes, non-empty · 5 `after`: uint, ≥ 1, optional · 6 `coded`: bytes, optional: 1 to 64 rects of 8 bytes |
+| 4 | `Exact` | 1 `x`: uint, ≤ 8191 · 2 `y`: uint, ≤ 8191 · 3 `width`: uint, 1–8192 · 4 `height`: uint, 1–8192 · 5 `data`: bytes, non-empty |
 | 3 | `Still` | 1 `source`: uint, the display frame it shows · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `surface_width`: uint, 1–8192, ≥ `width` · 5 `surface_height`: uint, 1–8192, ≥ `height` · 6 `reason`: string, `join`, `behind`, `stills` or `budget` · 7 `data`: bytes, non-empty, a JPEG |
 
 - Values outside these rules are `invalid_value`. The decoder checks the picture against `width`
   and `height` after `missing_field`, as `CursorShape`'s rules.
 - **`VideoConfig` starts a stream.** The canvas takes `width` × `height`: the desktop's surface
-  size. Each decoded frame's top-left `picture_width` × `picture_height` pixels are drawn over the
+  size. It may come some time ahead of the stream's key frame (a session's first, which the
+  gateway sends as soon as its encoder is made, while the target draws its first picture): the
+  client makes its decoder and sizes its canvas meanwhile. Each decoded frame's top-left `picture_width` × `picture_height` pixels are drawn over the
   whole canvas. The picture is smaller than the surface only when the gateway scales down a
   desktop larger than the gateway encodes (3840 × 2160, or 2160 × 3840 portrait). `codec` is the
   WebCodecs codec string, which the client configures its decoder with. One of three forms, and
@@ -951,7 +957,26 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   higher quality, once the screen stops changing: it carries no new content. `frame` counts from 1
   per session, across configs. `after` is set on a frame stream's droppable access unit alone
   (§3a), and names the frame it follows: a client decodes it right after that one or drops it,
-  so rule 3 never sees one out of its place.
+  so rule 3 never sees one out of its place. `coded` names the parts of the picture the access
+  unit codes: each rect is four big-endian 16-bit numbers, x, y, width and height in picture
+  pixels, width and height at least 1 (anything else, or a length that isn't 8 to 512 in
+  eights, is `invalid_value`). Everywhere outside them it decodes to what the access
+  unit before it does (to within a level in a few samples at block edges, the decoder's
+  deblocking), so a client that drew that one may draw these parts alone. Without
+  `coded` it is the whole picture (every key frame is).
+- **`Exact`**: a part of the desktop as it is, pixel for pixel: a PNG (8 bits, RGB) of `width`
+  × `height`, drawn at (`x`, `y`) of the surface over what the video shows there. A video's
+  picture of a still screen is as sharp as its codec makes it, which is not the screen (its
+  colour is at half the resolution); once the stream's picture is settled, the server sends a
+  client that said `Hello.exact` the screen's own pixels, a part at a time, where they are
+  text, a window's furniture or a plain background (a part with a photograph's colours stays
+  the video's). It comes only on a stream whose picture is the surface's size, and never
+  before the stream's first key frame. It ends nothing: the decoder goes on from its own
+  picture, and a later `VideoFrame` is drawn over an `Exact` where it is `coded`, and nowhere
+  else. A client draws an `Exact` after every `VideoFrame` that came before it and before every
+  one that came after (whatever order their decoding ends in), and one that draws a
+  `VideoFrame` whole (it was hidden, or has no picture of the one before) loses what was exact,
+  which the server sends again when the page is seen again.
 - **`Still`**: a baseline JPEG of the whole desktop from `salsa frame`, fitted into
   1280 × 720 (720 × 1280 upright), drawn over the whole `surface_width` × `surface_height` canvas.
   `reason` says why it came: `join` (the slot waits for its rung's key frame after a `Join`,
@@ -959,7 +984,8 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   `behind` (the slot fell behind on the watch rung and rejoins),
   `stills` (the slot's egress is `stills`) or `budget` (the watch rung is off under the server's
   frame budget). The decoder checks the surface after `missing_field`.
-- In vectors, `data` is hex. The codec doesn't parse the access unit or the JPEG.
+- In vectors, `data` is hex, and `coded` a list of `[x, y, width, height]`. The codec doesn't
+  parse the access unit, the JPEG or the PNG.
 - The client reassembles channel 17 up to 4 MiB a message. A frame on 17 from the client is a
   protocol error.
 

@@ -164,12 +164,19 @@ impl Session {
         assert_eq!(taken, Some(EncodeToFrame::Taken { source }));
     }
 
+    /// The next message, but a `Settled` (the stream's word that nothing is left to sharpen,
+    /// which these scripts don't wait for).
     async fn next(&self) -> FromEncode {
-        tokio::time::timeout(WAIT, self.edge.recv::<FromEncode>())
-            .await
-            .expect("a message in time")
-            .unwrap()
-            .expect("the edge's socket is open")
+        loop {
+            let m = tokio::time::timeout(WAIT, self.edge.recv::<FromEncode>())
+                .await
+                .expect("a message in time")
+                .unwrap()
+                .expect("the edge's socket is open");
+            if !matches!(m, FromEncode::Settled { .. }) {
+                return m;
+            }
+        }
     }
 
     /// The next message that isn't a refinement.
@@ -224,7 +231,9 @@ fn shape(m: &FromEncode) -> Shape {
             *color,
         ),
         FromEncode::Frame { rung, key, .. } => Shape::Frame(*rung, *key),
-        FromEncode::Reply { .. } => panic!("a Reply where a stream message was expected"),
+        FromEncode::Reply { .. } | FromEncode::Settled { .. } => {
+            panic!("a Reply or a Settled where a stream message was expected")
+        }
     }
 }
 

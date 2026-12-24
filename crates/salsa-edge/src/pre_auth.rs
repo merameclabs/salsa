@@ -148,6 +148,11 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
+    /// The address its connection came from.
+    pub(crate) fn ip(&self) -> IpAddr {
+        self.ip
+    }
+
     /// Its connection missed a deadline, and is closed: counted, and its slot given back.
     pub(crate) fn expired(self) {
         self.pre_auth

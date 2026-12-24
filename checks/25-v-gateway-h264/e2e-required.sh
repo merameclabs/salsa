@@ -17,6 +17,7 @@ for t in "a vnc desktop opens over V, shows egress: v, and takes typing" \
   "a viewer who joins over V starts from a key frame" \
   "a dropped connection resumes over V from a key frame" \
   "the V stream follows the server's resize" \
+  "a still screen comes exact over V, and again after it changes" \
   "a browser without the gateway's video codec in WebCodecs falls back to rects" \
   "a desktop larger than H.264 allows is scaled to fit"; do
   want desktop-video.spec.ts "$t"

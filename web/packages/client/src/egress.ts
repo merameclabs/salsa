@@ -108,11 +108,14 @@ export function joinEgress(asked: Egress | null, desktop: boolean, fallback: Egr
 }
 
 /** The egress a desktop's `Open` asks for: what the host `asked` for, as
- * given (the load-time `fallback` holds it); otherwise passthrough in desktop mode (an rdp or a
- * vnc target), and the load-time default outside it. */
-export function openEgress(asked: Egress | null, desktop: boolean, fallback: Egress): Egress {
+ * given (the load-time `fallback` holds it); otherwise passthrough for an rdp target in desktop
+ * mode (its host's own codecs, drawn here), and the load-time default for everything else. A vnc
+ * target's default is the gateway's video on every link: it is a fraction of the bytes of
+ * Tight's JPEG, which is what passthrough relays on a LAN, and a still screen comes exact over it
+ * (`Exact`). A host that asks for passthrough (`?egress=passthrough`) still gets it there. */
+export function openEgress(asked: Egress | null, desktop: boolean, fallback: Egress, protocol: 'vnc' | 'rdp' = 'rdp'): Egress {
   // Stills are for watchers: an `Open` sends V in their place.
   if (fallback === 'stills') return 'v';
   if (asked !== null) return fallback;
-  return desktop ? 'passthrough' : fallback;
+  return desktop && protocol === 'rdp' ? 'passthrough' : fallback;
 }

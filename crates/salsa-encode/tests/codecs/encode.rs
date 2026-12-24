@@ -269,7 +269,18 @@ impl Running {
     }
 
     /// The encoder's next message by `until`, with when it came; none if none came by then.
+    /// The next message, but a `Settled`: the rung's word that nothing is left to sharpen, which
+    /// only [`Running::collect_settled`] keeps.
     async fn recv(&self, until: Option<Instant>) -> Option<(FromEncode, Instant)> {
+        loop {
+            let got = self.recv_all(until).await?;
+            if !matches!(got.0, FromEncode::Settled { .. }) {
+                return Some(got);
+            }
+        }
+    }
+
+    async fn recv_all(&self, until: Option<Instant>) -> Option<(FromEncode, Instant)> {
         let mut from = self.from.lock().await;
         let m = match until {
             Some(until) => tokio::time::timeout_at(until, from.recv()).await.ok()?,
@@ -282,10 +293,16 @@ impl Running {
         self.next_at().await.0
     }
 
+    /// The next message, but a `Settled` (the rung's word that nothing is left to sharpen:
+    /// [`Running::collect`] keeps those).
     async fn next_at(&self) -> (FromEncode, Instant) {
-        self.recv(Some(Instant::now() + WAIT))
-            .await
-            .expect("a message in time")
+        let until = Instant::now() + WAIT;
+        loop {
+            let got = self.recv(Some(until)).await.expect("a message in time");
+            if !matches!(got.0, FromEncode::Settled { .. }) {
+                return got;
+            }
+        }
     }
 
     /// The next access unit: (frame, source, key, refine, size), with the time it came.
@@ -296,7 +313,13 @@ impl Running {
 
     /// Nothing from the encoder for `d`.
     async fn quiet(&self, d: Duration) -> bool {
-        self.recv(Some(Instant::now() + d)).await.is_none()
+        let until = Instant::now() + d;
+        loop {
+            match self.recv(Some(until)).await {
+                Some((FromEncode::Settled { .. }, _)) => {}
+                other => return other.is_none(),
+            }
+        }
     }
 
     /// The stats, from a `Query`'s `Reply`; what comes before the reply is dropped.
@@ -314,6 +337,7 @@ impl Running {
                 FromEncode::Reply { id: 5, json } => {
                     return (serde_json::from_str(&json).unwrap(), before);
                 }
+                FromEncode::Settled { .. } => {}
                 other => before.push(other),
             }
         }
@@ -710,6 +734,7 @@ async fn encode_makes_key_frames_and_refines() {
         refine: false,
         data,
         droppable: _,
+        coded: _,
     } = e.next().await
     else {
         panic!("expected the first IDR");
@@ -944,12 +969,121 @@ async fn encode_caps_access_units() {
     assert_eq!(stats["qp_floor"], 0, "{stats}");
 }
 
+/// An AV1 access unit of a one-layer stream says what it codes (`Frame.coded`), and decodes
+/// everywhere else to what the one before it does: the same samples, but for the decoder's
+/// deblocking of a few block edges, which moves a sample there by a level (under 1% of them,
+/// none by more than 2). A page that draws only those parts shows what one that draws every
+/// frame whole shows, to within that. A key frame names nothing (it is the whole
+/// picture). And once a picture is out and has nothing left to sharpen, the rung says it is
+/// settled, once, after its last access unit.
+#[tokio::test(start_paused = true)]
+async fn an_access_unit_names_what_it_codes_and_the_rung_says_when_it_is_settled() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let e = start().await;
+    start_rungs(&e, &[(Rung::Native, Level::Full)]).await;
+    let (w, h) = (320u16, 240u16);
+    let mut px = moving(w, h, 0);
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    let mut got = e.collect_settled(Duration::from_secs(4)).await;
+    // A small change, and its own refinement.
+    let rect = Rect {
+        x: 100,
+        y: 120,
+        width: 40,
+        height: 20,
+    };
+    for y in rect.y..rect.y + rect.height {
+        for x in rect.x..rect.x + rect.width {
+            let i = (usize::from(y) * usize::from(w) + usize::from(x)) * 4;
+            px[i..i + 3].copy_from_slice(&[(x * 5) as u8, (y * 9) as u8, 200]);
+        }
+    }
+    fd_write(&fd, &px);
+    e.picture(2, vec![rect]).await;
+    got.extend(e.collect_settled(Duration::from_secs(4)).await);
+
+    let native = aus(&got, Rung::Native);
+    assert!(native[0].key && native[0].coded.is_none(), "{:?}", native[0]);
+    let second = native.iter().position(|a| a.source == 2).expect("the change");
+    assert!(second >= 2, "the first picture was refined: {second}");
+    let mut decoder = Decoder::new();
+    let mut before: Option<Decoded> = None;
+    let mut parts = 0;
+    for (i, a) in native.iter().enumerate() {
+        let shown = decoder.decode(&a.data).unwrap().expect("a picture");
+        if let (Some(coded), Some(before)) = (&a.coded, &before) {
+            parts += 1;
+            assert!(!coded.is_empty() && coded.len() <= 64, "access unit {i}");
+            let inside = |x: usize, y: usize| {
+                coded.iter().any(|r| {
+                    (usize::from(r.x)..usize::from(r.x + r.width)).contains(&x)
+                        && (usize::from(r.y)..usize::from(r.y + r.height)).contains(&y)
+                })
+            };
+            let (mut outside, mut moved) = (0u32, 0u32);
+            for y in 0..usize::from(h) {
+                for x in 0..usize::from(w) {
+                    if inside(x, y) {
+                        continue;
+                    }
+                    let (l, c) = (y * shown.width + x, y / 2 * (shown.width / 2) + x / 2);
+                    let now = [shown.y[l], shown.u[c], shown.v[c]];
+                    let was = [before.y[l], before.u[c], before.v[c]];
+                    let off = (0..3).map(|k| now[k].abs_diff(was[k])).max().unwrap();
+                    assert!(
+                        off <= 2,
+                        "access unit {i} at ({x}, {y}), outside {coded:?}: {now:?} after {was:?}"
+                    );
+                    outside += 1;
+                    moved += u32::from(off > 0);
+                }
+            }
+            assert!(
+                moved * 100 < outside.max(1),
+                "access unit {i}: {moved} of {outside} samples outside {coded:?} moved"
+            );
+        }
+        before = Some(shown);
+    }
+    assert!(parts >= 2, "access units that say what they code: {parts}");
+    // The change's own access unit codes the superblocks around it, not the picture.
+    let coded = native[second].coded.as_ref().expect("the change says what it codes");
+    let area: u32 = coded.iter().map(|r| u32::from(r.width) * u32::from(r.height)).sum();
+    // (The four superblocks its blocks are in, and a ring of blocks around them.)
+    assert!(area <= 160 * 160, "{coded:?}");
+    assert!(
+        coded.iter().any(|r| r.x <= rect.x && r.y <= rect.y),
+        "{coded:?}"
+    );
+    // Settled, once after each picture's last access unit, with its display frame.
+    let settled: Vec<(usize, u64)> = (got.iter().enumerate())
+        .filter_map(|(i, o)| match o {
+            Out::Settled(Rung::Native, source) => Some((i, *source)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(settled.iter().map(|s| s.1).collect::<Vec<_>>(), [1, 2], "{settled:?}");
+    let last_of = |source: u64| {
+        (got.iter())
+            .rposition(|o| matches!(o, Out::Au(a) if a.source == source))
+            .unwrap()
+    };
+    assert!(settled[0].0 > last_of(1) && settled[0].0 < last_of(2));
+    assert!(settled[1].0 > last_of(2));
+}
+
 /// One message from the encoder in the rung tests: a `Config` or an access unit, with when it
 /// came (the paused clock's time).
 #[derive(Debug)]
 enum Out {
     Config(Rung, (u16, u16), (u16, u16)),
     Au(Au),
+    /// `Settled`: the rung, and the display frame its picture shows.
+    Settled(Rung, u64),
 }
 
 #[derive(Debug, Clone)]
@@ -963,15 +1097,24 @@ struct Au {
     droppable: bool,
     refine: bool,
     data: Vec<u8>,
+    /// What it codes, where its encoder was told.
+    coded: Option<Vec<Rect>>,
     at: Instant,
 }
 
 impl Running {
-    /// Everything the encoder sends within `d`, replies to queries left out.
+    /// Everything the encoder sends within `d`, replies to queries and `Settled`s left out.
     async fn collect(&self, d: Duration) -> Vec<Out> {
+        let mut out = self.collect_settled(d).await;
+        out.retain(|o| !matches!(o, Out::Settled(..)));
+        out
+    }
+
+    /// [`Running::collect`], and the `Settled`s.
+    async fn collect_settled(&self, d: Duration) -> Vec<Out> {
         let until = Instant::now() + d;
         let mut out = Vec::new();
-        while let Some((m, at)) = self.recv(Some(until)).await {
+        while let Some((m, at)) = self.recv_all(Some(until)).await {
             match m {
                 FromEncode::Config {
                     rung,
@@ -994,6 +1137,7 @@ impl Running {
                     refine,
                     data,
                     droppable,
+                    coded,
                 } => out.push(Out::Au(Au {
                     rung,
                     frame,
@@ -1003,8 +1147,10 @@ impl Running {
                     droppable,
                     refine,
                     data,
+                    coded,
                     at,
                 })),
+                FromEncode::Settled { rung, source } => out.push(Out::Settled(rung, source)),
                 FromEncode::Reply { .. } => {}
             }
         }
@@ -1031,6 +1177,70 @@ fn moving(w: u16, h: u16, step: u16) -> Vec<u8> {
         }
     }
     px
+}
+
+/// A native rung told that its viewer takes exact parts (`ToEncode::Exact`) refines nothing by
+/// itself, and doesn't say it is settled; at the edge's word (`ToEncode::Sharpen`) it refines
+/// what changed but for what the viewer has exact, then says it is settled. Told that its viewer
+/// no longer takes them, it refines what it held back by itself.
+#[tokio::test(start_paused = true)]
+async fn a_rung_whose_viewer_takes_exact_parts_refines_at_the_edge_s_word() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let e = start().await;
+    start_rungs(&e, &[(Rung::Native, Level::Full)]).await;
+    let exact = |on| ToEncode::Exact {
+        rung: Rung::Native,
+        on,
+    };
+    e.send(exact(true)).await;
+    let (w, h) = (320u16, 240u16);
+    let px = moving(w, h, 0);
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    // The key frame alone: its refinement is held, and the rung isn't settled.
+    let got = e.collect_settled(Duration::from_secs(2)).await;
+    let native = aus(&got, Rung::Native);
+    assert_eq!(native.len(), 1, "{native:?}");
+    assert!(native[0].key && !native[0].refine);
+    assert!(!got.iter().any(|o| matches!(o, Out::Settled(..))), "held");
+
+    // The edge's word, with the picture's left 128 columns exact at the viewer: the rest is
+    // refined, and no refinement codes the left (but the ring of blocks beside what it codes).
+    e.send(ToEncode::Sharpen {
+        rung: Rung::Native,
+        exact: vec![Rect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: h,
+        }],
+    })
+    .await;
+    let got = e.collect_settled(Duration::from_secs(4)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| a.refine), "{native:?}");
+    for a in &native {
+        let coded = a.coded.as_ref().expect("a refinement of a part");
+        assert!(coded.iter().all(|r| r.x >= 128 - 16), "{coded:?}");
+    }
+    assert!(got.iter().any(|o| matches!(o, Out::Settled(Rung::Native, 1))));
+
+    // A change, held again; and the rung refines it by itself once its viewer takes no parts.
+    let px = moving(w, h, 5);
+    fd_write(&fd, &px);
+    e.picture(2, whole(w, h)).await;
+    let got = e.collect_settled(Duration::from_secs(2)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| !a.refine), "{native:?}");
+    assert!(!got.iter().any(|o| matches!(o, Out::Settled(..))), "held");
+    e.send(exact(false)).await;
+    let got = e.collect_settled(Duration::from_secs(4)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| a.refine), "{native:?}");
+    assert!(got.iter().any(|o| matches!(o, Out::Settled(Rung::Native, 2))));
 }
 
 async fn start_rungs(e: &Running, rungs: &[(Rung, Level)]) {
@@ -1647,6 +1857,201 @@ fn desktop(w: u16, h: u16) -> Vec<u8> {
         }
     }
     n
+}
+
+/// What a viewer decodes is the picture as it is now, in every block, whatever changed and
+/// whenever: a moving scene in which a different part of the blocks changes with each picture
+/// (a clock's digits, a video's bands that repeat) shows no block as it was some pictures ago.
+/// Each picture's damage is what changed in it, as `salsa frame` says it.
+#[tokio::test(start_paused = true)]
+async fn every_block_shows_the_picture_as_it_is_now() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let (w, h) = (320u16, 240u16);
+    let (across, down) = (usize::from(w) / 16, usize::from(h) / 16);
+    let e = start_native().await;
+    // Black and white blocks, as the bench's motion scene's clock has them.
+    let mut white = vec![false; across * down];
+    let mut px = vec![0u8; usize::from(w) * usize::from(h) * 4];
+    for p in px.as_chunks_mut::<4>().0 {
+        p[3] = 255;
+    }
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    let mut decoder = Decoder::new();
+    let mut shown: Option<Decoded> = None;
+    let mut seed = 0x2545_f491u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    for n in 2..=150u64 {
+        // The access units of the picture before: decoded, as a viewer does.
+        while let Some((m, _)) = e.recv(Some(Instant::now() + Duration::from_millis(33))).await {
+            if let FromEncode::Frame { data, .. } = m
+                && let Some(p) = decoder.decode(&data).unwrap()
+            {
+                shown = Some(p);
+            }
+        }
+        if let Some(p) = &shown {
+            for (i, is_white) in white.iter().enumerate() {
+                let (bx, by) = (i % across, i / across);
+                let centre = p.y[(by * 16 + 8) * p.width + bx * 16 + 8];
+                assert_eq!(
+                    centre > 128,
+                    *is_white,
+                    "after picture {}: block ({bx}, {by}) shows {centre}",
+                    n - 1
+                );
+            }
+        }
+        // A few blocks flip: a run in one row of blocks, and some single ones.
+        let mut rects = Vec::new();
+        let flip = |bx: usize, by: usize, white: &mut Vec<bool>, px: &mut Vec<u8>| {
+            let i = by * across + bx;
+            white[i] = !white[i];
+            let v = if white[i] { 255 } else { 0 };
+            for y in by * 16..by * 16 + 16 {
+                for x in bx * 16..bx * 16 + 16 {
+                    let at = (y * usize::from(w) + x) * 4;
+                    px[at..at + 3].copy_from_slice(&[v, v, v]);
+                }
+            }
+        };
+        let (row, from, len) = (
+            next() as usize % down,
+            next() as usize % across,
+            1 + next() as usize % 8,
+        );
+        let to = (from + len).min(across);
+        for bx in from..to {
+            flip(bx, row, &mut white, &mut px);
+        }
+        rects.push(Rect {
+            x: (from * 16) as u16,
+            y: (row * 16) as u16,
+            width: ((to - from) * 16) as u16,
+            height: 16,
+        });
+        for _ in 0..next() % 6 {
+            let (bx, by) = (next() as usize % across, next() as usize % down);
+            if by == row && (from..to).contains(&bx) {
+                continue;
+            }
+            flip(bx, by, &mut white, &mut px);
+            rects.push(Rect {
+                x: (bx * 16) as u16,
+                y: (by * 16) as u16,
+                width: 16,
+                height: 16,
+            });
+        }
+        fd_write(&fd, &px);
+        // (A person's input: the picture goes at once, not at text's pace.)
+        e.send(ToEncode::Input).await;
+        e.picture(n, rects).await;
+    }
+}
+
+/// A video in a window, as the bench's motion scene shows one: bands of colour that move by a
+/// few pixels a picture and repeat, under a strip of black and white blocks that say which
+/// picture it is. Every access unit decodes to the picture it was made of: the strip reads as
+/// that picture's number, in every one. (At its speed 10, libaom's real-time encoder showed a
+/// superblock as the picture before had it where two of the strip's blocks had swapped black
+/// and white, in two access units of these 240: `salsa-aom`'s `Encoder::speed`.)
+#[tokio::test(start_paused = true)]
+async fn a_moving_picture_s_every_access_unit_shows_that_picture() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let (w, h) = (1280u16, 800u16);
+    let (wx, wy, ww, wh) = (400usize, 220usize, 480usize, 360usize);
+    let strip = 40usize;
+    let e = start_native().await;
+    // A desktop around the window.
+    let mut px = desktop(w, h);
+    let palette: [[i32; 3]; 8] = [
+        [220, 60, 50],
+        [240, 170, 40],
+        [60, 160, 90],
+        [40, 120, 200],
+        [130, 80, 180],
+        [230, 230, 220],
+        [30, 40, 60],
+        [90, 200, 210],
+    ];
+    let texture: Vec<Vec<[u8; 3]>> = (0..64usize)
+        .map(|r| {
+            (0..ww)
+                .map(|x| {
+                    let c = palette[((x + r * 5) / 40) % 8];
+                    let shade = (((x + r * 5) % 40) * 2 + (r % 8) * 3) as i32;
+                    c.map(|v| (v - shade).max(0) as u8)
+                })
+                .collect()
+        })
+        .collect();
+    // The strip's 20 bits of `code`: 16 of the number, 4 of its check.
+    let bits = |code: u32| -> Vec<bool> {
+        let v = code & 0xffff;
+        let check = ((v >> 12) + (v >> 8) + (v >> 4) + v + 5) & 0xf;
+        (0..16)
+            .map(|i| (v >> (15 - i)) & 1 == 1)
+            .chain((0..4).map(|i| (check >> (3 - i)) & 1 == 1))
+            .collect()
+    };
+    let draw = |px: &mut Vec<u8>, k: usize, code: u32| {
+        let bits = bits(code);
+        for y in 0..wh {
+            for x in 0..ww {
+                let rgb = if y < strip {
+                    [if bits[x / 24] { 255 } else { 0 }; 3]
+                } else {
+                    texture[(y - strip + 2 * k) % 64][(x + k * 6) % ww]
+                };
+                let at = ((wy + y) * usize::from(w) + wx + x) * 4;
+                px[at..at + 3].copy_from_slice(&rgb);
+            }
+        }
+    };
+    draw(&mut px, 0, 1000);
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    let window = vec![Rect {
+        x: wx as u16,
+        y: wy as u16,
+        width: ww as u16,
+        height: wh as u16,
+    }];
+    let mut decoder = Decoder::new();
+    let mut bad = Vec::new();
+    for k in 1..=240usize {
+        let code = 1000 + 33 * (k as u32 - 1);
+        // The access units of the picture before: each decodes to that picture's strip.
+        while let Some((m, _)) = e.recv(Some(Instant::now() + Duration::from_millis(33))).await {
+            if let FromEncode::Frame { data, frame, .. } = m
+                && let Some(p) = decoder.decode(&data).unwrap()
+            {
+                let read: Vec<bool> = (0..20)
+                    .map(|i| p.y[(wy + strip / 2) * p.width + wx + i * 24 + 12] > 128)
+                    .collect();
+                if read != bits(code) {
+                    bad.push((frame, k - 1));
+                }
+            }
+        }
+        draw(&mut px, k, code + 33);
+        fd_write(&fd, &px);
+        e.send(ToEncode::Input).await;
+        e.picture(k as u64 + 1, window.clone()).await;
+    }
+    assert!(bad.is_empty(), "(access unit, picture) with another picture's strip: {bad:?}");
 }
 
 /// Once refinement has settled a picture, an access unit

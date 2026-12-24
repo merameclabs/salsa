@@ -42,7 +42,9 @@ test("a LAN page on a TigerVNC desktop gets Tight's JPEG, a watcher and the reco
   const state = env('SALSA_E2E_STATE');
   desktop = await desktopFor(state, ['--server', 'tigervnc']);
   const v = desktop.vnc;
-  await openDesktop(page, desktop.target);
+  // Asked for: a vnc desktop's default is the gateway's video (fewer bytes than Tight's JPEG,
+  // and a still screen exact over it).
+  await openDesktop(page, desktop.target, 'passthrough');
   // Served V, then passthrough, with JPEG asked for.
   await egressShown(page, 'passthrough', 15_000);
   await expect

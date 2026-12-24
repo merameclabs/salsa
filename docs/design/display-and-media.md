@@ -490,7 +490,11 @@ primary on a LAN gets self-contained rects. Every other viewer gets V.
 >   size the rect's) before it passes it on. `salsa frame` decodes it (`jpeg-decoder`) for V, the
 >   recording's picture, stills and agents' observations; the page decodes it in its display
 >   worker (`createImageBitmap`), holding the messages after it until it is drawn, in order.
-> - **The primary:** a page in desktop mode asks a vnc `Open` for passthrough. It is served V,
+> - **The primary:** a vnc `Open` asks for V by default: the gateway's AV1 is a fraction of
+>   Tight's JPEG's bytes on a LAN too (measured against Apache Guacamole on a LAN, Tight's JPEG
+>   was 2.3 times its bytes on a scroll, a drag and a video), and a still screen comes exact over
+>   it (§7.2, "Exact"). A host that asks for passthrough (`?egress=passthrough`) gets what
+>   follows. It is served V,
 >   and returns to passthrough at a forced `Epoch` (the adapter's refresh) as a `full` rdp
 >   primary does, but only once its V link is a LAN's: the native rung's least access-unit
 >   round trip is at most 5 ms (`LAN_TRIP`). There it follows an rdp primary's rules (away lapses
@@ -660,6 +664,62 @@ input away from encoder state.
 > - **Not built:** a VP9 encoder (libvpx), for browsers that decode no AV1 (Safari on a device
 >   with no hardware AV1 decoder: §8.1). The wire and the web client's probe have `vp9` already.
 
+> **Exact: a still screen's own pixels over the video** (`salsa-edge`'s `hub_exact.rs`,
+> `salsa-frame`'s `exact.rs`, the page's display worker).
+> - **Why:** a video's picture of a still screen is as sharp as its codec makes it, and that is
+>   not the screen. AV1 here is 4:2:0: colour at half the resolution, so thin strokes of
+>   saturated colour (red or blue text on black) stay soft at any quantizer. A screen of such
+>   text measured 26 dB against the target's framebuffer once settled, 11% of its pixels exact;
+>   the same screen through a gateway that sends lossless images measured 52 dB and 99.9%.
+> - **What the encoder says:** each access unit of a one-layer AV1 stream names what it codes
+>   (`FromEncode::Frame`'s `coded`, SWP's `VideoFrame.coded`): the blocks libaom was told to
+>   code and each one's neighbours, as rects, since the decoder's loop filters reach from a
+>   coded block's edge into the skipped one beside it. Everywhere else it decodes to what the
+>   access unit before it does, to within a level in under 1% of the samples (deblocking at a
+>   few block edges; a test decodes both and compares them). And a rung
+>   says when its picture is out and has nothing left to sharpen (`FromEncode::Settled`,
+>   which the dev stats show).
+> - **What the page does:** it draws only what a frame codes, so what its canvas shows elsewhere
+>   stays; and it draws an `Exact` part, a PNG, over the video's picture at its place, after
+>   every frame that came before it and before every one that came after.
+> - **What the hub does:** it keeps what the native rung's viewer doesn't show exactly (what
+>   was coded since it last did; everything after a key frame), and asks `salsa frame` for
+>   those parts of its picture (`ToFrame::Exact`) as soon as they have been left alone for
+>   700 ms, whatever the rest of the screen does: a key typed, or a cursor's blink, is no exact
+>   part of its own (an exact part for every key made typing seven times the video's bytes),
+>   and the text beside a blinking cursor comes exact all the same. (A refinement's access
+>   units don't count: the screen didn't change.) `salsa frame` answers with PNGs of the rows
+>   of 64 × 64 tiles they touch, leaving out a tile of more than 1,024 colours: a
+>   photograph's, which a PNG doesn't shrink and the video shows as well as a person sees. A
+>   part that touches what an access unit coded since the ask is not sent, and stays stale.
+> - **At what rate:** each ask has a budget of 100 ms of the link's rate, and the next waits
+>   that long, so that an access unit never queues long behind one. The rate is the most of
+>   one and a half times the rate control's target and nine tenths of what the link was seen
+>   to deliver while it queued (`RateControl::delivered`): on a 1 Mbit/s link the target sat
+>   at 0.4–0.5 Mbit/s once an open's first second had cut it, and a still screen sends nothing
+>   that would grow it back. No part is asked for while the video's own access units take a
+>   quarter of that rate or more (something plays) And while the screen moves at all (64 kbit/s
+>   of new content or more: a drag, a scroll), none is asked for: a window dragged about
+>   uncovers the same places again and again, a scroll's video codes a ring of blocks around
+>   what scrolls in every access unit, and a part for each of those was a third more bytes
+>   than a drag's video and half as many again as a scroll's.
+> - **No refinement first:** the encoder is told that its viewer takes the parts
+>   (`ToEncode::Exact`), and then refines nothing by itself. Refined first, a screen of text
+>   took two or three seconds of a 1 Mbit/s link (about 110 kB), and the parts then covered
+>   every byte of it: it was exact five or six seconds after it stopped changing, and with a
+>   cursor blinking beside it (each blink started the refinement afresh) often not at all.
+>   Now the parts start 700 ms after the change and a screen of text (about 200 kB) is exact
+>   in about three seconds there. Once nothing more is to be asked for, the hub says what the
+>   viewer has exact and the encoder refines the rest (`ToEncode::Sharpen`): a photograph's
+>   tiles. Where something keeps changing (the cursor), it says so 2 s after the change. The
+>   cost: until its parts come, a still screen shows the quantizer its last content was coded
+>   at, not a refinement's; and a photograph begins to sharpen 700 ms after it stops changing,
+>   not 100 ms.
+> - **Who gets it:** the one viewer on the native rung, over V, whose client says it takes them
+>   (`Hello.exact`), while its page is visible and the stream's picture is the surface's size.
+>   Watchers (the layered watch rung, whose encoder isn't told what to code), NVENC's and an
+>   `h264` build's H.264 streams, and the recording get the video alone.
+
 > **Why AV1: measurements.** Encoders were compared on synthetic desktop scenes at 1280 × 800,
 > at real-time settings, against OpenH264 (Constrained Baseline, as Salsa configured it).
 >
@@ -671,6 +731,21 @@ input away from encoder state.
 > | A key frame at 1280 × 800, one core | about 30 ms (20 on two threads, 16 on four) | 13 ms |
 > | Later access units | 1–3 ms | |
 > | `salsa encode` resident, 1280 × 800 native | 62 MB | 46 MB |
+>
+> **libaom's speed follows the picture's kind** (`vendor/salsa-aom`'s `Encoder::speed`): 10 for
+> a key frame, 9 for every other picture. From speed 10 libaom's real-time encoder ends its
+> search of a block's modes at the first that its model says needs no residual, and codes the
+> block with none (`nonrd_aggressive_skip`, which nothing but the speed sets): a moving
+> picture's superblock was then shown as the picture before had it where two of its blocks had
+> swapped black and white, in about one access unit in a hundred of a video with a clock in it
+> (a test's 240 pictures: two; the benchmark's motion scene: 2 to 27 of 181). At speed 9 a
+> scroll's access unit costs what it did (3.3 kB and 5.7 ms against 3.2 kB and 5.5 ms, on a
+> 1024 × 768 desktop at 800 kbit/s), but a key frame is three times the bytes in twice the time
+> (136 kB against 41 kB at QP 25: the screen-content settings of speed 10 are what make it
+> small), so key frames stay at 10. Two things follow from speed 9: libaom codes nothing for a
+> refinement under about 12 QPs finer than a coarse picture (the model's least step, 9
+> before), and it takes a picture's skipped blocks out of the active map it keeps, so the map
+> is given again before every picture.
 > | 1080p, native and watch | 178 MB | 155 MB |
 > | 4K, native and watch | 422 MB | 231 MB |
 >
@@ -763,7 +838,12 @@ input away from encoder state.
 >   QP plus the model's cost of it (6 × log2 of the pictures a second gained, 12 for the
 >   pixels) is at most 40; a step back taken down again within 6 s doubles the next one's wait,
 >   to 24 s. A rate at the rule or over it, or none, is every picture of the full picture at
->   once. Passed over: a step at 10 a second: `desktop.cbr.links`'s page,
+>   once. A still screen is shown whole: a halved picture goes back to the whole one 400 ms
+>   after the last content access unit of more than 128 × 128 pixels (a typed key and a
+>   cursor's blink are none), keeping its pictures a second. A still screen gave the window
+>   nothing to judge, so text shown at half its size stayed so for as long as nothing moved
+>   (17.9 dB against the target's screen on a 1 Mbit/s link, where the whole picture comes
+>   exact). Passed over: a step at 10 a second: `desktop.cbr.links`'s page,
 >   back every 2 s, then saw under its 8 a second, and half the pixels gain twice what a third
 >   fewer pictures do. The encoder is still made for 30 a second. The steps' numbers
 >   were measured with OpenH264, before AV1: on the CBR's test desktop
@@ -898,6 +978,39 @@ Firefox can't measure it.
 >   again with the display processes (§3, "Built").
 
 ### 7.3 Transitions
+
+> **Built: the stream's config ahead of its first picture** (`salsa-encode`'s `stream.rs`,
+> `salsa-edge`'s `hub_video.rs`). `salsa encode` makes its encoder at the session's `Geometry`,
+> before the target has drawn anything, and that encoder's first (dropped) access unit names
+> the stream's codec. So its `Config` goes then, not with the first access unit, and the hub
+> passes the `VideoConfig` on at once to an opener that waits for its first key frame (none to a
+> slot that is owed a still, or while a sign-in is undecided: a page takes no video of a
+> session it hasn't heard opened). The page makes its decoder and gives its canvas the
+> stream's size while the target draws and the key frame is encoded; the key frame then goes
+> alone. Measured on a LAN, a page's first picture was on its screen 35 to 40 ms after its
+> worker drew it, the canvas's first size among what that waited for.
+>
+> **Built: V from the open on a link that is no LAN's** (`salsa-edge`'s `hub.rs`, `far_link`).
+> Passthrough relays the host's stream as the host makes it. A link that can't carry it queues
+> it, and the deficit rule below takes 3 s to see that: measured beside Apache Guacamole on a
+> 5 Mbit/s link with 150 ms of round trip, the picture shown was 1.5 s old and froze for 2.4 s;
+> on 1 Mbit/s it was 5.6 s old. So a `full` rdp session's opener that asks for passthrough is
+> served V when its link is no LAN's, and returns to passthrough (the V → passthrough rules
+> below) only once its V link is one (`LAN_TRIP`, as a vnc opener's that asked for passthrough).
+> - **A LAN, at the open:** the connection came from the gateway's own machine, or a round
+>   trip the gateway measured on it took 12 ms or less (`LAN_HANDSHAKE`): its TLS handshake's
+>   on WSS (from the `ClientHello`'s arrival to the handshake's end, `accept_tls`), quinn's
+>   smoothed round trip of its path on WebTransport, or its `Challenge` to its `Proof` where
+>   the `Challenge` followed its `Hello`. (A client that asks for its `Challenge` ahead of
+>   `Hello` sends `Hello`, `Proof` and `Open` in one flight, and answers the `Challenge` when
+>   it has its ticket: no round trip of SWP's own is left to time.) A link nothing was measured
+>   on (a WSS connection whose TLS another ended) is taken for no LAN.
+> - **Not:** a `lean` session (it has no `salsa frame` to make a video from), an opener whose
+>   browser decodes none of the server's video, and a LAN, where the host's own codecs are
+>   exact always and cost the gateway nothing.
+> - **A tls target's held `Opened`** (§2, the sign-in a host's picture tells): no rung starts
+>   until the open goes on. A page takes no video of a session it hasn't heard opened, and over
+>   WSS it ended the connection on the first access unit.
 
 - **Passthrough → V:**
   - **Triggers:**

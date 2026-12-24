@@ -471,8 +471,10 @@ certificate, not the VNC server's, and takes no `--cert-ca`.
   send; ZRLE (zlib-compressed tiles) for an agent's sessions, and for a person's on a server
   without Tight. Salsa decodes both in the sandboxed adapter. Raw and CopyRect too, the server's
   own cursor shape, and the server resizing its desktop;
-- Tight's JPEG, for the person who opened the desktop when their browser is on the same LAN as
-  Salsa: the page opens over V (the gateway's video), and a moment later, once the link proves a
+- Tight's JPEG, for a page that asks for it (`?egress=passthrough`) when its browser is on the
+  same LAN as Salsa. By default a VNC desktop comes as the gateway's video on every link, which
+  is fewer bytes than Tight's JPEG even on a LAN, with a still screen's text and windows drawn
+  exact over it. Asked for, the page opens over V (the gateway's video), and a moment later, once the link proves a
   LAN's (its round trip at most 5 ms), Salsa asks the server for JPEG and passes each JPEG to the
   page as the server made it, a fraction of the lossless bytes for photos and video. Everyone
   else watching, the recording and agents get the picture Salsa decodes from the same JPEGs, as
@@ -615,8 +617,13 @@ composes the desktop itself.
   workers at once, each with a share of the 64-pixel tiles.
 - **A capable browser** has WebGL2 and WebAssembly SIMD: current Chrome, Edge and Firefox
   on a desktop. WebCodecs' H.264 is needed only for a host's own H.264 (the Video
-  profile, below), which a browser without it is never sent. The app opens an `rdp` target over passthrough there, and the session's
-  details read `Egress: Passthrough`. `?egress=v` in the app's address (`/app/?egress=v`, read
+  profile, below), which a browser without it is never sent. The app opens an `rdp` target over passthrough there when the
+  browser is on the same LAN as Salsa (or the same machine), and the session's
+  details read `Egress: Passthrough`. Further away (a handshake round trip over 12 ms) a `full`
+  session opens over V instead, `Egress: V`: the gateway's video is paced to the link from its
+  first picture and is fewer bytes, where the host's own stream would queue on a link that
+  can't carry it; a still screen's text and windows are drawn exact over it. It moves to
+  passthrough if the link turns out a LAN's after all. `?egress=v` in the app's address (`/app/?egress=v`, read
   when it loads) asks for V instead.
 - **Everyone else gets V** (see "Video (V)"): a viewer who joins, a primary that comes back past
   what the gateway kept for it (below), and a browser without WebGL2 or WebAssembly SIMD. A

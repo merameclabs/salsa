@@ -202,6 +202,9 @@ struct WsSocket {
     stream: SplitStream<WebSocket>,
     writer: crate::wss::Writer,
     first: Option<WsMessage>,
+    /// The link's round trip, where the accept loop measured one ([`crate::wss::Tcp`]), with
+    /// the injected latency.
+    trip: Option<Duration>,
 }
 
 impl WsSocket {
@@ -214,6 +217,10 @@ impl WsSocket {
         let (sink, stream) = socket.split();
         Self {
             stream,
+            trip: tcp
+                .as_ref()
+                .and_then(|tcp| tcp.1)
+                .map(|trip| trip + latency),
             writer: crate::wss::Writer::new(sink, latency, tcp),
             first,
         }
@@ -284,6 +291,17 @@ impl Socket {
         match self {
             Self::Ws(_) => TRANSPORT_WSS,
             Self::Streams(_) => TRANSPORT_WEBTRANSPORT,
+        }
+    }
+
+    /// The link's round trip, where the edge measured one: a WSS connection's TLS handshake's
+    /// ([`crate::accept_tls`]; none where another ended its TLS, or it has none), and quinn's
+    /// smoothed one for a WebTransport session's path, as last read; each with the injected
+    /// latency.
+    fn trip(&self) -> Option<Duration> {
+        match self {
+            Self::Ws(ws) => ws.trip,
+            Self::Streams(streams) => streams.path.trip().map(|trip| trip + streams.latency),
         }
     }
 
@@ -432,6 +450,7 @@ impl Socket {
                     stream,
                     writer,
                     first,
+                    trip: _,
                 } = ws;
                 tokio::select! {
                     len = writer.taken() => Incoming::Taken(len),
@@ -1078,6 +1097,15 @@ struct Conn {
     asked_video: salsa_proto::video::VideoCodecs,
     /// Its `Hello.video_received`: each attachment's link has it.
     video_received: bool,
+    /// Its `Hello.exact`, likewise.
+    exact: bool,
+    /// Its link is a LAN's by what its handshake showed: it came from this machine, or its
+    /// `Challenge` that followed its `Hello` was answered within [`hub::LAN_HANDSHAKE`]. (A
+    /// `Challenge` sent ahead of `Hello` is answered when the client has its ticket, which is
+    /// no round trip.) [`Self::on_lan`] is the whole rule.
+    lan: bool,
+    /// When its `Challenge` went, if it followed its `Hello`.
+    challenged: Option<Instant>,
     /// A lean rdp open's target, name and address, while it opens (xrdp hosts): an open that
     /// fails because its host draws without the graphics pipeline records that, so that its next
     /// sessions open full.
@@ -1085,6 +1113,12 @@ struct Conn {
     last_received: Instant,
     next_ping: Instant,
     ping_nonce: u64,
+}
+
+/// [`Conn::on_lan`]'s rule: `shown` by the handshake, or a measured round trip of no more than
+/// [`hub::LAN_HANDSHAKE`].
+fn lan_link(shown: bool, trip: Option<Duration>) -> bool {
+    shown || trip.is_some_and(|trip| trip <= hub::LAN_HANDSHAKE)
 }
 
 /// A connection's `Challenge` ahead of `Hello` ([`early_challenge`]).
@@ -1116,6 +1150,7 @@ struct Offered {
     client_mode: ClientMode,
     user_agent: Option<String>,
     video_received: bool,
+    exact: bool,
 }
 
 /// What the connection's ticket grants: its principal, and one attachment.
@@ -1226,6 +1261,7 @@ impl Pending {
         audio: Option<salsa_proto::control::AudioCodec>,
         name: String,
         video_received: bool,
+        exact: bool,
         video: salsa_proto::video::VideoCodecs,
     ) -> (Self, Link) {
         let (tx, events) = mpsc::unbounded_channel();
@@ -1242,6 +1278,7 @@ impl Pending {
             unlisted: false,
             owner: false,
             video_received,
+            exact,
             video,
         };
         (
@@ -1306,6 +1343,9 @@ impl Conn {
             asked_pack: false,
             asked_video: salsa_proto::video::VideoCodecs::LEGACY,
             video_received: false,
+            exact: false,
+            lan: false,
+            challenged: None,
             last_received: Instant::now(),
             next_ping: Instant::now(),
             ping_nonce: 0,
@@ -1314,8 +1354,18 @@ impl Conn {
 
     /// The connection holding `slot` until `Welcome`.
     fn unproven(mut self, slot: crate::pre_auth::Slot) -> Self {
+        // A connection from this machine is on a LAN, whatever its handshake took.
+        self.lan = slot.ip().is_loopback();
         self.unproven = Some(slot);
         self
+    }
+
+    /// Whether its link is a LAN's: it came from this machine, or a round trip the edge measured
+    /// on it took no more than [`hub::LAN_HANDSHAKE`]: its transport's ([`Socket::trip`]: the
+    /// TLS handshake's on WSS, the QUIC path's on WebTransport), or its `Challenge`'s, where
+    /// that followed its `Hello`. A link nothing was measured on is taken for none.
+    fn on_lan(&self) -> bool {
+        lan_link(self.lan, self.socket.trip())
     }
 
     /// The connection, from its first frame to its close.
@@ -1854,6 +1904,7 @@ impl Conn {
             audio,
             name,
             self.video_received,
+            self.exact,
             self.asked_video,
         );
         pending.pack = self.asked_pack;
@@ -2009,6 +2060,15 @@ impl Conn {
             }
             _ => None,
         };
+        // A `full` rdp session over a link that is no LAN's: V in passthrough's place.
+        let far = hub::far_link(
+            target.kind == TargetKind::Rdp,
+            egress,
+            lean,
+            self.on_lan(),
+            hub::session_codec(self.asked_video).is_some(),
+        );
+        let egress = if far { Egress::V } else { egress };
         self.lean_opening = lean.then(|| {
             (
                 target.name.clone(),
@@ -2109,6 +2169,7 @@ impl Conn {
                 frame_draws: server_h264 || profile != salsa_ipc::GfxProfile::Video,
                 // A vnc opener that asked for passthrough returns to it on a LAN (Tight's JPEG).
                 asked: open.egress.unwrap_or_default(),
+                far,
                 lean,
                 lean_for_room,
                 epochs,
@@ -2850,6 +2911,7 @@ impl Conn {
             user_agent,
             ticket,
             video_received,
+            exact,
         } = match decoded {
             Ok(ControlMessage::Hello(hello)) => hello,
             Ok(other) => {
@@ -2943,11 +3005,13 @@ impl Conn {
                 client_mode,
                 user_agent,
                 video_received,
+                exact,
             },
         };
         if sent {
             return Ok(());
         }
+        self.challenged = Some(Instant::now());
         self.send(&ControlMessage::Challenge(Challenge { nonce }))
             .await
     }
@@ -2963,6 +3027,9 @@ impl Conn {
         else {
             unreachable!("a Proof is awaited only after Challenge");
         };
+        if (self.challenged.take()).is_some_and(|at| at.elapsed() <= hub::LAN_HANDSHAKE) {
+            self.lan = true;
+        }
         let proved = match decoded {
             Ok(ControlMessage::Proof(Proof { signature })) => {
                 ticket.jwk.verifies(input.as_bytes(), &signature)
@@ -3002,6 +3069,7 @@ impl Conn {
             "SWP connection open"
         );
         self.video_received = offered.video_received;
+        self.exact = offered.exact;
         self.stage = Stage::Open(Grant {
             key: ticket.jwk.thumbprint(),
             principal: ticket.principal,
@@ -3179,6 +3247,20 @@ pub(crate) fn open_keyboard(open: &salsa_proto::control::Open) -> Option<Keyboar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A link is a LAN's by what its handshake showed (this machine's own, or a `Challenge`
+    /// answered in time) or by a measured round trip within the bound; one nothing was measured
+    /// on is none.
+    #[test]
+    fn a_lan_is_a_short_round_trip_or_this_machine() {
+        let ms = Duration::from_millis;
+        assert!(lan_link(true, None));
+        assert!(lan_link(true, Some(ms(200))), "this machine, however slow");
+        assert!(lan_link(false, Some(ms(3))));
+        assert!(lan_link(false, Some(hub::LAN_HANDSHAKE)));
+        assert!(!lan_link(false, Some(ms(20))));
+        assert!(!lan_link(false, None), "nothing measured");
+    }
 
     #[test]
     fn auth_answers_reach_only_the_open_prompt() {

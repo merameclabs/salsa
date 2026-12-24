@@ -109,6 +109,9 @@ export interface Hello {
   /** The client answers each `VideoFrame` with a `VideoReceived`: the server's rate control may
    * wait for them from a V attachment's first access unit. Absent is false. */
   video_received?: boolean;
+  /** The client draws a `VideoFrame`'s `coded` parts alone and takes `Exact` (README §6c): the
+   * server may send a still screen's pixels as they are over the video. */
+  exact?: boolean;
 }
 
 export interface Welcome {
@@ -407,6 +410,7 @@ export function encodeControl(m: ControlMessage): Uint8Array {
       if (m.user_agent !== undefined) w.string(3, m.user_agent);
       if (m.ticket !== undefined) w.string(4, m.ticket);
       if (m.video_received === true) w.bool(5, true);
+      if (m.exact === true) w.bool(6, true);
       break;
     case 'Welcome':
       w.uint(1, m.version).string(2, m.connection_id).string(3, m.server_version).uint(4, m.heartbeat_ms);
@@ -712,7 +716,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
   const [msgType, fields] = readMessage(payload);
   switch (msgType) {
     case MsgType.Hello: {
-      const f = collect(fields, { 1: nonEmptyUints, 2: clientMode, 3: userAgent, 4: ticket, 5: bool });
+      const f = collect(fields, { 1: nonEmptyUints, 2: clientMode, 3: userAgent, 4: ticket, 5: bool, 6: bool });
       const hello: Hello = {
         type: 'Hello',
         versions: required(f.get(1) as number[] | undefined),
@@ -723,6 +727,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       const t = f.get(4) as string | undefined;
       if (t !== undefined) hello.ticket = t;
       if (f.get(5) === true) hello.video_received = true;
+      if (f.get(6) === true) hello.exact = true;
       return hello;
     }
     case MsgType.Welcome: {

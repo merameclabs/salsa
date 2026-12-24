@@ -118,6 +118,27 @@ impl Shown {
         }
     }
 
+    /// The viewer has `area` (picture pixels) of the picture exact, by another way than the
+    /// stream: the blocks wholly inside it need no refinement, but those damaged since the last
+    /// access unit, whose change the viewer has not been sent.
+    pub fn exact(&mut self, area: (u32, u32, u32, u32)) {
+        let (x0, y0, x1, y1) = area;
+        // A block at the picture's edge is whole where the area reaches the edge.
+        let whole = |v: u32, side: u16| match v >= u32::from(side) {
+            true => v.div_ceil(BLOCK),
+            false => v / BLOCK,
+        };
+        let (bx0, by0) = (x0.div_ceil(BLOCK) as usize, y0.div_ceil(BLOCK) as usize);
+        let bx1 = (whole(x1, self.geometry.picture_width) as usize).min(self.across);
+        let by1 = (whole(y1, self.geometry.picture_height) as usize).min(self.down);
+        for by in by0..by1 {
+            for bx in bx0..bx1 {
+                let i = by * self.across + bx;
+                self.changed[i] &= self.fresh[i];
+            }
+        }
+    }
+
     /// Refinement ended: every block is as good as the stream makes it.
     pub fn settled(&mut self) {
         self.changed.fill(false);
@@ -132,6 +153,74 @@ impl Shown {
     /// ones refer to went out.
     pub fn fresh(&self) -> &[bool] {
         &self.fresh
+    }
+
+    /// The parts of the picture an access unit shows anew when its encoder codes `blocks` alone
+    /// and skips the others, as at most `most` rects of picture pixels; `None` when they are
+    /// more than that, or the whole picture. They are more than the blocks: libaom codes a block
+    /// of up to a 64 × 64 superblock where any part of it is to be coded, and the decoder's
+    /// deblocking reaches from a coded block's edge into the skipped one beside it. So: every
+    /// superblock that holds a block to code, and a ring of blocks around it. Outside them the
+    /// access unit decodes to what the one before it does, but for a level's change in a few
+    /// samples at block edges (the deblocking again), which nobody sees and no later access
+    /// unit builds on outside what it codes itself.
+    pub fn coded(&self, blocks: &[bool], most: usize) -> Option<Vec<salsa_ipc::picture::Rect>> {
+        let (across, down) = (self.across, self.down);
+        // A superblock is four blocks a side.
+        const SUPER: usize = 64 / BLOCK as usize;
+        let mut supers = vec![false; across.div_ceil(SUPER) * down.div_ceil(SUPER)];
+        let wide = across.div_ceil(SUPER);
+        for (i, _) in blocks.iter().enumerate().filter(|(_, b)| **b) {
+            supers[(i / across) / SUPER * wide + (i % across) / SUPER] = true;
+        }
+        let at = |x: usize, y: usize| supers[y / SUPER * wide + x / SUPER];
+        // A block is shown anew when it or one of the eight around it is in such a superblock.
+        let near = |x: usize, y: usize| {
+            (y.saturating_sub(1)..=(y + 1).min(down - 1))
+                .any(|j| (x.saturating_sub(1)..=(x + 1).min(across - 1)).any(|i| at(i, j)))
+        };
+        let (pw, ph) = (self.geometry.picture_width, self.geometry.picture_height);
+        let b = BLOCK as usize;
+        // Runs of each row, joined to the run above when it is the same.
+        let mut rects: Vec<salsa_ipc::picture::Rect> = Vec::new();
+        let mut above: Vec<(usize, usize, usize)> = Vec::new();
+        for y in 0..down {
+            let mut row = Vec::new();
+            let mut x = 0;
+            while x < across {
+                if !near(x, y) {
+                    x += 1;
+                    continue;
+                }
+                let x0 = x;
+                while x < across && near(x, y) {
+                    x += 1;
+                }
+                let (left, right) = ((x0 * b) as u16, ((x * b) as u16).min(pw));
+                let (top, bottom) = ((y * b) as u16, (((y + 1) * b) as u16).min(ph));
+                if left >= right || top >= bottom {
+                    continue;
+                }
+                match above.iter().find(|a| (a.0, a.1) == (x0, x)) {
+                    Some(&(_, _, i)) => {
+                        rects[i].height = bottom - rects[i].y;
+                        row.push((x0, x, i));
+                    }
+                    None => {
+                        row.push((x0, x, rects.len()));
+                        rects.push(salsa_ipc::picture::Rect {
+                            x: left,
+                            y: top,
+                            width: right - left,
+                            height: bottom - top,
+                        });
+                    }
+                }
+            }
+            above = row;
+        }
+        let whole = rects.len() == 1 && (rects[0].width, rects[0].height) == (pw, ph);
+        (!whole && rects.len() <= most).then_some(rects)
     }
 
     /// The first changed blocks, row by row, that hold about `pixels`: a band of the picture for
@@ -320,6 +409,23 @@ mod tests {
     use salsa_ipc::encode::Rung;
 
     use super::*;
+
+    /// What the viewer has exact needs no refinement: the blocks wholly inside it, the
+    /// picture's partial edge blocks among them, but those damaged since the last access unit.
+    #[test]
+    fn what_the_viewer_has_exact_needs_no_refinement() {
+        let g = Geometry::fit(1600, 900, Rung::Native.fit_box());
+        let picture = I420::new(g);
+        let mut s = Shown::new(g, &picture);
+        s.sent(true, Sent::Shows(None), &picture);
+        assert_eq!(s.changed(), 100 * 57);
+        s.exact((14, 14, 50, 50));
+        assert_eq!(s.changed(), 100 * 57 - 4, "blocks 1 and 2, across and down");
+        s.damaged((16, 16, 20, 20));
+        s.exact((0, 0, 1600, 900));
+        assert_eq!(s.changed(), 1, "all but the block damaged since");
+        assert!(s.changed[100 + 1]);
+    }
 
     #[test]
     fn damage_marks_the_blocks_it_touches() {

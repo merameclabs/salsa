@@ -328,6 +328,7 @@ async fn key_of(played: &super::testing::PlayedHub, n: u64, source: u64) {
     played
         .events
         .send(Event::Encode(salsa_ipc::encode::FromEncode::Frame {
+            coded: None,
             rung: Rung::Watch,
             frame: n,
             source,

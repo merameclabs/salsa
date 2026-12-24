@@ -100,6 +100,8 @@ pub(crate) mod kills_api;
 mod kills_tests;
 pub(crate) mod lease;
 pub(crate) mod limits;
+#[cfg(test)]
+mod link_trip_tests;
 pub(crate) mod live_api;
 #[cfg(test)]
 mod live_tests;
@@ -1490,6 +1492,28 @@ fn as_http1<B>(request: &mut axum::http::Request<B>) {
 /// port's number is taken, as the supervisor does.
 const PORT_TRIES: u32 = 16;
 
+/// A TLS handshake on `tcp`, and the link's round trip as it shows: from the `ClientHello`'s
+/// arrival to the handshake's end, which is the server's flight out, the client's `Finished`
+/// back, and each side's signature work between (a millisecond or two). The WSS connections on
+/// it tell a LAN from a link that is none by it ([`hub::LAN_HANDSHAKE`]): nothing later in a
+/// connection is a round trip the edge can time, since a client may send its `Hello`, its
+/// `Proof` and its `Open` in one flight.
+pub(crate) async fn accept_tls(
+    tls: &TlsAcceptor,
+    tcp: tokio::net::TcpStream,
+) -> std::io::Result<(
+    tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+    Duration,
+)> {
+    // The handshake's clock starts when the client's first bytes are here, not at the accept:
+    // a client may wait before it speaks. (A peek, which waits for them: a new socket reads as
+    // ready until a read finds it isn't.)
+    tcp.peek(&mut [0; 1]).await?;
+    let at = std::time::Instant::now();
+    let stream = tls.accept(tcp).await?;
+    Ok((stream, at.elapsed()))
+}
+
 /// The accept loop's next TCP connection, with `TCP_NODELAY`, and `TCP_NOTSENT_LOWAT` at an
 /// unknown link's ([`wss::notsent_lowat`]): a write waits beyond it, so what a slow link can't take
 /// queues where the edge orders and counts it. A WSS connection on it sets
@@ -1911,6 +1935,7 @@ impl Edge {
             let (tls, http, router) = (tls.clone(), http.clone(), router.clone());
             let stop = (state.finishing.clone(), state.shutdown.clone());
             state.tracker.spawn(conns.track_future(async move {
+                let mut handle = handle;
                 // Plain HTTP (a loopback listener, or the container's host's connections alone,
                 // Front::tls) serves the TCP stream as is.
                 let Some(tls) = tls else {
@@ -1922,9 +1947,12 @@ impl Edge {
                 // follows it (until_finished).
                 let stream = tokio::select! {
                     _ = stop.1.cancelled() => return,
-                    accepted = tokio::time::timeout(pre_auth::TLS_HANDSHAKE, tls.accept(tcp)) => {
+                    accepted = tokio::time::timeout(pre_auth::TLS_HANDSHAKE, accept_tls(&tls, tcp)) => {
                         match accepted {
-                            Ok(Ok(stream)) => stream,
+                            Ok(Ok((stream, trip))) => {
+                                handle = handle.map(|tcp| wss::Tcp(tcp.0, Some(trip)));
+                                stream
+                            }
                             Ok(Err(e)) => {
                                 tracing::debug!(%peer, error = %e, "TLS handshake failed");
                                 return;
