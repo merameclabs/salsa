@@ -931,7 +931,9 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
 - Values outside these rules are `invalid_value`. The decoder checks the picture against `width`
   and `height` after `missing_field`, as `CursorShape`'s rules.
 - **`VideoConfig` starts a stream.** The canvas takes `width` × `height`: the desktop's surface
-  size. Each decoded frame's top-left `picture_width` × `picture_height` pixels are drawn over the
+  size. It may come some time ahead of the stream's key frame (a session's first, which the
+  gateway sends as soon as its encoder is made, while the target draws its first picture): the
+  client makes its decoder and sizes its canvas meanwhile. Each decoded frame's top-left `picture_width` × `picture_height` pixels are drawn over the
   whole canvas. The picture is smaller than the surface only when the gateway scales down a
   desktop larger than the gateway encodes (3840 × 2160, or 2160 × 3840 portrait). `codec` is the
   WebCodecs codec string, which the client configures its decoder with. One of three forms, and

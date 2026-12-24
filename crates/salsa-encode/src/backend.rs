@@ -122,6 +122,13 @@ pub trait Picture {
         Ok(())
     }
 
+    /// The codec string of the stream its primed encoder makes ([`Picture::prime`]), until that
+    /// encoder goes: what the stream's first access unit will name, known before any picture is
+    /// taken. `None` on a picture that isn't primed, or whose backend doesn't prime.
+    fn primed_codec(&self) -> Option<&str> {
+        None
+    }
+
     /// Drops the encoder: the next [`Picture::encode`] makes a new one, whose first access unit
     /// is an IDR.
     fn drop_encoder(&mut self);
@@ -291,6 +298,8 @@ pub struct SoftwarePicture {
     decoder: Option<openh264::decoder::Decoder>,
     /// Its encoder was primed, and has made no access unit of the stream since.
     primed: bool,
+    /// The codec string the primed encoder's access unit named.
+    primed_codec: Option<String>,
     /// libaom is told which blocks each access unit codes ([`crate::av1::Av1::active`]): an AV1
     /// stream of one layer, whose every access unit refers to the one before it. With layers
     /// the blocks an access unit must code depend on which earlier one it refers to.
@@ -407,6 +416,7 @@ impl Backend for Software {
             #[cfg(feature = "h264")]
             decoder: None,
             primed: false,
+            primed_codec: None,
             // The native rung's stream has one layer.
             blocks: self.codec == VideoCodec::Av1 && rung == Rung::Native,
             band: None,
@@ -473,14 +483,21 @@ impl Picture for SoftwarePicture {
                 self.decoder = None;
             }
         }
-        drop(au);
+        self.primed_codec = au.and_then(|au| au.codec);
         self.primed = true;
         Ok(())
+    }
+
+    fn primed_codec(&self) -> Option<&str> {
+        self.primed_codec
+            .as_deref()
+            .filter(|_| self.coder.is_some())
     }
 
     fn drop_encoder(&mut self) {
         self.coder = None;
         self.primed = false;
+        self.primed_codec = None;
         #[cfg(feature = "h264")]
         {
             self.decoder = None;

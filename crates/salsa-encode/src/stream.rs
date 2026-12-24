@@ -151,6 +151,9 @@ pub struct RungStream<P> {
     /// unit, after a rebuild, and after a level change.
     picture: Option<P>,
     config_sent: bool,
+    /// The codec of the `Config` sent ahead of the stream's first access unit, from its primed
+    /// encoder ([`Stream::pump`]): the edge's viewer makes its decoder meanwhile.
+    config_told: Option<String>,
     /// The next encoder made is a new stream's, a start's or a level's: it is logged.
     announce: bool,
     qp_floor: u8,
@@ -200,6 +203,7 @@ impl<P: Picture> RungStream<P> {
             },
             picture: None,
             config_sent: false,
+            config_told: None,
             announce: true,
             qp_floor: 0,
             new_picture: false,
@@ -422,6 +426,7 @@ impl<P: Picture> RungStream<P> {
         }
         self.picture = Some(picture);
         self.config_sent = false;
+        self.config_told = None;
         self.announce = true;
         self.qp_floor = 0;
         self.new_picture = false;
@@ -819,6 +824,33 @@ impl<B: Backend> Stream<B> {
     pub fn pump(&mut self, now: Instant) -> Result<Vec<FromEncode>, StreamError> {
         let mut out = Vec::new();
         self.constrain(now)?;
+        // A primed encoder's stream is known before its first picture: its `Config` goes now,
+        // and the viewer's decoder is made while the target draws that picture.
+        let color = self.backend.color();
+        for r in self.rungs.iter_mut().flatten() {
+            // (The native rung's, whose viewer opened the session and waits for its first
+            // picture; a watcher joins a stream that runs.)
+            if r.rung != Rung::Native {
+                continue;
+            }
+            let Some(picture) = r.picture.as_ref().filter(|_| !r.config_sent) else {
+                continue;
+            };
+            let Some(codec) = picture.primed_codec().filter(|_| r.config_told.is_none()) else {
+                continue;
+            };
+            let (codec, geometry) = (codec.to_owned(), picture.geometry());
+            out.push(FromEncode::Config {
+                rung: r.rung,
+                codec: codec.clone(),
+                width: geometry.width,
+                height: geometry.height,
+                picture_width: geometry.picture_width,
+                picture_height: geometry.picture_height,
+                color,
+            });
+            r.config_told = Some(codec);
+        }
         if !self.have_picture {
             return Ok(out);
         }
@@ -1095,15 +1127,19 @@ fn encode<P: Picture>(
         );
     }
     if !r.config_sent {
-        out.push(FromEncode::Config {
-            rung: r.rung,
-            codec: codec.expect("made above"),
-            width: geometry.width,
-            height: geometry.height,
-            picture_width: geometry.picture_width,
-            picture_height: geometry.picture_height,
-            color,
-        });
+        // (Unless it went ahead of the stream, from the primed encoder, and is the same.)
+        let codec = codec.expect("made above");
+        if r.config_told.take().as_deref() != Some(codec.as_str()) {
+            out.push(FromEncode::Config {
+                rung: r.rung,
+                codec,
+                width: geometry.width,
+                height: geometry.height,
+                picture_width: geometry.picture_width,
+                picture_height: geometry.picture_height,
+                color,
+            });
+        }
         r.config_sent = true;
     }
     let c = &mut r.counts;

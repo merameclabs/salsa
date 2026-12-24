@@ -2099,8 +2099,15 @@ struct Slot {
     /// message until one.
     awaits_epoch: bool,
     /// A desktop V viewer that hasn't had a key frame since it attached: it gets no video
-    /// message until one.
+    /// message until one, but its rung's `VideoConfig` where that came ahead of the key frame.
     awaits_key: bool,
+    /// The attachment (its generation) and rung whose current `VideoConfig` it was sent ahead
+    /// of its first key frame, with no still since: that key frame then goes alone. Only a
+    /// slot that has had no key frame yet is sent one ahead: its page's decoder is of no
+    /// other stream.
+    config_ahead: Option<(u64, Rung)>,
+    /// It has been sent a key frame.
+    keyed: bool,
     /// The passthrough primary's stream, feedback and pacer: the opener's slot over
     /// passthrough, until it becomes V.
     primary: Option<Box<Primary>>,
@@ -2188,6 +2195,8 @@ impl Slot {
             egress,
             awaits_epoch: false,
             awaits_key: false,
+            config_ahead: None,
+            keyed: false,
             primary: (desktop && egress == Egress::Passthrough).then(|| Box::new(Primary::new())),
             visibility: Visibility::Visible,
             asked: egress,

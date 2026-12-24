@@ -781,6 +781,8 @@ impl HubTask {
             slot.still_had = Some(frame);
             slot.stills += 1;
             slot.owes_still = None;
+            // A stream's frames after a still follow its config again.
+            slot.config_ahead = None;
             self.video.stills.sent += 1;
             self.send_desktop(&id, vec![(VIDEO, payload)]).await;
             if owed {
@@ -1011,11 +1013,25 @@ impl HubTask {
                 let payload = VideoMessage::VideoConfig(config).encode();
                 r.config = Some(payload.clone());
                 r.stream_awaits_key = true;
+                // To a viewer that waits for its key frame too, where it may hear of the
+                // session (no sign-in is undecided) and no still is owed it: an encoder that was
+                // made before the target drew says its stream ahead of the first picture, and
+                // the page makes its decoder and sizes its canvas meanwhile.
+                let told = self.signin.is_none();
                 for id in self.rung_ids(rung) {
-                    let slot = &self.slots[&id];
-                    if !slot.awaits_key && !slot.behind {
-                        self.send_desktop(&id, vec![(VIDEO, payload.clone())]).await;
+                    let slot = self.slots.get_mut(&id).expect("listed");
+                    slot.config_ahead = None;
+                    if slot.behind || (slot.awaits_key && (!told || slot.owes_still.is_some())) {
+                        continue;
                     }
+                    if slot.awaits_key {
+                        if slot.keyed {
+                            continue;
+                        }
+                        let attached = slot.conn.as_ref().map(|(generation, _)| *generation);
+                        slot.config_ahead = attached.map(|generation| (generation, rung));
+                    }
+                    self.send_desktop(&id, vec![(VIDEO, payload.clone())]).await;
                 }
             }
             FromEncode::Frame {
@@ -1146,11 +1162,19 @@ impl HubTask {
                             continue;
                         }
                         slot.awaits_key = false;
-                        let config = self.video.rungs[rung.index()].config.clone();
-                        vec![
-                            (VIDEO, config.expect("checked above")),
-                            (VIDEO, payload.clone()),
-                        ]
+                        // (Its config went ahead, to this attachment: the key frame alone.)
+                        let attached = slot.conn.as_ref().map(|(generation, _)| *generation);
+                        let ahead = slot.config_ahead.take();
+                        let first = !std::mem::replace(&mut slot.keyed, true);
+                        if first && ahead.is_some() && ahead == attached.map(|g| (g, rung)) {
+                            vec![(VIDEO, payload.clone())]
+                        } else {
+                            let config = self.video.rungs[rung.index()].config.clone();
+                            vec![
+                                (VIDEO, config.expect("checked above")),
+                                (VIDEO, payload.clone()),
+                            ]
+                        }
                     } else if slot.behind {
                         continue;
                     } else if slot.base_only {
