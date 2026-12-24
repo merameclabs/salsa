@@ -379,6 +379,12 @@ export class SwpConnection {
    * `Resume`. */
   #egress: Egress = 'v';
   #state: NetState = { status: 'idle', version: null, transport: null, path: null };
+  /** The transport whose `Challenge` is being signed, until its `Proof` goes (`#prove`). */
+  #proving: Transport | null = null;
+  /** The `Hello` that waits for that `Proof`, when the `Challenge` came ahead of it. */
+  #hello: ControlMessage | null = null;
+  /** The handshake's flight, while it is gathered into one write (`#prove`). */
+  #flight: Uint8Array<ArrayBuffer>[] | null = null;
   /** The current WebSocket's ticket, until `Welcome`. */
   #issued: CheckedTicket | null = null;
   /** The `Error` code the server refused the current WebSocket's handshake with. */
@@ -602,6 +608,8 @@ export class SwpConnection {
     this.#issued = issued;
     this.#refusal = null;
     this.#sent = null;
+    this.#proving = null;
+    this.#hello = null;
     this.#control = new Reassembler(CONTROL_MESSAGE_LIMIT);
     this.#resetChannels();
     const dialers = this.#dialersAt(issued.url);
@@ -649,7 +657,7 @@ export class SwpConnection {
           if (link === this.#link) this.#closed(closing);
         };
         this.#update({ transport: link.name, path: fallback === null ? null : race.fellBack ? 'fallback' : 'direct' });
-        this.#send({
+        const hello: ControlMessage = {
           type: 'Hello',
           versions: [...SUPPORTED_VERSIONS],
           client_mode: 'desktop',
@@ -657,7 +665,11 @@ export class SwpConnection {
           ticket: issued.ticket,
           // Each VideoFrame's VideoReceived (#videoReceived): the server may wait for them.
           video_received: true,
-        });
+        };
+        // The edge's `Challenge` came ahead (the transport kept it, and handed it over as the
+        // handlers were set): `Hello` waits the moment its `Proof` takes to sign, and goes with it.
+        if (this.#proving === link) this.#hello = hello;
+        else this.#send(hello);
       },
       () => {
         // Nothing connected: as a WebSocket that can't connect.
@@ -765,7 +777,10 @@ export class SwpConnection {
     const ws = this.#link;
     if (ws === null) return;
     if (payload.length <= SPLIT_ABOVE) {
-      ws.send(encodeMessageFrames(channel, payload));
+      const bytes = encodeMessageFrames(channel, payload);
+      // The handshake's flight goes as one write (`#prove`).
+      if (this.#flight !== null) this.#flight.push(bytes);
+      else ws.send(bytes);
       return;
     }
     // A frame never spans WebSocket messages, but a message's frames may.
@@ -779,6 +794,38 @@ export class SwpConnection {
 
   #send(message: ControlMessage): void {
     this.#sendBytes(Channel.control, encodeControl(message));
+  }
+
+  /** The `Proof` of `link`'s `Challenge`, and what goes with it, as one write (one WebSocket
+   * message, one packet of a WebTransport stream where it fits): the `Hello` that waited for it
+   * when the `Challenge` came first, the `Proof`, and the attachment the ticket names, which
+   * goes right behind its proof, not a round trip later at `Welcome` (the edge reads it once the
+   * proof has passed, and a proof that fails closes the connection unread: SWP §7). On a link
+   * that loses packets, each write of its own was one more that could be lost. */
+  #prove(link: Transport, issued: CheckedTicket, signature: Uint8Array | null): void {
+    if (this.#proving === link) this.#proving = null;
+    if (link !== this.#link) return;
+    const hello = this.#hello;
+    this.#hello = null;
+    const flight: Uint8Array<ArrayBuffer>[] = [];
+    this.#flight = flight;
+    try {
+      if (hello !== null) this.#send(hello);
+      if (signature !== null) {
+        this.#send({ type: 'Proof', signature });
+        if (this.#issued === issued && this.#pending !== null) this.#attach(this.#pending);
+      }
+    } finally {
+      this.#flight = null;
+    }
+    if (flight.length === 0) return;
+    const bytes = new Uint8Array(flight.reduce((n, part) => n + part.length, 0));
+    let at = 0;
+    for (const part of flight) {
+      bytes.set(part, at);
+      at += part.length;
+    }
+    link.send(bytes);
   }
 
   #sendTerminal(message: TerminalMessage): void {
@@ -1438,16 +1485,17 @@ export class SwpConnection {
           return;
         }
         // The proof names the transport this connection is on: the edge refuses any other.
+        this.#proving = ws;
         void popInput(message.nonce, issued.ticket, issued.edge, ws.name)
           .then((input) => signPop(this.#keys.privateKey, input))
-          .then((signature) => {
-            if (ws !== this.#link) return;
-            this.#send({ type: 'Proof', signature });
-            // The attachment the ticket names goes right behind its proof, not a round trip later
-            // at `Welcome`: the edge reads it once the
-            // proof has passed, and a proof that fails closes the connection unread (SWP §7).
-            if (this.#issued === issued && this.#pending !== null) this.#attach(this.#pending);
-          });
+          .then(
+            (signature) => this.#prove(ws, issued, signature),
+            (e: unknown) => {
+              // No proof: a `Hello` that waited for it goes alone, and the edge's deadline ends it.
+              this.#prove(ws, issued, null);
+              throw e;
+            },
+          );
         break;
       }
       case 'Welcome':

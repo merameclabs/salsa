@@ -1541,10 +1541,19 @@ test("an edge's Challenge that came ahead of Hello gets its Proof and the Open r
         if (first) next?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Challenge', nonce: new Uint8Array(32).fill(7) }) }], false);
       },
     });
+    // Each write on the transport, by the control messages it carried.
+    const writes: string[][] = [];
+    const send = link.send.bind(link);
+    link.send = (bytes) => {
+      writes.push(decodeFrames(bytes).filter((f) => f.channel === 0).map((f) => decodeControl(f.payload).type));
+      send(bytes);
+    };
     h.dialed[0]!.open();
     h.answer();
     await until(() => h.dialed[0]!.sent.some((m) => m.type === 'Open'), 'the Open');
     assert.deepEqual(h.dialed[0]!.sent.map((m) => m.type), ['Hello', 'Proof', 'Open'], "the handshake's order, with no word from the edge awaited");
+    // One write: on a link that loses packets, each of three was one more to lose.
+    assert.deepEqual(writes, [['Hello', 'Proof', 'Open']]);
   } finally {
     h.connection.dispose();
   }
@@ -1560,6 +1569,8 @@ test("the host's dialAhead is dialed at each launch, a resume's too", async () =
     await until(() => h.dialed[0]!.sent.length > 0, 'Hello on it');
     h.dialed[0]!.link.onframes?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Challenge', nonce: new Uint8Array(32) }) }], false);
     await until(() => h.dialed[0]!.sent.some((m) => m.type === 'Open'), 'the Open');
+    // A Challenge that follows Hello (an edge that sends none ahead): Hello went at once, alone.
+    assert.deepEqual(h.dialed[0]!.sent.map((m) => m.type), ['Hello', 'Proof', 'Open']);
     h.dialed[0]!.link.onframes?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Welcome', version: 1, connection_id: 'c-1', server_version: 't', heartbeat_ms: 1000 }) }], false);
     h.dialed[0]!.link.onframes?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Opened', session_id: 's-1', channel: 16, viewer_id: 'v-1' }) }], false);
     // Dropped: the resume's launch dials ahead too, and its ticket goes on that connection.
