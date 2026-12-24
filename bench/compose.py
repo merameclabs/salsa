@@ -77,9 +77,10 @@ def video_args(lists: tuple[str, str], crops: tuple[dict, dict], texts: dict[str
         halves.append(f"[{i}:v]fps={FPS},crop={crop['width']}:{crop['height']}:{crop['x']}:{crop['y']},scale={w}:{h}:flags=lanczos,setsar=1[v{i}]")
     grey, white = "0xb0b6c0", "white"
     draw = [
-        f"drawtext=textfile={texts['left']}:x=16:y=9:fontsize=20:fontcolor={white}",
-        f"drawtext=textfile={texts['right']}:x={w + 16}:y=9:fontsize=20:fontcolor={white}",
-        f"drawtext=textfile={texts['under']}:x=16:y=35:fontsize=14:fontcolor={grey}",
+        # The words as they are: a `%` in them (a profile's loss) is no expansion.
+        f"drawtext=textfile={texts['left']}:expansion=none:x=16:y=9:fontsize=20:fontcolor={white}",
+        f"drawtext=textfile={texts['right']}:expansion=none:x={w + 16}:y=9:fontsize=20:fontcolor={white}",
+        f"drawtext=textfile={texts['under']}:expansion=none:x=16:y=35:fontsize=14:fontcolor={grey}",
         f"drawtext=text='%{{pts\\:hms\\:{-lead:g}}}':x=w-tw-16:y=35:fontsize=14:fontcolor={grey}",
     ]
     graph = ";".join(halves) + f";[v0][v1]hstack=inputs=2,pad={2 * w}:{h + HEADER}:0:{HEADER}:color=0x16181d," + ",".join(draw) + "[v]"

@@ -1288,8 +1288,69 @@ def product_names(st: dict) -> tuple[str, str]:
     return f"Salsa {version} ({commit})" if commit else f"Salsa {version}", f"Apache Guacamole {configs.GUACAMOLE_VERSION}"
 
 
-def cmd_video(args) -> int:
+def compose_videos(work: Path, out_dir: Path, keep_frames: bool) -> int:
+    """Makes each recorded pair one video, its inline animation and its contact sheet, from what
+    `video` left in `work` (the recording, and meta.json: who was recorded, on what)."""
     import compose
+    meta = json.loads((work / "meta.json").read_text())
+    try:
+        recorded = json.loads((work / "takes.json").read_text())
+    except (OSError, ValueError):
+        raise Failed(f"{work} holds no recording") from None
+    profiles = link.load_profiles()
+    takes = [tuple(t) for t in meta["takes"]]
+    ffmpeg = which("ffmpeg")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    index = {"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "salsa": meta["salsa"], "guacamole": meta["guacamole"],
+             "browser": recorded.get("browser", {}), "videos": []}
+    by = {(t["profile"], t["protocol"], t["product"]): t for t in recorded.get("takes", [])}
+    for profile, protocol in takes:
+        pair = [by.get((profile, protocol, product)) for product in ("salsa", "guacamole")]
+        if None in pair:
+            log(f"{protocol} on {profile}: not recorded for both; no video")
+            continue
+        lead, seconds = pair[0]["lead_ms"] / 1000, (pair[0]["lead_ms"] + pair[0]["end_ms"]) / 1000
+        lists = []
+        for take in pair:
+            entries = compose.frame_list(take["frames"], take["t0"] - take["lead_ms"], take["t0"] + take["end_ms"])
+            path = Path(take["dir"]) / "list.txt"
+            write(path, compose.concat_text(entries))
+            lists.append(str(path))
+        texts = {}
+        for key, text in compose.header_texts(protocol, profiles[profile].as_dict(), *meta["names"]).items():
+            texts[key] = str(work / f"{protocol}-{profile}-{key}.txt")
+            write(Path(texts[key]), text)
+        files = compose.media_names(protocol, profile)
+        video = out_dir / files["video"]
+        run_ok([ffmpeg, *compose.video_args((lists[0], lists[1]), (pair[0]["crop"], pair[1]["crop"]), texts, lead, seconds, str(video))])
+        inline = out_dir / files["inline"]
+        for fps, quality in compose.INLINE_TRIES:
+            run_ok([ffmpeg, *compose.inline_args(str(video), fps, quality, str(inline))])
+            if inline.stat().st_size <= compose.INLINE_BYTES:
+                break
+        kind = "desktop" if protocol in ("vnc", "rdp") else "terminal"
+        run_ok([ffmpeg, *compose.sheet_args(str(video), [t for t in compose.SHEET[kind] if t + lead < seconds], lead, str(out_dir / files["sheet"]))])
+        entry = {"profile": profile, "protocol": protocol, "seconds": seconds, **files,
+                 "bytes": {k: (out_dir / v).stat().st_size for k, v in files.items()},
+                 "inline_fps": fps, "pictures": {t["product"]: len(t["frames"]) for t in pair},
+                 "salsa": {"transport": pair[0]["transport"], "egress": pair[0]["egress"],
+                           "codecs": meta.get("codecs", {}).get(pair[0].get("session") or "", [])},
+                 "failed": {t["product"]: t["failed"] for t in pair if t.get("failed")}}
+        index["videos"].append(entry)
+        log(f"{protocol} on {profile}: {files['video']} {entry['bytes']['video'] / 1e6:.1f} MB, {files['inline']} {entry['bytes']['inline'] / 1e6:.1f} MB"
+            f"{', ' + str(entry['failed']) if entry['failed'] else ''}")
+    write(out_dir / "media.json", json.dumps(index, indent=1) + "\n")
+    if not keep_frames:
+        shutil.rmtree(work / "frames", ignore_errors=True)
+    log(f"the videos: {out_dir}")
+    return 1 if recorded.get("error") or len(index["videos"]) < len(takes) else 0
+
+
+def cmd_video(args) -> int:
+    if args.compose:
+        # A recording made before, composed again: no bench is needed for it.
+        work = Path(args.compose).resolve()
+        return compose_videos(work, Path(args.out).resolve() if args.out else work / "media", True)
     st = load_state(Path(args.state).resolve())
     lay = st["layout"]
     profiles = link.load_profiles()
@@ -1308,7 +1369,6 @@ def cmd_video(args) -> int:
     work = Path(lay["state"]) / "video" / stamp
     work.mkdir(parents=True)
     out_dir = Path(args.out).resolve() if args.out else work / "media"
-    out_dir.mkdir(parents=True, exist_ok=True)
     cfg = rig_config(st, args, work)
     cfg.update(takes=takes, out=str(work / "takes.json"),
                terminal=dict(zip(("x", "y"), (int(v) for v in configs.TERMINAL_GEOMETRY.split("+")[1:]))))
@@ -1325,57 +1385,12 @@ def cmd_video(args) -> int:
             apply_profile(st, get_profile("lan"))
         except (Failed, OSError):
             pass
-    try:
-        recorded = json.loads((work / "takes.json").read_text())
-    except (OSError, ValueError):
-        raise Failed(f"video.mjs exited {node.returncode} and left no recording") from None
-
-    ffmpeg = which("ffmpeg")
-    salsa, guacamole = product_names(st)
     streams = configs.video_streams((Path(lay["dirs"]["logs"]) / "salsa.log").read_text(errors="replace"))
-    index = {"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "salsa": {"version": st["salsa"].get("version"), "commit": st["salsa"].get("commit")},
-             "guacamole": st["guacamole"], "browser": recorded.get("browser", {}), "videos": []}
-    by = {(t["profile"], t["protocol"], t["product"]): t for t in recorded.get("takes", [])}
-    for profile, protocol in takes:
-        pair = [by.get((profile, protocol, product)) for product in ("salsa", "guacamole")]
-        if None in pair:
-            log(f"{protocol} on {profile}: not recorded for both; no video")
-            continue
-        lead, seconds = pair[0]["lead_ms"] / 1000, (pair[0]["lead_ms"] + pair[0]["end_ms"]) / 1000
-        lists = []
-        for take in pair:
-            entries = compose.frame_list(take["frames"], take["t0"] - take["lead_ms"], take["t0"] + take["end_ms"])
-            path = Path(take["dir"]) / "list.txt"
-            write(path, compose.concat_text(entries))
-            lists.append(str(path))
-        texts = {}
-        for key, text in compose.header_texts(protocol, profiles[profile].as_dict(), salsa, guacamole).items():
-            texts[key] = str(work / f"{protocol}-{profile}-{key}.txt")
-            write(Path(texts[key]), text)
-        files = compose.media_names(protocol, profile)
-        video = out_dir / files["video"]
-        run_ok([ffmpeg, *compose.video_args((lists[0], lists[1]), (pair[0]["crop"], pair[1]["crop"]), texts, lead, seconds, str(video))])
-        inline = out_dir / files["inline"]
-        for fps, quality in compose.INLINE_TRIES:
-            run_ok([ffmpeg, *compose.inline_args(str(video), fps, quality, str(inline))])
-            if inline.stat().st_size <= compose.INLINE_BYTES:
-                break
-        kind = "desktop" if protocol in ("vnc", "rdp") else "terminal"
-        run_ok([ffmpeg, *compose.sheet_args(str(video), [t for t in compose.SHEET[kind] if t + lead < seconds], lead, str(out_dir / files["sheet"]))])
-        entry = {"profile": profile, "protocol": protocol, "seconds": seconds, **files,
-                 "bytes": {k: (out_dir / v).stat().st_size for k, v in files.items()},
-                 "inline_fps": fps, "pictures": {t["product"]: len(t["frames"]) for t in pair},
-                 "salsa": {"transport": pair[0]["transport"], "egress": pair[0]["egress"],
-                           "codecs": sorted({v.get("codec") for v in streams.get(pair[0].get("session") or "", [])} - {None})},
-                 "failed": {t["product"]: t["failed"] for t in pair if t.get("failed")}}
-        index["videos"].append(entry)
-        log(f"{protocol} on {profile}: {files['video']} {entry['bytes']['video'] / 1e6:.1f} MB, {files['inline']} {entry['bytes']['inline'] / 1e6:.1f} MB"
-            f"{', ' + str(entry['failed']) if entry['failed'] else ''}")
-    write(out_dir / "media.json", json.dumps(index, indent=1) + "\n")
-    if not args.keep_frames:
-        shutil.rmtree(work / "frames", ignore_errors=True)
-    log(f"the videos: {out_dir}")
-    return 1 if recorded.get("error") or len(index["videos"]) < len(takes) else 0
+    write(work / "meta.json", json.dumps({
+        "takes": takes, "names": list(product_names(st)),
+        "salsa": {"version": st["salsa"].get("version"), "commit": st["salsa"].get("commit")}, "guacamole": st["guacamole"],
+        "codecs": {session: sorted({v.get("codec") for v in found} - {None}) for session, found in streams.items()}}, indent=1))
+    return compose_videos(work, out_dir, args.keep_frames)
 
 
 def cmd_report(args) -> int:
@@ -1451,6 +1466,7 @@ def main() -> int:
     p.add_argument("--more", action="store_true", help="also the other protocols, on lan, mobile and constrained")
     p.add_argument("--out", default=None, help="where the videos go [STATE/video/TIME/media]")
     p.add_argument("--keep-frames", action="store_true", help="keep each recording's pictures")
+    p.add_argument("--compose", default=None, metavar="DIR", help="compose again a recording kept with --keep-frames (STATE/video/TIME); records nothing")
     p.add_argument("--browser-channel", default=None)
     p.add_argument("--browser-executable", default=None)
     p = add("report", cmd_report)

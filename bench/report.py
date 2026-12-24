@@ -348,12 +348,24 @@ def sharp_table(data: dict) -> list[str]:
     groups: dict[tuple, list] = {}
     for t in tries:
         groups.setdefault((t["profile"], t["protocol"], t["product"]), []).append(t)
+    failed: dict[tuple, int] = {}
+    for f in data.get("outcomes", {}).get("failures", []):
+        if f.get("during") == "time to sharp":
+            key = (f["profile"], f["protocol"], f["product"])
+            failed[key] = failed.get(key, 0) + 1
     out = ["| Profile | Protocol | Product | Sharp within the wait | Each try |", "|---|---|---|---|---|"]
     for (profile, protocol, product), mine in groups.items():
+        lost = failed.get((profile, protocol, product), 0)
+        if lost >= len(mine):
+            # No try of these says anything of sharpness: the session ended under each.
+            out.append(f"| {profile} | {PROTOCOLS.get(protocol, protocol)} | {PRODUCTS.get(product, product)} | – | "
+                       f"the session failed in each of {len(mine)}: see the sessions that failed |")
+            continue
         each = ", ".join(f"{num(t['sharp_ms'])} ms" if t["sharp_ms"] is not None else f"never ({num(t['reached_db'])} dB after {t['window_s']} s)"
                          for t in mine)
         out.append(f"| {profile} | {PROTOCOLS.get(protocol, protocol)} | {PRODUCTS.get(product, product)} | "
-                   f"{sum(t['sharp_ms'] is not None for t in mine)} of {len(mine)} | {each} |")
+                   f"{sum(t['sharp_ms'] is not None for t in mine)} of {len(mine)} | {each}"
+                   f"{f' ({lost} of these with the session failed)' if lost else ''} |")
     return out
 
 

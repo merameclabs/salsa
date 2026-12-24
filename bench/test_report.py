@@ -193,6 +193,10 @@ class Text(unittest.TestCase):
             self.assertIn(f"bench-media/vnc-{profile}.webm)", page)
             self.assertIn(f"bench-media/vnc-{profile}-sheet.png)", page)
         self.assertIn("Nowhere in this run.", report.render_page(results(SAMPLES[:2])))
+        # Tries a session failed under say nothing of sharpness.
+        failed = {**data, "outcomes": {"sharp": [{"profile": "lan", "protocol": "vnc", "product": "salsa", "sharp_ms": None, "reached_db": 7.6, "window_s": 6}],
+                                       "failures": [{"profile": "lan", "protocol": "vnc", "product": "salsa", "during": "time to sharp", "why": "x"}]}}
+        self.assertIn("| lan | VNC | Salsa | – | the session failed in each of 1: see the sessions that failed |", report.render_page(failed))
         self.assertIn("None: every session lived through its work.", report.render_page({**data, "outcomes": {}}))
 
     def test_a_quick_run_says_so(self):

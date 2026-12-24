@@ -60,6 +60,8 @@ class Ffmpeg(unittest.TestCase):
         self.assertIn("[0:v]fps=30,crop=1280:800:72:72,scale=640:400:flags=lanczos,setsar=1[v0]", graph)
         self.assertIn("[1:v]fps=30,crop=1280:800:0:0,scale=640:400:flags=lanczos,setsar=1[v1]", graph)
         self.assertIn("[v0][v1]hstack=inputs=2,pad=1280:456:0:56", graph)
+        # The header's words are drawn as written: "1 % loss" is no expansion for ffmpeg to choke on.
+        self.assertEqual(graph.count(":expansion=none:"), 3)
         # The clock is at zero at the click.
         self.assertIn("%{pts\\:hms\\:-1}", graph)
         self.assertEqual(args[args.index("-c:v") + 1], "libvpx-vp9")

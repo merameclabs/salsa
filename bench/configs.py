@@ -609,10 +609,10 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
     else:
         plan = {
             "mode": "full", "profiles": list(ALL_PROFILES), "opens": 5, "keys": 20, "keys_slow_desktop": 10,
-            # The rates are steady from one repeat to the next: twice where the link shapes
-            # them, once on the unshaped link.
-            "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": {"lan": 1, "broadband": 2},
-            "seconds": {"idle": 8, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "motion_seconds": 6,
+            # The rates are steady from one repeat to the next (within 3 % when they were taken
+            # twice): once on each profile.
+            "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": {"lan": 1, "broadband": 1},
+            "seconds": {"idle": 6, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "motion_seconds": 6,
             "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 3, "sharp_wait": {"fast": 6, "slow": 15},
             "cold_profiles": ["lan", "mobile"], "cold_opens": {"lan": 3, "mobile": 2},
             # A desktop's outages three times each; an SSH shell's 20 s once, for whether the
