@@ -55,9 +55,13 @@ run(
 );
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+// Without the name and producers sections: the functions' names (about 43 kB of the module,
+// which every desktop session fetches) and the toolchain's, which only a stack trace reads.
 run('wasm-bindgen', [
   '--target',
   'web',
+  '--remove-name-section',
+  '--remove-producers-section',
   '--out-dir',
   out,
   join(root, 'target', 'wasm32-unknown-unknown', 'wasm', 'salsa_codecs.wasm'),

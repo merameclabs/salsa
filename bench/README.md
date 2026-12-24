@@ -176,10 +176,13 @@ Both products open the same three, on loopback.
     AVC; a Windows host sends none either unless it is set up to.
   - xrdp checks no account without its session manager. It listens on loopback, inside the
     bench's namespace.
-  - **xrdp can't change a session's size with Salsa.** Salsa asks an RDP host for the size its
-    session is shown at, and again when that changes. xrdp answers a change by closing and
-    reopening the graphics channel, and Salsa's session then keeps its old size. So the rig
-    never changes the size of a session that is open ("The browser rig", below).
+  - **A session's size follows its page.** Salsa asks an RDP host for the size its session is
+    shown at, and again when that changes. xrdp answers a change by reactivating the session
+    and closing and reopening the graphics channel, which Salsa follows (a resize takes about
+    300 ms, 250 of them the page's own wait for the resize to end). Where the desktop behind
+    xrdp refuses a size, xrdp sets the session to the desktop's own, and Salsa takes it. The
+    rig still opens every session at the size it is measured at, so that no measure has a
+    resize in it ("The browser rig", below).
   - FreeRDP's shadow server, which Salsa's own tests use, was tried and left: on an idle desktop
     it sent a full frame 30 times a second (9.8 MB in 4 s, by `salsa rdp probe`), which would
     have been most of every byte count.
@@ -293,7 +296,7 @@ Chromium from `web/node_modules`, headless, in the browser's namespace.
   are 1280 × 800. Salsa's are larger by what its app puts around a session (measured at sign-in:
   1368 × 888 with this build), so that its session's box is 1280 × 800 as it opens, and its RDP
   desktop asks the host for the same 1280 × 800 that Guacamole's does, from its first connection.
-  No full screen is used: it would change the size mid-session, which xrdp can't follow (above).
+  No full screen is used: it would put a resize of the session into what is measured.
   So Salsa's pictures have its app around the session and Guacamole's don't; times and changes
   are read in the session's region alone.
 - **Pictures** are DevTools' screencast of the page (`Screencast`: JPEG, every frame, each with
