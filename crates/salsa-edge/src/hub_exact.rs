@@ -17,6 +17,12 @@
 //!   within a budget of 100 ms of the link's rate, and asks for what is left once that much time
 //!   has passed, so that a slow link carries a screen in parts and an access unit never waits
 //!   behind one. An access unit ends it: the screen moved.
+//! - **What is still changing is left out:** what an access unit coded within the last
+//!   [`STILL_FOR`] is asked for only once it has been left alone that long (`salsa frame` is
+//!   told to avoid it). A key typed, or a cursor's blink, is then no exact part of its own: a
+//!   person typing is sent the video's bytes alone (an exact part for each key was seven times
+//!   them), a blinking cursor's tile stays the video's, and the text beside it comes exact all
+//!   the same.
 //! - **An answer that crossed an access unit:** a part that touches what an access unit coded
 //!   since the ask is not sent (the page would draw a picture older than the video's over it),
 //!   and stays stale.
@@ -39,6 +45,9 @@ const RATE_HALVES: u64 = 3;
 const QUIET: Duration = Duration::from_millis(400);
 const MIN_BUDGET: u32 = 4 * 1024;
 const MAX_BUDGET: u32 = 256 * 1024;
+/// What an access unit coded is asked for once no access unit coded it again for this long:
+/// over a cursor's half blink (600 ms as terminals have it), and a slow typist's key.
+const STILL_FOR: Duration = Duration::from_millis(700);
 /// More stale rects than this are the whole picture.
 const MAX_STALE: usize = 256;
 
@@ -99,6 +108,10 @@ pub(crate) struct ExactState {
     next: Option<Instant>,
     /// The native rung's last access unit.
     last_frame: Option<Instant>,
+    /// What access units coded within the last [`STILL_FOR`], and when each last was; and when
+    /// one last coded the whole picture.
+    fresh: Vec<(Rect, Instant)>,
+    fresh_all: Option<Instant>,
     ids: u64,
     /// For the dev stats.
     asks: u64,
@@ -113,7 +126,19 @@ impl HubTask {
     pub(super) fn exact_frame(&mut self, coded: Option<&[Rect]>) {
         let e = &mut self.video.exact;
         e.settled = false;
-        e.last_frame = Some(Instant::now());
+        let now = Instant::now();
+        e.last_frame = Some(now);
+        match coded {
+            Some(rects) if e.fresh.len() + rects.len() <= MAX_STALE => {
+                for r in rects {
+                    match e.fresh.iter_mut().find(|f| f.0 == *r) {
+                        Some(f) => f.1 = now,
+                        None => e.fresh.push((*r, now)),
+                    }
+                }
+            }
+            _ => e.fresh_all = Some(now),
+        }
         e.stale.add(coded);
         if let Some((_, since)) = e.asked.as_mut() {
             since.add(coded);
@@ -124,6 +149,8 @@ impl HubTask {
     pub(super) fn exact_reset(&mut self) {
         let e = &mut self.video.exact;
         (e.stale, e.settled, e.asked) = (Stale::All, false, None);
+        e.fresh.clear();
+        e.fresh_all = None;
     }
 
     /// `salsa encode` says the native rung's picture is settled.
@@ -158,7 +185,35 @@ impl HubTask {
             // Still, once nothing came for long enough.
             return e.last_frame.map(|t| t + QUIET);
         }
-        (e.asked.is_none() && !e.stale.is_none()).then(|| e.next.unwrap_or_else(Instant::now))
+        if e.asked.is_some() || e.stale.is_none() {
+            return None;
+        }
+        // What is stale and still, at once (or when the last answer's bytes are through); else
+        // when the first of what is still changing has been left alone long enough.
+        let now = Instant::now();
+        match self.exact_ripe(now) {
+            Ok(()) => Some(e.next.unwrap_or(now).max(now)),
+            Err(at) => Some(at.max(e.next.unwrap_or(at))),
+        }
+    }
+
+    /// Whether something stale has been left alone for [`STILL_FOR`]; or when the first of it
+    /// will have been.
+    fn exact_ripe(&self, now: Instant) -> Result<(), Instant> {
+        let e = &self.video.exact;
+        if let Some(at) = e.fresh_all.map(|t| t + STILL_FOR).filter(|at| *at > now) {
+            return Err(at);
+        }
+        let changing = |r: &Rect| (e.fresh.iter()).find(|f| f.0 == *r && f.1 + STILL_FOR > now);
+        match &e.stale {
+            Stale::All => Ok(()),
+            Stale::Rects(rects) => match rects.iter().filter_map(changing).map(|f| f.1).min() {
+                Some(first) if rects.iter().all(|r| changing(r).is_some()) => {
+                    Err(first + STILL_FOR)
+                }
+                _ => Ok(()),
+            },
+        }
     }
 
     /// Asks `salsa frame` for the stale parts, if the screen is settled, the viewer takes them,
@@ -179,7 +234,7 @@ impl HubTask {
             self.video.exact.stale = Stale::All;
             return;
         }
-        if self.video.rate_held {
+        if self.video.rate_held || self.exact_ripe(now).is_err() {
             return;
         }
         let Some(display) = self.session.display.as_ref() else {
@@ -190,8 +245,13 @@ impl HubTask {
         let e = &mut self.video.exact;
         e.ids += 1;
         e.asks += 1;
-        e.asked = Some((e.ids, Stale::none()));
         e.next = None;
+        // What is still changing is avoided, and stays stale: it is as if coded since the ask.
+        e.fresh.retain(|f| f.1 + STILL_FOR > now);
+        let avoid: Vec<Rect> = e.fresh.iter().map(|f| f.0).collect();
+        let mut since = Stale::none();
+        since.add(Some(&avoid));
+        e.asked = Some((e.ids, since));
         let rects = match &e.stale {
             Stale::All => None,
             Stale::Rects(rects) => Some(rects.clone()),
@@ -199,6 +259,7 @@ impl HubTask {
         display.frame(ToFrame::Exact {
             id: e.ids,
             rects,
+            avoid,
             budget,
         });
     }

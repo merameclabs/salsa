@@ -147,11 +147,13 @@ pub enum ToFrame {
         id: u64,
     },
     /// The current picture's pixels as they are, for a viewer of its video
-    /// (`salsa_frame::exact`): within `rects` (all of it for `None`), until they come to `budget`
-    /// bytes. `salsa frame` answers [`FromFrame::Exact`] with the same `id`.
+    /// (`salsa_frame::exact`): within `rects` (all of it for `None`) but what `avoid` touches,
+    /// until they come to `budget` bytes. `salsa frame` answers [`FromFrame::Exact`] with the
+    /// same `id`.
     Exact {
         id: u64,
         rects: Option<Vec<crate::picture::Rect>>,
+        avoid: Vec<crate::picture::Rect>,
         budget: u32,
     },
     /// Start the audit track (`docs/design/display-and-media.md` §7.5, `[recording]
@@ -653,10 +655,16 @@ impl std::fmt::Debug for ToFrame {
                 .field("find", find)
                 .finish(),
             Self::Still { id } => f.debug_struct("Still").field("id", id).finish(),
-            Self::Exact { id, rects, budget } => f
+            Self::Exact {
+                id,
+                rects,
+                avoid,
+                budget,
+            } => f
                 .debug_struct("Exact")
                 .field("id", id)
                 .field("rects", &rects.as_ref().map(Vec::len))
+                .field("avoid", &avoid.len())
                 .field("budget", budget)
                 .finish(),
             Self::Audit => f.write_str("Audit"),

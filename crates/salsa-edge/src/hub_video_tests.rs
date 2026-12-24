@@ -2249,7 +2249,10 @@ fn exact_asks(played: &mut PlayedHub) -> Vec<(u64, Option<Vec<salsa_ipc::picture
     let mut out = Vec::new();
     if let Some(rx) = played.frame.as_mut() {
         while let Ok(m) = rx.try_recv() {
-            if let ToFrame::Exact { id, rects, budget } = m {
+            if let ToFrame::Exact {
+                id, rects, budget, ..
+            } = m
+            {
                 out.push((id, rects, budget));
             }
         }
@@ -2276,7 +2279,9 @@ fn exact_of(events: &[ConnEvent]) -> Vec<(u16, u16, u16, u16)> {
 
 /// A still screen's pixels over the video (`hub_exact.rs`). The native rung's viewer, whose
 /// client says it takes them, is sent `salsa frame`'s exact parts once `salsa encode` says the
-/// rung is settled: first the whole picture, then what later access units coded; a part an
+/// rung is settled and what is stale has been left alone for 700 ms (a key typed or a cursor's
+/// blink is no exact part of its own): first the whole picture, then what later access units
+/// coded; a part an
 /// access unit crossed is not sent and is asked for again; what the budget left is asked for
 /// once the sent bytes have had their time; and a client that doesn't say so is asked for
 /// nothing.
@@ -2350,8 +2355,12 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
         "nothing before the rung is settled"
     );
 
-    // Settled: the whole picture is asked for, within a budget.
+    // Settled: the whole picture is asked for, within a budget, once the key frame has been
+    // left alone for long enough (a screen still changing is asked for nothing).
     settled(&played).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "not at once");
+    tokio::time::advance(Duration::from_secs(1)).await;
     settle(&played.hub).await;
     let asks = exact_asks(&mut played);
     assert_eq!(asks.len(), 1, "{asks:?}");
@@ -2385,6 +2394,12 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     settle(&played.hub).await;
     assert!(exact_asks(&mut played).is_empty(), "the screen moved");
     settled(&played).await;
+    settle(&played.hub).await;
+    assert!(
+        exact_asks(&mut played).is_empty(),
+        "what was just coded may be coded again"
+    );
+    tokio::time::advance(Duration::from_secs(1)).await;
     settle(&played.hub).await;
     let asks = exact_asks(&mut played);
     assert_eq!(asks[0].1, Some(vec![rect(16, 16, 32, 16)]), "{asks:?}");

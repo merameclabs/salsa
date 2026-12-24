@@ -678,7 +678,10 @@ input away from encoder state.
 >   sees. Each ask has a budget of 100 ms of the link's rate (the rate control's target), and
 >   the next waits that long: a 1 Mbit/s link carries a screen of text in a second or two, in
 >   parts, and an access unit never queues behind one. A part that touches what an access unit
->   coded since the ask is not sent, and stays stale.
+>   coded since the ask is not sent, and stays stale. And what an access unit coded within the
+>   last 700 ms is asked for only once it has been left alone that long: a key typed, or a
+>   cursor's blink, is no exact part of its own (an exact part for every key made typing seven
+>   times the video's bytes), and the text beside a blinking cursor comes exact all the same.
 > - **Who gets it:** the one viewer on the native rung, over V, whose client says it takes them
 >   (`Hello.exact`), while its page is visible and the stream's picture is the surface's size.
 >   Watchers (the layered watch rung, whose encoder isn't told what to code), NVENC's and an

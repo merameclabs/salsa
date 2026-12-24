@@ -24,30 +24,36 @@ pub const TILE: u16 = 64;
 pub const MAX_COLOURS: usize = 1024;
 
 /// The parts of `picture` within `rects` (all of it for `None`) as PNGs of RGB, until they come
-/// to `budget` bytes; and the rects not reached.
+/// to `budget` bytes; and the rects not reached. No part holds a tile that `avoid` touches: what
+/// is still changing (a blinking cursor, a field being typed in) is left for when it is still.
 pub fn parts(
     picture: &Surface,
     rects: Option<&[Rect]>,
+    avoid: &[Rect],
     budget: usize,
 ) -> (Vec<(Rect, Vec<u8>)>, Vec<Rect>) {
     let (w, h) = (picture.width, picture.height);
     let (across, down) = (w.div_ceil(TILE), h.div_ceil(TILE));
     // The tiles asked for.
     let mut wanted = vec![rects.is_none(); usize::from(across) * usize::from(down)];
-    for r in rects.unwrap_or_default() {
-        let (x1, y1) = (
-            r.x.saturating_add(r.width).min(w),
-            r.y.saturating_add(r.height).min(h),
-        );
-        if r.x >= x1 || r.y >= y1 {
-            continue;
-        }
-        for ty in r.y / TILE..=(y1 - 1) / TILE {
-            for tx in r.x / TILE..=(x1 - 1) / TILE {
-                wanted[usize::from(ty) * usize::from(across) + usize::from(tx)] = true;
+    let mut mark = |rects: &[Rect], to: bool| {
+        for r in rects {
+            let (x1, y1) = (
+                r.x.saturating_add(r.width).min(w),
+                r.y.saturating_add(r.height).min(h),
+            );
+            if r.x >= x1 || r.y >= y1 {
+                continue;
+            }
+            for ty in r.y / TILE..=(y1 - 1) / TILE {
+                for tx in r.x / TILE..=(x1 - 1) / TILE {
+                    wanted[usize::from(ty) * usize::from(across) + usize::from(tx)] = to;
+                }
             }
         }
-    }
+    };
+    mark(rects.unwrap_or_default(), true);
+    mark(avoid, false);
     let tile = |tx: u16, ty: u16, count: u16| Rect {
         x: tx * TILE,
         y: ty * TILE,
@@ -160,7 +166,7 @@ mod tests {
     #[test]
     fn a_plain_picture_comes_exact_a_row_of_tiles_at_a_time() {
         let p = picture(200, 100, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
-        let (parts, left) = parts(&p, None, usize::MAX);
+        let (parts, left) = parts(&p, None, &[], usize::MAX);
         assert!(left.is_empty());
         let rects: Vec<Rect> = parts.iter().map(|(r, _)| *r).collect();
         let rect = |x, y, width, height| Rect {
@@ -192,7 +198,7 @@ mod tests {
                 [10, 20, 30]
             }
         });
-        let all: Vec<Rect> = parts(&p, None, usize::MAX)
+        let all: Vec<Rect> = parts(&p, None, &[], usize::MAX)
             .0
             .into_iter()
             .map(|p| p.0)
@@ -218,18 +224,32 @@ mod tests {
             rect(60, 100, 10, 1),
             rect(300, 0, 5, 5),
         ];
-        let some: Vec<Rect> = (parts(&p, Some(&asked), usize::MAX).0.into_iter())
+        let some: Vec<Rect> = (parts(&p, Some(&asked), &[], usize::MAX).0.into_iter())
             .map(|p| p.0)
             .collect();
         assert_eq!(some, [rect(0, 64, 192, 64)]);
-        assert!(parts(&p, Some(&[]), usize::MAX).0.is_empty());
+        assert!(parts(&p, Some(&[]), &[], usize::MAX).0.is_empty());
+        // What is to be avoided splits a run around its tiles, and is in no part.
+        let avoided: Vec<Rect> = (parts(&p, None, &[rect(200, 70, 2, 2)], usize::MAX)
+            .0
+            .into_iter())
+        .map(|p| p.0)
+        .collect();
+        assert_eq!(
+            avoided,
+            [
+                rect(0, 0, 64, 64),
+                rect(128, 0, 128, 64),
+                rect(0, 64, 192, 64)
+            ]
+        );
     }
 
     /// A budget ends the answer after the row that reaches it, and names what is left.
     #[test]
     fn a_budget_leaves_the_rest_for_the_next_ask() {
         let p = picture(128, 256, |x, y| [(x % 16) as u8, (y % 16) as u8, 0]);
-        let (first, left) = parts(&p, None, 1);
+        let (first, left) = parts(&p, None, &[], 1);
         assert_eq!(first.len(), 1, "the first row alone");
         let rect = |y| Rect {
             x: 0,
@@ -238,7 +258,7 @@ mod tests {
             height: 64,
         };
         assert_eq!(left, [rect(64), rect(128), rect(192)]);
-        let (rest, none) = parts(&p, Some(&left), usize::MAX);
+        let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
         assert_eq!(rest.len(), 3);
         assert!(none.is_empty());
     }
