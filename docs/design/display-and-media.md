@@ -698,7 +698,10 @@ input away from encoder state.
 >   to deliver while it queued (`RateControl::delivered`): on a 1 Mbit/s link the target sat
 >   at 0.4–0.5 Mbit/s once an open's first second had cut it, and a still screen sends nothing
 >   that would grow it back. No part is asked for while the video's own access units take a
->   quarter of that rate or more (something plays).
+>   quarter of that rate or more (something plays) And while the screen moves at all (64 kbit/s
+>   of new content or more: a drag, a scroll), what was coded waits 3 s, not 700 ms: a window
+>   dragged about uncovers the same places again and again, and a part for each uncovering
+>   was a third more bytes than the drag's video.
 > - **No refinement first:** the encoder is told that its viewer takes the parts
 >   (`ToEncode::Exact`), and then refines nothing by itself. Refined first, a screen of text
 >   took two or three seconds of a 1 Mbit/s link (about 110 kB), and the parts then covered
@@ -819,7 +822,12 @@ input away from encoder state.
 >   QP plus the model's cost of it (6 × log2 of the pictures a second gained, 12 for the
 >   pixels) is at most 40; a step back taken down again within 6 s doubles the next one's wait,
 >   to 24 s. A rate at the rule or over it, or none, is every picture of the full picture at
->   once. Passed over: a step at 10 a second: `desktop.cbr.links`'s page,
+>   once. A still screen is shown whole: a halved picture goes back to the whole one 400 ms
+>   after the last content access unit of more than 128 × 128 pixels (a typed key and a
+>   cursor's blink are none), keeping its pictures a second. A still screen gave the window
+>   nothing to judge, so text shown at half its size stayed so for as long as nothing moved
+>   (17.9 dB against the target's screen on a 1 Mbit/s link, where the whole picture comes
+>   exact). Passed over: a step at 10 a second: `desktop.cbr.links`'s page,
 >   back every 2 s, then saw under its 8 a second, and half the pixels gain twice what a third
 >   fewer pictures do. The encoder is still made for 30 a second. The steps' numbers
 >   were measured with OpenH264, before AV1: on the CBR's test desktop
