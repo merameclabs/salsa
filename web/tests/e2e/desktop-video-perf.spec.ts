@@ -9,7 +9,7 @@ import { closeSession, desktopQuery, desktopStats, devStats, keyLatencies, now, 
 import { type Desktop, desktopFor, env, summary, xEnv, xwdRgbSha256 } from './desktop-helpers.ts';
 
 // V's performance in Chromium, measured beside rects in one run (each V
-// open asks for it, `?egress=v`: a vnc open's default moves to passthrough on a LAN):
+// open asks for it, `?egress=v`, which is a vnc open's default too):
 // - first frame: 10 opens of a 1024 × 768 testenv over V, from the click to the first present;
 // - keys: 60 keys into the xterm over rects, then 60 over V (`x`, then Backspace, alternately),
 //   each from its keydown to the first present after it with `refine` false, waiting for each

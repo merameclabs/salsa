@@ -17,7 +17,7 @@
 // while the stream is closed for the page's return (the server masks the wait for a key frame with
 // one), but not after an `Epoch`, whose path owns the canvas until a `VideoConfig`.
 
-import type { Still, VideoColor, VideoConfig, VideoMessage } from '../swp/index.ts';
+import type { Exact, Still, VideoColor, VideoConfig, VideoMessage } from '../swp/index.ts';
 
 /** The colour the gateway tags H.264 with: BT.709 primaries, sRGB transfer, BT.709 matrix, full
  * range. V's decoder is configured with it, and so is passthrough's (h264.ts): RDP's
@@ -116,7 +116,8 @@ export function stillGeometry(s: Still): StillGeometry {
 /** What a message that keeps the rules does. */
 export type VideoStep =
   | { type: 'config'; config: VideoConfig; geometry: DrawGeometry }
-  | { type: 'frame'; frame: number; key: boolean; refine: boolean; data: Uint8Array }
+  | { type: 'frame'; frame: number; key: boolean; refine: boolean; data: Uint8Array; coded?: [number, number, number, number][] }
+  | { type: 'exact'; exact: Exact }
   | { type: 'still'; still: Still; geometry: StillGeometry }
   | { type: 'drop' };
 
@@ -160,6 +161,11 @@ export class VideoRules {
       return { type: 'config', config: m, geometry: drawGeometry(m) };
     }
     if (this.#closed !== 'open') return { type: 'drop' };
+    // A part of the picture as it is, over the stream's: with no picture of the stream's under
+    // it (before its key frame, or after a still), there is nothing to draw it over.
+    if (m.type === 'Exact') {
+      return this.#state === 'config' && !this.#awaitsKey ? { type: 'exact', exact: m } : { type: 'drop' };
+    }
     // A frame stream's droppable access unit (README §3a): decoded right after the frame it
     // follows, or not at all. One that came late (a newer frame is decoded) or early (the one it
     // follows hasn't come) is dropped, and breaks no rule.
@@ -174,6 +180,6 @@ export class VideoRules {
     if (m.frame <= this.#lastFrame) throw new VideoError(3, `frame ${m.frame} after ${this.#lastFrame}`);
     this.#awaitsKey = false;
     this.#lastFrame = m.frame;
-    return { type: 'frame', frame: m.frame, key: m.key, refine: m.refine, data: m.data };
+    return { type: 'frame', frame: m.frame, key: m.key, refine: m.refine, data: m.data, ...(m.coded === undefined ? {} : { coded: m.coded }) };
   }
 }

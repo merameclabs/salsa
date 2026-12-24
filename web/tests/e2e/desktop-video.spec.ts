@@ -133,6 +133,25 @@ test("the V stream follows the server's resize", async ({ page }) => {
   await psnrAtLeast(page, v, PSNR_DB);
 });
 
+test('a still screen comes exact over V, and again after it changes', async ({ page }) => {
+  // The video's picture of a still screen isn't the screen (its colour is at half the
+  // resolution): once it is settled the gateway sends the screen's own pixels over it (`Exact`),
+  // and the page draws each frame's coded parts alone, so they stay. Coloured text is the case.
+  desktop = await desktopFor(env('SALSA_E2E_STATE'));
+  const v = desktop.vnc;
+  await openDesktop(page, desktop.target, 'v');
+  await egressShown(page, 'v');
+  await clickXterm(page);
+  await page.keyboard.type("printf '\\033[31mred \\033[34mblue \\033[35mmagenta \\033[32mgreen\\033[0m\\n'");
+  await page.keyboard.press('Enter');
+  await pixelsEqualXwd(page, v, 15_000);
+  expect((await desktopStats(page)).egress).toBe('v');
+  // New text: what the video coded again comes exact again.
+  await page.keyboard.type('echo exact again');
+  await page.keyboard.press('Enter');
+  await pixelsEqualXwd(page, v, 15_000);
+});
+
 test("a browser without the gateway's video codec in WebCodecs falls back to rects", async ({ page }) => {
   // The page's probe runs on the main thread: this browser now says it can't decode any codec
   // (AV1, which the gateway makes, among them).

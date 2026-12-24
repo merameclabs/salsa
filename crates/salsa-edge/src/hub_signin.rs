@@ -109,6 +109,8 @@ impl HubTask {
         for batch in signin.kept {
             self.route_display(batch, Instant::now()).await;
         }
+        // The rungs waited for the open (`ready`).
+        self.update_rungs();
     }
 
     /// `salsa frame`'s picture shows xrdp's Connection Log: while held, the open fails

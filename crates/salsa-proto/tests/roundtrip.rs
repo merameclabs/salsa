@@ -74,6 +74,7 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
                         user_agent,
                         ticket,
                         video_received,
+                        exact: false,
                     })
                 }
             ),
@@ -1231,6 +1232,7 @@ fn video_message() -> impl Strategy<Value = VideoMessage> {
                     refine,
                     data,
                     after,
+                    coded: None,
                 })
             }),
         (

@@ -24,8 +24,9 @@ use crate::picture::Rect;
 /// [`ToFrame::Checkpoints`] and [`FromFrame::Checkpoint`]; version 12
 /// [`Observation::inks`], and [`Typing::Before`]'s field; version 13 (a
 /// type_secret's ink greys a field of another page laid out like its form) [`Laid::marks`];
-/// version 14 [`FromFrame::Greyed`]; version 15 [`AuditSample::Size`]'s `codec`.
-pub const FRAME_IPC_VERSION: u32 = 15;
+/// version 14 [`FromFrame::Greyed`]; version 15 [`AuditSample::Size`]'s `codec`; version 16 (a still screen's
+/// pixels over the video) [`ToFrame::Exact`] and [`FromFrame::Exact`].
+pub const FRAME_IPC_VERSION: u32 = 16;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
 /// picture.
@@ -144,6 +145,14 @@ pub enum ToFrame {
     /// [`FromFrame::Still`] with the same `id`.
     Still {
         id: u64,
+    },
+    /// The current picture's pixels as they are, for a viewer of its video
+    /// (`salsa_frame::exact`): within `rects` (all of it for `None`), until they come to `budget`
+    /// bytes. `salsa frame` answers [`FromFrame::Exact`] with the same `id`.
+    Exact {
+        id: u64,
+        rects: Option<Vec<crate::picture::Rect>>,
+        budget: u32,
     },
     /// Start the audit track (`docs/design/display-and-media.md` §7.5, `[recording]
     /// audit_track`): from now on `salsa frame` sends [`FromFrame::Audit`] samples of its
@@ -644,6 +653,12 @@ impl std::fmt::Debug for ToFrame {
                 .field("find", find)
                 .finish(),
             Self::Still { id } => f.debug_struct("Still").field("id", id).finish(),
+            Self::Exact { id, rects, budget } => f
+                .debug_struct("Exact")
+                .field("id", id)
+                .field("rects", &rects.as_ref().map(Vec::len))
+                .field("budget", budget)
+                .finish(),
             Self::Audit => f.write_str("Audit"),
             Self::Checkpoints => f.write_str("Checkpoints"),
         }
@@ -682,6 +697,14 @@ pub enum FromFrame {
     Tiles(TileHashes),
     /// The answer to [`ToFrame::Still`].
     Still(Still),
+    /// The answer to [`ToFrame::Exact`]: the display frame the picture shows, its parts as PNGs
+    /// (none before a picture), and the rects the budget didn't reach.
+    Exact {
+        id: u64,
+        source: u64,
+        parts: Vec<(crate::picture::Rect, Vec<u8>)>,
+        left: Vec<crate::picture::Rect>,
+    },
     /// A composed picture shows xrdp's Connection Log window, whole: what xrdp draws, and all it
     /// says, when the host refused the account of a tls target's Client Info PDU. Sent once, at
     /// the first such picture, before its `Done`.
@@ -734,6 +757,19 @@ impl std::fmt::Debug for FromFrame {
             Self::Observation(o) => f.debug_tuple("Observation").field(o).finish(),
             Self::Tiles(t) => f.debug_tuple("Tiles").field(t).finish(),
             Self::Still(s) => f.debug_tuple("Still").field(s).finish(),
+            Self::Exact {
+                id,
+                source,
+                parts,
+                left,
+            } => f
+                .debug_struct("Exact")
+                .field("id", id)
+                .field("source", source)
+                .field("parts", &parts.len())
+                .field("bytes", &parts.iter().map(|p| p.1.len()).sum::<usize>())
+                .field("left", &left.len())
+                .finish(),
             Self::XrdpLog => f.write_str("XrdpLog"),
             Self::Drawn => f.write_str("Drawn"),
             Self::Audit(a) => f.debug_tuple("Audit").field(a).finish(),

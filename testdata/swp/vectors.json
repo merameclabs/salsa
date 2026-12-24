@@ -458,6 +458,15 @@
  {"name": "video-config-av1", "kind": "message", "channel": 17, "hex": "01010d617630312e302e30354d2e303802025000030248700402480005024438", "message": {"type": "VideoConfig", "codec": "av01.0.05M.08", "width": 4096, "height": 2160, "picture_width": 2048, "picture_height": 1080}},
  {"name": "video-config-vp9", "kind": "message", "channel": 17, "hex": "01010d767030392e30302e33312e303802025000030248700402480005024438", "message": {"type": "VideoConfig", "codec": "vp09.00.31.08", "width": 4096, "height": 2160, "picture_width": 2048, "picture_height": 1080}},
  {"name": "video-config-av1-bad-tier", "kind": "message", "channel": 17, "hex": "01010d617630312e302e30354c2e303802025000030248700402480005024438", "error": "invalid_value"},
+  {"name": "video-frame-coded", "kind": "message", "channel": 17, "hex": "0201010702010003010104020a0b061000100020004000100000000005000008", "message": {"type": "VideoFrame", "frame": 7, "key": false, "refine": true, "data": "0a0b", "coded": [[16, 32, 64, 16], [0, 0, 1280, 8]]}},
+  {"name": "video-frame-coded-empty", "kind": "message", "channel": 17, "hex": "0201010702010003010104020a0b0600", "error": "invalid_value"},
+  {"name": "video-frame-coded-cut", "kind": "message", "channel": 17, "hex": "0201010702010003010104020a0b060700100020004000", "error": "invalid_value"},
+  {"name": "video-frame-coded-no-width", "kind": "message", "channel": 17, "hex": "0201010702010003010104020a0b06080010002000000010", "error": "invalid_value"},
+  {"name": "video-exact", "kind": "message", "channel": 17, "hex": "04010240400201000302450004024040050889504e470d0a1a0a", "message": {"type": "Exact", "x": 64, "y": 0, "width": 1280, "height": 64, "data": "89504e470d0a1a0a"}},
+  {"name": "video-exact-no-data", "kind": "message", "channel": 17, "hex": "040102404002010003024500040240400500", "error": "invalid_value"},
+  {"name": "video-exact-no-height", "kind": "message", "channel": 17, "hex": "040102404002010003024500050889504e470d0a1a0a", "error": "missing_field"},
+  {"name": "video-exact-zero-width", "kind": "message", "channel": 17, "hex": "040102404002010003010004024040050889504e470d0a1a0a", "error": "invalid_value"},
+  {"name": "hello-exact", "kind": "message", "channel": 0, "hex": "0101010102076465736b746f70060101", "message": {"type": "Hello", "versions": [1], "client_mode": "desktop", "exact": true}},
  {"name": "video-config-vp8", "kind": "message", "channel": 17, "hex": "01010376703802025000030248700402480005024438", "error": "invalid_value"}
  ]
 }

@@ -114,6 +114,7 @@ impl Running {
                 Some(FromFrame::Observation(o)) => panic!("an unasked observation: {o:?}"),
                 Some(FromFrame::Tiles(t)) => panic!("unasked tiles: {t:?}"),
                 Some(FromFrame::Still(s)) => panic!("an unasked still: {s:?}"),
+                Some(m @ FromFrame::Exact { .. }) => panic!("unasked exact parts: {m:?}"),
                 Some(FromFrame::XrdpLog) => panic!("an unasked xrdp log"),
                 Some(FromFrame::Drawn) => {}
                 Some(FromFrame::Audit(a)) => panic!("an unasked audit sample: {a:?}"),

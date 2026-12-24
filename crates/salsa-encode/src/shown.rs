@@ -134,6 +134,74 @@ impl Shown {
         &self.fresh
     }
 
+    /// The parts of the picture an access unit shows anew when its encoder codes `blocks` alone
+    /// and skips the others, as at most `most` rects of picture pixels; `None` when they are
+    /// more than that, or the whole picture. They are more than the blocks: libaom codes a block
+    /// of up to a 64 × 64 superblock where any part of it is to be coded, and the decoder's
+    /// deblocking reaches from a coded block's edge into the skipped one beside it. So: every
+    /// superblock that holds a block to code, and a ring of blocks around it. Outside them the
+    /// access unit decodes to what the one before it does, but for a level's change in a few
+    /// samples at block edges (the deblocking again), which nobody sees and no later access
+    /// unit builds on outside what it codes itself.
+    pub fn coded(&self, blocks: &[bool], most: usize) -> Option<Vec<salsa_ipc::picture::Rect>> {
+        let (across, down) = (self.across, self.down);
+        // A superblock is four blocks a side.
+        const SUPER: usize = 64 / BLOCK as usize;
+        let mut supers = vec![false; across.div_ceil(SUPER) * down.div_ceil(SUPER)];
+        let wide = across.div_ceil(SUPER);
+        for (i, _) in blocks.iter().enumerate().filter(|(_, b)| **b) {
+            supers[(i / across) / SUPER * wide + (i % across) / SUPER] = true;
+        }
+        let at = |x: usize, y: usize| supers[y / SUPER * wide + x / SUPER];
+        // A block is shown anew when it or one of the eight around it is in such a superblock.
+        let near = |x: usize, y: usize| {
+            (y.saturating_sub(1)..=(y + 1).min(down - 1))
+                .any(|j| (x.saturating_sub(1)..=(x + 1).min(across - 1)).any(|i| at(i, j)))
+        };
+        let (pw, ph) = (self.geometry.picture_width, self.geometry.picture_height);
+        let b = BLOCK as usize;
+        // Runs of each row, joined to the run above when it is the same.
+        let mut rects: Vec<salsa_ipc::picture::Rect> = Vec::new();
+        let mut above: Vec<(usize, usize, usize)> = Vec::new();
+        for y in 0..down {
+            let mut row = Vec::new();
+            let mut x = 0;
+            while x < across {
+                if !near(x, y) {
+                    x += 1;
+                    continue;
+                }
+                let x0 = x;
+                while x < across && near(x, y) {
+                    x += 1;
+                }
+                let (left, right) = ((x0 * b) as u16, ((x * b) as u16).min(pw));
+                let (top, bottom) = ((y * b) as u16, (((y + 1) * b) as u16).min(ph));
+                if left >= right || top >= bottom {
+                    continue;
+                }
+                match above.iter().find(|a| (a.0, a.1) == (x0, x)) {
+                    Some(&(_, _, i)) => {
+                        rects[i].height = bottom - rects[i].y;
+                        row.push((x0, x, i));
+                    }
+                    None => {
+                        row.push((x0, x, rects.len()));
+                        rects.push(salsa_ipc::picture::Rect {
+                            x: left,
+                            y: top,
+                            width: right - left,
+                            height: bottom - top,
+                        });
+                    }
+                }
+            }
+            above = row;
+        }
+        let whole = rects.len() == 1 && (rects[0].width, rects[0].height) == (pw, ph);
+        (!whole && rects.len() <= most).then_some(rects)
+    }
+
     /// The first changed blocks, row by row, that hold about `pixels`: a band of the picture for
     /// one refinement to sharpen ([`Shown::settle`]). At least one block, if any is changed.
     pub fn band(&self, pixels: f64) -> Vec<bool> {

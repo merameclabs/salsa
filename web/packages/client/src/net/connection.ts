@@ -634,6 +634,8 @@ export class SwpConnection {
           ticket: issued.ticket,
           // Each VideoFrame's VideoReceived (#videoReceived): the server may wait for them.
           video_received: true,
+          // The display worker draws `VideoFrame.coded` and `Exact` (display/worker.ts).
+          exact: true,
         });
       },
       () => {

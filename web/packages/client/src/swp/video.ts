@@ -7,7 +7,10 @@ import { MAX_SIDE, surfaceSide } from './display.ts';
 import { DecodeError } from './errors.ts';
 import { MessageWriter, bool, collect, nonEmptyBytes, positive, readMessage, required, string, uint } from './message.ts';
 
-export const VideoMsgType = { VideoConfig: 1, VideoFrame: 2, Still: 3 } as const;
+export const VideoMsgType = { VideoConfig: 1, VideoFrame: 2, Still: 3, Exact: 4 } as const;
+
+/** The most rects a `VideoFrame.coded` names. */
+export const MAX_CODED = 64;
 
 /** The largest `VideoConfig.width` and `height`, as a display surface's. */
 export const MAX_VIDEO_SIDE = MAX_SIDE;
@@ -47,6 +50,23 @@ export interface VideoFrame {
   /** A droppable access unit on a frame stream of its own (README §3a): the frame it follows,
    * which it is decoded right after or not at all. Absent on channel 17's own stream. */
   after?: number;
+  /** The parts of the picture it codes, 1 to `MAX_CODED` rects of picture pixels (`[x, y, width,
+   * height]`): everywhere else it decodes to what the access unit before it does, so a client
+   * that drew that one draws these alone. Absent: the whole picture. */
+  coded?: [number, number, number, number][];
+}
+
+/** A part of the desktop's picture as it is: a PNG of `width` × `height` at (`x`, `y`) of the
+ * surface, drawn over the video's picture there. Sent to a client whose `Hello` said `exact`,
+ * while the screen is still; a later VideoFrame draws over it where it is `coded`. */
+export interface Exact {
+  type: 'Exact';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** A PNG, non-empty. */
+  data: Uint8Array;
 }
 
 /** Why a still was sent. */
@@ -68,7 +88,7 @@ export interface Still {
   data: Uint8Array;
 }
 
-export type VideoMessage = VideoConfig | VideoFrame | Still;
+export type VideoMessage = VideoConfig | VideoFrame | Still | Exact;
 
 export function encodeVideo(m: VideoMessage): Uint8Array {
   const w = new MessageWriter(VideoMsgType[m.type]);
@@ -80,6 +100,15 @@ export function encodeVideo(m: VideoMessage): Uint8Array {
     case 'VideoFrame':
       w.uint(1, m.frame).bool(2, m.key).bool(3, m.refine).bytes(4, m.data);
       if (m.after !== undefined) w.uint(5, m.after);
+      if (m.coded !== undefined) {
+        const packed = new Uint8Array(m.coded.length * 8);
+        const view = new DataView(packed.buffer);
+        m.coded.forEach((r, i) => r.forEach((side, j) => view.setUint16(i * 8 + j * 2, side)));
+        w.bytes(6, packed);
+      }
+      break;
+    case 'Exact':
+      w.uint(1, m.x).uint(2, m.y).uint(3, m.width).uint(4, m.height).bytes(5, m.data);
       break;
     case 'Still':
       w.uint(1, m.source)
@@ -141,6 +170,28 @@ function videoColor(raw: Uint8Array): VideoColor {
   return color;
 }
 
+/** `VideoFrame.coded`: eight bytes a rect, big-endian x, y, width and height; 1 to `MAX_CODED`
+ * of them, each side at least 1. */
+function codedRects(raw: Uint8Array): [number, number, number, number][] {
+  const n = raw.length / 8;
+  if (!Number.isInteger(n) || n < 1 || n > MAX_CODED) throw new DecodeError('invalid_value');
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const rects: [number, number, number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const r = [0, 2, 4, 6].map((j) => view.getUint16(i * 8 + j)) as [number, number, number, number];
+    if (r[2] < 1 || r[3] < 1) throw new DecodeError('invalid_value');
+    rects.push(r);
+  }
+  return rects;
+}
+
+/** An `Exact`'s x or y: under the largest side. */
+function place(raw: Uint8Array): number {
+  const n = uint(raw);
+  if (n >= MAX_VIDEO_SIDE) throw new DecodeError('invalid_value');
+  return n;
+}
+
 function stillReason(raw: Uint8Array): StillReason {
   const s = string(raw);
   const reason = STILL_REASONS.find((r) => r === s);
@@ -177,7 +228,7 @@ export function decodeVideo(payload: Uint8Array): VideoMessage {
       return config;
     }
     case VideoMsgType.VideoFrame: {
-      const f = collect(fields, { 1: positive, 2: bool, 3: bool, 4: nonEmptyBytes, 5: positive });
+      const f = collect(fields, { 1: positive, 2: bool, 3: bool, 4: nonEmptyBytes, 5: positive, 6: codedRects });
       const frame: VideoFrame = {
         type: 'VideoFrame',
         frame: required(f.get(1) as number | undefined),
@@ -187,7 +238,20 @@ export function decodeVideo(payload: Uint8Array): VideoMessage {
       };
       const after = f.get(5) as number | undefined;
       if (after !== undefined) frame.after = after;
+      const coded = f.get(6) as [number, number, number, number][] | undefined;
+      if (coded !== undefined) frame.coded = coded;
       return frame;
+    }
+    case VideoMsgType.Exact: {
+      const f = collect(fields, { 1: place, 2: place, 3: surfaceSide, 4: surfaceSide, 5: nonEmptyBytes });
+      return {
+        type: 'Exact',
+        x: required(f.get(1) as number | undefined),
+        y: required(f.get(2) as number | undefined),
+        width: required(f.get(3) as number | undefined),
+        height: required(f.get(4) as number | undefined),
+        data: required(f.get(5) as Uint8Array | undefined),
+      };
     }
     case VideoMsgType.Still: {
       const f = collect(fields, {

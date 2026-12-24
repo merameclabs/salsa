@@ -150,6 +150,7 @@ fn hello(versions: &[u64], ticket: &Issued) -> ControlMessage {
         user_agent: None,
         ticket: Some(ticket.ticket.clone()),
         video_received: false,
+        exact: false,
     })
 }
 
@@ -238,6 +239,7 @@ async fn swp_handshake_version_negotiation() {
         user_agent: Some("x".repeat(257)),
         ticket: Some(server.ticket().await.ticket),
         video_received: false,
+        exact: false,
     });
     client.send(&bad).await.unwrap();
     match client.recv().await.unwrap() {

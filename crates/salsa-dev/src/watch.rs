@@ -597,6 +597,13 @@ impl Watcher {
                     "refine": f.refine, "droppable": droppable, "layer": layer,
                     "ref_idc": ref_idc, "bytes": len, "after": f.after}));
             }
+            Event::Video(VideoMessage::Exact(e), len) => {
+                self.carry(len).await;
+                self.log(
+                    json!({"type": "Exact", "x": e.x, "y": e.y, "width": e.width,
+                    "height": e.height, "bytes": len}),
+                );
+            }
             Event::Video(VideoMessage::Still(s), len) => {
                 self.carry(len).await;
                 self.stills += 1;

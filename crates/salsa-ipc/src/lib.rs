@@ -3911,10 +3911,12 @@ mod tests {
         // secret's ink, laid out alike on another page: Laid.marks (13). A typed secret's echo
         // found again between the agent's screens: FromFrame::Greyed (14). The audit track's
         // codec: AuditSample::Size.codec (15).
-        assert_eq!(frame::FRAME_IPC_VERSION, 15);
+        // ToFrame::Exact and FromFrame::Exact: a still screen's pixels for the video's viewer.
+        assert_eq!(frame::FRAME_IPC_VERSION, 16);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
-        assert_eq!(encode::ENCODE_IPC_VERSION, 7);
+        // Frame.coded and FromEncode::Settled.
+        assert_eq!(encode::ENCODE_IPC_VERSION, 8);
         assert_eq!(picture::PICTURE_IPC_VERSION, 1);
         assert_eq!(MAX_FDS, 4);
         // The dialer's channel gained ToDialer::Egress, and the egress is new.
@@ -4712,6 +4714,7 @@ mod tests {
                 refine: false,
                 data: vec![0x65; MAX_ACCESS_UNIT],
                 droppable: false,
+                coded: None,
             },
             FromEncode::Frame {
                 rung: Rung::Watch,
@@ -4722,6 +4725,7 @@ mod tests {
                 refine: true,
                 data: vec![1],
                 droppable: false,
+                coded: None,
             },
             FromEncode::Reply {
                 id: 9,
@@ -4752,6 +4756,7 @@ mod tests {
                 refine: false,
                 data: vec![0; 3],
                 droppable: false,
+                coded: None,
             }
         );
         assert!(shown.contains("data_len: 3"), "{shown}");
