@@ -66,6 +66,7 @@ import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
 import { plus } from '../ds/icons.ts';
 import { t } from '../messages/index.ts';
+import { afterFirstPicture } from '../first-picture.ts';
 import { current, type FocusTarget, go, interceptLinks, onNavigate } from '../navigate.ts';
 import { DEFAULTS, Prefs } from '../preferences.ts';
 import { announceSignedIn, setSignedIn, watchSignIn } from '../signed-in.ts';
@@ -344,7 +345,19 @@ export function App() {
   // ...and before that, once the page is idle: the first
   // session opened from home then waits for none of its code, the client's included, nor for its
   // workers to start (`prepare`). A failure here is forgotten (`lazy`), and the open asks again.
-  useEffect(() => whenIdle(() => void workspaceModule.get().then((module) => module.prepare(), () => {})), []);
+  // A page that loaded on a session's own address is opening one already: it prepares for the
+  // next once that one has shown its first picture, so that the other kind's workers and
+  // WebAssembly aren't fetched beside what this session needs (first-picture.ts).
+  useEffect(() => {
+    const prepare = () => void workspaceModule.get().then((module) => module.prepare(), () => {});
+    if (!isWorkspace(route)) return whenIdle(prepare);
+    let idle = () => {};
+    const stop = afterFirstPicture(() => void (idle = whenIdle(prepare)));
+    return () => {
+      stop();
+      idle();
+    };
+  }, []);
 
   // Selecting a tab from the list: the URL replaced, the focus kept on the tab.
   const onSelect = useCallback((tabKey: string) => {
