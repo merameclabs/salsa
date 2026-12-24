@@ -103,8 +103,13 @@ pub mod zrle;
 use rfb::{Connected, ReadError, Reader, Rect, encoding};
 use translate::{SURFACE, Translator};
 
-/// How often the pacer looks again while a request is held: the recorder's pending bytes.
+/// How often the pacer looks again while a request is held (the recorder's pending bytes drain
+/// without an event) or a refresh waits for its nudge.
 pub const PACE_CHECK: Duration = Duration::from_millis(10);
+/// How often it looks with nothing held and no refresh waiting. Everything it then waits for
+/// comes as an event (the reader's `UpdateDone`, the controller's input, a viewer), so an idle
+/// session's pacer sleeps; this only bounds what a missed event could cost.
+pub const PACE_IDLE: Duration = Duration::from_secs(1);
 /// How long a refresh waits for the request in flight before it asks for a full update.
 pub const REFRESH_NUDGE: Duration = Duration::from_millis(100);
 /// Requests are held while the recorder has this much pending: half its cap.
@@ -1642,7 +1647,12 @@ struct Pacer {
 impl Pacer {
     fn run(mut self, events: &Receiver<Event>, stopping: &AtomicBool) {
         loop {
-            let handled = match events.recv_timeout(PACE_CHECK) {
+            let wait = if self.refresh || self.held() {
+                PACE_CHECK
+            } else {
+                PACE_IDLE
+            };
+            let handled = match events.recv_timeout(wait) {
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => {
                     stopping.store(true, Ordering::SeqCst);
                     break;

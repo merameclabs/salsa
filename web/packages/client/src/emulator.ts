@@ -206,6 +206,38 @@ export function repaint(terminal: Terminal): void {
   renderer.render(terminal.wasmTerm, true, terminal.getViewportY(), terminal, scrollbar);
 }
 
+/** What `ownRenderLoop` reaches of ghostty-web's terminal. */
+interface LoopInternals {
+  animationFrameId?: number | undefined;
+  isDisposed: boolean;
+  isOpen: boolean;
+  scrollbarOpacity: number;
+}
+
+/**
+ * Takes an opened terminal's render loop over. ghostty-web renders in an animation-frame
+ * callback that asks for the next one for as long as the terminal lives: sixty callbacks a
+ * second, and a frame for the browser to begin each time, with nothing to draw in nearly all of
+ * them. That loop is stopped, and the function returned does one turn of it: the session calls it
+ * from the frames it asks for. `due` is called at each scroll, so that one is asked for. (The
+ * loop's other work, firing the event of a cursor's move to another row, has no listener:
+ * Salsa's builds write that event's name short, and ghostty-web itself never listens.)
+ */
+export function ownRenderLoop(terminal: Terminal, due: () => void): () => void {
+  const t = terminal as unknown as LoopInternals;
+  if (typeof t.animationFrameId !== 'number' || typeof t.scrollbarOpacity !== 'number' || typeof t.isOpen !== 'boolean') {
+    throw new Error("ghostty-web: the terminal's render loop is gone");
+  }
+  cancelAnimationFrame(t.animationFrameId);
+  t.animationFrameId = undefined;
+  terminal.onScroll(due);
+  return () => {
+    const { renderer, wasmTerm } = terminal;
+    if (t.isDisposed || !t.isOpen || renderer === undefined || wasmTerm === undefined) return;
+    renderer.render(wasmTerm, false, terminal.getViewportY(), terminal, t.scrollbarOpacity);
+  };
+}
+
 /** The gateway's diff that writes no cell: only what the encoder ends every diff with
  * (`salsa-term`'s `encode.rs`, `finish`), the cursor's place (`CSI H`, `CSI row H` in the first
  * column, else `CSI row;col H`), then its visibility and its shape, each only when the client

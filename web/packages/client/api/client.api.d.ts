@@ -2400,10 +2400,12 @@ export declare class Link {
     post(message: ToWorker, transfer?: Transferable[]): void;
     /** Adds a listener for the worker's messages, in order; listeners run in the order added. */
     listen(listener: LinkListener): void;
-    /** Adds work for every animation frame, after the ring is drained. */
+    /** Adds work for each animation frame the link runs (`wake`), after the ring is drained. */
     onFrame(work: (now: number) => void): void;
+    /** Asks for the next animation frame: one, however often it is asked for before it comes. */
+    wake(): void;
     /** Ends the worker: nothing more is posted or delivered. The frame work goes on (Salsa's page
-     * ends its link in a view that connects nowhere, and its frames keep running). */
+     * ends its link in a view that connects nowhere, and its terminal is still drawn from frames). */
     terminate(): void;
     /** Ends the worker and the frame loop. */
     dispose(): void;

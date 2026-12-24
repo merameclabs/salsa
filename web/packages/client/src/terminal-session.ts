@@ -20,6 +20,13 @@
 //
 // `ready` fires at the first animation frame that draws a cell that isn't blank, after an open or
 // a join.
+//
+// The terminal is drawn from the link's animation frames, which run only when asked for: at a
+// diff, and when ghostty-web's own state changes what is shown (its cursor's blink, a scroll, a
+// selection, a link under the pointer; emulator.ts's `ownRenderLoop`, still.ts). A terminal
+// nobody types at asks the browser for no frame but its cursor's blink, and a key asks for none:
+// its echo's diff does (a frame asked for in the key's own handler would have Chrome hold the
+// page's message tasks, the worker's wake among them, until that frame was drawn: net/ring.ts).
 
 import { compiledWasm } from './assets.ts';
 import { parseChord, terminalKey } from './chord.ts';
@@ -33,6 +40,7 @@ import {
   installShadowSelection,
   installWasmConfig,
   newGhostty,
+  ownRenderLoop,
   repaint,
   scrollbackBytes,
   shownBg,
@@ -51,11 +59,19 @@ import { type ReaderSource, ScreenReader } from './screen-reader.ts';
 import { cellText, scrollbackLine, viewportCells, visibleLines } from './screen-text.ts';
 import { INTERNAL, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
 import { KeyAction, Mods, MouseAction, MouseButton } from './swp/index.ts';
+import { installStillRender } from './still.ts';
 import type { TerminalTheme } from './terminal-theme.ts';
 import { css, ghosttyTheme, themeValues } from './theme.ts';
 import { EchoWatch } from './echo-watch.ts';
 import { type ScreenView, Typeahead } from './typeahead.ts';
 
+/** After a diff the cursor is shown, and doesn't blink, for this long: about one blink. While a
+ * person types, or a program writes, the cursor stays where the eye follows it, as a desktop's
+ * terminal keeps it; left alone, it blinks again. */
+const CURSOR_STEADY_MS = 600;
+/** While a prediction is outstanding, a frame is asked for this often: one whose echo never
+ * comes expires at a frame (typeahead.ts: after two seconds at least). */
+const EXPIRY_LOOK_MS = 250;
 /** Resizes are sent once the window has stopped changing for this long. */
 const RESIZE_DEBOUNCE_MS = 100;
 /** The most keys whose timings are kept (the test hook's `t3()`). */
@@ -225,8 +241,14 @@ function focusTerminal(t: Terminal): void {
 export class TerminalSession extends SalsaSession<TerminalSize> {
   readonly #hooks: TerminalHooks;
   #term: Terminal | null = null;
+  /** One turn of the terminal's render loop, while the link's frames draw it (a session with no
+   * link leaves ghostty-web's own loop running). */
+  #draw: (() => void) | null = null;
+  /** Holds the cursor steady (still.ts), while the link's frames draw the terminal. */
+  #steady: ((ms: number) => void) | null = null;
   #fit: FitAddon | null = null;
   #resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  #expiryTimer: ReturnType<typeof setTimeout> | undefined;
   /** The size last asked of the gateway, so a resize is sent only when it changes. */
   #requested: { cols: number; rows: number } | null = null;
   readonly #view = { epoch: 0, diffs: 0, bytes: 0, lastSeq: 0, scrolled: 0 };
@@ -559,13 +581,26 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     } finally {
       t.focus = wanted;
     }
+    // With a link, its frames draw the terminal, and only when one is asked for.
+    const link = this.link;
+    const due = link === null ? undefined : () => link.wake();
     if (t.renderer !== undefined) {
-      installTextBlink(t.renderer);
+      // Under the blink, whose phase forces a render: a frame with nothing new draws nothing.
+      this.#steady = installStillRender(t.renderer, due);
+      installTextBlink(t.renderer, due);
       installBlackBackground(t.renderer);
       installRecolor(t.renderer, this.#recolor);
     }
     installShadowSelection(t);
     installEdgeSelection(t);
+    this.#draw = due === undefined ? null : ownRenderLoop(t, due);
+    due?.();
+    // ghostty-web makes the box editable, for an IME's sake, and a focused editable box has the
+    // browser's own caret: never shown (the terminal draws its cursor), and never blinking, which
+    // was a frame for the browser to composite twice a second (`caret-animation`, where a browser
+    // has it).
+    container.style.caretColor = 'transparent';
+    container.style.setProperty('caret-animation', 'manual');
     // The drawing surface, for a host's `::part(screen)` (the elements' shadow root).
     this.canvas()?.setAttribute('part', 'screen');
     container.append(this.#overlay.canvas, ...this.#readerDom);
@@ -806,6 +841,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   protected override visibilityChanged(visible: boolean): void {
     if (visible) this.proposeSize();
     this.#shown();
+    this.link?.wake();
   }
 
   /** Tells the gateway whether a person can see the terminal (`Visibility`): the document is
@@ -818,8 +854,12 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   /** @internal */
   protected override disposeScreen(): void {
     clearTimeout(this.#resizeTimer);
+    clearTimeout(this.#expiryTimer);
+    this.#expiryTimer = undefined;
     this.#term?.dispose();
     this.#term = null;
+    this.#draw = null;
+    this.#steady = null;
     this.#fit = null;
     this.container.replaceChildren();
   }
@@ -920,6 +960,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       performance.now(),
     );
     if (p === null) return;
+    this.#expireLater();
     const key: T3Key = { seq, key_ms: e.timeStamp };
     this.#t3Keys.push(key);
     if (this.#t3Keys.length > T3_KEYS) this.#t3Keys.shift();
@@ -928,6 +969,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       key.shown_ms = performance.now();
       key.frames = this.#framesBetween(key.key_ms, key.shown_ms);
       this.#awaitingFrame.push(key);
+      // The frame that shows the prediction, which T3 times.
+      this.link?.wake();
     }
   }
 
@@ -942,9 +985,10 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     if (this.#t3Keys.length > T3_KEYS) this.#t3Keys.shift();
   }
 
-  /** Every animation frame, after the worker's messages: T3's frame times, the paints, `ready`,
-   * and expiring predictions. */
+  /** Each animation frame the link runs, after the worker's messages: the terminal's drawing,
+   * T3's frame times, the paints, `ready`, and expiring predictions. */
   #onFrame(now: number): void {
+    this.#draw?.();
     const frameStarts = this.#frameStarts;
     frameStarts.push(now);
     if (frameStarts.length > 120) frameStarts.shift();
@@ -967,7 +1011,17 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     if (outstanding > 0) {
       typeahead.expire(now);
       if (typeahead.predictions.length !== outstanding) this.#drawOverlay();
+      this.#expireLater();
     }
+  }
+
+  /** Asks for a frame in a while, if a prediction is outstanding then: the frame expires it, or
+   * asks again. One timer at a time. */
+  #expireLater(): void {
+    this.#expiryTimer ??= setTimeout(() => {
+      this.#expiryTimer = undefined;
+      if (this.#typeahead.predictions.length > 0) this.link?.wake();
+    }, EXPIRY_LOOK_MS);
   }
 
   #onWindow<K extends keyof WindowEventMap>(type: K, listener: (e: WindowEventMap[K]) => void, options: boolean): void {
@@ -1312,6 +1366,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       t.write(d.data);
       if (place !== 0) t.scrollToLine(place);
       this.#diffUnpainted = true;
+      this.#steady?.(CURSOR_STEADY_MS);
+      this.link?.wake();
     } catch (e) {
       return this.#recover(d, e);
     }

@@ -1,8 +1,10 @@
 // Blinking text (SGR 5). ghostty-web 0.4's renderer keeps the flag but draws the text steadily,
 // so this hides blinking cells' text every other `BLINK_MS` (their background stays). It wraps
 // two of the renderer's private methods: `renderCellText`, which draws one cell's text, and
-// `render`, which the terminal calls every animation frame and which redraws only dirty rows
-// unless forced. A phase change forces a full redraw, but only when blinking text was drawn.
+// `render`, which the terminal calls at each animation frame it draws and which redraws only
+// dirty rows unless forced. A phase change forces a full redraw, but only when blinking text was
+// drawn. A terminal that is drawn only when a frame is asked for gives `due`: while blinking text
+// shows, it is called at each phase's end.
 
 import { type CanvasRenderer, CellFlags } from 'ghostty-web';
 
@@ -14,8 +16,8 @@ interface RendererInternals {
   renderCellText(cell: { flags: number }, col: number, row: number): void;
 }
 
-/** Makes `renderer` blink text that has the blink attribute. */
-export function installTextBlink(renderer: CanvasRenderer): void {
+/** Makes `renderer` blink text that has the blink attribute; `due` asks for a frame (above). */
+export function installTextBlink(renderer: CanvasRenderer, due?: () => void): void {
   const r = renderer as unknown as RendererInternals;
   const render = r.render.bind(r);
   const renderCellText = r.renderCellText.bind(r);
@@ -23,6 +25,8 @@ export function installTextBlink(renderer: CanvasRenderer): void {
   let hidden = false;
   /** Blinking text was drawn since the last phase change. */
   let drawn = false;
+  /** The timer that asks for the next phase's frame. */
+  let timer: ReturnType<typeof setTimeout> | undefined;
   r.renderCellText = (cell, col, row) => {
     if ((cell.flags & CellFlags.BLINK) !== 0) {
       drawn = true;
@@ -38,5 +42,11 @@ export function installTextBlink(renderer: CanvasRenderer): void {
       drawn = false;
     }
     render(buffer, forceAll, ...rest);
+    if (due !== undefined && drawn && timer === undefined) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        due();
+      }, BLINK_MS - (performance.now() % BLINK_MS) + 1);
+    }
   };
 }

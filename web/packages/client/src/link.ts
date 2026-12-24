@@ -4,8 +4,10 @@
 // shares one between its terminal and its desktop (through the internal entry), as its one
 // session is either and a join learns which only once it is attached.
 //
-// Each animation frame drains the worker's ring (a cross-origin isolated page's), then runs the
-// sessions' frame work, so that an echo is painted in the first frame after it arrives.
+// An animation frame drains the worker's ring (a cross-origin isolated page's), then runs the
+// sessions' frame work, so that an echo is painted in the first frame after it arrives. Frames
+// are asked for, not kept running: a callback every frame makes the browser begin a frame sixty
+// times a second with nothing to draw. A session asks with `wake` when it has something to draw.
 
 import { Inbox } from './net/delivery.ts';
 import type { FromWorker, Posted, ToWorker } from './net/protocol.ts';
@@ -28,6 +30,8 @@ export class Link {
   readonly #frames: ((now: number) => void)[] = [];
   /** The worker's ticket requests in flight, by id. */
   readonly #requests = new Map<number, AbortController>();
+  /** An animation frame is asked for. */
+  #framing = false;
   #frame = 0;
   #inited = false;
   /** What was posted before `init` that the worker would drop without a connection: posted, in
@@ -61,7 +65,6 @@ export class Link {
       if (!this.#heard && !this.#ended) this.onloaderror?.();
       this.#emit({ type: 'state', state: { status: 'error', version: null, transport: null, path: null, detail: `net worker failed: ${e.message}` } });
     });
-    this.#frame = requestAnimationFrame(() => this.#onFrame());
   }
 
   /** Whether `init` was posted. */
@@ -92,13 +95,20 @@ export class Link {
     this.#listeners.push(listener);
   }
 
-  /** Adds work for every animation frame, after the ring is drained. */
+  /** Adds work for each animation frame the link runs (`wake`), after the ring is drained. */
   onFrame(work: (now: number) => void): void {
     this.#frames.push(work);
   }
 
+  /** Asks for the next animation frame: one, however often it is asked for before it comes. */
+  wake(): void {
+    if (this.#stopped || this.#framing) return;
+    this.#framing = true;
+    this.#frame = requestAnimationFrame(() => this.#onFrame());
+  }
+
   /** Ends the worker: nothing more is posted or delivered. The frame work goes on (Salsa's page
-   * ends its link in a view that connects nowhere, and its frames keep running). */
+   * ends its link in a view that connects nowhere, and its terminal is still drawn from frames). */
   terminate(): void {
     if (this.#ended) return;
     this.#ended = true;
@@ -111,7 +121,7 @@ export class Link {
   dispose(): void {
     this.terminate();
     this.#stopped = true;
-    cancelAnimationFrame(this.#frame);
+    if (this.#framing) cancelAnimationFrame(this.#frame);
   }
 
   get terminated(): boolean {
@@ -119,12 +129,12 @@ export class Link {
   }
 
   #onFrame(): void {
+    this.#framing = false;
     if (this.#stopped) return;
-    // First, so a diff it applies is painted in this frame: ghostty-web renders in a later callback.
+    // First, so a diff it applies is painted in this frame: the terminal renders in its frame work.
     this.#inbox.drain();
     const now = performance.now();
     for (const work of this.#frames) work(now);
-    this.#frame = requestAnimationFrame(() => this.#onFrame());
   }
 
   #apply(message: FromWorker): void {

@@ -179,7 +179,7 @@ paths = [
   "web/packages/client/src/emulator*", "web/packages/client/src/ghostty.ts",
   "web/packages/client/src/typeahead*", "web/packages/client/src/gaps*",
   "web/packages/client/src/screen-reader*", "web/packages/client/src/screen-text.ts",
-  "web/packages/client/src/terminal-session.ts", "web/packages/client/src/blink.ts",
+  "web/packages/client/src/terminal-session.ts", "web/packages/client/src/blink.ts", "web/packages/client/src/still*",
   "web/packages/client/src/cursor*", "web/packages/client/src/escape*", "web/packages/client/src/theme.ts",
   "web/tests/fuzz/**",
   "web/tests/e2e/terminal*.spec.ts", "web/tests/e2e/typeahead.spec.ts", "web/tests/e2e/screen-reader.spec.ts",

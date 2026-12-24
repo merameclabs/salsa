@@ -83,6 +83,8 @@ struct Shared {
     changed: watch::Sender<u64>,
     /// Followers waiting on this node now.
     waiting: AtomicUsize,
+    /// The first of them came: the looker, which sleeps while nobody waits, looks again.
+    came: tokio::sync::Notify,
 }
 
 /// The edge's events.
@@ -156,7 +158,9 @@ struct Waiting<'a>(&'a AtomicUsize);
 
 impl<'a> Waiting<'a> {
     fn of(shared: &'a Shared) -> Self {
-        shared.waiting.fetch_add(1, Ordering::SeqCst);
+        if shared.waiting.fetch_add(1, Ordering::SeqCst) == 0 {
+            shared.came.notify_one();
+        }
         Self(&shared.waiting)
     }
 }
@@ -185,6 +189,7 @@ impl Events {
                 written: watch::channel(0).0,
                 changed: watch::channel(0).0,
                 waiting: AtomicUsize::new(0),
+                came: tokio::sync::Notify::new(),
             }),
             tx,
             rx: Mutex::new(Some(rx)),
@@ -398,11 +403,20 @@ async fn write(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<Queued>) {
 }
 
 /// While a follower waits on this node, looks at the store's newest `seq` every [`LOOK`], and
-/// tells the followers when another node gave a newer one.
+/// tells the followers when another node gave a newer one. With no follower it sleeps until the
+/// first comes, and looks at once.
 async fn look(shared: Arc<Shared>, stop: tokio_util::sync::CancellationToken) {
     let mut tick = tokio::time::interval(LOOK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        if shared.waiting.load(Ordering::SeqCst) == 0 {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                () = shared.came.notified() => {}
+            }
+            tick.reset_immediately();
+            continue;
+        }
         tokio::select! {
             () = stop.cancelled() => return,
             _ = tick.tick() => {}

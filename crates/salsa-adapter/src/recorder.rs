@@ -47,7 +47,8 @@ pub const MAX_PENDING: usize = 8 * 1024 * 1024;
 pub const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// How long the final segment may take to be written and synced.
 pub const FINAL_WRITE: Duration = Duration::from_secs(1);
-/// The lag is checked at least this often.
+/// The lag is checked at least this often while a record waits to be durable. With none
+/// waiting the recorder sleeps until the next record comes: an idle session's wakes nothing.
 pub const LAG_CHECK: Duration = Duration::from_millis(100);
 /// How often a stalled writer looks again.
 const STALL_POLL: Duration = Duration::from_millis(10);
@@ -224,6 +225,8 @@ enum Msg {
     Written { buffers: Vec<Vec<u8>> },
     /// The node is fenced, or no longer (`locking: fail_closed`): [`Recorder::lock`].
     Lock(bool),
+    /// A record was lost: the lag policy looks now, though no record waits.
+    Lost,
 }
 
 struct Shared {
@@ -334,6 +337,7 @@ impl Recorder {
             pool: Vec::new(),
             ended: None,
             last_sealed: false,
+            quiet: false,
         };
         std::thread::Builder::new()
             .name("recorder".into())
@@ -393,6 +397,10 @@ impl Recorder {
             gate.lost_bytes += size as u64;
             gate.unreported.0 += 1;
             gate.unreported.1 += size as u64;
+            // The first of a run wakes a recorder that sleeps with nothing waiting.
+            if gate.unreported.0 == 1 {
+                let _ = self.tx.send(Msg::Lost);
+            }
             return;
         }
         let arrived = Instant::now();
@@ -537,6 +545,9 @@ struct Thread {
     /// When the end was sealed.
     ended: Option<Instant>,
     last_sealed: bool,
+    /// The last lag check found no record waiting and nothing to report, and no message has
+    /// come since: the next check waits for one.
+    quiet: bool,
 }
 
 impl Thread {
@@ -545,19 +556,28 @@ impl Thread {
         let mut disconnected = false;
         loop {
             let now = Instant::now();
-            let mut deadline = next_check;
-            if let Some(since) = self.open_since {
-                deadline = deadline.min(since + SEAL_AFTER);
+            let mut deadline = (!self.quiet).then_some(next_check);
+            for at in [
+                self.open_since.map(|since| since + SEAL_AFTER),
+                self.ended.map(|ended| ended + FINAL_WRITE),
+            ] {
+                deadline = match (deadline, at) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
             }
-            if let Some(ended) = self.ended {
-                deadline = deadline.min(ended + FINAL_WRITE);
-            }
-            let received = if disconnected {
-                std::thread::sleep(deadline.saturating_duration_since(now));
-                Err(RecvTimeoutError::Timeout)
-            } else {
-                rx.recv_timeout(deadline.saturating_duration_since(now))
+            let received = match deadline {
+                Some(deadline) if disconnected => {
+                    std::thread::sleep(deadline.saturating_duration_since(now));
+                    Err(RecvTimeoutError::Timeout)
+                }
+                Some(deadline) => rx.recv_timeout(deadline.saturating_duration_since(now)),
+                // Nothing waits and nothing is due: until the next message.
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
+            if received.is_ok() {
+                self.quiet = false;
+            }
             match received {
                 Ok(Msg::Record {
                     t_us,
@@ -576,7 +596,7 @@ impl Thread {
                 Ok(Msg::End { t_us, payload }) => self.finish(t_us, &payload),
                 Ok(Msg::Written { buffers }) => self.written(buffers),
                 Ok(Msg::Lock(locked)) => self.lock(locked),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Msg::Lost) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     // Every handle is gone without an end: what is open goes out unflagged.
                     disconnected = true;
@@ -593,9 +613,15 @@ impl Thread {
             {
                 self.seal(false);
             }
-            if now >= next_check {
+            if !self.quiet && now >= next_check {
                 self.check_lag(now);
                 next_check = now + LAG_CHECK;
+                // With no record waiting the lag is zero until one comes; a policy that is
+                // over its limit still has its catching up to say at the next check.
+                self.quiet = self.in_flight.is_empty()
+                    && self.open_records == 0
+                    && self.ended.is_none()
+                    && !self.policy.over;
             }
             if let Some(ended) = self.ended {
                 let complete = self.in_flight.is_empty();

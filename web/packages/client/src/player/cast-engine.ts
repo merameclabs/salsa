@@ -32,6 +32,7 @@ import {
 } from '../emulator.ts';
 import { Terminal } from '../ghostty.ts';
 import { visibleLines } from '../screen-text.ts';
+import { installStillRender } from '../still.ts';
 import { ghosttyTheme } from '../theme.ts';
 import { type Cast, parseCast, resizeOf } from './asciicast.ts';
 import { type Engine, type EngineHost, PlayerError, SPEEDS, type PlayerSpeed } from './engine.ts';
@@ -256,6 +257,7 @@ export class CastEngine implements Engine {
     if (active instanceof HTMLElement && document.activeElement !== active) active.focus({ preventScroll: true });
     disableLinks(t);
     if (t.renderer !== undefined) {
+      installStillRender(t.renderer);
       installBlackBackground(t.renderer);
       installRecolor(t.renderer, this.#recolor);
     }
