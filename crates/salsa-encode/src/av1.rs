@@ -293,6 +293,63 @@ mod tests {
         }
     }
 
+    /// A refinement at the model's least step sharpens the picture, from every QP a stream
+    /// shows: the same picture coded again [`crate::cbr::Model::AV1`]'s `step` QPs finer (or at
+    /// the least QP, where that is nearer) has at least a tenth less error. A step libaom
+    /// codes nothing for would leave a soft screen settled as it is.
+    #[test]
+    fn a_refinement_at_the_model_s_least_step_sharpens_from_every_qp() {
+        let model = crate::cbr::Model::AV1;
+        assert_eq!(crate::cbr::Model::AV1_LAYERS.step, model.step);
+        let g = Geometry::of(640, 368);
+        // Text on a wallpaper: lines of dark strokes over a slope of grey with noise in it.
+        let mut picture = I420::new(g);
+        let (w, h) = (usize::from(g.coded_width), usize::from(g.coded_height));
+        let mut seed = 0x9e37_79b9u32;
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 28) as u8;
+                let stroke = y % 18 < 11 && (x * 7 + y / 18 * 13) % 9 < 3;
+                picture.y[y * w + x] = if stroke { 30 + noise } else { 150 + (x / 8) as u8 + noise };
+            }
+        }
+        let error = |e: &mut Av1| {
+            let shown = e.shown().expect("a reconstruction");
+            let mut sse = 0u64;
+            for y in 0..h {
+                for x in 0..w {
+                    let d = u64::from(shown.y[y * shown.strides.0 + x].abs_diff(picture.y[y * w + x]));
+                    sse += d * d;
+                }
+            }
+            sse as f64 / (w * h) as f64
+        };
+        let settings = |qp| Settings {
+            qp_floor: 0,
+            bitrate: 2_000_000,
+            max_fps: 30.0,
+            layers: 1,
+            qp: Some(qp),
+        };
+        for from in (model.finest + 4..=MAX_QP).step_by(3) {
+            let to = from.saturating_sub(model.step).max(model.finest);
+            let mut e = Av1::new(&settings(from), &picture).unwrap();
+            e.encode(&picture, 0, true).unwrap();
+            let before = error(&mut e);
+            assert!(e.retarget(&settings(to)).unwrap());
+            e.active(None).unwrap();
+            let au = e.encode(&picture, 33, false).unwrap();
+            assert!(!au.key);
+            let after = error(&mut e);
+            assert!(
+                after < before * 0.9,
+                "QP {from} to {to}: the error {before:.1} to {after:.1} in {} bytes",
+                au.data.len()
+            );
+        }
+    }
+
     #[test]
     fn codec_strings_name_the_level_of_the_picture() {
         assert_eq!(codec_string(&Geometry::of(1280, 800)), "av01.0.05M.08");

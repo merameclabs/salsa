@@ -14,6 +14,9 @@ What it gives `salsa encode` (`crates/salsa-encode/src/av1.rs`):
   (`aom_codec_enc_config_set`), a quantizer for each picture (`AV1E_SET_QUANTIZER_ONE_PASS`), the
   blocks a picture codes (`AOME_SET_ACTIVEMAP`), and what each temporal unit decodes to, from the
   encoder's own reconstruction (`AV1_GET_NEW_FRAME_IMAGE`).
+- libaom's `cpu-used` by the picture's kind: the configuration's (10) for a key frame, and 9
+  for every other picture (`Encoder::speed`, which says why: at speed 10 a block of a moving
+  picture could show what the picture before it did).
 - `Decoder`: libaom's decoder, for checking a stream. Salsa's tests and its development tools
   (`salsa-dev`) decode with it what the encoder made; `salsa encode` and the `salsa` binary call
   none of it, and so link none of it.
