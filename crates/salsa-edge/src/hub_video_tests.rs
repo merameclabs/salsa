@@ -198,6 +198,8 @@ fn touches(encoded: &[ToEncode], rung: Rung) -> bool {
         | ToEncode::Stop { rung: r }
         | ToEncode::Keyframe { rung: r }
         | ToEncode::Hold { rung: r, .. }
+        | ToEncode::Exact { rung: r, .. }
+        | ToEncode::Sharpen { rung: r, .. }
         | ToEncode::Rate { rung: r, .. } => *r == rung,
         ToEncode::Query { .. } | ToEncode::Shutdown | ToEncode::Input | ToEncode::Codec { .. } => {
             false
@@ -2278,13 +2280,14 @@ fn exact_of(events: &[ConnEvent]) -> Vec<(u16, u16, u16, u16)> {
 }
 
 /// A still screen's pixels over the video (`hub_exact.rs`). The native rung's viewer, whose
-/// client says it takes them, is sent `salsa frame`'s exact parts once `salsa encode` says the
-/// rung is settled and what is stale has been left alone for 700 ms (a key typed or a cursor's
-/// blink is no exact part of its own): first the whole picture, then what later access units
-/// coded; a part an
-/// access unit crossed is not sent and is asked for again; what the budget left is asked for
-/// once the sent bytes have had their time; and a client that doesn't say so is asked for
-/// nothing.
+/// client says it takes them, is sent `salsa frame`'s exact parts once what is stale has been
+/// left alone for 700 ms (a key typed or a cursor's blink is no exact part of its own), with no
+/// wait for the encoder's refinement, which is told to hold: first the whole picture, then
+/// what later access units coded. A part an access unit crossed is not sent and is asked for
+/// again; what the budget left is asked for once the sent bytes have had their time. With
+/// nothing left to ask for, the encoder is told what the viewer has exact, and refines the
+/// rest; where something changes for good (a cursor's blink), 2 s after the change. A client
+/// that doesn't say it takes them is asked for nothing, and its encoder told nothing.
 #[tokio::test(start_paused = true)]
 async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     use salsa_ipc::picture::Rect;
@@ -2294,19 +2297,7 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
         width,
         height,
     };
-    let settled = |played: &PlayedHub| {
-        let events = played.events.clone();
-        async move {
-            events
-                .send(Event::Encode(FromEncode::Settled {
-                    rung: Rung::Native,
-                    source: 1,
-                }))
-                .await
-                .unwrap();
-        }
-    };
-    let coded_au = |played: &PlayedHub, n: u64, coded: Option<Vec<Rect>>| {
+    let au = |played: &PlayedHub, n: u64, refine: bool, coded: Option<Vec<Rect>>| {
         let events = played.events.clone();
         async move {
             events
@@ -2317,7 +2308,7 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
                     key: false,
                     layer: 0,
                     droppable: false,
-                    refine: false,
+                    refine,
                     data: vec![0, 0, 0, 1, 0x41, 0x88],
                     coded,
                 }))
@@ -2339,6 +2330,25 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
                 .unwrap();
         }
     };
+    // What the encoder was told of the exact parts since the last call: whether its viewer
+    // takes them, and each word to refine with what the viewer has exact.
+    let told = |played: &mut PlayedHub| {
+        let (mut modes, mut sharpens) = (Vec::new(), Vec::new());
+        for m in encoded(played) {
+            match m {
+                ToEncode::Exact { rung, on } => {
+                    assert_eq!(rung, Rung::Native);
+                    modes.push(on);
+                }
+                ToEncode::Sharpen { rung, exact } => {
+                    assert_eq!(rung, Rung::Native);
+                    sharpens.push(exact);
+                }
+                _ => {}
+            }
+        }
+        (modes, sharpens)
+    };
 
     let dir = tempfile::tempdir().unwrap();
     let state = dev_state(dir.path()).await;
@@ -2349,17 +2359,15 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     };
     let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
     rung_key(&played, Rung::Native, 1).await;
-    opener.take();
-    assert!(
-        exact_asks(&mut played).is_empty(),
-        "nothing before the rung is settled"
-    );
-
-    // Settled: the whole picture is asked for, within a budget, once the key frame has been
-    // left alone for long enough (a screen still changing is asked for nothing).
-    settled(&played).await;
     settle(&played.hub).await;
+    opener.take();
+    // The encoder hears with the first picture that its viewer takes the parts; nothing is
+    // asked for while the key frame is new.
+    assert_eq!(told(&mut played), (vec![true], vec![]));
     assert!(exact_asks(&mut played).is_empty(), "not at once");
+
+    // Left alone for long enough: the whole picture is asked for, within a budget, with no
+    // word from the encoder.
     tokio::time::advance(Duration::from_secs(1)).await;
     settle(&played.hub).await;
     let asks = exact_asks(&mut played);
@@ -2377,6 +2385,7 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     .await;
     settle(&played.hub).await;
     assert_eq!(exact_of(&opener.take()), [(0, 0, 64, 32)]);
+    assert_eq!(told(&mut played).1, Vec::<Vec<Rect>>::new(), "more to ask");
     tokio::time::advance(Duration::from_millis(200)).await;
     settle(&played.hub).await;
     let asks = exact_asks(&mut played);
@@ -2385,27 +2394,17 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     answer(&played, asks[0].0, vec![rect(0, 32, 64, 32)], Vec::new()).await;
     settle(&played.hub).await;
     assert_eq!(exact_of(&opener.take()), [(0, 32, 64, 32)]);
+    // Nothing is left: the encoder refines what the viewer doesn't have exact.
+    assert_eq!(
+        told(&mut played),
+        (vec![], vec![vec![rect(0, 0, 64, 32), rect(0, 32, 64, 32)]])
+    );
     tokio::time::advance(Duration::from_secs(1)).await;
     settle(&played.hub).await;
     assert!(exact_asks(&mut played).is_empty(), "nothing is stale");
 
-    // A refinement is no change of the screen's: what it coded is asked for as soon as the rung
-    // is settled, with no wait.
-    (played.events)
-        .send(Event::Encode(FromEncode::Frame {
-            rung: Rung::Native,
-            frame: 2,
-            source: 1,
-            key: false,
-            layer: 0,
-            droppable: false,
-            refine: true,
-            data: vec![0, 0, 0, 1, 0x41, 0x88],
-            coded: Some(vec![rect(64, 0, 64, 64)]),
-        }))
-        .await
-        .unwrap();
-    settled(&played).await;
+    // A refinement is no change of the screen's: what it coded is asked for with no wait.
+    au(&played, 2, true, Some(vec![rect(64, 0, 64, 64)])).await;
     settle(&played.hub).await;
     let asks = exact_asks(&mut played);
     assert_eq!(asks.len(), 1, "{asks:?}");
@@ -2413,12 +2412,11 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     answer(&played, asks[0].0, vec![rect(64, 0, 64, 64)], Vec::new()).await;
     settle(&played.hub).await;
     assert_eq!(exact_of(&opener.take()), [(64, 0, 64, 64)]);
+    assert_eq!(told(&mut played).1, [vec![rect(64, 0, 64, 64)]]);
 
-    // An access unit that says what it codes: that alone is stale, once the rung settles again.
-    coded_au(&played, 3, Some(vec![rect(16, 16, 32, 16)])).await;
-    settle(&played.hub).await;
-    assert!(exact_asks(&mut played).is_empty(), "the screen moved");
-    settled(&played).await;
+    // An access unit that says what it codes: that alone is stale, and asked for once it has
+    // been left alone.
+    au(&played, 3, false, Some(vec![rect(16, 16, 32, 16)])).await;
     settle(&played.hub).await;
     assert!(
         exact_asks(&mut played).is_empty(),
@@ -2427,10 +2425,12 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     tokio::time::advance(Duration::from_secs(1)).await;
     settle(&played.hub).await;
     let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
     assert_eq!(asks[0].1, Some(vec![rect(16, 16, 32, 16)]), "{asks:?}");
+    assert!(told(&mut played).1.is_empty(), "the refinement is held");
     // An access unit crosses the answer: the part it touches isn't sent, and is asked for again
     // with what the access unit coded.
-    coded_au(&played, 4, Some(vec![rect(0, 0, 16, 16)])).await;
+    au(&played, 4, false, Some(vec![rect(0, 0, 16, 16)])).await;
     settle(&played.hub).await;
     answer(&played, asks[0].0, vec![rect(0, 0, 64, 64)], Vec::new()).await;
     settle(&played.hub).await;
@@ -2438,27 +2438,60 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
         exact_of(&opener.take()).is_empty(),
         "a part older than the video's picture"
     );
-    settled(&played).await;
-    tokio::time::advance(Duration::from_secs(1)).await;
-    settle(&played.hub).await;
+    // At once, for what was not just coded (`salsa frame` is told to avoid what was, and has
+    // nothing else here).
     let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
     assert_eq!(
-        asks.last().map(|a| a.1.clone()),
-        Some(Some(vec![rect(0, 0, 16, 16), rect(0, 0, 64, 64)])),
+        asks[0].1,
+        Some(vec![rect(0, 0, 16, 16), rect(0, 0, 64, 64)]),
         "{asks:?}"
     );
     let stats = video_stats(&mut played).await;
     assert_eq!(stats["exact"]["crossed"], 1, "{stats}");
     assert_eq!(stats["exact"]["parts"], 3, "{stats}");
+    answer(&played, asks[0].0, Vec::new(), Vec::new()).await;
+    // What was just coded is asked for once it has been left alone.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![rect(0, 0, 16, 16)]), "{asks:?}");
+    answer(&played, asks[0].0, vec![rect(0, 0, 64, 64)], Vec::new()).await;
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(0, 0, 64, 64)]);
+    assert_eq!(told(&mut played).1, [vec![rect(0, 0, 64, 64)]]);
 
-    // A client that doesn't say it takes them is asked for nothing.
+    // A cursor that blinks is never left alone: no part is asked for, and the encoder is told
+    // to refine 2 s after the first blink, so that nothing else waits for the cursor.
+    for n in 0..3 {
+        au(&played, 5 + n, false, Some(vec![rect(128, 128, 16, 16)])).await;
+        settle(&played.hub).await;
+        tokio::time::advance(Duration::from_millis(600)).await;
+        settle(&played.hub).await;
+    }
+    assert!(exact_asks(&mut played).is_empty());
+    assert!(
+        told(&mut played).1.is_empty(),
+        "1.8 s after the first blink"
+    );
+    au(&played, 8, false, Some(vec![rect(128, 128, 16, 16)])).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_millis(300)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty());
+    assert_eq!(told(&mut played).1, [Vec::<Rect>::new()]);
+
+    // A client that doesn't say it takes them is asked for nothing, and its encoder refines
+    // by itself.
     let (mut plain, link) = Conn::new();
     let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
     rung_key(&played, Rung::Native, 1).await;
-    settled(&played).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
     settle(&played.hub).await;
     assert!(exact_asks(&mut played).is_empty());
     assert!(exact_of(&plain.take()).is_empty());
+    assert_eq!(told(&mut played), (vec![], vec![]));
 }
 
 /// A `full` rdp session's opener that asked for passthrough is served V when its link is no

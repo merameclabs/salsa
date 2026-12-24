@@ -3155,6 +3155,7 @@ export type FromDisplay = {
     type: 'surface';
     width: number;
     height: number;
+    gl?: boolean;
 }
 /** A picture went onto the canvas. `refine` and `key`: a V frame's flags (false over rects). */
  | {

@@ -1114,8 +1114,9 @@ pub(crate) fn open_served(
     Ok((egress, lean))
 }
 
-/// The longest a connection's handshake may take (its `Challenge` to its `Proof`: a round trip
-/// and a signature) on a LAN.
+/// The longest round trip of a LAN's link, as the edge measures one of a connection: its TLS
+/// handshake's or its QUIC path's, or its `Challenge` to its `Proof` (a round trip and a
+/// signature) where that order is a round trip (`swp::Conn::on_lan`).
 pub(crate) const LAN_HANDSHAKE: Duration = Duration::from_millis(12);
 
 /// Whether a `full` rdp session's opener that asked for passthrough is served V instead: its
@@ -2098,8 +2099,15 @@ struct Slot {
     /// message until one.
     awaits_epoch: bool,
     /// A desktop V viewer that hasn't had a key frame since it attached: it gets no video
-    /// message until one.
+    /// message until one, but its rung's `VideoConfig` where that came ahead of the key frame.
     awaits_key: bool,
+    /// The attachment (its generation) and rung whose current `VideoConfig` it was sent ahead
+    /// of its first key frame, with no still since: that key frame then goes alone. Only a
+    /// slot that has had no key frame yet is sent one ahead: its page's decoder is of no
+    /// other stream.
+    config_ahead: Option<(u64, Rung)>,
+    /// It has been sent a key frame.
+    keyed: bool,
     /// The passthrough primary's stream, feedback and pacer: the opener's slot over
     /// passthrough, until it becomes V.
     primary: Option<Box<Primary>>,
@@ -2187,6 +2195,8 @@ impl Slot {
             egress,
             awaits_epoch: false,
             awaits_key: false,
+            config_ahead: None,
+            keyed: false,
             primary: (desktop && egress == Egress::Passthrough).then(|| Box::new(Primary::new())),
             visibility: Visibility::Visible,
             asked: egress,

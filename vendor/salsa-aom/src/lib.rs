@@ -134,6 +134,10 @@ pub struct Encoder {
     phase: u32,
     /// The last picture's presentation time, in ms.
     last_pts: Option<i64>,
+    /// libaom's `cpu-used` as it was last set ([`Encoder::speed`]).
+    speed: u8,
+    /// The active map, once one was set ([`Encoder::set_active`]).
+    active: Option<Vec<u8>>,
     /// The quantizer set for each picture, once one was.
     quantizer: Option<u8>,
 }
@@ -141,6 +145,9 @@ pub struct Encoder {
 // SAFETY: the context is this encoder's alone, and libaom keeps no thread-local state for it: it
 // may move to another thread between calls. Every call takes `&mut self`.
 unsafe impl Send for Encoder {}
+
+/// libaom's `cpu-used` for every picture that isn't a key frame, at most ([`Encoder::speed`]).
+pub const INTER_SPEED: u8 = 9;
 
 /// A control with one `int` argument.
 fn set(ctx: &mut aom::aom_codec_ctx_t, id: u32, value: c_int) -> Result<(), String> {
@@ -243,6 +250,8 @@ impl Encoder {
             config: c,
             phase: 0,
             last_pts: None,
+            speed: c.speed,
+            active: None,
             quantizer: None,
         };
         encoder.controls()?;
@@ -378,6 +387,29 @@ impl Encoder {
         Ok(())
     }
 
+    /// Sets libaom's `cpu-used` for the next picture: the configuration's for a key frame, and
+    /// no more than [`INTER_SPEED`] for any other.
+    ///
+    /// From speed 10 libaom's real-time encoder ends its search of a block's modes at the
+    /// first that its model says needs no residual, and codes the block with none
+    /// (`nonrd_aggressive_skip`): a moving picture's block was then shown as the picture
+    /// before had it, in a superblock where two blocks had swapped black and white (one access
+    /// unit in a hundred of a video with a clock in it). Nothing sets that apart from the
+    /// speed. A key frame has no such search, and at speed 10 its screen-content settings make
+    /// it a third of the bytes that speed 9 does, in half the time: so the speed follows the
+    /// picture's kind.
+    fn speed(&mut self, key: bool) -> Result<(), String> {
+        let speed = match key {
+            true => self.config.speed,
+            false => self.config.speed.min(INTER_SPEED),
+        };
+        if speed != self.speed {
+            set(&mut self.ctx, aom::AOME_SET_CPUUSED, c_int::from(speed))?;
+            self.speed = speed;
+        }
+        Ok(())
+    }
+
     /// The picture's 16 × 16 blocks, across and down: the size of [`Encoder::set_active`]'s map.
     pub fn blocks(&self) -> (usize, usize) {
         // As libaom counts them, from the picture's sides aligned to 8.
@@ -390,6 +422,11 @@ impl Encoder {
     /// map set, libaom also codes every active block that differs from its reference, where
     /// without one it skips a block whose source didn't change since the last picture, however
     /// coarsely the reference shows it. A key frame codes every block whatever the map.
+    ///
+    /// libaom is given the map again before each picture ([`Encoder::encode`]): it keeps the
+    /// map in its segmentation, which a picture's skipped blocks are taken out of as it is
+    /// coded (at [`INTER_SPEED`]; at speed 10 they stayed), so that the picture after it
+    /// coded every block.
     pub fn set_active(&mut self, active: &[bool]) -> Result<(), String> {
         let (cols, rows) = self.blocks();
         if active.len() != cols * rows {
@@ -398,7 +435,16 @@ impl Encoder {
                 active.len()
             ));
         }
-        let mut map: Vec<u8> = active.iter().map(|a| u8::from(*a)).collect();
+        self.active = Some(active.iter().map(|a| u8::from(*a)).collect());
+        self.give_active()
+    }
+
+    /// Gives libaom the active map, if one was set.
+    fn give_active(&mut self) -> Result<(), String> {
+        let (cols, rows) = self.blocks();
+        let Some(map) = self.active.as_mut() else {
+            return Ok(());
+        };
         let mut arg = aom::aom_active_map_t {
             active_map: map.as_mut_ptr(),
             rows: rows as c_uint,
@@ -503,6 +549,8 @@ impl Encoder {
             return Err("a picture that isn't the encoder's size".into());
         }
         let key = key || self.last_pts.is_none();
+        self.speed(key)?;
+        self.give_active()?;
         let (layer, droppable) = self.place(key)?;
         // SAFETY: plain data, for which zero is a valid value of every field.
         let mut image: aom::aom_image_t = unsafe { std::mem::zeroed() };
@@ -1006,7 +1054,10 @@ mod tests {
     }
 
     /// With an active map, a still picture coded again at a finer quantizer is sharpened in its
-    /// active blocks and skipped in the others, a step of the quantizer at a time.
+    /// active blocks and skipped in the others, a step of the quantizer at a time. (Steps of 16
+    /// quantizers: at the speed of the pictures that aren't key frames, [`INTER_SPEED`], libaom
+    /// codes nothing for a step of 12 from a coarse quantizer, 60 to 48, where at speed 10 it
+    /// did.)
     #[test]
     fn an_active_map_says_which_blocks_a_picture_codes() {
         let p = picture(3);
@@ -1034,7 +1085,7 @@ mod tests {
         let active: Vec<bool> = (0..20 * 12).map(|i| i / 20 < 6).collect();
         e.set_active(&active).unwrap();
         let first = last;
-        for (n, quantizer) in [48u8, 36, 24, 12].into_iter().enumerate() {
+        for (n, quantizer) in [44u8, 28, 12].into_iter().enumerate() {
             e.set_quantizer(quantizer).unwrap();
             let tu = e.encode(planes(&p), 33 * (n as u64 + 1), false).unwrap();
             assert!(!tu.key);

@@ -14,9 +14,10 @@ use crate::Message;
 /// added [`ToEncode::Rate`]. Version 6 added
 /// [`FromEncode::Frame`]'s `layer`. Version 7 added its `droppable`, for streams whose access
 /// units don't say it in a header the edge reads, and [`ToEncode::Codec`]. Version 8 added its
-/// `coded`, and [`FromEncode::Settled`]. The GPU encode broker
+/// `coded`, and [`FromEncode::Settled`]. Version 9 added [`ToEncode::Exact`] and
+/// [`ToEncode::Sharpen`]. The GPU encode broker
 /// speaks this channel too, one per attached session.
-pub const ENCODE_IPC_VERSION: u32 = 8;
+pub const ENCODE_IPC_VERSION: u32 = 9;
 
 /// The most rects a [`FromEncode::Frame`]'s `coded` names (SWP's `VideoFrame.coded` takes as
 /// many).
@@ -244,7 +245,25 @@ pub enum ToEncode {
         rung: Rung,
         bps: u32,
     },
+    /// `rung`'s one viewer is sent the still screen's pixels as they are, over the video
+    /// (`on`), or no longer is. While it is, the rung refines nothing on its own: most of a
+    /// still screen comes exact, and a refinement of that is bytes the exact parts then cover.
+    /// It refines when the edge says what is left to ([`ToEncode::Sharpen`]).
+    Exact {
+        rung: Rung,
+        on: bool,
+    },
+    /// What the viewer has exact since the last one (`exact`, at most [`MAX_EXACT`] rects of
+    /// surface pixels) needs no refinement; whatever else of `rung`'s picture changed is
+    /// refined now, as a rung that isn't told [`ToEncode::Exact`] refines by itself.
+    Sharpen {
+        rung: Rung,
+        exact: Vec<crate::picture::Rect>,
+    },
 }
+
+/// The most rects a [`ToEncode::Sharpen`] names.
+pub const MAX_EXACT: usize = 256;
 
 /// `salsa encode` → edge.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

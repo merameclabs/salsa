@@ -116,8 +116,10 @@ impl Model {
     /// the first key frame goes at about QP 25, under its target, and the model learns from it.
     /// And a refinement's steps are long: a
     /// picture coded again a few QPs finer is skipped whole (what the coarser quantizer left is
-    /// under the finer one's threshold), and from about 9 QPs finer it is coded (from QP 50,
-    /// nothing at 46, a third of the error gone at 40 and half at 37). A step that long of a
+    /// under the finer one's threshold), and from about 12 QPs finer it is coded (at libaom's
+    /// speed 9, which every picture but a key frame is coded at: from QP 49, nothing at 43, a
+    /// thirtieth of the error gone at 41, a quarter at 38 and half at 36; from QP 41, nothing
+    /// at 33 and a tenth at 31; from QP 31 and under, 5 QPs finer is coded). A step that long of a
     /// whole picture is more than a slow link's refinement may take (a 1024 × 768 desktop's from
     /// QP 26 to 18: 89 kB), so a one-layer stream, which libaom can be told the blocks to code
     /// of, is sharpened a band at a time: a refinement's `k` is then of a band taken from what
@@ -125,7 +127,7 @@ impl Model {
     /// band is no more than its target).
     pub const AV1: Self = Self {
         k: [2.0, 2.0, 1.5],
-        step: 9,
+        step: 12,
         steps: 18,
         finest: 12,
         bands: true,

@@ -84,15 +84,18 @@ pub(crate) fn weight(channel: u64) -> usize {
 /// A handle to a TCP connection's socket that the accept loop keeps (a duplicate of its fd), for
 /// its WSS connection to set the socket's options as its link's rate moves. A request the edge
 /// carries for another node has none: its socket is the link between the nodes.
+///
+/// With it comes what the accept loop measured of the link: its TLS handshake's round trip
+/// ([`crate::accept_tls`]), where the edge ended its TLS.
 #[derive(Clone, Debug)]
-pub(crate) struct Tcp(pub(crate) Arc<socket2::Socket>);
+pub(crate) struct Tcp(pub(crate) Arc<socket2::Socket>, pub(crate) Option<Duration>);
 
 impl Tcp {
     /// A handle to `tcp`'s socket, or `None` when its fd can't be duplicated (logged).
     pub(crate) fn of(tcp: &tokio::net::TcpStream) -> Option<Self> {
         use std::os::fd::AsFd;
         match tcp.as_fd().try_clone_to_owned() {
-            Ok(fd) => Some(Self(Arc::new(socket2::Socket::from(fd)))),
+            Ok(fd) => Some(Self(Arc::new(socket2::Socket::from(fd)), None)),
             Err(e) => {
                 tracing::debug!(error = %e, "keeping a handle to a TCP socket failed");
                 None

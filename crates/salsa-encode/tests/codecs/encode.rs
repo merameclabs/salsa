@@ -1179,6 +1179,70 @@ fn moving(w: u16, h: u16, step: u16) -> Vec<u8> {
     px
 }
 
+/// A native rung told that its viewer takes exact parts (`ToEncode::Exact`) refines nothing by
+/// itself, and doesn't say it is settled; at the edge's word (`ToEncode::Sharpen`) it refines
+/// what changed but for what the viewer has exact, then says it is settled. Told that its viewer
+/// no longer takes them, it refines what it held back by itself.
+#[tokio::test(start_paused = true)]
+async fn a_rung_whose_viewer_takes_exact_parts_refines_at_the_edge_s_word() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let e = start().await;
+    start_rungs(&e, &[(Rung::Native, Level::Full)]).await;
+    let exact = |on| ToEncode::Exact {
+        rung: Rung::Native,
+        on,
+    };
+    e.send(exact(true)).await;
+    let (w, h) = (320u16, 240u16);
+    let px = moving(w, h, 0);
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    // The key frame alone: its refinement is held, and the rung isn't settled.
+    let got = e.collect_settled(Duration::from_secs(2)).await;
+    let native = aus(&got, Rung::Native);
+    assert_eq!(native.len(), 1, "{native:?}");
+    assert!(native[0].key && !native[0].refine);
+    assert!(!got.iter().any(|o| matches!(o, Out::Settled(..))), "held");
+
+    // The edge's word, with the picture's left 128 columns exact at the viewer: the rest is
+    // refined, and no refinement codes the left (but the ring of blocks beside what it codes).
+    e.send(ToEncode::Sharpen {
+        rung: Rung::Native,
+        exact: vec![Rect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: h,
+        }],
+    })
+    .await;
+    let got = e.collect_settled(Duration::from_secs(4)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| a.refine), "{native:?}");
+    for a in &native {
+        let coded = a.coded.as_ref().expect("a refinement of a part");
+        assert!(coded.iter().all(|r| r.x >= 128 - 16), "{coded:?}");
+    }
+    assert!(got.iter().any(|o| matches!(o, Out::Settled(Rung::Native, 1))));
+
+    // A change, held again; and the rung refines it by itself once its viewer takes no parts.
+    let px = moving(w, h, 5);
+    fd_write(&fd, &px);
+    e.picture(2, whole(w, h)).await;
+    let got = e.collect_settled(Duration::from_secs(2)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| !a.refine), "{native:?}");
+    assert!(!got.iter().any(|o| matches!(o, Out::Settled(..))), "held");
+    e.send(exact(false)).await;
+    let got = e.collect_settled(Duration::from_secs(4)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| a.refine), "{native:?}");
+    assert!(got.iter().any(|o| matches!(o, Out::Settled(Rung::Native, 2))));
+}
+
 async fn start_rungs(e: &Running, rungs: &[(Rung, Level)]) {
     for &(rung, level) in rungs {
         e.send(ToEncode::Start { rung, level }).await;
@@ -1793,6 +1857,201 @@ fn desktop(w: u16, h: u16) -> Vec<u8> {
         }
     }
     n
+}
+
+/// What a viewer decodes is the picture as it is now, in every block, whatever changed and
+/// whenever: a moving scene in which a different part of the blocks changes with each picture
+/// (a clock's digits, a video's bands that repeat) shows no block as it was some pictures ago.
+/// Each picture's damage is what changed in it, as `salsa frame` says it.
+#[tokio::test(start_paused = true)]
+async fn every_block_shows_the_picture_as_it_is_now() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let (w, h) = (320u16, 240u16);
+    let (across, down) = (usize::from(w) / 16, usize::from(h) / 16);
+    let e = start_native().await;
+    // Black and white blocks, as the bench's motion scene's clock has them.
+    let mut white = vec![false; across * down];
+    let mut px = vec![0u8; usize::from(w) * usize::from(h) * 4];
+    for p in px.as_chunks_mut::<4>().0 {
+        p[3] = 255;
+    }
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    let mut decoder = Decoder::new();
+    let mut shown: Option<Decoded> = None;
+    let mut seed = 0x2545_f491u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    for n in 2..=150u64 {
+        // The access units of the picture before: decoded, as a viewer does.
+        while let Some((m, _)) = e.recv(Some(Instant::now() + Duration::from_millis(33))).await {
+            if let FromEncode::Frame { data, .. } = m
+                && let Some(p) = decoder.decode(&data).unwrap()
+            {
+                shown = Some(p);
+            }
+        }
+        if let Some(p) = &shown {
+            for (i, is_white) in white.iter().enumerate() {
+                let (bx, by) = (i % across, i / across);
+                let centre = p.y[(by * 16 + 8) * p.width + bx * 16 + 8];
+                assert_eq!(
+                    centre > 128,
+                    *is_white,
+                    "after picture {}: block ({bx}, {by}) shows {centre}",
+                    n - 1
+                );
+            }
+        }
+        // A few blocks flip: a run in one row of blocks, and some single ones.
+        let mut rects = Vec::new();
+        let flip = |bx: usize, by: usize, white: &mut Vec<bool>, px: &mut Vec<u8>| {
+            let i = by * across + bx;
+            white[i] = !white[i];
+            let v = if white[i] { 255 } else { 0 };
+            for y in by * 16..by * 16 + 16 {
+                for x in bx * 16..bx * 16 + 16 {
+                    let at = (y * usize::from(w) + x) * 4;
+                    px[at..at + 3].copy_from_slice(&[v, v, v]);
+                }
+            }
+        };
+        let (row, from, len) = (
+            next() as usize % down,
+            next() as usize % across,
+            1 + next() as usize % 8,
+        );
+        let to = (from + len).min(across);
+        for bx in from..to {
+            flip(bx, row, &mut white, &mut px);
+        }
+        rects.push(Rect {
+            x: (from * 16) as u16,
+            y: (row * 16) as u16,
+            width: ((to - from) * 16) as u16,
+            height: 16,
+        });
+        for _ in 0..next() % 6 {
+            let (bx, by) = (next() as usize % across, next() as usize % down);
+            if by == row && (from..to).contains(&bx) {
+                continue;
+            }
+            flip(bx, by, &mut white, &mut px);
+            rects.push(Rect {
+                x: (bx * 16) as u16,
+                y: (by * 16) as u16,
+                width: 16,
+                height: 16,
+            });
+        }
+        fd_write(&fd, &px);
+        // (A person's input: the picture goes at once, not at text's pace.)
+        e.send(ToEncode::Input).await;
+        e.picture(n, rects).await;
+    }
+}
+
+/// A video in a window, as the bench's motion scene shows one: bands of colour that move by a
+/// few pixels a picture and repeat, under a strip of black and white blocks that say which
+/// picture it is. Every access unit decodes to the picture it was made of: the strip reads as
+/// that picture's number, in every one. (At its speed 10, libaom's real-time encoder showed a
+/// superblock as the picture before had it where two of the strip's blocks had swapped black
+/// and white, in two access units of these 240: `salsa-aom`'s `Encoder::speed`.)
+#[tokio::test(start_paused = true)]
+async fn a_moving_picture_s_every_access_unit_shows_that_picture() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let (w, h) = (1280u16, 800u16);
+    let (wx, wy, ww, wh) = (400usize, 220usize, 480usize, 360usize);
+    let strip = 40usize;
+    let e = start_native().await;
+    // A desktop around the window.
+    let mut px = desktop(w, h);
+    let palette: [[i32; 3]; 8] = [
+        [220, 60, 50],
+        [240, 170, 40],
+        [60, 160, 90],
+        [40, 120, 200],
+        [130, 80, 180],
+        [230, 230, 220],
+        [30, 40, 60],
+        [90, 200, 210],
+    ];
+    let texture: Vec<Vec<[u8; 3]>> = (0..64usize)
+        .map(|r| {
+            (0..ww)
+                .map(|x| {
+                    let c = palette[((x + r * 5) / 40) % 8];
+                    let shade = (((x + r * 5) % 40) * 2 + (r % 8) * 3) as i32;
+                    c.map(|v| (v - shade).max(0) as u8)
+                })
+                .collect()
+        })
+        .collect();
+    // The strip's 20 bits of `code`: 16 of the number, 4 of its check.
+    let bits = |code: u32| -> Vec<bool> {
+        let v = code & 0xffff;
+        let check = ((v >> 12) + (v >> 8) + (v >> 4) + v + 5) & 0xf;
+        (0..16)
+            .map(|i| (v >> (15 - i)) & 1 == 1)
+            .chain((0..4).map(|i| (check >> (3 - i)) & 1 == 1))
+            .collect()
+    };
+    let draw = |px: &mut Vec<u8>, k: usize, code: u32| {
+        let bits = bits(code);
+        for y in 0..wh {
+            for x in 0..ww {
+                let rgb = if y < strip {
+                    [if bits[x / 24] { 255 } else { 0 }; 3]
+                } else {
+                    texture[(y - strip + 2 * k) % 64][(x + k * 6) % ww]
+                };
+                let at = ((wy + y) * usize::from(w) + wx + x) * 4;
+                px[at..at + 3].copy_from_slice(&rgb);
+            }
+        }
+    };
+    draw(&mut px, 0, 1000);
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    let window = vec![Rect {
+        x: wx as u16,
+        y: wy as u16,
+        width: ww as u16,
+        height: wh as u16,
+    }];
+    let mut decoder = Decoder::new();
+    let mut bad = Vec::new();
+    for k in 1..=240usize {
+        let code = 1000 + 33 * (k as u32 - 1);
+        // The access units of the picture before: each decodes to that picture's strip.
+        while let Some((m, _)) = e.recv(Some(Instant::now() + Duration::from_millis(33))).await {
+            if let FromEncode::Frame { data, frame, .. } = m
+                && let Some(p) = decoder.decode(&data).unwrap()
+            {
+                let read: Vec<bool> = (0..20)
+                    .map(|i| p.y[(wy + strip / 2) * p.width + wx + i * 24 + 12] > 128)
+                    .collect();
+                if read != bits(code) {
+                    bad.push((frame, k - 1));
+                }
+            }
+        }
+        draw(&mut px, k, code + 33);
+        fd_write(&fd, &px);
+        e.send(ToEncode::Input).await;
+        e.picture(k as u64 + 1, window.clone()).await;
+    }
+    assert!(bad.is_empty(), "(access unit, picture) with another picture's strip: {bad:?}");
 }
 
 /// Once refinement has settled a picture, an access unit

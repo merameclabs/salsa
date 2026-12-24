@@ -3916,8 +3916,8 @@ mod tests {
         assert_eq!(frame::FRAME_IPC_VERSION, 17);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
-        // Frame.coded and FromEncode::Settled.
-        assert_eq!(encode::ENCODE_IPC_VERSION, 8);
+        // Frame.coded and FromEncode::Settled. ToEncode::Exact and ToEncode::Sharpen (9).
+        assert_eq!(encode::ENCODE_IPC_VERSION, 9);
         assert_eq!(picture::PICTURE_IPC_VERSION, 1);
         assert_eq!(MAX_FDS, 4);
         // The dialer's channel gained ToDialer::Egress, and the egress is new.

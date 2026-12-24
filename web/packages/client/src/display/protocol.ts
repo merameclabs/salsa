@@ -139,7 +139,7 @@ export interface VideoStream {
 export type FromDisplay =
   | { type: 'epoch'; epoch: number }
   /** The surface's size: at a `CreateSurface`, and at a `VideoConfig`. */
-  | { type: 'surface'; width: number; height: number }
+  | { type: 'surface'; width: number; height: number; gl?: boolean }
   /** A picture went onto the canvas. `refine` and `key`: a V frame's flags (false over rects). */
   | { type: 'present'; frame: number; at: number; refine: boolean; key: boolean }
   /** The worker took a `presenting`, posted as it does: every `present` before this one

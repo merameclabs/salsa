@@ -123,6 +123,11 @@ let decoder: VideoDecoder | null = null;
 /** The configured stream's geometry, and whether its first frame is still to come. */
 let geometry: DrawGeometry | null = null;
 let firstFrame = false;
+/** Whether the 2D canvas has shown a picture: until it has, a stream's size is the canvas's as
+ * soon as it is known, so that the first picture's commit carries no resize with it. */
+let painted = false;
+/** What `probeAcceleration` found for a codec and size: the same on every stream of the page. */
+const accelerations = new Map<string, 'prefer-hardware' | 'no-preference'>();
 /** Video messages waiting for the decoder's configuration, in order. */
 let waiting: VideoMessage[] | null = null;
 /** Each access unit in the decoder: its frame number and flags, by timestamp. */
@@ -226,6 +231,7 @@ function present(p: Present): void {
     rectsHeld = p.frame;
     return;
   }
+  painted = true;
   if (image === undefined || image.data !== surface.pixels) {
     image = new ImageData(surface.pixels as Uint8ClampedArray<ArrayBuffer>, surface.width, surface.height);
   }
@@ -508,6 +514,7 @@ function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
     frame.close();
     return;
   }
+  painted = true;
   if (firstFrame) {
     // The new stream's first picture: only now may the canvas take its size, which clears it.
     firstFrame = false;
@@ -568,6 +575,7 @@ function drawStill(bitmap: ImageBitmap, still: Still, g: StillGeometry): void {
     bitmap.close();
     return;
   }
+  painted = true;
   if (canvas.width !== g.width || canvas.height !== g.height) {
     canvas.width = g.width;
     canvas.height = g.height;
@@ -586,8 +594,10 @@ async function configure(codec: string, g: DrawGeometry, color: VideoColor): Pro
   const mine = generation;
   waiting = [];
   const base = { codec, codedWidth: g.codedWidth, codedHeight: g.codedHeight, optimizeForLatency: true };
-  const acceleration = await probeAcceleration((c) => VideoDecoder.isConfigSupported(c), base);
+  const key = `${codec} ${g.codedWidth}x${g.codedHeight}`;
+  const acceleration = accelerations.get(key) ?? (await probeAcceleration((c) => VideoDecoder.isConfigSupported(c), base));
   if (mine !== generation) return;
+  if (acceleration !== null) accelerations.set(key, acceleration);
   if (acceleration === null) {
     invalid(`rule 4: the decoder doesn't accept ${codec} at ${g.codedWidth}x${g.codedHeight}`);
     return;
@@ -664,6 +674,13 @@ function onVideo(m: VideoMessage): void {
     // The slot went to V: its passthrough stream, if any, is over.
     displaySeq = 0;
     post({ type: 'surface', width: step.geometry.width, height: step.geometry.height });
+    // A canvas that has shown nothing yet has nothing a resize would clear: it takes the
+    // stream's size now, ahead of the first picture.
+    const g = step.geometry;
+    if (canvas !== undefined && !painted && (canvas.width !== g.width || canvas.height !== g.height)) {
+      canvas.width = g.width;
+      canvas.height = g.height;
+    }
     void configure(step.config.codec, step.geometry, step.config.color ?? 'bt709-full');
     return;
   }
@@ -757,7 +774,8 @@ function onDisplay(payload: Uint8Array): void {
     }
     const presented = display(m);
     if (m.type === 'CreateSurface' && route === 'rects') post({ type: 'surface', width: m.width, height: m.height });
-    if (m.type === 'Layout') post({ type: 'surface', width: m.width, height: m.height });
+    // (A layout's pictures come on the WebGL canvas: the page shows it ahead of the first.)
+    if (m.type === 'Layout') post({ type: 'surface', width: m.width, height: m.height, gl: true });
     if (presented !== null && replay === null) present(presented);
   } catch (e) {
     if (e instanceof AwaitGl) {

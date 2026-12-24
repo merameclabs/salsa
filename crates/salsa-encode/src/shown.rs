@@ -118,6 +118,27 @@ impl Shown {
         }
     }
 
+    /// The viewer has `area` (picture pixels) of the picture exact, by another way than the
+    /// stream: the blocks wholly inside it need no refinement, but those damaged since the last
+    /// access unit, whose change the viewer has not been sent.
+    pub fn exact(&mut self, area: (u32, u32, u32, u32)) {
+        let (x0, y0, x1, y1) = area;
+        // A block at the picture's edge is whole where the area reaches the edge.
+        let whole = |v: u32, side: u16| match v >= u32::from(side) {
+            true => v.div_ceil(BLOCK),
+            false => v / BLOCK,
+        };
+        let (bx0, by0) = (x0.div_ceil(BLOCK) as usize, y0.div_ceil(BLOCK) as usize);
+        let bx1 = (whole(x1, self.geometry.picture_width) as usize).min(self.across);
+        let by1 = (whole(y1, self.geometry.picture_height) as usize).min(self.down);
+        for by in by0..by1 {
+            for bx in bx0..bx1 {
+                let i = by * self.across + bx;
+                self.changed[i] &= self.fresh[i];
+            }
+        }
+    }
+
     /// Refinement ended: every block is as good as the stream makes it.
     pub fn settled(&mut self) {
         self.changed.fill(false);
@@ -388,6 +409,23 @@ mod tests {
     use salsa_ipc::encode::Rung;
 
     use super::*;
+
+    /// What the viewer has exact needs no refinement: the blocks wholly inside it, the
+    /// picture's partial edge blocks among them, but those damaged since the last access unit.
+    #[test]
+    fn what_the_viewer_has_exact_needs_no_refinement() {
+        let g = Geometry::fit(1600, 900, Rung::Native.fit_box());
+        let picture = I420::new(g);
+        let mut s = Shown::new(g, &picture);
+        s.sent(true, Sent::Shows(None), &picture);
+        assert_eq!(s.changed(), 100 * 57);
+        s.exact((14, 14, 50, 50));
+        assert_eq!(s.changed(), 100 * 57 - 4, "blocks 1 and 2, across and down");
+        s.damaged((16, 16, 20, 20));
+        s.exact((0, 0, 1600, 900));
+        assert_eq!(s.changed(), 1, "all but the block damaged since");
+        assert!(s.changed[100 + 1]);
+    }
 
     #[test]
     fn damage_marks_the_blocks_it_touches() {

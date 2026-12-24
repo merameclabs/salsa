@@ -23,6 +23,13 @@
 //!   [`PROBE`] doubles the wait before the next, to at most [`UP_WAIT_MAX`]; one that holds that
 //!   long brings it back to [`WINDOW`]. A rate at the rule or over it, or none (the edge doesn't
 //!   pace the rung), is no constraint: the rung goes back to every picture at once.
+//! - **A still screen is shown whole:** a halved picture goes back to the whole one once no
+//!   content access unit of more than [`STILL_PIXELS`] (a key typed, a cursor's blink) has gone
+//!   out for [`STILL_BACK`]. The smaller picture buys a moving one its pictures a second; a
+//!   screen that stopped has nothing to buy, and a quarter of its pixels is what a person then
+//!   reads (text shown at half its size and scaled back up stayed so for as long as the
+//!   screen was still, since a still screen gave the window nothing to judge). It keeps its
+//!   pictures a second: the screen that moves again is judged again from there.
 //! - **Evidence:** each step waits [`WINDOW`] at the step before it is judged, with at least
 //!   [`MIN_UNITS`] content access units in the window, the first of them [`SPAN`] old: a still
 //!   screen's refinements and key frames don't count, so a still screen keeps its step, and a
@@ -74,6 +81,12 @@ pub const UP_QP: f64 = 40.0;
 pub const PROBE: Duration = Duration::from_secs(6);
 /// The longest that wait doubles to.
 pub const UP_WAIT_MAX: Duration = Duration::from_secs(24);
+/// A halved picture goes back to the whole one this long after the last content access unit of
+/// more than [`STILL_PIXELS`].
+pub const STILL_BACK: Duration = Duration::from_millis(400);
+/// A content access unit of at most this many pixels is no motion: 128 × 128, a line of typed
+/// text or a cursor.
+pub const STILL_PIXELS: f64 = 128.0 * 128.0;
 /// The least pixels a content access unit weighs, as the CBR's model counts them.
 const MIN_PIXELS: f64 = 4096.0;
 
@@ -89,6 +102,8 @@ pub struct Constraint {
     up_wait: Duration,
     /// When the last step back was taken.
     last_up: Option<Instant>,
+    /// The last content access unit of more than [`STILL_PIXELS`].
+    moving: Option<Instant>,
     /// Steps taken down and back, for the stats.
     downs: u64,
     ups: u64,
@@ -102,6 +117,7 @@ impl Default for Constraint {
             units: VecDeque::new(),
             up_wait: WINDOW,
             last_up: None,
+            moving: None,
             downs: 0,
             ups: 0,
         }
@@ -128,6 +144,16 @@ impl Constraint {
     /// constrained.
     pub fn content(&mut self, now: Instant, qp: u8, pixels: f64) {
         self.units.push_back((now, (qp, pixels.max(MIN_PIXELS))));
+        if pixels > STILL_PIXELS {
+            self.moving = Some(now);
+        }
+    }
+
+    /// When a halved picture goes back to the whole one if the screen stays still
+    /// ([`STILL_BACK`]): the stream judges it then, with no access unit to wake it.
+    pub fn still_at(&self) -> Option<Instant> {
+        let since = self.since.filter(|_| self.step().halved)?;
+        Some(self.moving.map_or(since, |m| m.max(since)) + STILL_BACK)
     }
 
     /// The window's QP at `now`, each content access unit weighed by its pixels, once it has
@@ -184,6 +210,12 @@ impl Constraint {
         {
             self.units.pop_front();
         }
+        if self.still_at().is_some_and(|at| now >= at) {
+            // A still screen is shown whole.
+            self.moved(now, self.step - 1);
+            self.ups += 1;
+            return true;
+        }
         if self.last_up.is_some_and(|t| now >= t + PROBE) {
             // The last step back held.
             self.last_up = None;
@@ -192,7 +224,12 @@ impl Constraint {
         let Some(qp) = self.qp(now).filter(|_| now >= since + WINDOW) else {
             return false;
         };
-        if qp >= HIGH_QP && self.step + 1 < STEPS.len() {
+        // (A picture is halved for what moves: a still screen's small changes at the top QP,
+        // which would bring back the half picture it was just shown whole from, take no such
+        // step.)
+        let still = self.moving.is_none_or(|t| now >= t + STILL_BACK);
+        let down = self.step + 1 < STEPS.len() && !(STEPS[self.step + 1].halved && still);
+        if qp >= HIGH_QP && down {
             if self.last_up.take().is_some() {
                 // The step back was one the link couldn't carry.
                 self.up_wait = (self.up_wait * 2).min(UP_WAIT_MAX);
@@ -361,7 +398,9 @@ mod tests {
     }
 
     /// No constraint (the rate at the rule or over it, or none) is every picture at once; a still
-    /// screen (no content access units) keeps its step.
+    /// screen (no content access units, or only a cursor's and a typed key's) keeps its
+    /// pictures a second, and is shown whole: a halved picture goes back to the whole one 400 ms
+    /// after the screen stopped, and stays there.
     #[test]
     fn no_constraint_is_every_picture_and_a_still_screen_keeps_its_step() {
         let mut now = Instant::now();
@@ -369,10 +408,19 @@ mod tests {
         let ten_s = Duration::from_secs(10);
         assert_eq!(until_move(&mut c, &mut now, 51, ten_s, FRAME), Some(1));
         assert_eq!(until_move(&mut c, &mut now, 51, ten_s, FRAME), Some(2));
-        for _ in 0..100 {
+        // (`until_move` stepped the clock one frame past the move.)
+        assert_eq!(c.still_at(), Some(now - FRAME + STILL_BACK));
+        let mut moves = Vec::new();
+        for i in 0..100 {
             now += Duration::from_millis(100);
-            assert!(!c.judge(now, true));
+            // A cursor blinks all the while, at the top QP: it is no motion.
+            c.content(now, 51, 16.0 * 16.0);
+            if c.judge(now, true) {
+                moves.push((i, c.step));
+            }
         }
+        assert_eq!(moves, [(3, 1)], "whole after 400 ms, then as it is");
+        assert_eq!(c.still_at(), None);
         assert!(c.judge(now, false));
         assert_eq!(c.step(), STEPS[0]);
         assert!(!c.judge(now, false));

@@ -1,8 +1,8 @@
 //! A still screen's pixels as they are, over the video (`docs/design/display-and-media.md`
 //! §7.2, "Exact"). The video's picture of a still screen is as sharp as its codec makes it, which
 //! is not the screen: its chroma is at half the resolution, so thin coloured text stays soft at
-//! any quantizer. Once the native rung's picture is settled, its viewer is sent the screen's own
-//! pixels over it, a part at a time.
+//! any quantizer. Its viewer is sent the screen's own pixels over it, a part at a time, where the
+//! screen has stopped changing.
 //!
 //! - **Who:** the one slot on the native rung, over V, whose client said it draws a
 //!   `VideoFrame`'s `coded` parts alone and takes `Exact` (`Hello.exact`), while it is visible
@@ -12,11 +12,26 @@
 //!   access unit of the whole picture (a key frame, or an encoder that doesn't say what it
 //!   codes), else the `coded` parts of the access units sent since. An `Exact` part the page was
 //!   never sent is stale too.
-//! - **When:** `salsa encode` says the rung is settled ([`FromEncode::Settled`]): nothing left to
-//!   sharpen, nothing new. The hub asks `salsa frame` for the stale parts ([`ToFrame::Exact`]),
-//!   within a budget of 100 ms of the link's rate, and asks for what is left once that much time
-//!   has passed, so that a slow link carries a screen in parts and an access unit never waits
-//!   behind one. An access unit ends it: the screen moved.
+//! - **When:** as soon as what is stale has been left alone ([`STILL_FOR`], below), whatever
+//!   the rest of the screen does: the hub asks `salsa frame` for the stale parts
+//!   ([`ToFrame::Exact`]) within a budget of 100 ms of the link's rate, and asks for what is
+//!   left once that much time has passed, so that a slow link carries a screen in parts and an
+//!   access unit never waits long behind one. Not while the video itself takes the link (a
+//!   quarter of the parts' rate or more over the last half second: something plays).
+//! - **The link's rate** for the parts is the most of one and a half times the rate control's
+//!   target and nine tenths of what the link was seen to deliver while it queued
+//!   ([`rate::RateControl::delivered`]). The target alone is far under a slow link's rate once
+//!   an open's first second has cut it, and a still screen sends nothing that would grow it
+//!   back.
+//! - **No refinement first:** `salsa encode` is told that the viewer takes the parts
+//!   ([`ToEncode::Exact`]) and then refines nothing by itself. A screen of text refined took
+//!   two or three seconds of a 1 Mbit/s link, and the parts then covered every byte of it. Once
+//!   nothing more is to be asked for, the hub says what the viewer has exact and the encoder
+//!   refines the rest ([`ToEncode::Sharpen`]): a photograph's tiles, which no part covers. With
+//!   something still changing for good (a cursor that blinks), it says so [`HOLD_MAX`] after
+//!   the change, so that the rest isn't held back by it.
+//! - **While the screen moves** (its access units with new content come to [`MOVING_BPS`] or
+//!   more), nothing is asked for.
 //! - **What is still changing is left out:** what an access unit coded within the last
 //!   [`STILL_FOR`] is asked for only once it has been left alone that long (`salsa frame` is
 //!   told to avoid it; a refinement's access units don't count, the screen didn't change). A key typed, or a cursor's blink, is then no exact part of its own: a
@@ -39,15 +54,27 @@ const BUDGET_TIME: Duration = Duration::from_millis(100);
 /// rate for the delays it reads; a still screen's video sends nothing, so the parts take the
 /// room too, and what they queue delays only themselves.
 const RATE_HALVES: u64 = 3;
-/// With no access unit of the native rung for this long, and the rung not held, the screen is
-/// still, whether or not `salsa encode` said so: its word comes at its next pump, which a rung
-/// let go by the hub's hold may wait long for.
-const QUIET: Duration = Duration::from_millis(400);
+/// The parts' rate is at least this share of what the link was seen to deliver, in tenths.
+const DELIVERED_TENTHS: u64 = 9;
+/// The video takes the link while its access units of the last [`BUSY_WINDOW`] come to this
+/// share of the parts' rate or more: no part is asked for then.
+const BUSY_SHARE: u64 = 4;
+const BUSY_WINDOW: Duration = Duration::from_millis(500);
+/// The encoder is told to refine this long after a change at the latest, where what changed
+/// never stays still long enough to be asked for.
+const HOLD_MAX: Duration = Duration::from_secs(2);
 const MIN_BUDGET: u32 = 4 * 1024;
 const MAX_BUDGET: u32 = 256 * 1024;
 /// What an access unit coded is asked for once no access unit coded it again for this long:
 /// over a cursor's half blink (600 ms as terminals have it), and a slow typist's key.
 const STILL_FOR: Duration = Duration::from_millis(700);
+/// The screen moves while its access units with new content of the last [`BUSY_WINDOW`] come
+/// to this rate or more: over a typist's keys and a cursor's blink, under a drag's or a
+/// scroll's. Nothing is asked for meanwhile: a window dragged about uncovers and covers the
+/// same places again and again, a scroll's video codes a ring of blocks around what scrolls
+/// in every access unit, and a part for each of those was a third more bytes than a drag's
+/// video and half as many again as a scroll's.
+const MOVING_BPS: u64 = 64_000;
 /// More stale rects than this are the whole picture.
 const MAX_STALE: usize = 256;
 
@@ -112,6 +139,14 @@ pub(crate) struct ExactState {
     /// one last coded the whole picture.
     fresh: Vec<(Rect, Instant)>,
     fresh_all: Option<Instant>,
+    /// What `salsa encode` was last told of the viewer ([`ToEncode::Exact`]).
+    told: Option<bool>,
+    /// The parts sent since the encoder was last told to refine ([`ToEncode::Sharpen`]).
+    sent: Vec<Rect>,
+    /// The first access unit with new content since then: the encoder holds its refinement.
+    held_since: Option<Instant>,
+    /// (when, bytes) of the native rung's access units of the last [`BUSY_WINDOW`].
+    recent: VecDeque<(Instant, usize)>,
     ids: u64,
     /// For the dev stats.
     asks: u64,
@@ -123,11 +158,27 @@ pub(crate) struct ExactState {
 impl HubTask {
     /// An access unit of the native rung goes to its viewers: what it codes is no longer exact
     /// on the page, and the screen isn't still.
-    pub(super) fn exact_frame(&mut self, coded: Option<&[Rect]>, refine: bool) {
+    pub(super) fn exact_frame(&mut self, coded: Option<&[Rect]>, refine: bool, bytes: usize) {
         let e = &mut self.video.exact;
         e.settled = false;
         let now = Instant::now();
         e.last_frame = Some(now);
+        while (e.recent.front()).is_some_and(|&(at, _)| now >= at + BUSY_WINDOW) {
+            e.recent.pop_front();
+        }
+        if !refine {
+            e.recent.push_back((now, bytes));
+            e.held_since.get_or_insert(now);
+            // What it codes is the video's again, whatever part was sent of it.
+            match coded {
+                Some(rects) => {
+                    let coded = Stale::Rects(rects.to_vec());
+                    e.sent.retain(|r| !coded.touches(*r));
+                }
+                None => e.sent.clear(),
+            }
+        }
+        e.fresh.retain(|f| f.1 + STILL_FOR > now);
         match coded {
             // A refinement sharpens what is still: it is no change of the screen's.
             _ if refine => {}
@@ -153,9 +204,12 @@ impl HubTask {
         (e.stale, e.settled, e.asked) = (Stale::All, false, None);
         e.fresh.clear();
         e.fresh_all = None;
+        // A new stream's encoder knows nothing of the viewer.
+        (e.told, e.held_since) = (None, None);
+        e.sent.clear();
     }
 
-    /// `salsa encode` says the native rung's picture is settled.
+    /// `salsa encode` says the native rung's picture is settled (the dev stats show it).
     pub(super) fn exact_settled(&mut self) {
         self.video.exact.settled = true;
         self.exact_ask();
@@ -174,28 +228,47 @@ impl HubTask {
         (exact && ready && unscaled && self.agent.is_none()).then(|| id.clone())
     }
 
-    /// When the next ask is due, if one waits for its time: the last answer's bytes' time on
-    /// the link, or now. None while the native rung is held (the hold's end is a moment of the
-    /// hub's own, and the rungs' update asks) or nobody takes the parts.
+    /// The rate of the access units with new content of the last [`BUSY_WINDOW`], in bits a
+    /// second.
+    fn exact_content_bps(&self, now: Instant) -> u64 {
+        let recent = (self.video.exact.recent.iter()).filter(|(at, _)| now < *at + BUSY_WINDOW);
+        let bytes: u64 = recent.map(|&(_, bytes)| bytes as u64).sum();
+        bytes * 8000 / BUSY_WINDOW.as_millis() as u64
+    }
+
+    /// Whether the video's access units of the last [`BUSY_WINDOW`] take the link: a
+    /// [`BUSY_SHARE`]th of the parts' rate or more.
+    fn exact_busy(&self, now: Instant) -> bool {
+        self.exact_content_bps(now) * BUSY_SHARE >= u64::from(self.exact_rate())
+    }
+
+    /// Whether the screen moves ([`MOVING_BPS`]).
+    fn exact_moving(&self, now: Instant) -> bool {
+        self.exact_content_bps(now) >= MOVING_BPS
+    }
+
+    /// When the hub next has something to do for the exact parts on its own: an ask whose time
+    /// comes (the last answer's bytes' on the link, what is stale left alone long enough, the
+    /// video's access units gone quiet), or the encoder's word to refine. None while the native
+    /// rung is held (the hold's end is a moment of the hub's own, and the rungs' update asks),
+    /// an ask is out, or nobody takes the parts.
     pub(super) fn exact_due(&self) -> Option<Instant> {
         let e = &self.video.exact;
         let display = self.session.display.is_some();
-        if !display || self.video.rate_held || self.exact_viewer().is_none() {
+        if !display || self.video.rate_held || self.exact_viewer().is_none() || e.asked.is_some() {
             return None;
         }
-        if !e.settled {
-            // Still, once nothing came for long enough.
-            return e.last_frame.map(|t| t + QUIET);
-        }
-        if e.asked.is_some() || e.stale.is_none() {
-            return None;
-        }
-        // What is stale and still, at once (or when the last answer's bytes are through); else
-        // when the first of what is still changing has been left alone long enough.
         let now = Instant::now();
+        let sharpen = e.held_since.map(|t| t + HOLD_MAX);
+        if e.stale.is_none() {
+            // Nothing to ask for: the encoder is told at once (the rungs' update did).
+            return None;
+        }
         match self.exact_ripe(now) {
+            // (While the screen moves: looked at again as the movement's window passes.)
+            Ok(()) if self.exact_busy(now) || self.exact_moving(now) => Some(now + BUSY_WINDOW / 2),
             Ok(()) => Some(e.next.unwrap_or(now).max(now)),
-            Err(at) => Some(at.max(e.next.unwrap_or(at))),
+            Err(at) => Some(sharpen.map_or(at, |s| s.min(at))),
         }
     }
 
@@ -203,40 +276,97 @@ impl HubTask {
     /// will have been.
     fn exact_ripe(&self, now: Instant) -> Result<(), Instant> {
         let e = &self.video.exact;
-        if let Some(at) = e.fresh_all.map(|t| t + STILL_FOR).filter(|at| *at > now) {
+        let still = STILL_FOR;
+        if let Some(at) = e.fresh_all.map(|t| t + still).filter(|at| *at > now) {
             return Err(at);
         }
-        let changing = |r: &Rect| (e.fresh.iter()).find(|f| f.0 == *r && f.1 + STILL_FOR > now);
+        let changing = |r: &Rect| (e.fresh.iter()).find(|f| f.0 == *r && f.1 + still > now);
         match &e.stale {
             Stale::All => Ok(()),
             Stale::Rects(rects) => match rects.iter().filter_map(changing).map(|f| f.1).min() {
-                Some(first) if rects.iter().all(|r| changing(r).is_some()) => {
-                    Err(first + STILL_FOR)
-                }
+                Some(first) if rects.iter().all(|r| changing(r).is_some()) => Err(first + still),
                 _ => Ok(()),
             },
         }
     }
 
-    /// Asks `salsa frame` for the stale parts, if the screen is settled, the viewer takes them,
-    /// none is asked for, and the last answer's bytes have had their time on the link.
+    /// Tells `salsa encode` whether the native rung's viewer takes the parts, when that
+    /// changed: it holds its refinement for the hub's word while one does.
+    fn exact_tell(&mut self, on: bool) {
+        // (An encoder that was told nothing refines by itself.)
+        if self.video.exact.told.unwrap_or(false) == on {
+            return;
+        }
+        let Some(display) = self.session.display.as_ref() else {
+            return;
+        };
+        if !self.video.rungs[Rung::Native.index()].started {
+            return;
+        }
+        display.encode(ToEncode::Exact {
+            rung: Rung::Native,
+            on,
+        });
+        let e = &mut self.video.exact;
+        e.told = Some(on);
+        if on {
+            // Whatever it was refining is held from now: the hub's word is owed.
+            e.held_since.get_or_insert(Instant::now());
+        } else {
+            // It refines by itself again.
+            e.held_since = None;
+            e.sent.clear();
+        }
+    }
+
+    /// Tells `salsa encode` to refine what the viewer doesn't have exact, if it holds a
+    /// refinement or parts went since it was last told.
+    fn exact_sharpen(&mut self) {
+        let e = &mut self.video.exact;
+        if e.held_since.is_none() && e.sent.is_empty() {
+            return;
+        }
+        let mut exact = std::mem::take(&mut e.sent);
+        exact.truncate(salsa_ipc::encode::MAX_EXACT);
+        e.held_since = None;
+        if let Some(display) = self.session.display.as_ref() {
+            display.encode(ToEncode::Sharpen {
+                rung: Rung::Native,
+                exact,
+            });
+        }
+    }
+
+    /// The exact parts' next step: asks `salsa frame` for what is stale and has been left
+    /// alone, if the viewer takes parts, none is asked for, the video leaves the link to them
+    /// and the last answer's bytes have had their time on it; and with nothing to ask for,
+    /// tells the encoder to refine what no part covers.
     pub(super) fn exact_ask(&mut self) {
         let now = Instant::now();
-        let quiet = (self.video.exact.last_frame).is_some_and(|t| now >= t + QUIET);
-        if quiet && !self.video.rate_held {
-            self.video.exact.settled = true;
-        }
-        let e = &self.video.exact;
-        if !e.settled || e.asked.is_some() || e.stale.is_none() || e.next.is_some_and(|t| now < t) {
-            return;
-        }
-        if self.exact_viewer().is_none() {
+        let on = self.exact_viewer().is_some() && self.session.display.is_some();
+        self.exact_tell(on);
+        if !on {
             // Nobody to send it to (a page hidden or away draws its next frame whole): all of
             // it is stale for whoever is next.
-            self.video.exact.stale = Stale::All;
+            let e = &mut self.video.exact;
+            (e.stale, e.asked) = (Stale::All, None);
             return;
         }
-        if self.video.rate_held || self.exact_ripe(now).is_err() {
+        if self.video.exact.asked.is_some() || self.video.rate_held {
+            return;
+        }
+        let ripe = self.exact_ripe(now);
+        let e = &self.video.exact;
+        if e.stale.is_none() || ripe.is_err() {
+            // Nothing to ask for now. With nothing waiting either, or with what waits changing
+            // for too long, the encoder refines the rest.
+            let long = e.held_since.is_some_and(|t| now >= t + HOLD_MAX);
+            if e.stale.is_none() || long {
+                self.exact_sharpen();
+            }
+            return;
+        }
+        if e.next.is_some_and(|t| now < t) || self.exact_busy(now) || self.exact_moving(now) {
             return;
         }
         let Some(display) = self.session.display.as_ref() else {
@@ -267,10 +397,15 @@ impl HubTask {
     }
 
     /// The link's rate for the exact parts: one and a half times the native rung's rate
-    /// control's target ([`RATE_HALVES`]).
+    /// control's target ([`RATE_HALVES`]), or [`DELIVERED_TENTHS`] of what the link was seen
+    /// to deliver, if that is more.
     fn exact_rate(&self) -> u32 {
-        let target = (self.video.rate.as_ref()).map_or(rate::MAX_BPS, rate::RateControl::target);
-        (u64::from(target) * RATE_HALVES / 2).min(u64::from(u32::MAX)) as u32
+        let rate = self.video.rate.as_ref();
+        let target = rate.map_or(rate::MAX_BPS, rate::RateControl::target);
+        let delivered = rate.and_then(rate::RateControl::delivered).unwrap_or(0);
+        (u64::from(target) * RATE_HALVES / 2)
+            .max(u64::from(delivered) * DELIVERED_TENTHS / 10)
+            .min(u64::from(u32::MAX)) as u32
     }
 
     /// `salsa frame`'s answer: its parts go to the viewer, but those an access unit crossed.
@@ -304,6 +439,7 @@ impl HubTask {
                 continue;
             }
             sent += swp.data.len() as u64;
+            self.video.exact.sent.push(rect);
             messages.push((VIDEO, VideoMessage::Exact(swp).encode()));
         }
         let rate = u64::from(self.exact_rate()).max(1);
@@ -339,6 +475,9 @@ impl HubTask {
             "viewer": self.exact_viewer().is_some(),
             "why": why,
             "settled": e.settled,
+            "told": e.told,
+            "held": e.held_since.is_some(),
+            "rate_bps": self.exact_rate(),
             "stale": match &e.stale {
                 Stale::All => serde_json::json!("all"),
                 Stale::Rects(r) => serde_json::json!(r.len()),
