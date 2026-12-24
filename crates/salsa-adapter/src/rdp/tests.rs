@@ -7357,6 +7357,165 @@ fn a_lean_session_advertises_no_bitmap_codec() {
     );
 }
 
+/// A reactivation (a Deactivate All, at xrdp's every change of the desktop's size): the client's
+/// Confirm Active is followed at once by its Synchronize, Control Cooperate, Request Control and
+/// Font List, with no PDU of the server's between. xrdp sends nothing after its Demand Active
+/// until it has them; a client that waited for the server to speak first (as Windows and
+/// FreeRDP's servers do) never finished, and its desktop kept its old size, or stayed black
+/// where xrdp set the size itself. The server's answers then finalize it, at the new size.
+#[test]
+fn a_reactivation_sends_the_clients_finalization_without_a_word_from_the_server() {
+    use super::stage;
+    use ironrdp_connector::connection_activation::{
+        ConnectionActivationSequence, ConnectionActivationState,
+    };
+    use ironrdp_pdu::rdp::capability_sets::{
+        self as caps, Bitmap, BitmapDrawingFlags, DemandActive, ServerDemandActive,
+    };
+    use ironrdp_pdu::rdp::client_info::CompressionType;
+    use ironrdp_pdu::rdp::finalization_messages::{
+        ControlAction, ControlPdu, FontPdu, SynchronizePdu,
+    };
+    use ironrdp_pdu::rdp::headers::{
+        CompressionFlags, ShareControlHeader, ShareControlPdu, ShareDataHeader, ShareDataPdu,
+        StreamPriority,
+    };
+    const IO: u16 = 1003;
+    const USER: u16 = 1007;
+    const SHARE: u32 = 0x1_03ea;
+    let from_server = |pdu: ShareControlPdu| {
+        let header = ShareControlHeader {
+            share_control_pdu: pdu,
+            pdu_source: 1002,
+            share_id: SHARE,
+        };
+        encode_vec(&X224(mcs::McsMessage::SendDataIndication(
+            mcs::SendDataIndication {
+                initiator_id: 1002,
+                channel_id: IO,
+                user_data: encode_vec(&header).unwrap().into(),
+            },
+        )))
+        .unwrap()
+    };
+    let data = |pdu: ShareDataPdu| {
+        from_server(ShareControlPdu::Data(ShareDataHeader {
+            share_data_pdu: pdu,
+            stream_priority: StreamPriority::Medium,
+            compression_flags: CompressionFlags::empty(),
+            compression_type: CompressionType::K8,
+        }))
+    };
+    // xrdp's Demand Active after a resize: the desktop's new size in its Bitmap set.
+    let demand = from_server(ShareControlPdu::ServerDemandActive(ServerDemandActive {
+        pdu: DemandActive {
+            source_descriptor: "RDP".into(),
+            capability_sets: vec![caps::CapabilitySet::Bitmap(Bitmap {
+                pref_bits_per_pix: 32,
+                desktop_width: 1440,
+                desktop_height: 900,
+                desktop_resize_flag: true,
+                drawing_flags: BitmapDrawingFlags::empty(),
+            })],
+        },
+    }));
+    // What the client sent, by name.
+    let sent = |frames: &[Vec<u8>]| -> Vec<String> {
+        frames
+            .iter()
+            .map(|frame| {
+                let mcs::McsMessage::SendDataRequest(request) =
+                    decode::<X224<mcs::McsMessage<'_>>>(frame).unwrap().0
+                else {
+                    panic!("no Send Data Request");
+                };
+                assert_eq!((request.initiator_id, request.channel_id), (USER, IO));
+                let header = decode::<ShareControlHeader>(&request.user_data).unwrap();
+                match header.share_control_pdu {
+                    ShareControlPdu::ClientConfirmActive(_) => "ConfirmActive".to_owned(),
+                    ShareControlPdu::Data(data) => match data.share_data_pdu {
+                        ShareDataPdu::Synchronize(_) => "Synchronize".to_owned(),
+                        ShareDataPdu::Control(c) => format!("Control {:?}", c.action),
+                        ShareDataPdu::FontList(_) => "FontList".to_owned(),
+                        other => format!("{other:?}"),
+                    },
+                    other => format!("{other:?}"),
+                }
+            })
+            .collect()
+    };
+    let config = connect::config(&target([7; 32]), 1280, 800, false, None, None);
+    let mut sequence = ConnectionActivationSequence::new(config, IO, USER);
+    let frames = stage::reactivate(&mut sequence, &demand, None).unwrap();
+    assert_eq!(
+        sent(&frames),
+        [
+            "ConfirmActive",
+            "Synchronize",
+            "Control Cooperate",
+            "Control RequestControl",
+            "FontList"
+        ],
+        "the client's whole flight, with nothing from the server since its Demand Active"
+    );
+    // The Confirm Active is the one a connect sends: auto-reconnect supported.
+    assert_eq!(
+        connect::auto_reconnect_supported(&frames[0]).as_deref(),
+        Some(frames[0].as_slice())
+    );
+    assert!(!sequence.state().is_terminal());
+    assert!(
+        sequence.next_pdu_hint().is_some(),
+        "it waits for the server"
+    );
+    // The server's answers, each of which the client answers with nothing; its Font Map ends it.
+    let answers = [
+        data(ShareDataPdu::Synchronize(SynchronizePdu {
+            target_user_id: USER,
+        })),
+        data(ShareDataPdu::Control(ControlPdu {
+            action: ControlAction::Cooperate,
+            grant_id: 0,
+            control_id: 0,
+        })),
+        data(ShareDataPdu::Control(ControlPdu {
+            action: ControlAction::GrantedControl,
+            grant_id: USER,
+            control_id: 1002,
+        })),
+        data(ShareDataPdu::FontMap(FontPdu::default())),
+    ];
+    for (i, answer) in answers.iter().enumerate() {
+        assert!(!sequence.state().is_terminal(), "before answer {i}");
+        let frames = stage::reactivate(&mut sequence, answer, None).unwrap();
+        assert!(frames.is_empty(), "answer {i}: {:?}", sent(&frames));
+    }
+    let ConnectionActivationState::Finalized { desktop_size, .. } =
+        sequence.connection_activation_state()
+    else {
+        panic!("not finalized: {:?}", sequence.state().name());
+    };
+    assert_eq!((desktop_size.width, desktop_size.height), (1440, 900));
+    // A server that speaks first (Windows, FreeRDP's): its Synchronize and Cooperate come after
+    // the client's flight has gone, and are taken as answers, in any order with the rest.
+    let config = connect::config(&target([7; 32]), 1280, 800, false, None, None);
+    let mut sequence = ConnectionActivationSequence::new(config, IO, USER);
+    assert_eq!(
+        stage::reactivate(&mut sequence, &demand, None)
+            .unwrap()
+            .len(),
+        5
+    );
+    for answer in [&answers[1], &answers[0], &answers[2], &answers[3]] {
+        assert!(
+            stage::reactivate(&mut sequence, answer, None)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert!(sequence.state().is_terminal());
+}
+
 /// A lean session advertised no RemoteFX bitmap codec: a host's RemoteFX inside GFX ends it
 /// `target_unsupported`, as a codec it never asked for does, and nothing of it is forwarded.
 #[test]

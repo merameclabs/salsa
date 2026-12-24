@@ -24,7 +24,8 @@
 //! - **Reactivation** (a resize on the server, F10): after a Deactivate All, the io channel's
 //!   PDUs go to IronRDP's activation sequence until it is finalized, other PDUs to the active
 //!   stage ([`stage`]), and the controller's input waits. The graphics channel and its state
-//!   carry on.
+//!   carry on. The client's own PDUs of the sequence go without waiting for the server
+//!   ([`stage::reactivate`]): xrdp waits for them in silence.
 //! - **Keys** come as keysyms by default: *translated* mode, where the
 //!   adapter finds a character's key in the server's layout, or sends it as a Unicode event
 //!   ([`keys`]). `Scancode` is physical mode.
