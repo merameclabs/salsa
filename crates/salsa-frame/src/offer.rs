@@ -107,7 +107,9 @@ impl Offer {
 
     /// Offers what may go while no picture is in flight: a new geometry's memfd with its
     /// `Geometry`, as soon as the picture's surface exists; then the pending picture, once the
-    /// output isn't half-drawn (between an `Epoch` and its first `FrameEnd`).
+    /// output isn't half-drawn (between an `Epoch` and its first `FrameEnd`, or inside a frame:
+    /// the picture is written from the output as it is now, and a frame whose drawing has begun
+    /// would be in it by halves, one side of a moving picture a frame ahead of the other).
     pub async fn offer(&mut self, model: &Model, socket: &IpcSocket) -> Result<(), OfferError> {
         if self.closed || self.in_flight {
             return Ok(());
@@ -129,7 +131,7 @@ impl Offer {
                 return self.lost(e);
             }
         }
-        if model.half_drawn() {
+        if model.half_drawn() || model.frame_open() {
             return Ok(());
         }
         let Some(pending) = self.pending.take() else {

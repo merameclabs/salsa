@@ -890,6 +890,57 @@ async fn frame_offers_one_sealed_picture_at_a_time() {
     );
 }
 
+/// A picture is never offered while a frame is being drawn: one made ready by a frame's end
+/// waits, when the next frame has begun by the time `salsa encode` takes the one before it, for
+/// that frame's end, and is then that frame's whole. (Offered at once, it was written from an
+/// output that held half of the next frame: a moving picture torn for one access unit, about one
+/// in twenty of a video's.)
+#[tokio::test]
+async fn frame_offers_no_picture_of_a_half_drawn_frame() {
+    let (_logs, _guard) = Captured::start();
+    let f = start();
+    let (w, h) = (128, 96);
+    let mut reference = Reference::new(w, h);
+    let mut first = epoch(1, w, h).to_vec();
+    first.extend([
+        DisplayMessage::FrameBegin { frame: 1 },
+        tile(1, 0, 0, w, h),
+        DisplayMessage::FrameEnd { frame: 1 },
+    ]);
+    reference.tile(1, 0, 0, w, h);
+    f.display(&first).await;
+    let (_geometry, fd) = f.next().await;
+    let fd = fd.unwrap();
+    let (picture, _) = f.next().await;
+    assert!(matches!(picture, FrameToEncode::Picture { source: 1, .. }));
+    // Frame 2 ends while picture 1 is in flight, and frame 3 begins: its left half is drawn.
+    f.display(&[
+        DisplayMessage::FrameBegin { frame: 2 },
+        tile(2, 0, 0, w, h),
+        DisplayMessage::FrameEnd { frame: 2 },
+        DisplayMessage::FrameBegin { frame: 3 },
+        tile(3, 0, 0, w / 2, h),
+    ])
+    .await;
+    // Picture 1 is taken: frame 2's picture would be half frame 3's. Nothing is offered.
+    f.taken(1).await;
+    assert!(f.quiet(200).await, "a picture of a half-drawn frame");
+    // Frame 3 ends: its picture, whole, with what frame 2 changed.
+    f.display(&[
+        tile(3, w / 2, 0, w / 2, h),
+        DisplayMessage::FrameEnd { frame: 3 },
+    ])
+    .await;
+    reference.tile(3, 0, 0, w / 2, h);
+    reference.tile(3, w / 2, 0, w / 2, h);
+    let (picture, _) = f.next().await;
+    let FrameToEncode::Picture { source, .. } = picture else {
+        panic!("{picture:?}");
+    };
+    assert_eq!(source, 3);
+    assert_eq!(read_all(&fd, reference.px.len()), reference.px);
+}
+
 /// A session's first epoch: its `Geometry` goes as soon as the surface exists, before the
 /// target's first update has drawn it (so that salsa encode makes its encoder meanwhile), and its
 /// first picture into that memfd goes whole, whatever its frame drew.

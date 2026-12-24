@@ -482,6 +482,12 @@ impl Model {
         self.fresh
     }
 
+    /// Inside a frame, between its `FrameBegin` and its `FrameEnd`: the output holds what the
+    /// frame has drawn so far.
+    pub fn frame_open(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Hashes again the tiles a change outside a frame touched, as a `FrameEnd` would: a
     /// `DeleteSurface` or a `MapSurfaceToOutput` between frames changes the picture an
     /// observation takes (Windows deletes its logon screen's surface and makes the desktop's
