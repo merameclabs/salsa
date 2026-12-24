@@ -164,6 +164,12 @@ pub trait Picture {
         None
     }
 
+    /// The viewer has `rects` (surface pixels) of the picture exact by another way
+    /// ([`salsa_ipc::encode::ToEncode::Sharpen`]): they need no refinement. Ignored by a picture
+    /// that isn't given only what changed ([`crate::shown`]), and by one scaled from its
+    /// surface, whose viewer is sent no exact parts.
+    fn exact(&mut self, _rects: &[Rect]) {}
+
     /// Refinement of the picture ended: what the stream shows is as good as it makes it. OpenH264's
     /// picture encodes only what changes after it ([`crate::shown`]); the others ignore it.
     fn settled(&mut self) {}
@@ -432,6 +438,15 @@ impl Picture for SoftwarePicture {
 
     fn has_encoder(&self) -> bool {
         self.coder.is_some()
+    }
+
+    fn exact(&mut self, rects: &[Rect]) {
+        let geometry = self.i420.geometry;
+        if let Some(shown) = self.shown.as_mut().filter(|_| geometry.scale == 1) {
+            for r in rects {
+                shown.exact((r.x.into(), r.y.into(), r.right(), r.bottom()));
+            }
+        }
     }
 
     /// An encoder's start is mostly the kernel's: its memory, and its first encode's, faulted in

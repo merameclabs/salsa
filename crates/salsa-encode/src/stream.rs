@@ -159,6 +159,9 @@ pub struct RungStream<P> {
     /// `Keyframe` asked for an IDR.
     keyframe: bool,
     held: bool,
+    /// Its viewer is sent exact parts ([`ToEncode::Exact`]): it refines when the edge says
+    /// ([`ToEncode::Sharpen`]), not by itself.
+    exact: bool,
     refine: Refine,
     /// The watch rung's pace: when its last access unit went out.
     last_au: Option<Instant>,
@@ -202,6 +205,7 @@ impl<P: Picture> RungStream<P> {
             new_picture: false,
             keyframe: false,
             held: false,
+            exact: false,
             refine: Refine::default(),
             last_au: None,
             settled_told: false,
@@ -464,6 +468,20 @@ impl<P: Picture> RungStream<P> {
             p.drop_encoder();
         }
         self.qp = None;
+    }
+
+    /// Refinement of what changed starts, if anything would sharpen: [`REFINE_AFTER`] after the
+    /// last new content. One under way goes on.
+    fn sharpen(&mut self, now: Instant) {
+        let refining = self.picture.as_ref().is_some_and(|p| p.refining());
+        if !refining || self.cbr_refines() == Some(false) {
+            self.refine = Refine::default();
+            if !refining {
+                self.cbr.settled();
+            }
+        } else if self.refine.next.is_none() {
+            self.refine.content(self.last_content.unwrap_or(now));
+        }
     }
 
     fn deadline(&self, have_picture: bool, waiting: &Waiting) -> Option<Instant> {
@@ -757,6 +775,32 @@ impl<B: Backend> Stream<B> {
         }
     }
 
+    /// `Exact{rung, on}`, for a started rung. One that no longer waits for the edge's word
+    /// refines what it held back; one that waits from now stops refining.
+    pub fn exact(&mut self, rung: Rung, on: bool, now: Instant) {
+        if let Some(r) = self.rungs[rung.index()].as_mut() {
+            let was = std::mem::replace(&mut r.exact, on);
+            if was && !on {
+                r.sharpen(now);
+            } else if on && !was {
+                // A refinement it started by itself waits for the edge's word too.
+                r.refine = Refine::default();
+            }
+        }
+    }
+
+    /// `Sharpen{rung, exact}`, for a started rung whose viewer is sent exact parts: `exact`
+    /// needs no refinement, and the rest of what changed is refined, [`REFINE_AFTER`] after
+    /// the rung's last new content as ever.
+    pub fn sharpen(&mut self, rung: Rung, exact: &[Rect], now: Instant) {
+        if let Some(r) = self.rungs[rung.index()].as_mut().filter(|r| r.exact) {
+            if let Some(p) = r.picture.as_mut() {
+                p.exact(exact);
+            }
+            r.sharpen(now);
+        }
+    }
+
     /// When [`Stream::pump`] next has something to do on its own: a paced picture or a
     /// refinement.
     pub fn deadline(&self) -> Option<Instant> {
@@ -847,7 +891,12 @@ impl<B: Backend> Stream<B> {
                 if r.picture.as_ref().is_some_and(|p| p.refining())
                     && r.cbr_refines() != Some(false)
                 {
-                    r.refine.content(now);
+                    if r.exact {
+                        // Held for the edge's word: most of it comes exact.
+                        r.refine = Refine::default();
+                    } else {
+                        r.refine.content(now);
+                    }
                 } else {
                     // Shown as well as a refinement would show it: none is due.
                     r.refine = Refine::default();
@@ -864,7 +913,9 @@ impl<B: Backend> Stream<B> {
                 && !r.held
                 && !r.new_picture
                 && !r.keyframe
-                && r.refine.next.is_none();
+                && r.refine.next.is_none()
+                // (A refinement held for the edge's word is still to come.)
+                && !(r.exact && r.picture.as_ref().is_some_and(|p| p.refining()));
             if still && !r.settled_told {
                 r.settled_told = true;
                 out.push(FromEncode::Settled {

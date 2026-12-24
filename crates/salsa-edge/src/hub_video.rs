@@ -1080,7 +1080,7 @@ impl HubTask {
                     self.gateway(rung, source);
                 }
                 if rung == Rung::Native {
-                    self.exact_frame(coded.as_deref(), refine);
+                    self.exact_frame(coded.as_deref(), refine, data.len());
                 }
                 let coded = coded.map(|rects| {
                     (rects.iter().map(|r| [r.x, r.y, r.width, r.height])).collect::<Vec<_>>()
@@ -1234,6 +1234,10 @@ impl HubTask {
                 }
                 if passed_up {
                     self.ask_key(rung);
+                }
+                if rung == Rung::Native {
+                    // The encoder hears at once whether its viewer takes exact parts.
+                    self.exact_ask();
                 }
             }
             FromEncode::Settled { rung, .. } => {

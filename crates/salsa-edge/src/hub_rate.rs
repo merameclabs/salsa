@@ -172,6 +172,9 @@ pub(crate) const PROBE: Duration = Duration::from_secs(2);
 pub(crate) const SPREAD: f64 = 1.05;
 /// The watch rung's layers: the base, the middle (L1T3's layer 1) and the top (droppable) one.
 pub(crate) const LAYERS: usize = 3;
+/// What the link delivered while it was the limit is remembered this long
+/// ([`RateControl::delivered`]).
+pub(crate) const DELIVERED_FOR: Duration = Duration::from_secs(300);
 /// The access units kept for their arrival: more are dropped, oldest first.
 const MAX_SENT: usize = 512;
 /// Over WebTransport an overuse counts when quinn's smoothed RTT is over its least by this share
@@ -253,6 +256,10 @@ pub(crate) struct RateControl {
     page_late: u64,
     /// When the smoothed queue delay went over [`OVERUSE`], while it is.
     over_since: Option<Instant>,
+    /// (edge time, the most the incoming rate was in that second) while the smoothed queue delay
+    /// was over [`OVERUSE`], of the last [`DELIVERED_FOR`]: what the link carried when it was
+    /// the limit.
+    delivered: VecDeque<(Instant, u32)>,
 }
 
 impl RateControl {
@@ -283,6 +290,7 @@ impl RateControl {
             congested_at: None,
             page_late: 0,
             over_since: None,
+            delivered: VecDeque::new(),
         }
     }
 
@@ -446,6 +454,14 @@ impl RateControl {
         // Judge.
         let over = Duration::from_micros(smoothed as u64) > OVERUSE;
         self.over_since = over.then(|| self.over_since.unwrap_or(now));
+        // What arrives while the link queues is what the link carries.
+        trim(&mut self.delivered, now, DELIVERED_FOR);
+        if over && let Some(rate) = self.incoming {
+            match self.delivered.back_mut() {
+                Some((at, most)) if now < *at + Duration::from_secs(1) => *most = rate.max(*most),
+                _ => self.delivered.push_back((now, rate)),
+            }
+        }
         let overuse = over && before.is_some_and(|b| smoothed > b);
         if overuse {
             // The window holds what is in flight whether or not the path shows the queue: a
@@ -476,6 +492,17 @@ impl RateControl {
             self.target = (grown.min(ceiling) as u32).clamp(MIN_BPS, MAX_BPS);
         }
         self.last_update = Some(now);
+    }
+
+    /// The link's measured rate: the median of what arrived a second while its queue was
+    /// over [`OVERUSE`] (the link was the limit then, so that is what it carries), over the last
+    /// [`DELIVERED_FOR`]. None on a link that never queued: its rate is at least the target.
+    /// The median, not the most: arrivals that a stalled page stamps together read as a rate
+    /// no link has.
+    pub(crate) fn delivered(&self) -> Option<u32> {
+        let mut rates: Vec<u32> = self.delivered.iter().map(|&(_, rate)| rate).collect();
+        rates.sort_unstable();
+        rates.get(rates.len() / 2).copied()
     }
 
     /// Trims the round trips to [`BASE_WINDOW`], keeping the least while the smoothed queue
@@ -588,6 +615,7 @@ impl RateControl {
             "target_bps": self.target,
             "told_bps": self.told,
             "incoming_bps": self.incoming,
+            "delivered_bps": self.delivered(),
             "pace": self.pace,
             "decreases": self.decreases,
             "in_flight": self.in_flight,

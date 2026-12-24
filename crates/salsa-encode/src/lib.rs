@@ -211,6 +211,12 @@ pub async fn serve_with<B: Backend>(
                 Some(Ok((ToEncode::Keyframe { rung }, _))) => stream.keyframe(rung),
                 Some(Ok((ToEncode::Hold { rung, held }, _))) => stream.hold(rung, held),
                 Some(Ok((ToEncode::Input, _))) => stream.input(Instant::now()),
+                Some(Ok((ToEncode::Exact { rung, on }, _))) => {
+                    stream.exact(rung, on, Instant::now())
+                }
+                Some(Ok((ToEncode::Sharpen { rung, exact }, _))) => {
+                    stream.sharpen(rung, &exact, Instant::now())
+                }
                 Some(Ok((ToEncode::Rate { rung, bps }, _))) => stream.rate(rung, bps),
                 Some(Ok((ToEncode::Query { id }, _))) => {
                     let json = stats(&stream);

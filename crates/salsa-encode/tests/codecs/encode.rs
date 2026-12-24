@@ -1179,6 +1179,70 @@ fn moving(w: u16, h: u16, step: u16) -> Vec<u8> {
     px
 }
 
+/// A native rung told that its viewer takes exact parts (`ToEncode::Exact`) refines nothing by
+/// itself, and doesn't say it is settled; at the edge's word (`ToEncode::Sharpen`) it refines
+/// what changed but for what the viewer has exact, then says it is settled. Told that its viewer
+/// no longer takes them, it refines what it held back by itself.
+#[tokio::test(start_paused = true)]
+async fn a_rung_whose_viewer_takes_exact_parts_refines_at_the_edge_s_word() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let e = start().await;
+    start_rungs(&e, &[(Rung::Native, Level::Full)]).await;
+    let exact = |on| ToEncode::Exact {
+        rung: Rung::Native,
+        on,
+    };
+    e.send(exact(true)).await;
+    let (w, h) = (320u16, 240u16);
+    let px = moving(w, h, 0);
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    // The key frame alone: its refinement is held, and the rung isn't settled.
+    let got = e.collect_settled(Duration::from_secs(2)).await;
+    let native = aus(&got, Rung::Native);
+    assert_eq!(native.len(), 1, "{native:?}");
+    assert!(native[0].key && !native[0].refine);
+    assert!(!got.iter().any(|o| matches!(o, Out::Settled(..))), "held");
+
+    // The edge's word, with the picture's left 128 columns exact at the viewer: the rest is
+    // refined, and no refinement codes the left (but the ring of blocks beside what it codes).
+    e.send(ToEncode::Sharpen {
+        rung: Rung::Native,
+        exact: vec![Rect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: h,
+        }],
+    })
+    .await;
+    let got = e.collect_settled(Duration::from_secs(4)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| a.refine), "{native:?}");
+    for a in &native {
+        let coded = a.coded.as_ref().expect("a refinement of a part");
+        assert!(coded.iter().all(|r| r.x >= 128 - 16), "{coded:?}");
+    }
+    assert!(got.iter().any(|o| matches!(o, Out::Settled(Rung::Native, 1))));
+
+    // A change, held again; and the rung refines it by itself once its viewer takes no parts.
+    let px = moving(w, h, 5);
+    fd_write(&fd, &px);
+    e.picture(2, whole(w, h)).await;
+    let got = e.collect_settled(Duration::from_secs(2)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| !a.refine), "{native:?}");
+    assert!(!got.iter().any(|o| matches!(o, Out::Settled(..))), "held");
+    e.send(exact(false)).await;
+    let got = e.collect_settled(Duration::from_secs(4)).await;
+    let native = aus(&got, Rung::Native);
+    assert!(!native.is_empty() && native.iter().all(|a| a.refine), "{native:?}");
+    assert!(got.iter().any(|o| matches!(o, Out::Settled(Rung::Native, 2))));
+}
+
 async fn start_rungs(e: &Running, rungs: &[(Rung, Level)]) {
     for &(rung, level) in rungs {
         e.send(ToEncode::Start { rung, level }).await;
