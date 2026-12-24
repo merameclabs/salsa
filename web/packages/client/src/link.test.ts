@@ -62,3 +62,50 @@ test("the ticket source's dialAhead goes to the worker with its init", () => {
   assert.deepEqual(messages.at(-1), { type: 'init', keys, transport: 'auto', dialAhead: 'wss://salsa.example/swp' });
   link.dispose();
 });
+
+test('frames run only when asked for: one for a wake, however often, and the next for a wake from a frame', () => {
+  // The browser's frames, by hand: each `frame()` runs the callbacks asked for.
+  let asked: (() => void)[] = [];
+  Object.assign(globalThis, {
+    requestAnimationFrame: (f: () => void) => asked.push(f),
+    cancelAnimationFrame: () => (asked = []),
+  });
+  const frame = (): boolean => {
+    const run = asked;
+    asked = [];
+    for (const f of run) f();
+    return run.length > 0;
+  };
+  const link = new Link('net-worker.js', tickets);
+  let frames = 0;
+  let again = 0;
+  link.onFrame(() => {
+    frames += 1;
+    if (again-- > 0) link.wake();
+  });
+  // Nothing asked: no frame, however long the page lives.
+  assert.equal(frame(), false);
+  assert.equal(frames, 0);
+  // One wake, however often, is one frame.
+  link.wake();
+  link.wake();
+  assert.equal(asked.length, 1);
+  assert.equal(frame(), true);
+  assert.equal(frame(), false);
+  assert.equal(frames, 1);
+  // Work that wakes the link from its frame has the next one too.
+  again = 2;
+  link.wake();
+  while (frame());
+  assert.equal(frames, 1 + 3);
+  // An ended worker's frames go on (its terminal still shows); a disposed link's don't.
+  link.terminate();
+  link.wake();
+  assert.equal(frame(), true);
+  assert.equal(frames, 5);
+  link.wake();
+  link.dispose();
+  link.wake();
+  assert.equal(frame(), false);
+  assert.equal(frames, 5);
+});

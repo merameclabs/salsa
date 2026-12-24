@@ -84,6 +84,15 @@ timeout.
   - suppressed at no-echo prompts;
   - disabled for agents.
 - **Accessibility:** a screen-reader mode, which is a pass criterion for S4.
+- **Drawing:** the canvas is drawn only when its picture changes (a diff, the cursor's place or
+  its blink, the place in the scrollback, a selection, a link under the pointer), from an
+  animation frame that is asked for only then. A terminal nobody types at gives the browser no
+  frame to begin or to composite but its cursor's blink, and a key's echo is the next frame's
+  only work.
+- **The cursor** is shown, and doesn't blink, for about a blink after each diff: while a person
+  types or a program writes it stays where the eye follows it, and left alone it blinks again.
+  The browser's own caret, which the terminal's box has because it is editable for an IME, is
+  never shown and never blinks.
 
 ## 5. Recording and files
 

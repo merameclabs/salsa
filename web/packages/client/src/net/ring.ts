@@ -1,7 +1,9 @@
 // The net worker's fast path to the page: a single-producer, single-consumer ring of records in a
-// SharedArrayBuffer. Chrome defers a page's message tasks after a key press until the next frame
-// has been drawn (DeferRendererTasksAfterInput), so an echo posted as a message is painted a frame
-// late. The page reads this ring from its animation-frame callback, which isn't deferred.
+// SharedArrayBuffer. Chrome defers a page's message tasks after a key press whose handling asked
+// for a frame, until that frame has been drawn (DeferRendererTasksAfterInput), so an echo posted
+// as a message is then painted a frame late. The page reads this ring from its animation-frame
+// callback, which isn't deferred, whenever it runs one (link.ts), and at the worker's wake
+// otherwise: a key whose handler asks for no frame defers nothing.
 //
 // A record is `[u32 seq][u32 length][payload][padding to 4]`, written at positions that wrap the
 // data area. The control words count bytes and wrap at 2^32, so the capacity is a power of two.
