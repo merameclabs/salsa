@@ -580,9 +580,13 @@ export class DesktopView {
     this.#tally.setEpoch(epoch);
   }
 
-  /** The new epoch's surface: the canvas's CSS box takes its size at its first present. */
+  /** The new epoch's surface: the canvas's CSS box takes its size at its first present; the
+   * session's first surface's at once, when the canvas shows nothing a new size would
+   * misplace, so that its first picture waits for no layout. */
   surface(width: number, height: number): void {
+    const first = this.#surface === null;
     this.#surface = [width, height];
+    if (first) this.#sizeCanvas();
   }
 
   /** A frame went onto the canvas, which now shows the surface at its size. `refine` and `key`
