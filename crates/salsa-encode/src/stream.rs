@@ -804,11 +804,14 @@ impl<B: Backend> Stream<B> {
     /// When [`Stream::pump`] next has something to do on its own: a paced picture or a
     /// refinement.
     pub fn deadline(&self) -> Option<Instant> {
-        self.rungs
-            .iter()
-            .flatten()
-            .filter_map(|r| r.deadline(self.have_picture, &self.waiting))
-            .min()
+        let rungs = (self.rungs.iter().flatten())
+            .filter_map(|r| r.deadline(self.have_picture, &self.waiting));
+        // A halved picture of a screen gone still goes back to the whole one with no access
+        // unit to say so.
+        let still = (self.rungs[Rung::Native.index()].as_ref())
+            .filter(|r| self.have_picture && !r.held && r.constrained())
+            .and_then(|r| r.constraint.still_at());
+        rungs.chain(still).min()
     }
 
     /// Makes whatever access units are due now, the native rung's first: the newest picture, an
