@@ -157,9 +157,9 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
     let mut stills = still::StillStats::default();
     // The picture before a type_secret's first key, which what it drew is told from.
     let mut kept: Option<model::Surface> = None;
-    // xrdp's log window was seen, and a picture more than a plain screen: the edge is told each
-    // once ([`xrdp`]).
-    let (mut xrdp_log, mut drawn) = (false, false);
+    // xrdp's log window was seen, a picture more than a plain screen, and one that can't be
+    // xrdp's own: the edge is told each once ([`xrdp`]).
+    let (mut xrdp_log, mut drawn, mut desktop) = (false, false, false);
     // What the agent's screens greyed, followed between them as the picture changes.
     let mut greying = greying::Greying::default();
     // The audit track, once the edge asks for it, and its grid.
@@ -263,6 +263,12 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                             xrdp_log = true;
                             tracing::info!(frame, "the picture shows xrdp's Connection Log");
                             Some(FromFrame::XrdpLog)
+                        } else if !desktop && !xrdp_log && picture.is_some_and(xrdp::desktop) {
+                            // Not xrdp's own screen at all: a held open needn't wait for more,
+                            // nor hear `Drawn` after it.
+                            desktop = true;
+                            drawn = true;
+                            Some(FromFrame::Desktop)
                         } else if !drawn && picture.is_some() && xrdp::drawn(model.tiles.plain()) {
                             drawn = true;
                             Some(FromFrame::Drawn)

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import type { Ticket, TicketRequest } from '@salsa/client';
 
-import { MEMORY_KEY, type MemoryStorage, REMEMBER_MS, rememberingTickets } from './transport-memory.ts';
+import { HASHES_EDGES, HASHES_KEY, MEMORY_KEY, type MemoryStorage, REMEMBER_MS, rememberingTickets } from './transport-memory.ts';
 
 const HASH = 'ab'.repeat(32);
 const REQUEST: TicketRequest = { kind: 'open', target: 'dev-ssh', jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } };
@@ -51,7 +51,7 @@ test('a race WebTransport lost is remembered for the hour: the next sessions get
   // Until the session is open on that connection, nothing is learnt: a status before it may name
   // the connection before.
   first.status('connecting', 'wss');
-  assert.equal(store.items.size, 0);
+  assert.equal(store.items.has(MEMORY_KEY), false);
   first.status('open', 'wss');
   assert.deepEqual(JSON.parse(store.items.get(MEMORY_KEY)!), { 'salsa.example:8443': 1_000_000 });
 
@@ -154,7 +154,61 @@ test("a session dials the page's URL ahead when its edge's WebTransport is remem
   page('http://salsa.example:8443');
   assert.equal(aheadOf(at()), 'ws://salsa.example:8443/swp', 'ws: from a plain http: page');
   page();
-  // The hour over, the race runs again.
+  // The hour over, the race runs again: ahead too, with the hashes the edge's last ticket offered.
   clock.now += REMEMBER_MS;
+  assert.deepEqual(aheadOf(at()), { url: 'wss://salsa.example:8443/swp', webtransport: { certificate_hashes: [HASH] } });
+});
+
+test("a session races WebTransport ahead with the hashes its edge's last ticket offered", async () => {
+  const store = new Store();
+  const clock = { now: 1_000_000 };
+  let next = ticket();
+  const at = () => rememberingTickets(async () => next, store, () => clock.now);
+  // A browser's first session at the edge knows no hash: it connects once it has its ticket.
+  const first = at();
+  assert.equal(aheadOf(first), null);
+  await first.tickets(REQUEST, signal);
+  assert.deepEqual(JSON.parse(store.items.get(HASHES_KEY)!), { 'salsa.example:8443': [HASH] });
+  first.status('open', 'webtransport');
+  // The next one starts its race as it launches, pinned to them.
+  assert.deepEqual(aheadOf(at()), { url: 'wss://salsa.example:8443/swp', webtransport: { certificate_hashes: [HASH] } });
+  page('http://localhost:8443');
+  assert.equal(aheadOf(at()), null, 'another edge is its own');
+  page();
+  // The edge's certificate changed: its next ticket's hashes replace them.
+  const other = 'cd'.repeat(32);
+  next = { ...ticket(), webtransport: { certificate_hashes: [other, HASH] } };
+  await at().tickets(REQUEST, signal);
+  assert.deepEqual(aheadOf(at()), { url: 'wss://salsa.example:8443/swp', webtransport: { certificate_hashes: [other, HASH] } });
+  // An edge that stops offering WebTransport is forgotten.
+  next = ticket(undefined, false);
+  await at().tickets(REQUEST, signal);
   assert.equal(aheadOf(at()), null);
+  assert.equal(store.items.get(HASHES_KEY), '{}');
+
+  // A value that isn't ours names no hash; the newest edges are kept, and no more.
+  for (const value of ['not json', '[1]', '{"salsa.example:8443": "x"}', '{"salsa.example:8443": ["xyz"]}', '{"salsa.example:8443": []}']) {
+    store.items.set(HASHES_KEY, value);
+    assert.equal(aheadOf(at()), null, value);
+  }
+  store.items.set(HASHES_KEY, '{}');
+  for (let i = 0; i < HASHES_EDGES + 3; i++) {
+    next = ticket(`wss://e${i}.example/swp`);
+    await at().tickets(REQUEST, signal);
+  }
+  const kept = Object.keys(JSON.parse(store.items.get(HASHES_KEY)!));
+  assert.equal(kept.length, HASHES_EDGES);
+  assert.equal(kept.at(-1), `e${HASHES_EDGES + 2}.example`);
+  // Storage the browser refuses remembers nothing, and breaks nothing.
+  const refusing: MemoryStorage = {
+    getItem: () => {
+      throw new Error('SecurityError');
+    },
+    setItem: () => {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  const s = rememberingTickets(async () => ticket(), refusing, () => clock.now);
+  assert.equal(aheadOf(s), null);
+  assert.notEqual((await s.tickets(REQUEST, signal)).webtransport, null);
 });

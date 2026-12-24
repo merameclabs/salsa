@@ -79,6 +79,13 @@ compared in S3. quinn's BBR is experimental BBRv1.
   from this browser (it failed, or WSS was ready first), and meanwhile offers that edge's sessions
   no WebTransport, so WSS connects at once: on a network that drops UDP, the race's 250 ms are paid
   once an hour, not by every connection. A race WebTransport wins forgets the edge.
+- **Connected ahead of the ticket:** a session's connection is made while its launch and ticket
+  are asked, where the app knows how the ticket's connection will be made: WSS alone to an edge
+  whose WebTransport is remembered lost, else the race, with WebTransport pinned to the
+  certificate hashes the edge's last ticket offered this browser. Nothing is sent on it before
+  the ticket comes, and it carries the ticket only if the ticket names the same URL and the same
+  hashes; otherwise it is closed unused and the ticket's own connection is made. A browser's
+  first session at an edge knows no hash, and connects once it has its ticket.
 - **Switching:** there is no proactive mid-session switching. The exception is planned
   maintenance, which uses server-initiated make-before-break (`reliability-and-scale.md` §1).
 
@@ -91,7 +98,10 @@ compared in S3. quinn's BBR is experimental BBRv1.
      viewer origin over POST. It is never put in a URL.
    - The viewer sends it in the **first frame**.
 2. **Proof of possession.** The edge sends a nonce, and the client signs (nonce, ticket hash, edge
-   id, transport) with its key:
+   id, transport) with its key. The nonce is the connection's own, made by the edge. A client may
+   ask for it ahead of its `Hello` (`?challenge=early`): the edge then sends it as the connection
+   stands, and the `Hello`, the proof and the attachment go in one flight, a round trip sooner.
+   The proof is the same one, over the same input:
    - browsers use a non-extractable WebCrypto key, with DBSC for the control-plane session where
      available (Chrome 146+ on Windows);
    - API clients use DPoP or mTLS.

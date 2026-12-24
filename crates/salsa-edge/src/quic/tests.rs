@@ -672,6 +672,53 @@ async fn wt_handshake_binds_the_transport() {
         (true, None, None)
     );
     assert!(logs.lines("SWP connection open")[1].contains("transport=\"wss\""));
+
+    // Asked for its Challenge ahead of Hello (`?challenge=early`): it comes on a stream of its
+    // own before the client has said a word, and it is the nonce the proof signs, with no other.
+    let early = format!("{swp}?challenge=early");
+    let mut wt = connect(&early, &hash, &[]).await.unwrap();
+    let Event::Message(ControlMessage::Challenge(challenge)) = wt.recv().await.unwrap() else {
+        panic!("expected the Challenge first");
+    };
+    let named = ticket();
+    wt.hello(salsa_proto::SUPPORTED_VERSIONS, Some(&named))
+        .await
+        .unwrap();
+    let input = pop_input(&challenge.nonce, &named, &edge, "webtransport");
+    wt.send(&ControlMessage::Proof(Proof {
+        signature: key.sign(input.as_bytes()),
+    }))
+    .await
+    .unwrap();
+    assert!(matches!(
+        wt.recv().await.unwrap(),
+        Event::Message(ControlMessage::Welcome(_))
+    ));
+    assert_eq!(logs.count("SWP connection open"), 3);
+    ping(&mut wt, 1).await;
+    assert_eq!(wt.bulk_streams(), Vec::<u64>::new());
+    // A proof over a nonce the edge didn't send is refused, as ever.
+    let mut wt = connect(&early, &hash, &[]).await.unwrap();
+    assert!(matches!(
+        wt.recv().await.unwrap(),
+        Event::Message(ControlMessage::Challenge(_))
+    ));
+    let named = ticket();
+    wt.hello(salsa_proto::SUPPORTED_VERSIONS, Some(&named))
+        .await
+        .unwrap();
+    let input = pop_input(&[7u8; 32], &named, &edge, "webtransport");
+    wt.send(&ControlMessage::Proof(Proof {
+        signature: key.sign(input.as_bytes()),
+    }))
+    .await
+    .unwrap();
+    assert!(matches!(
+        wt.recv().await.unwrap(),
+        Event::Message(ControlMessage::Error { code, .. }) if code == "ticket_refused"
+    ));
+    assert!(last_reason().starts_with("\"proof\""), "{}", last_reason());
+    assert_eq!(logs.lines("ticket refused reason=").len(), 3);
 }
 
 /// Over a WebTransport session, a datagram that isn't a numbered motion

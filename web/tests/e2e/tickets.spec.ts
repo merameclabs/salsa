@@ -111,11 +111,13 @@ test('the page connects only when it launches, with a ticket from a one-time cod
   const redeemAt = requests.findIndex((r) => new URL(r.url).pathname === REDEEM);
   expect(launchAt).toBeLessThan(redeemAt);
 
-  // One WebSocket, to /swp with no query: Hello with the ticket, then a Proof for the Challenge.
+  // One WebSocket, to /swp, whose query asks for the Challenge ahead of Hello and nothing else:
+  // Hello with the ticket, then a Proof for the Challenge.
   expect(sockets).toHaveLength(1);
   const socket = sockets[0]!;
   const url = new URL(socket.url);
-  expect([url.pathname, url.search]).toEqual(['/swp', '']);
+  expect([url.pathname, url.search]).toEqual(['/swp', '?challenge=early']);
+  expect(socket.received.filter((m) => m.type === 'Challenge')).toHaveLength(1);
   const ticket = helloTicket(socket);
   expect(ticket.startsWith('v4.public.')).toBe(true);
   expect(socket.received.some((m) => m.type === 'Challenge')).toBe(true);

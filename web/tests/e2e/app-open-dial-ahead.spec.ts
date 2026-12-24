@@ -2,7 +2,8 @@
 // the browser remembers that WebTransport doesn't reach this edge (transport-memory.ts,
 // as a network that drops UDP teaches it), so the session's WebSocket is dialed while its launch
 // and its ticket are asked, and the ticket goes on it as its `Hello`. Every session's `Open` goes
-// right behind its `Proof`, not a round trip later at `Welcome`. Read from the page's own record:
+// right behind its `Proof`, not a round trip later at `Welcome`, and the `Proof` answers the
+// `Challenge` the edge sent as the connection stood. Read from the page's own record:
 // its net worker's WebSocket frames, decoded with the client's codec (Playwright records a
 // WebSocket's, not WebTransport's).
 
@@ -72,10 +73,15 @@ async function openHolding(page: Page, sockets: Socket[], name: string, kind: 'S
   return { dialedFirst: dialedFirst ?? false, socket: sockets.at(-1)! };
 }
 
-/** The session's attachment went behind its Proof, before Welcome came. */
+/** The session's attachment went behind its Proof, before Welcome came. The connection asked the
+ * edge for its Challenge ahead of Hello (`?challenge=early`), and got the one: it may come before
+ * the page's Hello or cross it, and the Proof answers it either way. */
 function openedWithTheHandshake(socket: Socket, attach: string): void {
   const { log } = socket;
-  expect(log[0], log.join(', ')).toBe('sent Hello');
+  expect(new URL(socket.url).searchParams.get('challenge'), socket.url).toBe('early');
+  expect(log.find((m) => m.startsWith('sent ')), log.join(', ')).toBe('sent Hello');
+  expect(log.filter((m) => m === 'received Challenge'), log.join(', ')).toHaveLength(1);
+  expect(log.indexOf('received Challenge'), log.join(', ')).toBeLessThan(log.indexOf('sent Proof'));
   const proof = log.indexOf('sent Proof');
   expect(proof, log.join(', ')).toBeGreaterThan(0);
   expect(log.indexOf(`sent ${attach}`), log.join(', ')).toBe(proof + 1);

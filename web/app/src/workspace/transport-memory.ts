@@ -7,21 +7,35 @@
 // offers it again, so the race runs once an hour on such a network, and a network that lets UDP
 // through again finds WebTransport within the hour. A race WebTransport wins forgets the edge.
 //
-// A session whose connection will be WSS alone (the edge's WebTransport is remembered lost) has its connection dialed while its launch and ticket are asked, so that its TLS
-// and upgrade overlap them (the library's `dialAhead`).
+// A session's connection is made while its launch and ticket are asked, so that its handshakes
+// overlap them rather than follow them (the library's `dialAhead`), wherever the app knows how
+// the ticket's connection will be made:
+// - **WSS alone,** where the edge's WebTransport is remembered lost;
+// - **the race with WebTransport,** where the app remembers the certificate hashes the edge's last
+//   ticket offered here (`HASHES_KEY`): a session pins its WebTransport to hashes from its ticket,
+//   and these are the last ticket's. The ticket that comes says whether they still hold: with other
+//   hashes (the edge's certificate changed) or none, the connection made ahead is closed unused,
+//   and the ticket's own is made as it always was. Nothing is sent on a connection before its
+//   ticket confirms what it was pinned to.
+//
 // Where: the page's own `wss://HOST/swp`, which is where Salsa's tickets go (`ticket_redeem` names
 // the authority the API was reached at); a ticket that names another URL (a page's
-// `?dev_latency_ms=` adds to it) dials that instead.
+// `?dev_latency_ms=` adds to it) dials that instead. A browser that remembers neither (its first
+// session at an edge) connects once it has its ticket.
 //
 // It is kept in the browser's storage (`localStorage`, which every tab of the app shares): each
 // tab, and each session element, is a new connection. Storage the browser refuses, or a value that
 // isn't ours, remembers nothing. A page whose `?transport=` forces one gets none of this
 // (`session.tsx`).
 
-import type { SessionStatus, StatusDetail, TicketRequest, TicketSource } from '@salsa/client';
+import type { DialAhead, SessionStatus, StatusDetail, TicketRequest, TicketSource } from '@salsa/client';
 
 /** Where it is kept: `{"HOST:PORT": the time of the loss, in ms since the epoch}`. */
 export const MEMORY_KEY = 'salsa.transport.webtransport-lost';
+/** Where the certificate hashes of each edge's last ticket are kept: `{"HOST:PORT": [HEX]}`. */
+export const HASHES_KEY = 'salsa.transport.webtransport-hashes';
+/** The most edges whose hashes are kept: the newest. */
+export const HASHES_EDGES = 8;
 /** How long a loss is remembered. */
 export const REMEMBER_MS = 60 * 60 * 1000;
 
@@ -45,6 +59,51 @@ function read(storage: MemoryStorage | null, now: number): { text: string | null
   return { text, lost };
 }
 
+const HASH = /^[0-9a-f]{64}$/;
+
+/** The certificate hashes `storage` holds, by edge, the newest last: a value that isn't ours
+ * names none. */
+function readHashes(storage: MemoryStorage | null): { text: string | null; hashes: Record<string, string[]> } {
+  let text: string | null = null;
+  const hashes: Record<string, string[]> = {};
+  try {
+    text = storage?.getItem(HASHES_KEY) ?? null;
+    for (const [host, list] of Object.entries(JSON.parse(text ?? '{}') ?? {})) {
+      if (Array.isArray(list) && list.length > 0 && list.length <= 4 && list.every((h) => typeof h === 'string' && HASH.test(h))) {
+        hashes[host] = list as string[];
+      }
+    }
+  } catch {
+    // Storage refused, or not JSON: nothing is remembered.
+  }
+  return { text, hashes };
+}
+
+/** Remembers the hashes `edge`'s ticket offered (none: forgets the edge's), written when changed. */
+function keepHashes(storage: MemoryStorage | null, edge: string, offered: readonly string[]): void {
+  const { text, hashes } = readHashes(storage);
+  delete hashes[edge];
+  if (offered.length > 0) hashes[edge] = [...offered];
+  const kept = Object.fromEntries(Object.entries(hashes).slice(-HASHES_EDGES));
+  const json = JSON.stringify(kept);
+  try {
+    if (json !== (text ?? '{}')) storage?.setItem(HASHES_KEY, json);
+  } catch {
+    // Storage full or refused: nothing is remembered.
+  }
+}
+
+/** Where the page's sessions are connected ahead of their tickets, if the app knows how: the
+ * page's own `wss://HOST/swp`, over WSS alone when the edge's WebTransport is remembered lost,
+ * else racing WebTransport pinned to the hashes its last ticket offered; null when it remembers
+ * neither. */
+function dialAheadOf(storage: MemoryStorage | null, now: number): string | DialAhead | null {
+  const url = `${location.origin.replace('http', 'ws')}/swp`;
+  if (read(storage, now).lost[location.host] !== undefined) return url;
+  const hashes = readHashes(storage).hashes[location.host];
+  return hashes === undefined ? null : { url, webtransport: { certificate_hashes: hashes } };
+}
+
 /** A session's ticket source with the memory, and what the session tells it. */
 export interface RememberingTickets {
   readonly tickets: TicketSource;
@@ -59,8 +118,10 @@ export interface RememberingTickets {
  * lost within the hour comes without its `webtransport`; any other is as the source gave it, and
  * the transport its connection ends up on (`status`) is remembered: `wss` after a ticket that
  * offered WebTransport is a loss, `webtransport` forgets one. A ticket that offered none teaches
- * nothing. Its `dialAhead` (the library's `TicketSource`'s) is the page's own `wss://HOST/swp` when
- * the session will be WSS alone as it starts: the page's edge is remembered lost.
+ * nothing. Each ticket's certificate hashes are remembered for its edge (`HASHES_KEY`), as the
+ * edge offered them. Its `dialAhead` (the library's `TicketSource`'s) is the page's own
+ * `wss://HOST/swp`, as the session starts: over WSS alone when the page's edge is remembered lost,
+ * with the hashes remembered for it otherwise (`dialAheadOf`).
  */
 export function rememberingTickets(
   tickets: TicketSource,
@@ -80,11 +141,12 @@ export function rememberingTickets(
       } catch {
         return ticket;
       }
+      keepHashes(storage, edge, ticket.webtransport?.certificate_hashes ?? []);
       if (!ticket.webtransport?.certificate_hashes.length) return ticket;
       if (read(storage, now()).lost[edge] !== undefined) return { ...ticket, webtransport: null };
       raced = edge;
       return ticket;
-    }, { dialAhead: read(storage, now()).lost[location.host] !== undefined ? `${location.origin.replace('http', 'ws')}/swp` : null }),
+    }, { dialAhead: dialAheadOf(storage, now()) }),
     status: (status, transport) => {
       if (raced === null || transport === null || status !== 'open') return;
       const edge = raced;

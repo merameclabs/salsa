@@ -82,6 +82,12 @@ a stream of its own, so a desktop's display and video can't hold up the rest.
 - **The main stream** is the first bidirectional stream the client opens, right after the session
   is ready. It carries the frames of channels 0–15, both ways, in the order a WebSocket would
   carry them. The client's first frame on it is `Hello`.
+- **The early `Challenge`'s stream:** a session whose request asked for its `Challenge` ahead of
+  `Hello` (`?challenge=early`, §7) gets it on a unidirectional stream of the server's, opened as
+  the request is answered: one whole frame of channel 0, the `Challenge`, and the stream's end.
+  The main stream is the client's to open, so the server can't say it there first. It is the main
+  stream's first message by another way: a client takes it as such, takes one such stream a
+  session, and refuses any other frame of a channel below 16 on a unidirectional stream.
 - **Bulk streams:** each channel from 16 up (today `display/0`, 16, and `video/0`, 17) travels on
   a unidirectional stream of its own, which its sender opens at the channel's first frame. All of
   the channel's frames go on it, in order, and nothing else does, but for channel 17's frame
@@ -173,6 +179,10 @@ a stream of its own, so a desktop's display and video can't hold up the rest.
   ticket, goes on the winner alone. Nothing switches transport in the middle of a connection,
   and a resume may come over the other one. (Salsa's app offers no WebTransport for an hour to an
   edge whose WebTransport lost its last race in that browser: its tickets come without the hashes.)
+  A host that knows where its tickets go, and the hashes they will offer, may have the session
+  connect while its ticket is asked (the library's `dialAhead`): nothing is sent on such a
+  connection until its ticket has come and names the same URL and hashes; otherwise it is closed
+  unused. Salsa's app does, with the hashes of the edge's last ticket in that browser.
 
 ## 4. Channels
 
@@ -1248,7 +1258,9 @@ the same over a WebSocket and over a WebTransport session (§3a), on whose main 
   4. **The ticket is spent.** A ticket at the wrong endpoint (a `view` ticket on `/swp`, any
      other on `/swp/live`) is refused now, as in step 3 (`endpoint`), and so is a ticket on the
      wrong side of the origin rule above (`embed_origin`): it is spent, and gets no
-     `Challenge`. Otherwise the server sends **`Challenge{nonce}`**: 32 fresh random bytes.
+     `Challenge`. Otherwise the server sends **`Challenge{nonce}`**: 32 fresh random bytes
+     (unless the connection's `Challenge` went ahead of its `Hello`, below: its nonce is the
+     connection's, and no other is sent).
   5. **The client's next control message is `Proof{signature}`:** an ECDSA P-256 signature with
      SHA-256, 64 bytes r ‖ s (IEEE P1363, as WebCrypto returns it), by the ticket's key, over the
      **PoP input**. It is UTF-8, with `\n` between the lines and none at the end:
@@ -1275,6 +1287,25 @@ the same over a WebSocket and over a WebTransport session (§3a), on whose main 
   so it handles the attachment once the proof has passed, and answers it after `Welcome`; behind a
   proof that fails, nothing more is read. The browser does so, saving the round trip to `Welcome`
   before its session opens.
+- **The `Challenge` ahead of `Hello`.** A connection whose request has `challenge=early` in its
+  query (`/swp?challenge=early`, over WSS or WebTransport) is sent its `Challenge{nonce}` as soon
+  as it stands, before the client has sent anything: over WSS as the connection's first message,
+  over WebTransport on a stream of its own (§3a). The nonce is what step 4's is: 32 fresh random
+  bytes, made by the edge for this connection, and never used for another. The client sends
+  `Hello`, and its `Proof` over that nonce and its attachment right behind, without waiting for a
+  word: one round trip to `Welcome` and the attachment's answer rather than two. Everything else
+  is as above, in the same order: the version, the ticket's checks, the ticket spent, and the
+  proof checked against the PoP input of this connection's nonce, ticket, edge and transport; the
+  server sends no second `Challenge`. What the proof shows is unchanged: the key's holder signed
+  this connection's nonce after the edge made it. The nonce says nothing of a ticket: it is sent
+  before one is shown, and a ticket that fails its checks is refused as ever.
+  - A client asks only if it takes the `Challenge` whenever it comes, before or after its `Hello`.
+    Any other value of the parameter, or none, is the handshake above. An edge that doesn't know
+    the parameter ignores it, and its `Challenge` follows `Hello`.
+  - A server that shares its store with other nodes reads the `Hello` first, as it must to know
+    whose the connection is (`reliability-and-scale.md`, "Several nodes"), and its `Challenge`
+    follows it, from the node that holds the connection.
+  - Salsa's browser client asks, on every session's connection (a live view's doesn't).
 - **The first-frame deadline:** `Welcome` must go out within the deadline (default 5 s,
   `salsa serve --first-frame-timeout MS`), whether `Hello` or `Proof` is missing. Otherwise the
   server closes with **4008**. It runs from the WebSocket upgrade, or from the moment the

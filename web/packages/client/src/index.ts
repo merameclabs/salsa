@@ -1,7 +1,7 @@
 // @salsa/client's public entry: what an embedder imports. Its
 // declarations, and every module they reach, are the package's API report (api/client.api.d.ts).
 
-export { type PublicJwk, type Ticket, TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
+export { type DialAhead, type PublicJwk, type Ticket, TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
 export type { ClipboardFormats } from './clipboard.ts';
 export {
   type ClipboardDetail,

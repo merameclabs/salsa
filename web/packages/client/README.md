@@ -55,14 +55,26 @@ ticket (a `ticket` of at most 4,096 bytes, a `wss:` `url`, an `edge`, and `webtr
 `ticket_source` and any error that isn't a `TicketError`, at 100, 200, 400 and 800 ms, then every
 2 s; any other code ends the session.
 
-A host that knows where its tickets go can save the new connection's TLS and upgrade: give the
-source function a `dialAhead` property, a URL (`wss://AUTHORITY/swp`, as a ticket's `url`). The
-session reads it as it is made and dials that URL over WSS at each launch while the ticket is asked.
-The ticket goes on that connection when it names the same URL and the session would connect over
-WSS alone (its `transport` is `wss`, or the ticket offers no WebTransport); otherwise, or when the
-ticket takes over 2 s, the connection is closed unused. Give one only when you expect no
-WebTransport (Salsa's app gives its own `wss://HOST/swp` when it remembers the edge's WebTransport
-lost), and none otherwise.
+A host that knows where its tickets go can have the session connect while its ticket is asked, so
+that the connection's handshakes overlap the ticket's request rather than follow it: give the
+source function a `dialAhead` property. The session reads it as it is made, and at each launch
+connects there as it would with such a ticket:
+
+- a URL (`wss://AUTHORITY/swp`, as a ticket's `url`), when the tickets will offer no WebTransport
+  the session would race: it dials that URL over WSS;
+- `{url, webtransport: {certificate_hashes}}` (a `DialAhead`), when they will offer WebTransport
+  with those hashes: it races WebTransport, pinned to them, and WSS there, as it does with a ticket.
+
+The ticket goes on that connection when it names the same URL and would connect the same way (the
+same hashes, or WSS alone on both counts); otherwise, or when the ticket takes over 2 s, the
+connection is closed unused, and the ticket's own is made. Nothing is sent on it before the ticket
+comes. Salsa's app gives its own `wss://HOST/swp`: alone when it remembers that the edge's
+WebTransport lost, else with the hashes the edge's last ticket offered that browser. Give none
+when you can't tell.
+
+The session's connections ask the server for its `Challenge` ahead of `Hello` (`?challenge=early`
+on the ticket's URL), so the proof and the attachment go right behind `Hello`. A proxy in front of
+Salsa must pass the query on; one that drops it costs the open a round trip, and nothing else.
 
 ## Assets, and the host page's CSP
 

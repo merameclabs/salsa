@@ -104,9 +104,13 @@ validates each command before forwarding it.
 > `Opened` is held by the edge, its display stream going to `salsa frame` alone, until its picture
 > tells: `salsa frame` finds xrdp's log window by how its toolkit draws it (at 10, 10, its edges'
 > lines, its title bar: never by its colours, which are xrdp.ini's) and says `XrdpLog`, and the open
-> fails `auth_failed`, with no session audited; a picture more than a plain screen (`Drawn`: under
+> fails `auth_failed`, with no session audited. A picture that can't be xrdp's own opens it at
+> once (`Desktop`: xrdp's screen, with its log window or without, whole or drawn in part, is one
+> colour along the screen's top two rows and left two columns, and this picture isn't: a wallpaper,
+> a panel, a window at the edge); so does a picture more than a plain screen (`Drawn`: under
 > 95% of its whole tiles alike, where xrdp's own while it logs on is plain) with no refusal for 1 s,
-> or 20 s whatever came, opens it, and the stream kept goes to the viewers. A lean tls target opens full, as a legacy host's does: only
+> which is the wait of a desktop whose edges are one colour, and 20 s whatever came. Then the
+> stream kept goes to the viewers. A lean tls target opens full, as a legacy host's does: only
 > `salsa frame` tells the refusal.
 > `salsa rdp probe` ends `auth_failed` when its picture is that window.
 - **GFX DVC:** reassembled and ZGFX-decompressed at the gateway. ZGFX keeps about 2.5 MB of
@@ -181,8 +185,15 @@ validates each command before forwarding it.
 > - **Only the page that opened an rdp session resizes it,** 250 ms after its panel stops changing.
 >   Viewers and agents' desktops keep their size.
 > - **The answer is the next `ResetGraphics`,** or 5 s. Windows resizes in-channel; FreeRDP-based
->   servers reactivate, then send `ResetGraphics`. A layout the host didn't honour isn't sent again
->   until a new size is asked for.
+>   servers reactivate, then send `ResetGraphics`; xrdp reactivates (a Deactivate All, then its
+>   Demand Active at the new size), closes the graphics channel and opens it again, which
+>   advertises anew. A layout the host didn't honour isn't sent again until a new size is asked
+>   for: xrdp over a desktop that refuses a size answers with a reactivation at the desktop's
+>   own, which the session takes.
+> - **A reactivation is driven as a connect is:** after the server's Demand Active the client's
+>   Confirm Active, Synchronize, Control Cooperate, Request Control and Font List go in one
+>   flight, without waiting for the server. xrdp says nothing more until it has them (Windows and
+>   FreeRDP's servers send their own Synchronize first).
 > - **One monitor.** Multi-monitor stays Phase 2's (§9).
 
 ### 2.5 Licensing and identity

@@ -25,7 +25,7 @@ import {
 import { type ConnectionEvents, DIAL_AHEAD_MS, RECEIVED_HOLD_MS, SwpConnection, presentedIn, proxmoxIn, redirectIn, truncateUtf8, unreachableIn, unsupportedIn } from './connection.ts';
 import { generatePopKey } from './pop.ts';
 import type { NetState, PointerSent, PromptState, SessionState } from './protocol.ts';
-import { type Ticket, TicketError, type TicketRequest, type TicketSource } from './tickets.ts';
+import { type DialAhead, type Ticket, TicketError, type TicketRequest, type TicketSource } from './tickets.ts';
 import type { Dialers, Transport } from './transport.ts';
 
 const URL_ = 'wss://127.0.0.1:8443/swp';
@@ -1288,7 +1288,7 @@ test('each VideoFrame sends its VideoReceived at once, with the arrival on the p
 /** A connection whose tickets the test hands over one by one, over links the test plays the server
  * on: each WSS dial and each WebTransport dial is recorded, with what it was sent and whether it
  * was given up. */
-async function aheadHarness(dialAhead: string | null = null) {
+async function aheadHarness(dialAhead: string | DialAhead | null = null) {
   const waiting: ((ticket: Ticket) => void)[] = [];
   const asked: TicketRequest[] = [];
   const tickets: TicketSource = (request) => {
@@ -1463,6 +1463,102 @@ test('a connection dialed ahead that waits too long for its ticket is closed unu
   }
 });
 
+test("a dialAhead with the certificate hashes the tickets will offer races WebTransport ahead, and only the ticket that offers them goes on it", async () => {
+  const HASH_A = 'ab'.repeat(32);
+  const HASH_B = 'cd'.repeat(32);
+  const ahead: DialAhead = { url: URL_, webtransport: { certificate_hashes: [HASH_A] } };
+  const h = await aheadHarness(ahead);
+  try {
+    // The race starts as the launch does: WebTransport first, as with a ticket.
+    await h.open();
+    assert.deepEqual(h.dialed.map((d) => d.kind), ['webtransport'], 'WebTransport dialed while the ticket is asked');
+    h.dialed[0]!.open();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(h.dialed[0]!.sent.length, 0, 'nothing is sent before the ticket');
+    // The ticket offers the same hashes: Hello goes on the connection made ahead, the one dial.
+    h.answer({ webtransport: { certificate_hashes: [HASH_A] } });
+    await until(() => h.dialed[0]!.sent.length > 0, 'Hello on the WebTransport made ahead');
+    assert.equal(h.dialed[0]!.sent[0]?.type, 'Hello');
+    assert.equal(h.dialed.length, 1);
+    assert.equal(h.connection.state.transport, 'webtransport');
+    h.connection.close();
+
+    // The edge's certificate changed: the ticket offers other hashes. The connection made ahead
+    // is closed, having sent nothing, and the ticket's own race is run.
+    await h.open();
+    assert.equal(h.dialed.length, 2);
+    h.dialed[1]!.open();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    h.answer({ webtransport: { certificate_hashes: [HASH_B] } });
+    await until(() => h.dialed.length === 3, 'the ticket dials anew');
+    assert.equal(h.dialed[1]!.aborted, true, 'the one made ahead is closed');
+    assert.equal(h.dialed[1]!.sent.length, 0, 'unused');
+    assert.equal(h.dialed[2]!.kind, 'webtransport');
+    h.connection.close();
+
+    // A ticket that offers no WebTransport: WSS alone, not the race made ahead.
+    await h.open();
+    assert.equal(h.dialed.length, 4);
+    h.answer({ webtransport: null });
+    await until(() => h.dialed.length === 5, 'the ticket dials WSS');
+    assert.equal(h.dialed[3]!.aborted, true);
+    assert.equal(h.dialed[4]!.kind, 'wss');
+    h.connection.close();
+
+    // Hashes that aren't hashes, or a URL that may not be dialed: nothing ahead.
+    await h.open();
+    const before = h.dialed.length;
+    h.connection.close();
+    await h.open();
+    assert.equal(h.dialed.length, before + 1);
+  } finally {
+    h.connection.dispose();
+  }
+  for (const bad of [{ url: URL_, webtransport: { certificate_hashes: ['xyz'] } }, { url: 'ws://salsa.example/swp' }, { url: 7 }] as unknown as DialAhead[]) {
+    const none = await aheadHarness(bad);
+    try {
+      await none.open();
+      assert.equal(none.dialed.length, 0, JSON.stringify(bad));
+    } finally {
+      none.connection.dispose();
+    }
+  }
+});
+
+test("an edge's Challenge that came ahead of Hello gets its Proof and the Open right behind Hello", async () => {
+  const h = await aheadHarness(URL_);
+  try {
+    await h.open();
+    // The transport keeps what came before the connection took it, and hands it over as
+    // `onframes` is set (transport.ts): the Challenge is there before Hello goes.
+    const link = h.dialed[0]!.link;
+    let handler: Transport['onframes'] = null;
+    Object.defineProperty(link, 'onframes', {
+      get: () => handler,
+      set: (next: Transport['onframes']) => {
+        const first = handler === null;
+        handler = next;
+        if (first) next?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Challenge', nonce: new Uint8Array(32).fill(7) }) }], false);
+      },
+    });
+    // Each write on the transport, by the control messages it carried.
+    const writes: string[][] = [];
+    const send = link.send.bind(link);
+    link.send = (bytes) => {
+      writes.push(decodeFrames(bytes).filter((f) => f.channel === 0).map((f) => decodeControl(f.payload).type));
+      send(bytes);
+    };
+    h.dialed[0]!.open();
+    h.answer();
+    await until(() => h.dialed[0]!.sent.some((m) => m.type === 'Open'), 'the Open');
+    assert.deepEqual(h.dialed[0]!.sent.map((m) => m.type), ['Hello', 'Proof', 'Open'], "the handshake's order, with no word from the edge awaited");
+    // One write: on a link that loses packets, each of three was one more to lose.
+    assert.deepEqual(writes, [['Hello', 'Proof', 'Open']]);
+  } finally {
+    h.connection.dispose();
+  }
+});
+
 test("the host's dialAhead is dialed at each launch, a resume's too", async () => {
   const h = await aheadHarness(URL_);
   try {
@@ -1473,6 +1569,8 @@ test("the host's dialAhead is dialed at each launch, a resume's too", async () =
     await until(() => h.dialed[0]!.sent.length > 0, 'Hello on it');
     h.dialed[0]!.link.onframes?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Challenge', nonce: new Uint8Array(32) }) }], false);
     await until(() => h.dialed[0]!.sent.some((m) => m.type === 'Open'), 'the Open');
+    // A Challenge that follows Hello (an edge that sends none ahead): Hello went at once, alone.
+    assert.deepEqual(h.dialed[0]!.sent.map((m) => m.type), ['Hello', 'Proof', 'Open']);
     h.dialed[0]!.link.onframes?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Welcome', version: 1, connection_id: 'c-1', server_version: 't', heartbeat_ms: 1000 }) }], false);
     h.dialed[0]!.link.onframes?.([{ channel: 0, flags: 0, payload: encodeControl({ type: 'Opened', session_id: 's-1', channel: 16, viewer_id: 'v-1' }) }], false);
     // Dropped: the resume's launch dials ahead too, and its ticket goes on that connection.

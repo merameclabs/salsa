@@ -8,17 +8,25 @@
 //!   for the viewers. No one is told of the session, and nothing is audited.
 //! - **A refusal** (`XrdpLog`) ends the open `auth_failed`, as an NLA target's refused CredSSP
 //!   does: the opener, or the agent, hears it, and the audit records no session.
-//! - **The open** goes on [`SETTLE`] after the host drew its desktop with no refusal, or [`MOST`]
-//!   after `Opened` whatever came: a host that draws nothing yet opens as it did. Then the kept
-//!   stream goes to the viewers, in order. *Drew* is `salsa frame`'s [`FromFrame::Drawn`], a
-//!   picture first more than a plain screen: xrdp's own, while it logs on, is plain (0.10's with a
-//!   stray pixel). Its log window is drawn at once (and its `XrdpLog` comes before the `Done` of the
-//!   picture that has it), well within `SETTLE` of a first part of it that counts as drawn.
+//! - **The open** goes on at once when the picture can't be xrdp's own (`salsa frame`'s
+//!   [`FromFrame::Desktop`]): xrdp's screen, with its log window or without, is one colour along
+//!   the screen's top and left edges, and a picture that isn't is a desktop the host drew for an
+//!   account it signed in. Most desktops are told so by their first picture (a wallpaper, a
+//!   panel), and their open waits for nothing.
+//! - **Otherwise** it goes on [`SETTLE`] after the host drew its desktop with no refusal, or
+//!   [`MOST`] after `Opened` whatever came: a host that draws nothing yet opens as it did. *Drew*
+//!   is `salsa frame`'s [`FromFrame::Drawn`], a picture first more than a plain screen: xrdp's
+//!   own, while it logs on, is plain (0.10's with a stray pixel). Its log window is drawn at once
+//!   (and its `XrdpLog` comes before the `Done` of the picture that has it), well within `SETTLE`
+//!   of a first part of it that counts as drawn: that part alone can't be told from a desktop
+//!   whose edges are one colour, which is what the wait is for.
+//! - **Then** the kept stream goes to the viewers, in order.
 //! - **A lean target's** sessions open full ([`super::open_served`]), as a legacy host's do: only
 //!   `salsa frame` tells the refusal. A lean session, had one been made, isn't held.
 //!
 //! [`FromFrame::XrdpLog`]: salsa_ipc::frame::FromFrame::XrdpLog
 //! [`FromFrame::Drawn`]: salsa_ipc::frame::FromFrame::Drawn
+//! [`FromFrame::Desktop`]: salsa_ipc::frame::FromFrame::Desktop
 
 use std::time::Duration;
 
@@ -45,6 +53,8 @@ pub(crate) struct SignIn {
     opened: Option<Instant>,
     /// When the host drew its desktop (`salsa frame`'s `Drawn`).
     drawn: Option<Instant>,
+    /// The picture can't be xrdp's own (`salsa frame`'s `Desktop`): the open went on at it.
+    desktop: bool,
     /// The display stream since, for the viewers, and its bytes.
     kept: Vec<Vec<DisplayOut>>,
     bytes: usize,
@@ -66,6 +76,11 @@ impl SignIn {
         if self.holds() {
             self.drawn.get_or_insert(now);
         }
+    }
+
+    /// `salsa frame` said the picture can't be xrdp's own.
+    pub(crate) fn desktop(&mut self) {
+        self.desktop = true;
     }
 
     /// When the open goes on, while held.
@@ -103,6 +118,7 @@ impl HubTask {
         tracing::info!(
             waited_ms = signin.opened.map(|o| o.elapsed().as_millis()),
             drawn = signin.drawn.is_some(),
+            desktop = signin.desktop,
             "the sign-in shows no refusal"
         );
         self.adapter_opened(controller).await;

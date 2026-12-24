@@ -160,6 +160,33 @@ pub(crate) fn dev_latency(query: Option<&str>, dev: bool) -> Result<Duration, ()
     }
 }
 
+/// Whether the upgrade request's query asks for the connection's `Challenge` ahead of `Hello`:
+/// `challenge=early` (README §7). Any other value, like no parameter, asks for none.
+pub(crate) fn early_challenge(query: Option<&str>) -> bool {
+    query
+        .unwrap_or("")
+        .split('&')
+        .any(|pair| pair == "challenge=early")
+}
+
+/// A connection's nonce for its proof of possession: 32 fresh random bytes.
+fn fresh_nonce() -> [u8; 32] {
+    let mut nonce = [0u8; 32];
+    getrandom::fill(&mut nonce).expect("the OS random number generator works");
+    nonce
+}
+
+/// A `Challenge` with `nonce`, as the control channel's one frame.
+fn challenge_wire(nonce: [u8; 32]) -> Vec<u8> {
+    let mut wire = Vec::new();
+    encode_message(
+        CONTROL,
+        &ControlMessage::Challenge(Challenge { nonce }).encode(),
+        &mut wire,
+    );
+    wire
+}
+
 /// The connection's transport: a WebSocket, or a WebTransport session's streams.
 enum Socket {
     Ws(WsSocket),
@@ -870,13 +897,20 @@ pub(crate) async fn lost_to(
 /// a connection another node placed ([`crate::placement::hold`]), which its open takes; `tcp`, the
 /// handle to its own socket ([`crate::wss::Tcp`]), when it came on one; `slot`, its place among
 /// its address's unproven connections ([`crate::pre_auth`]), until `Welcome`.
+///
+/// `early`: the upgrade asked for its `Challenge` ahead of `Hello` ([`early_challenge`]). It
+/// goes out at once, as the connection's first message, when the connection is this node's
+/// whatever its `Hello` names: one the relay carried here, or one no other node could take
+/// ([`crate::placement::alone`]), which is then never carried. With other nodes in the store the
+/// `Hello` is read first, as ever, and the `Challenge` follows it: the node the connection is
+/// carried to makes the nonce.
 pub(crate) async fn run(
     mut socket: WebSocket,
     state: AppState,
     upgraded_at: Instant,
-    latency: Duration,
+    (latency, early): (Duration, bool),
     endpoint: Endpoint,
-    upgrade: Option<crate::relay::Upgrade>,
+    mut upgrade: Option<crate::relay::Upgrade>,
     (held, tcp, slot): (
         Option<crate::placement::Held>,
         Option<crate::wss::Tcp>,
@@ -888,6 +922,10 @@ pub(crate) async fn run(
     let span = tracing::info_span!("swp", conn = %id);
     let deadline = upgraded_at + state.config.first_frame_timeout;
     let mut first = None;
+    let early = early && (upgrade.is_none() || crate::placement::alone(&state).await);
+    if early {
+        upgrade = None;
+    }
     if let Some(upgrade) = upgrade {
         match tokio::time::timeout_at(deadline, socket.recv()).await {
             Ok(Some(Ok(message))) => {
@@ -922,7 +960,8 @@ pub(crate) async fn run(
         }
     }
     let socket = Socket::Ws(WsSocket::new(socket, latency, first, tcp));
-    let conn = Conn::new(state, socket, id, deadline, endpoint).unproven(slot);
+    let mut conn = Conn::new(state, socket, id, deadline, endpoint).unproven(slot);
+    conn.challenge = early.then_some(Challenged::Owed);
     crate::placement::with_held(held, conn.run())
         .instrument(span)
         .await;
@@ -932,11 +971,15 @@ pub(crate) async fn run(
 /// deadline runs from there. The main stream is the first bidirectional
 /// stream the client opens; the caller's task is one the edge's tracker counts. `slot` is the
 /// connection's place among its address's unproven ones ([`crate::pre_auth`]), until `Welcome`.
+///
+/// `early`: the session request asked for its `Challenge` ahead of `Hello`
+/// ([`early_challenge`]). The main stream is the client's to open, so the `Challenge` goes on a
+/// unidirectional stream of its own, at once: one frame of channel 0 (README §3a).
 pub(crate) async fn run_webtransport(
     session: wt::Session,
     state: AppState,
     answered_at: Instant,
-    latency: Duration,
+    (latency, early): (Duration, bool),
     path: Arc<crate::quic::QuicPath>,
     endpoint: Endpoint,
     slot: crate::pre_auth::Slot,
@@ -945,6 +988,26 @@ pub(crate) async fn run_webtransport(
     let span = tracing::info_span!("swp", conn = %id);
     async move {
         let deadline = answered_at + state.config.first_frame_timeout;
+        let nonce = early.then(fresh_nonce);
+        let _challenge = nonce.map(|nonce| {
+            let session = session.clone();
+            AbortOnDropHandle::new(tokio::spawn(async move {
+                if !latency.is_zero() {
+                    tokio::time::sleep(latency).await;
+                }
+                let sent = async {
+                    let mut stream = session.open_uni().await.map_err(|e| e.to_string())?;
+                    stream
+                        .write_chunk(challenge_wire(nonce).into())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    stream.finish().map_err(|e| e.to_string())
+                };
+                if let Err(error) = sent.await {
+                    tracing::debug!(%error, "the early Challenge's stream failed");
+                }
+            }))
+        });
         let end = tokio::select! {
             biased;
             _ = state.shutdown.cancelled() => {
@@ -957,7 +1020,8 @@ pub(crate) async fn run_webtransport(
             accepted = session.accept_bi() => match accepted {
                 Ok((send, recv)) => {
                     let socket = Socket::Streams(Box::new(Streams::new(session, send, recv, latency, path)));
-                    let conn = Conn::new(state, socket, id, deadline, endpoint).unproven(slot);
+                    let mut conn = Conn::new(state, socket, id, deadline, endpoint).unproven(slot);
+                    conn.challenge = nonce.map(Challenged::Sent);
                     return conn.run().await;
                 }
                 Err(e) => {
@@ -988,6 +1052,8 @@ struct Conn {
     first_frame_deadline: Instant,
     /// Its place among its address's unproven connections ([`crate::pre_auth`]), until `Welcome`.
     unproven: Option<crate::pre_auth::Slot>,
+    /// Its `Challenge` ahead of `Hello`, when its request asked for one: until `Hello`.
+    challenge: Option<Challenged>,
     heartbeat: Duration,
     control: Reassembler,
     terminal: Reassembler,
@@ -1019,6 +1085,14 @@ struct Conn {
     last_received: Instant,
     next_ping: Instant,
     ping_nonce: u64,
+}
+
+/// A connection's `Challenge` ahead of `Hello` ([`early_challenge`]).
+enum Challenged {
+    /// To send as the connection's first message.
+    Owed,
+    /// Sent, with this nonce: `Hello` is answered with no other.
+    Sent([u8; 32]),
 }
 
 /// The handshake.
@@ -1212,6 +1286,7 @@ impl Conn {
             endpoint,
             first_frame_deadline,
             unproven: None,
+            challenge: None,
             heartbeat: state.config.heartbeat,
             server_version: state.config.server_version.clone(),
             socket,
@@ -1260,6 +1335,15 @@ impl Conn {
     async fn drive(&mut self) -> Result<Infallible, End> {
         let shutdown = self.state.shutdown.clone();
         let moving = self.state.moving.clone();
+        // The `Challenge` ahead of `Hello`: the connection's first message.
+        if matches!(self.challenge, Some(Challenged::Owed)) {
+            let nonce = fresh_nonce();
+            self.socket
+                .send(challenge_wire(nonce))
+                .await
+                .map_err(|()| End::Gone)?;
+            self.challenge = Some(Challenged::Sent(nonce));
+        }
         loop {
             let signed_out = match &self.stage {
                 Stage::Open(Grant {
@@ -2757,7 +2841,8 @@ impl Conn {
         }
     }
 
-    /// Steps 1–4 of the handshake: `Hello`, the version, the ticket's checks, then `Challenge`.
+    /// Steps 1–4 of the handshake: `Hello`, the version, the ticket's checks, then `Challenge`
+    /// (unless the connection's went ahead of `Hello`: its nonce is the one the proof signs).
     async fn hello(&mut self, decoded: Result<ControlMessage, DecodeError>) -> Result<(), End> {
         let Hello {
             versions,
@@ -2836,8 +2921,11 @@ impl Conn {
                 })
                 .await;
         }
-        let mut nonce = [0u8; 32];
-        getrandom::fill(&mut nonce).expect("the OS random number generator works");
+        // The nonce the connection was sent ahead of `Hello`, or a fresh one, sent now.
+        let (nonce, sent) = match self.challenge.take() {
+            Some(Challenged::Sent(nonce)) => (nonce, true),
+            Some(Challenged::Owed) | None => (fresh_nonce(), false),
+        };
         let input = pop_input(
             &nonce,
             ticket.as_deref().unwrap_or_default(),
@@ -2857,6 +2945,9 @@ impl Conn {
                 video_received,
             },
         };
+        if sent {
+            return Ok(());
+        }
         self.send(&ControlMessage::Challenge(Challenge { nonce }))
             .await
     }

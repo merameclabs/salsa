@@ -115,7 +115,7 @@ impl Running {
                 Some(FromFrame::Tiles(t)) => panic!("unasked tiles: {t:?}"),
                 Some(FromFrame::Still(s)) => panic!("an unasked still: {s:?}"),
                 Some(FromFrame::XrdpLog) => panic!("an unasked xrdp log"),
-                Some(FromFrame::Drawn) => {}
+                Some(FromFrame::Drawn | FromFrame::Desktop) => {}
                 Some(FromFrame::Audit(a)) => panic!("an unasked audit sample: {a:?}"),
                 Some(FromFrame::Checkpoint(p)) => panic!("an unasked checkpoint: {}", p.len()),
                 Some(FromFrame::Greyed { inks }) => panic!("unasked greying: {inks:?}"),
@@ -158,7 +158,7 @@ impl Running {
                         .collect();
                     done.push((frame, (width, height), blank, tiles));
                 }
-                Some(FromFrame::Drawn) => {}
+                Some(FromFrame::Drawn | FromFrame::Desktop) => {}
                 m => panic!("not a Done: {m:?}"),
             }
         }
@@ -1886,7 +1886,12 @@ async fn an_observation_carries_only_its_pictures_tiles() {
                 .unwrap()
             {
                 Some(FromFrame::Observation(o)) => return o,
-                Some(FromFrame::Done { .. } | FromFrame::Reply { .. } | FromFrame::Drawn) => {}
+                Some(
+                    FromFrame::Done { .. }
+                    | FromFrame::Reply { .. }
+                    | FromFrame::Drawn
+                    | FromFrame::Desktop,
+                ) => {}
                 other => panic!("{other:?}"),
             }
         }
@@ -2071,8 +2076,9 @@ fn xrdp_picture(name: &str) -> (u16, u16, Vec<u8>) {
 }
 
 /// A tls target's sign-in: the first picture more
-/// than a plain screen is told to the edge, `Drawn`, and the first that shows xrdp's Connection
-/// Log, `XrdpLog`, each once and before its `Done`. xrdp's screen while it logs on (black, with
+/// than a plain screen is told to the edge, `Drawn`; the first that can't be xrdp's own (its
+/// edges aren't one colour), `Desktop`; and the first that shows xrdp's Connection Log,
+/// `XrdpLog`: each once and before its `Done`. xrdp's screen while it logs on (black, with
 /// 0.10's stray pixel) is plain.
 #[tokio::test]
 async fn frame_tells_the_edge_of_xrdps_log_window_once() {
@@ -2092,6 +2098,7 @@ async fn frame_tells_the_edge_of_xrdps_log_window_once() {
                 Some(FromFrame::Done { frame, .. }) => seen.push(format!("done {frame}")),
                 Some(FromFrame::XrdpLog) => seen.push("xrdp".to_owned()),
                 Some(FromFrame::Drawn) => seen.push("drawn".to_owned()),
+                Some(FromFrame::Desktop) => seen.push("desktop".to_owned()),
                 other => panic!("{other:?}"),
             }
         }
@@ -2105,10 +2112,10 @@ async fn frame_tells_the_edge_of_xrdps_log_window_once() {
     plain[at..at + 3].copy_from_slice(&[1, 80, 161]);
     f.display(&painted(1, 1, 1024, 768, &plain)).await;
     assert_eq!(until_reply(&f).await, ["done 1"]);
-    // The host's desktop: drawn, once.
+    // The host's desktop: not xrdp's own screen, told once, and no `Drawn` after it.
     let (w, h, desktop) = xrdp_picture("desktop-0.9.png");
     f.display(&painted(2, 2, w, h, &desktop)).await;
-    assert_eq!(until_reply(&f).await, ["drawn", "done 2"]);
+    assert_eq!(until_reply(&f).await, ["desktop", "done 2"]);
     f.display(&painted(3, 3, w, h, &desktop)).await;
     assert_eq!(until_reply(&f).await, ["done 3"]);
     // xrdp 0.10's refusal, then the same window again: told once, before its Done.
@@ -2117,6 +2124,23 @@ async fn frame_tells_the_edge_of_xrdps_log_window_once() {
     assert_eq!(until_reply(&f).await, ["xrdp", "done 4"]);
     f.display(&painted(5, 5, w, h, &refused)).await;
     assert_eq!(until_reply(&f).await, ["done 5"]);
+    f.edge.send(&ToFrame::Shutdown).await.unwrap();
+
+    // Another session: a picture more than plain whose edges are one colour, as the first part
+    // of xrdp's log window is, is `Drawn` and no more; the desktop after it is still told.
+    let f = start();
+    let mut part = plain.clone();
+    for y in 100..500 {
+        for x in 100..500 {
+            let at = (y * 1024 + x) * 4;
+            part[at..at + 3].copy_from_slice(&[222, 222, 222]);
+        }
+    }
+    f.display(&painted(1, 1, 1024, 768, &part)).await;
+    assert_eq!(until_reply(&f).await, ["drawn", "done 1"]);
+    let (w, h, desktop) = xrdp_picture("desktop-0.9.png");
+    f.display(&painted(2, 2, w, h, &desktop)).await;
+    assert_eq!(until_reply(&f).await, ["desktop", "done 2"]);
     f.edge.send(&ToFrame::Shutdown).await.unwrap();
 }
 

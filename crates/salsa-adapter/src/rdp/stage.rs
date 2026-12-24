@@ -5,7 +5,12 @@
 //!
 //! - **Reactivation:** after a Deactivate All, the io channel's PDUs go to IronRDP's activation
 //!   sequence until it is finalized, and other PDUs to the active stage. The graphics channel and
-//!   its state carry on.
+//!   its state carry on. The sequence is driven as a connect's is ([`reactivate`]): after each of
+//!   the server's PDUs, every step of the client's own that waits for none goes at once, so the
+//!   client's Synchronize, Control and Font List follow its Confirm Active without a word from
+//!   the server. xrdp says nothing after its Demand Active until it has them (its
+//!   `libxrdp_reset`, at every change of the desktop's size), where Windows and FreeRDP's
+//!   servers speak first.
 //! - **IronRDP's framebuffer** is 1 × 1: nothing here draws in it. The graphics pipeline's
 //!   commands go to the relay ([`super::gfx`]), and the adapter decodes nothing (D1).
 
@@ -35,6 +40,37 @@ use super::autodetect::{Autodetect, Intercepted};
 use super::clip::{self, Admit, Guard};
 use super::{connect, cursor, dvc, input};
 use crate::{Failure, fail};
+
+/// The most steps of its own a (re)activation takes after one PDU of the server's: the Confirm
+/// Active's four (Synchronize, Control Cooperate, Request Control, Font List), and room.
+const OWN_STEPS: usize = 8;
+
+/// One PDU of the server's through a reactivation's `sequence`, then every step of the client's
+/// own that waits for no PDU, as IronRDP's connector is driven at a connect (its
+/// `next_pdu_hint`: none where the client is to send). The frames to write, in order; a Confirm
+/// Active says it supports auto-reconnect, as the connect's does ([`connect::auto_reconnect_supported`]).
+pub(super) fn reactivate(
+    sequence: &mut ConnectionActivationSequence,
+    frame: &[u8],
+    at: Option<MonotonicInstant>,
+) -> ironrdp_connector::ConnectorResult<Vec<Vec<u8>>> {
+    let mut frames = Vec::new();
+    let mut buf = WriteBuf::new();
+    if sequence.step(frame, at, &mut buf)?.size().is_some() {
+        let confirm = connect::auto_reconnect_supported(buf.filled());
+        frames.push(confirm.unwrap_or_else(|| buf.filled().to_vec()));
+    }
+    for _ in 0..OWN_STEPS {
+        if sequence.next_pdu_hint().is_some() || sequence.state().is_terminal() {
+            break;
+        }
+        let mut buf = WriteBuf::new();
+        if sequence.step_no_input(&mut buf)?.size().is_some() {
+            frames.push(buf.filled().to_vec());
+        }
+    }
+    Ok(frames)
+}
 
 /// How long the graceful disconnect may take: the adapter exits within 2 s of `Shutdown`.
 const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(500);
@@ -434,16 +470,14 @@ impl Stage {
         writer: &mut Writer,
     ) -> Step<Framed> {
         let sequence = self.reactivating.as_mut().expect("reactivating");
-        let mut buf = WriteBuf::new();
-        let written = sequence.step(frame, at, &mut buf).map_err(|e| {
+        let frames = reactivate(sequence, frame, at).map_err(|e| {
             Ended::Failed(fail(
                 FailCode::TargetProtocol,
                 format!("the RDP server's reactivation: {}", e.report()),
             ))
         })?;
-        if written.size().is_some() {
-            let confirm = connect::auto_reconnect_supported(buf.filled());
-            write(writer, confirm.as_deref().unwrap_or(buf.filled())).await?;
+        for frame in &frames {
+            write(writer, frame).await?;
         }
         let mut framed = Framed {
             reactivating: true,

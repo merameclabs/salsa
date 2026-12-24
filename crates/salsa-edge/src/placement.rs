@@ -182,6 +182,17 @@ pub(crate) async fn carry_open(state: &AppState, target: &str) -> Option<crate::
     Some(crate::relay::Carry::To(node))
 }
 
+/// Whether the store has no node but this one: nothing an SWP connection's `Hello` names is
+/// then another node's, and none is carried. A store that can't be read says nothing: false.
+pub(crate) async fn alone(state: &AppState) -> bool {
+    let me = state.identity.name.clone();
+    state
+        .db
+        .run(move |s| Ok(s.nodes()?.iter().all(|n| n.name == me)))
+        .await
+        .unwrap_or(false)
+}
+
 /// The node other than this one that serves and was seen last, if any.
 pub(crate) async fn serving_node(state: &AppState) -> Option<String> {
     let me = state.identity.name.clone();

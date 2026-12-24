@@ -506,7 +506,15 @@ impl Front {
 async fn connection(incoming: quinn::Incoming, state: AppState, slot: Slot) {
     let peer = incoming.remote_address();
     let request = async {
-        let conn = incoming.await.map_err(|e| e.to_string())?;
+        // The server's HTTP/3 SETTINGS go with its handshake flight (0.5-RTT), not a round trip
+        // later once the client's Finished has come: a browser sends its session request only
+        // after it has read them. Nothing the client sends is read any sooner (the edge takes
+        // no 0-RTT data), and the SETTINGS say nothing that needs the client proven.
+        let connecting = incoming.accept().map_err(|e| e.to_string())?;
+        let conn = match connecting.into_0rtt() {
+            Ok((conn, _handshake)) => conn,
+            Err(connecting) => connecting.await.map_err(|e| e.to_string())?,
+        };
         web_transport_quinn::Request::accept(conn)
             .await
             .map_err(|e| e.to_string())
@@ -527,6 +535,7 @@ async fn connection(incoming: quinn::Incoming, state: AppState, slot: Slot) {
         },
     };
     let conn = request.conn().clone();
+    let early = crate::swp::early_challenge(request.url.query());
     match check(&state, &request) {
         Ok((latency, endpoint)) => match request.ok().await {
             // The first-frame deadline runs from here: the session request is answered.
@@ -537,7 +546,7 @@ async fn connection(incoming: quinn::Incoming, state: AppState, slot: Slot) {
                     session,
                     state,
                     Instant::now(),
-                    latency,
+                    (latency, early),
                     path,
                     endpoint,
                     slot,

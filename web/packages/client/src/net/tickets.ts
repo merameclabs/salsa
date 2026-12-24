@@ -32,12 +32,38 @@ export interface Ticket {
 }
 
 /** Asks the host for a ticket. `signal` aborts when the session closes, is disposed, or a newer
- * request replaces this one. The function's `dialAhead` property, if it has one (a string): where
- * the host expects the tickets to go (a ticket's `url`, `wss://AUTHORITY/swp`) when they'll offer no
- * WebTransport the session would race. The session dials that URL over WSS at each launch while
- * the ticket is asked; the ticket goes on that connection if it names the URL and the session would
- * dial WSS alone, and otherwise it is closed unused. */
+ * request replaces this one. The function's `dialAhead` property, if it has one (a string, or a
+ * `DialAhead`): where the host expects the tickets to go. The session connects there at each
+ * launch while the ticket is asked, as it would with such a ticket; the ticket goes on that
+ * connection if it names the same URL and the same WebTransport, and otherwise it is closed
+ * unused, having sent nothing. */
 export type TicketSource = (request: TicketRequest, signal: AbortSignal) => Promise<Ticket>;
+
+/** Where a host expects its tickets to go (a `TicketSource`'s `dialAhead`): a ticket's `url`
+ * (`wss://AUTHORITY/swp`), and its `webtransport`: the certificate hashes the tickets will offer
+ * (the session then races WebTransport and WSS there, as it does with a ticket), or null or absent
+ * when they'll offer none (it dials WSS alone). A string is the URL, with no WebTransport. */
+export interface DialAhead {
+  readonly url: string;
+  readonly webtransport?: { readonly certificate_hashes: readonly string[] } | null;
+}
+
+/** `value` as where to dial ahead: its URL as `URL` writes it, and its 64-hex hashes; null for
+ * anything else, or a URL the connection may not dial (`dialable`). */
+export function checkDialAhead(value: unknown): { url: string; hashes: string[] } | null {
+  const url = typeof value === 'string' ? value : typeof value === 'object' && value !== null ? (value as { url?: unknown }).url : null;
+  if (typeof url !== 'string') return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (!dialable(parsed)) return null;
+  const list = typeof value === 'object' && value !== null ? ((value as DialAhead).webtransport?.certificate_hashes ?? []) : [];
+  if (!Array.isArray(list) || !list.every((h): h is string => typeof h === 'string' && HASH.test(h))) return null;
+  return { url: parsed.href, hashes: [...list] };
+}
 
 /** What a ticket source throws for a refusal it can name; `code` becomes the session's error. */
 export class TicketError extends Error {

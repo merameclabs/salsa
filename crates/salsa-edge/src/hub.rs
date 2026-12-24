@@ -2985,6 +2985,16 @@ impl HubTask {
                 }
                 return None;
             }
+            Event::Frame(FromFrame::Desktop) => {
+                // Not xrdp's own screen: the host signed the account in (hub_signin).
+                if self.signin_holds() {
+                    if let Some(signin) = &mut self.signin {
+                        signin.desktop();
+                    }
+                    self.signin_open(controller).await;
+                }
+                return None;
+            }
             Event::Frame(FromFrame::Still(still)) => {
                 self.still_made(still).await;
                 return None;

@@ -873,8 +873,10 @@ unless the target's logon is Restricted Admin, hands it the password.
   its certificate against `--cert-sha256`, and only then sends the account in the Client Info PDU
   for the host's own logon. xrdp says nothing of a wrong password on the wire: it shows its
   "Connection Log" window, which Salsa recognizes, so the open fails `auth_failed` as an NLA
-  target's does. Such an open waits for the host's desktop, a second longer than an NLA target's,
-  and a lean one opens full, as on a legacy host. `salsa rdp probe`
+  target's does. Such an open waits for the host's desktop: it goes on at the first picture that
+  can't be xrdp's own screen (a wallpaper, a panel or a window at the screen's top or left edge),
+  and a second after the desktop is drawn where its edges are one plain colour, as xrdp's own
+  are. A lean one opens full, as on a legacy host. `salsa rdp probe`
   takes such a target, ends `auth_failed` on that window, and reports
   whether its host draws without the graphics pipeline (xrdp 0.9 does: its sessions are full,
   served as V; a lean target on it opens full). Such a host may draw with Bitmap Updates, or with
@@ -1073,8 +1075,12 @@ The desktop fills the session panel at the screen's own pixels, and follows the 
 - **It follows:** a moment (250 ms) after a resize of the window ends, the page asks again, and the
   adapter asks the host on RDP's Display Control channel (MS-RDPEDISP), one change at a time; so
   do full screen, leaving it, and a move to a screen of another ratio. Windows resizes in-channel;
-  FreeRDP's shadow server reactivates first. While a desktop follows a shrinking window the panel
-  scrolls for a moment.
+  FreeRDP's shadow server reactivates first; xrdp reactivates and opens its graphics channel
+  anew. While a desktop follows a shrinking window the panel scrolls for a moment.
+- **A host that sets the size itself:** xrdp in front of a desktop that can't change its size
+  (an X server that refuses a new one) sets the session to the desktop's own size, as it opens
+  and at each size the page asks for. The session takes that size, and the panel shows it as it
+  shows any desktop that isn't the panel's size.
 - **Hosts that can't:** a host without the Display Control channel keeps its size, and the panel
   scrolls, or shows black around it.
 - **VNC:** a vnc desktop follows the panel too, in CSS pixels at 100% (an X desktop doesn't apply a
