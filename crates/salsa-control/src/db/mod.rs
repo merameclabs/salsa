@@ -521,6 +521,21 @@ impl Connection {
         }
     }
 
+    /// SQLite's `PRAGMA data_version`: a number that changes whenever a connection other than
+    /// this one, in this process or any other, commits a change to the database, and at no other
+    /// time. It reads the database's own change counter (in WAL mode, the write-ahead log's
+    /// shared index), so it is exact and costs no read of a table. `None` on Postgres, which
+    /// has no such counter.
+    pub fn data_version(&self) -> Result<Option<i64>> {
+        match &self.inner {
+            Inner::Sqlite(conn) => Ok(Some(
+                conn.prepare_cached("PRAGMA data_version")?
+                    .query_row([], |r| r.get(0))?,
+            )),
+            Inner::Postgres(_) => Ok(None),
+        }
+    }
+
     /// How long a call waits for another connection's write lock from here on.
     pub fn busy_timeout(&self, timeout: Duration) -> Result<()> {
         match &self.inner {
