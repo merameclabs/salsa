@@ -45,6 +45,8 @@ impl HubTask {
             .find(|(_, s)| {
                 self.full_primary(s)
                     && s.asked == Egress::Passthrough
+                    // One whose link was no LAN's at its open stays on V until it is one.
+                    && (!s.far || self.lan_on_v())
                     && s.conn.is_some()
                     && s.visibility == Visibility::Visible
                     && s.v()

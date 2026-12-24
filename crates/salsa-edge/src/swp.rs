@@ -1078,6 +1078,13 @@ struct Conn {
     asked_video: salsa_proto::video::VideoCodecs,
     /// Its `Hello.video_received`: each attachment's link has it.
     video_received: bool,
+    /// Its `Hello.exact`, likewise.
+    exact: bool,
+    /// Its link is a LAN's: it came from this machine, or its handshake's round trip (its
+    /// `Challenge` to its `Proof`) took no more than [`hub::LAN_HANDSHAKE`].
+    lan: bool,
+    /// When its `Challenge` went.
+    challenged: Option<Instant>,
     /// A lean rdp open's target, name and address, while it opens (xrdp hosts): an open that
     /// fails because its host draws without the graphics pipeline records that, so that its next
     /// sessions open full.
@@ -1116,6 +1123,7 @@ struct Offered {
     client_mode: ClientMode,
     user_agent: Option<String>,
     video_received: bool,
+    exact: bool,
 }
 
 /// What the connection's ticket grants: its principal, and one attachment.
@@ -1226,6 +1234,7 @@ impl Pending {
         audio: Option<salsa_proto::control::AudioCodec>,
         name: String,
         video_received: bool,
+        exact: bool,
         video: salsa_proto::video::VideoCodecs,
     ) -> (Self, Link) {
         let (tx, events) = mpsc::unbounded_channel();
@@ -1242,6 +1251,7 @@ impl Pending {
             unlisted: false,
             owner: false,
             video_received,
+            exact,
             video,
         };
         (
@@ -1306,6 +1316,9 @@ impl Conn {
             asked_pack: false,
             asked_video: salsa_proto::video::VideoCodecs::LEGACY,
             video_received: false,
+            exact: false,
+            lan: false,
+            challenged: None,
             last_received: Instant::now(),
             next_ping: Instant::now(),
             ping_nonce: 0,
@@ -1314,6 +1327,8 @@ impl Conn {
 
     /// The connection holding `slot` until `Welcome`.
     fn unproven(mut self, slot: crate::pre_auth::Slot) -> Self {
+        // A connection from this machine is on a LAN, whatever its handshake took.
+        self.lan = slot.ip().is_loopback();
         self.unproven = Some(slot);
         self
     }
@@ -1854,6 +1869,7 @@ impl Conn {
             audio,
             name,
             self.video_received,
+            self.exact,
             self.asked_video,
         );
         pending.pack = self.asked_pack;
@@ -2009,6 +2025,15 @@ impl Conn {
             }
             _ => None,
         };
+        // A `full` rdp session over a link that is no LAN's: V in passthrough's place.
+        let far = hub::far_link(
+            target.kind == TargetKind::Rdp,
+            egress,
+            lean,
+            self.lan,
+            hub::session_codec(self.asked_video).is_some(),
+        );
+        let egress = if far { Egress::V } else { egress };
         self.lean_opening = lean.then(|| {
             (
                 target.name.clone(),
@@ -2109,6 +2134,7 @@ impl Conn {
                 frame_draws: server_h264 || profile != salsa_ipc::GfxProfile::Video,
                 // A vnc opener that asked for passthrough returns to it on a LAN (Tight's JPEG).
                 asked: open.egress.unwrap_or_default(),
+                far,
                 lean,
                 lean_for_room,
                 epochs,
@@ -2850,6 +2876,7 @@ impl Conn {
             user_agent,
             ticket,
             video_received,
+            exact,
         } = match decoded {
             Ok(ControlMessage::Hello(hello)) => hello,
             Ok(other) => {
@@ -2943,11 +2970,13 @@ impl Conn {
                 client_mode,
                 user_agent,
                 video_received,
+                exact,
             },
         };
         if sent {
             return Ok(());
         }
+        self.challenged = Some(Instant::now());
         self.send(&ControlMessage::Challenge(Challenge { nonce }))
             .await
     }
@@ -2963,6 +2992,9 @@ impl Conn {
         else {
             unreachable!("a Proof is awaited only after Challenge");
         };
+        if (self.challenged.take()).is_some_and(|at| at.elapsed() <= hub::LAN_HANDSHAKE) {
+            self.lan = true;
+        }
         let proved = match decoded {
             Ok(ControlMessage::Proof(Proof { signature })) => {
                 ticket.jwk.verifies(input.as_bytes(), &signature)
@@ -3002,6 +3034,7 @@ impl Conn {
             "SWP connection open"
         );
         self.video_received = offered.video_received;
+        self.exact = offered.exact;
         self.stage = Stage::Open(Grant {
             key: ticket.jwk.thumbprint(),
             principal: ticket.principal,

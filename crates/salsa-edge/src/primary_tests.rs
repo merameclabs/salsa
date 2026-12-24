@@ -174,6 +174,7 @@ pub(super) async fn encode_key(played: &PlayedHub, n: u64) {
     played
         .events
         .send(Event::Encode(FromEncode::Frame {
+            coded: None,
             rung: salsa_ipc::encode::Rung::Native,
             frame: n,
             source: 1,
@@ -193,6 +194,7 @@ pub(super) async fn encode_delta(played: &PlayedHub, n: u64) {
     played
         .events
         .send(Event::Encode(FromEncode::Frame {
+            coded: None,
             rung: salsa_ipc::encode::Rung::Native,
             frame: n,
             source: 1,
@@ -1000,6 +1002,7 @@ async fn lost_restarts_or_ends_the_picture() {
     played
         .events
         .send(Event::Encode(FromEncode::Frame {
+            coded: None,
             rung: salsa_ipc::encode::Rung::Native,
             frame: 4,
             source: 1,

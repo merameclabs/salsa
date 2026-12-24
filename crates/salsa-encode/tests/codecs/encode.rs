@@ -269,7 +269,18 @@ impl Running {
     }
 
     /// The encoder's next message by `until`, with when it came; none if none came by then.
+    /// The next message, but a `Settled`: the rung's word that nothing is left to sharpen, which
+    /// only [`Running::collect_settled`] keeps.
     async fn recv(&self, until: Option<Instant>) -> Option<(FromEncode, Instant)> {
+        loop {
+            let got = self.recv_all(until).await?;
+            if !matches!(got.0, FromEncode::Settled { .. }) {
+                return Some(got);
+            }
+        }
+    }
+
+    async fn recv_all(&self, until: Option<Instant>) -> Option<(FromEncode, Instant)> {
         let mut from = self.from.lock().await;
         let m = match until {
             Some(until) => tokio::time::timeout_at(until, from.recv()).await.ok()?,
@@ -282,10 +293,16 @@ impl Running {
         self.next_at().await.0
     }
 
+    /// The next message, but a `Settled` (the rung's word that nothing is left to sharpen:
+    /// [`Running::collect`] keeps those).
     async fn next_at(&self) -> (FromEncode, Instant) {
-        self.recv(Some(Instant::now() + WAIT))
-            .await
-            .expect("a message in time")
+        let until = Instant::now() + WAIT;
+        loop {
+            let got = self.recv(Some(until)).await.expect("a message in time");
+            if !matches!(got.0, FromEncode::Settled { .. }) {
+                return got;
+            }
+        }
     }
 
     /// The next access unit: (frame, source, key, refine, size), with the time it came.
@@ -296,7 +313,13 @@ impl Running {
 
     /// Nothing from the encoder for `d`.
     async fn quiet(&self, d: Duration) -> bool {
-        self.recv(Some(Instant::now() + d)).await.is_none()
+        let until = Instant::now() + d;
+        loop {
+            match self.recv(Some(until)).await {
+                Some((FromEncode::Settled { .. }, _)) => {}
+                other => return other.is_none(),
+            }
+        }
     }
 
     /// The stats, from a `Query`'s `Reply`; what comes before the reply is dropped.
@@ -314,6 +337,7 @@ impl Running {
                 FromEncode::Reply { id: 5, json } => {
                     return (serde_json::from_str(&json).unwrap(), before);
                 }
+                FromEncode::Settled { .. } => {}
                 other => before.push(other),
             }
         }
@@ -710,6 +734,7 @@ async fn encode_makes_key_frames_and_refines() {
         refine: false,
         data,
         droppable: _,
+        coded: _,
     } = e.next().await
     else {
         panic!("expected the first IDR");
@@ -944,12 +969,121 @@ async fn encode_caps_access_units() {
     assert_eq!(stats["qp_floor"], 0, "{stats}");
 }
 
+/// An AV1 access unit of a one-layer stream says what it codes (`Frame.coded`), and decodes
+/// everywhere else to what the one before it does: the same samples, but for the decoder's
+/// deblocking of a few block edges, which moves a sample there by a level (under 1% of them,
+/// none by more than 2). A page that draws only those parts shows what one that draws every
+/// frame whole shows, to within that. A key frame names nothing (it is the whole
+/// picture). And once a picture is out and has nothing left to sharpen, the rung says it is
+/// settled, once, after its last access unit.
+#[tokio::test(start_paused = true)]
+async fn an_access_unit_names_what_it_codes_and_the_rung_says_when_it_is_settled() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let e = start().await;
+    start_rungs(&e, &[(Rung::Native, Level::Full)]).await;
+    let (w, h) = (320u16, 240u16);
+    let mut px = moving(w, h, 0);
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    let mut got = e.collect_settled(Duration::from_secs(4)).await;
+    // A small change, and its own refinement.
+    let rect = Rect {
+        x: 100,
+        y: 120,
+        width: 40,
+        height: 20,
+    };
+    for y in rect.y..rect.y + rect.height {
+        for x in rect.x..rect.x + rect.width {
+            let i = (usize::from(y) * usize::from(w) + usize::from(x)) * 4;
+            px[i..i + 3].copy_from_slice(&[(x * 5) as u8, (y * 9) as u8, 200]);
+        }
+    }
+    fd_write(&fd, &px);
+    e.picture(2, vec![rect]).await;
+    got.extend(e.collect_settled(Duration::from_secs(4)).await);
+
+    let native = aus(&got, Rung::Native);
+    assert!(native[0].key && native[0].coded.is_none(), "{:?}", native[0]);
+    let second = native.iter().position(|a| a.source == 2).expect("the change");
+    assert!(second >= 2, "the first picture was refined: {second}");
+    let mut decoder = Decoder::new();
+    let mut before: Option<Decoded> = None;
+    let mut parts = 0;
+    for (i, a) in native.iter().enumerate() {
+        let shown = decoder.decode(&a.data).unwrap().expect("a picture");
+        if let (Some(coded), Some(before)) = (&a.coded, &before) {
+            parts += 1;
+            assert!(!coded.is_empty() && coded.len() <= 64, "access unit {i}");
+            let inside = |x: usize, y: usize| {
+                coded.iter().any(|r| {
+                    (usize::from(r.x)..usize::from(r.x + r.width)).contains(&x)
+                        && (usize::from(r.y)..usize::from(r.y + r.height)).contains(&y)
+                })
+            };
+            let (mut outside, mut moved) = (0u32, 0u32);
+            for y in 0..usize::from(h) {
+                for x in 0..usize::from(w) {
+                    if inside(x, y) {
+                        continue;
+                    }
+                    let (l, c) = (y * shown.width + x, y / 2 * (shown.width / 2) + x / 2);
+                    let now = [shown.y[l], shown.u[c], shown.v[c]];
+                    let was = [before.y[l], before.u[c], before.v[c]];
+                    let off = (0..3).map(|k| now[k].abs_diff(was[k])).max().unwrap();
+                    assert!(
+                        off <= 2,
+                        "access unit {i} at ({x}, {y}), outside {coded:?}: {now:?} after {was:?}"
+                    );
+                    outside += 1;
+                    moved += u32::from(off > 0);
+                }
+            }
+            assert!(
+                moved * 100 < outside.max(1),
+                "access unit {i}: {moved} of {outside} samples outside {coded:?} moved"
+            );
+        }
+        before = Some(shown);
+    }
+    assert!(parts >= 2, "access units that say what they code: {parts}");
+    // The change's own access unit codes the superblocks around it, not the picture.
+    let coded = native[second].coded.as_ref().expect("the change says what it codes");
+    let area: u32 = coded.iter().map(|r| u32::from(r.width) * u32::from(r.height)).sum();
+    // (The four superblocks its blocks are in, and a ring of blocks around them.)
+    assert!(area <= 160 * 160, "{coded:?}");
+    assert!(
+        coded.iter().any(|r| r.x <= rect.x && r.y <= rect.y),
+        "{coded:?}"
+    );
+    // Settled, once after each picture's last access unit, with its display frame.
+    let settled: Vec<(usize, u64)> = (got.iter().enumerate())
+        .filter_map(|(i, o)| match o {
+            Out::Settled(Rung::Native, source) => Some((i, *source)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(settled.iter().map(|s| s.1).collect::<Vec<_>>(), [1, 2], "{settled:?}");
+    let last_of = |source: u64| {
+        (got.iter())
+            .rposition(|o| matches!(o, Out::Au(a) if a.source == source))
+            .unwrap()
+    };
+    assert!(settled[0].0 > last_of(1) && settled[0].0 < last_of(2));
+    assert!(settled[1].0 > last_of(2));
+}
+
 /// One message from the encoder in the rung tests: a `Config` or an access unit, with when it
 /// came (the paused clock's time).
 #[derive(Debug)]
 enum Out {
     Config(Rung, (u16, u16), (u16, u16)),
     Au(Au),
+    /// `Settled`: the rung, and the display frame its picture shows.
+    Settled(Rung, u64),
 }
 
 #[derive(Debug, Clone)]
@@ -963,15 +1097,24 @@ struct Au {
     droppable: bool,
     refine: bool,
     data: Vec<u8>,
+    /// What it codes, where its encoder was told.
+    coded: Option<Vec<Rect>>,
     at: Instant,
 }
 
 impl Running {
-    /// Everything the encoder sends within `d`, replies to queries left out.
+    /// Everything the encoder sends within `d`, replies to queries and `Settled`s left out.
     async fn collect(&self, d: Duration) -> Vec<Out> {
+        let mut out = self.collect_settled(d).await;
+        out.retain(|o| !matches!(o, Out::Settled(..)));
+        out
+    }
+
+    /// [`Running::collect`], and the `Settled`s.
+    async fn collect_settled(&self, d: Duration) -> Vec<Out> {
         let until = Instant::now() + d;
         let mut out = Vec::new();
-        while let Some((m, at)) = self.recv(Some(until)).await {
+        while let Some((m, at)) = self.recv_all(Some(until)).await {
             match m {
                 FromEncode::Config {
                     rung,
@@ -994,6 +1137,7 @@ impl Running {
                     refine,
                     data,
                     droppable,
+                    coded,
                 } => out.push(Out::Au(Au {
                     rung,
                     frame,
@@ -1003,8 +1147,10 @@ impl Running {
                     droppable,
                     refine,
                     data,
+                    coded,
                     at,
                 })),
+                FromEncode::Settled { rung, source } => out.push(Out::Settled(rung, source)),
                 FromEncode::Reply { .. } => {}
             }
         }

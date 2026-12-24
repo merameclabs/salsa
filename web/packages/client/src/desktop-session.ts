@@ -907,8 +907,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#view.keyMode(choice?.mode === 'physical' ? 'scancode' : 'keysym');
     const size = request === null ? {} : { size: [request.width, request.height] as [number, number], scale: request.scale };
     const keyboard = choice?.layout ? { keyboard: choice.layout } : {};
-    // A desktop asks for passthrough in desktop mode, unless the host asked for one.
-    const asked = openEgress(this.#asked, await this.#inDesktopMode(), await this.#egress);
+    // An rdp desktop asks for passthrough in desktop mode, unless the host asked for an egress.
+    const asked = openEgress(this.#asked, await this.#inDesktopMode(), await this.#egress, protocol);
     if (attach !== undefined && !this.current(attach)) return;
     // An rdp target's sound: the worker asks for it if the page can play it.
     await this.#askAudio();

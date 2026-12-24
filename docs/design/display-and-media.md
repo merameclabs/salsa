@@ -490,7 +490,11 @@ primary on a LAN gets self-contained rects. Every other viewer gets V.
 >   size the rect's) before it passes it on. `salsa frame` decodes it (`jpeg-decoder`) for V, the
 >   recording's picture, stills and agents' observations; the page decodes it in its display
 >   worker (`createImageBitmap`), holding the messages after it until it is drawn, in order.
-> - **The primary:** a page in desktop mode asks a vnc `Open` for passthrough. It is served V,
+> - **The primary:** a vnc `Open` asks for V by default: the gateway's AV1 is a fraction of
+>   Tight's JPEG's bytes on a LAN too (measured against Apache Guacamole on a LAN, Tight's JPEG
+>   was 2.3 times its bytes on a scroll, a drag and a video), and a still screen comes exact over
+>   it (§7.2, "Exact"). A host that asks for passthrough (`?egress=passthrough`) gets what
+>   follows. It is served V,
 >   and returns to passthrough at a forced `Epoch` (the adapter's refresh) as a `full` rdp
 >   primary does, but only once its V link is a LAN's: the native rung's least access-unit
 >   round trip is at most 5 ms (`LAN_TRIP`). There it follows an rdp primary's rules (away lapses
@@ -659,6 +663,41 @@ input away from encoder state.
 >   release build without it.
 > - **Not built:** a VP9 encoder (libvpx), for browsers that decode no AV1 (Safari on a device
 >   with no hardware AV1 decoder: §8.1). The wire and the web client's probe have `vp9` already.
+
+> **Exact: a still screen's own pixels over the video** (`salsa-edge`'s `hub_exact.rs`,
+> `salsa-frame`'s `exact.rs`, the page's display worker).
+> - **Why:** a video's picture of a still screen is as sharp as its codec makes it, and that is
+>   not the screen. AV1 here is 4:2:0: colour at half the resolution, so thin strokes of
+>   saturated colour (red or blue text on black) stay soft at any quantizer. A screen of such
+>   text measured 26 dB against the target's framebuffer once settled, 11% of its pixels exact;
+>   the same screen through a gateway that sends lossless images measured 52 dB and 99.9%.
+> - **What the encoder says:** each access unit of a one-layer AV1 stream names what it codes
+>   (`FromEncode::Frame`'s `coded`, SWP's `VideoFrame.coded`): the blocks libaom was told to
+>   code and each one's neighbours, as rects, since the decoder's loop filters reach from a
+>   coded block's edge into the skipped one beside it. Everywhere else it decodes to what the
+>   access unit before it does, to within a level in under 1% of the samples (deblocking at a
+>   few block edges; a test decodes both and compares them). And a rung
+>   says when its picture is out and has nothing left to sharpen (`FromEncode::Settled`).
+> - **What the page does:** it draws only what a frame codes, so what its canvas shows elsewhere
+>   stays; and it draws an `Exact` part, a PNG, over the video's picture at its place, after
+>   every frame that came before it and before every one that came after.
+> - **What the hub does:** it keeps what the native rung's viewer doesn't show exactly (what
+>   was coded since it last did; everything after a key frame), and once the rung is settled
+>   asks `salsa frame` for those parts of its picture (`ToFrame::Exact`). `salsa frame` answers
+>   with PNGs of the rows of 64 × 64 tiles they touch, leaving out a tile of more than 1,024
+>   colours: a photograph's, which a PNG doesn't shrink and the video shows as well as a person
+>   sees. Each ask has a budget of 100 ms of the link's rate (the rate control's target), and
+>   the next waits that long: a 1 Mbit/s link carries a screen of text in a second or two, in
+>   parts, and an access unit never queues behind one. A part that touches what an access unit
+>   coded since the ask is not sent, and stays stale. And what an access unit coded within the
+>   last 700 ms is asked for only once it has been left alone that long: a key typed, or a
+>   cursor's blink, is no exact part of its own (an exact part for every key made typing seven
+>   times the video's bytes), and the text beside a blinking cursor comes exact all the same.
+>   (A refinement's access units don't count: the screen didn't change.)
+> - **Who gets it:** the one viewer on the native rung, over V, whose client says it takes them
+>   (`Hello.exact`), while its page is visible and the stream's picture is the surface's size.
+>   Watchers (the layered watch rung, whose encoder isn't told what to code), NVENC's and an
+>   `h264` build's H.264 streams, and the recording get the video alone.
 
 > **Why AV1: measurements.** Encoders were compared on synthetic desktop scenes at 1280 × 800,
 > at real-time settings, against OpenH264 (Constrained Baseline, as Salsa configured it).
@@ -898,6 +937,23 @@ Firefox can't measure it.
 >   again with the display processes (§3, "Built").
 
 ### 7.3 Transitions
+
+> **Built: V from the open on a link that is no LAN's** (`salsa-edge`'s `hub.rs`, `far_link`).
+> Passthrough relays the host's stream as the host makes it. A link that can't carry it queues
+> it, and the deficit rule below takes 3 s to see that: measured beside Apache Guacamole on a
+> 5 Mbit/s link with 150 ms of round trip, the picture shown was 1.5 s old and froze for 2.4 s;
+> on 1 Mbit/s it was 5.6 s old. So a `full` rdp session's opener that asks for passthrough is
+> served V when its link is no LAN's, and returns to passthrough (the V → passthrough rules
+> below) only once its V link is one (`LAN_TRIP`, as a vnc opener's that asked for passthrough).
+> - **A LAN, at the open:** the connection came from the gateway's own machine, or its
+>   handshake's round trip (`Challenge` to `Proof`, which is a round trip and a signature) took
+>   12 ms or less (`LAN_HANDSHAKE`).
+> - **Not:** a `lean` session (it has no `salsa frame` to make a video from), an opener whose
+>   browser decodes none of the server's video, and a LAN, where the host's own codecs are
+>   exact always and cost the gateway nothing.
+> - **A tls target's held `Opened`** (§2, the sign-in a host's picture tells): no rung starts
+>   until the open goes on. A page takes no video of a session it hasn't heard opened, and over
+>   WSS it ended the connection on the first access unit.
 
 - **Passthrough → V:**
   - **Triggers:**

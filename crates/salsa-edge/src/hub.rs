@@ -330,6 +330,8 @@ pub(crate) struct Link {
     /// (`Hello.video_received`): the native rung's rate control holds it from its first access
     /// unit ([`rate::RateControl::sent`]).
     pub(crate) video_received: bool,
+    /// Its client draws a `VideoFrame`'s `coded` parts alone and takes `Exact` (`Hello.exact`).
+    pub(crate) exact: bool,
     /// The codecs its client decodes the gateway's video with (`video` on its `Open`, `Join` or
     /// `Resume`; [`VideoCodecs::LEGACY`] without it): a slot whose session's V is none of them
     /// is served rects or stills instead ([`viewable`]).
@@ -1112,6 +1114,21 @@ pub(crate) fn open_served(
     Ok((egress, lean))
 }
 
+/// The longest a connection's handshake may take (its `Challenge` to its `Proof`: a round trip
+/// and a signature) on a LAN.
+pub(crate) const LAN_HANDSHAKE: Duration = Duration::from_millis(12);
+
+/// Whether a `full` rdp session's opener that asked for passthrough is served V instead: its
+/// link is no LAN's (`lan`), and it decodes the server's video (`decodes`). Passthrough relays the
+/// host's stream as the host makes it: a link that can't carry that queues it, and the picture
+/// is seconds old before the hub sees the shortfall ([`crate::degraded`]). The gateway's video
+/// is paced to the link from its first access unit, is a fraction of the bytes on a link where
+/// bytes are short, and a still screen comes exact over it ([`exact`]). On a LAN the host's own
+/// codecs are exact always and cost the gateway nothing, so passthrough stays there.
+pub(crate) fn far_link(rdp: bool, egress: Egress, lean: bool, lan: bool, decodes: bool) -> bool {
+    rdp && egress == Egress::Passthrough && !lean && !lan && decodes
+}
+
 /// Whether a person's open served `egress` may run lean: an rdp open served passthrough whose
 /// sessions don't need `salsa frame` (`full`). A lean target's runs lean ([`open_served`]); a
 /// `full` one's, where the frame budget has no place and `[budget] lean_launch` allows it.
@@ -1543,6 +1560,10 @@ pub(crate) struct Spawn {
     /// The egress the `Open` asked for: a vnc opener that asked for passthrough is served V,
     /// and returns to passthrough on a LAN (Tight's JPEG, [`hub_link`]).
     pub(crate) asked: Egress,
+    /// The opener's link was no LAN's at its open ([`far_link`]): a `full` rdp session's opener
+    /// that asked for passthrough is served V, and returns to passthrough only once its V link
+    /// is a LAN's.
+    pub(crate) far: bool,
     /// A lean session: its adapter alone, viewed by its opener alone.
     pub(crate) lean: bool,
     /// Whether it is lean for want of a place in the frame budget, its target's class `full`:
@@ -1675,6 +1696,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
         number,
     );
     opener.asked = spawn.asked;
+    opener.far = spawn.far;
     hub.slots = HashMap::from([(controller.clone(), opener)]);
     hub.video.codecs = Some((spawn.video, spawn.broker));
     hub.encoder_changed();
@@ -2088,6 +2110,8 @@ struct Slot {
     /// The egress its last `Open`, `Join` or `Resume` asked for, before what it was served: an
     /// opener that asked for passthrough and is on V returns to it at an `Epoch`.
     asked: Egress,
+    /// Its link was no LAN's at its open (`Spawn::far`): it returns only once its V link is one.
+    far: bool,
     /// Its number in the session, from 1 in the order the hub made its slots:
     /// kept across resumes.
     number: u64,
@@ -2166,6 +2190,7 @@ impl Slot {
             primary: (desktop && egress == Egress::Passthrough).then(|| Box::new(Primary::new())),
             visibility: Visibility::Visible,
             asked: egress,
+            far: false,
             number,
             behind: false,
             owes_still: None,
@@ -2273,6 +2298,8 @@ struct Video {
     /// encodes it); `None`, the server's first choice: an agent's desktop, which no opener's
     /// browser decides.
     codec: Option<VideoCodec>,
+    /// The native rung's viewer's exact picture ([`exact`]).
+    exact: exact::ExactState,
     /// The codec its own `salsa encode` makes them in, and the one the GPU broker would
     /// ([`broker_codec`]; `None`: it may not take the session).
     codecs: Option<(VideoCodec, Option<VideoCodec>)>,
@@ -2997,6 +3024,12 @@ impl HubTask {
             }
             Event::Frame(FromFrame::Still(still)) => {
                 self.still_made(still).await;
+                return None;
+            }
+            Event::Frame(FromFrame::Exact {
+                id, parts, left, ..
+            }) => {
+                self.exact_made(id, parts, left).await;
                 return None;
             }
             Event::Frame(FromFrame::Greyed { inks }) => {
@@ -5003,6 +5036,7 @@ impl HubTask {
         let degraded = self.degraded_json(now);
         // An rdp session's profile, null for others.
         let profile = self.profile.map(GfxProfile::name);
+        let exact = self.exact_json();
         // The pointer's datagrams, and the sound sent.
         let input = self.hub.input.json();
         let audio_viewers = self
@@ -5036,6 +5070,7 @@ impl HubTask {
                         "frame": process(frame.ok().and_then(Result::ok).flatten()),
                         "encode": process(encode.ok().and_then(Result::ok).flatten()),
                         "gateway_ms": gateway,
+                        "exact": exact,
                         "viewers": viewers,
                         "class": class,
                         "promotion": promotion,
@@ -5192,6 +5227,9 @@ pub(crate) mod video;
 
 #[path = "hub_rate.rs"]
 pub(crate) mod rate;
+
+#[path = "hub_exact.rs"]
+pub(crate) mod exact;
 
 #[path = "hub_link.rs"]
 pub(crate) mod link;

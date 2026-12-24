@@ -62,6 +62,7 @@ async fn rung_au_of(played: &PlayedHub, rung: Rung, n: u64, au: Au, len: usize) 
     played
         .events
         .send(Event::Encode(FromEncode::Frame {
+            coded: None,
             rung,
             frame: n,
             source: 1,
@@ -155,6 +156,7 @@ pub(super) fn v_of(events: &[ConnEvent]) -> Vec<V> {
                 VideoMessage::VideoConfig(_) => V::Config,
                 VideoMessage::VideoFrame(f) => V::Frame(f.frame, f.key),
                 VideoMessage::Still(s) => V::Still(s.reason, s.source),
+                VideoMessage::Exact(_) => continue,
             });
         }
     }
@@ -1539,6 +1541,7 @@ async fn native_au(played: &PlayedHub, n: u64, len: usize) {
     played
         .events
         .send(Event::Encode(FromEncode::Frame {
+            coded: None,
             rung: Rung::Native,
             frame: n,
             source: 1,
@@ -2238,4 +2241,250 @@ async fn an_rdp_opener_on_v_bounds_autodetect_by_its_rung() {
         );
         assert!(bound < 2 * 16_000, "the rate came down: {links:?}");
     }
+}
+
+/// The `Exact` asks the hub sent `salsa frame` since the last call: each one's id, rects (`None`,
+/// the whole picture) and budget.
+fn exact_asks(played: &mut PlayedHub) -> Vec<(u64, Option<Vec<salsa_ipc::picture::Rect>>, u32)> {
+    let mut out = Vec::new();
+    if let Some(rx) = played.frame.as_mut() {
+        while let Ok(m) = rx.try_recv() {
+            if let ToFrame::Exact {
+                id, rects, budget, ..
+            } = m
+            {
+                out.push((id, rects, budget));
+            }
+        }
+    }
+    out
+}
+
+/// The `Exact` parts a connection was sent: each one's place.
+fn exact_of(events: &[ConnEvent]) -> Vec<(u16, u16, u16, u16)> {
+    let mut out = Vec::new();
+    for e in events {
+        let ConnEvent::Desktop(messages, _) = e else {
+            continue;
+        };
+        for (channel, m) in messages {
+            if let (true, Ok(VideoMessage::Exact(e))) = (*channel == VIDEO, VideoMessage::decode(m))
+            {
+                out.push((e.x, e.y, e.width, e.height));
+            }
+        }
+    }
+    out
+}
+
+/// A still screen's pixels over the video (`hub_exact.rs`). The native rung's viewer, whose
+/// client says it takes them, is sent `salsa frame`'s exact parts once `salsa encode` says the
+/// rung is settled and what is stale has been left alone for 700 ms (a key typed or a cursor's
+/// blink is no exact part of its own): first the whole picture, then what later access units
+/// coded; a part an
+/// access unit crossed is not sent and is asked for again; what the budget left is asked for
+/// once the sent bytes have had their time; and a client that doesn't say so is asked for
+/// nothing.
+#[tokio::test(start_paused = true)]
+async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let settled = |played: &PlayedHub| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Encode(FromEncode::Settled {
+                    rung: Rung::Native,
+                    source: 1,
+                }))
+                .await
+                .unwrap();
+        }
+    };
+    let coded_au = |played: &PlayedHub, n: u64, coded: Option<Vec<Rect>>| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Encode(FromEncode::Frame {
+                    rung: Rung::Native,
+                    frame: n,
+                    source: 1,
+                    key: false,
+                    layer: 0,
+                    droppable: false,
+                    refine: false,
+                    data: vec![0, 0, 0, 1, 0x41, 0x88],
+                    coded,
+                }))
+                .await
+                .unwrap();
+        }
+    };
+    let answer = |played: &PlayedHub, id: u64, parts: Vec<Rect>, left: Vec<Rect>| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Frame(FromFrame::Exact {
+                    id,
+                    source: 1,
+                    parts: parts.into_iter().map(|r| (r, vec![0x89, b'P'])).collect(),
+                    left,
+                }))
+                .await
+                .unwrap();
+        }
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    opener.take();
+    assert!(
+        exact_asks(&mut played).is_empty(),
+        "nothing before the rung is settled"
+    );
+
+    // Settled: the whole picture is asked for, within a budget, once the key frame has been
+    // left alone for long enough (a screen still changing is asked for nothing).
+    settled(&played).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "not at once");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let (id, rects, budget) = asks[0].clone();
+    assert_eq!(rects, None, "everything is stale after a key frame");
+    assert!((4 * 1024..=256 * 1024).contains(&budget), "{budget}");
+    // The answer's parts go to the viewer, and what the budget left is asked for next.
+    answer(
+        &played,
+        id,
+        vec![rect(0, 0, 64, 32)],
+        vec![rect(0, 32, 64, 32)],
+    )
+    .await;
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(0, 0, 64, 32)]);
+    tokio::time::advance(Duration::from_millis(200)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![rect(0, 32, 64, 32)]));
+    answer(&played, asks[0].0, vec![rect(0, 32, 64, 32)], Vec::new()).await;
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(0, 32, 64, 32)]);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "nothing is stale");
+
+    // A refinement is no change of the screen's: what it coded is asked for as soon as the rung
+    // is settled, with no wait.
+    (played.events)
+        .send(Event::Encode(FromEncode::Frame {
+            rung: Rung::Native,
+            frame: 2,
+            source: 1,
+            key: false,
+            layer: 0,
+            droppable: false,
+            refine: true,
+            data: vec![0, 0, 0, 1, 0x41, 0x88],
+            coded: Some(vec![rect(64, 0, 64, 64)]),
+        }))
+        .await
+        .unwrap();
+    settled(&played).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![rect(64, 0, 64, 64)]));
+    answer(&played, asks[0].0, vec![rect(64, 0, 64, 64)], Vec::new()).await;
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(64, 0, 64, 64)]);
+
+    // An access unit that says what it codes: that alone is stale, once the rung settles again.
+    coded_au(&played, 3, Some(vec![rect(16, 16, 32, 16)])).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "the screen moved");
+    settled(&played).await;
+    settle(&played.hub).await;
+    assert!(
+        exact_asks(&mut played).is_empty(),
+        "what was just coded may be coded again"
+    );
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks[0].1, Some(vec![rect(16, 16, 32, 16)]), "{asks:?}");
+    // An access unit crosses the answer: the part it touches isn't sent, and is asked for again
+    // with what the access unit coded.
+    coded_au(&played, 4, Some(vec![rect(0, 0, 16, 16)])).await;
+    settle(&played.hub).await;
+    answer(&played, asks[0].0, vec![rect(0, 0, 64, 64)], Vec::new()).await;
+    settle(&played.hub).await;
+    assert!(
+        exact_of(&opener.take()).is_empty(),
+        "a part older than the video's picture"
+    );
+    settled(&played).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(
+        asks.last().map(|a| a.1.clone()),
+        Some(Some(vec![rect(0, 0, 16, 16), rect(0, 0, 64, 64)])),
+        "{asks:?}"
+    );
+    let stats = video_stats(&mut played).await;
+    assert_eq!(stats["exact"]["crossed"], 1, "{stats}");
+    assert_eq!(stats["exact"]["parts"], 3, "{stats}");
+
+    // A client that doesn't say it takes them is asked for nothing.
+    let (mut plain, link) = Conn::new();
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settled(&played).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty());
+    assert!(exact_of(&plain.take()).is_empty());
+}
+
+/// A `full` rdp session's opener that asked for passthrough is served V when its link is no
+/// LAN's and its browser decodes the server's video; a lean session, a LAN, a browser that
+/// decodes none of it, a vnc session and any other egress are as they were.
+#[test]
+fn a_far_rdp_opener_is_served_v_in_passthrough_s_place() {
+    assert!(far_link(true, Egress::Passthrough, false, false, true));
+    assert!(
+        !far_link(true, Egress::Passthrough, false, true, true),
+        "a LAN"
+    );
+    assert!(
+        !far_link(true, Egress::Passthrough, true, false, true),
+        "lean"
+    );
+    assert!(
+        !far_link(true, Egress::Passthrough, false, false, false),
+        "no codec"
+    );
+    assert!(
+        !far_link(false, Egress::Passthrough, false, false, true),
+        "vnc"
+    );
+    for egress in [Egress::V, Egress::Rects, Egress::Stills] {
+        assert!(!far_link(true, egress, false, false, true), "{egress:?}");
+    }
+    assert!(LAN_HANDSHAKE >= 2 * super::link::LAN_TRIP);
 }

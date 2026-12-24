@@ -8,8 +8,8 @@ import { type Desktop, type Vnc, desktopFor, env, x11, xEnv, xwdRgb } from './de
 // The GPU encode broker, on the e2e setup's `broker` server, whose `[gpu]` is the
 // software stand-in: people's desktops there are encoded by `salsa broker` instead of a `salsa
 // encode` of their own, as BT.601 at limited range (NVENC's conversion), which V's VideoConfig says
-// and the page's decoder honours. The openers ask for V (`?egress=v`): on the loopback, a LAN, a
-// vnc open's default moves to passthrough a moment in, which the broker doesn't encode.
+// and the page's decoder honours. The openers ask for V (`?egress=v`), which is a vnc open's
+// default too.
 
 test.use({ viewport: { width: 1400, height: 1300 } });
 

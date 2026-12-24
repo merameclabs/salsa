@@ -2382,6 +2382,48 @@ fn vnc_agent_session_never_asks_for_jpeg() {
     assert!(matches!(s.outcome(), Outcome::Protocol(_)));
 }
 
+/// A JPEG may be larger than its rect's pixels: a rect a few rows high is mostly the padding of
+/// its 16 × 16 units, it carries its tables whatever its size, and at a high quality it spends
+/// more than a byte a sample. TigerVNC
+/// sends such rects (1000 × 6 in 24,487 bytes, 480 × 3 in 9,381), which once ended the session
+/// as a protocol violation. They pass on as they came.
+#[test]
+fn rfb_tight_takes_a_thin_jpeg_larger_than_its_pixels() {
+    for (w, h, len) in [(1000u16, 6u16, 24_487usize), (480, 3, 9_381)] {
+        // A JPEG of the rect, as long as TigerVNC's was: a comment segment after its SOI makes
+        // up the bytes (the adapter reads a JPEG's frame header, and passes the rest on).
+        let base = jpeg_of(w, h);
+        let pad = len - base.len() - 4;
+        let mut jpeg = base[..2].to_vec();
+        jpeg.extend([0xFF, 0xFE]);
+        jpeg.extend(((pad + 2) as u16).to_be_bytes());
+        jpeg.extend(std::iter::repeat_n(0x20, pad));
+        jpeg.extend_from_slice(&base[2..]);
+        assert_eq!(jpeg.len(), len);
+        let raw = u64::from(w) * u64::from(h) * 3;
+        assert!(
+            jpeg.len() as u64 > super::tight::max_compressed(raw),
+            "{w} × {h}: more than its pixels and deflate's overhead"
+        );
+        assert!(jpeg.len() as u64 <= super::tight::max_jpeg(u64::from(w), u64::from(h)));
+        let mut s = start(1024, 48, None);
+        s.opened(1024, 48);
+        s.send(Event::Jpeg(true));
+        assert_eq!(s.server.message().0, 2);
+        s.server
+            .write(&update(&[tight_jpeg_with(0, 0, w, h, &jpeg)]));
+        let frame = s.next_frame();
+        let codecs = tiles(&frame);
+        assert_eq!(codecs.len(), 1, "{w} × {h}: {frame:?}");
+        assert_eq!(codecs[0].codec, CODEC_JPEG);
+        assert_eq!(codecs[0].payload, jpeg, "as the server sent it");
+    }
+    // The bound is the padded size's, and a Tight length's at most.
+    assert_eq!(super::tight::max_jpeg(16, 8), 16 * 16 * 24 + 4096);
+    assert_eq!(super::tight::max_jpeg(480, 3), 480 * 16 * 24 + 4096);
+    assert_eq!(super::tight::max_jpeg(4096, 2160), super::tight::MAX_LENGTH);
+}
+
 /// A JPEG in a session that asked for it is checked before anything of it is forwarded: its
 /// size is its rect's, its frame one the decoders take (SOF0 to SOF2 of 8 bits, 1 or 3
 /// components), its length within what its rect's pixels can take.
@@ -2396,7 +2438,7 @@ fn rfb_rejects_malformed_tight_jpeg() {
     };
     let mut huge = header(0, 0, 16, 8, 7);
     huge.push(0x90);
-    huge.extend(compact(16 * 8 * 3 + 16 * 8 * 3 / 16 + 4097));
+    huge.extend(compact(super::tight::max_jpeg(16, 8) as usize + 1));
     let cases: Vec<(&str, Vec<u8>)> = vec![
         (
             "a JPEG wider than its rect",

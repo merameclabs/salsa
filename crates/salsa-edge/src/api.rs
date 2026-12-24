@@ -3413,6 +3413,7 @@ mod tests {
                 video: crate::hub::ENCODERS[0],
                 broker: Some(crate::hub::ENCODERS[0]),
                 frame_draws: true,
+                far: false,
             },
             crate::hub::Link {
                 events,
@@ -3425,6 +3426,7 @@ mod tests {
                 unlisted: false,
                 owner: false,
                 video_received: false,
+                exact: false,
                 video: salsa_proto::video::VideoCodecs::ALL,
             },
         )

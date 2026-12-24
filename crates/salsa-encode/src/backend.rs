@@ -126,6 +126,13 @@ pub trait Picture {
     /// is an IDR.
     fn drop_encoder(&mut self);
 
+    /// The parts of the picture its last access unit codes, where its encoder was told which:
+    /// everywhere else that access unit decodes to what the one before it does. `None`: the
+    /// whole picture, or an encoder that isn't told.
+    fn coded(&mut self) -> Option<Vec<salsa_ipc::picture::Rect>> {
+        None
+    }
+
     /// Encodes the picture as it is now, making the encoder from `settings` first if it has none:
     /// an IDR if `key`, or if the encoder decides to. None if it produced nothing.
     fn encode(
@@ -284,6 +291,8 @@ pub struct SoftwarePicture {
     blocks: bool,
     /// The band the next access unit, a refinement, sharpens ([`Picture::band`]).
     band: Option<Vec<bool>>,
+    /// The parts of the picture the last access unit codes ([`Picture::coded`]).
+    coded: Option<Vec<salsa_ipc::picture::Rect>>,
 }
 
 impl SoftwarePicture {
@@ -395,6 +404,7 @@ impl Backend for Software {
             // The native rung's stream has one layer.
             blocks: self.codec == VideoCodec::Av1 && rung == Rung::Native,
             band: None,
+            coded: None,
         })
     }
 
@@ -478,6 +488,7 @@ impl Picture for SoftwarePicture {
         // of what changed, or else what was damaged since the last access unit (the rest of
         // what changed waits for its refinement).
         let band = self.band.take().filter(|_| !key);
+        self.coded = None;
         if let (true, Some(Coder::Av1(av1)), Some(shown)) =
             (self.blocks, self.coder.as_mut(), self.shown.as_ref())
         {
@@ -487,6 +498,7 @@ impl Picture for SoftwarePicture {
                 (None, _) => Some(shown.fresh()),
             };
             av1.active(blocks).map_err(StreamError::Encoder)?;
+            self.coded = blocks.and_then(|b| shown.coded(b, salsa_ipc::encode::MAX_CODED));
         }
         let input = match self.shown.as_mut() {
             Some(shown) if !key && self.coder.is_some() => shown.input(&self.i420),
@@ -501,6 +513,10 @@ impl Picture for SoftwarePicture {
             }
         }
         Ok(au)
+    }
+
+    fn coded(&mut self) -> Option<Vec<salsa_ipc::picture::Rect>> {
+        self.coded.take()
     }
 
     fn model(&self) -> crate::cbr::Model {

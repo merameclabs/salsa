@@ -439,6 +439,7 @@ impl Slot {
             unlisted,
             owner: false,
             video_received: false,
+            exact: false,
             video: salsa_proto::video::VideoCodecs::ALL,
         };
         let mut slot = Self::new(

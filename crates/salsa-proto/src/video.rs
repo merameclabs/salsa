@@ -14,6 +14,7 @@ pub mod msg_type {
     pub const VIDEO_CONFIG: u64 = 1;
     pub const VIDEO_FRAME: u64 = 2;
     pub const STILL: u64 = 3;
+    pub const EXACT: u64 = 4;
 }
 
 /// The largest `VideoConfig.width` and `height`, as a display surface's.
@@ -99,6 +100,43 @@ pub struct VideoFrame {
     /// Tag 5, optional, at least 1: a droppable access unit on a frame stream of its own (README
     /// §3a): the frame it follows, which a client decodes it right after or not at all.
     pub after: Option<u64>,
+    /// Tag 6, optional: the parts of the picture this access unit codes, 1 to [`MAX_CODED`]
+    /// rects of picture pixels (x, y, width, height; each side at least 1). Everywhere else it
+    /// decodes to what the access unit before it does, so a client that drew that one draws
+    /// these alone, and what it drew of an `Exact` elsewhere stays. Without it: the whole
+    /// picture.
+    pub coded: Option<Vec<[u16; 4]>>,
+}
+
+/// The most rects a [`VideoFrame`]'s `coded` names.
+pub const MAX_CODED: usize = 64;
+
+/// A part of the desktop's picture as it is, pixel for pixel: a PNG of `width` × `height` at
+/// (`x`, `y`) of the surface, drawn over the video's picture there. Sent while the screen is
+/// still, to a viewer whose `Open` or `Resume` said `exact`, on a stream whose picture is the
+/// surface's size; the video goes on from its own picture, and a later `VideoFrame` draws over it
+/// where it is `coded`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Exact {
+    /// Tags 1 to 4: the part, each side 1–[`MAX_VIDEO_SIDE`].
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+    /// Tag 5: a PNG of that size, 8 bits, RGB, non-empty.
+    pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for Exact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Exact")
+            .field("x", &self.x)
+            .field("y", &self.y)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("data_len", &self.data.len())
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for VideoFrame {
@@ -110,6 +148,7 @@ impl std::fmt::Debug for VideoFrame {
             .field("refine", &self.refine)
             .field("data_len", &self.data.len())
             .field("after", &self.after)
+            .field("coded", &self.coded)
             .finish()
     }
 }
@@ -204,6 +243,7 @@ pub enum VideoMessage {
     VideoConfig(VideoConfig),
     VideoFrame(VideoFrame),
     Still(Still),
+    Exact(Exact),
 }
 
 impl VideoMessage {
@@ -212,6 +252,7 @@ impl VideoMessage {
             Self::VideoConfig(_) => msg_type::VIDEO_CONFIG,
             Self::VideoFrame(_) => msg_type::VIDEO_FRAME,
             Self::Still(_) => msg_type::STILL,
+            Self::Exact(_) => msg_type::EXACT,
         }
     }
 
@@ -221,6 +262,7 @@ impl VideoMessage {
             Self::VideoConfig(_) => "VideoConfig",
             Self::VideoFrame(_) => "VideoFrame",
             Self::Still(_) => "Still",
+            Self::Exact(_) => "Exact",
         }
     }
 
@@ -246,6 +288,19 @@ impl VideoMessage {
                 if let Some(after) = f.after {
                     w.uint(5, after);
                 }
+                if let Some(coded) = &f.coded {
+                    let packed: Vec<u8> = (coded.iter().flatten())
+                        .flat_map(|side| side.to_be_bytes())
+                        .collect();
+                    w.bytes(6, &packed);
+                }
+            }
+            Self::Exact(e) => {
+                w.uint(1, e.x.into())
+                    .uint(2, e.y.into())
+                    .uint(3, e.width.into())
+                    .uint(4, e.height.into())
+                    .bytes(5, &e.data);
             }
             Self::Still(s) => {
                 w.uint(1, s.source)
@@ -306,6 +361,7 @@ impl VideoMessage {
             msg_type::VIDEO_FRAME => {
                 let (mut frame, mut key, mut refine, mut data) = (None, None, None, None);
                 let mut after = None;
+                let mut coded = None;
                 for field in fields {
                     let (tag, raw) = field?;
                     match tag {
@@ -319,6 +375,20 @@ impl VideoMessage {
                             message::bytes(raw)
                         })?,
                         5 => put(&mut after, raw, message::positive)?,
+                        6 => put(&mut coded, raw, |raw| {
+                            let packed = message::bytes(raw)?;
+                            let (eights, rest) = packed.as_chunks::<8>();
+                            let rects: Vec<[u16; 4]> = eights
+                                .iter()
+                                .map(|r| [0, 2, 4, 6].map(|i| u16::from_be_bytes([r[i], r[i + 1]])))
+                                .collect();
+                            let whole = rest.is_empty();
+                            let sized = rects.iter().all(|r| r[2] >= 1 && r[3] >= 1);
+                            if !whole || !sized || !(1..=MAX_CODED).contains(&rects.len()) {
+                                return Err(DecodeError::InvalidValue);
+                            }
+                            Ok(rects)
+                        })?,
                         _ => {}
                     }
                 }
@@ -328,6 +398,7 @@ impl VideoMessage {
                     refine: required(refine)?,
                     data: required(data)?,
                     after,
+                    coded,
                 }))
             }
             msg_type::STILL => {
@@ -369,6 +440,39 @@ impl VideoMessage {
                     return Err(DecodeError::InvalidValue);
                 }
                 Ok(Self::Still(still))
+            }
+            msg_type::EXACT => {
+                let (mut x, mut y, mut width, mut height, mut data) =
+                    (None, None, None, None, None);
+                let place = |raw: &[u8]| -> Result<u16, DecodeError> {
+                    u16::try_from(message::uint(raw)?)
+                        .ok()
+                        .filter(|v| *v < MAX_VIDEO_SIDE)
+                        .ok_or(DecodeError::InvalidValue)
+                };
+                for field in fields {
+                    let (tag, raw) = field?;
+                    match tag {
+                        1 => put(&mut x, raw, place)?,
+                        2 => put(&mut y, raw, place)?,
+                        3 => put(&mut width, raw, side)?,
+                        4 => put(&mut height, raw, side)?,
+                        5 => put(&mut data, raw, |raw| {
+                            if raw.is_empty() {
+                                return Err(DecodeError::InvalidValue);
+                            }
+                            message::bytes(raw)
+                        })?,
+                        _ => {}
+                    }
+                }
+                Ok(Self::Exact(Exact {
+                    x: required(x)?,
+                    y: required(y)?,
+                    width: required(width)?,
+                    height: required(height)?,
+                    data: required(data)?,
+                }))
             }
             _ => Err(DecodeError::UnknownMessageType),
         }
@@ -653,6 +757,7 @@ mod tests {
             refine: false,
             data: vec![0xAB; 3],
             after: None,
+            coded: None,
         });
         assert!(format!("{f:?}").contains("data_len: 3"));
     }

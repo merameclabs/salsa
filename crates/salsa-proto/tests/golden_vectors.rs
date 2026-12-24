@@ -288,8 +288,19 @@ fn video_json(m: &VideoMessage) -> Value {
             if let Some(after) = f.after {
                 v["after"] = json!(after);
             }
+            // What it codes, when it says.
+            if let Some(coded) = &f.coded {
+                v["coded"] = json!(coded);
+            }
             v
         }
+        VideoMessage::Exact(e) => json!({
+            "x": e.x,
+            "y": e.y,
+            "width": e.width,
+            "height": e.height,
+            "data": hex(&e.data),
+        }),
         VideoMessage::Still(s) => json!({
             "source": s.source,
             "width": s.width,
@@ -385,6 +396,7 @@ fn control_json(m: &ControlMessage) -> Value {
             user_agent,
             ticket,
             video_received,
+            exact,
         }) => {
             let mut v = json!({"versions": versions, "client_mode": client_mode.as_str()});
             if let Some(ua) = user_agent {
@@ -395,6 +407,9 @@ fn control_json(m: &ControlMessage) -> Value {
             }
             if *video_received {
                 v["video_received"] = json!(true);
+            }
+            if *exact {
+                v["exact"] = json!(true);
             }
             v
         }

@@ -93,6 +93,10 @@ pub struct Hello {
     /// attachment with its `VideoReceived`, so the
     /// server's rate control may wait for them from the attachment's first access unit.
     pub video_received: bool,
+    /// Tag 6, a bool, optional, false when absent: the client draws a `VideoFrame`'s `coded`
+    /// parts alone and takes `Exact` (README §6c), so the server may send a still screen's
+    /// pixels as they are over the video.
+    pub exact: bool,
 }
 
 /// Never prints the ticket.
@@ -104,6 +108,7 @@ impl std::fmt::Debug for Hello {
             .field("user_agent", &self.user_agent)
             .field("ticket", &self.ticket.as_ref().map(|_| "…"))
             .field("video_received", &self.video_received)
+            .field("exact", &self.exact)
             .finish()
     }
 }
@@ -817,6 +822,9 @@ impl ControlMessage {
                 if h.video_received {
                     w.bool(5, true);
                 }
+                if h.exact {
+                    w.bool(6, true);
+                }
             }
             Self::Welcome(m) => {
                 w.uint(1, m.version)
@@ -1027,6 +1035,7 @@ impl ControlMessage {
             msg_type::HELLO => {
                 let (mut versions, mut mode, mut ua, mut ticket) = (None, None, None, None);
                 let mut video_received = None;
+                let mut exact = None;
                 for field in fields {
                     let (tag, raw) = field?;
                     match tag {
@@ -1056,6 +1065,7 @@ impl ControlMessage {
                             Ok(s)
                         })?,
                         5 => put(&mut video_received, raw, message::bool)?,
+                        6 => put(&mut exact, raw, message::bool)?,
                         _ => {}
                     }
                 }
@@ -1065,6 +1075,7 @@ impl ControlMessage {
                     user_agent: ua,
                     ticket,
                     video_received: video_received.unwrap_or(false),
+                    exact: exact.unwrap_or(false),
                 }))
             }
             msg_type::WELCOME => {

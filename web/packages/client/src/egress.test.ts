@@ -101,14 +101,19 @@ test('?egress=stills asks a Join or Resume for stills, and an Open for V', async
   }
 });
 
-test('a vnc open asks for passthrough in desktop mode too, which the gateway serves on a LAN', async () => {
+test('a vnc open asks for V in desktop mode too, and for passthrough when the host asks', async () => {
   const h = host(true);
   const fallback = await chooseEgress(egressParam(''), () => canDecodeH264(h.host));
-  // An open asks the same whatever its target: the gateway serves a vnc opener V until its link
-  // is a LAN's, then passthrough with Tight's JPEG.
+  // The gateway's video on every link: Tight's JPEG, which passthrough relays on a LAN, is several
+  // times its bytes, and a still screen comes exact over the video.
+  assert.equal(openEgress(egressParam(''), true, fallback, 'vnc'), 'v');
+  assert.equal(openEgress(egressParam(''), false, fallback, 'vnc'), 'v');
+  // An rdp open's default is its host's own codecs.
+  assert.equal(openEgress(egressParam(''), true, fallback, 'rdp'), 'passthrough');
   assert.equal(openEgress(egressParam(''), true, fallback), 'passthrough');
-  assert.equal(openEgress(egressParam(''), false, fallback), 'v');
-  assert.equal(openEgress(egressParam('?egress=v'), true, await chooseEgress(egressParam('?egress=v'), () => canDecodeH264(h.host))), 'v');
+  const asked = egressParam('?egress=passthrough');
+  assert.equal(openEgress(asked, true, await chooseEgress(asked, () => canDecodeH264(h.host)), 'vnc'), 'passthrough');
+  assert.equal(openEgress(egressParam('?egress=v'), true, await chooseEgress(egressParam('?egress=v'), () => canDecodeH264(h.host)), 'vnc'), 'v');
 });
 
 test("a browser that can't decode the gateway's video asks for rects", async () => {

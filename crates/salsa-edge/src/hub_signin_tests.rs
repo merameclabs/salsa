@@ -210,6 +210,33 @@ async fn a_picture_that_may_be_xrdps_own_still_waits_for_its_refusal() {
     assert!(!audited(&state).await.contains(&"session.opened".to_owned()));
 }
 
+/// An opener over V (a `full` rdp session's on a link that is no LAN's) gets no video behind a
+/// held `Opened`: its rung starts when the open goes on, not before, since a page takes no video
+/// of a session it hasn't heard opened.
+#[tokio::test(start_paused = true)]
+async fn a_held_open_starts_no_rung_before_it_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut conn, link) = Conn::new();
+    let (mut played, _controller, _frame_rx) =
+        tls_desktop(state.audit.clone(), Egress::V, link, false);
+    send(&played, Event::Message(FromAdapter::Opened)).await;
+    display(&played, &start()).await;
+    done(&played, 1).await;
+    let started = |sent: &[ToEncode]| sent.iter().any(|m| matches!(m, ToEncode::Start { .. }));
+    assert!(!started(&played.encoded()), "no rung behind a held Opened");
+    assert!(take(&mut conn).is_empty());
+    send(&played, Event::Frame(FromFrame::Drawn)).await;
+    tokio::time::sleep(SETTLE + Duration::from_millis(10)).await;
+    settle(&played.hub).await;
+    let events = take(&mut conn);
+    assert!(
+        matches!(events.first(), Some(ConnEvent::Opened)),
+        "{events:?}"
+    );
+    assert!(started(&played.encoded()), "the rung starts with the open");
+}
+
 /// A host that draws no desktop opens at `MOST`, as before the hold.
 #[tokio::test(start_paused = true)]
 async fn a_held_open_goes_on_at_the_most() {

@@ -70,6 +70,7 @@ import {
   DecodeError,
   type DisplayMessage,
   type Egress,
+  type Exact,
   type Still,
   type VideoColor,
   type VideoMessage,
@@ -125,14 +126,36 @@ let firstFrame = false;
 /** Video messages waiting for the decoder's configuration, in order. */
 let waiting: VideoMessage[] | null = null;
 /** Each access unit in the decoder: its frame number and flags, by timestamp. */
-const inFlight = new Map<number, { frame: number; key: boolean; refine: boolean }>();
+const inFlight = new Map<number, FrameInfo>();
 /** Counts attachments and configurations, so a late probe's answer is dropped. */
 let generation = 0;
 
 /** Whether pictures are drawn (false while the page is hidden), the newest V frame
  * decoded while hidden, and a rects present held back meanwhile. */
 let presenting = true;
-let hiddenFrame: { frame: VideoFrame; info: { frame: number; key: boolean; refine: boolean } } | null = null;
+let hiddenFrame: { frame: VideoFrame; info: FrameInfo } | null = null;
+/** A frame the decoder was given: its number and kind, and the parts of the picture it codes
+ * (`VideoFrame.coded`; absent, all of it). */
+interface FrameInfo {
+  frame: number;
+  key: boolean;
+  refine: boolean;
+  coded?: [number, number, number, number][];
+}
+/** `Exact` parts (the screen's own pixels, drawn over the video's picture) in the stream's order
+ * with its frames: each is drawn once every frame sent before it is drawn (`after`, the last
+ * frame the decoder had been given) and its PNG is decoded, and the frames sent after it wait
+ * for it meanwhile (`heldFrames`), so that nothing older is ever drawn over something newer. */
+let exacts: { after: number; exact: Exact; bitmap: ImageBitmap | null; failed: boolean }[] = [];
+let heldFrames: { frame: VideoFrame; expected: number }[] = [];
+/** The last frame given to the decoder, and the last one drawn (or kept for a hidden page). */
+let lastSubmitted = 0;
+let lastDrawn = 0;
+/** The next frame is drawn whole, whatever it codes: the canvas doesn't show the frame before it
+ * (a new stream, or a page that was hidden). */
+let wholeDue = true;
+/** The `Exact` parts drawn, for the stats. */
+let exactDrawn = 0;
 /** The stills that have come, and the V frames drawn: a still whose decoding ends
  * after a newer still came, or after a frame was drawn, is stale. A `VideoConfig` alone doesn't
  * make it stale: until that stream's first frame, the still is the newest picture there is. */
@@ -396,6 +419,13 @@ function closeDecoder(): void {
   hiddenFrame = null;
   hiddenStill?.bitmap.close();
   hiddenStill = null;
+  for (const e of exacts) e.bitmap?.close();
+  exacts = [];
+  for (const h of heldFrames) h.frame.close();
+  heldFrames = [];
+  lastSubmitted = 0;
+  lastDrawn = 0;
+  wholeDue = true;
   decoder = null;
   geometry = null;
   waiting = null;
@@ -405,26 +435,75 @@ function closeDecoder(): void {
 /** A decoded frame: drawn at once, its picture over the whole canvas. */
 function draw(frame: VideoFrame, expected: number): void {
   const info = inFlight.get(frame.timestamp);
+  // A frame sent after an `Exact` part that isn't drawn yet waits for it.
+  const first = exacts[0];
+  if (expected === generation && info !== undefined && first !== undefined && info.frame > first.after) {
+    heldFrames.push({ frame, expected });
+    return;
+  }
   inFlight.delete(frame.timestamp);
   const g = geometry;
   if (expected !== generation || canvas === undefined || context === null || g === null || info === undefined) {
     frame.close();
     return;
   }
+  lastDrawn = info.frame;
   if (!presenting) {
-    // Hidden: the newest decoded frame waits for the page to show again.
+    // Hidden: the newest decoded frame waits for the page to show again, and is drawn whole.
     hiddenFrame?.frame.close();
     hiddenFrame = { frame, info };
-    return;
+    wholeDue = true;
+  } else {
+    drawFrame(frame, info, g);
   }
-  drawFrame(frame, info, g);
+  drawExacts();
 }
 
-function drawFrame(
-  frame: VideoFrame,
-  info: { frame: number; key: boolean; refine: boolean },
-  g: DrawGeometry,
-): void {
+/** Draws the `Exact` parts whose turn has come, in order, then the frames that waited for them. */
+function drawExacts(): void {
+  for (let e = exacts[0]; e !== undefined && lastDrawn >= e.after && (e.bitmap !== null || e.failed); e = exacts[0]) {
+    exacts.shift();
+    if (e.bitmap === null) continue;
+    const g = geometry;
+    const { x, y, width, height } = e.exact;
+    // Over the stream's own picture alone: one pixel of it a pixel of the surface, on a page
+    // that shows it (a hidden page's next frame is drawn whole, over everything).
+    const fits =
+      g !== null && g.pictureWidth === g.width && g.pictureHeight === g.height && x + width <= g.width && y + height <= g.height;
+    if (fits && presenting && !wholeDue && canvas !== undefined && context !== null && e.bitmap.width === width && e.bitmap.height === height) {
+      context.drawImage(e.bitmap, x, y);
+      exactDrawn += 1;
+    }
+    e.bitmap.close();
+  }
+  if (heldFrames.length === 0) return;
+  const held = heldFrames;
+  heldFrames = [];
+  for (const h of held) draw(h.frame, h.expected);
+}
+
+/** An `Exact` part: its PNG is decoded, and it is drawn in its turn (`drawExacts`). */
+function onExact(exact: Exact): void {
+  const entry: (typeof exacts)[number] = { after: lastSubmitted, exact, bitmap: null, failed: false };
+  exacts.push(entry);
+  const mine = generation;
+  createImageBitmap(new Blob([exact.data as Uint8Array<ArrayBuffer>], { type: 'image/png' })).then(
+    (bitmap) => {
+      if (mine !== generation) {
+        bitmap.close();
+        return;
+      }
+      entry.bitmap = bitmap;
+      drawExacts();
+    },
+    () => {
+      entry.failed = true;
+      if (mine === generation) drawExacts();
+    },
+  );
+}
+
+function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
   if (canvas === undefined || context === null) {
     frame.close();
     return;
@@ -437,7 +516,19 @@ function drawFrame(
       canvas.height = g.height;
     }
   }
-  context.drawImage(frame, 0, 0, g.pictureWidth, g.pictureHeight, 0, 0, g.width, g.height);
+  // A frame that says what it codes shows the frame before it everywhere else: only that is
+  // drawn, and what the canvas has of an `Exact` part elsewhere stays. Whole when the canvas
+  // doesn't show the frame before it, or the picture isn't the surface's size.
+  const unscaled = g.pictureWidth === g.width && g.pictureHeight === g.height;
+  if (info.coded !== undefined && !wholeDue && unscaled) {
+    for (const [x, y, w, h] of info.coded) {
+      const [cw, ch] = [Math.min(w, g.width - x), Math.min(h, g.height - y)];
+      if (cw > 0 && ch > 0) context.drawImage(frame, x, y, cw, ch, x, y, cw, ch);
+    }
+  } else {
+    context.drawImage(frame, 0, 0, g.pictureWidth, g.pictureHeight, 0, 0, g.width, g.height);
+  }
+  wholeDue = false;
   frame.close();
   framesDrawn += 1;
   presentedOver('v');
@@ -565,6 +656,10 @@ function onVideo(m: VideoMessage): void {
     void onStill(step.still, step.geometry);
     return;
   }
+  if (step.type === 'exact') {
+    onExact(step.exact);
+    return;
+  }
   if (step.type === 'config') {
     // The slot went to V: its passthrough stream, if any, is over.
     displaySeq = 0;
@@ -577,7 +672,8 @@ function onVideo(m: VideoMessage): void {
     return;
   }
   const timestamp = step.frame * 1000;
-  inFlight.set(timestamp, { frame: step.frame, key: step.key, refine: step.refine });
+  inFlight.set(timestamp, { frame: step.frame, key: step.key, refine: step.refine, ...(step.coded === undefined ? {} : { coded: step.coded }) });
+  lastSubmitted = step.frame;
   try {
     decoder.decode(new EncodedVideoChunk({ type: step.key ? 'key' : 'delta', timestamp, data: step.data }));
   } catch (e) {

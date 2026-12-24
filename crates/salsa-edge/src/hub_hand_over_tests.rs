@@ -28,6 +28,7 @@ async fn key_on(played: &PlayedHub, rung: EncodeRung, n: u64) {
         color: VideoColor::Bt709Full,
     };
     let frame = FromEncode::Frame {
+        coded: None,
         rung,
         frame: n,
         source: 1,

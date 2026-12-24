@@ -162,6 +162,9 @@ pub struct RungStream<P> {
     refine: Refine,
     /// The watch rung's pace: when its last access unit went out.
     last_au: Option<Instant>,
+    /// The edge was told the picture is settled ([`FromEncode::Settled`]) since its last access
+    /// unit.
+    settled_told: bool,
     /// The native rung's pace: when its last access unit with new content (not a refinement)
     /// went out.
     last_content: Option<Instant>,
@@ -201,6 +204,7 @@ impl<P: Picture> RungStream<P> {
             held: false,
             refine: Refine::default(),
             last_au: None,
+            settled_told: false,
             last_content: None,
             convert_us: 0,
             rate: None,
@@ -854,6 +858,21 @@ impl<B: Backend> Stream<B> {
             }
             out.extend(made);
         }
+        // A rung whose picture is out and has nothing left to sharpen says so, once.
+        for r in self.rungs.iter_mut().flatten() {
+            let still = r.last_au.is_some()
+                && !r.held
+                && !r.new_picture
+                && !r.keyframe
+                && r.refine.next.is_none();
+            if still && !r.settled_told {
+                r.settled_told = true;
+                out.push(FromEncode::Settled {
+                    rung: r.rung,
+                    source: self.source,
+                });
+            }
+        }
         Ok(out)
     }
 }
@@ -1046,6 +1065,8 @@ fn encode<P: Picture>(
         .push_back(t.elapsed().as_micros() as u64 + std::mem::take(&mut r.convert_us));
     r.last_au = Some(now);
     *frames += 1;
+    // A key frame is the picture whole, whatever its encoder was told before it.
+    let coded = (r.picture.as_mut().and_then(|p| p.coded())).filter(|_| !au.key);
     out.push(FromEncode::Frame {
         rung: r.rung,
         // The frame numbers count from 1 per session, across both rungs.
@@ -1056,7 +1077,9 @@ fn encode<P: Picture>(
         droppable: au.droppable,
         refine,
         data: au.data,
+        coded,
     });
+    r.settled_told = false;
     Ok(out)
 }
 

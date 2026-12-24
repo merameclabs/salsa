@@ -638,6 +638,7 @@ fn config() -> FromEncode {
 
 fn au(frame: u64, key: bool, refine: bool, len: usize) -> FromEncode {
     FromEncode::Frame {
+        coded: None,
         rung: salsa_ipc::encode::Rung::Native,
         frame,
         source: frame,
@@ -686,6 +687,7 @@ fn au_on(rung: Rung, frame: u64, key: bool, len: usize) -> FromEncode {
             data,
             ..
         } => FromEncode::Frame {
+            coded: None,
             rung,
             frame,
             source,
@@ -2616,6 +2618,7 @@ fn nal_on_watch(frame: u64, header: u8, len: usize) -> FromEncode {
     let mut data = vec![0, 0, 0, 1, header];
     data.resize(len, 0xAA);
     FromEncode::Frame {
+        coded: None,
         rung: Rung::Watch,
         frame,
         source: frame,

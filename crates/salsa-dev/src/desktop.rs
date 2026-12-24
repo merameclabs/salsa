@@ -582,6 +582,8 @@ struct Seen {
     /// `VideoFrame`'s arrival.
     video_receive: bool,
     video_received: u64,
+    /// The `Exact` parts that came (`SALSA_DEV_EXACT`): how many, their bytes and their pixels.
+    exact_parts: (u64, u64, u64),
     arrivals: Vec<Instant>,
     /// Each key `VideoFrame`'s arrival and size in bytes.
     key_frames: Vec<(Instant, usize)>,
@@ -621,6 +623,8 @@ impl Seen {
     }
 
     fn json(&self) -> Value {
+        let (parts, bytes, area) = self.exact_parts;
+        let exact = json!({"parts": parts, "bytes": bytes, "area": area});
         let mut report = json!({
             "session_id": self.session_id,
             "first_frame_ms": self.first_frame_ms,
@@ -666,6 +670,7 @@ impl Seen {
                 "shown_ms": r.shown.map(|t| self.since_first(t)),
             })).collect::<Vec<_>>(),
         });
+        report["exact"] = exact;
         report["key_frames"] = (self.key_frames.iter())
             .map(|&(at, bytes)| json!({"at_ms": self.since_first(at), "bytes": bytes}))
             .collect();
@@ -765,6 +770,29 @@ impl Seen {
             VideoMessage::Still(_) => {
                 self.stills += 1;
                 self.after_still = true;
+            }
+            VideoMessage::Exact(e) => {
+                // Over a stream's picture alone, to a tool that said it takes them.
+                if std::env::var_os("SALSA_DEV_EXACT").is_none()
+                    || self.frames == 0
+                    || self.after_still
+                {
+                    bail!(
+                        "bad video stream: an Exact with no picture under it, or never asked for"
+                    );
+                }
+                self.exact_parts.0 += 1;
+                self.exact_parts.1 += e.data.len() as u64;
+                self.exact_parts.2 += u64::from(e.width) * u64::from(e.height);
+                // Kept, each named for its place and the frame it came after: the newest of a
+                // place is the page's picture there.
+                if let Some(dir) = std::env::var_os("SALSA_DEV_EXACT").filter(|d| !d.is_empty()) {
+                    let name = format!(
+                        "{:06}-{}-{}-{}-{}.png",
+                        self.exact_parts.0, e.x, e.y, e.width, e.height
+                    );
+                    std::fs::write(std::path::Path::new(&dir).join(name), &e.data)?;
+                }
             }
             VideoMessage::VideoConfig(c) => {
                 self.after_still = false;

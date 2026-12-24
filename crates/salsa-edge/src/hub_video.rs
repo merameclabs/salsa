@@ -74,6 +74,8 @@ pub(super) struct RungState {
     level: Option<Level>,
     /// The rung's current `VideoConfig`, encoded.
     pub(super) config: Option<Vec<u8>>,
+    /// Its stream's picture is the surface's size (its `Config`'s).
+    pub(super) unscaled: bool,
     /// Its next access unit must be a key frame: the first after each `Config`.
     stream_awaits_key: bool,
     /// A `Start` (or a level change) went, and its first access unit, an IDR, hasn't come.
@@ -266,10 +268,17 @@ impl HubTask {
 
     /// A rung is ready while a slot that takes its frames owes no masking still: its `Start`, and
     /// its hold's release, wait for the still.
+    ///
+    /// And no rung is ready while a tls target's sign-in is undecided (hub_signin: from the
+    /// session's start until its held `Opened` goes on): its opener is told nothing of the
+    /// session yet, and a page takes no video of a session it hasn't heard opened (over WSS it
+    /// ends the connection). The rung starts when the open goes on.
     fn ready(&self, rung: Rung) -> bool {
-        self.slots
-            .values()
-            .any(|s| self.takes(s, rung) && s.owes_still.is_none())
+        self.signin.is_none()
+            && self
+                .slots
+                .values()
+                .any(|s| self.takes(s, rung) && s.owes_still.is_none())
     }
 
     /// The level the watch rung runs at, if it runs: `None` while it is `off`.
@@ -389,6 +398,9 @@ impl HubTask {
                 display.encode(m);
             }
         }
+        // The exact parts wait for the native rung's hold, which was looked at just now: a hold
+        // ends with no event of the encoder's.
+        self.exact_ask();
     }
 
     /// A slot on a rung needs a key frame: one is asked for now if the rung's last went
@@ -571,6 +583,9 @@ impl HubTask {
         if self.video.rate_held
             && let Some(t) = self.video.rate.as_ref().and_then(|r| r.hold_until())
         {
+            at(t);
+        }
+        if let Some(t) = self.exact_due() {
             at(t);
         }
         let st = &self.video.stills;
@@ -983,7 +998,11 @@ impl HubTask {
                         codec = config.codec
                     ));
                 }
+                if rung == Rung::Native {
+                    self.exact_reset();
+                }
                 let r = &mut self.video.rungs[rung.index()];
+                r.unscaled = (width, height) == (picture_width, picture_height);
                 if !r.started {
                     // From before its `Stop`: nothing takes it.
                     tracing::debug!(rung = rung.name(), "a Config of a stopped rung");
@@ -1008,6 +1027,7 @@ impl HubTask {
                 droppable,
                 refine,
                 data,
+                coded,
             } => {
                 if data.is_empty() || data.len() > MAX_ACCESS_UNIT {
                     return Err(format!("an access unit of {} bytes", data.len()));
@@ -1059,12 +1079,19 @@ impl HubTask {
                 if !refine {
                     self.gateway(rung, source);
                 }
+                if rung == Rung::Native {
+                    self.exact_frame(coded.as_deref(), refine);
+                }
+                let coded = coded.map(|rects| {
+                    (rects.iter().map(|r| [r.x, r.y, r.width, r.height])).collect::<Vec<_>>()
+                });
                 let message = VideoMessage::VideoFrame(VideoFrame {
                     frame,
                     key,
                     refine,
                     data,
                     after: None,
+                    coded: coded.clone(),
                 });
                 let payload = message.encode();
                 let VideoMessage::VideoFrame(VideoFrame { data, .. }) = message else {
@@ -1159,6 +1186,7 @@ impl HubTask {
                             refine,
                             data: data.clone(),
                             after: Some(slot.last_frame),
+                            coded: coded.clone(),
                         })
                         .encode();
                         watch_sent(slot, frame, class, payload.len(), now);
@@ -1206,6 +1234,11 @@ impl HubTask {
                 }
                 if passed_up {
                     self.ask_key(rung);
+                }
+            }
+            FromEncode::Settled { rung, .. } => {
+                if rung == Rung::Native {
+                    self.exact_settled();
                 }
             }
             FromEncode::Reply { .. } => {}

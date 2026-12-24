@@ -1159,6 +1159,9 @@ export interface Hello {
     /** The client answers each `VideoFrame` with a `VideoReceived`: the server's rate control may
      * wait for them from a V attachment's first access unit. Absent is false. */
     video_received?: boolean;
+    /** The client draws a `VideoFrame`'s `coded` parts alone and takes `Exact` (README §6c): the
+     * server may send a still screen's pixels as they are over the video. */
+    exact?: boolean;
 }
 export interface Welcome {
     type: 'Welcome';
@@ -1404,7 +1407,10 @@ export declare const VideoMsgType: {
     readonly VideoConfig: 1;
     readonly VideoFrame: 2;
     readonly Still: 3;
+    readonly Exact: 4;
 };
+/** The most rects a `VideoFrame.coded` names. */
+export declare const MAX_CODED = 64;
 /** The largest `VideoConfig.width` and `height`, as a display surface's. */
 export declare const MAX_VIDEO_SIDE = 8192;
 /** Starts a stream: the decoder's codec, the surface's size, and the picture's. */
@@ -1440,6 +1446,22 @@ export interface VideoFrame {
     /** A droppable access unit on a frame stream of its own (README §3a): the frame it follows,
      * which it is decoded right after or not at all. Absent on channel 17's own stream. */
     after?: number;
+    /** The parts of the picture it codes, 1 to `MAX_CODED` rects of picture pixels (`[x, y, width,
+     * height]`): everywhere else it decodes to what the access unit before it does, so a client
+     * that drew that one draws these alone. Absent: the whole picture. */
+    coded?: [number, number, number, number][];
+}
+/** A part of the desktop's picture as it is: a PNG of `width` × `height` at (`x`, `y`) of the
+ * surface, drawn over the video's picture there. Sent to a client whose `Hello` said `exact`,
+ * while the screen is still; a later VideoFrame draws over it where it is `coded`. */
+export interface Exact {
+    type: 'Exact';
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    /** A PNG, non-empty. */
+    data: Uint8Array;
 }
 /** Why a still was sent. */
 export declare const STILL_REASONS: readonly ['join', 'behind', 'stills', 'budget'];
@@ -1458,7 +1480,7 @@ export interface Still {
     /** A JPEG, non-empty. */
     data: Uint8Array;
 }
-export type VideoMessage = VideoConfig | VideoFrame | Still;
+export type VideoMessage = VideoConfig | VideoFrame | Still | Exact;
 export declare function encodeVideo(m: VideoMessage): Uint8Array;
 /** The codecs the gateway's video may be, as a viewer names what it decodes (`video` on `Open`,
  * `Join` and `Resume`), in the server's order of choice. */
