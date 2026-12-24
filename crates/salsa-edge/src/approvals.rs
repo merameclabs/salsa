@@ -311,6 +311,8 @@ pub(crate) struct Approvals {
     /// A channel for each approval a call here waits for, by id: woken by this node's own changes
     /// at once, and by another node's when [`Approvals::watch`] finds them.
     waiters: Mutex<HashMap<String, watch::Sender<()>>>,
+    /// A call began to wait: the watch, which sleeps while none does, looks again.
+    waiting: tokio::sync::Notify,
     /// Whose approvals changed here, for their Inbox's poll.
     changes: Arc<crate::changes::Changes>,
     /// A test's act right after a move is made, before its answer: what a woken waiter, or
@@ -535,6 +537,7 @@ impl Approvals {
             ttl_ms: ttl_s * 1000,
             clock,
             waiters: Mutex::new(HashMap::new()),
+            waiting: tokio::sync::Notify::new(),
             changes: Arc::default(),
             #[cfg(test)]
             after_move: Mutex::new(None),
@@ -795,6 +798,7 @@ impl Approvals {
             .entry(id.to_owned())
             .or_insert_with(|| watch::channel(()).0)
             .subscribe();
+        self.waiting.notify_one();
         loop {
             let approval = self.get(id)?;
             let now = Instant::now();
@@ -815,7 +819,8 @@ impl Approvals {
     }
 
     /// Looks in the store every [`WATCH`] for a change another node made to an approval a call
-    /// here waits for, and wakes its waiters: this node's task, until `stop`.
+    /// here waits for, and wakes its waiters: this node's task, until `stop`. While no call
+    /// waits it sleeps, until one does.
     pub(crate) async fn watch(self: Arc<Self>, stop: tokio_util::sync::CancellationToken) {
         let mut tick = tokio::time::interval(WATCH);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -830,6 +835,12 @@ impl Approvals {
                 waiters.keys().cloned().collect()
             };
             if ids.is_empty() {
+                // `wait` leaves a permit when it subscribes, so one that began since the look
+                // above ends this at once.
+                tokio::select! {
+                    () = stop.cancelled() => return,
+                    () = self.waiting.notified() => {}
+                }
                 continue;
             }
             let now = self.now_i();
