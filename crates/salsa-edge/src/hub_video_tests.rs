@@ -2389,8 +2389,33 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     settle(&played.hub).await;
     assert!(exact_asks(&mut played).is_empty(), "nothing is stale");
 
+    // A refinement is no change of the screen's: what it coded is asked for as soon as the rung
+    // is settled, with no wait.
+    (played.events)
+        .send(Event::Encode(FromEncode::Frame {
+            rung: Rung::Native,
+            frame: 2,
+            source: 1,
+            key: false,
+            layer: 0,
+            droppable: false,
+            refine: true,
+            data: vec![0, 0, 0, 1, 0x41, 0x88],
+            coded: Some(vec![rect(64, 0, 64, 64)]),
+        }))
+        .await
+        .unwrap();
+    settled(&played).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![rect(64, 0, 64, 64)]));
+    answer(&played, asks[0].0, vec![rect(64, 0, 64, 64)], Vec::new()).await;
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(64, 0, 64, 64)]);
+
     // An access unit that says what it codes: that alone is stale, once the rung settles again.
-    coded_au(&played, 2, Some(vec![rect(16, 16, 32, 16)])).await;
+    coded_au(&played, 3, Some(vec![rect(16, 16, 32, 16)])).await;
     settle(&played.hub).await;
     assert!(exact_asks(&mut played).is_empty(), "the screen moved");
     settled(&played).await;
@@ -2405,7 +2430,7 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     assert_eq!(asks[0].1, Some(vec![rect(16, 16, 32, 16)]), "{asks:?}");
     // An access unit crosses the answer: the part it touches isn't sent, and is asked for again
     // with what the access unit coded.
-    coded_au(&played, 3, Some(vec![rect(0, 0, 16, 16)])).await;
+    coded_au(&played, 4, Some(vec![rect(0, 0, 16, 16)])).await;
     settle(&played.hub).await;
     answer(&played, asks[0].0, vec![rect(0, 0, 64, 64)], Vec::new()).await;
     settle(&played.hub).await;
@@ -2424,7 +2449,7 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     );
     let stats = video_stats(&mut played).await;
     assert_eq!(stats["exact"]["crossed"], 1, "{stats}");
-    assert_eq!(stats["exact"]["parts"], 2, "{stats}");
+    assert_eq!(stats["exact"]["parts"], 3, "{stats}");
 
     // A client that doesn't say it takes them is asked for nothing.
     let (mut plain, link) = Conn::new();

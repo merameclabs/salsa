@@ -682,6 +682,7 @@ input away from encoder state.
 >   last 700 ms is asked for only once it has been left alone that long: a key typed, or a
 >   cursor's blink, is no exact part of its own (an exact part for every key made typing seven
 >   times the video's bytes), and the text beside a blinking cursor comes exact all the same.
+>   (A refinement's access units don't count: the screen didn't change.)
 > - **Who gets it:** the one viewer on the native rung, over V, whose client says it takes them
 >   (`Hello.exact`), while its page is visible and the stream's picture is the surface's size.
 >   Watchers (the layered watch rung, whose encoder isn't told what to code), NVENC's and an

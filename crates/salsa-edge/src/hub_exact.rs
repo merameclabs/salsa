@@ -19,7 +19,7 @@
 //!   behind one. An access unit ends it: the screen moved.
 //! - **What is still changing is left out:** what an access unit coded within the last
 //!   [`STILL_FOR`] is asked for only once it has been left alone that long (`salsa frame` is
-//!   told to avoid it). A key typed, or a cursor's blink, is then no exact part of its own: a
+//!   told to avoid it; a refinement's access units don't count, the screen didn't change). A key typed, or a cursor's blink, is then no exact part of its own: a
 //!   person typing is sent the video's bytes alone (an exact part for each key was seven times
 //!   them), a blinking cursor's tile stays the video's, and the text beside it comes exact all
 //!   the same.
@@ -123,12 +123,14 @@ pub(crate) struct ExactState {
 impl HubTask {
     /// An access unit of the native rung goes to its viewers: what it codes is no longer exact
     /// on the page, and the screen isn't still.
-    pub(super) fn exact_frame(&mut self, coded: Option<&[Rect]>) {
+    pub(super) fn exact_frame(&mut self, coded: Option<&[Rect]>, refine: bool) {
         let e = &mut self.video.exact;
         e.settled = false;
         let now = Instant::now();
         e.last_frame = Some(now);
         match coded {
+            // A refinement sharpens what is still: it is no change of the screen's.
+            _ if refine => {}
             Some(rects) if e.fresh.len() + rects.len() <= MAX_STALE => {
                 for r in rects {
                     match e.fresh.iter_mut().find(|f| f.0 == *r) {
