@@ -311,7 +311,11 @@ mod tests {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let noise = (seed >> 28) as u8;
                 let stroke = y % 18 < 11 && (x * 7 + y / 18 * 13) % 9 < 3;
-                picture.y[y * w + x] = if stroke { 30 + noise } else { 150 + (x / 8) as u8 + noise };
+                picture.y[y * w + x] = if stroke {
+                    30 + noise
+                } else {
+                    150 + (x / 8) as u8 + noise
+                };
             }
         }
         let error = |e: &mut Av1| {
@@ -319,7 +323,8 @@ mod tests {
             let mut sse = 0u64;
             for y in 0..h {
                 for x in 0..w {
-                    let d = u64::from(shown.y[y * shown.strides.0 + x].abs_diff(picture.y[y * w + x]));
+                    let d =
+                        u64::from(shown.y[y * shown.strides.0 + x].abs_diff(picture.y[y * w + x]));
                     sse += d * d;
                 }
             }
