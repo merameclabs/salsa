@@ -10,6 +10,7 @@ import {
   canvasShowsPicture,
   clickXterm,
   closeSession,
+  composeWith,
   desktopElement,
   desktopSnapshot,
   desktopStats,
@@ -235,4 +236,109 @@ test('classes are per target: a full target beside a lean one runs its display p
     .poll(() => sessionProcesses(id).filter((l) => / (frame|encode) /.test(l)).length, { timeout: 5000 })
     .toBe(2);
   expect((await devStats(page, url))['video']['class']).toBe('full');
+});
+
+// The 2D compositor (compositor2d.ts), which draws passthrough where the browser renders WebGL in
+// software: the same pictures, byte for byte, as the WebGL2 compositor's above.
+
+test('an rdp desktop over passthrough with the 2D compositor is the X screen exactly, and its canvas shows every present', async ({ page }) => {
+  desktop = await rdpDesktopFor(env('SALSA_E2E_STATE'));
+  const v = desktop.vnc;
+  await composeWith(page, '2d');
+  const shows = () =>
+    expect.poll(() => canvasShowsPicture(page, 'desktop-gl'), { timeout: 10_000, intervals: [200, 300, 500] }).toBe(true);
+  await openDesktop(page, desktop.target);
+  await egressShown(page, 'passthrough');
+  const stats = await desktopStats(page);
+  expect(stats.passthrough?.renderer).toMatch(/^2D canvas \(WebGL: /);
+  expect(stats.passthrough?.output).toEqual([1024, 768]);
+  await expect(desktopElement(page).getByTestId('desktop-gl')).toBeVisible();
+  await expect(desktopElement(page).getByTestId('desktop-canvas')).toBeHidden();
+  await pixelsEqualXwd(page, v, 10_000);
+  await shows();
+  // Later frames change a part of the picture: only that part is put on the canvas, and the
+  // canvas is the X screen still.
+  const before = (await desktopStats(page)).passthrough?.frames ?? 0;
+  await clickXterm(page);
+  await typeKeys(page, 'echo typed-over-the-2d-compositor > pt2d.txt');
+  await page.keyboard.press('Enter');
+  await fileHolds(v, 'pt2d.txt', 'typed-over-the-2d-compositor', 3000);
+  await expect.poll(async () => (await desktopStats(page)).passthrough?.frames ?? 0).toBeGreaterThan(before);
+  await pixelsEqualXwd(page, v, 10_000);
+  await shows();
+  expect((await desktopStats(page)).passthrough?.codecs['planar']).toBeGreaterThan(0);
+  // A second session in the same page, from home after Close.
+  await closeSession(page);
+  await reopen(page, desktop.target);
+  await egressShown(page, 'passthrough');
+  expect((await desktopStats(page)).passthrough?.renderer).toMatch(/^2D canvas \(WebGL: /);
+  await pixelsEqualXwd(page, v, 10_000);
+  await shows();
+});
+
+test("Progressive over passthrough with the 2D compositor equals salsa frame's picture", async ({ page }) => {
+  desktop = await rdpDesktopFor(env('SALSA_E2E_STATE'), ['--codec', 'progressive']);
+  const v = desktop.vnc;
+  await composeWith(page, '2d');
+  await openDesktop(page, desktop.target);
+  await egressShown(page, 'passthrough');
+  await expect
+    .poll(
+      async () => {
+        const mine = await desktopSnapshot(page);
+        const theirs = (await devStats(page))['video']?.['frame']?.['picture']?.['sha256'];
+        return mine !== null && mine.rgbSha256 === theirs;
+      },
+      { timeout: 10_000, intervals: [200, 300, 500] },
+    )
+    .toBe(true);
+  await psnrAtLeast(page, v, PROGRESSIVE_DB);
+  const stats = await desktopStats(page);
+  expect(stats.passthrough?.renderer).toMatch(/^2D canvas \(WebGL: /);
+  expect(Object.keys(stats.passthrough?.codecs ?? {})).toEqual(['progressive']);
+});
+
+test('the 2D compositor equals salsa frame frame by frame on the fixtures', async ({ page }) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'salsa-swpd-'));
+  try {
+    await composeWith(page, '2d');
+    const removeTarget = await replayPage(page);
+    try {
+      for (const name of ['compositor.sgfx', 'windows-clearcodec.sgfx', 'shadow-progressive.sgfx']) {
+        const out = path.join(dir, `${name}.swpd`);
+        const report = gfxReplay(path.join(fixtures, name), '--frames', '--swp', out);
+        expect(report.ended).toBe('end');
+        expect(report.frames?.length ?? 0).toBeGreaterThan(0);
+        const swpd = readFileSync(out).toString('base64');
+        const result = await hookOf(page).replayDisplay(swpd);
+        expect(result.error, name).toBeNull();
+        expect(result.shas, name).toEqual(report.frames!.map((f) => f.sha256));
+      }
+    } finally {
+      removeTarget();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a page left to choose composes with 2D where its WebGL is software, and with WebGL2 anywhere else', async ({ page }) => {
+  desktop = await rdpDesktopFor(env('SALSA_E2E_STATE'));
+  const v = desktop.vnc;
+  // What the browser's WebGL is: the WebGL2 compositor's renderer, asked for by name.
+  await composeWith(page, 'gl');
+  await openDesktop(page, desktop.target);
+  await egressShown(page, 'passthrough');
+  const webgl = (await desktopStats(page)).passthrough?.renderer ?? '';
+  expect(webgl).not.toBe('');
+  expect(webgl).not.toMatch(/^2D canvas/);
+  const software = /swiftshader|llvmpipe|softpipe|lavapipe|swrast|basic render|software/i.test(webgl);
+  await closeSession(page);
+  // Left to itself, on a new document.
+  await composeWith(page, 'auto');
+  await openDesktop(page, desktop.target);
+  await egressShown(page, 'passthrough');
+  const chosen = (await desktopStats(page)).passthrough?.renderer;
+  expect(chosen).toBe(software ? `2D canvas (WebGL: ${webgl})` : webgl);
+  await pixelsEqualXwd(page, v, 10_000);
 });
