@@ -699,9 +699,10 @@ input away from encoder state.
 >   at 0.4–0.5 Mbit/s once an open's first second had cut it, and a still screen sends nothing
 >   that would grow it back. No part is asked for while the video's own access units take a
 >   quarter of that rate or more (something plays) And while the screen moves at all (64 kbit/s
->   of new content or more: a drag, a scroll), what was coded waits 3 s, not 700 ms: a window
->   dragged about uncovers the same places again and again, and a part for each uncovering
->   was a third more bytes than the drag's video.
+>   of new content or more: a drag, a scroll), none is asked for: a window dragged about
+>   uncovers the same places again and again, a scroll's video codes a ring of blocks around
+>   what scrolls in every access unit, and a part for each of those was a third more bytes
+>   than a drag's video and half as many again as a scroll's.
 > - **No refinement first:** the encoder is told that its viewer takes the parts
 >   (`ToEncode::Exact`), and then refines nothing by itself. Refined first, a screen of text
 >   took two or three seconds of a 1 Mbit/s link (about 110 kB), and the parts then covered
@@ -730,6 +731,21 @@ input away from encoder state.
 > | A key frame at 1280 × 800, one core | about 30 ms (20 on two threads, 16 on four) | 13 ms |
 > | Later access units | 1–3 ms | |
 > | `salsa encode` resident, 1280 × 800 native | 62 MB | 46 MB |
+>
+> **libaom's speed follows the picture's kind** (`vendor/salsa-aom`'s `Encoder::speed`): 10 for
+> a key frame, 9 for every other picture. From speed 10 libaom's real-time encoder ends its
+> search of a block's modes at the first that its model says needs no residual, and codes the
+> block with none (`nonrd_aggressive_skip`, which nothing but the speed sets): a moving
+> picture's superblock was then shown as the picture before had it where two of its blocks had
+> swapped black and white, in about one access unit in a hundred of a video with a clock in it
+> (a test's 240 pictures: two; the benchmark's motion scene: 2 to 27 of 181). At speed 9 a
+> scroll's access unit costs what it did (3.3 kB and 5.7 ms against 3.2 kB and 5.5 ms, on a
+> 1024 × 768 desktop at 800 kbit/s), but a key frame is three times the bytes in twice the time
+> (136 kB against 41 kB at QP 25: the screen-content settings of speed 10 are what make it
+> small), so key frames stay at 10. Two things follow from speed 9: libaom codes nothing for a
+> refinement under about 12 QPs finer than a coarse picture (the model's least step, 9
+> before), and it takes a picture's skipped blocks out of the active map it keeps, so the map
+> is given again before every picture.
 > | 1080p, native and watch | 178 MB | 155 MB |
 > | 4K, native and watch | 422 MB | 231 MB |
 >
@@ -963,6 +979,17 @@ Firefox can't measure it.
 
 ### 7.3 Transitions
 
+> **Built: the stream's config ahead of its first picture** (`salsa-encode`'s `stream.rs`,
+> `salsa-edge`'s `hub_video.rs`). `salsa encode` makes its encoder at the session's `Geometry`,
+> before the target has drawn anything, and that encoder's first (dropped) access unit names
+> the stream's codec. So its `Config` goes then, not with the first access unit, and the hub
+> passes the `VideoConfig` on at once to an opener that waits for its first key frame (none to a
+> slot that is owed a still, or while a sign-in is undecided: a page takes no video of a
+> session it hasn't heard opened). The page makes its decoder and gives its canvas the
+> stream's size while the target draws and the key frame is encoded; the key frame then goes
+> alone. Measured on a LAN, a page's first picture was on its screen 35 to 40 ms after its
+> worker drew it, the canvas's first size among what that waited for.
+>
 > **Built: V from the open on a link that is no LAN's** (`salsa-edge`'s `hub.rs`, `far_link`).
 > Passthrough relays the host's stream as the host makes it. A link that can't carry it queues
 > it, and the deficit rule below takes 3 s to see that: measured beside Apache Guacamole on a

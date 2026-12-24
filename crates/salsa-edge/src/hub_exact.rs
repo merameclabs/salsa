@@ -31,7 +31,7 @@
 //!   something still changing for good (a cursor that blinks), it says so [`HOLD_MAX`] after
 //!   the change, so that the rest isn't held back by it.
 //! - **While the screen moves** (its access units with new content come to [`MOVING_BPS`] or
-//!   more), what was coded is left alone for [`STILL_MOVING`] before it is asked for.
+//!   more), nothing is asked for.
 //! - **What is still changing is left out:** what an access unit coded within the last
 //!   [`STILL_FOR`] is asked for only once it has been left alone that long (`salsa frame` is
 //!   told to avoid it; a refinement's access units don't count, the screen didn't change). A key typed, or a cursor's blink, is then no exact part of its own: a
@@ -68,13 +68,12 @@ const MAX_BUDGET: u32 = 256 * 1024;
 /// What an access unit coded is asked for once no access unit coded it again for this long:
 /// over a cursor's half blink (600 ms as terminals have it), and a slow typist's key.
 const STILL_FOR: Duration = Duration::from_millis(700);
-/// And for this long while the screen moves ([`MOVING_BPS`]): a window dragged about uncovers
-/// and covers the same places again and again, and a part for each uncovering was a third
-/// more bytes than the drag's video.
-const STILL_MOVING: Duration = Duration::from_secs(3);
 /// The screen moves while its access units with new content of the last [`BUSY_WINDOW`] come
 /// to this rate or more: over a typist's keys and a cursor's blink, under a drag's or a
-/// scroll's.
+/// scroll's. Nothing is asked for meanwhile: a window dragged about uncovers and covers the
+/// same places again and again, a scroll's video codes a ring of blocks around what scrolls
+/// in every access unit, and a part for each of those was a third more bytes than a drag's
+/// video and half as many again as a scroll's.
 const MOVING_BPS: u64 = 64_000;
 /// More stale rects than this are the whole picture.
 const MAX_STALE: usize = 256;
@@ -179,6 +178,7 @@ impl HubTask {
                 None => e.sent.clear(),
             }
         }
+        e.fresh.retain(|f| f.1 + STILL_FOR > now);
         match coded {
             // A refinement sharpens what is still: it is no change of the screen's.
             _ if refine => {}
@@ -242,13 +242,9 @@ impl HubTask {
         self.exact_content_bps(now) * BUSY_SHARE >= u64::from(self.exact_rate())
     }
 
-    /// How long what an access unit coded is left alone before it is asked for:
-    /// [`STILL_FOR`], or [`STILL_MOVING`] while the screen moves.
-    fn exact_still(&self, now: Instant) -> Duration {
-        match self.exact_content_bps(now) >= MOVING_BPS {
-            true => STILL_MOVING,
-            false => STILL_FOR,
-        }
+    /// Whether the screen moves ([`MOVING_BPS`]).
+    fn exact_moving(&self, now: Instant) -> bool {
+        self.exact_content_bps(now) >= MOVING_BPS
     }
 
     /// When the hub next has something to do for the exact parts on its own: an ask whose time
@@ -269,25 +265,18 @@ impl HubTask {
             return None;
         }
         match self.exact_ripe(now) {
-            Ok(()) if self.exact_busy(now) => Some(now + BUSY_WINDOW / 4),
+            // (While the screen moves: looked at again as the movement's window passes.)
+            Ok(()) if self.exact_busy(now) || self.exact_moving(now) => Some(now + BUSY_WINDOW / 2),
             Ok(()) => Some(e.next.unwrap_or(now).max(now)),
-            Err(at) => {
-                // (While the screen moves the wait is the longer one: looked at again as the
-                // movement's window passes.)
-                let at = match self.exact_still(now) == STILL_MOVING {
-                    true => at.min(now + BUSY_WINDOW / 2),
-                    false => at,
-                };
-                Some(sharpen.map_or(at, |s| s.min(at)))
-            }
+            Err(at) => Some(sharpen.map_or(at, |s| s.min(at))),
         }
     }
 
-    /// Whether something stale has been left alone for long enough ([`Self::exact_still`]); or
-    /// when the first of it will have been.
+    /// Whether something stale has been left alone for [`STILL_FOR`]; or when the first of it
+    /// will have been.
     fn exact_ripe(&self, now: Instant) -> Result<(), Instant> {
         let e = &self.video.exact;
-        let still = self.exact_still(now);
+        let still = STILL_FOR;
         if let Some(at) = e.fresh_all.map(|t| t + still).filter(|at| *at > now) {
             return Err(at);
         }
@@ -377,7 +366,7 @@ impl HubTask {
             }
             return;
         }
-        if e.next.is_some_and(|t| now < t) || self.exact_busy(now) {
+        if e.next.is_some_and(|t| now < t) || self.exact_busy(now) || self.exact_moving(now) {
             return;
         }
         let Some(display) = self.session.display.as_ref() else {
@@ -385,16 +374,13 @@ impl HubTask {
         };
         let budget = (u64::from(self.exact_rate()) * BUDGET_TIME.as_millis() as u64 / 8000)
             .clamp(u64::from(MIN_BUDGET), u64::from(MAX_BUDGET)) as u32;
-        let still = self.exact_still(now);
         let e = &mut self.video.exact;
         e.ids += 1;
         e.asks += 1;
         e.next = None;
         // What is still changing is avoided, and stays stale: it is as if coded since the ask.
-        e.fresh.retain(|f| f.1 + STILL_MOVING > now);
-        let avoid: Vec<Rect> = (e.fresh.iter().filter(|f| f.1 + still > now))
-            .map(|f| f.0)
-            .collect();
+        e.fresh.retain(|f| f.1 + STILL_FOR > now);
+        let avoid: Vec<Rect> = e.fresh.iter().map(|f| f.0).collect();
         let mut since = Stale::none();
         since.add(Some(&avoid));
         e.asked = Some((e.ids, since));
