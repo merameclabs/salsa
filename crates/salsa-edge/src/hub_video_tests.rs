@@ -201,9 +201,11 @@ fn touches(encoded: &[ToEncode], rung: Rung) -> bool {
         | ToEncode::Exact { rung: r, .. }
         | ToEncode::Sharpen { rung: r, .. }
         | ToEncode::Rate { rung: r, .. } => *r == rung,
-        ToEncode::Query { .. } | ToEncode::Shutdown | ToEncode::Input | ToEncode::Codec { .. } => {
-            false
-        }
+        ToEncode::Query { .. }
+        | ToEncode::Shutdown
+        | ToEncode::Input
+        | ToEncode::Pressed { .. }
+        | ToEncode::Codec { .. } => false,
     })
 }
 
@@ -2608,6 +2610,141 @@ async fn a_small_change_goes_to_the_viewer_as_it_is() {
     let asks = exact_asks(&mut played);
     assert_eq!(asks.len(), 1, "at once: {asks:?}");
     assert_eq!(asks[0].1, Some(vec![rect(0, 0, 64, 64)]));
+}
+
+/// A drag's pauses are no still screen. While the controller holds a pointer button down,
+/// `salsa encode` is told so (`Pressed`, when it changes), and nothing is asked for until
+/// the screen has been left alone for a second: an RDP desktop's dragged window comes in
+/// bursts with a quarter of a second and more between them, and each pause was long enough for
+/// the parts of the whole window's place to be asked for, made and sent. With the button up, or
+/// a second after the last change, what is stale is asked for as ever.
+#[tokio::test(start_paused = true)]
+async fn a_drag_s_pauses_are_asked_no_exact_parts() {
+    use salsa_ipc::picture::Rect;
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    // The whole picture comes exact first.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width: 1024,
+        height: 768,
+    };
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 1,
+            parts: vec![(whole, vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    encoded(&mut played);
+
+    let pointer = |buttons| {
+        ToAdapter::Pointer(salsa_ipc::PointerInput {
+            x: 300,
+            y: 200,
+            buttons,
+            wheel: None,
+            relative: None,
+        })
+    };
+    let pressed = |played: &mut PlayedHub| -> Vec<bool> {
+        encoded(played)
+            .iter()
+            .filter_map(|m| match m {
+                ToEncode::Pressed { on } => Some(*on),
+                _ => None,
+            })
+            .collect()
+    };
+    // A window of 512 × 384 moved: one access unit, far under a moving screen's bytes.
+    let window = Rect {
+        x: 256,
+        y: 128,
+        width: 512,
+        height: 384,
+    };
+    let moved = |played: &PlayedHub, frame: u64| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Encode(FromEncode::Frame {
+                    rung: Rung::Native,
+                    frame,
+                    source: frame,
+                    key: false,
+                    layer: 0,
+                    droppable: false,
+                    refine: false,
+                    data: vec![0, 0, 0, 1, 0x41, 0x88],
+                    coded: Some(vec![window]),
+                }))
+                .await
+                .unwrap();
+        }
+    };
+
+    // The button goes down, and the window moves once every 400 ms: each pause is longer than
+    // a large part waits (250 ms), and nothing is asked for.
+    played.hub.input(pointer(1)).await;
+    played.hub.input(pointer(1)).await;
+    settle(&played.hub).await;
+    assert_eq!(pressed(&mut played), [true], "told once");
+    for frame in 2..5 {
+        moved(&played, frame).await;
+        settle(&played.hub).await;
+        tokio::time::advance(Duration::from_millis(400)).await;
+        settle(&played.hub).await;
+        assert!(exact_asks(&mut played).is_empty(), "the button is down");
+    }
+    // The button comes up: what the window left is asked for at once (it has been left alone
+    // for 400 ms).
+    played.hub.input(pointer(0)).await;
+    settle(&played.hub).await;
+    assert_eq!(pressed(&mut played), [false]);
+    tokio::time::advance(Duration::from_millis(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![window]));
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 4,
+            parts: vec![(window, vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+
+    // A button held over a screen that changed once holds nothing back past a second.
+    played.hub.input(pointer(1)).await;
+    moved(&played, 5).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_millis(900)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "within the second");
+    tokio::time::advance(Duration::from_millis(200)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
 }
 
 /// A `full` rdp session's opener that asked for passthrough is served V when its link is no

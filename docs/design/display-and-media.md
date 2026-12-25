@@ -944,6 +944,24 @@ input away from encoder state.
 >   (the watch rung) uses no active map, since which blocks an access unit must code depends on
 >   which earlier one it refers to: its refinements are the whole picture's, 9 to 18 QPs finer
 >   at a time, with a model of the form `k × pixels × (2^(-QP/6) - 2^(-shown/6))`.
+> - **A drag is coded a step coarser, and what is dropped is refined:** while the controller
+>   holds a pointer button down (`ToEncode::Pressed`, which the edge sends when that changes),
+>   a picture that moves (its fourth access unit with new content in a row, each within 200 ms
+>   of the one before, and on) is coded one refinement step over the finest QP (QP 24 where a
+>   still screen's change is 12), never finer. A dragged window's text was coded near lossless
+>   30 times a second, which nobody reads while it moves: at the coarser step its access units
+>   are about half the bytes. One step and no less, because of libaom's threshold above: a
+>   picture coded four QPs over was never refined back. When the button comes up the picture is
+>   refined as any that stopped is: blocks that already decode within 48 dB need nothing (text
+>   does, at either QP), and the rest are coded at the finest QP, 100 ms after the drag's last
+>   access unit, in one refinement where the rule's rate holds (a viewer that takes exact parts
+>   gets those instead, as after any motion). Nothing else is coded coarser: text scrolling and
+>   a video have no button held, a click's change is the first of its run, and a link whose
+>   CBR picks a coarser QP keeps it. And while a button is held, the hub asks for no exact
+>   parts until the screen has been left alone for a second, nor while two access units came
+>   within 250 ms: an RDP desktop's dragged window comes in bursts, and each pause was long
+>   enough for the whole window's place to be asked for, made and sent as PNGs (150 to 300
+>   kbit/s beside the video's 180).
 > - **In a build with the `h264` feature,** an H.264 stream keeps the scheme OpenH264 was given:
 >   its own rate control picks the QPs at the bitrate rule's rate, and under it the CBR does
 >   (OpenH264's key frames stop at QP 40, and a frame's QP moves at most 4 from the last, which

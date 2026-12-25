@@ -223,6 +223,47 @@ impl Run {
         }
     }
 
+    /// The window shows a photograph (noise over a gradient, which no coarse QP shows well),
+    /// moved 4 px every 33 ms, `pictures` times.
+    fn photograph(&mut self, pictures: u32) {
+        for _ in 0..pictures {
+            self.scrolled += 1;
+            let i = self.scrolled;
+            let mut picture = desktop(self.w, self.h, 0);
+            for y in 0..u32::from(self.h) {
+                for x in 0..u32::from(self.w) {
+                    if in_window(x, y) {
+                        let sx = x + i * 4;
+                        let n = (hash(y * 4096 + sx) % 24) as u8;
+                        let at = ((y * u32::from(self.w) + x) * 4) as usize;
+                        picture[at] = ((sx / 3) as u8).wrapping_add(n);
+                        picture[at + 1] = ((y / 2) as u8).wrapping_add(n);
+                        picture[at + 2] = 90u8.wrapping_add(n);
+                    }
+                }
+            }
+            self.file.write_all_at(&picture, 0).unwrap();
+            self.stream.input(self.now);
+            self.stream.picture(u64::from(i) + 1, &WINDOW).unwrap();
+            self.pump();
+            for _ in 0..33 {
+                self.tick();
+            }
+        }
+    }
+
+    /// Ticks until the native rung's picture needs no refinement, for `most` at most: how
+    /// long that took, in ms.
+    fn settles(&mut self, most: Duration) -> Option<u64> {
+        for ms in 0..most.as_millis() as u64 {
+            if !self.stream.rung(Rung::Native).unwrap().refining() {
+                return Some(ms);
+            }
+            self.tick();
+        }
+        None
+    }
+
     /// The link's rate becomes `bps`, and the edge says so.
     fn set_rate(&mut self, bps: u32) {
         self.bps = bps;
@@ -431,6 +472,113 @@ fn a_link_over_the_rule_leaves_the_encoder_s_rate_control() {
             assert_eq!(content[content.len() - 1].qp, Some(finest), "{:?}", run.aus);
         }
     }
+}
+
+/// A drag: with a pointer button held (`Pressed`), a picture that moves is coded one
+/// refinement step (the model's) over the finest QP from its run's fourth access unit on,
+/// exactly, and its first three as finely as with no button held. What is dropped is as the
+/// screen shows it again: text decodes so at either QP and needs nothing, and a photograph,
+/// which the coarser QP doesn't show well, is refined at the finest QP, every block of it,
+/// within `DROPPED_SHARP` of the drop. A click that changes the screen once is no run, and is
+/// coded at the finest. With no button held nothing is coded coarser (here, and
+/// `a_link_over_the_rule_leaves_the_encoder_s_rate_control`'s scroll).
+#[test]
+fn a_drag_is_coded_a_step_coarser_and_what_is_dropped_comes_back_to_the_finest() {
+    /// A dropped picture that the coarser QP didn't show well is refined at the finest QP,
+    /// every block of it, within this many ms of the drop (67 here: refinement starts
+    /// `REFINE_AFTER` after the drag's last access unit, and one refinement does it).
+    const DROPPED_SHARP: u64 = 100;
+    if CODEC != VideoCodec::Av1 {
+        // (OpenH264's own rate control picks the QP over the rule: the CBR picks none there.)
+        return;
+    }
+    use salsa_encode::stream::MOVING_RUN;
+    let finest = salsa_encode::cbr::Model::AV1.finest;
+    let over = salsa_encode::cbr::Model::AV1.step;
+    let content = |aus: &[Au]| -> Vec<Au> { aus.iter().copied().filter(|a| !a.refine).collect() };
+    let (mut run, _) = Run::new(4_000_000);
+    // (The CBR comes down to the finest QP over a scroll's first pictures.)
+    run.scroll(12);
+    run.idle(Duration::from_secs(1));
+    // No button held: every picture of a scroll at the finest.
+    let from = run.aus.len();
+    run.scroll(10);
+    run.idle(Duration::from_secs(1));
+    let plain = content(run.since(from));
+    assert_eq!(plain.len(), 10, "{plain:?}");
+    assert!(plain.iter().all(|a| a.qp == Some(finest)), "{plain:?}");
+
+    // The same with one held.
+    let from = run.aus.len();
+    run.stream.pressed(true);
+    run.scroll(10);
+    let drag = content(run.since(from));
+    assert_eq!(drag.len(), 10, "{drag:?}");
+    let run_len = MOVING_RUN as usize;
+    assert!(
+        drag[..run_len].iter().all(|a| a.qp == Some(finest)),
+        "the run's first: {drag:?}"
+    );
+    assert!(
+        drag[run_len..].iter().all(|a| a.qp == Some(finest + over)),
+        "the drag: {drag:?}"
+    );
+    let moved: usize = drag[run_len..].iter().map(|a| a.bytes).sum();
+    let still: usize = plain[run_len..].iter().map(|a| a.bytes).sum();
+    assert!(moved * 3 < still * 2, "{moved} bytes against {still}: a third fewer at least");
+
+    // Dropped: the text is as the screen shows it again within the time.
+    run.stream.pressed(false);
+    let settled = run.settles(Duration::from_secs(5));
+    assert!(
+        settled.is_some_and(|ms| ms <= DROPPED_SHARP),
+        "text dropped: settled after {settled:?} ms"
+    );
+    run.idle(Duration::from_secs(1));
+
+    // A click: the button is down, and the screen changes once.
+    let from = run.aus.len();
+    run.stream.pressed(true);
+    run.scroll(1);
+    run.idle(Duration::from_millis(500));
+    let click = content(run.since(from));
+    assert_eq!(click.len(), 1, "{click:?}");
+    assert_eq!(click[0].qp, Some(finest), "{click:?}");
+    run.stream.pressed(false);
+    run.idle(Duration::from_secs(1));
+
+    // A photograph, which a coarse QP doesn't show well (and whose QP the CBR picks by the
+    // rule's rate: no picture of it is at the finest by itself). With no button held:
+    run.photograph(10);
+    let plain_settled = run.settles(Duration::from_secs(5));
+    run.idle(Duration::from_secs(2));
+    // Dragged: a step coarser, and when dropped every block of it is refined at the finest QP
+    // within `DROPPED_SHARP` of the drop.
+    let from = run.aus.len();
+    run.stream.pressed(true);
+    run.photograph(10);
+    let drag = content(run.since(from));
+    assert!(
+        drag[run_len..].iter().all(|a| a.qp >= Some(finest + over)),
+        "the photograph dragged: {drag:?}"
+    );
+    let dropped = run.aus.len();
+    run.stream.pressed(false);
+    let settled = run.settles(Duration::from_secs(5));
+    let refined: Vec<Au> = run.since(dropped).to_vec();
+    assert!(
+        settled.is_some_and(|ms| ms <= DROPPED_SHARP),
+        "settled after {settled:?} ms (with no button held, {plain_settled:?}): {refined:?}"
+    );
+    // No later than the same photograph moved with no button held, whose pictures the rule's
+    // rate left coarser still.
+    assert!(settled <= plain_settled, "{settled:?} against {plain_settled:?}");
+    assert!(
+        !refined.is_empty() && refined.iter().all(|a| a.refine && a.qp == Some(finest)),
+        "refined at the finest: {refined:?}"
+    );
+    run.idle(Duration::from_secs(1));
+
 }
 
 /// Refinement sharpens a still picture on a slow link and a large picture too, each refinement a

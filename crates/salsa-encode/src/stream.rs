@@ -30,6 +30,18 @@ use crate::constraint::Constraint;
 use crate::look::Look;
 use crate::picture::{Geometry, Memfd};
 
+/// A drag: the controller holds a pointer button down (`ToEncode::Pressed`) and the picture
+/// moves, which it does once this many access units with new content came in a row, each
+/// within [`MOVING_GAP`] of the one before. The next of the run are coded one refinement step
+/// (the model's least, [`crate::cbr::Model::step`]) over the CBR's least QP, never under it: a
+/// window dragged about is a picture nobody reads a pixel of until it is dropped (at the least
+/// QP it was near lossless, at several times the bytes), and what is dropped is made exact, or
+/// refined at the least QP, as any picture that stopped is. One step and no less, because a
+/// refinement of less codes nothing: a picture coded four QPs over stayed so. Nothing else is
+/// coded coarser for it: text scrolling and a video have no button held, a click's or a key's
+/// change is the first of its run, and a rung whose link picks a coarser QP keeps that.
+pub const MOVING_RUN: u32 = 3;
+pub const MOVING_GAP: Duration = Duration::from_millis(200);
 /// Refinement starts this long after an access unit with new content.
 pub const REFINE_AFTER: Duration = Duration::from_millis(100);
 /// Then repeats this often.
@@ -174,6 +186,11 @@ pub struct RungStream<P> {
     /// The native rung's pace: when its last access unit with new content (not a refinement)
     /// went out.
     last_content: Option<Instant>,
+    /// The access units with new content in a row, each within [`MOVING_GAP`] of the one
+    /// before.
+    run: u32,
+    /// The controller holds a pointer button down ([`Stream::pressed`]).
+    pressed: bool,
     /// Conversion time not yet counted in an access unit's `encode_us`.
     convert_us: u64,
     /// The edge's rate control's bitrate for it (`Rate`), none before its first.
@@ -214,6 +231,8 @@ impl<P: Picture> RungStream<P> {
             last_au: None,
             settled_told: false,
             last_content: None,
+            run: 0,
+            pressed: false,
             convert_us: 0,
             rate: None,
             cbr: Cbr::default(),
@@ -544,6 +563,8 @@ pub struct Stream<B: Backend> {
     frames: u64,
     /// What the native rung's pace goes by.
     waiting: Waiting,
+    /// The controller holds a pointer button down (`Pressed{on}`).
+    pressed: bool,
     /// A row of the memfd, for [`crate::look`].
     row: Vec<u8>,
     started: Instant,
@@ -564,6 +585,7 @@ impl<B: Backend> Stream<B> {
             rungs: [None, None],
             frames: 0,
             waiting: Waiting::default(),
+            pressed: false,
             row: Vec::new(),
             started: now,
             uploads: VecDeque::new(),
@@ -793,6 +815,12 @@ impl<B: Backend> Stream<B> {
         self.waiting.last_input = Some(now);
     }
 
+    /// `Pressed{on}`: the controller holds a pointer button down, or let go. What moves while
+    /// one is held is a drag ([`MOVING_RUN`]).
+    pub fn pressed(&mut self, on: bool) {
+        self.pressed = on;
+    }
+
     /// `Hold{rung, held}`, for a started rung.
     pub fn hold(&mut self, rung: Rung, held: bool) {
         if let Some(r) = self.rungs[rung.index()].as_mut() {
@@ -885,6 +913,7 @@ impl<B: Backend> Stream<B> {
             let Some(r) = self.rungs[i].as_mut() else {
                 continue;
             };
+            r.pressed = self.pressed;
             // The CBR's least QP is finer on a link that holds the stream at the rule.
             let unconstrained = r.under_rule().is_none();
             r.cbr.unconstrained(unconstrained);
@@ -941,6 +970,8 @@ impl<B: Backend> Stream<B> {
                 }
             } else {
                 if !made.is_empty() {
+                    let running = r.last_content.is_some_and(|t| now < t + MOVING_GAP);
+                    r.run = if running { r.run + 1 } else { 1 };
                     r.last_content = Some(now);
                 }
                 if r.rung == Rung::Native {
@@ -1068,6 +1099,20 @@ fn encode<P: Picture>(
         }
     }
     let mut qp = cbr_bps.map(|bps| r.cbr.qp(kind, pixels, now, bps, cbr_fps, r.qp_floor));
+    // A drag's access units, past the run's first.
+    let moving = r.run >= MOVING_RUN && r.last_content.is_some_and(|t| now < t + MOVING_GAP);
+    // (What the CBR picked by itself, when the drag's step is over it: the picture after the
+    // drag is coded from there.)
+    let mut picked = None;
+    if kind == Kind::Content && moving && r.pressed {
+        let least = r
+            .cbr
+            .least(r.qp_floor)
+            .saturating_add(r.cbr.model().step)
+            .min(MAX_QP);
+        picked = qp.filter(|q| *q < least);
+        qp = qp.map(|q| q.max(least));
+    }
     // A key frame's target, which one over KEY_OVER times is coded again.
     let key_target = cbr_bps.map(|bps| r.cbr.target(Kind::Key, now, bps, cbr_fps));
     let au = loop {
@@ -1119,6 +1164,9 @@ fn encode<P: Picture>(
     if let (Some(bps), Some(q)) = (cbr_bps.or(r.bitrate()), qp.or(au.qp)) {
         r.cbr
             .sent(kind, pixels, q, au.data.len(), now, bps, cbr_fps);
+        if let Some(picked) = picked.filter(|_| kind == Kind::Content) {
+            r.cbr.picked(picked);
+        }
         if kind == Kind::Content && r.rung == Rung::Native && r.constrained() {
             r.constraint.content(now, q, pixels);
         }

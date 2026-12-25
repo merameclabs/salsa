@@ -15,9 +15,9 @@ use crate::Message;
 /// [`FromEncode::Frame`]'s `layer`. Version 7 added its `droppable`, for streams whose access
 /// units don't say it in a header the edge reads, and [`ToEncode::Codec`]. Version 8 added its
 /// `coded`, and [`FromEncode::Settled`]. Version 9 added [`ToEncode::Exact`] and
-/// [`ToEncode::Sharpen`]. The GPU encode broker
+/// [`ToEncode::Sharpen`]. Version 10 added [`ToEncode::Pressed`]. The GPU encode broker
 /// speaks this channel too, one per attached session.
-pub const ENCODE_IPC_VERSION: u32 = 9;
+pub const ENCODE_IPC_VERSION: u32 = 10;
 
 /// The most rects a [`FromEncode::Frame`]'s `coded` names (SWP's `VideoFrame.coded` takes as
 /// many).
@@ -259,6 +259,12 @@ pub enum ToEncode {
     Sharpen {
         rung: Rung,
         exact: Vec<crate::picture::Rect>,
+    },
+    /// The controller holds a pointer button down (`on`), or let go: what moves while one is
+    /// held is a drag, which nobody reads a pixel of until it is dropped. The edge sends it
+    /// when that changes.
+    Pressed {
+        on: bool,
     },
 }
 

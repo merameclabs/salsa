@@ -1117,6 +1117,25 @@ def xshot(st: dict, desktop: str, tmp: Path) -> dict:
     return {"path": str(path), "width": width, "height": height, "t": time.time() * 1000}
 
 
+def window(st: dict, desktop: str) -> dict:
+    """Where the desktop's terminal window is on its own screen, now: what a drag moved."""
+    display = st["layout"]["displays"][desktop]
+    xdotool = which("xdotool")
+
+    def run(*argv: str) -> str:
+        p = subprocess.run(Net(st).server([xdotool, *argv]), stdin=subprocess.DEVNULL, capture_output=True,
+                           env=child_env(st, {"DISPLAY": f":{display}"}), text=True)
+        if p.returncode != 0:
+            raise Failed(f"xdotool {' '.join(argv)} on :{display}: {p.stderr[-300:]}")
+        return p.stdout
+
+    ids = run("search", "--onlyvisible", "--class", "xfce4-terminal").split()
+    if not ids:
+        raise Failed(f"no terminal window on :{display}")
+    shell = dict(line.split("=", 1) for line in run("getwindowgeometry", "--shell", ids[-1]).split() if "=" in line)
+    return {"x": int(shell["X"]), "y": int(shell["Y"]), "t": time.time() * 1000}
+
+
 def scene_delay(st: dict, desktop: str, n: int = 9) -> dict:
     """How old the motion scene's frame is on the desktop's own screen: `n` dumps of the
     framebuffer, each read for its frame's time against the middle of the dump."""
@@ -1170,6 +1189,8 @@ def serve(st: dict, node: subprocess.Popen, work: Path, phase=None) -> None:
                     result = scene_delay(st, m["desktop"])
                 elif cmd == "xshot":
                     result = xshot(st, m["desktop"], work)
+                elif cmd == "window":
+                    result = window(st, m["desktop"])
                 elif cmd == "file":
                     if m["name"] not in ("pid.before", "pid.after"):
                         raise Failed(f"no file {m['name']}")

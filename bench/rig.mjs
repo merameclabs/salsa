@@ -55,7 +55,9 @@ export async function launch(cfg) {
 /** A context of the browser's: a profile of its own, with an empty HTTP cache. `storageState`
  * signs it in as another context was (its cookies and local storage, nothing cached). */
 export async function newContext(browser, cfg, { viewport = cfg.viewport, storageState } = {}) {
-  const context = await browser.newContext({ viewport, ignoreHTTPSErrors: !cfg.trust_spki?.length, ...(storageState ? { storageState } : {}) });
+  // The clipboard, as a person who uses it has granted it (a headless browser refuses it
+  // otherwise, and a product that then says so draws its notice over the session's picture).
+  const context = await browser.newContext({ viewport, ignoreHTTPSErrors: !cfg.trust_spki?.length, permissions: ['clipboard-read', 'clipboard-write'], ...(storageState ? { storageState } : {}) });
   await context.addInitScript(pageHook);
   return context;
 }
