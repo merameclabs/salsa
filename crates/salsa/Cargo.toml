@@ -37,6 +37,8 @@ salsa-frame.workspace = true
 salsa-ipc.workspace = true
 salsa-rec.workspace = true
 salsa-keys.workspace = true
+# Salsa's licence and third-party notices, which `salsa licences` prints.
+salsa-notices.workspace = true
 salsa-proto.workspace = true
 # salsa rdp probe applies the adapter's profile to itself.
 salsa-sandbox.workspace = true

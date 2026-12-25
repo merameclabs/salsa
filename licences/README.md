@@ -46,6 +46,6 @@ directories.
 |---|---|
 | `spdx/` | The standard texts of the SPDX licence list, version 3.29.0 (`text/ID.txt` of <https://github.com/spdx/license-list-data>), for a crate whose package has no text of the licence its manifest names |
 | `simdutf-5.2.8/`, `highway-1.2.0/` | The two C++ libraries Ghostty's terminal emulator is built with: `LICENSE-MIT` and `LICENSE-APACHE` of simdutf at `v5.2.8`, `LICENSE` and `LICENSE-BSD3` of google/highway at commit `66486a10623fa0d72fe91260f96c892e41aceb06` (the one Ghostty's `pkg/highway` pins) |
-| `zig-0.15.2/` | What Zig 0.15.2 builds into a Windows program it links (`just client-windows`): `lib/zig/libc/mingw/COPYING` as `mingw-w64-COPYING` and `lib/zig/libunwind/LICENSE.TXT` as `libunwind-LICENSE.TXT`, from the dev shell's Zig |
+| `zig-0.17.0/` | What Zig builds into a Windows program it links (`just client-windows`): `lib/zig/libc/mingw/COPYING` as `mingw-w64-COPYING` and `lib/zig/libunwind/LICENSE.TXT` as `libunwind-LICENSE.TXT`, from the store path of the Zig that nixpkgs' cargo-zigbuild runs (0.17.0; not the dev shell's `zig`, which builds Ghostty), and `LICENSE`, Zig's own, from its tag `0.17.0` (<https://codeberg.org/ziglang/zig>) |
 
 The generator stops when it needs a text that isn't here, and says which.

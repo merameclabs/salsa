@@ -4787,6 +4787,7 @@ dependencies = [
  "salsa-frame",
  "salsa-ipc",
  "salsa-keys",
+ "salsa-notices",
  "salsa-proto",
  "salsa-rec",
  "salsa-sandbox",
@@ -4907,6 +4908,7 @@ dependencies = [
  "futures-util",
  "ring",
  "rustls",
+ "salsa-notices",
  "serde",
  "serde_json",
  "sha2",
@@ -5088,6 +5090,7 @@ dependencies = [
  "salsa-h264",
  "salsa-ipc",
  "salsa-keys",
+ "salsa-notices",
  "salsa-proto",
  "salsa-rec",
  "salsa-sandbox",
@@ -5213,6 +5216,13 @@ dependencies = [
  "tokio",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "salsa-notices"
+version = "0.2.0"
+dependencies = [
+ "flate2",
 ]
 
 [[package]]

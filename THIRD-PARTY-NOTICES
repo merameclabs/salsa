@@ -1196,13 +1196,13 @@ Libraries and other works (5)
 
 - fiat-crypto (in ring), as ring 0.17.14 carries it. Apache-2.0, the one taken of the three it is offered under. [94]
   https://github.com/mit-plv/fiat-crypto
-- LLVM's libunwind (in salsa-client for Windows), as Zig 0.15.2 carries it. Apache-2.0 WITH LLVM-exception. [158]
+- LLVM's libunwind (in salsa-client for Windows), as Zig 0.17.0 carries it. Apache-2.0 WITH LLVM-exception. [158]
   https://llvm.org; https://ziglang.org, lib/libunwind
-- The mingw-w64 runtime (in salsa-client for Windows), as Zig 0.15.2 carries it. ZPL-2.1, with parts in the public domain and under BSD licences. [266]
+- The mingw-w64 runtime (in salsa-client for Windows), as Zig 0.17.0 carries it. ZPL-2.1, with parts in the public domain and under BSD licences. [266]
   https://www.mingw-w64.org; https://ziglang.org, lib/libc/mingw
 - The Rust standard library, and the crates it links, 1.99.1. (MIT OR Apache-2.0) AND Unicode-3.0, and those of the crates it links. [267] [3] [44] [268] [44] [120] [116] [151] [10] [178] [269] [44] [270] [271] [272]
   https://github.com/rust-lang/rust/tree/1.99.1/library
-- Zig's compiler-rt (in salsa-client for Windows), 0.15.2. MIT. [326]
+- Zig's compiler-rt (in salsa-client for Windows), 0.17.0. MIT. [326]
   https://ziglang.org
 
 Rust crates (136)
@@ -10646,7 +10646,7 @@ Software.
 
 ------------------------------------------------------------------------------------------------
 [158] libunwind-LICENSE.TXT
-For: LLVM's libunwind (in salsa-client for Windows) as Zig 0.15.2 carries it (libunwind-LICENSE.TXT)
+For: LLVM's libunwind (in salsa-client for Windows) as Zig 0.17.0 carries it (libunwind-LICENSE.TXT)
 ------------------------------------------------------------------------------------------------
 
 ==============================================================================
@@ -16340,7 +16340,7 @@ DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------------------------
 [266] mingw-w64-COPYING
-For: The mingw-w64 runtime (in salsa-client for Windows) as Zig 0.15.2 carries it (mingw-w64-COPYING)
+For: The mingw-w64 runtime (in salsa-client for Windows) as Zig 0.17.0 carries it (mingw-w64-COPYING)
 ------------------------------------------------------------------------------------------------
 
 With exception of certain parts that are prominently marked as being
@@ -19776,8 +19776,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------------------------
-[326] zig-0.15.2-LICENSE
-For: Zig's compiler-rt (in salsa-client for Windows) 0.15.2 (zig-0.15.2-LICENSE); Zig's standard library and compiler-rt (in ghostty-web's WebAssembly) 0.15.2 (zig-0.15.2-LICENSE); Zig's standard library and compiler-rt (in libghostty-vt) 0.15.2 (zig-0.15.2-LICENSE)
+[326] LICENSE
+For: Zig's compiler-rt (in salsa-client for Windows) 0.17.0 (LICENSE); Zig's standard library and compiler-rt (in ghostty-web's WebAssembly) 0.15.2 (zig-0.15.2-LICENSE); Zig's standard library and compiler-rt (in libghostty-vt) 0.15.2 (zig-0.15.2-LICENSE)
 ------------------------------------------------------------------------------------------------
 
 The MIT License (Expat)

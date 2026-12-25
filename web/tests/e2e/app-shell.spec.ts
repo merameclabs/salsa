@@ -116,8 +116,8 @@ test('the user menu works from the keyboard, and the theme it sets is kept @app'
   await headingFocused(page);
   await page.keyboard.press('Shift+Tab');
   await expect(button).toBeFocused();
-  // Preferences is the menu's last item (in --dev, which has no sign-out).
-  const items = ['app-menu-theme-light', 'app-menu-theme-dark', 'app-menu-theme-system', 'app-menu-preferences'];
+  // The third-party notices are the menu's last item (in --dev, which has no sign-out).
+  const items = ['app-menu-theme-light', 'app-menu-theme-dark', 'app-menu-theme-system', 'app-menu-preferences', 'app-menu-licences'];
   await menuKeys(page, button, items);
   // --dev has no sign-out.
   await expect(page.getByTestId('app-menu-sign-out')).toHaveCount(0);
@@ -150,7 +150,8 @@ test('the user menu works from the keyboard, and the theme it sets is kept @app'
   const lightBg = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
   expect(lightBg).not.toBe(darkBg);
   // System: no key, and the system's scheme, followed while chosen. (ArrowUp opens on the last
-  // item, Preferences; the next reaches System.)
+  // item, the third-party notices; the next is Preferences, and the one after reaches System.)
+  await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
   await expect(page.getByTestId('app-menu-theme-system')).toBeFocused();

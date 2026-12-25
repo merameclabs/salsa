@@ -365,6 +365,7 @@ paths = [
   "tools/container/**", "crates/salsa-edge/src/container.rs", "crates/salsa/src/health.rs",
   ".github/workflows/image.yml",
   "licences/**", "tools/notices/libraries.py", "THIRD-PARTY-NOTICES",  # what the image carries of them (container.start)
+  "crates/salsa-notices/**", "crates/salsa-edge/src/notices.rs",  # the same files inside the programs (container.licences)
 ]
 
 [areas.embed]  # the embeddable packages and the contract they are generated from

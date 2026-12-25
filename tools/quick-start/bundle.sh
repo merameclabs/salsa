@@ -6,12 +6,13 @@
 # Writes into DIR, which it empties first:
 # - salsa-linux-ARCH.tar.gz: salsa/bin/salsa, SALSA without its debug info, whose ELF interpreter is
 #   the distributions' own (/lib/ld-linux-aarch64.so.1, /lib64/ld-linux-x86-64.so.2) and whose
-#   RUNPATH is $ORIGIN/../lib; and salsa/lib/, the libstdc++.so.6 and libgcc_s.so.1 it was linked
-#   with (from its RUNPATH), with the same RUNPATH. So it needs only the host's glibc, 2.39 or newer
+#   RUNPATH is $ORIGIN/../lib; and salsa/lib/, the libraries it loads that aren't glibc's (what
+#   its NEEDED entries name, and theirs: libgcc_s.so.1, and libstdc++.so.6 when a build links
+#   it), from its RUNPATH, with the same RUNPATH. So it needs only the host's glibc, 2.39 or newer
 #   (what the Nix store's glibc built it to ask for), and nothing of Nix's. And salsa/LICENSE,
 #   salsa/NOTICE and salsa/THIRD-PARTY-NOTICES, the repository's (Salsa's licence, whose work the
 #   binary and salsa/lib/ carry, and the notices and licence texts of every work the binary is built
-#   from), and salsa/licences/: the licence texts of the two libraries of salsa/lib/, with a README
+#   from), and salsa/licences/: the licence texts of the libraries of salsa/lib/, with a README
 #   that says where their source is (tools/notices/libraries.py).
 # - SHA256SUMS: the tarball's sha256, as sha256sum writes it.
 # - quick-start.sh: tools/quick-start/quick-start.sh, with BASE as the place it downloads from
@@ -51,21 +52,36 @@ esac
 rm -rf "$OUT"
 mkdir -p "$OUT/salsa/bin" "$OUT/salsa/lib"
 objcopy --strip-debug "$BIN" "$OUT/salsa/bin/salsa"
-# The C++ runtime it was linked with, found through its own RUNPATH.
+# The libraries it loads that a distribution may lack: each one the binary NEEDs, and each those
+# need in turn, but glibc's own, which the host has; found through the binary's own RUNPATH. What
+# it doesn't load isn't shipped (libstdc++, where no C++ runtime is linked).
 runpath=$(readelf -d "$BIN" | sed -n 's/.*(RUNPATH).*\[\(.*\)\]$/\1/p')
-stores=()
-for lib in libstdc++.so.6 libgcc_s.so.1; do
-  found=""
-  IFS=: read -ra dirs <<<"$runpath"
-  for d in "${dirs[@]}"; do
-    if [[ -e $d/$lib ]]; then found=$d/$lib; break; fi
+IFS=: read -ra dirs <<<"$runpath"
+needed() { readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p'; }
+stores=() shipped=()
+queue=("$BIN")
+while ((${#queue[@]} > 0)); do
+  file=${queue[0]}
+  queue=("${queue[@]:1}")
+  for lib in $(needed "$file"); do
+    case $lib in
+      libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | librt.so.1 | libresolv.so.2 | libutil.so.1 | ld-linux-*.so.*) continue ;;
+    esac
+    [[ ! -e $OUT/salsa/lib/$lib ]] || continue
+    found=""
+    for d in "${dirs[@]}"; do
+      if [[ -e $d/$lib ]]; then found=$d/$lib; break; fi
+    done
+    [[ -n $found ]] || die "$lib, which $(basename "$file") needs, isn't in $BIN's RUNPATH ($runpath)"
+    cp -L "$found" "$OUT/salsa/lib/$lib"
+    stores+=("$(readlink -f "$found")")
+    shipped+=("$lib")
+    chmod 0644 "$OUT/salsa/lib/$lib"
+    patchelf --set-rpath '$ORIGIN' "$OUT/salsa/lib/$lib"
+    queue+=("$OUT/salsa/lib/$lib")
   done
-  [[ -n $found ]] || die "$lib isn't in $BIN's RUNPATH ($runpath)"
-  cp -L "$found" "$OUT/salsa/lib/$lib"
-  stores+=("$(readlink -f "$found")")
-  chmod 0644 "$OUT/salsa/lib/$lib"
-  patchelf --set-rpath '$ORIGIN' "$OUT/salsa/lib/$lib"
 done
+((${#shipped[@]} > 0)) || die "$BIN needs no library beside glibc's: is it the release build?"
 patchelf --set-interpreter "$interp" --set-rpath '$ORIGIN/../lib' "$OUT/salsa/bin/salsa"
 # Nothing of the Nix store is left for the loader to look up.
 if readelf -d -l "$OUT/salsa/bin/salsa" "$OUT/salsa/lib/"* | grep -q /nix/store; then
@@ -75,10 +91,11 @@ fi
 # The licence the binary is under, and the notice of the works of others it carries.
 cp "$HERE/../../LICENSE" "$HERE/../../NOTICE" "$HERE/../../THIRD-PARTY-NOTICES" "$OUT/salsa/"
 chmod 0644 "$OUT/salsa/LICENSE" "$OUT/salsa/NOTICE" "$OUT/salsa/THIRD-PARTY-NOTICES"
-# The two libraries' own licences, in full, and where their source is: they are GCC's, which asks
-# for both with every copy. A library the texts aren't of stops the bundle.
+# The libraries' own licences, in full, and where their source is: GCC's ask for both with every
+# copy. A library the texts aren't of stops the bundle.
+names=$(printf '%s, ' "${shipped[@]}")
 python3 -I "$HERE/../notices/libraries.py" --out "$OUT/salsa/licences" --holds \
-  "This bundle holds, in lib/ beside the salsa binary (bin/salsa), two files of the GCC runtime libraries below: libstdc++.so.6 and libgcc_s.so.1. Each is the file nixpkgs built but for its RUNPATH, which is set to \$ORIGIN (patchelf --set-rpath '\$ORIGIN') so that it is loaded from this directory and not from a Nix store." \
+  "This bundle holds, in lib/ beside the salsa binary (bin/salsa), these files of the libraries below, which the binary loads: ${names%, }. Each is the file nixpkgs built but for its RUNPATH, which is set to \$ORIGIN (patchelf --set-rpath '\$ORIGIN') so that it is loaded from this directory and not from a Nix store." \
   "${stores[@]}" >/dev/null || die "the libraries of salsa/lib have no licence texts to ship"
 
 tarball=salsa-linux-$arch.tar.gz

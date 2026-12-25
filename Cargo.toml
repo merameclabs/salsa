@@ -34,6 +34,7 @@ salsa-h264 = { path = "crates/salsa-h264" }
 salsa-aom = { path = "vendor/salsa-aom" }
 salsa-ipc = { path = "crates/salsa-ipc" }
 salsa-keys = { path = "crates/salsa-keys" }
+salsa-notices = { path = "crates/salsa-notices" }
 salsa-proto = { path = "crates/salsa-proto" }
 salsa-rec = { path = "crates/salsa-rec" }
 salsa-sandbox = { path = "crates/salsa-sandbox" }

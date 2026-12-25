@@ -23,6 +23,7 @@ platforms = [
 # Built by a command that names only one of these, such a crate may get other features than in
 # the workspace's build.
 # - salsa-client: cross-built for Windows (cargo zigbuild), with a dependency rule of its own (30.desk.deps).
+#   salsa-notices is what it is built from.
 # - salsa-codecs: built for wasm32, where tokio's net and process don't exist; salsa-h264 is what
 #   it is built from.
 # - salsa-fuzz: built by cargo fuzz into target/fuzz.
@@ -32,6 +33,6 @@ platforms = [
 #   two are built from.
 [final-excludes]
 workspace-members = [
-    "salsa-client", "salsa-codecs", "salsa-h264", "salsa-fuzz",
+    "salsa-client", "salsa-notices", "salsa-codecs", "salsa-h264", "salsa-fuzz",
     "salsa-supervisor", "salsa-keys", "salsa-rec", "salsa-ipc", "salsa-sandbox",
 ]

@@ -120,7 +120,7 @@ Other things worth knowing:
 
 | Path | What is there |
 |---|---|
-| `crates/` | The Rust workspace. `salsa` is the binary; `salsa-edge` the HTTPS, WSS and WebTransport front door; `salsa-control` the store, inventory, users and sign-in; `salsa-adapter` the per-session process; `salsa-keys` the keys process; `salsa-supervisor`, `salsa-ipc` and `salsa-sandbox` the process tree, its messages and its sandboxes; `salsa-proto` the wire protocol ([its README](../crates/salsa-proto/README.md) is the protocol reference); `salsa-term`, `salsa-frame`, `salsa-encode`, `salsa-codecs`, `salsa-h264` and `salsa-broker` terminals and media; `salsa-rec` recordings; `salsa-web` the web client built into the binary; `salsa-client` the downloadable client; `salsa-dev` and `salsa-devkit` developer probes, benches and test environments; `salsa-fuzz` the fuzz targets |
+| `crates/` | The Rust workspace. `salsa` is the binary; `salsa-edge` the HTTPS, WSS and WebTransport front door; `salsa-control` the store, inventory, users and sign-in; `salsa-adapter` the per-session process; `salsa-keys` the keys process; `salsa-supervisor`, `salsa-ipc` and `salsa-sandbox` the process tree, its messages and its sandboxes; `salsa-proto` the wire protocol ([its README](../crates/salsa-proto/README.md) is the protocol reference); `salsa-term`, `salsa-frame`, `salsa-encode`, `salsa-codecs`, `salsa-h264` and `salsa-broker` terminals and media; `salsa-rec` recordings; `salsa-web` the web client built into the binary; `salsa-notices` the licence and third-party notices built into the programs (`salsa licences`, `/licences/`); `salsa-client` the downloadable client; `salsa-dev` and `salsa-devkit` developer probes, benches and test environments; `salsa-fuzz` the fuzz targets |
 | `web/` | The TypeScript side: `app/` (the web application), `packages/` (`@salsa/client`, `@salsa/elements`, `@salsa/api`, `@salsa/sdk`), `examples/` (the embed kit's example hosts), `tests/e2e/` (the Playwright suite) |
 | `sdk/python/` | The Python SDK |
 | `api/` | The contracts: `openapi.json` and the MCP tools' schemas. The REST clients are generated from them (`just sdk-gen`) |
@@ -148,7 +148,8 @@ Other things worth knowing:
   list, from every `package-lock.json` (`checks/crates/npm-licences.py`).
 - **The notices follow the lockfiles.** `THIRD-PARTY-NOTICES` has the copyright notices and
   licence texts of every work the server, the web client and `salsa-client` are built from, and
-  every artifact carries it. After a change to `Cargo.lock` or `web/package-lock.json`, write it
+  every artifact carries it, and the programs have it built in (`salsa licences`, the server's
+  `/licences/`). After a change to `Cargo.lock` or `web/package-lock.json`, write it
   again with `just notices` and commit it: `crates.notices` fails while it is stale, and on a
   dependency whose licence text it can't find. The libraries shipped beside the binary (the
   image's store paths, the tarball's `lib/`) have their texts in `licences/`

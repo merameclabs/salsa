@@ -16,7 +16,7 @@
 #   binary alone use them (docs/guides/operator.md, "The release binary").
 # - SALSA_HOME (default ~/.salsa) is where everything goes: bin/ and lib/ (the binary), LICENSE,
 #   NOTICE, THIRD-PARTY-NOTICES and licences/ (its licence, and those of the works of others it
-#   carries and of the two libraries of lib/), salsa.toml, state/ (salsa serve's state directory), salsa.log (its log), serve.json (its
+#   carries and of the libraries of lib/), salsa.toml, state/ (salsa serve's state directory), salsa.log (its log), serve.json (its
 #   listening line) and quick-start.lock (held while a run is going). SALSA_PORT (default 8443)
 #   is the port. SALSA_DOWNLOAD is where the files come from (tools/quick-start/bundle.sh sets
 #   its default).

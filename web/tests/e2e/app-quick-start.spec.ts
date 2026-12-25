@@ -207,9 +207,9 @@ test("the README's quick start, followed as written: one command, the first admi
     const installed = readFileSync(path.join(home, '.salsa', file), 'utf8');
     expect(installed, `~/.salsa/${file}`).toBe(readFileSync(path.join(ROOT, file), 'utf8'));
   }
-  // And the licences of the two libraries of lib/, in full, with where their source is.
+  // And the licences of the libraries of lib/ (GCC's), in full, with where their source is.
   const texts = path.join(home, '.salsa/licences');
-  expect(readFileSync(path.join(texts, 'README'), 'utf8')).toMatch(/Built as: \/nix\/store\/\S+-gcc-[0-9.]+-lib\n[^]*\n {2}Source: https:\/\//);
+  expect(readFileSync(path.join(texts, 'README'), 'utf8')).toMatch(/Built as: \/nix\/store\/\S+-x?gcc-[0-9.]+-(lib|libgcc)\n[^]*\n {2}Source: https:\/\//);
   const gcc = readdirSync(texts).filter((name) => name.startsWith('gcc-'));
   expect(gcc).toHaveLength(1);
   const [version = ''] = gcc;

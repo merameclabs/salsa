@@ -53,6 +53,8 @@ want+='"GET /app","GET /app/","GET /app/assets/{*path}","GET /app/icons/{file}",
 want+='"GET /auth/methods","GET /auth/oidc/callback","GET /auth/oidc/start",'
 want+='"GET /client/link","GET /client/stream/{id}","GET /download/{file}",'
 want+='"GET /embed/frame","GET /guacamole","GET /guacamole/","GET /healthz",'
+# (Salsa's licence and its third-party notices, which go with every copy: as public as the download.)
+want+='"GET /licences/{file}",'
 want+='"GET /oauth/authorize","GET /readyz","GET /swp","GET /swp/embed","GET /swp/live","GET /version","POST /api/ticket","POST /api/tokens",'
 # (An invitation's link, used with a new passkey.)
 want+='"POST /auth/invite/finish","POST /auth/invite/start",'

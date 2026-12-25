@@ -1,0 +1,19 @@
+[package]
+name = "salsa-notices"
+description = "Salsa's licence and its notices of the works of others, built into the programs that print and serve them"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+# The texts are kept deflated (a megabyte of them becomes a fifth), and inflated when asked for.
+flate2 = "1.1"
+
+[build-dependencies]
+flate2 = "1.1"
+
+[lints]
+workspace = true

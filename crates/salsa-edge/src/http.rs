@@ -241,6 +241,11 @@ pub fn routes(dev: bool) -> Vec<Route> {
         route(Get, "/download/{file}", Public, Unchecked, |_| {
             get(crate::salsa_client::download)
         }),
+        // Salsa's licence and its third-party notices, which go with every copy of the server
+        // and of the client it offers: for anyone, as the download is.
+        route(Get, "/licences/{file}", Public, Unchecked, |_| {
+            get(crate::notices::file)
+        }),
         // Another node's hello: its signature, by that node's key in the
         // store, is its credential, which the handler checks; no cookie stands in for it.
         route(Post, "/cluster/hello", Public, Unchecked, |_| {
@@ -1650,6 +1655,34 @@ pub(crate) mod tests {
         let headers = response.headers().clone();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, headers, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// `/licences/` serves Salsa's licence and its third-party notices, the build's own, as text,
+    /// to anyone, with or without `[client] downloads`; and nothing else.
+    #[tokio::test]
+    async fn licences_are_served_to_anyone() {
+        let web = web_root();
+        let app = app(web.path()).await;
+        for name in salsa_notices::NAMES {
+            let (status, headers, body) = get(&app, &format!("/licences/{name}")).await;
+            assert_eq!(status, StatusCode::OK, "{name}");
+            assert_eq!(
+                headers[axum::http::header::CONTENT_TYPE],
+                "text/plain; charset=utf-8"
+            );
+            assert!(body == salsa_notices::text(name).unwrap(), "{name} differs");
+        }
+        for uri in [
+            "/licences/secret",
+            "/licences/LICENSE.gz",
+            "/licences/..%2FNOTICE",
+        ] {
+            let (status, _, body) = get(&app, uri).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (StatusCode::NOT_FOUND, "no such file")
+            );
+        }
     }
 
     /// `/download/` serves `[client] downloads`' builds, byte for byte, as an
@@ -3211,6 +3244,8 @@ pub(crate) mod tests {
                 "GET /client/link",
                 "GET /client/stream/{id}",
                 "GET /download/{file}",
+                // Salsa's licence and its third-party notices.
+                "GET /licences/{file}",
                 // Another node's hello: its signature is checked.
                 "POST /cluster/hello",
                 // Who is attached, asked over a node's link.
