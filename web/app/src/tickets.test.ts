@@ -1,4 +1,4 @@
-// The app's ticket source: a launch then a redeem, and its TicketError
+// The app's ticket source: a launch redeemed at once, and its TicketError
 // codes, against @salsa/api over a stand-in fetch and a stand-in TicketError.
 
 import assert from 'node:assert/strict';
@@ -50,10 +50,13 @@ async function code(promise: Promise<unknown>): Promise<string> {
   assert.fail('resolved');
 }
 
-test("the app's ticket source launches then redeems, and maps each failure to its TicketError code", async () => {
+/** A launch's answer with its ticket. */
+const launched = (ticket: unknown = TICKET) => json({ code: 'c', expires_at: 'x', ticket });
+
+test("the app's ticket source launches with the browser's key, in one request, and maps each failure to its TicketError code", async () => {
   const signal = new AbortController().signal;
-  // Each request's launch body, then the redeem with the browser's key; the answer is the Ticket.
-  const { api, sent } = server(json({ code: 'c1', expires_at: 'x' }), json(TICKET), json({ code: 'c2', expires_at: 'x' }), json(TICKET), json({ code: 'c3', expires_at: 'x' }), json(TICKET));
+  // Each request's launch body, with the browser's key; the answer's ticket is the Ticket.
+  const { api, sent } = server(launched(), launched(), launched());
   const source = ticketSource(api, StandInTicketError);
   const got = await source({ kind: 'open', target: 'dev-ssh', jwk: JWK }, signal);
   assert.deepEqual(got, { ticket: 'v4.public.t', url: 'wss://h/swp', fallback_url: null, edge: 'e-1', webtransport: null });
@@ -61,7 +64,7 @@ test("the app's ticket source launches then redeems, and maps each failure to it
   await source({ kind: 'resume', session: 's-1', viewer: 'v-1', jwk: JWK }, signal);
   // A ticket to the session's node's own URL keeps the instance's beside it.
   const direct = { ...TICKET, url: 'wss://n3.h/swp', fallback_url: 'wss://h/swp' };
-  const node = server(json({ code: 'c9', expires_at: 'x' }), json(direct));
+  const node = server(launched(direct));
   assert.deepEqual(await ticketSource(node.api, StandInTicketError)({ kind: 'join', session: 's-1', jwk: JWK }, signal), {
     ticket: 'v4.public.t',
     url: 'wss://n3.h/swp',
@@ -70,22 +73,19 @@ test("the app's ticket source launches then redeems, and maps each failure to it
     webtransport: null,
   });
   assert.deepEqual(sent.map((s) => [s.url, s.body]), [
-    ['/api/v1/launches', { target: 'dev-ssh' }],
-    ['/api/v1/tickets', { code: 'c1', jwk: JWK }],
-    ['/api/v1/launches', { join: 's-1' }],
-    ['/api/v1/tickets', { code: 'c2', jwk: JWK }],
-    ['/api/v1/launches', { resume: 's-1', viewer: 'v-1' }],
-    ['/api/v1/tickets', { code: 'c3', jwk: JWK }],
+    ['/api/v1/launches', { target: 'dev-ssh', jwk: JWK }],
+    ['/api/v1/launches', { join: 's-1', jwk: JWK }],
+    ['/api/v1/launches', { resume: 's-1', viewer: 'v-1', jwk: JWK }],
   ]);
 
   // Invisible monitoring: an unlisted source's join asks for one; its open and resume are as ever.
-  const unlisted = server(json({ code: 'c4', expires_at: 'x' }), json(TICKET), json({ code: 'c5', expires_at: 'x' }), json(TICKET));
+  const unlisted = server(launched(), launched());
   const watching = ticketSource(unlisted.api, StandInTicketError, () => {}, null, true);
   await watching({ kind: 'join', session: 's-1', jwk: JWK }, signal);
   await watching({ kind: 'resume', session: 's-1', viewer: 'v-1', jwk: JWK }, signal);
   assert.deepEqual(
     unlisted.sent.filter((s) => s.url === '/api/v1/launches').map((s) => s.body),
-    [{ join: 's-1', unlisted: true }, { resume: 's-1', viewer: 'v-1' }],
+    [{ join: 's-1', unlisted: true, jwk: JWK }, { resume: 's-1', viewer: 'v-1', jwk: JWK }],
   );
 
   // The failures.
@@ -119,11 +119,10 @@ test("the app's ticket source launches then redeems, and maps each failure to it
   await check(open, 'launch_failed', problem(403, 'forbidden'));
   await check(open, 'launch_failed', problem(500, 'internal'));
   await check(open, 'launch_failed', new TypeError('Failed to fetch'));
-  // The redeem's failures, its 401 included.
-  await check(open, 'launch_failed', json({ code: 'c', expires_at: 'x' }), problem(401, 'unauthenticated'));
-  await check(open, 'launch_failed', json({ code: 'c', expires_at: 'x' }), problem(400, 'invalid_request'));
-  await check(open, 'launch_failed', json({ code: 'c', expires_at: 'x' }), new TypeError('Failed to fetch'));
-  assert.equal(signedOut, 2, "the redeem's 401 isn't a sign-out");
+  // An answer with no ticket in it (a server from before the key went with the launch).
+  await check(open, 'launch_failed', json({ code: 'c', expires_at: 'x' }));
+  await check(open, 'launch_failed', json({ code: 'c', expires_at: 'x', ticket: null }));
+  assert.equal(signedOut, 2);
 
   // An aborted call rejects as it is.
   const aborted = new AbortController();
@@ -136,7 +135,7 @@ test("the app's ticket source launches then redeems, and maps each failure to it
 test("a resume that finds the browser signed out waits for its sign-in, then launches again", async () => {
   const resume = { kind: 'resume', session: 's-1', viewer: 'v-1', jwk: JWK } as const;
   // Signed out once, then in again: the second launch's ticket.
-  const { api, sent } = server(problem(401, 'unauthenticated'), json({ code: 'c1', expires_at: 'x' }), json(TICKET));
+  const { api, sent } = server(problem(401, 'unauthenticated'), launched());
   let signedOut = 0;
   let signIn: () => void = () => {};
   const waits: AbortSignal[] = [];
@@ -152,7 +151,7 @@ test("a resume that finds the browser signed out waits for its sign-in, then lau
   assert.equal(sent.length, 1, 'and launches nothing meanwhile');
   signIn();
   assert.deepEqual(await got, { ticket: 'v4.public.t', url: 'wss://h/swp', fallback_url: null, edge: 'e-1', webtransport: null });
-  assert.deepEqual(sent.map((s) => s.url), ['/api/v1/launches', '/api/v1/launches', '/api/v1/tickets']);
+  assert.deepEqual(sent.map((s) => s.url), ['/api/v1/launches', '/api/v1/launches']);
 
   // An open or a join still fails at once; so does a resume with nothing to wait on.
   for (const [request, wait] of [

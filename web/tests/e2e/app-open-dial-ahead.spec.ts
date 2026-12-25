@@ -1,7 +1,7 @@
 // An open from home that knows its connection will be WSS alone:
 // the browser remembers that WebTransport doesn't reach this edge (transport-memory.ts,
 // as a network that drops UDP teaches it), so the session's WebSocket is dialed while its launch
-// and its ticket are asked, and the ticket goes on it as its `Hello`. Every session's `Open` goes
+// is asked, and its ticket goes on it as its `Hello`. Every session's `Open` goes
 // right behind its `Proof`, not a round trip later at `Welcome`, and the `Proof` answers the
 // `Challenge` the edge sent as the connection stood. Read from the page's own record:
 // its net worker's WebSocket frames, decoded with the client's codec (Playwright records a
@@ -14,7 +14,8 @@ import { appUrl, sessionOpen } from './app-helpers.ts';
 import { salsaUrl } from './helpers.ts';
 import { type Desktop, desktopFor, env } from './desktop-helpers.ts';
 
-const REDEEM = '/api/v1/tickets';
+/** The launch, whose answer has the ticket (`launch_create` with the page's key). */
+const LAUNCH = '/api/v1/launches';
 
 let desktop: Desktop | undefined;
 test.afterEach(async () => {
@@ -59,12 +60,12 @@ async function openHolding(page: Page, sockets: Socket[], name: string, kind: 'S
     dialedFirst = sockets.length > before;
     await route.continue();
   };
-  if (hold) await page.route(`**${REDEEM}`, held);
+  if (hold) await page.route(`**${LAUNCH}`, held);
   await page.getByTestId(`salsa-target-${name}`).click();
   if (kind === 'SSH') await expect(page.getByTestId('app-session-terminal')).toBeVisible();
   else await expect(page.getByTestId('app-session-desktop')).toHaveAttribute('protocol', 'vnc');
   await sessionOpen(page);
-  if (hold) await page.unroute(`**${REDEEM}`, held);
+  if (hold) await page.unroute(`**${LAUNCH}`, held);
   await expect(page.getByTestId('app-session-error')).toBeHidden();
   expect(sockets.length - before, 'one connection: the one dialed ahead carried the ticket').toBe(1);
   await page.getByTestId('app-session-menu').click();

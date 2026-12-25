@@ -1315,31 +1315,54 @@ export interface RecentTargetList {
 }
 
 /**
- * Exactly one of the three shapes, and no other member. Each name is 1–128 bytes; a join's
- * `unlisted` is a boolean.
+ * Exactly one of the three shapes, each with or without `jwk`, and no other member. Each name is
+ * 1–128 bytes; a join's `unlisted` is a boolean.
  */
 export type LaunchRequest =
   | {
     readonly target: string;
+    readonly jwk?: {
+      readonly kty: "EC";
+      readonly crv: "P-256";
+      readonly x: string;
+      readonly y: string;
+    };
   }
   | {
     readonly join: string;
     readonly unlisted?: boolean;
+    readonly jwk?: {
+      readonly kty: "EC";
+      readonly crv: "P-256";
+      readonly x: string;
+      readonly y: string;
+    };
   }
   | {
     readonly resume: string;
     readonly viewer: string;
+    readonly jwk?: {
+      readonly kty: "EC";
+      readonly crv: "P-256";
+      readonly x: string;
+      readonly y: string;
+    };
   };
 
-/** A one-time launch code, for `ticket_redeem`. */
+/** A one-time launch code, for `ticket_redeem`; with the request's `jwk`, the ticket itself. */
 export interface Launch {
   /**
    * The code: 43 base64url characters, single use. Hand it to `ticket_redeem` with the browser's
-   * key; never log it.
+   * key; never log it. Spent already when the answer has a `ticket`.
    */
   readonly code: string;
   /** When the code stops being accepted (RFC 3339): 30 s after the launch. */
   readonly expires_at: string;
+  /**
+   * With the request's `jwk`: the launch's ticket, as `ticket_redeem` answers it, bound to that
+   * key. `null` without one.
+   */
+  readonly ticket: Ticket | null;
 }
 
 /** A launch's code and the browser's key. */
@@ -5008,7 +5031,7 @@ export const PreferencesSchema = {"$schema": "https://json-schema.org/draft/2020
 export const PasskeyRegistrationSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:PasskeyRegistration", "type": "object", "additionalProperties": false, "required": ["ceremony", "credential"], "description": "The credential a registration made, for the caller's ceremony.", "properties": {"ceremony": {"type": "string", "maxLength": 128, "description": "The `ceremony` that `passkey_registration_start` answered the caller."}, "credential": {"type": "object", "description": "The new `PublicKeyCredential`'s `toJSON()` (WebAuthn's `RegistrationResponseJSON`), as the browser gives it."}}} as const;
 
 /** LaunchRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const LaunchRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:LaunchRequest", "description": "Exactly one of the three shapes, and no other member. Each name is 1\u2013128 bytes; a join's `unlisted` is a boolean.", "oneOf": [{"title": "Open", "type": "object", "additionalProperties": false, "required": ["target"], "properties": {"target": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The target to open: one the caller may use (`target_list`)."}}}, {"title": "Join", "type": "object", "additionalProperties": false, "required": ["join"], "properties": {"join": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The session to join: the caller's own, an agent's session or tty job the caller may watch, or a person's session shared with `live_session_share` whose target the caller may use."}, "unlisted": {"type": "boolean", "description": "An unlisted watch (invisible monitoring): the joiner isn't shown in the session's participant list, and the join is audited as `session.watched_unlisted` and marked in its recording. Only an admin's join of another's session, where the server allows it (`[admin] unlisted_watch`, off by default): 403 `forbidden` otherwise. False is an ordinary join."}}}, {"title": "Resume", "type": "object", "additionalProperties": false, "required": ["resume", "viewer"], "properties": {"resume": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The session to resume, as `join`."}, "viewer": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The slot to resume: the viewer id the page's session reported before its connection dropped."}}}]} as const;
+export const LaunchRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:LaunchRequest", "description": "Exactly one of the three shapes, each with or without `jwk`, and no other member. Each name is 1\u2013128 bytes; a join's `unlisted` is a boolean.", "oneOf": [{"title": "Open", "type": "object", "additionalProperties": false, "required": ["target"], "properties": {"target": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The target to open: one the caller may use (`target_list`)."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The page's proof-of-possession public key, as `ticket_redeem` takes it. With it the launch is redeemed at once: the answer has its `ticket`, bound to this key, and its `code` is spent. For a page that launches for itself, which then makes one request before its session's connection, not two.", "properties": {"kty": {"type": "string", "const": "EC", "description": "The key type: `EC`."}, "crv": {"type": "string", "const": "P-256", "description": "The curve: `P-256`."}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}, {"title": "Join", "type": "object", "additionalProperties": false, "required": ["join"], "properties": {"join": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The session to join: the caller's own, an agent's session or tty job the caller may watch, or a person's session shared with `live_session_share` whose target the caller may use."}, "unlisted": {"type": "boolean", "description": "An unlisted watch (invisible monitoring): the joiner isn't shown in the session's participant list, and the join is audited as `session.watched_unlisted` and marked in its recording. Only an admin's join of another's session, where the server allows it (`[admin] unlisted_watch`, off by default): 403 `forbidden` otherwise. False is an ordinary join."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The page's proof-of-possession public key, as `ticket_redeem` takes it. With it the launch is redeemed at once: the answer has its `ticket`, bound to this key, and its `code` is spent. For a page that launches for itself, which then makes one request before its session's connection, not two.", "properties": {"kty": {"type": "string", "const": "EC", "description": "The key type: `EC`."}, "crv": {"type": "string", "const": "P-256", "description": "The curve: `P-256`."}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}, {"title": "Resume", "type": "object", "additionalProperties": false, "required": ["resume", "viewer"], "properties": {"resume": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The session to resume, as `join`."}, "viewer": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The slot to resume: the viewer id the page's session reported before its connection dropped."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The page's proof-of-possession public key, as `ticket_redeem` takes it. With it the launch is redeemed at once: the answer has its `ticket`, bound to this key, and its `code` is spent. For a page that launches for itself, which then makes one request before its session's connection, not two.", "properties": {"kty": {"type": "string", "const": "EC", "description": "The key type: `EC`."}, "crv": {"type": "string", "const": "P-256", "description": "The curve: `P-256`."}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}]} as const;
 
 /** TicketRedeemRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const TicketRedeemRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TicketRedeemRequest", "type": "object", "additionalProperties": false, "required": ["code", "jwk"], "description": "A launch's code and the browser's key.", "properties": {"code": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The code `launch_create` answered."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, as `/api/ticket` and `embed_ticket` take it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`).", "properties": {"kty": {"type": "string", "const": "EC", "description": "The key type: `EC`."}, "crv": {"type": "string", "const": "P-256", "description": "The curve: `P-256`."}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}} as const;

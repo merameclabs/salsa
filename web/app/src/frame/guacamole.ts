@@ -44,13 +44,11 @@ function say(key: FrameMessageKey, params: Readonly<Record<string, string>> = {}
   show(p);
 }
 
-/** The ticket source of the sign-in `session`: the app's (a launch, then its redeem), with the
- * session as the launch's credential in place of the cookie. */
+/** The ticket source of the sign-in `session`: the app's (a launch that is redeemed at once),
+ * with the session as the launch's credential in place of the cookie. */
 function ticketsOf(session: string): TicketSource {
   const signedIn = createApi({ authorization: `Guacamole ${session}` });
-  // The redeem's credential is its code alone: it takes no Authorization header.
-  const plain = createApi();
-  return ticketSource({ launchCreate: signedIn.launchCreate.bind(signedIn), ticketRedeem: plain.ticketRedeem.bind(plain) }, TicketError);
+  return ticketSource({ launchCreate: signedIn.launchCreate.bind(signedIn) }, TicketError);
 }
 
 /** Opens `connection` in the element its kind takes, filling the page; its end is a plain one. */

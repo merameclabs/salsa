@@ -1749,7 +1749,7 @@
       "post": {
         "operationId": "launch_create",
         "summary": "Launch an attachment, for a one-time code",
-        "description": "A browser's first step to a session (design/security.md \u00a74: tickets are handed off by a one-time code): a code for an attachment the caller may make, which `ticket_redeem` turns into a ticket bound to the browser's key. An open of a target the caller may use (`target_list`), a join of a session it may watch (its own, an agent's session or tty job it may watch, or a person's session its owner shared with `live_session_share` when the caller may use its target; an admin's of another's may be `unlisted`, where the server allows it), or a resume of a slot of one. Only a browser's sign-in session calls it: a DPoP token can't. A sign-in by Guacamole's encrypted JSON calls it from the iframe page at Guacamole's address (`/guacamole/`), which holds no cookie, with its session as `Authorization: Guacamole SESSION` (the security scheme `guacamole`), for an open or a resume of its own connections.\n\n**Errors.** 400 `invalid_request`: the body isn't exactly one of the three shapes, a value isn't a string of 1\u2013128 bytes, or the request has a query; `errors` names each member (`/target`) or the whole body (`\"\"`). 401 `unauthenticated`: no live sign-in session, or an `Authorization` header that isn't a live JSON sign-in's `Guacamole` session. 403 `forbidden`: a foreign `Origin`, or `Sec-Fetch-Site` isn't `same-origin` (login mode); or an `unlisted` join that isn't an admin's of another's session, or on a server that doesn't allow one (invisible monitoring). 404 `not_found`: no target, or no session, that the caller may use, as if it didn't exist. 413 `invalid_request`: the body is over 4,096 bytes. 500 `internal`. 503 `busy` (retryable): 10,000 codes outstanding.",
+        "description": "A browser's first step to a session (design/security.md \u00a74: tickets are handed off by a one-time code): a code for an attachment the caller may make, which `ticket_redeem` turns into a ticket bound to the browser's key. A page that launches for itself gives its key here (`jwk`) and gets the ticket in the same answer, as `ticket_redeem` would give it: one request before its session's connection, not two. An open of a target the caller may use (`target_list`), a join of a session it may watch (its own, an agent's session or tty job it may watch, or a person's session its owner shared with `live_session_share` when the caller may use its target; an admin's of another's may be `unlisted`, where the server allows it), or a resume of a slot of one. Only a browser's sign-in session calls it: a DPoP token can't. A sign-in by Guacamole's encrypted JSON calls it from the iframe page at Guacamole's address (`/guacamole/`), which holds no cookie, with its session as `Authorization: Guacamole SESSION` (the security scheme `guacamole`), for an open or a resume of its own connections.\n\n**Errors.** 400 `invalid_request`: the body isn't exactly one of the three shapes, a value isn't a string of 1\u2013128 bytes, `jwk` isn't a P-256 public key, or the request has a query; `errors` names each member (`/target`) or the whole body (`\"\"`). 401 `unauthenticated`: no live sign-in session, or an `Authorization` header that isn't a live JSON sign-in's `Guacamole` session. 403 `forbidden`: a foreign `Origin`, or `Sec-Fetch-Site` isn't `same-origin` (login mode); or an `unlisted` join that isn't an admin's of another's session, or on a server that doesn't allow one (invisible monitoring). 404 `not_found`: no target, or no session, that the caller may use, as if it didn't exist. 413 `invalid_request`: the body is over 4,096 bytes. 500 `internal`. 503 `busy` (retryable): 10,000 codes outstanding.",
         "security": [
           {
             "session": []
@@ -14781,7 +14781,7 @@
         }
       },
       "LaunchRequest": {
-        "description": "Exactly one of the three shapes, and no other member. Each name is 1\u2013128 bytes; a join's `unlisted` is a boolean.",
+        "description": "Exactly one of the three shapes, each with or without `jwk`, and no other member. Each name is 1\u2013128 bytes; a join's `unlisted` is a boolean.",
         "oneOf": [
           {
             "title": "Open",
@@ -14796,6 +14796,39 @@
                 "minLength": 1,
                 "maxLength": 128,
                 "description": "The target to open: one the caller may use (`target_list`)."
+              },
+              "jwk": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kty",
+                  "crv",
+                  "x",
+                  "y"
+                ],
+                "description": "The page's proof-of-possession public key, as `ticket_redeem` takes it. With it the launch is redeemed at once: the answer has its `ticket`, bound to this key, and its `code` is spent. For a page that launches for itself, which then makes one request before its session's connection, not two.",
+                "properties": {
+                  "kty": {
+                    "type": "string",
+                    "const": "EC",
+                    "description": "The key type: `EC`."
+                  },
+                  "crv": {
+                    "type": "string",
+                    "const": "P-256",
+                    "description": "The curve: `P-256`."
+                  },
+                  "x": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "The x coordinate, 32 bytes, base64url without padding."
+                  },
+                  "y": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "The y coordinate, 32 bytes, base64url without padding."
+                  }
+                }
               }
             }
           },
@@ -14816,6 +14849,39 @@
               "unlisted": {
                 "type": "boolean",
                 "description": "An unlisted watch (invisible monitoring): the joiner isn't shown in the session's participant list, and the join is audited as `session.watched_unlisted` and marked in its recording. Only an admin's join of another's session, where the server allows it (`[admin] unlisted_watch`, off by default): 403 `forbidden` otherwise. False is an ordinary join."
+              },
+              "jwk": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kty",
+                  "crv",
+                  "x",
+                  "y"
+                ],
+                "description": "The page's proof-of-possession public key, as `ticket_redeem` takes it. With it the launch is redeemed at once: the answer has its `ticket`, bound to this key, and its `code` is spent. For a page that launches for itself, which then makes one request before its session's connection, not two.",
+                "properties": {
+                  "kty": {
+                    "type": "string",
+                    "const": "EC",
+                    "description": "The key type: `EC`."
+                  },
+                  "crv": {
+                    "type": "string",
+                    "const": "P-256",
+                    "description": "The curve: `P-256`."
+                  },
+                  "x": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "The x coordinate, 32 bytes, base64url without padding."
+                  },
+                  "y": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "The y coordinate, 32 bytes, base64url without padding."
+                  }
+                }
               }
             }
           },
@@ -14839,6 +14905,39 @@
                 "minLength": 1,
                 "maxLength": 128,
                 "description": "The slot to resume: the viewer id the page's session reported before its connection dropped."
+              },
+              "jwk": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kty",
+                  "crv",
+                  "x",
+                  "y"
+                ],
+                "description": "The page's proof-of-possession public key, as `ticket_redeem` takes it. With it the launch is redeemed at once: the answer has its `ticket`, bound to this key, and its `code` is spent. For a page that launches for itself, which then makes one request before its session's connection, not two.",
+                "properties": {
+                  "kty": {
+                    "type": "string",
+                    "const": "EC",
+                    "description": "The key type: `EC`."
+                  },
+                  "crv": {
+                    "type": "string",
+                    "const": "P-256",
+                    "description": "The curve: `P-256`."
+                  },
+                  "x": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "The x coordinate, 32 bytes, base64url without padding."
+                  },
+                  "y": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "The y coordinate, 32 bytes, base64url without padding."
+                  }
+                }
               }
             }
           }
@@ -14849,18 +14948,30 @@
         "additionalProperties": false,
         "required": [
           "code",
-          "expires_at"
+          "expires_at",
+          "ticket"
         ],
-        "description": "A one-time launch code, for `ticket_redeem`.",
+        "description": "A one-time launch code, for `ticket_redeem`; with the request's `jwk`, the ticket itself.",
         "properties": {
           "code": {
             "type": "string",
-            "description": "The code: 43 base64url characters, single use. Hand it to `ticket_redeem` with the browser's key; never log it."
+            "description": "The code: 43 base64url characters, single use. Hand it to `ticket_redeem` with the browser's key; never log it. Spent already when the answer has a `ticket`."
           },
           "expires_at": {
             "type": "string",
             "format": "date-time",
             "description": "When the code stops being accepted (RFC 3339): 30 s after the launch."
+          },
+          "ticket": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Ticket"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the request's `jwk`: the launch's ticket, as `ticket_redeem` answers it, bound to that key. `null` without one."
           }
         }
       },

@@ -37,7 +37,7 @@ async function listed(page: Page, name: string, kind: 'SSH' | 'VNC'): Promise<vo
 
 /** Opens `name` from home's list (`kind` there) and holds its `target_get` until the session's
  * launch has been asked: a tab that waited for that answer launches only once it is let go, 10 s
- * later. Then the launch, its ticket after it, and `target_get` beside them, once. */
+ * later. Then the launch, whose answer has its ticket, and `target_get` beside it, once. */
 async function opensBesideTargetGet(page: Page, name: string, kind: 'SSH' | 'VNC'): Promise<void> {
   await listed(page, name, kind);
   const asked: string[] = [];
@@ -63,8 +63,9 @@ async function opensBesideTargetGet(page: Page, name: string, kind: 'SSH' | 'VNC
   expect(launchedWhileHeld).toBe(true);
   const ops = asked.filter((op) => op === 'POST /launches' || op === 'POST /tickets' || op === `GET /targets/${name}`);
   expect(ops.filter((op) => op === `GET /targets/${name}`)).toHaveLength(1);
-  expect(ops.indexOf('POST /launches')).toBeGreaterThanOrEqual(0);
-  expect(ops.indexOf('POST /tickets')).toBeGreaterThan(ops.indexOf('POST /launches'));
+  // The launch is redeemed in its own request: no redeem follows it.
+  expect(ops.filter((op) => op === 'POST /launches')).toHaveLength(1);
+  expect(ops).not.toContain('POST /tickets');
 }
 
 test("a target home lists launches its session without waiting for target_get, which reads its files beside it @app", async ({ page }) => {
