@@ -324,7 +324,7 @@ is and how it is read; this is how much of each a run takes (`configs.py`, `meas
 | First picture, cached | 5 opens, every profile, after one uncounted on the first | 2 |
 | First picture, empty cache | 3 on `lan`, 2 on `mobile` | 1, on `lan` |
 | Key to picture | 20 keys; 10 on a desktop where the link is slower than `broadband` | 5 |
-| Bandwidth, the servers' CPU, the browser's | idle 6 s, the others 5 s (video 6 s), once, on `lan` and `broadband` | idle, typing and video alone, 4 s and 3 s, once, on `lan` |
+| Bandwidth, the servers' CPU, the browser's | idle 10 s three times, the others 5 s (video 6 s) once, on `lan` and `broadband` | idle, typing and video alone, 4 s and 3 s, once, on `lan` |
 | Motion | 6 s, every profile, read two seconds at a time | 4 s |
 | Settled picture, time to sharp | three times, on `lan` and `constrained` | once, on `lan` |
 | Outages | a desktop's: 5 s and 20 s, three times each; an SSH shell's 20 s once; on `broadband` | a desktop's 5 s, once, on `lan` |
@@ -338,6 +338,16 @@ trip in both products, the rates of a workload are the same from one repeat to t
 SSH session's outage is its desktop's (the same transport), so it is run once, for whether the
 same shell is there afterwards.
 
+- **CPU is each thread's run time,** not `/proc/PID/stat`'s ticks: `bench/run`'s `snapshot`
+  reads `/proc/PID/task/TID/schedstat` (nanoseconds the scheduler gave the thread) for every
+  thread of a tree, and `configs.cpu_between` sums what each grew by between two snapshots. A
+  thread that started in between counts whole; threads that ended in between took their run
+  time with them, so theirs is what the tree's ticks grew by beyond the ticks of the threads
+  still there. The same code reads Salsa's tree, Guacamole's three (in docker mode the
+  containers' first processes and what is under them, as the host sees them) and the browser's,
+  over the same window. Ticks are a hundredth of a second each: over a few seconds an idle
+  server's CPU came out in steps of 0.17 % of a core. They are still what is used where a
+  thread's `schedstat` can't be read, and the results' notes then say which tree's.
 - **What only the bench's side can do** (put a profile on the link, start a scene, read the
   servers' CPU and memory from `/proc`, dump a desktop's framebuffer with `xwd`) the browser's
   side asks `bench/run` for, over its stdout and stdin (`measure.mjs`, `control`).

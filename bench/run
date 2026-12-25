@@ -878,7 +878,21 @@ def tree_stats(table: dict[int, dict], roots: list[int], only=None) -> dict:
         pids = [pid for pid in pids if only(table[pid]["comm"])]
     rss = pss = 0
     exact = True
+    threads: dict[str, list] = {}
     for pid in pids:
+        try:
+            for tid in os.listdir(f"/proc/{pid}/task"):
+                try:
+                    stat = configs.parse_thread_stat(Path(f"/proc/{pid}/task/{tid}/stat").read_text())
+                except (OSError, ValueError, IndexError):
+                    continue  # it ended between the listing and the read
+                try:
+                    run = int(Path(f"/proc/{pid}/task/{tid}/schedstat").read_text().split()[0])
+                except (OSError, ValueError, IndexError):
+                    run = None
+                threads[f"{pid}/{tid}/{stat['start']}"] = [run, stat["ticks"]]
+        except OSError:
+            pass
         try:
             kb = int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * PAGE_KB
         except (OSError, ValueError, IndexError):
@@ -893,7 +907,7 @@ def tree_stats(table: dict[int, dict], roots: list[int], only=None) -> dict:
             pss += kb
             exact = False
     return {"cpu_s": sum(table[pid]["ticks"] for pid in pids) / TICKS, "rss_mb": round(rss / 1024, 2),
-            "pss_mb": round(pss / 1024, 2), "pss_exact": exact, "processes": len(pids)}
+            "pss_mb": round(pss / 1024, 2), "pss_exact": exact, "processes": len(pids), "threads": threads}
 
 
 def product_roots(st: dict) -> dict[str, list[int]]:
@@ -912,11 +926,31 @@ def product_roots(st: dict) -> dict[str, list[int]]:
     return {"salsa": [st["services"]["salsa"]["pid"]], "guacamole": guac}
 
 
-def snapshot(st: dict, browser_root: int | None = None) -> dict:
+SNAPSHOTS: dict[int, dict] = {}
+
+
+def snapshot(st: dict, browser_root: int | None = None, since: int | None = None) -> dict:
+    """Each product's servers (and the browser's processes) now: memory, and the CPU they have
+    used. With `since`, an earlier snapshot's `id`, also the CPU each used from then to now
+    (`since`: `configs.cpu_between`, the same for every tree). A snapshot's threads stay here."""
     table = proc_table()
-    out = {"t": time.time(), "products": {name: tree_stats(table, roots) for name, roots in product_roots(st).items()}}
+    full = {"t": time.time(), "products": {name: tree_stats(table, roots) for name, roots in product_roots(st).items()}}
     if browser_root is not None:
-        out["browser"] = tree_stats(table, [browser_root], only=lambda comm: "chrom" in comm or "headless" in comm)
+        full["browser"] = tree_stats(table, [browser_root], only=lambda comm: "chrom" in comm or "headless" in comm)
+    full["id"] = max(SNAPSHOTS, default=0) + 1
+    SNAPSHOTS[full["id"]] = full
+    for old in sorted(SNAPSHOTS)[:-16]:
+        del SNAPSHOTS[old]
+    without = lambda stats: {k: v for k, v in stats.items() if k != "threads"}
+    out = {"t": full["t"], "id": full["id"], "products": {name: without(stats) for name, stats in full["products"].items()}}
+    if "browser" in full:
+        out["browser"] = without(full["browser"])
+    before = SNAPSHOTS.get(since) if since is not None else None
+    if before is not None:
+        out["since"] = {"products": {name: configs.cpu_between(before["products"][name], stats, TICKS)
+                                     for name, stats in full["products"].items() if name in before["products"]}}
+        if "browser" in full and "browser" in before:
+            out["since"]["browser"] = configs.cpu_between(before["browser"], full["browser"], TICKS)
     return out
 
 
@@ -1131,7 +1165,7 @@ def serve(st: dict, node: subprocess.Popen, work: Path, phase=None) -> None:
                 elif cmd == "scene":
                     result = scene(st, m["desktop"], m["mode"])
                 elif cmd == "proc":
-                    result = snapshot(st, node.pid)
+                    result = snapshot(st, node.pid, m.get("since"))
                 elif cmd == "scene_delay":
                     result = scene_delay(st, m["desktop"])
                 elif cmd == "xshot":

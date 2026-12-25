@@ -600,7 +600,7 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
         plan = {
             "mode": "quick", "profiles": ["lan", "mobile"], "opens": 2, "keys": 5, "keys_slow_desktop": 5,
             "bandwidth_profiles": ["lan"], "bandwidth_repeats": {"lan": 1},
-            "seconds": {"idle": 4, "typing": 3, "video": 4}, "motion_seconds": 4,
+            "seconds": {"idle": 4, "typing": 3, "video": 4}, "idle_repeats": 1, "motion_seconds": 4,
             "clarity_profiles": ["lan"], "clarity_repeats": 1, "sharp_wait": {"fast": 3, "slow": 8},
             "cold_profiles": ["lan"], "cold_opens": {"lan": 1},
             "resilience_profile": "lan", "drops": {"vnc": {"5": 1}},
@@ -612,7 +612,8 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
             # The rates are steady from one repeat to the next (within 3 % when they were taken
             # twice): once on each profile.
             "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": {"lan": 1, "broadband": 1},
-            "seconds": {"idle": 6, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "motion_seconds": 6,
+            # An idle session uses a few thousandths of a core: ten seconds, three times.
+            "seconds": {"idle": 10, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "idle_repeats": 3, "motion_seconds": 6,
             "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 3, "sharp_wait": {"fast": 6, "slow": 15},
             "cold_profiles": ["lan", "mobile"], "cold_opens": {"lan": 3, "mobile": 2},
             # A desktop's outages three times each; an SSH shell's 20 s once, for whether the
@@ -658,6 +659,41 @@ def parse_proc_stat(text: str) -> dict:
     fields = tail.split()
     return {"comm": head.split("(", 1)[1], "ppid": int(fields[1]),
             "ticks": int(fields[11]) + int(fields[12]) + int(fields[13]) + int(fields[14])}
+
+
+def parse_thread_stat(text: str) -> dict:
+    """A /proc/PID/task/TID/stat line: the thread's own CPU ticks (user and system) and when it
+    started (ticks since boot), which with its ids names it for good: a thread id is used again."""
+    fields = text.rsplit(")", 1)[1].split()
+    return {"ticks": int(fields[11]) + int(fields[12]), "start": int(fields[19])}
+
+
+def cpu_between(a: dict, b: dict, ticks_per_s: int) -> dict:
+    """The CPU seconds a process tree used between two readings of it (`tree_stats`), `a` then `b`.
+
+    Each reading has every thread's run time from its `schedstat` (nanoseconds the scheduler gave
+    it, exact) and its ticks, by the thread's name for good, and `cpu_s`, the tree's ticks as
+    seconds (its live processes' and those they waited for). The time used is:
+    - a thread in both readings: what its run time grew by;
+    - a thread that started in between: all its run time;
+    - threads that ended in between: their run time went with them, so theirs is what the tree's
+      ticks grew by beyond the ticks of the threads still there (ticks: a hundredth of a second
+      each, the only count the kernel keeps of an ended thread). Nothing is added when none ended.
+
+    `precise` is false when a thread's `schedstat` couldn't be read in either reading: then the
+    answer is the ticks' alone, as it was before run times were read."""
+    ticks_s = b["cpu_s"] - a["cpu_s"]
+    ta, tb = a.get("threads"), b.get("threads")
+    if not ta or not tb or any(v[0] is None for v in ta.values()) or any(v[0] is None for v in tb.values()):
+        return {"cpu_s": ticks_s, "precise": False, "started": 0, "ended": 0, "ended_s": 0.0}
+    run_ns = sum(run - ta[key][0] if key in ta else run for key, (run, _) in tb.items())
+    started = sum(1 for key in tb if key not in ta)
+    ended = sum(1 for key in ta if key not in tb)
+    ended_s = 0.0
+    if ended:
+        still_s = sum(ticks - (ta[key][1] if key in ta else 0) for key, (_, ticks) in tb.items()) / ticks_per_s
+        ended_s = max(0.0, ticks_s - still_s)
+    return {"cpu_s": run_ns / 1e9 + ended_s, "precise": True, "started": started, "ended": ended, "ended_s": ended_s}
 
 
 def descendants(parents: dict[int, int], roots: list[int]) -> list[int]:

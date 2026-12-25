@@ -275,6 +275,54 @@ class Processes(unittest.TestCase):
         line = "4242 (tmux: server (1)) S 17 4242 4242 0 -1 4194560 100 200 0 0 30 12 5 3 20 0 1 0 100 1000 50"
         self.assertEqual(configs.parse_proc_stat(line), {"comm": "tmux: server (1)", "ppid": 17, "ticks": 50})
 
+    def test_a_thread_s_stat_line_gives_its_own_ticks_and_its_start(self):
+        line = "4243 (tokio (rt) w) S 17 4242 4242 0 -1 4194560 100 200 0 0 30 12 5 3 20 0 9 0 777 1000 50"
+        self.assertEqual(configs.parse_thread_stat(line), {"ticks": 42, "start": 777})
+
+    def test_cpu_between_two_readings_is_the_threads_run_time(self):
+        # Two threads that ran 3 ms and 0.4 ms: far under a tick, which shows nothing.
+        a = {"cpu_s": 1.00, "threads": {"1/1/5": [10_000_000, 60], "1/2/6": [5_000_000, 40]}}
+        b = {"cpu_s": 1.00, "threads": {"1/1/5": [13_000_000, 60], "1/2/6": [5_400_000, 40]}}
+        got = configs.cpu_between(a, b, 100)
+        self.assertAlmostEqual(got["cpu_s"], 0.0034)
+        self.assertEqual((got["precise"], got["started"], got["ended"], got["ended_s"]), (True, 0, 0, 0.0))
+
+    def test_a_thread_that_started_in_between_counts_whole_and_a_reused_id_is_another_thread(self):
+        a = {"cpu_s": 0.5, "threads": {"1/1/5": [10_000_000, 50], "1/2/6": [7_000_000, 0]}}
+        # Thread 2 ended and its id was used again by a thread that started later; thread 3 is new.
+        b = {"cpu_s": 0.5, "threads": {"1/1/5": [11_000_000, 50], "1/2/90": [2_000_000, 0], "1/3/91": [500_000, 0]}}
+        got = configs.cpu_between(a, b, 100)
+        self.assertAlmostEqual(got["cpu_s"], 0.0035)
+        self.assertEqual((got["started"], got["ended"]), (2, 1))
+
+    def test_threads_that_ended_in_between_are_counted_from_the_tree_s_ticks(self):
+        # The tree's ticks grew by 0.30 s; the thread still there has 0.10 s of that (10 ticks).
+        a = {"cpu_s": 2.00, "threads": {"1/1/5": [1_000_000_000, 100], "1/2/6": [500_000_000, 50]}}
+        b = {"cpu_s": 2.30, "threads": {"1/1/5": [1_104_000_000, 110]}}
+        got = configs.cpu_between(a, b, 100)
+        self.assertAlmostEqual(got["ended_s"], 0.20)
+        self.assertAlmostEqual(got["cpu_s"], 0.104 + 0.20)
+        self.assertEqual((got["precise"], got["ended"]), (True, 1))
+        # Never less than nothing, whatever the ticks' rounding.
+        b["cpu_s"] = 2.05
+        self.assertEqual(configs.cpu_between(a, b, 100)["ended_s"], 0.0)
+
+    def test_without_schedstat_the_cpu_is_the_ticks_and_says_so(self):
+        a = {"cpu_s": 2.00, "threads": {"1/1/5": [None, 100]}}
+        b = {"cpu_s": 2.03, "threads": {"1/1/5": [None, 103]}}
+        got = configs.cpu_between(a, b, 100)
+        self.assertAlmostEqual(got["cpu_s"], 0.03)
+        self.assertFalse(got["precise"])
+        # One thread unread in either reading, or no thread listed at all: the same.
+        ok = {"cpu_s": 2.03, "threads": {"1/1/5": [5, 103]}}
+        self.assertFalse(configs.cpu_between(a, ok, 100)["precise"])
+        self.assertFalse(configs.cpu_between({"cpu_s": 0.0, "threads": {}}, ok, 100)["precise"])
+
+    def test_the_full_plan_measures_idle_three_times_for_ten_seconds(self):
+        plan = configs.measure_plan(False)
+        self.assertEqual((plan["seconds"]["idle"], plan["idle_repeats"]), (10, 3))
+        self.assertEqual(configs.measure_plan(True)["idle_repeats"], 1)
+
     def test_a_tree_is_its_roots_that_live_and_all_under_them(self):
         parents = {10: 1, 11: 10, 12: 11, 13: 10, 20: 1, 21: 20}
         self.assertEqual(configs.descendants(parents, [10]), [10, 11, 12, 13])
