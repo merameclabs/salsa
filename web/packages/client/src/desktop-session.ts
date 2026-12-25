@@ -432,7 +432,14 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
       const channel = new MessageChannel();
       const offscreen = canvas.transferControlToOffscreen();
       const glOffscreen = gl.transferControlToOffscreen();
-      const init: ToDisplay = { type: 'init', canvas: offscreen, gl: glOffscreen, port: channel.port2, pool };
+      // `salsa.compose` in the page's storage names the passthrough compositor (software-gl.ts).
+      let compose: string | null = null;
+      try {
+        compose = localStorage.getItem('salsa.compose');
+      } catch {
+        // No storage here: the browser's WebGL decides.
+      }
+      const init: ToDisplay = { type: 'init', canvas: offscreen, gl: glOffscreen, port: channel.port2, pool, compose };
       display.postMessage(init, [offscreen, glOffscreen, channel.port2, ...pool]);
       this.link?.post({ type: 'displayPort', port: channel.port1 }, [channel.port1]);
     } catch (e) {

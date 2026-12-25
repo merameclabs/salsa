@@ -37,8 +37,12 @@ use crate::api::{ApiError, Code};
 use crate::certs::CertPlan;
 use crate::session::{Event, Session};
 
-/// How often the edge reads the kill log for the CLI's rows.
+/// How often the edge looks at the kill log for the CLI's rows.
 pub(crate) const KILL_POLL_MS: u64 = 100;
+/// The longest the edge goes without reading the kill log, however long nothing is committed:
+/// the outage model's view ([`crate::node`]) is this fresh at least, far under its T (5 s or
+/// more).
+pub(crate) const KILL_READ_EVERY: Duration = Duration::from_secs(1);
 /// How long a job's process group has after TERM before it gets KILL.
 pub(crate) const KILL_GRACE_MS: u32 = 1000;
 /// How long a target has to answer a kill, from the kill's start: then it is unreached.
@@ -286,22 +290,49 @@ pub(crate) async fn enforce_undone(state: &AppState) {
     }
 }
 
-/// Reads the kill log every [`KILL_POLL_MS`] for the rows the CLI wrote, until shutdown.
+/// Looks at the kill log every [`KILL_POLL_MS`] for the rows the CLI wrote, until shutdown.
+///
+/// A look reads the log, unless the store is a SQLite file whose change counter says no
+/// connection has committed since the last reading ([`crate::db::Watch::version`], SQLite's
+/// `PRAGMA data_version` on a connection that only watches). The counter is exact: it moves at
+/// every commit of any other connection, this process's or another's, so a row the CLI writes
+/// is read at the look after it, as it always was. With nothing committed the log holds what
+/// the last reading found, the node's view of it is as fresh as the look, and the look costs
+/// no store call on a thread of its own, ten times a second on a server nobody uses.
+///
+/// Such a store is still read every [`KILL_READ_EVERY`], which proves it can be read. A reading
+/// that fails is tried again at the next look. A look whose counter can't be asked reads, and
+/// so does every look at a store elsewhere (Postgres).
 pub(crate) async fn poll(state: AppState) {
     let mut tick = tokio::time::interval(Duration::from_millis(KILL_POLL_MS));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let watch = state.db.watch().await;
+    // The counter just before the last reading that succeeded, and when that was.
+    let mut read: Option<(i64, Instant)> = None;
     loop {
         tokio::select! {
             () = state.shutdown.cancelled() => return,
             _ = tick.tick() => {}
         }
-        read_log(&state).await;
+        // Asked before the reading: a commit that lands between the two is read again.
+        let version = watch.as_ref().and_then(crate::db::Watch::version);
+        if let (Some(now), Some((then, at))) = (version, read)
+            && now == then
+            && at.elapsed() < KILL_READ_EVERY
+        {
+            // The outage model: nothing was committed since the log was read to its end.
+            let last = state.kills.lane.lock().await.last_seq;
+            state.node.read(last);
+            continue;
+        }
+        let ok = read_log(&state).await;
+        read = version.filter(|_| ok).map(|v| (v, Instant::now()));
     }
 }
 
 /// Reads the kill log past what this node has applied, and submits its rows: the poll's, and a
 /// stopped job's answer's ([`job_answer`]).
-async fn read_log(state: &AppState) {
+async fn read_log(state: &AppState) -> bool {
     let mut lane = state.kills.lane.lock().await;
     let after = lane.last_seq;
     let rows = match state.db.run(move |s| s.kill_rows_after(after)).await {
@@ -316,7 +347,7 @@ async fn read_log(state: &AppState) {
                 *logged = Some(Instant::now());
                 tracing::error!(error = %format!("{e:#}"), "kill log unreadable");
             }
-            return;
+            return false;
         }
     };
     for row in rows {
@@ -334,6 +365,7 @@ async fn read_log(state: &AppState) {
     lane.seen.retain(|&seq| seq > last);
     // The outage model: the log was read to its end just now.
     state.node.read(last);
+    true
 }
 
 /// The answer to a call of `agent`'s that `result` ends, or `agent_killed`. Every

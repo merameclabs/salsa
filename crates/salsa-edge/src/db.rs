@@ -195,6 +195,41 @@ impl Db {
     }
 }
 
+/// A connection that only watches a store in a file for other connections' commits
+/// ([`Db::watch`]).
+pub(crate) struct Watch(Store);
+
+impl Watch {
+    /// SQLite's change counter as this connection sees it (`PRAGMA data_version`): it differs
+    /// from the last one exactly when a connection other than this one, in this process or in
+    /// another (the CLI's), has committed since. It reads no table and waits for no lock, so
+    /// it is asked where it stands, with no thread of its own. `None` when it can't be asked
+    /// (the store is busy being recovered, or gone): then only a read tells.
+    pub(crate) fn version(&self) -> Option<i64> {
+        self.0.data_version().ok().flatten()
+    }
+}
+
+impl Db {
+    /// A connection of its own to watch the store's commits with, when the store is a SQLite
+    /// file; `None` for a store elsewhere (Postgres), which has no such counter, and for a file
+    /// that can't be opened.
+    pub(crate) async fn watch(&self) -> Option<Watch> {
+        let Location::File(_) = &self.0.location else {
+            return None;
+        };
+        let location = self.0.location.clone();
+        tokio::task::spawn_blocking(move || {
+            let watch = Watch(Store::open_at(&location).ok()?.watching().ok()?);
+            // Asked once here: the counter counts from a connection's first look.
+            watch.version().map(|_| watch)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+}
+
 impl Inner {
     /// A new connection, this node's, in the pool's commit group.
     fn connect(&self) -> Result<Store> {

@@ -46,6 +46,7 @@ import {
   shownBg,
   shownFg,
   wasmConfig,
+  placesCursorOnly,
   writesNoCell,
 } from './emulator.ts';
 import { installTextBlink } from './blink.ts';
@@ -1355,6 +1356,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     // A new geometry epoch: resize, then the full diff repaints.
     if (resized) t.resize(d.cols, d.rows);
     view.epoch = d.epoch;
+    /** The diff changed nothing a frame is drawn from: none is asked for. */
+    let still = false;
     try {
       if (this.#failNextWrite) {
         this.#failNextWrite = false;
@@ -1363,11 +1366,18 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       // Output brings a view in the scrollback to the bottom; a diff that writes no cell (a new
       // theme's colours) leaves it where the reader is.
       const place = writesNoCell(d.data) ? t.getViewportY() : 0;
+      // Where the cursor is, when the diff only places it: one that leaves it there changed
+      // nothing drawn (an `echo_ack` alone, 50 ms after each numbered key's echo).
+      const cursor = !newEpoch && !d.full && d.colors === undefined && placesCursorOnly(d.data) ? t.wasmTerm?.getCursor() : undefined;
       t.write(d.data);
       if (place !== 0) t.scrollToLine(place);
-      this.#diffUnpainted = true;
-      this.#steady?.(CURSOR_STEADY_MS);
-      this.link?.wake();
+      const after = cursor === undefined ? undefined : t.wasmTerm?.getCursor();
+      still = cursor !== undefined && after !== undefined && cursor.x === after.x && cursor.y === after.y;
+      if (!still) {
+        this.#diffUnpainted = true;
+        this.#steady?.(CURSOR_STEADY_MS);
+        this.link?.wake();
+      }
     } catch (e) {
       return this.#recover(d, e);
     }
@@ -1377,7 +1387,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     let lineFeeds = 0;
     for (let i = 0; i < d.data.length; i++) if (d.data[i] === 0x0a) lineFeeds += 1;
     view.scrolled += lineFeeds;
-    this.#judgePredictions(t, d, lineFeeds > 0, newEpoch, wasAlt);
+    this.#judgePredictions(t, d, lineFeeds > 0, newEpoch, wasAlt, still);
     if (this.#watching()) this.#keepCursorInView(t);
     this.#reader?.changed();
     view.diffs += 1;
@@ -1392,7 +1402,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   }
 
   /** Tells typeahead about an applied diff, and whether it scrolled, then redraws the overlay. */
-  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean): void {
+  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean, still: boolean): void {
     const screen = screenView(t);
     if (screen === null) return;
     const now = performance.now();
@@ -1410,6 +1420,15 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       }
     }
     this.#drawOverlay();
+    if (still && this.#awaitingFrame.length > 0) {
+      // No frame comes for a diff that draws nothing: the frame that showed these keys' echo is
+      // past, so T3 has them as shown now. A prediction still to be shown keeps its frame.
+      for (const k of this.#awaitingFrame) {
+        if (k.echo_ms !== undefined && k.echo_frame_ms === undefined) k.echo_frame_ms = now;
+      }
+      if (this.#awaitingFrame.some((k) => k.shown_ms !== undefined && k.frame_ms === undefined)) this.link?.wake();
+      else this.#awaitingFrame.length = 0;
+    }
   }
 
   /** A watcher's terminal box scrolls (it keeps the job's size): after a diff, the cursor's row

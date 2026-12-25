@@ -63,6 +63,31 @@ export interface ContextEvents {
   restored(): void;
 }
 
+/** What the display worker composes passthrough with: this compositor, or the 2D one
+ * (compositor2d.ts) where WebGL is rendered in software. */
+export type Presenter = Pick<
+  Compositor,
+  | 'reset'
+  | 'output'
+  | 'create'
+  | 'delete'
+  | 'place'
+  | 'fill'
+  | 'copy'
+  | 'store'
+  | 'paste'
+  | 'evict'
+  | 'upload'
+  | 'uploadTiles'
+  | 'drawVideo'
+  | 'present'
+  | 'composite'
+  | 'renderer'
+  | 'clear'
+  | 'recover'
+  | 'loseContext'
+>;
+
 export class Compositor {
   readonly #gl: WebGL2RenderingContext;
   readonly #canvas: OffscreenCanvas;
@@ -113,11 +138,13 @@ export class Compositor {
     return true;
   }
 
-  /** A compositor on `canvas`, or null where WebGL2 isn't there. */
-  static create(canvas: OffscreenCanvas, events: ContextEvents): Compositor | null {
+  /** A compositor on `canvas`, or null where WebGL2 isn't there; with `hardware`, also where the
+   * browser would render it in software (`failIfMajorPerformanceCaveat`). A canvas that gave no
+   * context can still give one of another kind. */
+  static create(canvas: OffscreenCanvas, events: ContextEvents, hardware = false): Compositor | null {
     let gl: WebGL2RenderingContext | null = null;
     try {
-      gl = canvas.getContext('webgl2', CONTEXT_ATTRIBUTES);
+      gl = canvas.getContext('webgl2', { ...CONTEXT_ATTRIBUTES, failIfMajorPerformanceCaveat: hardware });
     } catch {
       gl = null;
     }

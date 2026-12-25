@@ -1722,6 +1722,64 @@ async fn an_unreadable_kill_log_ages_the_node_s_view() {
     state.shutdown.cancel();
 }
 
+/// A SQLite store that no connection commits to is looked at ten times a second (its change
+/// counter) and read once: the node's view stays as fresh as the looks, and a row the CLI writes
+/// (another connection's commit, as another process's is) is read at the next look, within
+/// what a reading every 100 ms gave.
+#[tokio::test]
+async fn a_still_store_is_looked_at_and_seldom_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = stand_in(dir.path()).await;
+    let state = dev_state(dir.path(), &dir.path().join("state"), adapter).await;
+    crate::node::start(&state).await;
+    tokio::spawn(crate::kills::poll(state.clone()));
+    let stale = || state.node.status().unwrap().stale;
+    // The first look reads.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let calls = state.db.calls();
+    // Six looks or so, and nothing written: at most the one reading a second is due.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let read = state.db.calls() - calls;
+    assert!(stale() < Duration::from_millis(350), "{:?}", stale());
+    if state.db.watch().await.is_some() {
+        assert!(read <= 1, "{read} store calls over 600 ms of a still store");
+        // Still read every second, which is what proves the store readable.
+        let calls = state.db.calls();
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let read = state.db.calls() - calls;
+        assert!(
+            (2..=4).contains(&read),
+            "{read} store calls over 2.5 s of a still store"
+        );
+        assert!(stale() < Duration::from_millis(350), "{:?}", stale());
+    } else {
+        // A store elsewhere (these tests on Postgres) shows nothing without a read: every look
+        // reads it.
+        assert!(read >= 4, "{read} store calls over 600 ms");
+    }
+
+    // The CLI's kill, through a connection of its own: the counter moves, and the next look
+    // reads it.
+    const AGENT: &str = "sp-0123456789abcdef0123456b";
+    let written = std::time::Instant::now();
+    salsa_control::Store::open(&state.config.state_dir)
+        .unwrap()
+        .kill(AGENT, "cli:1000", "", now())
+        .unwrap();
+    until("the CLI's kill is in force", async || {
+        state.kills.in_force(AGENT).is_some()
+    })
+    .await;
+    // Looked at every 100 ms, as it was read: a look, a reading and this test's own 20 ms steps,
+    // far under the second a store left unread would take.
+    assert!(
+        written.elapsed() < Duration::from_millis(400),
+        "{:?}",
+        written.elapsed()
+    );
+    state.shutdown.cancel();
+}
+
 /// A cluster's kill: another node can apply a CLI's row and record its
 /// `done_at` before this node's poll reads it. This node lands it all the same (its calls are
 /// refused, its sessions end), and a lift so applied lifts it here too.

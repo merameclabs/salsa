@@ -1275,6 +1275,18 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
 
 - **Default:** a worker OffscreenCanvas with one blit per completed `FrameEnd`.
 - **Safari:** blits at FrameEnd without rAF gating. rAF in a WebKit worker is a free-running timer.
+- **Software WebGL:** passthrough is composed with WebGL2, except in a browser that renders WebGL
+  in software (SwiftShader, llvmpipe, WARP: a VM or a remote desktop with no GPU, a headless
+  browser). There every GL pass is CPU work in the browser's GPU process and each present copies
+  the whole canvas, so a 2D compositor draws it instead: the same surfaces, cache and output as
+  bytes in the display worker, the same whole-pixel operations (its output equals `salsa frame`'s
+  byte for byte, as the WebGL2 one's does), and one `putImageData` of what changed at each
+  `FrameEnd`. The display worker chooses at its start, before the canvas has a context: the 2D
+  one when the renderer's name (`WEBGL_debug_renderer_info`, or `RENDERER` where that is hidden)
+  is a software rasterizer's, or when the browser gives no WebGL2 context with
+  `failIfMajorPerformanceCaveat`; the WebGL2 one otherwise, and always on a GPU. Desktop mode
+  still needs WebGL2 itself. `salsa.compose` (`gl` or `2d`) in the page's `localStorage` names
+  one whatever the browser's WebGL is, for tests and for comparing the two on one machine.
 - **Chrome/Windows candidate (S2):** the worker composites and calls `transferToImageBitmap()`.
   The main thread draws onto a `desynchronized` 2D canvas. `desynchronized` has no effect on an
   OffscreenCanvas in any engine.

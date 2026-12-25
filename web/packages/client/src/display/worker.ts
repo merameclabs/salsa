@@ -11,7 +11,8 @@
 //
 // - **Passthrough** (channel 16): a layout epoch, which the layout model checks and the
 //   WebGL2 compositor draws on the second canvas (`desktop-gl`), with the WASM codecs
-//   (passthrough.ts). After each present it tells the net worker, which sends `Presented`.
+//   (passthrough.ts); where WebGL is rendered in software the 2D compositor draws it there
+//   instead (software-gl.ts, compositor2d.ts). After each present it tells the net worker, which sends `Presented`.
 //
 // A `VideoConfig` switches to the V path. An `Epoch` is routed by what follows it: a
 // `CreateSurface` makes it the rects path's, a `Layout` passthrough's, and anything else breaks
@@ -48,12 +49,14 @@
 
 import { readCheckpoint } from '../player/checkpoint.ts';
 import { initSync } from './codecs/salsa_codecs.js';
-import { Compositor } from './compositor.ts';
+import { Compositor, type Presenter } from './compositor.ts';
+import { Compositor2d } from './compositor2d.ts';
 import { decodeJpeg } from './jpeg.ts';
 import { DisplayError, DisplayModel, type Present, rgbBytes } from './model.ts';
 import { type Hooks, Passthrough } from './passthrough.ts';
 import { Joiner } from './join.ts';
 import { Pool } from './pool.ts';
+import { chooseCompositor, composeParam, rendererOf } from './software-gl.ts';
 import { unpackParts } from './tiles.ts';
 import { UnpackError, Unpacker, isPacked } from './unpack.ts';
 import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
@@ -81,7 +84,7 @@ import {
 
 const model = new DisplayModel();
 /** The passthrough path: its compositor, once WebGL2 and the codecs are there. */
-let compositor: Compositor | null = null;
+let compositor: Presenter | null = null;
 let pool: Pool | null = null;
 let codecs = false;
 let passthrough: Passthrough | null = null;
@@ -969,6 +972,37 @@ function contextRestored(): void {
   }
 }
 
+/** The renderer's name, from a scratch canvas's WebGL2 context, lost again at once (contexts are
+ * scarce); null with no WebGL2. */
+function scratchRenderer(): string | null {
+  try {
+    const gl = new OffscreenCanvas(1, 1).getContext('webgl2');
+    if (gl === null) return null;
+    const name = rendererOf(gl);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return name;
+  } catch {
+    return null;
+  }
+}
+
+/** The passthrough canvas's compositor (software-gl.ts): the WebGL2 one, or the 2D one where
+ * WebGL is rendered in software, or the one the page's `salsa.compose` names. The canvas gets one
+ * context, of one kind: the WebGL2 one is asked for first where the renderer's name doesn't say
+ * software, without a major performance caveat, and a canvas that gave none still gives a 2D one. */
+function makeCompositor(target: OffscreenCanvas, asked: string | null | undefined): Presenter | null {
+  const events = { lost: contextLost, restored: contextRestored };
+  const name = scratchRenderer();
+  let gl: Compositor | null = null;
+  const chosen = chooseCompositor(composeParam(asked), name, () => {
+    gl = Compositor.create(target, events, true);
+    return gl !== null;
+  });
+  if (chosen === null) return null;
+  if (chosen === 'gl') return gl ?? Compositor.create(target, events);
+  return Compositor2d.create(target, `2D canvas (WebGL: ${name})`);
+}
+
 /** A layout epoch's `Layout` came while the context is lost: it and what follows wait for the
  * restore, the `Epoch` before it already applied. */
 class AwaitGl extends Error {}
@@ -991,8 +1025,8 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
       if (canvas !== undefined) return;
       canvas = message.canvas;
       context = canvas.getContext('2d', { alpha: false });
-      // The passthrough canvas's WebGL2 context: made once per page (WebGL contexts are scarce).
-      compositor = Compositor.create(message.gl, { lost: contextLost, restored: contextRestored });
+      // The passthrough canvas's context: made once per page (WebGL contexts are scarce).
+      compositor = makeCompositor(message.gl, message.compose);
       pool = new Pool(message.pool);
       post({ type: 'gl', webgl2: compositor !== null, renderer: compositor?.renderer ?? null });
       net = message.port;

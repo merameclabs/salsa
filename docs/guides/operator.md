@@ -2894,7 +2894,9 @@ after `cargo build --release`: `target/release/salsa-dev bench chaos --report sl
 
 A server that can't tell whether someone was revoked must not go on as if nobody was. Salsa reads
 its store's **kill log** (the kills and lifts of agents) ten times a second, and knows how old its
-last good reading is. What it does depends on that age. `[outage]` sets it:
+last good reading is. (A SQLite store that nothing has committed to since the last reading is
+only asked for its change counter, and read once a second: an idle server makes one store call
+a second for it, not ten, and a kill is still seen within a tenth of a second.) What it does depends on that age. `[outage]` sets it:
 
 ```toml
 [outage]

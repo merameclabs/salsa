@@ -2,7 +2,9 @@
 //! old its view of the store's kill log is.
 //!
 //! **The view.** A node reads the kill log from the store ten times a second (`kills::poll`),
-//! and each reading that succeeds makes its view fresh ([`View::read`]). When the store can't be
+//! and each reading that succeeds makes its view fresh ([`View::read`]). So does a look at a
+//! SQLite store whose change counter says nothing was committed since the last reading, which
+//! stands in for the reading (the log holds what that one found) for a second at most. When the store can't be
 //! read (the file is damaged, or the store is on another machine and the link to it is down),
 //! the view ages: the node no longer knows whether someone was revoked. Staleness is the time
 //! since the last reading that succeeded, on `CLOCK_BOOTTIME`, so a machine that slept counts the

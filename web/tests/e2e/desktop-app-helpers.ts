@@ -98,9 +98,33 @@ export async function desktopDrawn(page: Page, timeout = 15_000): Promise<void> 
   await expect.poll(async () => (await desktopStats(page)).frames, { timeout: 10_000 }).toBeGreaterThan(0);
 }
 
+/** The passthrough compositor a page's desktops draw with: the WebGL2 one, the 2D one, or the
+ * page's own choice by its browser's WebGL (`auto`). */
+export type Compose = 'gl' | '2d' | 'auto';
+
+const composing = new WeakMap<Page, Compose>();
+
+/** Names the compositor of every desktop `page` opens from now on (`salsa.compose` in its storage,
+ * set before each document's scripts run). */
+export async function composeWith(page: Page, compose: Compose): Promise<void> {
+  composing.set(page, compose);
+  await page.addInitScript((c) => {
+    if (c === 'auto') localStorage.removeItem('salsa.compose');
+    else localStorage.setItem('salsa.compose', c);
+  }, compose);
+}
+
+/** The suite's Chrome renders WebGL in software, where the page's own choice is the 2D
+ * compositor. Most browsers have a GPU and compose with WebGL2, so that is what the desktop tests
+ * exercise unless a test named another with `composeWith` first. */
+async function composeDefault(page: Page): Promise<void> {
+  if (!composing.has(page)) await composeWith(page, 'gl');
+}
+
 /** Opens `target` in the app at its deep link on the server at `base`, with `?egress=` if given
  * and the page's `query`, and waits until its desktop is open and drawn. */
 export async function openDesktop(page: Page, target: string, egress?: Egress, query = '', base = salsaUrl()): Promise<void> {
+  await composeDefault(page);
   await page.goto(appUrl(`targets/${encodeURIComponent(target)}${desktopQuery(egress, query)}`, base));
   await desktopDrawn(page);
 }
@@ -377,6 +401,7 @@ export async function replayPage(page: Page, h264 = false): Promise<() => void> 
   const target = uniqueName('vnc-replay');
   addTarget(state, target, await closedPort());
   try {
+    await composeDefault(page);
     await page.goto(appUrl(`targets/${target}`));
     await expect(page.getByTestId('app-session-status')).toHaveText('Failed', { timeout: 15_000 });
     await expect

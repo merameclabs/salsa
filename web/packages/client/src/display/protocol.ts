@@ -83,8 +83,9 @@ export interface ReplayOptions {
 export type ToDisplay =
   /** The desktop canvases, transferred once per page: the 2D one for V and rects, and the WebGL2
    * one for passthrough; the port to the net worker; and a port to each Progressive
-   * pool worker. */
-  | { type: 'init'; canvas: OffscreenCanvas; gl: OffscreenCanvas; port: MessagePort; pool: MessagePort[] }
+   * pool worker. `compose` is `salsa.compose` in the page's storage (`gl` or `2d`),
+   * which names the passthrough compositor whatever the browser's WebGL is (software-gl.ts). */
+  | { type: 'init'; canvas: OffscreenCanvas; gl: OffscreenCanvas; port: MessagePort; pool: MessagePort[]; compose?: string | null }
   /** The WASM codecs, compiled by the page once (null when they don't compile): for the display
    * worker and, through it, the pool. */
   | { type: 'codecs'; module: WebAssembly.Module | null }

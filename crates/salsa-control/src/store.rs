@@ -1437,6 +1437,20 @@ fn test_schema(state_dir: &Path) -> String {
 }
 
 impl Store {
+    /// This connection as one that only watches for other connections' commits
+    /// ([`Self::data_version`]): it waits for no lock, so that a look never blocks its caller.
+    pub fn watching(self) -> Result<Self> {
+        self.conn.busy_timeout(std::time::Duration::ZERO)?;
+        Ok(self)
+    }
+
+    /// SQLite's `PRAGMA data_version` on this connection: it changes exactly when another
+    /// connection, of this process or of any other, has committed a change since it was last
+    /// asked. `None` for a store that has no such counter (Postgres).
+    pub fn data_version(&self) -> Result<Option<i64>> {
+        Ok(self.conn.data_version()?)
+    }
+
     /// Runs `sql` as it is, for tests that hold locks or change rows behind the store's back.
     #[cfg(any(test, feature = "test-support"))]
     pub fn execute_batch(&self, sql: &str) -> Result<()> {

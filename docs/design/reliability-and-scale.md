@@ -402,7 +402,12 @@ cases, and can't tell which until the store answers again:
 **Built so far** (the outage model for a node that has lost the store; "control" here is the store
 and a node's link to it): a node reads the store's kill log ten times a second, and its view is
 as old as its last reading that succeeded, on `CLOCK_BOOTTIME` (`salsa_edge::outage`, acted on by
-`salsa_edge::node`). From that age: at T (`[outage] stale_after_s`, 5 min) the node is fenced, and
+`salsa_edge::node`). A SQLite store that no connection has committed to since the last reading is
+looked at in place of being read: its change counter (`PRAGMA data_version`, on a connection that
+only watches) moves at every commit of any other connection, in the server or in a CLI, so a
+look that finds it unmoved knows the kill log holds what that reading found. The view is then as
+fresh as the look, a kill is read at the look after it as before, and the store is still read
+once a second, which proves it readable. A Postgres store is read at every look. From that age: at T (`[outage] stale_after_s`, 5 min) the node is fenced, and
 refuses launches, resumes and joins; `locking = "fail_closed"` freezes input at T (the adapters'
 `Lock`) and refuses agents' calls, and ends every session at 2T; the lease (`lease_s`, 4 h) ends
 them whatever the locking. `locking` is one setting for the server, and the lease one for all of
