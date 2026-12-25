@@ -46,6 +46,7 @@ import {
 } from '../ds/icons.ts';
 import { Mark } from '../ds/mark.tsx';
 import { Menu, type MenuItem } from '../ds/menu.tsx';
+import { THIRD_PARTY_NOTICES } from '../licences.ts';
 import { t } from '../messages/index.ts';
 import { type Layout, type Where, collapsedIn, currentLayout, onLayout, setNav, storedNav } from '../nav.ts';
 import { go } from '../navigate.ts';
@@ -294,8 +295,9 @@ function PlaceLink({ place, tip }: { readonly place: Place; readonly tip: boolea
   );
 }
 
-/** The user's menu: the theme, Preferences, and signing out (but in --dev); a sign-in by
- * Guacamole's encrypted JSON (`json`) has the theme and signing out alone. */
+/** The user's menu: the theme, Preferences, the third-party notices, and signing out (but in
+ * --dev); a sign-in by Guacamole's encrypted JSON (`json`) has the theme, the notices and signing
+ * out alone. */
 function UserMenu({ dev, json, who, onSignedOut }: { readonly dev: boolean; readonly json: boolean; readonly who: string; readonly onSignedOut: () => void }) {
   const [theme, setChoice] = useState<ThemeChoice>(storedTheme);
   useEffect(() => onTheme(setChoice), []);
@@ -316,10 +318,13 @@ function UserMenu({ dev, json, who, onSignedOut }: { readonly dev: boolean; read
   if (!json) {
     items.push({ id: 'preferences', text: t('user.preferences'), separated: true, testId: 'app-menu-preferences', onSelect: () => go(href({ view: 'preferences' })) });
   }
+  // --dev's browser isn't a person who signs in: no apps or tokens act for it, nor for a JSON
+  // sign-in.
+  if (!dev && !json) items.push({ id: 'mine', text: t('user.mine'), testId: 'app-menu-mine', onSelect: () => go(href({ view: 'mine' })) });
+  // The copyright notices and licences of what Salsa is built from, which the server serves as
+  // text (/licences/): in a tab of its own, since it is no view of the app.
+  items.push({ id: 'licences', text: t('user.licences'), testId: 'app-menu-licences', onSelect: () => void window.open(THIRD_PARTY_NOTICES, '_blank', 'noopener') });
   if (!dev) {
-    // --dev's browser isn't a person who signs in: no apps or tokens act for it, nor for a JSON
-    // sign-in.
-    if (!json) items.push({ id: 'mine', text: t('user.mine'), testId: 'app-menu-mine', onSelect: () => go(href({ view: 'mine' })) });
     items.push({
       id: 'sign-out',
       text: t('user.sign-out'),

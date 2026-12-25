@@ -21,6 +21,7 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 import { api, messageOf, notFound, signedOut } from '../api.ts';
 import { Button } from '../ds/button.tsx';
+import { LICENCE_FILES } from '../licences.ts';
 import { t } from '../messages/index.ts';
 import { User } from '../views/user.ts';
 import { when } from '../when.ts';
@@ -190,6 +191,17 @@ export function EnrolSteps({ id, downloads, linux, windows, run = t('admin.clien
           ))}
         </ul>
       )}
+      <p data-testid={`${id}-licences`}>
+        {t('admin.client.licences')}{' '}
+        {LICENCE_FILES.map(([name, at], i) => (
+          <span key={name}>
+            {i > 0 && ', '}
+            <a href={at} target="_blank" rel="noopener" data-testid={`${id}-licence-${name}`}>
+              <code>{name}</code>
+            </a>
+          </span>
+        ))}
+      </p>
       <p>{t('admin.client.step.save')}</p>
       <h3>{run}</h3>
       {windows !== null && <p>{t('admin.client.on.linux')}</p>}

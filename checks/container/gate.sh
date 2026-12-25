@@ -23,6 +23,10 @@ check start --timeout 120 -- bash "$C/start.sh"
 # image's own are container.start's. About 3 s.
 check tarball --timeout 180 -- bash "$C/tarball.sh"
 
+# The binaries themselves carry them: `salsa licences` and `salsa-client licences` print the
+# repository's LICENSE, NOTICE and THIRD-PARTY-NOTICES, each whole (licences.sh). Under a second.
+check licences --timeout 60 -- bash "$C/licences.sh"
+
 # The guide's compose file is tools/container/compose.yaml and its Quadlet unit
 # tools/container/salsa.container, and its docker and podman run commands, the compose files and the
 # unit run the image as it is, hardened, with its profile. No build.

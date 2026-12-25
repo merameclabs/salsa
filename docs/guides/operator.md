@@ -12,7 +12,7 @@ Salsa runs three ways. Choose the first unless it can't serve you:
   `docker run`, or a compose file, with its state in a volume, and an update is a new image on the
   same volume.
 - **[The release binary](#the-release-binary)**, when you can't run containers, or want Salsa under
-  your own service manager: one file and two libraries, installed as a systemd service, on a host
+  your own service manager: one file and the GCC runtime library beside it, installed as a systemd service, on a host
   with glibc 2.39 or newer.
 - **[A build from source](#build-from-source)**, when you change Salsa, or need a build the release
   doesn't make (for an x86_64 CPU without AVX2): the binary or the image of a commit of yours.
@@ -740,7 +740,7 @@ every node still on the old image again at once, undrained, and ends their sessi
 
 Choose it when the host can't run containers, or you want Salsa under your own service manager. It
 is what the quick start's command installs: `salsa-linux-ARCH.tar.gz`, the `salsa` binary with the
-two libraries it was linked with (libstdc++ and libgcc_s) beside it. It needs nothing else but the
+GCC runtime library it loads (libgcc_s) beside it. It needs nothing else but the
 host's glibc, 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later), on aarch64, or x86_64
 with AVX2.
 
@@ -761,13 +761,16 @@ sudo tar -xzf "salsa-linux-$(uname -m).tar.gz" -C /opt
 ```
 
 `/opt/salsa/bin/salsa` finds its libraries in `/opt/salsa/lib`, beside it. `/opt/salsa/LICENSE` is
-Salsa's licence, and `/opt/salsa/NOTICE` names the works of others the binary and the two libraries
+Salsa's licence, and `/opt/salsa/NOTICE` names the works of others the binary and those libraries
 carry. `/opt/salsa/THIRD-PARTY-NOTICES` has the copyright notices and the licence texts of every
-work the binary is built from, and `/opt/salsa/licences/` the licences of the two libraries (GCC's:
+work the binary is built from, and `/opt/salsa/licences/` the licences of the libraries (GCC's:
 the GNU General Public License 3 with the GCC Runtime Library Exception), with a `README` that
 says where their source is. In the image, all of these are in `/usr/share/doc/salsa`, where
 `licences/` covers every library the image holds (glibc, GCC's runtime libraries, zlib, Libidn2,
-libunistring and the CA certificates). Keep them with the binary when you pass it on. Then a user for it, its
+libunistring and the CA certificates). Keep them with the binary when you pass it on. The binary
+has the first three built in as well: `salsa licences` prints them (`salsa licences NOTICE`, one of
+them), a running server serves them to anyone at `/licences/LICENSE`, `/licences/NOTICE` and
+`/licences/THIRD-PARTY-NOTICES`, and the app's user menu has **Third-party notices**. Then a user for it, its
 state directory and its config (an empty one serves with none: [First run](#first-run) says what
 goes in it):
 
@@ -1121,8 +1124,10 @@ build there: a release build, stripped, that runs on any Linux with glibc 2.34 o
 22.04, Debian 12, RHEL 9 and Amazon Linux 2023 on), with nothing of Nix's; and the Windows build,
 cross-built here (`just client-windows`), which runs on Windows 10, Server 2016 and newer with
 nothing installed. Beside the builds it puts `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES`: the
-client's licence, and the notices and licence texts of what it is built from. The server serves
-the builds alone, so give those three files to whoever you pass a build on to.
+client's licence, and the notices and licence texts of what it is built from. Whoever downloads a
+build has them too: the server serves its own copies at `/licences/LICENSE`, `/licences/NOTICE`
+and `/licences/THIRD-PARTY-NOTICES`, to anyone, as it serves the download; the app links to them
+beside each download, and `salsa-client licences` prints the ones built into the client.
 
 ```toml
 [client]

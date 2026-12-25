@@ -152,6 +152,14 @@ enum Command {
     SeccompProfile,
     /// Print the version.
     Version,
+    /// Print Salsa's licence and the notices that go with every copy of it: whose work it
+    /// carries, and the copyright notices and licence texts of every work it is built from.
+    /// With a NAME (LICENSE, NOTICE or THIRD-PARTY-NOTICES), that file alone.
+    #[command(alias = "licenses")]
+    Licences {
+        /// One file: LICENSE, NOTICE or THIRD-PARTY-NOTICES.
+        name: Option<String>,
+    },
     /// Whether salsa serve answers on this machine (GET /healthz, over HTTP or TLS): exits 0 when
     /// it answers 200. The container image's health check.
     Healthcheck(health::HealthcheckArgs),
@@ -595,6 +603,33 @@ impl ServeArgs {
     }
 }
 
+/// `salsa licences [NAME]`: the texts built into this binary, to stdout. A pipe that closes early
+/// (`| head`) ends it quietly.
+fn licences(name: Option<&str>) -> ExitCode {
+    use std::io::Write;
+    let text = match name {
+        None => salsa_notices::all(),
+        Some(name) => match salsa_notices::text(name) {
+            Some(text) => text,
+            None => {
+                eprintln!(
+                    "salsa licences: no {name}: it prints {}",
+                    salsa_notices::NAMES.join(", ")
+                );
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("salsa licences: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // salsa serve and its processes parse their own arguments alone (ProcessCli says why).
     if std::env::args_os()
@@ -690,6 +725,7 @@ fn run(command: Command, matches: Option<&clap::ArgMatches>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Healthcheck(args) => health::healthcheck(&args),
+        Command::Licences { name } => licences(name.as_deref()),
         Command::Version => {
             println!("salsa {VERSION}");
             println!("{}", web_client_line(salsa_web::totals()));

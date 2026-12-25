@@ -34,6 +34,8 @@ gave that role to `alice@example.test`.
   your administrator set another time). Sign in again, with the session's **Sign in in a new tab**
   or in any other tab, and each paused session goes on where it was, if you are back within a
   minute. Sessions in another browser, signed in on its own, go on.
+- **Third-party notices**, in the same menu, opens the copyright notices and licences of the
+  open-source software Salsa is built from, as text, in a new tab.
 
 If a sign-in fails, the page says why, with **Try again** when another try can help (a passkey
 sign-in you cancelled, say). If it says "An admin has turned off your account", your administrator

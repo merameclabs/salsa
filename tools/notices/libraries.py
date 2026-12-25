@@ -150,7 +150,7 @@ def readme(holds: str, held: list[tuple[dict, list[str]]], revision: str) -> str
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     p.add_argument("--out", help="the directory to write the texts and README into")
     p.add_argument("--holds", help="a sentence: what the artifact holds of the libraries")
     p.add_argument("--check", action="store_true", help="check licences/libraries.toml against licences/")

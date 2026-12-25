@@ -128,6 +128,9 @@ Usage:
   salsa-client run [--vnc HOST:PORT] [--ssh HOST:PORT] [--config FILE]
       Connect with the enrolment saved by `enrol`; a --vnc or --ssh given here replaces the
       saved one and is saved.
+  salsa-client licences
+      Print the client's licence and the notices that go with every copy of it: whose work it
+      carries, and the copyright notices and licence texts of every work it is built from.
 
   URL        the Salsa server, as https://HOST[:PORT]
   CODE       the enrolment code Salsa showed (20 letters and digits, dashes optional)
@@ -252,6 +255,8 @@ enum Command {
         trial: bool,
     },
     Help,
+    /// `licences`: print the licence and the notices built in.
+    Licences,
 }
 
 /// How a run runs: in a person's account, or as the Windows service's parts ([`service`]).
@@ -430,7 +435,10 @@ fn parse(args: &[String]) -> Result<Command> {
             })
         }
         ([], None) => Ok(Command::Help),
-        _ => bail!("expected `enrol URL CODE`, `enrol URL --key KEY` or `run`"),
+        ([command], None) if command == "licences" || command == "licenses" => {
+            Ok(Command::Licences)
+        }
+        _ => bail!("expected `enrol URL CODE`, `enrol URL --key KEY`, `run` or `licences`"),
     }
 }
 
@@ -1781,7 +1789,7 @@ fn check_system(command: &Command) -> Result<()> {
     let service = match command {
         Command::Enrol { service, .. } => *service,
         Command::Run { mode, .. } => *mode != Mode::Alone,
-        Command::Help => false,
+        Command::Help | Command::Licences => false,
     };
     if service && !cfg!(windows) {
         bail!("--service is Windows' alone: on this system, enrol and `run` the client");
@@ -1886,6 +1894,20 @@ fn main() -> ExitCode {
             Command::Help => {
                 print!("{USAGE}");
                 ExitCode::SUCCESS
+            }
+            Command::Licences => {
+                use std::io::Write;
+                // A pipe that closes early (`| more`, quit) ends it quietly.
+                match std::io::stdout()
+                    .lock()
+                    .write_all(salsa_notices::all().as_bytes())
+                {
+                    Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                        eprintln!("salsa-client licences: {e}");
+                        ExitCode::FAILURE
+                    }
+                    _ => ExitCode::SUCCESS,
+                }
             }
             Command::Enrol {
                 url,
@@ -2096,6 +2118,12 @@ mod tests {
         assert_eq!(vnc.as_deref(), Some("127.0.0.1:5901"));
         assert!(parse(&args("run --vnc 5901")).is_err());
         assert!(matches!(parse(&[]).unwrap(), Command::Help));
+        for word in ["licences", "licenses"] {
+            assert!(matches!(
+                parse(&[word.to_owned()]).unwrap(),
+                Command::Licences
+            ));
+        }
     }
 
     /// `enrol URL --key KEY`, with its own options, which a code refuses; and

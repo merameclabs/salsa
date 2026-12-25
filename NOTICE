@@ -13,7 +13,9 @@ client inside it and salsa-client, every work each is built from (the crates, th
 libraries named below and Rust's standard library) with its copyright notices and its licence in
 full; tools/notices/generate.py writes it from the lockfiles and the works' own licence files. The
 container image, the quick start's tarball and the client's downloads each hold it, with LICENSE
-and this file. The image and the tarball also hold licences/: the licences, in full, of the
+and this file. The three are built into the programs too: `salsa licences` and `salsa-client
+licences` print them, and a running server serves them at /licences/NAME, beside the client's
+downloads. The image and the tarball also hold licences/: the licences, in full, of the
 libraries shipped beside the binary, and where the source of each is (see "Beside the binary").
 
 Vendored Rust crates (vendor/, each with a SALSA.md that says what was changed)
@@ -80,11 +82,13 @@ them. Each one's licence is in its crate's directory, in cargo's registry, at th
   (nixpkgs'), linked statically. licences/zlib-1.3.2/LICENSE
 - Rust's standard library 1.99.1 and the crates it links (MIT OR Apache-2.0, and Unicode-3.0 for
   its Unicode tables), in every program. web/packages/client/third-party/rust-1.99.1/
-- In salsa-client for Windows alone, which Zig 0.15.2 links (`just client-windows`): what Zig
-  builds into a Windows program from its own sources. The mingw-w64 runtime (copyright (c) 2009
-  - 2013 by the mingw-w64 project; ZPL-2.1, with parts in the public domain and under BSD
-  licences), LLVM's libunwind (Apache-2.0 WITH LLVM-exception) and Zig's compiler-rt (MIT).
-  licences/zig-0.15.2/, web/packages/client/third-party/zig-0.15.2-LICENSE
+- In salsa-client for Windows alone, which Zig 0.17.0 links (cargo-zigbuild's Zig; `just
+  client-windows`): what Zig builds into a Windows program from its own sources. The mingw-w64
+  runtime (copyright (c) 2009 - 2013 by the mingw-w64 project; ZPL-2.1, with parts in the
+  public domain and under BSD licences), LLVM's libunwind (Apache-2.0 WITH LLVM-exception) and
+  Zig's compiler-rt (MIT). No source file of those three in that Zig is under the GPL or LGPL.
+  The C library it imports is Windows' own (the Universal C Runtime), and isn't shipped.
+  licences/zig-0.17.0/
 
 Beside the binary
 
@@ -95,9 +99,11 @@ of the libraries it holds and a README that names, for each, the Nix store path 
 its source release, and the nixpkgs commit and expression that built it
 (tools/notices/libraries.py, which refuses a library it has no texts for).
 
-- The quick start's tarball (tools/quick-start/bundle.sh) holds, in lib/, the libstdc++.so.6 and
-  libgcc_s.so.1 of the GCC that built the binary (16.2.0, as nixpkgs builds it), each unchanged
-  but for its RUNPATH. GPL-3.0-or-later with the GCC Runtime Library Exception 3.1.
+- The quick start's tarball (tools/quick-start/bundle.sh) holds, in lib/, the libraries the
+  binary loads that aren't glibc's, from the GCC that built it (16.2.0, as nixpkgs builds it):
+  libgcc_s.so.1, and libstdc++.so.6 when a build links it (the builds as they are link no C++
+  runtime). Each is unchanged but for its RUNPATH. GPL-3.0-or-later with the GCC Runtime Library
+  Exception 3.1.
   licences/gcc-16.2.0/COPYING3, licences/gcc-16.2.0/COPYING.RUNTIME
 - The container image (tools/container/image.py) holds the Nix store paths the binary loads
   its libraries from, with what they need in turn, each whole:

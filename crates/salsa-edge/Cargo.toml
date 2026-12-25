@@ -27,6 +27,8 @@ salsa-control.workspace = true
 # The NAL headers' reading, for the watch rung's droppable access units.
 salsa-h264.workspace = true
 salsa-ipc.workspace = true
+# Salsa's licence and third-party notices, served at /licences/.
+salsa-notices.workspace = true
 salsa-proto.workspace = true
 salsa-rec.workspace = true
 salsa-sandbox.workspace = true

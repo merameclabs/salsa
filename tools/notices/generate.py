@@ -40,6 +40,7 @@ import difflib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -268,32 +269,37 @@ WEB_WORKS = [
     },
 ]
 
-# What salsa-client's Windows build links besides its crates: it is linked by Zig (cargo-zigbuild,
-# `just client-windows`), which builds the C runtime and the unwinder it links from its own
-# sources. The texts are Zig 0.15.2's (flake.nix's zig_0_15), in licences/zig-0.15.2/.
+# What salsa-client's Windows build links besides its crates. It is linked by Zig (cargo-zigbuild,
+# `just client-windows`), which builds the C runtime and the unwinder from its own sources: the
+# Zig that nixpkgs' cargo-zigbuild runs, which isn't the dev shell's `zig`. A build's .exe holds
+# the mingw-w64 runtime (its startup code and pseudo-relocation fixer) and LLVM's libunwind (their
+# messages are in it), with Zig's compiler-rt; it imports the Universal C Runtime, which is
+# Windows' own. No file of that Zig's mingw, libunwind or compiler_rt sources is under the GPL or
+# LGPL (only mingw's COPYING names them). The texts are that Zig's, in licences/zig-VERSION/;
+# another Zig behind cargo-zigbuild stops the generator until its texts are there.
 WINDOWS = {
-    "zig": "zig_0_15",
+    "zig": "0.17.0",
     "works": [
         {
             "name": "The mingw-w64 runtime (in salsa-client for Windows)",
-            "version": "as Zig 0.15.2 carries it",
+            "version": "as Zig 0.17.0 carries it",
             "licence": "ZPL-2.1, with parts in the public domain and under BSD licences",
             "from": "https://www.mingw-w64.org; https://ziglang.org, lib/libc/mingw",
-            "repo": ["licences/zig-0.15.2/mingw-w64-COPYING"],
+            "repo": ["licences/zig-0.17.0/mingw-w64-COPYING"],
         },
         {
             "name": "LLVM's libunwind (in salsa-client for Windows)",
-            "version": "as Zig 0.15.2 carries it",
+            "version": "as Zig 0.17.0 carries it",
             "licence": "Apache-2.0 WITH LLVM-exception",
             "from": "https://llvm.org; https://ziglang.org, lib/libunwind",
-            "repo": ["licences/zig-0.15.2/libunwind-LICENSE.TXT"],
+            "repo": ["licences/zig-0.17.0/libunwind-LICENSE.TXT"],
         },
         {
             "name": "Zig's compiler-rt (in salsa-client for Windows)",
-            "version": "0.15.2",
+            "version": "0.17.0",
             "licence": "MIT",
             "from": "https://ziglang.org",
-            "repo": ["web/packages/client/third-party/zig-0.15.2-LICENSE"],
+            "repo": ["licences/zig-0.17.0/LICENSE"],
         },
     ],
 }
@@ -596,8 +602,17 @@ def npm() -> list[dict]:
 
 
 def windows() -> list[dict]:
-    if not re.search(rf"\bpkgs\.{WINDOWS['zig']}\b", (ROOT / "flake.nix").read_text()):
-        die(f"flake.nix has no pkgs.{WINDOWS['zig']}: WINDOWS names the texts of that Zig's runtime (licences/zig-0.15.2/)")
+    # The Zig that links it: the one cargo-zigbuild's wrapper (nixpkgs') names.
+    tool = shutil.which("cargo-zigbuild")
+    if tool is None:
+        die("cargo-zigbuild isn't on PATH (run it in the dev shell): it names the Zig that links salsa-client for Windows")
+    zigs = set(re.findall(rb"/nix/store/[0-9a-z]{32}-zig-([0-9.]+)/", Path(tool).resolve().read_bytes()))
+    if zigs != {WINDOWS["zig"].encode()}:
+        found = ", ".join(sorted(z.decode() for z in zigs)) or "no Zig of the Nix store"
+        die(
+            f"cargo-zigbuild runs {found}, and WINDOWS names what Zig {WINDOWS['zig']} links into salsa-client for Windows: "
+            "take that Zig's texts (licences/README.md says which) and name it"
+        )
     return [named_work(work, None, CLIENT) for work in WINDOWS["works"]]
 
 
@@ -684,7 +699,7 @@ def render(works: list[dict], fallbacks: list[str]) -> str:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     p.add_argument("--check", action="store_true", help="fail when THIRD-PARTY-NOTICES isn't what would be written")
     p.add_argument("--report", action="store_true", help="print what was found, and write nothing")
     a = p.parse_args()

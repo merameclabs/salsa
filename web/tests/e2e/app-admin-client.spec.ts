@@ -128,6 +128,15 @@ test('an admin enrols a computer from the editor, its client connects, and delet
   // Windows' command beside it, with the Windows build's name.
   await expect(page.getByTestId('app-admin-client-command-windows')).toHaveText(`.\\${WINDOWS} enrol ${base} ${code} --pin ${pin}`);
   await expect(page.getByTestId(`app-admin-client-download-${WINDOWS}`)).toHaveAttribute('href', `/download/${WINDOWS}`);
+  // Beside the downloads: the licence and the notices that go with every copy of the client, which
+  // the server serves to anyone, signed in or not.
+  for (const file of ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES']) {
+    await expect(page.getByTestId(`app-admin-client-licence-${file}`)).toHaveAttribute('href', `/licences/${file}`);
+    const served = await page.request.get(new URL(`/licences/${file}`, base).href);
+    expect(served.status(), `/licences/${file}`).toBe(200);
+    expect(served.headers()['content-type']).toBe('text/plain; charset=utf-8');
+    expect((await served.text()).length, `/licences/${file}`).toBeGreaterThan(4000);
+  }
   await expect(page.getByTestId('app-admin-client-windows-note')).toContainText('starts again at each logon');
   // What to do about a lock: the client as a service unlocks it,
   // and without it, it is undone at the computer.

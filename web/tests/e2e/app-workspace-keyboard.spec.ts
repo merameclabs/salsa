@@ -131,8 +131,11 @@ test("two sessions switched, the session menu used and the preferences saved wit
     await expect(ssh.getByTestId('app-details-transport')).toHaveText(/^(WebTransport|WSS)$/);
     await noSidewaysScroll(page);
 
-    // The preferences, from the user's menu: its last item in --dev; saved by keys, unchanged.
+    // The preferences, from the user's menu: its last item but one in --dev, above the
+    // third-party notices; saved by keys, unchanged.
     await pressTo(page, 'Shift+Tab', 'app-user-menu');
+    await keys.press('ArrowUp');
+    await expect(page.getByTestId('app-menu-licences')).toBeFocused();
     await keys.press('ArrowUp');
     await expect(page.getByTestId('app-menu-preferences')).toBeFocused();
     await ringed(page);

@@ -19,6 +19,8 @@ flate2 = "1.1"
 futures-util.workspace = true
 # The server's signature of a build it offers: rustls's own crypto.
 ring.workspace = true
+# The licence and third-party notices, which `salsa-client licences` prints.
+salsa-notices.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true

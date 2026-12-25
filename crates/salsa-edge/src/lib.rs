@@ -114,6 +114,7 @@ pub mod mcp;
 pub(crate) mod me_agents_api;
 pub(crate) mod me_approvals_api;
 mod node;
+pub(crate) mod notices;
 pub(crate) mod notify;
 pub mod oauth;
 pub(crate) mod operations_api;

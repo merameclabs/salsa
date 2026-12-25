@@ -108,6 +108,7 @@ zeroize = { version = "1", features = ["serde", "zeroize_derive"] }
 
 [build-dependencies]
 cc = { version = "1", default-features = false, features = ["parallel"] }
+crc32fast = { version = "1" }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["std"] }
 digest-93f6ce9d446188ac = { package = "digest", version = "0.10", features = ["mac", "std"] }
 displaydoc = { version = "0.2" }
@@ -123,6 +124,7 @@ quote = { version = "1" }
 regex = { version = "1" }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
+simd-adler32 = { version = "0.3" }
 siphasher = { version = "1" }
 smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
 subtle = { version = "2", features = ["const-generics"] }
@@ -138,6 +140,7 @@ nix = { version = "0.31", default-features = false, features = ["mman"] }
 rustix = { version = "1", features = ["fs", "net", "process", "thread", "time"] }
 
 [target.aarch64-unknown-linux-gnu.build-dependencies]
+flate2 = { version = "1", features = ["zlib"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 
 [target.x86_64-unknown-linux-gnu.dependencies]
@@ -148,6 +151,7 @@ nix = { version = "0.31", default-features = false, features = ["mman"] }
 rustix = { version = "1", features = ["fs", "net", "process", "thread", "time"] }
 
 [target.x86_64-unknown-linux-gnu.build-dependencies]
+flate2 = { version = "1", features = ["zlib"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 
 ### END HAKARI SECTION
