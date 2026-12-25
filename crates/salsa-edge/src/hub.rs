@@ -4144,6 +4144,7 @@ impl HubTask {
             && let ToAdapter::Pointer(p) = &message
         {
             self.pace.moved((p.x, p.y));
+            self.exact_pressed(p.buttons != 0);
         }
         // A key or pointer event from any viewer: no idle moment for a forced Epoch.
         if matches!(

@@ -31,7 +31,7 @@
 //!   something still changing for good (a cursor that blinks), it says so [`HOLD_MAX`] after
 //!   the change, so that the rest isn't held back by it.
 //! - **While the screen moves** (its access units with new content come to [`MOVING_BPS`] or
-//!   more), nothing is asked for.
+//!   more, or [`MOVING_UNITS`] of them in [`MOVING_WINDOW`]), nothing is asked for.
 //! - **What is still changing is left out:** what an access unit coded within the last
 //!   [`STILL_FOR`] is asked for only once it has been left alone that long (`salsa frame` is
 //!   told to avoid it; a refinement's access units don't count, the screen didn't change). A key typed, or a cursor's blink, is then no exact part of its own: a
@@ -91,6 +91,21 @@ const MAX_DIRECT: usize = 64;
 /// in every access unit, and a part for each of those was a third more bytes than a drag's
 /// video and half as many again as a scroll's.
 const MOVING_BPS: u64 = 64_000;
+/// Or while that many of them came in the last [`MOVING_WINDOW`], whatever their bytes: a
+/// window dragged over an RDP desktop is 12 to 17 access units a second, some of a hundred
+/// bytes (the codec finds the window where it was), and the parts asked for behind it were
+/// 150 to 300 kbit/s beside the video's 180, each a PNG `salsa frame` made of a place the
+/// window came back to. A typist's keys and a cursor's blink are no access units at all (they
+/// go as they are), and two within the window cost a still screen no wait it didn't have
+/// ([`STILL_BIG`] is as long).
+const MOVING_UNITS: usize = 2;
+/// And while the controller holds a pointer button down, for this long after an access unit
+/// with new content: a window dragged over an RDP desktop comes in bursts with a quarter of a
+/// second and more between them (xrdp's), each pause long enough for the parts of the whole
+/// window's place to be asked for, made and sent, and the next burst to cross them. A button
+/// held over a screen that doesn't change holds nothing back past it. (xrdp's pauses in a
+/// drag were up to 600 ms.)
+const PRESSED_WINDOW: Duration = Duration::from_secs(1);
 /// More stale rects than this are the whole picture.
 const MAX_STALE: usize = 256;
 
@@ -171,6 +186,8 @@ pub(crate) struct ExactState {
     held_since: Option<Instant>,
     /// (when, bytes) of the native rung's access units of the last [`BUSY_WINDOW`].
     recent: VecDeque<(Instant, usize)>,
+    /// A controller holds a pointer button down ([`HubTask::exact_pressed`]).
+    pressed: bool,
     /// What the viewer was sent as it is, with no access unit ([`FromFrame::Direct`]): each
     /// rect and its display frame, until an access unit codes there.
     direct: VecDeque<(Rect, u64)>,
@@ -346,11 +363,32 @@ impl HubTask {
         self.exact_content_bps(now) * BUSY_SHARE >= u64::from(self.exact_rate())
     }
 
-    /// Whether the screen moves ([`MOVING_BPS`]).
+    /// The controller's pointer has a button down, or none: a drag goes on while one is held.
+    pub(super) fn exact_pressed(&mut self, pressed: bool) {
+        if std::mem::replace(&mut self.video.exact.pressed, pressed) == pressed {
+            return;
+        }
+        // `salsa encode` codes a drag's moving picture a step coarser.
+        if let Some(display) = self.session.display.as_ref() {
+            display.encode(ToEncode::Pressed { on: pressed });
+        }
+    }
+
+    /// Whether the screen moves ([`MOVING_BPS`], [`MOVING_UNITS`], [`PRESSED_WINDOW`]).
     fn exact_moving(&self, now: Instant) -> bool {
+        let e = &self.video.exact;
+        // A drag's pause is no still screen: the button is down, and the screen changed
+        // within the drag's window.
+        if e.pressed
+            && e.recent
+                .back()
+                .is_some_and(|(at, _)| now < *at + PRESSED_WINDOW)
+        {
+            return true;
+        }
         let recent = (self.video.exact.recent.iter()).filter(|(at, _)| now < *at + MOVING_WINDOW);
-        let bytes: u64 = recent.map(|&(_, bytes)| bytes as u64).sum();
-        bytes * 8000 / MOVING_WINDOW.as_millis() as u64 >= MOVING_BPS
+        let (units, bytes) = recent.fold((0, 0u64), |(n, sum), &(_, b)| (n + 1, sum + b as u64));
+        units >= MOVING_UNITS || bytes * 8000 / MOVING_WINDOW.as_millis() as u64 >= MOVING_BPS
     }
 
     /// When the hub next has something to do for the exact parts on its own: an ask whose time

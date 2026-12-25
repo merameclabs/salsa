@@ -3918,7 +3918,8 @@ mod tests {
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
         // Frame.coded and FromEncode::Settled. ToEncode::Exact and ToEncode::Sharpen (9).
-        assert_eq!(encode::ENCODE_IPC_VERSION, 9);
+        // ToEncode::Pressed (10).
+        assert_eq!(encode::ENCODE_IPC_VERSION, 10);
         // FrameToEncode::Quiet (2).
         assert_eq!(picture::PICTURE_IPC_VERSION, 2);
         assert_eq!(MAX_FDS, 4);
@@ -4690,6 +4691,7 @@ mod tests {
             ToEncode::Query { id: 9 },
             ToEncode::Shutdown,
             ToEncode::Input,
+            ToEncode::Pressed { on: true },
             ToEncode::Rate {
                 rung: Rung::Native,
                 bps: 1_500_000,
