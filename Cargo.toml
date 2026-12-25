@@ -103,7 +103,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 x509-parser = { version = "0.18.1", default-features = false }
 # Guacamole's user-mapping.xml (the Guacamole importer): the version xcb already brings in.
 quick-xml = "0.41"
-rustix = { version = "1.1.6", features = ["net", "process", "thread", "time", "std"] }
+rustix = { version = "1.1.6", features = ["fs", "net", "process", "thread", "time", "std"] }
 seccompiler = "0.5.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }

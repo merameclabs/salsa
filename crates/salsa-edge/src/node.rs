@@ -1,6 +1,7 @@
 //! The node's outage model at work (`docs/design/reliability-and-scale.md` §2): it keeps the
 //! node's view of the store's kill log ([`crate::outage`]), which the kill lane refreshes with
-//! each reading that succeeds ([`Node::read`], every 100 ms), and acts on how old it is.
+//! each reading that succeeds ([`Node::read`]) and stands for while it waits on the store's
+//! writes ([`Node::stand`]), and acts on how old it is.
 //!
 //! - **Launches, resumes and joins** ask it first ([`Node::fenced`]): past T the node is fenced,
 //!   and refuses them, with the reason.
@@ -39,8 +40,13 @@ use crate::AppState;
 use crate::api::{ApiError, Code};
 use crate::outage::{End, Settings, Status, View};
 
-/// How often the node looks at what the view's age means.
+/// How often the node looks at what the view's age means, once the view is within
+/// [`TICK_QUIET`] of meaning something new, and for as long as it does.
 const TICK: Duration = Duration::from_millis(250);
+/// How often it looks while the view is fresh and nothing is fenced, frozen or ending: the view
+/// can't reach T in less than T less its age, so until it is this near, a look this far apart
+/// misses nothing. The dev fault, which ages the view at once, rings for a look.
+const TICK_QUIET: Duration = Duration::from_secs(1);
 /// A tick this late means the process didn't run: it decides nothing.
 const TICK_LATE: Duration = Duration::from_secs(1);
 /// The SWP error code of a refused launch, resume or join.
@@ -71,6 +77,9 @@ impl Fenced {
 pub(crate) struct Node {
     /// `None` until the edge starts it: nothing is ever stale.
     view: Mutex<Option<View>>,
+    /// Rung when the view changes other than by a reading (the dev fault): the node looks at
+    /// once.
+    changed: tokio::sync::Notify,
 }
 
 impl Node {
@@ -88,6 +97,21 @@ impl Node {
         if let Some(view) = self.view().as_mut() {
             view.read(boottime(), applied);
         }
+    }
+
+    /// The kill lane just found nothing committed to the store since its last reading, and
+    /// stands for that for `standing` more (while it waits on the store's writes), or only for
+    /// now ([`View::stand`]).
+    pub(crate) fn stand(&self, standing: Option<Duration>) {
+        if let Some(view) = self.view().as_mut() {
+            let now = boottime();
+            view.stand(now, standing.map(|more| now + more));
+        }
+    }
+
+    /// How long until the view, left unread from now, first changes what the node may do.
+    fn quiet_for(&self) -> Option<Duration> {
+        self.view().as_ref().map(|v| v.quiet_for(boottime()))
     }
 
     /// What the node may do now; `None` before the edge starts it.
@@ -113,6 +137,7 @@ impl Node {
         match self.view().as_mut() {
             Some(view) => {
                 view.cut(boottime(), age);
+                self.changed.notify_one();
                 true
             }
             None => false,
@@ -160,19 +185,26 @@ struct Acted {
     ending: bool,
 }
 
-/// Acts on the view's age, until shutdown.
+/// Acts on the view's age, until shutdown: a look every [`TICK`] while the view is near T or
+/// past it (or anything is fenced, frozen or ending), and every [`TICK_QUIET`] while it is
+/// fresh, when no look could find anything.
 async fn run(state: AppState) {
-    let mut tick = tokio::time::interval(TICK);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_tick = boottime();
     let mut acted = Acted::default();
     loop {
+        let quiet = !(acted.fenced || acted.frozen || acted.ending)
+            && state
+                .node
+                .quiet_for()
+                .is_some_and(|left| left > TICK_QUIET + TICK);
+        let wait = if quiet { TICK_QUIET } else { TICK };
         tokio::select! {
             () = state.shutdown.cancelled() => return,
-            _ = tick.tick() => {}
+            () = tokio::time::sleep(wait) => {}
+            () = state.node.changed.notified() => {}
         }
         let now = boottime();
-        let late = now.saturating_sub(last_tick) >= TICK + TICK_LATE;
+        let late = now.saturating_sub(last_tick) >= wait + TICK_LATE;
         last_tick = now;
         // A tick that came late decides nothing: the kill lane reads first.
         if late {
