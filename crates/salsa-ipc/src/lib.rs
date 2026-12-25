@@ -59,6 +59,7 @@ pub mod picture;
 pub mod rdp_user;
 pub mod runner;
 pub mod time;
+pub mod writes;
 pub mod ws;
 
 mod tags;

@@ -3,8 +3,10 @@
 //!
 //! **The view.** A node reads the kill log from the store ten times a second (`kills::poll`),
 //! and each reading that succeeds makes its view fresh ([`View::read`]). So does a look at a
-//! SQLite store whose change counter says nothing was committed since the last reading, which
-//! stands in for the reading (the log holds what that one found) for a second at most. When the store can't be
+//! SQLite store whose change counter says nothing was committed since the last reading (the log
+//! holds what that one found), and while the kill lane waits on such a store's writes it stands
+//! for the view ([`View::stand`]), two seconds at a time; the store is read every second all
+//! the same. When the store can't be
 //! read (the file is damaged, or the store is on another machine and the link to it is down),
 //! the view ages: the node no longer knows whether someone was revoked. Staleness is the time
 //! since the last reading that succeeded, on `CLOCK_BOOTTIME`, so a machine that slept counts the
@@ -85,6 +87,10 @@ pub struct View {
     applied: i64,
     /// The dev fault: readings count for nothing, as with a store that can't be reached.
     cut: bool,
+    /// Until when the kill lane stands for the view: it waits on the store's writes and has seen
+    /// none since it read the log to its end, so until then (or until it says otherwise) the
+    /// view is as fresh as the asking.
+    standing: Option<Duration>,
 }
 
 impl View {
@@ -96,6 +102,7 @@ impl View {
             aged: Duration::ZERO,
             applied,
             cut: false,
+            standing: None,
         }
     }
 
@@ -113,12 +120,33 @@ impl View {
         self.aged = Duration::ZERO;
     }
 
+    /// The kill lane found at `now` that nothing was committed to the store since it read the log
+    /// to its end: the view is fresh at `now`. With `until`, it is waiting on the store's writes
+    /// and will say so before it acts on one: the view stays fresh until then, unless
+    /// it comes back first. With `None` it stands for nothing past `now`.
+    pub fn stand(&mut self, now: Duration, until: Option<Duration>) {
+        if self.cut {
+            return;
+        }
+        let applied = self.applied;
+        self.read(now, applied);
+        self.standing = until;
+    }
+
+    /// How long from `now` until the view, left unread, is first old enough to change what the
+    /// node may do (T, or the lease if that is shorter): nothing, once it is.
+    pub fn quiet_for(&self, now: Duration) -> Duration {
+        let first = self.settings.stale_after.min(self.settings.lease);
+        first.saturating_sub(self.stale(now))
+    }
+
     /// The dev fault (`--dev`): with `Some(age)`, the view is `age` old and readings count for
     /// nothing from now; with `None`, they count again.
     pub fn cut(&mut self, now: Duration, age: Option<Duration>) {
         match age {
             Some(age) => {
                 self.cut = true;
+                self.standing = None;
                 self.read_at = now;
                 self.aged = age;
             }
@@ -128,7 +156,13 @@ impl View {
 
     /// How old the view is at `now`.
     pub fn stale(&self, now: Duration) -> Duration {
-        now.saturating_sub(self.read_at) + self.aged
+        // While the kill lane stands for it, the view is as fresh as the asking; past that, it
+        // has aged since the lane last stood for it.
+        let fresh_at = match self.standing {
+            Some(until) => self.read_at.max(now.min(until)),
+            None => self.read_at,
+        };
+        now.saturating_sub(fresh_at) + self.aged
     }
 
     /// What the node may do at `now`.
@@ -157,6 +191,41 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While the kill lane stands for the view it doesn't age; past the time the lane stood
+    /// for, it ages from there; and the lane's word that it stands no longer ages it from then.
+    #[test]
+    fn a_view_the_kill_lane_stands_for_ages_only_past_its_word() {
+        let s = |n| Duration::from_secs(n);
+        let settings = Settings {
+            stale_after: s(60),
+            locking: Locking::Lease,
+            lease: s(3600),
+        };
+        let mut view = View::new(settings, s(100), 7);
+        view.stand(s(101), Some(s(103)));
+        assert_eq!(view.stale(s(101)), Duration::ZERO);
+        assert_eq!(view.stale(s(102)), Duration::ZERO);
+        assert_eq!(view.stale(s(103)), Duration::ZERO);
+        // The lane never came back: aged from where its word ended.
+        assert_eq!(view.stale(s(110)), s(7));
+        assert_eq!(view.status(s(163)).fenced, true);
+        assert_eq!(view.status(s(162)).fenced, false);
+        assert_eq!(view.status(s(110)).applied, 7);
+        // It comes back for a write and stands no longer: aged from then, until a reading.
+        view.stand(s(120), Some(s(122)));
+        view.stand(s(121), None);
+        assert_eq!(view.stale(s(121)), Duration::ZERO);
+        assert_eq!(view.stale(s(125)), s(4));
+        view.read(s(126), 8);
+        assert_eq!(view.stale(s(127)), s(1));
+        // The dev fault ends its word, and nothing stands for a cut view.
+        view.stand(s(130), Some(s(140)));
+        view.cut(s(131), Some(s(50)));
+        assert_eq!(view.stale(s(133)), s(52));
+        view.stand(s(134), Some(s(140)));
+        assert_eq!(view.stale(s(135)), s(54));
+    }
 
     const T: Duration = Duration::from_secs(300);
     const LEASE: Duration = Duration::from_secs(4 * 3600);

@@ -290,30 +290,67 @@ pub(crate) async fn enforce_undone(state: &AppState) {
     }
 }
 
-/// Looks at the kill log every [`KILL_POLL_MS`] for the rows the CLI wrote, until shutdown.
+/// Looks at the kill log for the rows the CLI wrote, until shutdown: at least every
+/// [`KILL_POLL_MS`] after a write to the store, as before, and now at the write itself.
 ///
-/// A look reads the log, unless the store is a SQLite file whose change counter says no
+/// **A look** reads the log, unless the store is a SQLite file whose change counter says no
 /// connection has committed since the last reading ([`crate::db::Watch::version`], SQLite's
 /// `PRAGMA data_version` on a connection that only watches). The counter is exact: it moves at
-/// every commit of any other connection, this process's or another's, so a row the CLI writes
-/// is read at the look after it, as it always was. With nothing committed the log holds what
-/// the last reading found, the node's view of it is as fresh as the look, and the look costs
-/// no store call on a thread of its own, ten times a second on a server nobody uses.
+/// every commit of any other connection, this process's or another's. With nothing committed
+/// the log holds what the last reading found.
 ///
-/// Such a store is still read every [`KILL_READ_EVERY`], which proves it can be read. A reading
-/// that fails is tried again at the next look. A look whose counter can't be asked reads, and
-/// so does every look at a store elsewhere (Postgres).
+/// **When it looks.** After a look that found such a store unchanged, the lane waits for a
+/// write to the store's files ([`crate::db::Db::writes`]: inotify on the file and its
+/// write-ahead log, where every commit of every process lands) and looks then, so a row the
+/// CLI writes is read as it is written, not up to [`KILL_POLL_MS`] later; two looks are still
+/// [`KILL_POLL_MS`] apart at least. While it waits it stands for the node's view
+/// ([`crate::node::Node::stand`]): nothing was written, so the view is fresh. It looks
+/// every [`KILL_READ_EVERY`] whatever happens, and that look reads, which proves the store can
+/// be read and bounds what a lost watch could cost.
+///
+/// Anything else is looked at every [`KILL_POLL_MS`], as it always was: a store whose files
+/// can't be watched or whose counter can't be asked, a store elsewhere (Postgres, read at every
+/// look), and any store after a reading that failed.
 pub(crate) async fn poll(state: AppState) {
-    let mut tick = tokio::time::interval(Duration::from_millis(KILL_POLL_MS));
+    let every = Duration::from_millis(KILL_POLL_MS);
+    let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let watch = state.db.watch().await;
+    // Watched from before the first look: a write after any look is in its queue.
+    let mut writes = watch.as_ref().and_then(|_| state.db.writes());
     // The counter just before the last reading that succeeded, and when that was.
     let mut read: Option<(i64, Instant)> = None;
+    let mut looked = Instant::now();
+    // The last look found the store unchanged or read it: the lane may wait for a write.
+    let mut quiet = false;
     loop {
-        tokio::select! {
-            () = state.shutdown.cancelled() => return,
-            _ = tick.tick() => {}
+        match (&mut writes, read) {
+            (Some(written), Some((_, at))) if quiet => {
+                // The view is fresh until a write, and the lane says so before it acts on one.
+                state.node.stand(Some(KILL_READ_EVERY * 2));
+                tokio::select! {
+                    () = state.shutdown.cancelled() => return,
+                    result = written.written() => {
+                        state.node.stand(None);
+                        if result.is_err() {
+                            writes = None;
+                        }
+                        tokio::select! {
+                            () = state.shutdown.cancelled() => return,
+                            () = tokio::time::sleep_until(looked + every) => {}
+                        }
+                    }
+                    () = tokio::time::sleep_until(at + KILL_READ_EVERY) => {}
+                }
+            }
+            _ => {
+                tokio::select! {
+                    () = state.shutdown.cancelled() => return,
+                    _ = tick.tick() => {}
+                }
+            }
         }
+        looked = Instant::now();
         // Asked before the reading: a commit that lands between the two is read again.
         let version = watch.as_ref().and_then(crate::db::Watch::version);
         if let (Some(now), Some((then, at))) = (version, read)
@@ -321,12 +358,13 @@ pub(crate) async fn poll(state: AppState) {
             && at.elapsed() < KILL_READ_EVERY
         {
             // The outage model: nothing was committed since the log was read to its end.
-            let last = state.kills.lane.lock().await.last_seq;
-            state.node.read(last);
+            state.node.stand(None);
+            quiet = true;
             continue;
         }
         let ok = read_log(&state).await;
         read = version.filter(|_| ok).map(|v| (v, Instant::now()));
+        quiet = read.is_some();
     }
 }
 

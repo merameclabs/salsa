@@ -230,6 +230,20 @@ impl Db {
     }
 }
 
+impl Db {
+    /// A wait on the store's writes, when the store is a SQLite file: every commit, by any
+    /// connection of any process, writes to its write-ahead log (the store is in WAL mode, and
+    /// the log stays while this node holds a connection). `None` for a store elsewhere, or when
+    /// the files can't be watched. In a runtime.
+    pub(crate) fn writes(&self) -> Option<salsa_ipc::writes::Writes> {
+        let Location::File(path) = &self.0.location else {
+            return None;
+        };
+        let [file, wal, _] = crate::sandbox::store_files(path);
+        salsa_ipc::writes::Writes::of(&[file, wal]).ok()
+    }
+}
+
 impl Inner {
     /// A new connection, this node's, in the pool's commit group.
     fn connect(&self) -> Result<Store> {
