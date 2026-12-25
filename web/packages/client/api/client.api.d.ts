@@ -1462,6 +1462,10 @@ export interface Exact {
     height: number;
     /** A PNG, non-empty. */
     data: Uint8Array;
+    /** The part shows what the screen changed to (a small change sent as it is, with no
+     * VideoFrame of it), not the stream's own picture made exact: drawing it presents a picture.
+     * Present only when true. */
+    fresh?: true;
 }
 /** Why a still was sent. */
 export declare const STILL_REASONS: readonly ['join', 'behind', 'stills', 'budget'];

@@ -925,7 +925,7 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
 |---|---|---|
 | 1 | `VideoConfig` | 1 `codec`: string, a WebCodecs codec string (below) · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `picture_width`: uint, 1–`width` · 5 `picture_height`: uint, 1–`height` · 6 `color`: string, `bt709-full` or `bt601-limited`, optional |
 | 2 | `VideoFrame` | 1 `frame`: uint, ≥ 1 · 2 `key`: bool · 3 `refine`: bool · 4 `data`: bytes, non-empty · 5 `after`: uint, ≥ 1, optional · 6 `coded`: bytes, optional: 1 to 64 rects of 8 bytes |
-| 4 | `Exact` | 1 `x`: uint, ≤ 8191 · 2 `y`: uint, ≤ 8191 · 3 `width`: uint, 1–8192 · 4 `height`: uint, 1–8192 · 5 `data`: bytes, non-empty |
+| 4 | `Exact` | 1 `x`: uint, ≤ 8191 · 2 `y`: uint, ≤ 8191 · 3 `width`: uint, 1–8192 · 4 `height`: uint, 1–8192 · 5 `data`: bytes, non-empty · 6 `fresh`: bool, optional |
 | 3 | `Still` | 1 `source`: uint, the display frame it shows · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `surface_width`: uint, 1–8192, ≥ `width` · 5 `surface_height`: uint, 1–8192, ≥ `height` · 6 `reason`: string, `join`, `behind`, `stills` or `budget` · 7 `data`: bytes, non-empty, a JPEG |
 
 - Values outside these rules are `invalid_value`. The decoder checks the picture against `width`
@@ -972,7 +972,9 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   text, a window's furniture or a plain background (a part with a photograph's colours stays
   the video's). A small change of a still screen (a key's glyph) comes as an `Exact` alone,
   of the changed rect, with no `VideoFrame` of it: what the decoder shows there is then older
-  than the canvas, until a `VideoFrame` codes there. It comes only on a stream whose picture
+  than the canvas, until a `VideoFrame` codes there. Such an `Exact` says `fresh`: drawing it
+  presents a picture, as a `VideoFrame` that is no refinement does, where an `Exact` without
+  it only makes exact what the stream already shows. It comes only on a stream whose picture
   is the surface's size, and never before the stream's first key frame. It ends nothing: the decoder goes on from its own
   picture, and a later `VideoFrame` is drawn over an `Exact` where it is `coded`, and nowhere
   else. A client draws an `Exact` after every `VideoFrame` that came before it and before every

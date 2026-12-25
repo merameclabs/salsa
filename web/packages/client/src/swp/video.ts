@@ -67,6 +67,10 @@ export interface Exact {
   height: number;
   /** A PNG, non-empty. */
   data: Uint8Array;
+  /** The part shows what the screen changed to (a small change sent as it is, with no
+   * VideoFrame of it), not the stream's own picture made exact: drawing it presents a picture.
+   * Present only when true. */
+  fresh?: true;
 }
 
 /** Why a still was sent. */
@@ -109,6 +113,7 @@ export function encodeVideo(m: VideoMessage): Uint8Array {
       break;
     case 'Exact':
       w.uint(1, m.x).uint(2, m.y).uint(3, m.width).uint(4, m.height).bytes(5, m.data);
+      if (m.fresh) w.bool(6, true);
       break;
     case 'Still':
       w.uint(1, m.source)
@@ -243,7 +248,7 @@ export function decodeVideo(payload: Uint8Array): VideoMessage {
       return frame;
     }
     case VideoMsgType.Exact: {
-      const f = collect(fields, { 1: place, 2: place, 3: surfaceSide, 4: surfaceSide, 5: nonEmptyBytes });
+      const f = collect(fields, { 1: place, 2: place, 3: surfaceSide, 4: surfaceSide, 5: nonEmptyBytes, 6: bool });
       return {
         type: 'Exact',
         x: required(f.get(1) as number | undefined),
@@ -251,6 +256,7 @@ export function decodeVideo(payload: Uint8Array): VideoMessage {
         width: required(f.get(3) as number | undefined),
         height: required(f.get(4) as number | undefined),
         data: required(f.get(5) as Uint8Array | undefined),
+        ...(f.get(6) === true ? { fresh: true as const } : {}),
       };
     }
     case VideoMsgType.Still: {

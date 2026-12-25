@@ -2279,6 +2279,23 @@ fn exact_of(events: &[ConnEvent]) -> Vec<(u16, u16, u16, u16)> {
     out
 }
 
+/// Whether each `Exact` among the viewer's events says it is fresh.
+fn fresh_of(events: &[ConnEvent]) -> Vec<bool> {
+    let mut out = Vec::new();
+    for e in events {
+        let ConnEvent::Desktop(messages, _) = e else {
+            continue;
+        };
+        for (channel, m) in messages {
+            if let (true, Ok(VideoMessage::Exact(e))) = (*channel == VIDEO, VideoMessage::decode(m))
+            {
+                out.push(e.fresh);
+            }
+        }
+    }
+    out
+}
+
 /// A still screen's pixels over the video (`hub_exact.rs`). The native rung's viewer, whose
 /// client says it takes them, is sent `salsa frame`'s exact parts once what is stale has been
 /// left alone for 700 ms (a key typed or a cursor's blink is no exact part of its own), with no
@@ -2384,7 +2401,9 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     )
     .await;
     settle(&played.hub).await;
-    assert_eq!(exact_of(&opener.take()), [(0, 0, 64, 32)]);
+    let sent = opener.take();
+    assert_eq!(exact_of(&sent), [(0, 0, 64, 32)]);
+    assert_eq!(fresh_of(&sent), [false], "the stream's picture, made exact");
     assert_eq!(told(&mut played).1, Vec::<Vec<Rect>>::new(), "more to ask");
     tokio::time::advance(Duration::from_millis(200)).await;
     settle(&played.hub).await;
@@ -2560,7 +2579,9 @@ async fn a_small_change_goes_to_the_viewer_as_it_is() {
         .await
         .unwrap();
     settle(&played.hub).await;
-    assert_eq!(exact_of(&opener.take()), [(8, 8, 10, 18)]);
+    let sent = opener.take();
+    assert_eq!(exact_of(&sent), [(8, 8, 10, 18)]);
+    assert_eq!(fresh_of(&sent), [true], "it is the screen's change");
     tokio::time::advance(Duration::from_secs(1)).await;
     settle(&played.hub).await;
     assert!(exact_asks(&mut played).is_empty(), "nothing is stale");

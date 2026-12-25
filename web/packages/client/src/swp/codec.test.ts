@@ -298,6 +298,19 @@ describe('agent-marks-on-the-watch: Marks', () => {
   });
 });
 
+describe('Exact', () => {
+  test('it says fresh in tag 6, and only when it is', () => {
+    const exact = { type: 'Exact' as const, x: 8, y: 16, width: 4, height: 11, data: fromHex('8950') };
+    const plain = encodeVideo(exact);
+    const fresh = encodeVideo({ ...exact, fresh: true });
+    assert.deepEqual(decodeVideo(plain), exact);
+    assert.deepEqual(decodeVideo(fresh), { ...exact, fresh: true });
+    // One that isn't fresh is the message it always was.
+    assert.ok(fresh.length > plain.length);
+    assert.deepEqual(fresh.subarray(0, plain.length), plain);
+  });
+});
+
 describe('Still and Watchers', () => {
   test('both round trip, and each rule is refused with its code', () => {
     const still = {

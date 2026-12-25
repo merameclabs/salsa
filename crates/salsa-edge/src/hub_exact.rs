@@ -292,6 +292,7 @@ impl HubTask {
                 width: rect.width,
                 height: rect.height,
                 data,
+                fresh: true,
             };
             messages.push((VIDEO, VideoMessage::Exact(swp).encode()));
         }
@@ -551,6 +552,7 @@ impl HubTask {
                 width: rect.width,
                 height: rect.height,
                 data,
+                fresh: false,
             };
             if viewer.is_none() || since.touches(rect) || swp.data.is_empty() {
                 stale.add(Some(&[rect]));
