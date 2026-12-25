@@ -179,6 +179,175 @@ async fn the_held_open_goes_on_at_once_at_a_picture_that_is_not_xrdps_own() {
     assert_eq!(ch16(&events), encoded(&frame(4)), "{events:?}");
 }
 
+/// A context message as `salsa frame` makes it: a Progressive `Codec` that draws nothing.
+fn lead() -> D {
+    D::Codec(salsa_proto::display::Codec {
+        surface: 1,
+        codec: salsa_proto::display::CODEC_PROGRESSIVE,
+        x: 0,
+        y: 0,
+        width: 64,
+        height: 64,
+        payload: vec![0xC0, 0xCC, 12, 0, 0, 0],
+    })
+}
+
+/// A picture that stands on one frame (`Whole`, before its `Desktop`): the opener gets the
+/// epoch's structure and the stream from that frame on, with `salsa frame`'s lead behind the
+/// frame's `FrameBegin`; xrdp's own screen, which that frame redrew, is never sent. What
+/// follows goes as it comes.
+#[tokio::test(start_paused = true)]
+async fn the_held_open_starts_at_the_frame_its_picture_stands_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut conn, link) = Conn::new();
+    let (played, _controller, _frame_rx) =
+        tls_desktop(state.audit.clone(), Egress::Passthrough, link, false);
+    send(&played, Event::Message(FromAdapter::Opened)).await;
+    display(&played, &start()).await;
+    done(&played, 1).await;
+    display(&played, &frame(2)).await;
+    let whole = FromFrame::Whole {
+        frame: 2,
+        lead: vec![lead().encode()],
+    };
+    send(&played, Event::Frame(whole)).await;
+    assert!(take(&mut conn).is_empty(), "held until Desktop");
+    send(&played, Event::Frame(FromFrame::Desktop)).await;
+    let events = take(&mut conn);
+    assert!(
+        matches!(events.first(), Some(ConnEvent::Opened)),
+        "{events:?}"
+    );
+    // The structure, then frame 2 with the lead: frame 1's fill and its edges are left out.
+    let mut sent = encoded(&start()[..4]);
+    sent.extend(encoded(&[D::FrameBegin { frame: 2 }, lead()]));
+    sent.extend(encoded(&frame(2)[1..]));
+    assert_eq!(ch16(&events), sent);
+    // The session goes on as any: the next frame as it comes.
+    done(&played, 2).await;
+    display(&played, &frame(3)).await;
+    assert_eq!(ch16(&take(&mut conn)), encoded(&frame(3)));
+}
+
+/// `Whole` for a frame the kept stream doesn't hold, or with something before it that isn't
+/// a frame's drawing or the epoch's structure: the stream goes whole, as without it. And a
+/// `Whole` no open is held for does nothing.
+#[tokio::test(start_paused = true)]
+async fn a_frame_the_edge_cannot_start_at_leaves_the_stream_whole() {
+    for case in ["no such frame", "a cache slot", "not held"] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dev_state(dir.path()).await;
+        let (mut conn, link) = Conn::new();
+        let (played, _controller, _frame_rx) =
+            tls_desktop(state.audit.clone(), Egress::Passthrough, link, false);
+        send(&played, Event::Message(FromAdapter::Opened)).await;
+        let mut first = start();
+        if case == "a cache slot" {
+            first.insert(
+                6,
+                D::SurfaceToCache {
+                    surface: 1,
+                    slot: 1,
+                    rect: [0, 0, 8, 8],
+                },
+            );
+        }
+        display(&played, &first).await;
+        done(&played, 1).await;
+        display(&played, &frame(2)).await;
+        if case == "not held" {
+            send(&played, Event::Frame(FromFrame::Desktop)).await;
+            let _ = take(&mut conn);
+        }
+        let whole = FromFrame::Whole {
+            frame: if case == "no such frame" { 7 } else { 2 },
+            lead: vec![lead().encode()],
+        };
+        send(&played, Event::Frame(whole)).await;
+        if case == "not held" {
+            display(&played, &frame(3)).await;
+            assert_eq!(ch16(&take(&mut conn)), encoded(&frame(3)), "{case}");
+            continue;
+        }
+        send(&played, Event::Frame(FromFrame::Desktop)).await;
+        let mut kept = encoded(&first);
+        kept.extend(encoded(&frame(2)));
+        assert_eq!(ch16(&take(&mut conn)), kept, "{case}");
+    }
+}
+
+/// [`from_the_frame`]: what is left out is each earlier frame's drawing and edges, in whatever
+/// batches they came; the lead goes right behind the frame's `FrameBegin`; nothing after it is
+/// touched.
+#[test]
+fn the_stream_from_a_frame_keeps_the_structure_and_leaves_out_what_was_drawn_before() {
+    use super::signin::from_the_frame;
+    let part = D::CodecPart(salsa_proto::display::CodecPart {
+        codec: salsa_proto::display::CODEC_PROGRESSIVE,
+        payload: vec![1, 2, 3],
+    });
+    let codec = lead();
+    // Frame 1 in two batches, with a Codec and its part; frame 2 starts in the second batch's
+    // middle; frame 3 has what a later frame may: a cache slot.
+    let one = batch(&start()[..5]);
+    let mut two = batch(&[part.clone(), codec.clone(), D::FrameEnd { frame: 1 }]);
+    two.extend(batch(&frame(2)));
+    let cache = D::SurfaceToCache {
+        surface: 1,
+        slot: 1,
+        rect: [0, 0, 8, 8],
+    };
+    let three = batch(&[D::FrameBegin { frame: 3 }, cache, D::FrameEnd { frame: 3 }]);
+    let kept = vec![one.clone(), two.clone(), three.clone()];
+    let lead = vec![vec![9u8, 9, 9]];
+    let out = from_the_frame(&kept, 2, &lead).expect("frame 2 is there");
+    let display = |batches: &[Vec<DisplayOut>]| -> Vec<Vec<u8>> {
+        batches
+            .iter()
+            .flatten()
+            .filter(|m| m.channel == DISPLAY)
+            .map(|m| m.message.clone())
+            .collect()
+    };
+    let mut want = encoded(&start()[..4]);
+    want.push(D::FrameBegin { frame: 2 }.encode());
+    want.push(vec![9, 9, 9]);
+    want.extend(encoded(&frame(2)[1..]));
+    want.extend(display(std::slice::from_ref(&three)));
+    assert_eq!(display(&out), want);
+    // Every cursor message is still there, and the last batch is as it was.
+    let cursors = |batches: &[Vec<DisplayOut>]| {
+        batches
+            .iter()
+            .flatten()
+            .filter(|m| m.channel == CURSOR)
+            .count()
+    };
+    assert_eq!(cursors(&out), cursors(&kept));
+    assert_eq!(out.last(), Some(&three));
+    // The first frame: nothing before it is drawn, and the lead still goes in.
+    let first = from_the_frame(&kept, 1, &lead).unwrap();
+    assert_eq!(display(&first).len(), display(&kept).len() + 1);
+    // A frame that isn't there, or one behind something that is neither structure nor a
+    // frame's drawing (frame 3's cache slot, for a frame 4): the stream is left whole.
+    assert!(from_the_frame(&kept, 9, &lead).is_none());
+    let mut four = kept.clone();
+    four.push(batch(&frame(4)));
+    assert!(from_the_frame(&four, 4, &lead).is_none());
+    assert!(from_the_frame(&four, 3, &lead).is_some());
+    // A message that doesn't decode as far as its type: whole.
+    let mut broken = kept.clone();
+    broken[0].insert(
+        0,
+        DisplayOut {
+            channel: DISPLAY,
+            message: vec![0x80],
+        },
+    );
+    assert!(from_the_frame(&broken, 2, &lead).is_none());
+}
+
 /// A refusal is still a refusal where the log window's first part counted as drawn and no
 /// `Desktop` came: `XrdpLog` within `SETTLE` fails the open, as before. And a `Desktop` that no
 /// open is held for (a target that isn't tls) does nothing.

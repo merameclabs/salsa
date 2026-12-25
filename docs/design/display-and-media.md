@@ -110,8 +110,19 @@ validates each command before forwarding it.
 > a panel, a window at the edge); so does a picture more than a plain screen (`Drawn`: under
 > 95% of its whole tiles alike, where xrdp's own while it logs on is plain) with no refusal for 1 s,
 > which is the wait of a desktop whose edges are one colour, and 20 s whatever came. Then the
-> stream kept goes to the viewers. A lean tls target opens full, as a legacy host's does: only
-> `salsa frame` tells the refusal.
+> stream kept goes to the viewers: all of it, or, when the picture that opened it stands on one
+> frame, the epoch's structure and the stream from that frame on. xrdp's own screen while it logs
+> on is a whole screen that the desktop's frame redraws (a third of the kept bytes, and half of
+> what the opener decoded before it showed the desktop). `salsa frame`, which decodes the
+> stream, says so (`Whole`) when the frame wrote every pixel of the one surface with draws that
+> read nothing (fills, uncompressed and planar rects, Progressive tiles sent from their own
+> bytes: no upgrade, no difference), left no tile's coefficients from before it, and nothing
+> before it in the epoch left more than pixels and tiles behind (no cache slot, no ClearCodec,
+> H.264 or RemoteFX context); a Progressive stream with no CONTEXT block gets the surface's
+> band layout again in a message that draws nothing (`crates/salsa-frame/src/standing.rs`). The
+> edge takes the earlier frames' messages out by their type, and reads none. A lean tls target
+> opens full,
+> as a legacy host's does: only `salsa frame` tells the refusal.
 > `salsa rdp probe` ends `auth_failed` when its picture is that window.
 - **GFX DVC:** reassembled and ZGFX-decompressed at the gateway. ZGFX keeps about 2.5 MB of
   history for the life of the channel.

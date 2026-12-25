@@ -37,6 +37,7 @@ pub mod observe;
 pub mod offer;
 pub mod replay;
 pub mod sandbox;
+mod standing;
 pub mod still;
 pub mod tiles;
 pub mod xrdp;
@@ -295,6 +296,28 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                         } else {
                             None
                         };
+                        // The frame that picture stands on, if it does: a held open's opener
+                        // is then sent the stream from it on (standing.rs). Before `Desktop`,
+                        // which opens.
+                        if matches!(told, Some(FromFrame::Desktop))
+                            && model.stands_on().is_none()
+                        {
+                            let why = model.stands_on_none().unwrap_or("no frame of every tile");
+                            tracing::info!(frame, why, "the picture stands on no one frame");
+                        }
+                        if matches!(told, Some(FromFrame::Desktop))
+                            && let Some((frame, lead)) = model.stands_on()
+                        {
+                            tracing::info!(frame, lead = lead.len(), "the picture stands on one frame");
+                            let whole = FromFrame::Whole {
+                                frame,
+                                lead: lead.iter().map(DisplayMessage::encode).collect(),
+                            };
+                            match edge.send(&whole).await {
+                                Ok(()) | Err(IpcError::Closed) => {}
+                                Err(e) => return Err(e.into()),
+                            }
+                        }
                         if let Some(told) = told {
                             match edge.send(&told).await {
                                 Ok(()) | Err(IpcError::Closed) => {}

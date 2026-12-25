@@ -3022,6 +3022,13 @@ impl HubTask {
                 }
                 return None;
             }
+            Event::Frame(FromFrame::Whole { frame, lead }) => {
+                // The frame a held open's stream may start at (hub_signin).
+                if let Some(signin) = &mut self.signin {
+                    signin.whole(frame, lead);
+                }
+                return None;
+            }
             Event::Frame(FromFrame::Desktop) => {
                 // Not xrdp's own screen: the host signed the account in (hub_signin).
                 if self.signin_holds() {
