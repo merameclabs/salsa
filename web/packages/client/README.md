@@ -55,6 +55,12 @@ ticket (a `ticket` of at most 4,096 bytes, a `wss:` `url`, an `edge`, and `webtr
 `ticket_source` and any error that isn't a `TicketError`, at 100, 200, 400 and 800 ms, then every
 2 s; any other code ends the session.
 
+An `open(target)` has the source asked at once, before its `Open` is ready: the `Open` waits a
+few tens of milliseconds for what the page can draw (a desktop's canvases and decoders, a
+terminal's font), and the ticket's round trips overlap that wait. A failure of the source is the session's error
+once the `Open` is ready. A `close()` before the ticket comes aborts the request (its `signal`),
+as it always did.
+
 A host that knows where its tickets go can have the session connect while its ticket is asked, so
 that the connection's handshakes overlap the ticket's request rather than follow it: give the
 source function a `dialAhead` property. The session reads it as it is made, and at each launch

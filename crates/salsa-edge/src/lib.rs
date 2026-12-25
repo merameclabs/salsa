@@ -179,6 +179,7 @@ pub(crate) mod video;
 pub(crate) mod watch;
 #[cfg(test)]
 mod watch_acts_tests;
+pub(crate) mod web_pack;
 pub(crate) mod witness;
 pub(crate) mod wss;
 #[cfg(test)]
@@ -417,6 +418,8 @@ pub(crate) struct AppState {
     /// `connect-src` names the cluster's nodes' own URLs too, as the beat last
     /// read them from the store.
     pub(crate) csp: Arc<std::sync::RwLock<axum::http::HeaderValue>>,
+    /// The built-in web client's files as zstd, compressed as the edge starts ([`web_pack`]).
+    pub(crate) web_packed: Arc<web_pack::Packed>,
     /// The MCP Apps live view's HTML, read as the edge starts; `None` in a
     /// build without it.
     pub(crate) live_view: Option<Arc<str>>,
@@ -804,6 +807,8 @@ impl AppState {
             .with_spans(telemetry.as_ref().map(|t| t.spans.clone())),
         );
         let live_view = mcp::apps::load(&config);
+        let web_packed = Arc::new(web_pack::Packed::new(config.web_files));
+        web_packed.fill_in_background();
         let sealer = db.sealer();
         // What each desktop's clipboard gate is given: the audit's HMAC key and
         // the DLP webhook.
@@ -861,6 +866,7 @@ impl AppState {
             csp: Arc::new(std::sync::RwLock::new(
                 axum::http::HeaderValue::from_static(http::CSP),
             )),
+            web_packed,
             live_view,
             runs,
             teams,

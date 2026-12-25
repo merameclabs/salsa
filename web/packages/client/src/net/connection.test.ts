@@ -22,7 +22,7 @@ import {
   encodeTerminal,
   encodeVideo,
 } from '../swp/index.ts';
-import { type ConnectionEvents, DIAL_AHEAD_MS, RECEIVED_HOLD_MS, SwpConnection, presentedIn, proxmoxIn, redirectIn, truncateUtf8, unreachableIn, unsupportedIn } from './connection.ts';
+import { type ConnectionEvents, DIAL_AHEAD_MS, LAUNCH_AHEAD_MS, RECEIVED_HOLD_MS, SwpConnection, presentedIn, proxmoxIn, redirectIn, truncateUtf8, unreachableIn, unsupportedIn } from './connection.ts';
 import { generatePopKey } from './pop.ts';
 import type { NetState, PointerSent, PromptState, SessionState } from './protocol.ts';
 import { type DialAhead, type Ticket, TicketError, type TicketRequest, type TicketSource } from './tickets.ts';
@@ -1291,8 +1291,10 @@ test('each VideoFrame sends its VideoReceived at once, with the arrival on the p
 async function aheadHarness(dialAhead: string | DialAhead | null = null) {
   const waiting: ((ticket: Ticket) => void)[] = [];
   const asked: TicketRequest[] = [];
-  const tickets: TicketSource = (request) => {
+  const signals: AbortSignal[] = [];
+  const tickets: TicketSource = (request, signal) => {
     asked.push(request);
+    signals.push(signal);
     return new Promise((resolve) => void waiting.push(resolve));
   };
   type Dialed = { kind: 'wss' | 'webtransport'; link: Transport; sent: ControlMessage[]; aborted: boolean; open: () => void };
@@ -1362,8 +1364,139 @@ async function aheadHarness(dialAhead: string | DialAhead | null = null) {
   };
   const answer = (ticket: Partial<Ticket> = {}) =>
     waiting.shift()!({ ticket: 'the-ticket', url: URL_, edge: 'e-1', webtransport: null, ...ticket });
-  return { connection, dialed, open, answer, sessions };
+  return { connection, dialed, open, answer, sessions, asked, signals };
 }
+
+test("a ticket asked ahead of its open is the open's: one launch, on the connection dialed with it", async () => {
+  const h = await aheadHarness(URL_);
+  try {
+    h.connection.launchAhead('dev-vnc');
+    await until(() => h.asked.length === 1, 'the ticket asked ahead');
+    assert.deepEqual(h.asked[0], { kind: 'open', target: 'dev-vnc', jwk: h.asked[0]!.jwk });
+    assert.deepEqual(h.dialed.map((d) => d.kind), ['wss'], 'dialed ahead with it');
+    assert.equal(h.sessions.length, 0, 'no session yet');
+    // A second one changes nothing.
+    h.connection.launchAhead('dev-vnc');
+    h.connection.launchAhead('other');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(h.asked.length, 1);
+
+    // The open takes it: no second launch, no second dial, and its Open goes behind the Hello.
+    h.connection.openDesktop('dev-vnc', 'v');
+    assert.equal(h.sessions.at(-1)?.status, 'connecting');
+    h.dialed[0]!.open();
+    h.answer();
+    await until(() => h.dialed[0]!.sent.length > 0, 'Hello on the connection dialed ahead');
+    assert.equal(h.dialed[0]!.sent[0]?.type, 'Hello');
+    assert.equal(h.asked.length, 1, 'one launch');
+    assert.equal(h.dialed.length, 1, 'one dial');
+    assert.equal(h.signals[0]!.aborted, false);
+    h.connection.close();
+
+    // Answered before the open comes: the open connects with it at once.
+    h.connection.launchAhead('dev-vnc');
+    await until(() => h.asked.length === 2, 'the ticket asked ahead');
+    h.dialed[1]!.open();
+    h.answer();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(h.dialed[1]!.sent.length, 0, 'nothing is sent before the open');
+    h.connection.openDesktop('dev-vnc', 'v');
+    await until(() => h.dialed[1]!.sent.length > 0, 'Hello once the open came');
+    assert.equal(h.asked.length, 2);
+    h.connection.close();
+
+    // While a session is launched or open, nothing is asked ahead.
+    await h.open();
+    h.connection.launchAhead('dev-vnc');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(h.asked.length, 3);
+    h.connection.close();
+  } finally {
+    h.connection.dispose();
+  }
+});
+
+test('a ticket asked ahead is given up for another attachment, and at a close', async () => {
+  const h = await aheadHarness(URL_);
+  try {
+    // Another target's open: the request is aborted, its connection closed, and that open launches.
+    h.connection.launchAhead('dev-vnc');
+    await until(() => h.asked.length === 1, 'the ticket asked ahead');
+    h.connection.openDesktop('dev-rdp', 'v');
+    await until(() => h.asked.length === 2, "the open's own launch");
+    assert.equal(h.signals[0]!.aborted, true);
+    assert.equal(h.dialed[0]!.aborted, true);
+    assert.equal(h.asked[1]!.kind === 'open' && h.asked[1]!.target, 'dev-rdp');
+    assert.equal(h.signals[1]!.aborted, false);
+    h.connection.close();
+
+    // A join: the same.
+    h.connection.launchAhead('dev-vnc');
+    await until(() => h.asked.length === 3, 'the ticket asked ahead');
+    h.connection.join('s-1', 'v');
+    await until(() => h.asked.length === 4, "the join's launch");
+    assert.equal(h.signals[2]!.aborted, true);
+    assert.equal(h.asked[3]!.kind, 'join');
+    h.connection.close();
+
+    // A close with no session: given up.
+    h.connection.launchAhead('dev-vnc');
+    await until(() => h.asked.length === 5, 'the ticket asked ahead');
+    const dials = h.dialed.length;
+    h.connection.close();
+    assert.equal(h.signals[4]!.aborted, true);
+    assert.equal(h.dialed[dials - 1]!.aborted, true);
+    assert.deepEqual(h.dialed[dials - 1]!.sent, [], 'it sent nothing');
+  } finally {
+    h.connection.dispose();
+  }
+});
+
+test('a ticket asked ahead that no open takes is given up after LAUNCH_AHEAD_MS', async (t) => {
+  const h = await aheadHarness();
+  try {
+    // The key is read first (a promise), so the timers are mocked before the ask is made.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    h.connection.launchAhead('dev-vnc');
+    t.mock.timers.tick(LAUNCH_AHEAD_MS - 1);
+    await Promise.resolve();
+    t.mock.timers.tick(1);
+    t.mock.timers.reset();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // Given up before or after it was asked: either way the open that comes launches itself.
+    const before = h.asked.length;
+    assert.ok(before === 0 || h.signals[0]!.aborted, 'the request ahead was given up');
+    h.connection.openDesktop('dev-vnc', 'v');
+    await until(() => h.asked.length === before + 1, "the open's own launch");
+    assert.equal(h.signals.at(-1)!.aborted, false);
+  } finally {
+    h.connection.dispose();
+  }
+});
+
+test("a ticket asked ahead that fails is the open's failure", async () => {
+  const sessions: SessionState[] = [];
+  const noop = () => {};
+  const events = { state: noop, session: (s: SessionState) => void sessions.push(s), diff: noop, modes: noop, notice: noop, clipboard: noop, desktopClipboard: noop, prompt: noop, rtt: noop, displayEdge: noop, display: noop, video: noop, cursor: noop, cursorPosition: noop, act: noop, pointerSent: noop, audio: noop } as unknown as ConnectionEvents;
+  let asks = 0;
+  const tickets: TicketSource = () => {
+    asks += 1;
+    return Promise.reject(new TicketError('unknown_target', 'no such target'));
+  };
+  const connection = new SwpConnection('test', await generatePopKey(), events, { tickets });
+  try {
+    connection.launchAhead('gone');
+    await until(() => asks === 1, 'the ticket asked ahead');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(sessions.length, 0, 'nothing is said before the open');
+    connection.openDesktop('gone', 'v');
+    await until(() => sessions.some((s) => s.status === 'error'), 'the open fails');
+    assert.equal(sessions.find((s) => s.status === 'error')?.error, 'unknown_target');
+    assert.equal(asks, 1, 'not asked twice');
+  } finally {
+    connection.dispose();
+  }
+});
 
 test('a connection dialed ahead carries the ticket that names its URL, and only that one', async () => {
   const h = await aheadHarness();

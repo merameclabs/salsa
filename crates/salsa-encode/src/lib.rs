@@ -213,6 +213,7 @@ pub async fn serve_with<B: Backend>(
                 Some(Ok((ToEncode::Keyframe { rung }, _))) => stream.keyframe(rung),
                 Some(Ok((ToEncode::Hold { rung, held }, _))) => stream.hold(rung, held),
                 Some(Ok((ToEncode::Input, _))) => stream.input(Instant::now()),
+                Some(Ok((ToEncode::Pressed { on }, _))) => stream.pressed(on),
                 Some(Ok((ToEncode::Exact { rung, on }, _))) => {
                     stream.exact(rung, on, Instant::now())
                 }

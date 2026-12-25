@@ -342,7 +342,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   /** Opens `target`: asks the ticket source, connects and sends `Open`, sized to the container. */
   open(target: string): void {
     if (typeof target !== 'string' || target === '') throw new TypeError('open() needs a target name');
-    const attach = this.beginAttach();
+    // The ticket is asked now: the `Open` waits for the terminal, whose size it carries.
+    const attach = this.beginAttach(target);
     if (this.broken) return;
     this.#startedFrom = startingControl(document);
     this.openTerminal(target, attach).catch((e: unknown) => this.attachFailed(attach, e));

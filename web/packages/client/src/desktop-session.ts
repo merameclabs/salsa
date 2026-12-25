@@ -479,7 +479,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   open(target: string, protocol: 'vnc' | 'rdp' = 'vnc'): void {
     if (typeof target !== 'string' || target === '') throw new TypeError('open() needs a target name');
     if (protocol !== 'vnc' && protocol !== 'rdp') throw new TypeError(`open(): protocol is vnc or rdp, not ${String(protocol)}`);
-    const attach = this.beginAttach();
+    // The ticket is asked now: the `Open` waits for what this browser draws and decodes.
+    const attach = this.beginAttach(target);
     if (this.broken) return;
     // In the caller's own task (a click's), so that the context may start.
     this.#audio.ensure();
@@ -915,7 +916,10 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     const size = request === null ? {} : { size: [request.width, request.height] as [number, number], scale: request.scale };
     const keyboard = choice?.layout ? { keyboard: choice.layout } : {};
     // An rdp desktop asks for passthrough in desktop mode, unless the host asked for an egress.
-    const asked = openEgress(this.#asked, await this.#inDesktopMode(), await this.#egress, protocol);
+    // Only that open waits to hear what the display worker draws (its WebGL context and the
+    // codecs, some 20 ms after it is made): a vnc desktop's egress is the same either way, and
+    // its `Open` goes as soon as the page knows what it decodes.
+    const asked = openEgress(this.#asked, protocol === 'rdp' && (await this.#inDesktopMode()), await this.#egress, protocol);
     if (attach !== undefined && !this.current(attach)) return;
     // An rdp target's sound: the worker asks for it if the page can play it.
     await this.#askAudio();

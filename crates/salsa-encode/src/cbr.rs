@@ -243,7 +243,7 @@ impl Cbr {
     }
 
     /// The least QP it picks, over `floor`.
-    fn least(&self, floor: u8) -> u8 {
+    pub fn least(&self, floor: u8) -> u8 {
         let least = if self.unconstrained {
             self.model.finest
         } else {
@@ -406,6 +406,13 @@ impl Cbr {
         if kind == Kind::Content {
             self.content = Some(qp);
         }
+    }
+
+    /// The last content access unit was coded coarser than the `qp` picked here, for a reason
+    /// that isn't the link's (a drag's): the next one's QP is held to [`MAX_DOWN`] under what
+    /// was picked, not under what was coded.
+    pub fn picked(&mut self, qp: u8) {
+        self.content = Some(qp);
     }
 }
 

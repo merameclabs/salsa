@@ -104,6 +104,11 @@ export declare function dialable(url: URL, page?: {
  * bytes, `url` a URL it may dial (`dialable`), `fallback_url` absent, null or one too, `edge` a
  * string, and `webtransport` null or 64-hex hashes. */
 export declare function checkTicket(value: unknown): CheckedTicket | null;
+/** The longest a ticket asked ahead of its `Open` (a session's `open()`: `Link.launchAhead`,
+ * `SwpConnection.launchAhead`) waits for it: after that it is given up, and the `Open` launches
+ * anew. An `Open` follows in a few tens of milliseconds, once the page knows what it can draw; a
+ * ticket lives a minute. */
+export declare const LAUNCH_AHEAD_MS = 5000;
 
 // src/clipboard.d.ts
 import type { Timers } from './pointer.ts';
@@ -456,6 +461,12 @@ export type ToWorker =
     target: string;
     cols: number;
     rows: number;
+}
+/** An `open` or `openDesktop` of `target` follows: its ticket is asked, and its connection
+ * dialed, now (`SwpConnection.launchAhead`). */
+ | {
+    type: 'launchAhead';
+    target: string;
 }
 /** Opens a desktop session: `Open` carries the target and the page's egress,
  * and for an rdp target the desktop size to ask for and, in physical mode with a

@@ -76,17 +76,18 @@ async function record(context, product, protocol, profile, dir) {
     const m = page.mouse;
     let x = region.x + cfg.terminal.x + 300;
     let y = region.y + cfg.terminal.y + 12;
+    // One press, there and back (the measures' drag, `measure.mjs`'s `dragging`, says why).
+    await m.move(x, y);
+    await m.down();
     for (const dir of [1, -1]) {
-      await m.move(x, y);
-      await m.down();
       for (let i = 1; i <= 30; i++) {
         await m.move(x + dir * i * 4, y + dir * i * 2);
         await sleep(40);
       }
-      await m.up();
       x += dir * 120;
       y += dir * 60;
     }
+    await m.up();
     await at(scene.video);
     await control('scene', { desktop: DESKTOP[protocol], mode: 'video-over' });
     await at(scene.still);
