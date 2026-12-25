@@ -139,3 +139,9 @@ export function checkTicket(value: unknown): CheckedTicket | null {
   }
   return { ticket, url: parsed.href, fallback, edge, hashes };
 }
+
+/** The longest a ticket asked ahead of its `Open` (a session's `open()`: `Link.launchAhead`,
+ * `SwpConnection.launchAhead`) waits for it: after that it is given up, and the `Open` launches
+ * anew. An `Open` follows in a few tens of milliseconds, once the page knows what it can draw; a
+ * ticket lives a minute. */
+export const LAUNCH_AHEAD_MS = 5000;

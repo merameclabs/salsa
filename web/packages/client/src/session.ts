@@ -558,8 +558,9 @@ export abstract class SalsaSession<Size> extends EventTarget {
   }
 
   /** @internal Throws unless an `open` or `join` may begin now; then arms `ready`. Returns the
-   * attachment's number, for `current()`. */
-  protected beginAttach(): number {
+   * attachment's number, for `current()`. An open names its `target`: the net worker is told at
+   * once, and launches ahead of the `Open` (`SwpConnection.launchAhead`). */
+  protected beginAttach(target?: string): number {
     if (this.#disposed) throw new DOMException('the session was disposed', 'InvalidStateError');
     const s = this.#detail.status;
     if (s === 'connecting' || s === 'prompt' || s === 'open' || s === 'reconnecting') {
@@ -577,6 +578,7 @@ export abstract class SalsaSession<Size> extends EventTarget {
     this.#pending = true;
     this.#stale = true;
     this.#ensureInit();
+    if (target !== undefined) this.link?.post({ type: 'launchAhead', target });
     this.#refresh();
     return attach;
   }
