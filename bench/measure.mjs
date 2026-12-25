@@ -287,6 +287,9 @@ function dragging(s) {
   };
 }
 
+/** What had its CPU read from ticks, each noted once. */
+const coarse = new Set();
+
 /** A timed piece of work in a session: the link's bytes both ways, the product's servers' CPU
  * and the browser's, and the page's JS heap at its end. */
 async function work(s, profile, name, seconds, fn, record = true) {
@@ -297,7 +300,7 @@ async function work(s, profile, name, seconds, fn, record = true) {
   const running = fn(stop.signal);
   await sleep(seconds * 1000);
   const b1 = linkCounters(cfg);
-  const p1 = await control('proc');
+  const p1 = await control('proc', { since: p0.id });
   stop.abort();
   await running;
   if (!record) return;
@@ -305,9 +308,18 @@ async function work(s, profile, name, seconds, fn, record = true) {
   sample(`bandwidth.${name}.down`, s.protocol, profile, s.product, ((b1.down - b0.down) * 8) / secs / 1000);
   sample(`bandwidth.${name}.up`, s.protocol, profile, s.product, ((b1.up - b0.up) * 8) / secs / 1000);
   const span = p1.t - p0.t;
-  sample(`server.cpu.${name}`, s.protocol, profile, s.product, ((p1.products[s.product].cpu_s - p0.products[s.product].cpu_s) / span) * 100);
+  // Each tree's threads' run time between the two readings (bench/configs.py's `cpu_between`):
+  // the same reading and the same sum for either product's servers and for the browser.
+  const used = (what, cpu) => {
+    if (!cpu.precise && !coarse.has(what)) {
+      coarse.add(what);
+      out.notes.push(`${what}: its threads' run time (schedstat) couldn't be read, so its CPU is from /proc's ticks, a hundredth of a second each`);
+    }
+    return (cpu.cpu_s / span) * 100;
+  };
+  sample(`server.cpu.${name}`, s.protocol, profile, s.product, used(`${s.product}'s servers`, p1.since.products[s.product]));
   if (name === 'typing' || name === 'video') {
-    sample(`browser.cpu.${name}`, s.protocol, profile, s.product, ((p1.browser.cpu_s - p0.browser.cpu_s) / span) * 100);
+    sample(`browser.cpu.${name}`, s.protocol, profile, s.product, used('the browser', p1.since.browser));
     const metrics = await s.cdp.send('Performance.getMetrics').catch(() => ({ metrics: [] }));
     const heap = metrics.metrics.find((m) => m.name === 'JSHeapUsedSize')?.value;
     sample(`browser.heap_mb.${name}`, s.protocol, profile, s.product, heap === undefined ? null : heap / 1e6);
@@ -499,7 +511,7 @@ async function block(context, profile, protocol, product, repeat) {
     if (bandwidth && !skip.has('workloads')) {
       await step('idle', async () => {
         await surface(s, 'type');
-        await work(s, profile, 'idle', plan.seconds.idle, idle);
+        for (let r = 0; r < (plan.idle_repeats ?? 1); r++) await work(s, profile, 'idle', plan.seconds.idle, idle);
       });
       await step('typing', async () => {
         await surface(s, 'type');

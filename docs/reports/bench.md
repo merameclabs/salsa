@@ -65,12 +65,21 @@ Guacamole leads, the page says so, in a list of its own.
   same session and whether a person had to act; an SSH session's 20 s outage is there too, for
   whether the same shell was there after it.
 - **Server:** the memory (PSS) of each product's whole process tree, idle and with one session
-  open; its CPU over each piece of work, as a share of one core; the time from its processes'
+  open; its CPU over each piece of work, as a share of one core (below); the time from its processes'
   start to its first HTTPS 200; and what it takes on disk (Salsa: its binary and the shared
   libraries it loads; Guacamole: guacd with its libraries, Tomcat, a Java runtime and the web
   application, or in docker mode Apache's two images).
 - **Browser:** the CPU of every browser process over the typing and the video, as a share of one
   core, and the page's JavaScript heap at their end.
+- **CPU, how it is read:** the run time the scheduler gave each thread (`/proc/PID/task/TID/schedstat`,
+  in nanoseconds), summed over every thread of every process of the tree, read at the work's
+  start and at its end. One reading and one sum serve both products' servers and the browser.
+  A thread that starts meanwhile counts whole; threads that end meanwhile are counted from the
+  tree's ticks. `/proc/PID/stat`'s ticks alone, which this replaced, are a hundredth of a second
+  each: over six seconds an idle server's few thousandths of a core came out in steps of 0.17 %,
+  and to either product's side by chance. Where a thread's `schedstat` can't be read the ticks
+  are used, and the run's notes say so. An idle session is measured three times, ten seconds
+  each.
 
 ## What the numbers can't say
 
