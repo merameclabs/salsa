@@ -104,7 +104,7 @@ import type {
 import { Liveness, livenessLookMs } from './liveness.ts';
 import { sessionBusy } from './protocol.ts';
 import { type PopJwk, popInput, publicJwk, signPop } from './pop.ts';
-import { type CheckedTicket, type DialAhead, TicketError, type TicketRequest, type TicketSource, checkDialAhead, checkTicket } from './tickets.ts';
+import { LAUNCH_AHEAD_MS, type CheckedTicket, type DialAhead, TicketError, type TicketRequest, type TicketSource, checkDialAhead, checkTicket } from './tickets.ts';
 import {
   CLOSE_LOST,
   type Closing,
@@ -153,6 +153,7 @@ const HELD_BULK_LIMIT = 8 * 1024 * 1024;
  * first-frame deadline), so one that waited longer is closed unused, and its ticket dials anew.
  * A launch and its redeem take about two round trips. */
 export const DIAL_AHEAD_MS = 2000;
+export { LAUNCH_AHEAD_MS };
 const CLOSE_PROTOCOL_ERROR = 4000;
 const CLOSE_HEARTBEAT_TIMEOUT = 4002;
 const CLOSE_TICKET_REFUSED = 4003;
@@ -303,6 +304,15 @@ type Pending =
   | { type: 'join'; sessionId: string }
   | { type: 'resume' };
 
+/** A ticket asked ahead of its `Open` (`launchAhead`): the target, the source's answer, how the
+ * request is given up, and the timer that gives it up. */
+interface Early {
+  target: string;
+  issued: Promise<unknown>;
+  abort: AbortController;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 /** The session error for a ticket source's failure: a `TicketError`'s code, or `ticket_source`.
  * The worker rebuilds a page source's `TicketError` (worker.ts). */
 function ticketFailure(e: unknown): string {
@@ -428,6 +438,8 @@ export class SwpConnection {
   #follow = false;
   /** What to send once the handshake finishes. */
   #pending: Pending | null = null;
+  /** The ticket asked ahead of an open (`launchAhead`), until that open takes it. */
+  #early: Early | null = null;
   /** The `Pending` whose `Open`, `Join` or `Resume` went on the current transport. */
   #sent: Pending | null = null;
   /** `close()` sent `Close`: a drop now ends the session instead of resuming it. */
@@ -476,21 +488,79 @@ export class SwpConnection {
     return this.#state;
   }
 
-  /** Launches `pending` and connects with its ticket. A newer launch makes this one stale. */
-  async #launch(pending: Pending): Promise<void> {
-    const launch = ++this.#launches;
-    this.#dropAhead();
-    if (!this.#connected()) this.#update({ status: connectingStatus(pending), version: null });
-    this.#ticketAbort?.abort();
+  /**
+   * An open of `target` is coming, once the page knows what its `Open` asks for (a desktop's
+   * egress waits for what the browser draws and decodes; a terminal's size for its font): its
+   * ticket is asked now, and the connection dialed ahead of it (`dialAhead`), so that neither
+   * waits for that. The `open` or `openDesktop` of the same target that follows takes the ticket,
+   * or its failure; any other attachment, a `close()`, or `LAUNCH_AHEAD_MS` gives it up. One at a
+   * time, and only while nothing else is launched.
+   */
+  launchAhead(target: string): void {
+    if (this.#busy() || this.#early !== null || this.#ticketAbort !== null) return;
     const abort = new AbortController();
     this.#ticketAbort = abort;
     if (this.#dialAhead !== null) this.dialAhead(this.#dialAhead);
+    const issued = this.#jwk.then((jwk) => {
+      abort.signal.throwIfAborted();
+      return this.#tickets({ kind: 'open', target, jwk }, abort.signal);
+    });
+    // Its failure is the open's to hear (`#launch`).
+    issued.catch(() => {});
+    const early: Early = { target, issued, abort, timer: setTimeout(() => this.#dropEarly(early), LAUNCH_AHEAD_MS) };
+    this.#early = early;
+  }
+
+  /** Gives up the ticket asked ahead (`early`, or whichever there is), and its connection. */
+  #dropEarly(early: Early | null = this.#early): void {
+    if (early === null || this.#early !== early) return;
+    this.#early = null;
+    clearTimeout(early.timer);
+    early.abort.abort();
+    if (this.#ticketAbort === early.abort) this.#ticketAbort = null;
+    this.#dropAhead();
+  }
+
+  /** The ticket asked ahead for `pending`, if it is the open that was coming; any other is
+   * given up. */
+  #takeEarly(pending: Pending): Early | null {
+    const early = this.#early;
+    if (early === null) return null;
+    if (pending.type !== 'open' || pending.target !== early.target || this.#ticketAbort !== early.abort) {
+      this.#dropEarly();
+      return null;
+    }
+    this.#early = null;
+    clearTimeout(early.timer);
+    return early;
+  }
+
+  /** Launches `pending` and connects with its ticket. A newer launch makes this one stale. */
+  async #launch(pending: Pending): Promise<void> {
+    const launch = ++this.#launches;
+    const early = this.#takeEarly(pending);
+    // A ticket asked ahead keeps the connection dialed with it.
+    if (early === null) this.#dropAhead();
+    if (!this.#connected()) this.#update({ status: connectingStatus(pending), version: null });
+    let abort: AbortController;
+    if (early === null) {
+      this.#ticketAbort?.abort();
+      abort = new AbortController();
+      this.#ticketAbort = abort;
+      if (this.#dialAhead !== null) this.dialAhead(this.#dialAhead);
+    } else {
+      abort = early.abort;
+    }
     let issued: CheckedTicket | null;
     try {
-      const request = await this.#request(pending);
-      // Given up (`close()`) while the key was read: the source isn't asked.
-      if (abort.signal.aborted) return;
-      issued = checkTicket(await this.#tickets(request, abort.signal));
+      if (early === null) {
+        const request = await this.#request(pending);
+        // Given up (`close()`) while the key was read: the source isn't asked.
+        if (abort.signal.aborted) return;
+        issued = checkTicket(await this.#tickets(request, abort.signal));
+      } else {
+        issued = checkTicket(await early.issued);
+      }
     } catch (e) {
       if (launch === this.#launches) this.#launchFailed(pending, ticketFailure(e));
       return;
@@ -1206,6 +1276,7 @@ export class SwpConnection {
    * connection, so the launch is given up: its ticket request is aborted, and the session is
    * closed at once. A resume given up leaves the server's slot to its linger. */
   close(): void {
+    this.#dropEarly();
     if (!this.#busy()) return;
     // Its `Open`, `Join` or `Resume` goes behind the `Proof`, so before `Welcome` too.
     if (this.#link !== null && (this.#pending === null ? this.#issued === null : this.#sent === this.#pending)) {

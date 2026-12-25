@@ -180,22 +180,24 @@ export function App() {
     const was = userNow.current.state;
     if (was !== 'loading' && was !== 'signed-out') setUser({ state: 'loading' });
     const n = ++asked.current;
+    // The preferences, beside `me`, not once it has answered: a session's page waits for both
+    // before its session starts, and each is a round trip. Until they load, or if the read
+    // fails, the defaults; signed out, both reads say so.
+    api.preferencesGet().then(
+      (answer) => {
+        setPrefs(answer);
+        setPrefsRead(true);
+      },
+      (e: unknown) => {
+        setPrefsRead(true);
+        if (isSignedOut(e)) setUser({ state: 'signed-out' });
+      },
+    );
     api.me().then(
       (me) => {
         if (n !== asked.current) return;
         setUser({ state: 'ready', me });
         endOthersNotifications();
-        // The preferences, once after `me`: until they load, or if the read fails, the defaults.
-        api.preferencesGet().then(
-          (answer) => {
-            setPrefs(answer);
-            setPrefsRead(true);
-          },
-          (e: unknown) => {
-            setPrefsRead(true);
-            if (isSignedOut(e)) setUser({ state: 'signed-out' });
-          },
-        );
       },
       (e: unknown) => {
         if (n !== asked.current) return;
@@ -346,17 +348,11 @@ export function App() {
   // session opened from home then waits for none of its code, the client's included, nor for its
   // workers to start (`prepare`). A failure here is forgotten (`lazy`), and the open asks again.
   // A page that loaded on a session's own address is opening one already: it prepares for the
-  // next once that one has shown its first picture, so that the other kind's workers and
-  // WebAssembly aren't fetched beside what this session needs (first-picture.ts).
+  // next a moment after that one has shown its first picture, so that the other kind's workers
+  // and WebAssembly aren't fetched beside what this session needs (first-picture.ts).
   useEffect(() => {
     const prepare = () => void workspaceModule.get().then((module) => module.prepare(), () => {});
-    if (!isWorkspace(route)) return whenIdle(prepare);
-    let idle = () => {};
-    const stop = afterFirstPicture(() => void (idle = whenIdle(prepare)));
-    return () => {
-      stop();
-      idle();
-    };
+    return isWorkspace(route) ? afterFirstPicture(prepare) : whenIdle(prepare);
   }, []);
 
   // Selecting a tab from the list: the URL replaced, the focus kept on the tab.

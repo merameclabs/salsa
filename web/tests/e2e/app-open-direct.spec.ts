@@ -1,7 +1,8 @@
 // A page that opens straight on a session's own address loads what that session needs, and
 // prepares for the next one (the other kind's workers and WebAssembly) only once this one has
 // shown its first picture (first-picture.ts). From home, the app prepares for both kinds while
-// the page is idle, before any session, as it did.
+// the page is idle, before any session, as it did. The person's preferences are asked beside
+// `me`, not once it has answered (shell.tsx): a session's page waits for both.
 
 import { type Page, expect, test } from '@playwright/test';
 
@@ -47,4 +48,30 @@ test('home prepares for both kinds while it is idle, before any session @app', a
   await page.goto(appUrl());
   await expect(page.getByTestId('salsa-target-dev-ssh')).toBeVisible();
   await expect.poll(() => seen.map((s) => s.file), { timeout: 10_000 }).toEqual(expect.arrayContaining(['net-worker.js', 'ghostty-vt.wasm', 'salsa_codecs_bg.wasm', 'display-worker.js']));
+});
+
+test('the preferences are asked beside me, not once it has answered @app', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/v1/')) asked.push(`${request.method()} ${path.slice('/api/v1/'.length)}`);
+  });
+  // `me` is held back: the preferences don't wait for it.
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(
+    (url) => url.pathname === '/api/v1/me',
+    async (route) => {
+      await held;
+      await route.continue();
+    },
+  );
+  await page.goto(appUrl('targets/dev-ssh'));
+  await expect.poll(() => asked, { timeout: 10_000 }).toEqual(expect.arrayContaining(['GET me', 'GET me/preferences']));
+  await expect(page.getByTestId('app-session-terminal')).toHaveCount(0);
+  answer();
+  await expect(page.getByTestId('app-session-terminal')).toBeVisible();
+  await sessionOpen(page);
+  // Asked once: `me`'s answer asks for them no second time.
+  expect(asked.filter((a) => a === 'GET me/preferences'), asked.join(', ')).toHaveLength(1);
 });

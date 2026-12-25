@@ -180,6 +180,9 @@ export type ToWorker =
    * ticket, or its failure: a `TicketError`'s code, or null for any other failure. */
   | { type: 'ticket'; id: number; ticket: unknown; error: { code: string | null; message: string } | null }
   | { type: 'open'; target: string; cols: number; rows: number }
+  /** An `open` or `openDesktop` of `target` follows: its ticket is asked, and its connection
+   * dialed, now (`SwpConnection.launchAhead`). */
+  | { type: 'launchAhead'; target: string }
   /** Opens a desktop session: `Open` carries the target and the page's egress,
    * and for an rdp target the desktop size to ask for and, in physical mode with a
    * known layout, the keyboard layout. */

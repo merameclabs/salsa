@@ -129,6 +129,9 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
   }
   if (connection === undefined) return;
   switch (message.type) {
+    case 'launchAhead':
+      connection.launchAhead(message.target);
+      break;
     case 'open':
       connection.open(message.target, message.cols, message.rows);
       break;
