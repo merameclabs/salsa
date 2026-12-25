@@ -113,8 +113,9 @@ test("the app: every call it makes is an operation of the contract, and an embed
   const { operations, problems } = walkApp(path.join(import.meta.dirname, '..'));
   assert.deepEqual(problems, []);
   // The walk found the app's calls: a run's, a lease's (the agent panel's Pause), a launch's (in
-  // tickets.ts, by Pick<Api, …>) and a held screen's (a URL).
-  for (const op of ['run_create', 'run_decide', 'agent_session_lease', 'launch_create', 'ticket_redeem', 'approval_screen', 'target_list']) {
+  // tickets.ts, by Pick<Api, …>, which the server redeems in the same request: the app makes no
+  // `ticket_redeem`) and a held screen's (a URL).
+  for (const op of ['run_create', 'run_decide', 'agent_session_lease', 'launch_create', 'approval_screen', 'target_list']) {
     assert.ok(operations.has(op), `the walk found no call of ${op}`);
   }
   assert.ok(operations.size > 80, `only ${operations.size} operations`);

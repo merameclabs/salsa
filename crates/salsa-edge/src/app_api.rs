@@ -1218,7 +1218,7 @@ pub(crate) fn unknown_members(
 
 /// `LaunchRequest`'s members: the attachment's names, and a join's `unlisted` (invisible
 /// monitoring).
-const LAUNCH_MEMBERS: [&str; 5] = ["target", "join", "resume", "viewer", "unlisted"];
+const LAUNCH_MEMBERS: [&str; 6] = ["target", "join", "resume", "viewer", "unlisted", "jwk"];
 
 /// `LaunchRequest`'s members that name something.
 const LAUNCH_NAMES: [&str; 4] = ["target", "join", "resume", "viewer"];
@@ -1236,7 +1236,11 @@ fn short_string(fields: &Map<String, Value>, member: &str, errors: &mut Vec<Fiel
 }
 
 /// `POST /launches`: `{target}`, `{join}` (with `unlisted`, an admin's unlisted watch) or
-/// `{resume, viewer}` → `{code, expires_at}`, by the launch rules, as the caller. A
+/// `{resume, viewer}` → `{code, expires_at, ticket}`, by the launch rules, as the caller. With
+/// `jwk`, the page's key, the launch is redeemed here too, and `ticket` is its ticket as
+/// `ticket_redeem` answers it (the code is spent; `null` without one): the page that launches
+/// for itself makes one
+/// request, not two one after the other, each a round trip before its session's. A
 /// browser's sign-in (`login`) goes with the launch to its ticket. A person's join of a session
 /// they watch as an admin, which its owner didn't share with them, needs their recent passkey
 /// (403 `step_up_required`, [`crate::step_up`]).
@@ -1266,6 +1270,21 @@ async fn launch_create(
             false
         }
     };
+    // The page's key, when the launch is its own to redeem: the same member as `ticket_redeem`'s.
+    let jwk = match fields.remove("jwk") {
+        None => None,
+        Some(value) => {
+            let jwk = Jwk::from_value(&value);
+            if jwk.is_none() {
+                errors.push(body_error(
+                    "/jwk",
+                    "must be a P-256 public key: exactly kty EC, crv P-256, and x and y of 32 \
+                     bytes each, base64url",
+                ));
+            }
+            jwk
+        }
+    };
     let attachment = crate::tickets::attachment(&fields);
     if errors.is_empty() && attachment.is_none() {
         errors.push(body_error(
@@ -1290,18 +1309,33 @@ async fn launch_create(
         crate::step_up::check_watch(state, session, recording, &principal, headers).await?;
     }
     crate::tickets::logged(&principal, &attachment);
-    match state.launches.issue(Launch {
-        principal,
-        attachment,
-        login,
-        unlisted,
-    }) {
-        Ok((code, expires_at)) => Ok(json!({"code": *code, "expires_at": rfc3339(expires_at)})),
-        Err(_) => Err(ApiError::new(
-            Code::Busy,
-            "too many launches are in progress: try again shortly",
-        )),
+    let (code, expires_at) = state
+        .launches
+        .issue(Launch {
+            principal,
+            attachment,
+            login,
+            unlisted,
+        })
+        .map_err(|_| {
+            ApiError::new(
+                Code::Busy,
+                "too many launches are in progress: try again shortly",
+            )
+        })?;
+    let mut answer =
+        json!({"code": *code, "expires_at": rfc3339(expires_at), "ticket": Value::Null});
+    // Redeemed at once for the page's key: the ticket `ticket_redeem` would answer.
+    if let Some(jwk) = jwk
+        && let Some(launch) = state.launches.redeem(&code)
+    {
+        let mut ticket = crate::tickets::mint(state, &launch, &jwk, true);
+        let authority = crate::mcp::apps::authority(state, headers);
+        let url = format!("{}://{authority}/swp", state.ws_scheme());
+        crate::tickets::route(state, &launch.attachment, &mut ticket, true, Some(url)).await;
+        answer["ticket"] = ticket;
     }
+    Ok(answer)
 }
 
 /// `POST /tickets`: `{code, jwk}` → the ticket, bound to `jwk`, for the code's own principal and

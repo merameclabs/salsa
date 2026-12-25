@@ -90,7 +90,7 @@ problem 400 invalid_request
 # A launch, its redeem and the ticket over SWP.
 req POST /api/v1/launches "${A[@]}" "${SO[@]}" "${JSONH[@]}" -d '{"target": "dev-ssh"}'
 ok_json
-jqr '(keys | sort) == ["code", "expires_at"] and (.code | type == "string" and length > 0)' "launch_create"
+jqr '(keys | sort) == ["code", "expires_at", "ticket"] and (.code | type == "string" and length > 0) and .ticket == null' "launch_create"
 CODE=$(jq -r .code "$RESP")
 req POST /api/v1/tickets -H 'Sec-Fetch-Site: cross-site' "${JSONH[@]}" -d "$(redeem_body "$CODE")"
 problem 403 forbidden

@@ -572,8 +572,11 @@ browser.
   kind decides the element before the join, since a join of the wrong kind fails with
   `wrong_kind`.
 - **The ticket source** (`tickets.ts`) calls `launch_create` with the request (`{target}`,
-  `{join}` or `{resume, viewer}`), then `ticket_redeem` with the code and the browser's key, the
-  design's one-time-code hand-off. Its failures become the library's `TicketError` codes
+  `{join}` or `{resume, viewer}`) and the browser's key (`jwk`): the server redeems the launch
+  in the same request, and the answer has the ticket. A page that launches for itself needs no
+  hand-off, and a second request (`ticket_redeem` with the code and the key, the design's
+  one-time-code hand-off, which a page given someone else's code still makes) was a round trip
+  before every session's connection. Its failures become the library's `TicketError` codes
   (`unknown_target`, `unknown_session`, `unauthenticated`, `busy`, `launch_failed`), so the
   library's retry rules hold.
 

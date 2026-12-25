@@ -688,7 +688,7 @@ test('every request the workspace makes is an operation of api/openapi.json @app
   // A person's own desktop reads whether its policy lets them Ask about it.
   expect([...called].sort()).toEqual([
     'chat_link_get', 'launch_create', 'live_session_ask_get', 'live_session_list', 'me', 'preferences_get', 'preferences_put', 'provider_list', 'recent_target_list', 'skill_list', 'target_get',
-    'target_group_list', 'target_list', 'ticket_redeem', 'waiting_get',
+    'target_group_list', 'target_list', 'waiting_get',
   ]);
   expect(violations).toEqual([]);
 });

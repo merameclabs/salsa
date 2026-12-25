@@ -1,11 +1,11 @@
 // Tickets and proof of possession in the browser. The page connects only when it
-// launches: each attachment POSTs a launch, redeems the code with the page's public key, and opens
-// a WebSocket whose first frame carries the ticket. These tests record every request and WebSocket
-// the page (and its net worker) makes, read codes from the redeem requests and tickets from the
-// first frames (the worker's response bodies aren't visible, F3), and decode frames with the
-// client's own codec. In the app: each element launches through the
-// contract's `launch_create` (`POST /api/v1/launches`) and redeems through `ticket_redeem`
-// (`POST /api/v1/tickets`), which the old page's `/api/launch` and `/api/ticket` were.
+// launches: each attachment POSTs a launch with the page's public key, which the server redeems
+// in the same request, and opens a WebSocket whose first frame carries the ticket. These tests
+// record every request and WebSocket the page (and its net worker) makes, read keys from the
+// launch requests and tickets from the first frames (the worker's response bodies aren't visible,
+// F3), and decode frames with the client's own codec. In the app: each element launches through
+// the contract's `launch_create` (`POST /api/v1/launches`), and makes no request of
+// `ticket_redeem` (`POST /api/v1/tickets`), which a page handed someone else's code still does.
 
 import { type Page, expect, test } from '@playwright/test';
 
@@ -99,17 +99,14 @@ test('the page connects only when it launches, with a ticket from a one-time cod
   await sessionOpen(page);
   await expect.poll(async () => (await hookOf(page).net())?.status).toBe('connected');
 
-  // One launch, then one redeem with a 43-character code and exactly the public JWK.
-  expect(posts(requests, LAUNCH)).toEqual([{ target: 'dev-ssh' }]);
-  const redeems = posts(requests, REDEEM);
-  expect(redeems).toHaveLength(1);
-  const { code, jwk } = redeems[0] as { code: string; jwk: Record<string, string> };
-  expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  // One launch, with exactly the public JWK, and no redeem: the launch's answer has the ticket.
+  const launches = posts(requests, LAUNCH);
+  expect(launches).toHaveLength(1);
+  const { jwk, ...launch } = launches[0] as { jwk: Record<string, string> };
+  expect(launch).toEqual({ target: 'dev-ssh' });
   expect(Object.keys(jwk).sort()).toEqual(['crv', 'kty', 'x', 'y']);
   expect([jwk['kty'], jwk['crv']]).toEqual(['EC', 'P-256']);
-  const launchAt = requests.findIndex((r) => new URL(r.url).pathname === LAUNCH);
-  const redeemAt = requests.findIndex((r) => new URL(r.url).pathname === REDEEM);
-  expect(launchAt).toBeLessThan(redeemAt);
+  expect(posts(requests, REDEEM)).toEqual([]);
 
   // One WebSocket, to /swp, whose query asks for the Challenge ahead of Hello and nothing else:
   // Hello with the ticket, then a Proof for the Challenge.
@@ -125,8 +122,8 @@ test('the page connects only when it launches, with a ticket from a one-time cod
   expect(proof?.type === 'Proof' ? proof.signature.length : 0).toBe(64);
   expect(socket.sent.findIndex((m) => m.type === 'Proof')).toBe(1);
 
-  // Neither the code nor the ticket is in a URL or the page's storage.
-  for (const secret of [code, ticket, 'v4.public.']) {
+  // The ticket is in no URL, nor in the page's storage.
+  for (const secret of [ticket, 'v4.public.']) {
     for (const u of [...requests.map((r) => r.url), ...sockets.map((s) => s.url)]) {
       expect(u.includes(secret), `${u} holds a secret`).toBe(false);
     }
@@ -165,10 +162,10 @@ test('a dropped connection resumes with a fresh ticket and the same key', async 
   await sessionOpen(page);
 
   const launches = posts(requests, LAUNCH);
-  expect(launches).toEqual([{ target: 'dev-ssh' }, { resume: id, viewer: viewerId }]);
-  const redeems = posts(requests, REDEEM);
-  expect(redeems).toHaveLength(2);
-  expect(redeems[1]!['jwk']).toEqual(redeems[0]!['jwk']);
+  expect(launches).toHaveLength(2);
+  const jwk = launches[0]!['jwk'];
+  expect(launches).toEqual([{ target: 'dev-ssh', jwk }, { resume: id, viewer: viewerId, jwk }]);
+  expect(posts(requests, REDEEM)).toEqual([]);
   expect(helloTicket(sockets[1]!)).not.toEqual(helloTicket(sockets[0]!));
 
   await typeLine(page, 'echo after-drop');
@@ -189,9 +186,9 @@ test('a join link joins with a ticket of its own', async ({ page }) => {
   await other.goto(`${link}&transport=wss`);
   await sessionOpen(other);
   expect((await hookOf(other).state())?.role).toBe('viewer');
-  expect(posts(b.requests, LAUNCH)).toEqual([{ join: id }]);
-  const jwkA = posts(a.requests, REDEEM)[0]!['jwk'];
-  const jwkB = posts(b.requests, REDEEM)[0]!['jwk'];
+  const jwkA = posts(a.requests, LAUNCH)[0]!['jwk'];
+  const jwkB = posts(b.requests, LAUNCH)[0]!['jwk'];
+  expect(posts(b.requests, LAUNCH)).toEqual([{ join: id, jwk: jwkB }]);
   expect(jwkB).not.toEqual(jwkA);
 });
 

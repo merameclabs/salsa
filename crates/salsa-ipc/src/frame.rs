@@ -28,8 +28,9 @@ use crate::picture::Rect;
 /// tls target's open doesn't wait where the picture can't be xrdp's own) [`FromFrame::Desktop`];
 /// version 17 (a still screen's pixels over the video) [`ToFrame::Exact`] and
 /// [`FromFrame::Exact`]; version 18 (a small change of a still screen goes as it is)
-/// [`ToFrame::Direct`] and [`FromFrame::Direct`].
-pub const FRAME_IPC_VERSION: u32 = 18;
+/// [`ToFrame::Direct`] and [`FromFrame::Direct`]; version 19 (a held open's stream starts at the
+/// frame its picture stands on) [`FromFrame::Whole`].
+pub const FRAME_IPC_VERSION: u32 = 19;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
 /// picture.
@@ -756,6 +757,13 @@ pub enum FromFrame {
     /// before the picture's `Done`; never for a picture that sent `XrdpLog`. A desktop whose
     /// edges are one colour sends only `Drawn`.
     Desktop,
+    /// The picture that is about to send `Desktop` stands on display frame `frame`: that frame
+    /// redrew the whole output from its own bytes, and nothing drawn before it in the epoch is
+    /// needed for it or for what follows (`salsa frame`'s `standing`). `lead`: the display
+    /// messages, encoded, that go at that frame's start in the place of what was drawn before
+    /// it (a Progressive surface's band layout, which draws nothing). Sent just before that
+    /// `Desktop`, and only when the picture does.
+    Whole { frame: u64, lead: Vec<Vec<u8>> },
 }
 
 /// The largest checkpoint part `salsa frame` sends: a record's largest payload
@@ -817,6 +825,11 @@ impl std::fmt::Debug for FromFrame {
                 .finish(),
             Self::Greyed { inks } => f.debug_struct("Greyed").field("inks", inks).finish(),
             Self::Desktop => f.write_str("Desktop"),
+            Self::Whole { frame, lead } => f
+                .debug_struct("Whole")
+                .field("frame", frame)
+                .field("lead", &lead.len())
+                .finish(),
         }
     }
 }

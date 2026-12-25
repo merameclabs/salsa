@@ -451,6 +451,46 @@ async fn the_conventions_operations_answer_problem_details() {
         &[("body", "")],
     );
     problem(&launch("[]").await, 400, "invalid_request", &[("body", "")]);
+    // With the page's key the launch is redeemed at once: its answer has the ticket
+    // `ticket_redeem` would give, bound to that key, and its code is spent. A key that isn't a
+    // P-256 public key is named, and nothing is launched.
+    let key = jwk_of(&PopKey::generate());
+    let a = launch(&json!({"target": "dev-ssh", "jwk": key}).to_string()).await;
+    let launched = ok(&a);
+    let mut members: Vec<&str> = launched
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    members.sort_unstable();
+    assert_eq!(members, ["code", "expires_at", "ticket"], "{a:?}");
+    let ticket = &launched["ticket"];
+    assert!(
+        ticket["ticket"].as_str().unwrap().starts_with("v4.public."),
+        "{a:?}"
+    );
+    assert!(ticket["url"].as_str().unwrap().ends_with("/swp"), "{a:?}");
+    for member in ["edge", "expires_at", "fallback_url", "webtransport"] {
+        assert!(ticket.get(member).is_some(), "{member}: {a:?}");
+    }
+    let spent = json!({"code": launched["code"], "jwk": key}).to_string();
+    problem(
+        &call(&app, "POST", "/api/v1/tickets", &alice, Some(spent)).await,
+        401,
+        "unauthenticated",
+        &[],
+    );
+    // Without one, as ever: a code to redeem, and no ticket.
+    let a = launch(r#"{"target":"dev-ssh"}"#).await;
+    assert!(ok(&a)["ticket"].is_null(), "{a:?}");
+    assert_eq!(ok(&a).as_object().unwrap().len(), 3, "{a:?}");
+    problem(
+        &launch(r#"{"target":"dev-ssh","jwk":{"kty":"RSA"}}"#).await,
+        400,
+        "invalid_request",
+        &[("body", "/jwk")],
+    );
     let a = call(
         &app,
         "POST",
@@ -950,7 +990,9 @@ async fn a_launch_and_its_redeem_hand_off_a_ticket() {
         )
         .await;
         let launched = ok(&launched).clone();
-        assert_eq!(launched.as_object().unwrap().len(), 2, "{launched}");
+        // A code to redeem, when it ends, and no ticket: the launch gave no key.
+        assert_eq!(launched.as_object().unwrap().len(), 3, "{launched}");
+        assert!(launched["ticket"].is_null(), "{launched}");
         assert!(launched["expires_at"].as_str().is_some());
         let code = launched["code"].as_str().unwrap().to_owned();
         let redeem = json!({"code": code, "jwk": jwk_of(&key)}).to_string();

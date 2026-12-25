@@ -27,8 +27,9 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use ironrdp_graphics::clearcodec::ClearCodecDecoder;
-use ironrdp_graphics::progressive::{ProgressiveDecoder, TILE_DIM};
+use ironrdp_graphics::progressive::{ProgressiveDecoder, TILE_DIM, context_stream};
 
+use crate::standing::Standing;
 use crate::tiles::{Refining, Tiles};
 use ironrdp_graphics::rdp6::BitmapStreamDecoder;
 use ironrdp_graphics::rfx::{MessageDecoder, TILE_RGBA_LEN, TILE_SIZE, TileDecoder};
@@ -358,6 +359,8 @@ fn thread_cpu() -> Duration {
 pub struct Model {
     /// Joins each `Codec`'s `CodecPart`s to it (rule 9).
     joiner: Joiner,
+    /// Whether the epoch's picture stands on one frame (standing.rs).
+    standing: Standing,
     last_epoch: u64,
     last_frame: u64,
     shape: Shape,
@@ -527,6 +530,90 @@ impl Model {
 
     /// [`Model::apply`] of a message whose parts are joined.
     fn apply_joined(&mut self, m: &DisplayMessage) -> Result<Option<Ready>, RuleError> {
+        let applied = self.apply_one(m);
+        // What the message leaves behind, once it is applied (standing.rs). One that broke a
+        // rule ends the stream.
+        if applied.is_ok() {
+            self.stand(m);
+        }
+        applied
+    }
+
+    /// Tells [`Standing`] of `m`, which was applied. A Progressive `Codec` told it as it was
+    /// decoded ([`Model::progressive`]).
+    fn stand(&mut self, m: &DisplayMessage) {
+        match m {
+            DisplayMessage::Epoch { .. } => self.standing.epoch(),
+            DisplayMessage::FrameBegin { .. } => self.standing.frame_begin(),
+            DisplayMessage::FrameEnd { frame } => {
+                // The one surface there is, at the output's top left and of its size.
+                let only = match &self.shape {
+                    Shape::Layout(l) if l.surfaces.len() == 1 => {
+                        l.surfaces.iter().next().and_then(|(id, p)| {
+                            let s = &p.surface;
+                            let whole = p.place.is_some_and(|(x, y, _)| (x, y) == (0, 0))
+                                && (s.width, s.height) == (l.output.width, l.output.height);
+                            let tiles = usize::from(s.width.div_ceil(TILE_DIM))
+                                * usize::from(s.height.div_ceil(TILE_DIM));
+                            whole.then_some((*id, tiles))
+                        })
+                    }
+                    _ => None,
+                };
+                self.standing.frame_end(*frame, only);
+            }
+            DisplayMessage::Layout { .. }
+            | DisplayMessage::CreateSurface { .. }
+            | DisplayMessage::MapSurfaceToOutput { .. } => self.standing.structure(m.name()),
+            DisplayMessage::SolidFill { surface, rects, .. } => {
+                if let Some(size) = self.surface_ref(*surface).map(|s| (s.width, s.height)) {
+                    let rects = rects.as_chunks::<4>().0.iter().copied();
+                    self.standing.draw(*surface, size, rects);
+                }
+            }
+            DisplayMessage::Codec(c) => match c.codec {
+                CODEC_PROGRESSIVE => {}
+                CODEC_UNCOMPRESSED | CODEC_PLANAR => {
+                    if let Some(size) = self.surface_ref(c.surface).map(|s| (s.width, s.height)) {
+                        let rect = [c.x, c.y, c.width, c.height];
+                        self.standing.draw(c.surface, size, std::iter::once(rect));
+                    }
+                }
+                other => self.standing.other(&format!("Codec of codec {other}")),
+            },
+            _ => self.standing.other(m.name()),
+        }
+    }
+
+    /// The newest frame the picture stands on, if the epoch has one, and the messages that go
+    /// in the place of everything drawn before it: a decoder that takes the epoch's structure,
+    /// then that frame with these at its start, then what follows, draws what one that took the
+    /// whole stream does (standing.rs). None while a frame is open.
+    pub fn stands_on(&self) -> Option<(u64, Vec<DisplayMessage>)> {
+        let alone = self.standing.alone().filter(|_| self.open.is_none())?;
+        let mut lead = Vec::new();
+        if alone.needs_context {
+            let s = self.surface_ref(alone.surface)?;
+            let layout = self.progressive.band_layout(alone.surface)?;
+            lead.push(DisplayMessage::Codec(salsa_proto::display::Codec {
+                surface: alone.surface,
+                codec: CODEC_PROGRESSIVE,
+                x: 0,
+                y: 0,
+                width: s.width,
+                height: s.height,
+                payload: context_stream(layout).to_vec(),
+            }));
+        }
+        Some((alone.frame, lead))
+    }
+
+    /// Why the newest frame isn't one the picture stands on, when it isn't: for the log.
+    pub fn stands_on_none(&self) -> Option<&str> {
+        self.standing.why_not()
+    }
+
+    fn apply_one(&mut self, m: &DisplayMessage) -> Result<Option<Ready>, RuleError> {
         match m {
             DisplayMessage::Epoch { epoch, .. } => {
                 if *epoch <= self.last_epoch {
@@ -1355,6 +1442,25 @@ impl Model {
             .decode_bitmap(id, 0, width, height, payload)
             .map_err(|e| broke(6, format!("a progressive payload that doesn't decode: {e}")))?;
         self.progressive_ms.add_cpu(started);
+        // What the stream read of earlier state, and the tiles it drew whole (standing.rs).
+        let whole_tiles = tiles.iter().filter_map(|tile| {
+            let left = tile.x_idx.checked_mul(TILE_DIM)?;
+            let top = tile.y_idx.checked_mul(TILE_DIM)?;
+            let right = left.saturating_add(TILE_DIM).min(width);
+            let bottom = top.saturating_add(TILE_DIM).min(height);
+            let drawn = matches!(
+                tile.update_rectangles.as_slice(),
+                [r] if (r.left, r.top, r.right, r.bottom) == (left, top, right, bottom)
+            );
+            let rect = [left, top, right - left, bottom - top];
+            drawn.then_some(((tile.x_idx, tile.y_idx), rect))
+        });
+        self.standing.progressive(
+            id,
+            (width, height),
+            self.progressive.last_reads(),
+            whole_tiles,
+        );
         let side = usize::from(TILE_DIM);
         let now = Instant::now();
         for tile in &tiles {
