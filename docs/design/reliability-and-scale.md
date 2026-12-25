@@ -422,8 +422,11 @@ a commit lands, which is the only time they can have changed, and every ten seco
 they were read every second. One thing waits longer for it: a vault change this node couldn't
 put in the store is tried again at the next commit or within ten seconds, not within one. What
 the clock decides is not read this way: the access sweep and the login sweep (a sign-in's
-expiry) and the approvals a page waits on are read every second, as before, and a sandbox
-target's lifetime has a timer of its own. On Postgres, and wherever the change counter can't be
+expiry) are read every second, as before, and a sandbox target's lifetime has a timer of its
+own. What waits for a person (`GET /me/waiting`, the page's one poll) is read at a commit too,
+and at the one instant its answer changes with nothing written: the earliest pending approval's
+expiry, which each read arms a timer for. A person with nothing waiting costs the store no read
+between commits. On Postgres, and wherever the change counter can't be
 asked, every reader ticks as it did. From that age: at T (`[outage] stale_after_s`, 5 min) the node is fenced, and
 refuses launches, resumes and joins; `locking = "fail_closed"` freezes input at T (the adapters'
 `Lock`) and refuses agents' calls, and ends every session at 2T; the lease (`lease_s`, 4 h) ends

@@ -296,7 +296,9 @@ async fn open_sessions(
 }
 
 /// How often at most a `waiting_get` that waits reads what waits again when nothing of the
-/// caller's changed on this node: another node's changes show within it.
+/// caller's changed on this node: another node's changes show within it. Where the store's
+/// commits are seen as they land ([`crate::db::Db::looks`]) it reads at a commit, sooner than
+/// this, and at the earliest pending approval's expiry, and makes no read in between.
 const WAITING_LOOK: Duration = Duration::from_secs(1);
 
 /// How many of a person's ended runs `waiting_get` gives, the newest: older ones are `run_list`'s,
@@ -332,6 +334,9 @@ struct Read {
     digests: Vec<[u8; RUN_DIGEST]>,
     /// Its [`version`].
     version: String,
+    /// When the earliest of the pending approvals it read expires (Unix ms): the one time its
+    /// answer changes with nothing written, since an approval is pending only until then.
+    expires_ms: Option<u64>,
 }
 
 /// The version of what has `hashes` and `digests`: the
@@ -426,9 +431,9 @@ fn had(after: &str) -> Option<Had> {
 /// how many rows it read.
 async fn waiting_now(state: &AppState, principal: &Principal) -> Result<Read, ApiError> {
     let approves = crate::admin_api::approves(state, principal).await?;
-    let approvals: Vec<Value> = state
-        .approvals
-        .pending_made(principal.id(), approves)
+    let pending = state.approvals.pending_made(principal.id(), approves);
+    let expires_ms = pending.iter().map(|(_, a)| a.expires_ms).min();
+    let approvals: Vec<Value> = pending
         .iter()
         .map(|(_, a)| item(a, a.decided_by(principal.id(), approves)))
         .collect();
@@ -463,6 +468,7 @@ async fn waiting_now(state: &AppState, principal: &Principal) -> Result<Read, Ap
         runs,
         ended_cursor,
         digests,
+        expires_ms,
     })
 }
 
@@ -543,6 +549,11 @@ pub(crate) async fn waiting(
     let had = after.as_deref().and_then(had);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
     let mut changes = state.changes.follow(principal.id());
+    // What another node changed comes by a commit: where commits are seen as they land the next
+    // read is at one, and every ten [`WAITING_LOOK`]s besides; anywhere else, every
+    // [`WAITING_LOOK`], as it always was ([`crate::db::Db::looks`]).
+    let mut looks = state.db.looks(WAITING_LOOK);
+    looks.next().await;
     loop {
         // A change from here on wakes the wait after this read.
         changes.borrow_and_update();
@@ -556,12 +567,15 @@ pub(crate) async fn waiting(
         if now >= deadline {
             return answer();
         }
+        // The clock alone changes the answer once: when the earliest pending approval expires,
+        // which no commit tells of. The read after that instant no longer has it.
+        let expiry = now_read
+            .expires_ms
+            .map(|at| now + Duration::from_millis(at.saturating_sub(state.approvals.now()) + 1));
         tokio::select! {
-            () = tokio::time::sleep_until(deadline.min(now + WAITING_LOOK)) => {
-                if tokio::time::Instant::now() >= deadline {
-                    return answer();
-                }
-            }
+            () = tokio::time::sleep_until(deadline) => return answer(),
+            () = looks.next() => {}
+            () = tokio::time::sleep_until(expiry.unwrap_or(deadline)), if expiry.is_some() => {}
             changed = changes.changed() => {
                 if changed.is_err() {
                     return answer();
