@@ -306,6 +306,20 @@ Chromium from `web/node_modules`, headless, in the browser's namespace.
 - **A real picture, not "connected"** (`frames.mjs`, `realPicture`): a terminal must show its
   prompt's glyphs on its background; a desktop must have at least 5 % of its region off its
   commonest colour and at least 12 colours, which a black or one-colour screen has not.
+- **The clipboard is granted** (`newContext`: `clipboard-read` and `clipboard-write`), to
+  both products' pages, as a person who uses the clipboard grants it once. A headless browser
+  refuses it otherwise, and a product that then says so draws its notice over the session:
+  Salsa's, when the target copied something, covered a corner of the picture the clarity
+  measures compare (17.8 dB, "never sharp", of a picture that was pixel-exact under it).
+- **A drag is one press, and the window must move** (`measure.mjs`, `dragging` and
+  `dragged`). The terminal's title bar is pressed once, dragged 120 px right and 60 down and
+  back, over and over, and let go at the end. Let go and pressed again at each turn, the xrdp
+  desktop's window manager took about every third press for something other than a move, in
+  both products alike, and the window stayed put for a stroke or three: those rows were a
+  pointer moving over a still screen (a tenth of a drag's bytes), in a mix that changed from
+  run to run. And the bench asks the target's own screen where the window is (`xdotool`, the
+  `window` command) before the first stroke and as each ends: a stroke that didn't take the
+  window at least half its way fails the try, for either product, and its rows are struck.
 - **What the browser can do** (`capabilities`) is recorded with every run: WebTransport, and for
   H.264, VP8, VP9, AV1 and H.265 whether WebCodecs says it decodes them, with a hardware decoder
   or not, and whether one picture encoded by the browser's own encoder really decodes.

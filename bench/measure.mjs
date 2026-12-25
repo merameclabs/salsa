@@ -265,26 +265,54 @@ function typing(s) {
   };
 }
 
-/** The terminal's title bar, dragged 120 px right and 60 down, then back, over and over. */
-function dragging(s) {
+/** The terminal's title bar, dragged 120 px right and 60 down, then back, over and over, in
+ * one press: the button goes down once and comes up at the end. (Let go and pressed again at
+ * each turn, as it was, the xrdp desktop's window manager took about every third press for
+ * something else than a move, in both products alike: the window stayed where it was for a
+ * stroke or three, and the rows were those of a pointer moving over a still screen.)
+ * `moved` gets where the target's own screen has the window before the first stroke and as
+ * each ends (asked without waiting, so the strokes keep their pace), for `dragged`. */
+function dragging(s, moved) {
   return async (signal) => {
     const m = s.page.mouse;
+    const where = () => moved.push(control('window', { desktop: DESKTOP[s.protocol] }).catch((e) => ({ error: String(e.message) })));
     let x = s.region.x + cfg.terminal.x + 300;
     let y = s.region.y + cfg.terminal.y + 12;
     let dir = 1;
+    where();
+    await m.move(x, y);
+    await m.down();
     while (!signal.aborted) {
-      await m.move(x, y);
-      await m.down();
       for (let i = 1; i <= 30; i++) {
         await m.move(x + dir * i * 4, y + dir * i * 2);
         await sleep(33);
       }
-      await m.up();
+      where();
       x += dir * 120;
       y += dir * 60;
       dir = -dir;
     }
+    await m.up();
   };
+}
+
+/** A drag is a drag only if the window moved: each stroke took it at least half its 120 px the
+ * stroke's way by the stroke's end, on the target's own screen (the product's picture of it
+ * lags, and so may the window on a slow link, but not by half a stroke on the profiles the
+ * drag is measured on). A try whose window stayed where it was is no measure of a drag, and
+ * fails, for either product. */
+async function dragged(moved) {
+  const at = await Promise.all(moved);
+  const bad = at.find((p) => p.error);
+  if (bad) throw new Error(`the drag: ${bad.error}`);
+  if (at.length < 3) throw new Error(`the drag: ${at.length - 1} stroke(s) in its time`);
+  for (let k = 1; k < at.length; k++) {
+    const dir = k % 2 === 1 ? 1 : -1;
+    const dx = (at[k].x - at[k - 1].x) * dir;
+    if (dx < 60) {
+      throw new Error(`the drag: stroke ${k} of ${at.length - 1} moved the window ${at[k].x - at[k - 1].x} px across, not ${dir * 120} (it is at ${at.map((p) => `${p.x},${p.y}`).join(' ')})`);
+    }
+  }
 }
 
 /** What had its CPU read from ticks, each noted once. */
@@ -525,7 +553,10 @@ async function block(context, profile, protocol, product, repeat) {
       if (DESKTOP[protocol] && plan.seconds.drag) {
         await step('drag', async () => {
           await surface(s, 'type');
-          await work(s, profile, 'drag', plan.seconds.drag, dragging(s));
+          const moved = [];
+          await work(s, profile, 'drag', plan.seconds.drag, dragging(s, moved));
+          if (process.env.SALSA_BENCH_DEBUG) log(`  ${product} ${protocol} drag: the window at ${(await Promise.all(moved)).map((p) => (p.error ? p.error : `${p.x},${p.y}`)).join(' ')}`);
+          await dragged(moved);
         });
       }
     }
