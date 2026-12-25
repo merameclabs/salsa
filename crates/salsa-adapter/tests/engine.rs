@@ -546,9 +546,10 @@ fn at_prompt(e: &mut Engine, sent: &Rc<RefCell<Sent>>, t0: Instant) -> Instant {
 fn term_echo_ack_after_echo_delay() {
     let (mut e, sent, lane) = engine_with_lane();
     let t1 = at_prompt(&mut e, &sent, Instant::now());
+    // A key the program doesn't echo as typed (a `*` for it, as a password prompt may show):
+    // the screen changes, and goes out at once, without an ack.
     key(&mut e, &lane, 'a', Some(1), t1);
-    // The echo arrives 5 ms later and goes out at once, without an ack.
-    feed(&mut e, "a", t1 + 5 * MS);
+    feed(&mut e, "*", t1 + 5 * MS);
     e.send_due(t1 + 10 * MS);
     assert_eq!(acks(&sent, "c"), vec![None, None]);
     ack_all(&mut e, &sent, t1 + 11 * MS);
@@ -563,7 +564,7 @@ fn term_echo_ack_after_echo_delay() {
     let t2 = t1 + 200 * MS;
     key(&mut e, &lane, 'b', Some(2), t2);
     key(&mut e, &lane, 'c', Some(3), t2 + 20 * MS);
-    feed(&mut e, "bc", t2 + 25 * MS);
+    feed(&mut e, "**", t2 + 25 * MS);
     e.send_due(t2 + 30 * MS);
     ack_all(&mut e, &sent, t2 + 31 * MS);
     e.send_due(t2 + 50 * MS);
@@ -575,6 +576,79 @@ fn term_echo_ack_after_echo_delay() {
     got.dedup();
     assert_eq!(got, vec![1, 2, 3]);
     assert_eq!(e.next_due(), None);
+}
+
+/// A numbered key whose echo comes in time costs one message: the diff that shows the key's
+/// character where the cursor was, the cursor one cell on, carries the key's ack, and nothing
+/// follows 50 ms later for the ack alone.
+#[test]
+fn term_echo_ack_rides_on_the_echo_s_own_diff() {
+    let (mut e, sent, lane) = engine_with_lane();
+    let t1 = at_prompt(&mut e, &sent, Instant::now());
+    key(&mut e, &lane, 'a', Some(1), t1);
+    feed(&mut e, "a", t1 + 5 * MS);
+    e.send_due(t1 + 10 * MS);
+    assert_eq!(acks(&sent, "c"), vec![None, Some(1)]);
+    ack_all(&mut e, &sent, t1 + 11 * MS);
+    // Nothing is owed: no diff at 50 ms, nor later.
+    assert_eq!(e.next_due(), None);
+    e.send_due(t1 + 60 * MS);
+    assert_eq!(sent.borrow().diffs("c").len(), 2);
+
+    // The next key, typed once the first is acknowledged, the same.
+    let t2 = t1 + 100 * MS;
+    key(&mut e, &lane, 'b', Some(2), t2);
+    feed(&mut e, "b", t2 + 5 * MS);
+    e.send_due(t2 + 10 * MS);
+    assert_eq!(acks(&sent, "c"), vec![None, Some(1), Some(2)]);
+    ack_all(&mut e, &sent, t2 + 11 * MS);
+    assert_eq!(e.next_due(), None);
+
+    // Two keys before the first one's echo: only the first is known where to look for, and the
+    // second waits its 50 ms, in order.
+    let t3 = t2 + 100 * MS;
+    key(&mut e, &lane, 'c', Some(3), t3);
+    key(&mut e, &lane, 'd', Some(4), t3 + 2 * MS);
+    feed(&mut e, "c", t3 + 5 * MS);
+    e.send_due(t3 + 10 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(3)));
+    ack_all(&mut e, &sent, t3 + 11 * MS);
+    feed(&mut e, "d", t3 + 12 * MS);
+    e.send_due(t3 + 20 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(3)));
+    ack_all(&mut e, &sent, t3 + 21 * MS);
+    assert_eq!(e.next_due(), Some(t3 + 52 * MS));
+    e.send_due(t3 + 52 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(4)));
+    ack_all(&mut e, &sent, t3 + 53 * MS);
+
+    // Output that isn't the key's echo carries no ack for it: another character in the cell,
+    // or the right one with the cursor elsewhere.
+    let t4 = t3 + 200 * MS;
+    key(&mut e, &lane, 'e', Some(5), t4);
+    feed(&mut e, "x", t4 + 5 * MS);
+    e.send_due(t4 + 10 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(4)));
+    ack_all(&mut e, &sent, t4 + 11 * MS);
+    e.send_due(t4 + 50 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(5)));
+    ack_all(&mut e, &sent, t4 + 51 * MS);
+    let t5 = t4 + 200 * MS;
+    key(&mut e, &lane, 'f', Some(6), t5);
+    feed(&mut e, "f\r\n", t5 + 5 * MS);
+    e.send_due(t5 + 10 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(5)));
+
+    // A key that isn't one printable character (Enter) waits its 50 ms as ever.
+    ack_all(&mut e, &sent, t5 + 11 * MS);
+    e.send_due(t5 + 50 * MS);
+    ack_all(&mut e, &sent, t5 + 51 * MS);
+    let t6 = t5 + 200 * MS;
+    key(&mut e, &lane, '\r', Some(7), t6);
+    feed(&mut e, "\r\n$ ", t6 + 5 * MS);
+    e.send_due(t6 + 10 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(6)));
+    assert_eq!(e.next_due(), Some(t6 + 50 * MS));
 }
 
 #[test]

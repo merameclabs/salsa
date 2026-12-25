@@ -41,7 +41,10 @@
 //!   and pastes (`seq`). The engine records when it wrote each numbered input, and the
 //!   controller's diffs carry `echo_ack`, the highest seq written at least [`ECHO_ACK_DELAY`]
 //!   before the diff's screen was taken (Mosh's rule), so the browser can judge its typeahead
-//!   against that screen. The controller is due a diff when the next input's ack falls due,
+//!   against that screen. One case needs no wait: a printable key, the only numbered input
+//!   outstanding, whose character a diff's screen shows in the cell the cursor was in with the
+//!   cursor one on ([`Echo`]). That diff carries the key's ack, since it is the screen the
+//!   browser would confirm the key against, and no diff follows 50 ms later for the ack alone. The controller is due a diff when the next input's ack falls due,
 //!   even if nothing visible changed (the diff then holds only the cursor), within the usual
 //!   pacing. A diff that catches up through history carries the previous ack: its screen is
 //!   older. Limitation: a target whose round trip from the gateway is over about 40 ms echoes
@@ -63,6 +66,55 @@ use salsa_term::{Appearance, KeyEvent, Modes, MouseEvent, Policy, Screen, Termin
 use crate::policy::{self, PolicyState};
 use crate::recorder::{End, Recorder};
 use crate::redact::{Judge, Verdict};
+
+/// Where a numbered key's echo would show: the key's character in the cell the cursor was in
+/// when the key was written, the cursor one cell on. What the browser's typeahead predicts for
+/// such a key, and so what it confirms when it judges the key against a screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Echo {
+    seq: u64,
+    x: u16,
+    y: u16,
+    text: String,
+}
+
+impl Echo {
+    /// The echo to look for when `key`, numbered `seq`, is written with `screen` showing: none
+    /// for a key that isn't one printable character pressed with no modifier but Shift, or with
+    /// the cursor in its row's last cell.
+    fn of(seq: u64, key: &KeyEvent, screen: Option<&Screen>) -> Option<Self> {
+        let screen = screen?;
+        let mut chars = key.key.chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else {
+            return None;
+        };
+        if c.is_control()
+            || key.text.is_some()
+            || key.mods & !KeyEvent::SHIFT != 0
+            || key.action == salsa_term::KeyAction::Release
+            || screen.cursor.x + 1 >= screen.cols
+        {
+            return None;
+        }
+        Some(Self {
+            seq,
+            x: screen.cursor.x,
+            y: screen.cursor.y,
+            text: key.key.clone(),
+        })
+    }
+
+    /// Whether `screen` shows it.
+    fn shown(&self, screen: &Screen) -> bool {
+        screen.cursor.y == self.y
+            && screen.cursor.x == self.x + 1
+            && self.y < screen.rows
+            && screen
+                .row(self.y)
+                .get(usize::from(self.x))
+                .is_some_and(|cell| cell.text == self.text.as_str())
+    }
+}
 
 /// Pacing parameters.
 #[derive(Debug, Clone, Copy)]
@@ -367,6 +419,9 @@ pub struct Engine {
     last_input: Option<Instant>,
     /// The `echo_ack` the controller's connection last got (0: none since it attached).
     ack_sent: u64,
+    /// The one numbered key outstanding whose echo the engine knows where to look for
+    /// ([`Echo`]): a diff whose screen shows it carries its ack at once.
+    echo: Option<Echo>,
     /// The session's recorder, if it is recorded.
     recorder: Option<Recorder>,
     /// With `[recording] input`, the judge of what the controller types (`redact`).
@@ -423,6 +478,7 @@ impl Engine {
             policy: PolicyState::default(),
             controller,
             inputs: VecDeque::new(),
+            echo: None,
             ack_floor: 0,
             last_input: None,
             ack_sent: 0,
@@ -568,6 +624,7 @@ impl Engine {
                     if holder != self.controller {
                         self.controller = holder;
                         self.inputs.clear();
+                        self.echo = None;
                         self.ack_floor = 0;
                         self.ack_sent = 0;
                     }
@@ -668,6 +725,13 @@ impl Engine {
                 }
                 (self.out.pty)(data);
                 self.last_input = Some(now);
+                // A printable key with no other numbered input before it unacknowledged: its
+                // echo, if the program echoes, is the key's character in the cursor's cell.
+                if let (Some(seq), Input::Key { key, .. }) = (seq, &input)
+                    && self.inputs.iter().all(|(s, _)| *s <= self.ack_sent)
+                {
+                    self.echo = Echo::of(seq, key, self.current().as_deref());
+                }
             }
             if let Some(seq) = seq {
                 self.inputs.push_back((seq, now));
@@ -968,6 +1032,16 @@ impl Engine {
         v.forced = None;
         v.diffs += 1;
         v.bytes += encoded.data.len() as u64;
+        // An echo this diff's screen shows is acknowledged with it: the browser judges the key
+        // against the screen that has its echo, and no diff follows for the ack alone.
+        let ack = match &self.echo {
+            Some(echo)
+                if !behind && id == self.controller && echo.seq > ack && echo.shown(&cur) =>
+            {
+                echo.seq
+            }
+            _ => ack,
+        };
         // The controller's ack: the current one, or the previous one on a catch-up diff, whose
         // screen is older than now.
         let echo_ack = if ack == 0 {
@@ -979,6 +1053,9 @@ impl Engine {
             self.ack_floor = ack;
             while self.inputs.front().is_some_and(|(seq, _)| *seq <= ack) {
                 self.inputs.pop_front();
+            }
+            if self.echo.as_ref().is_some_and(|echo| echo.seq <= ack) {
+                self.echo = None;
             }
             Some(ack)
         };
