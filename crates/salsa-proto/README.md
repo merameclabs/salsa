@@ -496,14 +496,11 @@ reports every message as `unknown_message_type`.
   or `Join` starts again at 1. Only the browser page numbers its input, and only while it is the
   session's controller; dev tools and agents send none. The page numbers an input only while its
   typeahead could show predictions soon (a round trip above 20 ms, none measured yet, or a
-  numbered input still unacknowledged): a numbered input whose echo doesn't show within 50 ms
-  costs a diff that carries only its ack, so on a short round trip a key costs its echo alone. Numbers skip nothing: an input sent
+  numbered input still unacknowledged): each numbered input costs a diff that carries only its
+  ack, so on a short round trip a key costs its echo alone. Numbers skip nothing: an input sent
   without one doesn't take the next.
 - **`Diff.echo_ack`** is the highest input `seq` the server wrote to the program at
-  least 50 ms before it took this diff's screen (Mosh's echo ack), or, sooner, a key's whose
-  echo this diff's screen shows (its character in the cell the cursor was in, the cursor one
-  cell on): the diff that brings a key's echo then brings its ack, and none follows for the ack
-  alone. The client's typeahead judges
+  least 50 ms before it took this diff's screen (Mosh's echo ack). The client's typeahead judges
   its predictions for that input against the diff's screen. It goes in the controller's diffs
   only, never before the controller's first numbered input; when an ack is due and nothing
   visible changed, the server still sends a small diff (the cursor's position) to carry it.

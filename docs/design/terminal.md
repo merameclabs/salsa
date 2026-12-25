@@ -89,8 +89,7 @@ timeout.
   animation frame that is asked for only then. A terminal nobody types at gives the browser no
   frame to begin or to composite but its cursor's blink, and a key's echo is the next frame's
   only work. A diff that changes nothing drawn asks for no frame: the one that carries only an
-  `echo_ack` places the cursor where it is. A numbered key whose echo comes within 50 ms has no
-  such diff: its ack comes with its echo.
+  `echo_ack`, 50 ms after a numbered key's echo, places the cursor where it is.
 - **The cursor** is shown, and doesn't blink, for about a blink after each diff: while a person
   types or a program writes it stays where the eye follows it, and left alone it blinks again.
   The browser's own caret, which the terminal's box has because it is editable for an IME, is
