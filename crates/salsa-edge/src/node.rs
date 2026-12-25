@@ -43,10 +43,10 @@ use crate::outage::{End, Settings, Status, View};
 /// How often the node looks at what the view's age means, once the view is within
 /// [`TICK_QUIET`] of meaning something new, and for as long as it does.
 const TICK: Duration = Duration::from_millis(250);
-/// How often it looks while the view is fresh and nothing is fenced, frozen or ending: the view
-/// can't reach T in less than T less its age, so until it is this near, a look this far apart
-/// misses nothing. The dev fault, which ages the view at once, rings for a look.
-const TICK_QUIET: Duration = Duration::from_secs(1);
+/// The longest it goes between looks while the view is fresh and nothing is fenced, frozen or
+/// ending: the view can't reach T in less than T less its age, so a look that far off (two
+/// ticks short) misses nothing. The dev fault, which ages the view at once, rings for a look.
+const TICK_QUIET: Duration = Duration::from_secs(5);
 /// A tick this late means the process didn't run: it decides nothing.
 const TICK_LATE: Duration = Duration::from_secs(1);
 /// The SWP error code of a refused launch, resume or join.
@@ -186,18 +186,20 @@ struct Acted {
 }
 
 /// Acts on the view's age, until shutdown: a look every [`TICK`] while the view is near T or
-/// past it (or anything is fenced, frozen or ending), and every [`TICK_QUIET`] while it is
-/// fresh, when no look could find anything.
+/// past it (or anything is fenced, frozen or ending), and while it is fresh, when no look
+/// could find anything, as far apart as the view is from T, [`TICK_QUIET`] at most.
 async fn run(state: AppState) {
     let mut last_tick = boottime();
     let mut acted = Acted::default();
     loop {
-        let quiet = !(acted.fenced || acted.frozen || acted.ending)
-            && state
-                .node
-                .quiet_for()
-                .is_some_and(|left| left > TICK_QUIET + TICK);
-        let wait = if quiet { TICK_QUIET } else { TICK };
+        // Nothing acted on and the view `left` from meaning anything new: the next look can be
+        // that far off, two ticks short, and [`TICK_QUIET`] at most.
+        let wait = match state.node.quiet_for() {
+            Some(left) if !(acted.fenced || acted.frozen || acted.ending) => {
+                left.saturating_sub(TICK * 2).clamp(TICK, TICK_QUIET)
+            }
+            _ => TICK,
+        };
         tokio::select! {
             () = state.shutdown.cancelled() => return,
             () = tokio::time::sleep(wait) => {}

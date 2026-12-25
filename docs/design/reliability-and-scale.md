@@ -414,7 +414,17 @@ word, two seconds later than a lane that read every 100 ms. The store is still r
 second, which proves it readable and bounds what a lost watch could cost. A store whose files
 can't be watched, any store after a reading that failed, and a Postgres store are looked at
 every 100 ms, as they always were. The node acts on the view's age every 250 ms once it is
-within a second or so of T, and once a second while it is fresh. From that age: at T (`[outage] stale_after_s`, 5 min) the node is fenced, and
+near T, and while it is fresh as far apart as the view is from T, five seconds at most.
+
+The lane's sight of every commit serves the store's other readers too, on a SQLite store: the
+clients' events, the vault's entries from other nodes and the sandbox targets' rows are read when
+a commit lands, which is the only time they can have changed, and every ten seconds besides;
+they were read every second. One thing waits longer for it: a vault change this node couldn't
+put in the store is tried again at the next commit or within ten seconds, not within one. What
+the clock decides is not read this way: the access sweep and the login sweep (a sign-in's
+expiry) and the approvals a page waits on are read every second, as before, and a sandbox
+target's lifetime has a timer of its own. On Postgres, and wherever the change counter can't be
+asked, every reader ticks as it did. From that age: at T (`[outage] stale_after_s`, 5 min) the node is fenced, and
 refuses launches, resumes and joins; `locking = "fail_closed"` freezes input at T (the adapters'
 `Lock`) and refuses agents' calls, and ends every session at 2T; the lease (`lease_s`, 4 h) ends
 them whatever the locking. `locking` is one setting for the server, and the lease one for all of

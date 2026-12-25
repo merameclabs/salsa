@@ -444,6 +444,9 @@ export class SwpConnection {
   #pings = new Map<number, number>();
   #pingNonce = 0;
   #srtt: number | null = null;
+  /** When the last round-trip probe went, and how one is sent while probes run. */
+  #probedAt = 0;
+  #probe: (() => void) | null = null;
   /** The last `Pointer`'s number in this attachment (0 before one), and its
    * buttons, which make the next one with no wheel motion. */
   #pointerSeq = 0;
@@ -1515,6 +1518,9 @@ export class SwpConnection {
         break;
       case 'Ping':
         this.#send({ type: 'Pong', nonce: message.nonce });
+        // The client's own probe goes with its answer when one is nearly due: one packet for
+        // the server to wake for each heartbeat, not two.
+        if (performance.now() - this.#probedAt >= RTT_PROBE_MS * 0.75) this.#probe?.();
         break;
       case 'Pong':
         this.#pong(message.nonce);
@@ -1736,11 +1742,17 @@ export class SwpConnection {
     clearInterval(this.#rttTimer);
     const probe = () => {
       this.#pingNonce += 1;
-      this.#pings.set(this.#pingNonce, performance.now());
+      this.#probedAt = performance.now();
+      this.#pings.set(this.#pingNonce, this.#probedAt);
       this.#send({ type: 'Ping', nonce: this.#pingNonce });
     };
+    this.#probe = probe;
     probe();
-    this.#rttTimer = setInterval(probe, RTT_PROBE_MS);
+    // The timer's probe goes only when none went with an answer to the server's `Ping`
+    // (above): a server whose heartbeat is slower than the probes, or off.
+    this.#rttTimer = setInterval(() => {
+      if (performance.now() - this.#probedAt >= RTT_PROBE_MS - 50) probe();
+    }, RTT_PROBE_MS);
   }
 
   /** A `Pong` for one of the client's pings: a round-trip sample. */

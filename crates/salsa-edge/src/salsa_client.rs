@@ -1047,34 +1047,23 @@ async fn tell(state: AppState, node: String, body: serde_json::Value) {
 
 /// Reads the clients' events every [`WATCH_EVERY`], from the newest at its start, and acts on
 /// each in order ([`Clients::apply`]): one read a tick, whatever this node's links, until
-/// shutdown. A tick at which a SQLite store's change counter hasn't moved since the last read
-/// ([`crate::db::Watch::version`]) reads nothing: no event was written.
+/// shutdown. Where the store's commits are seen as they land ([`crate::db::Db::looks`]) it reads
+/// at a commit, which is the only time an event can be new, and every ten periods besides.
 pub(crate) async fn watch(state: AppState) {
-    let mut tick = tokio::time::interval(WATCH_EVERY);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut looks = state.db.looks(WATCH_EVERY);
     let mut last: Option<i64> = None;
     let me = state.identity.name.clone();
-    // The store's change counter (a SQLite file's) at the last read that succeeded.
-    let watch = state.db.watch().await;
-    let mut read: Option<i64> = None;
     loop {
         tokio::select! {
             () = state.shutdown.cancelled() => return,
-            _ = tick.tick() => {}
+            () = looks.next() => {}
         }
         let Some(after) = last else {
             last = state.db.run(|s| s.client_events_last()).await.ok();
             continue;
         };
-        // A SQLite store that nothing was committed to since the last read has no new event
-        // (the counter is asked before the read, so a commit between the two is read again).
-        let version = watch.as_ref().and_then(crate::db::Watch::version);
-        if version.is_some() && version == read {
-            continue;
-        }
         match state.db.run(move |s| s.client_events_after(after)).await {
             Ok(events) => {
-                read = version;
                 for event in events {
                     last = Some(event.seq);
                     state.salsa_clients.apply(&me, &event);
