@@ -12,8 +12,16 @@ C="$GATE_DIR"
 # starts it, in namespaces of the check's own (start.py): its entrypoint and command as its user, on
 # a volume. The first-run line, /version, its health check, plain HTTP to the host alone, a stop by
 # SIGTERM within docker stop's grace, a clean start on the same volume, and an unwritable volume and
-# an https public URL without [tls] refused at the start. About 7 s.
+# an https public URL without [tls] refused at the start. And what the image carries of others'
+# work: LICENSE, NOTICE and THIRD-PARTY-NOTICES, and in licences/ the texts of every store path's
+# library and the CA certificates', each named with its source. About 7 s.
 check start --timeout 120 -- bash "$C/start.sh"
+
+# The quick start's tarball from the same binary (tools/quick-start/bundle.sh), as an artifact that
+# stands alone: the repository's LICENSE, NOTICE and THIRD-PARTY-NOTICES, and for the two GCC
+# libraries of its lib/ their licence texts in full and where their source is (tarball.sh). The
+# image's own are container.start's. About 3 s.
+check tarball --timeout 180 -- bash "$C/tarball.sh"
 
 # The guide's compose file is tools/container/compose.yaml and its Quadlet unit
 # tools/container/salsa.container, and its docker and podman run commands, the compose files and the

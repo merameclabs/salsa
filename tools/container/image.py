@@ -21,8 +21,12 @@ The image holds no distribution. Its two layers:
   (salsa's, 0700: a volume Docker makes starts as it is); /tmp. Salsa writes nothing outside the
   volume, so the container runs with a read-only root (`docker run --read-only`): TMPDIR is the
   state directory, for what takes a temporary file (`salsa recording export --format mp4`).
-  And /usr/share/doc/salsa/LICENSE and NOTICE, the repository's: Salsa's licence, and whose work
-  the binary and the image's libraries are.
+  And /usr/share/doc/salsa: LICENSE, NOTICE and THIRD-PARTY-NOTICES, the repository's (Salsa's
+  licence, whose work the binary and the image's libraries are, and the notices and licence
+  texts of every work the binary is built from), and licences/, the licence texts of the
+  libraries the store paths and the CA certificates are, with a README that says where each
+  one's source is (tools/notices/libraries.py, which refuses a store path whose library it has
+  no texts for: FILE too is in the Nix store).
 - the binary: SALSA without its debug info, as /usr/local/bin/salsa, with a RUNPATH of its Nix
   store directories alone.
 
@@ -60,10 +64,18 @@ UID = GID = 10001
 STATE = "var/lib/salsa"
 BIN = "usr/local/bin/salsa"
 PORT = 8443
-# Salsa's licence and its notice of the works of others, from the repository's root, in the image.
+# Salsa's licence and its notices of the works of others, from the repository's root, in the
+# image, and the directory there of the licence texts of the image's libraries.
 DOC = "usr/share/doc/salsa"
-NOTICES = ["LICENSE", "NOTICE"]
+NOTICES = ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"]
+LICENCES = "licences"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LIBRARIES = os.path.join(ROOT, "tools/notices/libraries.py")
+HOLDS = (
+    "This container image holds, beside the salsa binary (/usr/local/bin/salsa), the Nix store "
+    "paths below, each whole and as nixpkgs built it, and the CA certificates nixpkgs makes from "
+    "Mozilla's root store (/etc/ssl/certs/ca-certificates.crt)."
+)
 ARCHES = {"AArch64": "arm64", "Advanced Micro Devices X86-64": "amd64"}
 
 COMMAND = [
@@ -222,6 +234,21 @@ def main() -> None:
         closure = sorted(set(run("nix-store", "-qR", *roots).split()))
         with open(salsa, "rb") as f:
             binary = f.read()
+        # The licence texts of the libraries the closure and the CA certificates are, and where
+        # their source is: a store path with no texts stops the image here.
+        texts = os.path.join(tmp, LICENCES)
+        made = subprocess.run(
+            [sys.executable, "-I", LIBRARIES, "--out", texts, "--holds", HOLDS, *closure, a.ca_bundle],
+            capture_output=True,
+            text=True,
+        )
+        if made.returncode != 0:
+            die(f"the image's libraries have no licence texts to ship:\n{made.stderr.strip()}")
+        licences: dict[str, bytes] = {}
+        for folder, _, names in sorted(os.walk(texts)):
+            for name in sorted(names):
+                with open(os.path.join(folder, name), "rb") as f:
+                    licences[os.path.relpath(os.path.join(folder, name), texts)] = f.read()
 
     epoch = a.epoch
     base = Layer(epoch)
@@ -236,6 +263,8 @@ def main() -> None:
     for notice in NOTICES:
         with open(os.path.join(ROOT, notice), "rb") as f:
             base.file(f"{DOC}/{notice}", f.read())
+    for name, data in licences.items():
+        base.file(f"{DOC}/{LICENCES}/{name}", data)
     base.dir("tmp", 0o1777)
     base.dir(STATE, 0o700, UID, GID)
     base_tar = base.close()

@@ -24,3 +24,16 @@ check hack --timeout 120 -- python3 -I "$C/hack.py"
 # runs it. Its own tests first.
 check npm-licences.unit --timeout 60 -- python3 -m unittest discover -s "$C" -p 'test_*.py'
 check npm-licences --timeout 10 -- python3 -I "$C/npm-licences.py"
+
+# THIRD-PARTY-NOTICES, which every artifact carries: the notices and licence texts of every work
+# the server, the web client and salsa-client are built from. It is what tools/notices/generate.py
+# writes from Cargo.lock, web/package-lock.json and the packages' own licence files: a change to a
+# lockfile that isn't followed by `just notices` fails here, and so does a crate under a licence
+# the generator has no text for. Its own tests first. About 2 s.
+check notices.unit --timeout 60 -- python3 -m unittest discover -s "$REPO_ROOT/tools/notices" -p 'test_*.py'
+check notices --timeout 120 -- python3 -I "$REPO_ROOT/tools/notices/generate.py" --check
+
+# The libraries shipped beside the salsa binary (the image's store paths, the tarball's lib/):
+# licences/libraries.toml names the texts licences/ has, and nothing else is there. The bundlers
+# hold the artifacts to it (container.start, container.tarball).
+check notices.libraries --timeout 10 -- python3 -I "$REPO_ROOT/tools/notices/libraries.py" --check

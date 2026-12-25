@@ -760,9 +760,14 @@ sudo tar -xzf "salsa-linux-$(uname -m).tar.gz" -C /opt
 /opt/salsa/bin/salsa version
 ```
 
-`/opt/salsa/bin/salsa` finds its libraries in `/opt/salsa/lib`, beside it; `/opt/salsa/LICENSE` is
+`/opt/salsa/bin/salsa` finds its libraries in `/opt/salsa/lib`, beside it. `/opt/salsa/LICENSE` is
 Salsa's licence, and `/opt/salsa/NOTICE` names the works of others the binary and the two libraries
-carry (in the image, both are in `/usr/share/doc/salsa`). Then a user for it, its
+carry. `/opt/salsa/THIRD-PARTY-NOTICES` has the copyright notices and the licence texts of every
+work the binary is built from, and `/opt/salsa/licences/` the licences of the two libraries (GCC's:
+the GNU General Public License 3 with the GCC Runtime Library Exception), with a `README` that
+says where their source is. In the image, all of these are in `/usr/share/doc/salsa`, where
+`licences/` covers every library the image holds (glibc, GCC's runtime libraries, zlib, Libidn2,
+libunistring and the CA certificates). Keep them with the binary when you pass it on. Then a user for it, its
 state directory and its config (an empty one serves with none: [First run](#first-run) says what
 goes in it):
 
@@ -897,8 +902,8 @@ commit's hash, `salsa version` in each image names it.
 
 **The video codec, and a licensing note.** Salsa compiles libaom into the binary, for desktops
 as AV1 video. libaom is under the BSD 2-Clause licence with the Alliance for Open Media Patent
-License 1.0; both texts are in `NOTICE`. `just release`, `just image` and `just bundle` build no
-H.264 encoder or decoder.
+License 1.0; both texts are in `NOTICE` and in `THIRD-PARTY-NOTICES`. `just release`, `just image`
+and `just bundle` build no H.264 encoder or decoder.
 
 Salsa's own H.264 is a cargo feature, off by default. In the dev shell:
 
@@ -1115,7 +1120,9 @@ Salsa serves the client's builds from a directory the config names, as
 build there: a release build, stripped, that runs on any Linux with glibc 2.34 or newer (Ubuntu
 22.04, Debian 12, RHEL 9 and Amazon Linux 2023 on), with nothing of Nix's; and the Windows build,
 cross-built here (`just client-windows`), which runs on Windows 10, Server 2016 and newer with
-nothing installed.
+nothing installed. Beside the builds it puts `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES`: the
+client's licence, and the notices and licence texts of what it is built from. The server serves
+the builds alone, so give those three files to whoever you pass a build on to.
 
 ```toml
 [client]

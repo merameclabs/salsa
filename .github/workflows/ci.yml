@@ -1,6 +1,6 @@
 # What every pull request and every commit on main must pass: the quick bar of
 # docs/development.md (`just check`, `just test`, `just sdk-test`), `cargo deny`, the npm packages'
-# licences, and the workflows' own lint. The gate's deeper checks and the browser suite aren't run here.
+# licences, the third-party notices, and the workflows' own lint. The gate's deeper checks and the browser suite aren't run here.
 #
 # The commands are the justfile's, run in the flake's dev shell (.github/actions/dev-shell), so a
 # failure here is one `nix develop -c …` reproduces. Tools no build needs (actionlint, zizmor,
@@ -310,10 +310,38 @@ jobs:
         if: success() || failure()
         run: python3 -I checks/crates/npm-licences.py
 
+  # THIRD-PARTY-NOTICES, which every artifact carries, is what the lockfiles and the packages' own
+  # licence files give (tools/notices/generate.py), and licences/ has the texts
+  # licences/libraries.toml names (tools/notices/libraries.py): `crates.notices` and
+  # `crates.notices.libraries` of the gate. Cargo downloads the crates; nothing is built.
+  notices:
+    name: third-party notices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/dev-shell
+
+      - name: Its own tests
+        run: nix develop -c python3 -m unittest discover -s tools/notices -p 'test_*.py'
+
+      - name: The libraries' texts
+        if: success() || failure()
+        run: nix develop -c python3 -I tools/notices/libraries.py --check
+
+      - name: THIRD-PARTY-NOTICES is current
+        if: success() || failure()
+        run: nix develop -c bash -c 'just web-install && python3 -I tools/notices/generate.py --check'
+
   ok:
     name: ci ok
     if: always()
-    needs: [changes, rust-lint, rust-test, web, sdk-python, workflows, gate-map, npm-licences]
+    needs: [changes, rust-lint, rust-test, web, sdk-python, workflows, gate-map, npm-licences, notices]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

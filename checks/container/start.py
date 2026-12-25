@@ -5,8 +5,11 @@
 
 It needs no Docker and no root: it does what a runtime does with the image, in
 namespaces of its own (util-linux's unshare): it unpacks the file `docker load` takes (its
-manifest.json, then each layer in order), finds the repository's LICENSE and NOTICE in it
-(/usr/share/doc/salsa: Salsa's licence, and whose work the image carries), gives the container a
+manifest.json, then each layer in order), finds the repository's LICENSE, NOTICE and
+THIRD-PARTY-NOTICES in it (/usr/share/doc/salsa: Salsa's licence, whose work the image carries, and
+the notices and texts of what the binary is built from) and, in licences/ there, the licence texts
+of every library the image holds (each Nix store path and the CA certificates, named by its README
+with where its source is; each text the repository's), gives the container a
 network of its own (loopback, and
 a gateway), a volume at the image's state directory (made as Docker makes a named volume: the
 image's directory's mode), /proc and /dev, over a root it makes read-only, as the guide's
@@ -407,7 +410,7 @@ def main() -> None:
         # The image carries Salsa's licence and its notice of the works of others.
         t = time.monotonic()
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        for name in ("LICENSE", "NOTICE"):
+        for name in ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"):
             inside_image = os.path.join(root, "usr/share/doc/salsa", name)
             if not os.path.isfile(inside_image):
                 fail(f"the image has no /usr/share/doc/salsa/{name}")
@@ -415,7 +418,59 @@ def main() -> None:
                 with open(os.path.join(repo, name), "rb") as want:
                     if got.read() != want.read():
                         fail(f"the image's /usr/share/doc/salsa/{name} isn't the repository's")
-        step("LICENSE and NOTICE", t, "/usr/share/doc/salsa")
+        step("LICENSE, NOTICE and THIRD-PARTY-NOTICES", t, "/usr/share/doc/salsa")
+        # And the licence texts of its libraries: every store path it holds is named by
+        # licences/README, with a source, and each text beside it is the repository's, whole.
+        t = time.monotonic()
+        texts = os.path.join(root, "usr/share/doc/salsa/licences")
+        try:
+            with open(os.path.join(texts, "README")) as f:
+                readme = f.read()
+        except OSError:
+            fail("the image has no /usr/share/doc/salsa/licences/README")
+        stores = sorted(os.listdir(os.path.join(root, "nix/store")))
+        if not stores:
+            fail("the image holds no Nix store path")
+        for store in stores:
+            if f"Built as: /nix/store/{store}\n" not in readme:
+                fail(f"the image holds /nix/store/{store}, which its licences/README doesn't name")
+        if "nss-cacert-" not in readme:
+            fail("the image's licences/README doesn't name the CA certificates")
+        if readme.count("\n  Source: https://") < 6 or "github.com/NixOS/nixpkgs/tree/" not in readme:
+            fail("the image's licences/README doesn't say where each library's source is")
+        shipped = sorted(
+            os.path.relpath(os.path.join(folder, name), texts)
+            for folder, _, names in os.walk(texts)
+            for name in names
+            if (folder, name) != (texts, "README")
+        )
+        for name in shipped:
+            with open(os.path.join(texts, name), "rb") as got:
+                try:
+                    with open(os.path.join(repo, "licences", name), "rb") as want:
+                        if got.read() != want.read():
+                            fail(f"the image's licences/{name} isn't the repository's")
+                except OSError:
+                    fail(f"the image's licences/{name} isn't one of the repository's texts")
+        # The licences the image's libraries are under, each in full: GPL 3 and the GCC Runtime
+        # Library Exception, LGPL 2.1 (glibc), LGPL 3 and GPL 2 (libidn2), MPL 2.0, zlib's.
+        marks = {
+            "GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007": "END OF TERMS AND CONDITIONS",
+            "GCC RUNTIME LIBRARY EXCEPTION Version 3.1, 31 March 2009": "Target Code",
+            "GNU LESSER GENERAL PUBLIC LICENSE Version 2.1, February 1999": "END OF TERMS AND CONDITIONS",
+            "GNU LESSER GENERAL PUBLIC LICENSE Version 3, 29 June 2007": "Combined Works",
+            "GNU GENERAL PUBLIC LICENSE Version 2, June 1991": "END OF TERMS AND CONDITIONS",
+            "Mozilla Public License Version 2.0": "Exhibit B",
+            "This software is provided 'as-is'": "Jean-loup Gailly",
+        }
+        whole = []
+        for name in shipped:
+            with open(os.path.join(texts, name), errors="replace") as f:
+                whole.append(" ".join(f.read().split()))
+        for head, tail in marks.items():
+            if not any(head in text and tail in text for text in whole):
+                fail(f"no text of the image's licences/ is the whole of: {head}")
+        step("licences", t, f"{len(stores)} store paths named, {len(shipped)} texts")
         with open(os.path.join(scratch, "config.json"), "w") as f:
             json.dump(config, f)
         # Root of a user namespace of its own, with mount, network and pid namespaces: what a

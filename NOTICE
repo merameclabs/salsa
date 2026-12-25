@@ -8,6 +8,14 @@ which is in the file named beside it. The Rust and npm dependencies that are not
 listed, with their licences, by Cargo.lock and web/package-lock.json; `cargo deny check` holds
 the crates to the licences deny.toml allows, and checks/crates/npm-licences.py the npm packages.
 
+What Salsa ships carries the texts with it. THIRD-PARTY-NOTICES has, for the salsa binary, the web
+client inside it and salsa-client, every work each is built from (the crates, the npm packages, the
+libraries named below and Rust's standard library) with its copyright notices and its licence in
+full; tools/notices/generate.py writes it from the lockfiles and the works' own licence files. The
+container image, the quick start's tarball and the client's downloads each hold it, with LICENSE
+and this file. The image and the tarball also hold licences/: the licences, in full, of the
+libraries shipped beside the binary, and where the source of each is (see "Beside the binary").
+
 Vendored Rust crates (vendor/, each with a SALSA.md that says what was changed)
 
 - ironrdp-graphics 0.11.0, by Devolutions (the IronRDP project). MIT OR Apache-2.0.
@@ -40,6 +48,11 @@ them. Each one's licence is in its crate's directory, in cargo's registry, at th
   recordings' video. The libaom-sys crate (0.18.1) builds it
   from the source it carries (vendor/LICENSE and vendor/PATENTS there). Both texts are at the end
   of this file, and in vendor/salsa-aom/LICENSE-libaom and vendor/salsa-aom/PATENTS-libaom.
+  libaom's source has code of others that its library is built from, each with its licence
+  beside it there (vendor/third_party/): fastfeat (copyright (c) 2006, 2008 Edward Rosten,
+  BSD-3-Clause), vector (copyright (c) 2016 Peter Goldsborough, MIT), x86inc (copyright (C)
+  2005-2012 x264 project, ISC; x86_64 only) and Highway (copyright (c) The Highway Project
+  Authors, BSD-3-Clause).
 - OpenH264 2.7.0, copyright (c) 2013 Cisco Systems. BSD-2-Clause. The H.264 decoder and
   encoder, only in a build with the `h264` cargo feature, which no shipped build has.
   openh264-sys2 0.9.10: upstream/LICENSE
@@ -64,17 +77,42 @@ them. Each one's licence is in its crate's directory, in cargo's registry, at th
   from Ghostty's pkg/: simdutf 5.2.8 (Apache-2.0 OR MIT) and Highway 1.2.0 (copyright Google
   LLC, Apache-2.0 OR BSD-3-Clause).
 - zlib 1.3.2, copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler. Zlib. The dev shell's
-  (nixpkgs'), linked statically.
+  (nixpkgs'), linked statically. licences/zlib-1.3.2/LICENSE
+- Rust's standard library 1.99.1 and the crates it links (MIT OR Apache-2.0, and Unicode-3.0 for
+  its Unicode tables), in every program. web/packages/client/third-party/rust-1.99.1/
+- In salsa-client for Windows alone, which Zig 0.15.2 links (`just client-windows`): what Zig
+  builds into a Windows program from its own sources. The mingw-w64 runtime (copyright (c) 2009
+  - 2013 by the mingw-w64 project; ZPL-2.1, with parts in the public domain and under BSD
+  licences), LLVM's libunwind (Apache-2.0 WITH LLVM-exception) and Zig's compiler-rt (MIT).
+  licences/zig-0.15.2/, web/packages/client/third-party/zig-0.15.2-LICENSE
 
 Beside the binary
 
-- The quick start's tarball (tools/quick-start/bundle.sh) holds the libstdc++.so.6 and
-  libgcc_s.so.1 the binary was linked with, from GCC as nixpkgs builds it. GPL-3.0-or-later
-  with the GCC Runtime Library Exception 3.1.
+These are whole libraries, shipped as files of their own and not Salsa's work. licences/ in this
+repository has each one's licence texts, from its own release, and licences/libraries.toml the
+release each was built from; an artifact carries, in a licences/ directory of its own, the texts
+of the libraries it holds and a README that names, for each, the Nix store path it was built as,
+its source release, and the nixpkgs commit and expression that built it
+(tools/notices/libraries.py, which refuses a library it has no texts for).
+
+- The quick start's tarball (tools/quick-start/bundle.sh) holds, in lib/, the libstdc++.so.6 and
+  libgcc_s.so.1 of the GCC that built the binary (16.2.0, as nixpkgs builds it), each unchanged
+  but for its RUNPATH. GPL-3.0-or-later with the GCC Runtime Library Exception 3.1.
+  licences/gcc-16.2.0/COPYING3, licences/gcc-16.2.0/COPYING.RUNTIME
 - The container image (tools/container/image.py) holds the Nix store paths the binary loads
-  its libraries from, with what they need in turn: the GNU C Library (LGPL-2.1-or-later), the
-  same two GCC libraries, zlib, libidn2 and libunistring (each LGPL-3.0-or-later OR
-  GPL-2.0-or-later), and nixpkgs' CA certificates (Mozilla's, MPL-2.0).
+  its libraries from, with what they need in turn, each whole:
+  - the GNU C Library 2.44. LGPL-2.1-or-later, with the parts under other licences that its
+    LICENSES file lists. licences/glibc-2.44/
+  - GCC 16.2.0's runtime libraries, all of its `lib` output: libgcc_s, libstdc++, libgomp,
+    libatomic, libitm and libssp (GPL-3.0-or-later with the GCC Runtime Library Exception 3.1),
+    libquadmath on x86_64 (LGPL-2.1-or-later), and the sanitizers' runtimes (Apache-2.0 WITH
+    LLVM-exception, with parts under NCSA OR MIT). licences/gcc-16.2.0/
+  - zlib 1.3.2. Zlib. licences/zlib-1.3.2/
+  - Libidn2 2.3.8 and GNU libunistring 1.4.2, which glibc loads for international domain
+    names. Each LGPL-3.0-or-later OR GPL-2.0-or-later. licences/libidn2-2.3.8/,
+    licences/libunistring-1.4.2/
+  - nixpkgs' CA certificates, made from the certdata.txt of Mozilla's NSS 3.131.1. MPL-2.0.
+    licences/nss-3.131.1/COPYING
 
 In the web client
 

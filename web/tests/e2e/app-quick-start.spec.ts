@@ -30,7 +30,7 @@
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import type { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -202,10 +202,21 @@ test("the README's quick start, followed as written: one command, the first admi
   const mode = (file: string) => statSync(path.join(home, '.salsa', file)).mode & 0o777;
   expect(mode('.')).toBe(0o700);
   expect(mode('salsa.log')).toBe(0o600);
-  // The download carries Salsa's licence and its notice of the works of others: the repository's.
-  for (const file of ['LICENSE', 'NOTICE']) {
+  // The download carries Salsa's licence and its notices of the works of others: the repository's.
+  for (const file of ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES']) {
     const installed = readFileSync(path.join(home, '.salsa', file), 'utf8');
     expect(installed, `~/.salsa/${file}`).toBe(readFileSync(path.join(ROOT, file), 'utf8'));
+  }
+  // And the licences of the two libraries of lib/, in full, with where their source is.
+  const texts = path.join(home, '.salsa/licences');
+  expect(readFileSync(path.join(texts, 'README'), 'utf8')).toMatch(/Built as: \/nix\/store\/\S+-gcc-[0-9.]+-lib\n[^]*\n {2}Source: https:\/\//);
+  const gcc = readdirSync(texts).filter((name) => name.startsWith('gcc-'));
+  expect(gcc).toHaveLength(1);
+  const [version = ''] = gcc;
+  for (const file of ['COPYING3', 'COPYING.RUNTIME']) {
+    expect(readFileSync(path.join(texts, version, file), 'utf8'), `~/.salsa/licences/${version}/${file}`).toBe(
+      readFileSync(path.join(ROOT, 'licences', version, file), 'utf8'),
+    );
   }
 
   // The browser on another computer, which trusts nothing it was given and refuses certificate

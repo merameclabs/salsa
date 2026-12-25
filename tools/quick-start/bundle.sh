@@ -8,8 +8,11 @@
 #   the distributions' own (/lib/ld-linux-aarch64.so.1, /lib64/ld-linux-x86-64.so.2) and whose
 #   RUNPATH is $ORIGIN/../lib; and salsa/lib/, the libstdc++.so.6 and libgcc_s.so.1 it was linked
 #   with (from its RUNPATH), with the same RUNPATH. So it needs only the host's glibc, 2.39 or newer
-#   (what the Nix store's glibc built it to ask for), and nothing of Nix's. And salsa/LICENSE and
-#   salsa/NOTICE, the repository's: Salsa's licence, and whose work the binary and salsa/lib/ carry.
+#   (what the Nix store's glibc built it to ask for), and nothing of Nix's. And salsa/LICENSE,
+#   salsa/NOTICE and salsa/THIRD-PARTY-NOTICES, the repository's (Salsa's licence, whose work the
+#   binary and salsa/lib/ carry, and the notices and licence texts of every work the binary is built
+#   from), and salsa/licences/: the licence texts of the two libraries of salsa/lib/, with a README
+#   that says where their source is (tools/notices/libraries.py).
 # - SHA256SUMS: the tarball's sha256, as sha256sum writes it.
 # - quick-start.sh: tools/quick-start/quick-start.sh, with BASE as the place it downloads from
 #   (default: the repository's newest release on GitHub, where the files are published).
@@ -50,6 +53,7 @@ mkdir -p "$OUT/salsa/bin" "$OUT/salsa/lib"
 objcopy --strip-debug "$BIN" "$OUT/salsa/bin/salsa"
 # The C++ runtime it was linked with, found through its own RUNPATH.
 runpath=$(readelf -d "$BIN" | sed -n 's/.*(RUNPATH).*\[\(.*\)\]$/\1/p')
+stores=()
 for lib in libstdc++.so.6 libgcc_s.so.1; do
   found=""
   IFS=: read -ra dirs <<<"$runpath"
@@ -58,6 +62,7 @@ for lib in libstdc++.so.6 libgcc_s.so.1; do
   done
   [[ -n $found ]] || die "$lib isn't in $BIN's RUNPATH ($runpath)"
   cp -L "$found" "$OUT/salsa/lib/$lib"
+  stores+=("$(readlink -f "$found")")
   chmod 0644 "$OUT/salsa/lib/$lib"
   patchelf --set-rpath '$ORIGIN' "$OUT/salsa/lib/$lib"
 done
@@ -68,8 +73,13 @@ if readelf -d -l "$OUT/salsa/bin/salsa" "$OUT/salsa/lib/"* | grep -q /nix/store;
 fi
 
 # The licence the binary is under, and the notice of the works of others it carries.
-cp "$HERE/../../LICENSE" "$HERE/../../NOTICE" "$OUT/salsa/"
-chmod 0644 "$OUT/salsa/LICENSE" "$OUT/salsa/NOTICE"
+cp "$HERE/../../LICENSE" "$HERE/../../NOTICE" "$HERE/../../THIRD-PARTY-NOTICES" "$OUT/salsa/"
+chmod 0644 "$OUT/salsa/LICENSE" "$OUT/salsa/NOTICE" "$OUT/salsa/THIRD-PARTY-NOTICES"
+# The two libraries' own licences, in full, and where their source is: they are GCC's, which asks
+# for both with every copy. A library the texts aren't of stops the bundle.
+python3 -I "$HERE/../notices/libraries.py" --out "$OUT/salsa/licences" --holds \
+  "This bundle holds, in lib/ beside the salsa binary (bin/salsa), two files of the GCC runtime libraries below: libstdc++.so.6 and libgcc_s.so.1. Each is the file nixpkgs built but for its RUNPATH, which is set to \$ORIGIN (patchelf --set-rpath '\$ORIGIN') so that it is loaded from this directory and not from a Nix store." \
+  "${stores[@]}" >/dev/null || die "the libraries of salsa/lib have no licence texts to ship"
 
 tarball=salsa-linux-$arch.tar.gz
 tar -C "$OUT" --owner=0 --group=0 --numeric-owner -czf "$OUT/$tarball" salsa
