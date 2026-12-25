@@ -38,6 +38,12 @@
 //!   person typing is sent the video's bytes alone (an exact part for each key was seven times
 //!   them), a blinking cursor's tile stays the video's, and the text beside it comes exact all
 //!   the same.
+//! - **A small change comes as it is:** `salsa frame` sends a key's glyph or a moved caret
+//!   itself, with no access unit of it ([`FromFrame::Direct`], while it is told the viewer
+//!   takes parts: [`ToFrame::Direct`]); the hub passes it on at once
+//!   ([`HubTask::exact_direct`]). An access unit that codes there afterwards makes the place
+//!   stale as any does; one of an older picture than the part, which was being coded as the
+//!   part was made, shows what was there before, and the place is asked for at once.
 //! - **An answer that crossed an access unit:** a part that touches what an access unit coded
 //!   since the ask is not sent (the page would draw a picture older than the video's over it),
 //!   and stays stale.
@@ -68,6 +74,16 @@ const MAX_BUDGET: u32 = 256 * 1024;
 /// What an access unit coded is asked for once no access unit coded it again for this long:
 /// over a cursor's half blink (600 ms as terminals have it), and a slow typist's key.
 const STILL_FOR: Duration = Duration::from_millis(700);
+/// And for this long where the access unit coded [`BIG`] pixels or more (a window uncovered, a
+/// page turned, a key frame): no caret blinks that wide, and a key typed goes to the viewer as
+/// it is with no access unit ([`FromFrame::Direct`]).
+const STILL_BIG: Duration = Duration::from_millis(250);
+/// 256 × 256 pixels.
+const BIG: u32 = 256 * 256;
+/// The screen moves ([`MOVING_BPS`]) by its access units of this long.
+const MOVING_WINDOW: Duration = Duration::from_millis(250);
+/// The most direct parts remembered ([`ExactState::direct`]).
+const MAX_DIRECT: usize = 64;
 /// The screen moves while its access units with new content of the last [`BUSY_WINDOW`] come
 /// to this rate or more: over a typist's keys and a cursor's blink, under a drag's or a
 /// scroll's. Nothing is asked for meanwhile: a window dragged about uncovers and covers the
@@ -77,6 +93,14 @@ const STILL_FOR: Duration = Duration::from_millis(700);
 const MOVING_BPS: u64 = 64_000;
 /// More stale rects than this are the whole picture.
 const MAX_STALE: usize = 256;
+
+/// How long what an access unit coded in `rect` is left alone before it is asked for.
+fn still(rect: Rect) -> Duration {
+    match u32::from(rect.width) * u32::from(rect.height) >= BIG {
+        true => STILL_BIG,
+        false => STILL_FOR,
+    }
+}
 
 /// What the page doesn't show exactly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -147,6 +171,14 @@ pub(crate) struct ExactState {
     held_since: Option<Instant>,
     /// (when, bytes) of the native rung's access units of the last [`BUSY_WINDOW`].
     recent: VecDeque<(Instant, usize)>,
+    /// What the viewer was sent as it is, with no access unit ([`FromFrame::Direct`]): each
+    /// rect and its display frame, until an access unit codes there.
+    direct: VecDeque<(Rect, u64)>,
+    /// The direct parts sent since the ask that is out: its answer's parts there are older.
+    direct_since: Vec<Rect>,
+    /// Direct parts sent, and their bytes, for the dev stats.
+    direct_parts: u64,
+    direct_bytes: u64,
     ids: u64,
     /// For the dev stats.
     asks: u64,
@@ -158,10 +190,26 @@ pub(crate) struct ExactState {
 impl HubTask {
     /// An access unit of the native rung goes to its viewers: what it codes is no longer exact
     /// on the page, and the screen isn't still.
-    pub(super) fn exact_frame(&mut self, coded: Option<&[Rect]>, refine: bool, bytes: usize) {
+    pub(super) fn exact_frame(
+        &mut self,
+        coded: Option<&[Rect]>,
+        refine: bool,
+        bytes: usize,
+        source: u64,
+    ) {
         let e = &mut self.video.exact;
         e.settled = false;
         let now = Instant::now();
+        // Where it codes over what the viewer was sent as it is, the viewer shows the video's
+        // again. An access unit of an older picture than that part shows what was there
+        // before: that is asked for at once, not once it has been left alone.
+        let covers = |r: &Rect| coded.is_none_or(|c| Stale::Rects(c.to_vec()).touches(*r));
+        let older: Vec<Rect> = (e.direct.iter())
+            .filter(|(r, at)| source < *at && covers(r))
+            .map(|d| d.0)
+            .collect();
+        e.direct.retain(|(r, _)| !covers(r));
+        let older = Stale::Rects(older);
         e.last_frame = Some(now);
         while (e.recent.front()).is_some_and(|&(at, _)| now >= at + BUSY_WINDOW) {
             e.recent.pop_front();
@@ -178,12 +226,12 @@ impl HubTask {
                 None => e.sent.clear(),
             }
         }
-        e.fresh.retain(|f| f.1 + STILL_FOR > now);
+        e.fresh.retain(|f| f.1 + still(f.0) > now);
         match coded {
             // A refinement sharpens what is still: it is no change of the screen's.
             _ if refine => {}
             Some(rects) if e.fresh.len() + rects.len() <= MAX_STALE => {
-                for r in rects {
+                for r in rects.iter().filter(|r| !older.touches(**r)) {
                     match e.fresh.iter_mut().find(|f| f.0 == *r) {
                         Some(f) => f.1 = now,
                         None => e.fresh.push((*r, now)),
@@ -207,6 +255,62 @@ impl HubTask {
         // A new stream's encoder knows nothing of the viewer.
         (e.told, e.held_since) = (None, None);
         e.sent.clear();
+        e.direct.clear();
+        e.direct_since.clear();
+        // And `salsa frame` sends nothing as it is until that encoder is told.
+        if let Some(display) = self.session.display.as_ref() {
+            display.frame(ToFrame::Direct { on: false });
+        }
+    }
+
+    /// `salsa frame` sent a small change as it is ([`FromFrame::Direct`]): its parts go to the
+    /// viewer at once. With nobody to take them (the viewer went as they were made), they are
+    /// stale for whoever is next: `salsa encode` was told that they went.
+    pub(super) async fn exact_direct(&mut self, source: u64, parts: Vec<(Rect, Vec<u8>)>) {
+        let viewer = self.exact_viewer();
+        let e = &mut self.video.exact;
+        let rects: Vec<Rect> = parts.iter().map(|p| p.0).collect();
+        let Some(id) = viewer else {
+            e.stale.add(Some(&rects));
+            return;
+        };
+        let mut messages = Vec::with_capacity(parts.len());
+        for (rect, data) in parts {
+            if data.is_empty() {
+                e.stale.add(Some(&[rect]));
+                continue;
+            }
+            e.direct_parts += 1;
+            e.direct_bytes += data.len() as u64;
+            e.direct.push_back((rect, source));
+            if e.asked.is_some() {
+                e.direct_since.push(rect);
+            }
+            let swp = SwpExact {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                data,
+                fresh: true,
+            };
+            messages.push((VIDEO, VideoMessage::Exact(swp).encode()));
+        }
+        while e.direct.len() > MAX_DIRECT {
+            e.direct.pop_front();
+        }
+        if !messages.is_empty() {
+            let bytes: usize = messages.iter().map(|(_, m)| m.len()).sum();
+            self.exact_counts(bytes as u64);
+            self.send_desktop(&id, messages).await;
+        }
+    }
+
+    /// The viewer is sent `bytes` of exact parts: the rate control counts them on its link.
+    fn exact_counts(&mut self, bytes: u64) {
+        if let Some(rate) = self.video.rate.as_mut() {
+            rate.also(bytes, Instant::now());
+        }
     }
 
     /// `salsa encode` says the native rung's picture is settled (the dev stats show it).
@@ -244,7 +348,9 @@ impl HubTask {
 
     /// Whether the screen moves ([`MOVING_BPS`]).
     fn exact_moving(&self, now: Instant) -> bool {
-        self.exact_content_bps(now) >= MOVING_BPS
+        let recent = (self.video.exact.recent.iter()).filter(|(at, _)| now < *at + MOVING_WINDOW);
+        let bytes: u64 = recent.map(|&(_, bytes)| bytes as u64).sum();
+        bytes * 8000 / MOVING_WINDOW.as_millis() as u64 >= MOVING_BPS
     }
 
     /// When the hub next has something to do for the exact parts on its own: an ask whose time
@@ -276,17 +382,21 @@ impl HubTask {
     /// will have been.
     fn exact_ripe(&self, now: Instant) -> Result<(), Instant> {
         let e = &self.video.exact;
-        let still = STILL_FOR;
-        if let Some(at) = e.fresh_all.map(|t| t + still).filter(|at| *at > now) {
+        if let Some(at) = e.fresh_all.map(|t| t + STILL_BIG).filter(|at| *at > now) {
             return Err(at);
         }
-        let changing = |r: &Rect| (e.fresh.iter()).find(|f| f.0 == *r && f.1 + still > now);
+        let changing = |r: &Rect| (e.fresh.iter()).find(|f| f.0 == *r && f.1 + still(f.0) > now);
         match &e.stale {
             Stale::All => Ok(()),
-            Stale::Rects(rects) => match rects.iter().filter_map(changing).map(|f| f.1).min() {
-                Some(first) if rects.iter().all(|r| changing(r).is_some()) => Err(first + still),
-                _ => Ok(()),
-            },
+            Stale::Rects(rects) => {
+                let first = (rects.iter().filter_map(changing))
+                    .map(|f| f.1 + still(f.0))
+                    .min();
+                match first {
+                    Some(first) if rects.iter().all(|r| changing(r).is_some()) => Err(first),
+                    _ => Ok(()),
+                }
+            }
         }
     }
 
@@ -303,10 +413,19 @@ impl HubTask {
         if !self.video.rungs[Rung::Native.index()].started {
             return;
         }
+        // (The encoder first when it starts, `salsa frame` first when it ends: a part that goes
+        // as it is with an encoder that codes it too is two pictures of one change, and right;
+        // one that neither sends is none.)
+        if !on {
+            display.frame(ToFrame::Direct { on });
+        }
         display.encode(ToEncode::Exact {
             rung: Rung::Native,
             on,
         });
+        if on {
+            display.frame(ToFrame::Direct { on });
+        }
         let e = &mut self.video.exact;
         e.told = Some(on);
         if on {
@@ -379,8 +498,9 @@ impl HubTask {
         e.asks += 1;
         e.next = None;
         // What is still changing is avoided, and stays stale: it is as if coded since the ask.
-        e.fresh.retain(|f| f.1 + STILL_FOR > now);
+        e.fresh.retain(|f| f.1 + still(f.0) > now);
         let avoid: Vec<Rect> = e.fresh.iter().map(|f| f.0).collect();
+        e.direct_since.clear();
         let mut since = Stale::none();
         since.add(Some(&avoid));
         e.asked = Some((e.ids, since));
@@ -432,8 +552,16 @@ impl HubTask {
                 width: rect.width,
                 height: rect.height,
                 data,
+                fresh: false,
             };
             if viewer.is_none() || since.touches(rect) || swp.data.is_empty() {
+                stale.add(Some(&[rect]));
+                self.video.exact.crossed += 1;
+                continue;
+            }
+            // (Older than a part that went as it was: the viewer has that. A tile's run holds
+            // more than the part, so it is asked for again.)
+            if Stale::Rects(self.video.exact.direct_since.clone()).touches(rect) {
                 stale.add(Some(&[rect]));
                 self.video.exact.crossed += 1;
                 continue;
@@ -451,6 +579,7 @@ impl HubTask {
         if let Some(id) = viewer
             && !messages.is_empty()
         {
+            self.exact_counts(sent);
             self.send_desktop(&id, messages).await;
         }
         self.exact_ask();
@@ -482,6 +611,7 @@ impl HubTask {
                 Stale::All => serde_json::json!("all"),
                 Stale::Rects(r) => serde_json::json!(r.len()),
             },
+            "direct": {"parts": e.direct_parts, "bytes": e.direct_bytes},
             "asks": e.asks,
             "parts": e.parts,
             "bytes": e.bytes,

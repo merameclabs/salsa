@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 pub mod audit;
 pub mod checkpoint;
+pub mod direct;
 pub mod exact;
 pub mod greying;
 pub mod h264;
@@ -153,6 +154,7 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
     let mut encode_open = true;
     let mut model = Model::default();
     let mut offer = Offer::default();
+    let mut direct = direct::Direct::default();
     // The newest frame composed, and when (an observation's frame and age).
     let mut composed: (u64, Option<Instant>) = (0, None);
     let mut stills = still::StillStats::default();
@@ -224,6 +226,7 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
             m = from_edge.recv() => match m {
                 Some(Ok((ToFrame::Display(batch), _))) => {
                     let mut done = None;
+                    let mut directs = Vec::new();
                     for payload in &batch {
                         let m = match DisplayMessage::decode(payload) {
                             Ok(m) => m,
@@ -236,13 +239,29 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                             done = Some(frame);
                         }
                         match model.apply(&m) {
-                            Ok(Some(ready)) => offer.ready(ready, model.take_damage()),
+                            Ok(Some(ready)) => {
+                                let damage = model.take_damage();
+                                // A small change of a still screen goes to the viewer as it is.
+                                let parts = (model.picture())
+                                    .filter(|_| !ready.whole && !model.half_drawn())
+                                    .and_then(|p| direct.parts(p, &damage, offer.idle(), Instant::now()));
+                                match parts {
+                                    Some(parts) => {
+                                        directs.push(FromFrame::Direct { source: ready.frame, parts });
+                                        offer.ready_quiet(ready, damage);
+                                    }
+                                    None => offer.ready(ready, damage),
+                                }
+                            }
                             Ok(None) => {}
                             Err(e) => {
                                 tracing::error!(rule = e.rule, detail = %e.detail, "bad display stream");
                                 return Err(Fatal::Reported);
                             }
                         }
+                    }
+                    for m in directs {
+                        edge.send(&m).await?;
                     }
                     offer.offer(&model, &picture).await.map_err(|e| Fatal::Other(e.to_string()))?;
                     // The batch's frames are composed: the RDP adapter acks them,
@@ -354,6 +373,7 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                     }
                     edge.send(&FromFrame::Observation(answer)).await?;
                 }
+                Some(Ok((ToFrame::Direct { on }, _))) => direct.set(on),
                 Some(Ok((ToFrame::Exact { id, rects, avoid, budget }, _))) => {
                     // In the loop, as a still is. Nothing of a picture half drawn.
                     let (parts, left) = match model.picture().filter(|_| !model.half_drawn()) {

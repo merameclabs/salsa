@@ -3913,12 +3913,14 @@ mod tests {
         // codec: AuditSample::Size.codec (15). A picture that can't be xrdp's own screen:
         // FromFrame::Desktop (16).
         // ToFrame::Exact and FromFrame::Exact: a still screen's pixels for the video's viewer (17).
-        assert_eq!(frame::FRAME_IPC_VERSION, 17);
+        // ToFrame::Direct and FromFrame::Direct: a small change as it is (18).
+        assert_eq!(frame::FRAME_IPC_VERSION, 18);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
         // Frame.coded and FromEncode::Settled. ToEncode::Exact and ToEncode::Sharpen (9).
         assert_eq!(encode::ENCODE_IPC_VERSION, 9);
-        assert_eq!(picture::PICTURE_IPC_VERSION, 1);
+        // FrameToEncode::Quiet (2).
+        assert_eq!(picture::PICTURE_IPC_VERSION, 2);
         assert_eq!(MAX_FDS, 4);
         // The dialer's channel gained ToDialer::Egress, and the egress is new.
         // ToDialer::BindAddress.

@@ -24,6 +24,8 @@ struct Pending {
     /// The output's size when the damage was made. Rects made for another size mean nothing: a
     /// `Layout` can resize the output, and back, while a picture is in flight.
     size: (u16, u16),
+    /// Of the damage, what was sent to the viewer as it is ([`crate::direct`]).
+    quiet: Vec<Rect>,
 }
 
 /// The offering side of the picture channel.
@@ -67,6 +69,26 @@ impl Offer {
             .map_or(0, |(_, w, h)| u64::from(*w) * u64::from(*h) * 4 / 1024)
     }
 
+    /// Whether nothing waits for `salsa encode` or is with it, and a picture has gone to it.
+    pub fn idle(&self) -> bool {
+        !self.closed
+            && !self.in_flight
+            && self.pending.is_none()
+            && !self.blank
+            && self.memfd.is_some()
+    }
+
+    /// A picture is ready whose `damage` the viewer was sent as it is: `salsa encode` is told
+    /// so with it. Only of an offer that is [`Offer::idle`].
+    pub fn ready_quiet(&mut self, ready: Ready, damage: Vec<Rect>) {
+        self.pending = Some(Pending {
+            source: ready.frame,
+            quiet: damage.clone(),
+            damage: Damage(damage),
+            size: ready.size,
+        });
+    }
+
     /// A picture is ready: `damage` changed since the last one (all of it when `ready.whole`).
     pub fn ready(&mut self, ready: Ready, mut damage: Vec<Rect>) {
         if let Some(p) = &mut self.pending
@@ -91,6 +113,7 @@ impl Offer {
             source: ready.frame,
             damage: Damage(damage),
             size: ready.size,
+            quiet: Vec::new(),
         });
     }
 
@@ -140,15 +163,20 @@ impl Offer {
         // The damage's rects count only in the output's size they were made for: a `Layout`
         // since the pending picture's `FrameEnd` leaves another size's, which could reach past
         // this output. Then the picture goes whole, as into a new memfd.
-        let damage = if !self.blank && pending.size == size {
-            pending.damage.0
+        let (damage, quiet) = if !self.blank && pending.size == size {
+            (pending.damage.0, pending.quiet)
         } else {
-            vec![surface.rect()]
+            (vec![surface.rect()], Vec::new())
         };
         self.blank = false;
         let (file, ..) = self.memfd.as_ref().expect("made above");
         for rect in &damage {
             write_rect(file, surface, *rect).map_err(OfferError::Memfd)?;
+        }
+        if !quiet.is_empty()
+            && let Err(e) = socket.send(&FrameToEncode::Quiet { rects: quiet }).await
+        {
+            return self.lost(e);
         }
         let picture = FrameToEncode::Picture {
             source: pending.source,

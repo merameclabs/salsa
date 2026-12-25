@@ -3042,6 +3042,10 @@ impl HubTask {
                 self.exact_made(id, parts, left).await;
                 return None;
             }
+            Event::Frame(FromFrame::Direct { source, parts }) => {
+                self.exact_direct(source, parts).await;
+                return None;
+            }
             Event::Frame(FromFrame::Greyed { inks }) => {
                 self.tell_agent(AgentEvent::Greyed(inks));
                 return None;

@@ -105,7 +105,7 @@ fn plain(picture: &Surface, tile: Rect) -> bool {
 }
 
 /// The rect of the picture as a PNG: 8 bits, RGB.
-fn png(picture: &Surface, rect: Rect) -> Option<Vec<u8>> {
+pub(crate) fn png(picture: &Surface, rect: Rect) -> Option<Vec<u8>> {
     let stride = usize::from(picture.width) * 4;
     let mut rgb = Vec::with_capacity(usize::from(rect.width) * usize::from(rect.height) * 3);
     for y in rect.y..rect.y + rect.height {

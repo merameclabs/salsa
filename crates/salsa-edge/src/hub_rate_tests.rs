@@ -300,6 +300,82 @@ fn a_key_frame_is_not_a_slow_link() {
     );
 }
 
+/// A still screen's few bytes, then one large access unit (a new stream's key frame, a window
+/// uncovered), on a link of 1 Mbit/s a quarter of a second round: the large one queues behind
+/// nothing but itself, and the time it took says what the link carries. The target comes down
+/// to that, not to the trickle before it.
+#[test]
+fn a_burst_after_a_still_screen_cuts_to_what_the_link_carried() {
+    let (cap, one_way) = (1_000_000u64, 125_000u64);
+    let t0 = Instant::now();
+    let mut rate = RateControl::new(t0);
+    let mut link_free_us = 0u64;
+    // (due µs, frame, at_us)
+    let mut feedback: VecDeque<(u64, u64, u64)> = VecDeque::new();
+    let mut frame = 0u64;
+    for now_us in (0..6_000_000u64).step_by(500) {
+        let now = t0 + Duration::from_micros(now_us);
+        while feedback.front().is_some_and(|&(due, ..)| due <= now_us) {
+            let (_, f, at_us) = feedback.pop_front().unwrap();
+            rate.received(1, f, Some(at_us), None, now);
+        }
+        // 15 a second of 400 bytes; at 3 s, one of 30,000.
+        if now_us.is_multiple_of(66_500) && !rate.congested(1, now) {
+            frame += 1;
+            let bytes = if now_us == 66_500 * 45 { 30_000 } else { 400 };
+            rate.sent((1, true), frame, 0, bytes, now);
+            link_free_us = link_free_us.max(now_us) + bytes * 8 * 1_000_000 / cap;
+            let arrive = link_free_us + one_way;
+            feedback.push_back((arrive + one_way, frame, arrive + 7_000_000));
+        }
+    }
+    assert!(rate.decreases >= 1, "the burst queued: {:?}", rate.json());
+    let target = rate.target();
+    assert!(
+        (700_000..=1_000_000).contains(&target),
+        "{target} bps on 1 Mbps: {:?}",
+        rate.json()
+    );
+}
+
+/// The same still screen, and 40,000 bytes of its picture sent as they are (exact parts, which
+/// no `VideoReceived` answers): the access units queue behind them, and the cut counts them as
+/// what the link carried, not the access units alone.
+#[test]
+fn what_else_the_link_carried_counts_at_a_cut() {
+    let (cap, one_way) = (1_000_000u64, 125_000u64);
+    let t0 = Instant::now();
+    let mut rate = RateControl::new(t0);
+    let mut link_free_us = 0u64;
+    let mut feedback: VecDeque<(u64, u64, u64)> = VecDeque::new();
+    let mut frame = 0u64;
+    for now_us in (0..6_000_000u64).step_by(500) {
+        let now = t0 + Duration::from_micros(now_us);
+        while feedback.front().is_some_and(|&(due, ..)| due <= now_us) {
+            let (_, f, at_us) = feedback.pop_front().unwrap();
+            rate.received(1, f, Some(at_us), None, now);
+        }
+        if now_us == 3_000_000 {
+            rate.also(40_000, now);
+            link_free_us = link_free_us.max(now_us) + 40_000 * 8 * 1_000_000 / cap;
+        }
+        if now_us.is_multiple_of(66_500) && !rate.congested(1, now) {
+            frame += 1;
+            rate.sent((1, true), frame, 0, 400, now);
+            link_free_us = link_free_us.max(now_us) + 400 * 8 * 1_000_000 / cap;
+            let arrive = link_free_us + one_way;
+            feedback.push_back((arrive + one_way, frame, arrive + 7_000_000));
+        }
+    }
+    assert!(rate.decreases >= 1, "the parts queued: {:?}", rate.json());
+    let target = rate.target();
+    assert!(
+        (450_000..=1_000_000).contains(&target),
+        "{target} bps on 1 Mbps: {:?}",
+        rate.json()
+    );
+}
+
 /// A link with room for the encoder's whole stream never lowers it: the encoder isn't told.
 #[test]
 fn a_fast_link_leaves_the_rule_alone() {
