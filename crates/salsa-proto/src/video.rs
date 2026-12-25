@@ -125,6 +125,10 @@ pub struct Exact {
     pub height: u16,
     /// Tag 5: a PNG of that size, 8 bits, RGB, non-empty.
     pub data: Vec<u8>,
+    /// Tag 6, when true: the part shows what the screen changed to (a small change sent as it
+    /// is, with no `VideoFrame` of it), not the stream's own picture made exact. A client counts
+    /// its drawing as a picture presented, as it does a `VideoFrame` that is no refinement.
+    pub fresh: bool,
 }
 
 impl std::fmt::Debug for Exact {
@@ -135,6 +139,7 @@ impl std::fmt::Debug for Exact {
             .field("width", &self.width)
             .field("height", &self.height)
             .field("data_len", &self.data.len())
+            .field("fresh", &self.fresh)
             .finish()
     }
 }
@@ -301,6 +306,9 @@ impl VideoMessage {
                     .uint(3, e.width.into())
                     .uint(4, e.height.into())
                     .bytes(5, &e.data);
+                if e.fresh {
+                    w.bool(6, true);
+                }
             }
             Self::Still(s) => {
                 w.uint(1, s.source)
@@ -444,6 +452,7 @@ impl VideoMessage {
             msg_type::EXACT => {
                 let (mut x, mut y, mut width, mut height, mut data) =
                     (None, None, None, None, None);
+                let mut fresh = None;
                 let place = |raw: &[u8]| -> Result<u16, DecodeError> {
                     u16::try_from(message::uint(raw)?)
                         .ok()
@@ -463,6 +472,7 @@ impl VideoMessage {
                             }
                             message::bytes(raw)
                         })?,
+                        6 => put(&mut fresh, raw, message::bool)?,
                         _ => {}
                     }
                 }
@@ -472,6 +482,7 @@ impl VideoMessage {
                     width: required(width)?,
                     height: required(height)?,
                     data: required(data)?,
+                    fresh: fresh.unwrap_or(false),
                 }))
             }
             _ => Err(DecodeError::UnknownMessageType),
@@ -747,6 +758,33 @@ mod tests {
             );
         }
         assert_eq!(VideoColor::parse("bt709-full"), Some(VideoColor::Bt709Full));
+    }
+
+    #[test]
+    fn an_exact_says_fresh_in_tag_6_and_only_when_it_is() {
+        let exact = |fresh| Exact {
+            x: 8,
+            y: 16,
+            width: 4,
+            height: 11,
+            data: vec![0x89, 0x50],
+            fresh,
+        };
+        let (plain, fresh) = (
+            VideoMessage::Exact(exact(false)).encode(),
+            VideoMessage::Exact(exact(true)).encode(),
+        );
+        // One that isn't fresh is the message a client that knows no tag 6 was always sent.
+        assert!(fresh.len() > plain.len());
+        assert_eq!(fresh[..plain.len()], plain[..]);
+        assert_eq!(
+            VideoMessage::decode(&plain),
+            Ok(VideoMessage::Exact(exact(false)))
+        );
+        assert_eq!(
+            VideoMessage::decode(&fresh),
+            Ok(VideoMessage::Exact(exact(true)))
+        );
     }
 
     #[test]

@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::Message;
 
-/// The `salsa frame` ⇄ `salsa encode` channel's version.
-pub const PICTURE_IPC_VERSION: u32 = 1;
+/// The `salsa frame` ⇄ `salsa encode` channel's version. Version 2 added
+/// [`FrameToEncode::Quiet`].
+pub const PICTURE_IPC_VERSION: u32 = 2;
 
 /// The most rects one `Picture` names: more become their bounding box.
 pub const MAX_DAMAGE_RECTS: usize = 64;
@@ -68,6 +69,10 @@ pub enum FrameToEncode {
     /// after a `Geometry`): 1..=[`MAX_DAMAGE_RECTS`] rects. `source` is the newest display
     /// `FrameEnd.frame` in it.
     Picture { source: u64, damage: Vec<Rect> },
+    /// Of the next `Picture`'s damage, these rects are sent to the video's viewer as they are
+    /// ([`crate::frame::FromFrame::Direct`]): a stream whose viewer takes exact parts doesn't
+    /// code them for their own sake. At most [`MAX_DAMAGE_RECTS`].
+    Quiet { rects: Vec<Rect> },
 }
 
 /// `salsa encode` → `salsa frame`.
@@ -81,7 +86,7 @@ impl Message for FrameToEncode {
     fn fds(&self) -> usize {
         match self {
             Self::Geometry { .. } => 1,
-            Self::Picture { .. } => 0,
+            Self::Picture { .. } | Self::Quiet { .. } => 0,
         }
     }
 }

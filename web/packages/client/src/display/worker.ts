@@ -470,6 +470,7 @@ function draw(frame: VideoFrame, expected: number): void {
 
 /** Draws the `Exact` parts whose turn has come, in order, then the frames that waited for them. */
 function drawExacts(): void {
+  let fresh = false;
   for (let e = exacts[0]; e !== undefined && lastDrawn >= e.after && (e.bitmap !== null || e.failed); e = exacts[0]) {
     exacts.shift();
     if (e.bitmap === null) continue;
@@ -482,9 +483,13 @@ function drawExacts(): void {
     if (fits && presenting && !wholeDue && canvas !== undefined && context !== null && e.bitmap.width === width && e.bitmap.height === height) {
       context.drawImage(e.bitmap, x, y);
       exactDrawn += 1;
+      fresh ||= e.exact.fresh === true;
     }
     e.bitmap.close();
   }
+  // A change of the screen that came as it is, with no frame of it: the picture after the last
+  // frame drawn, presented now.
+  if (fresh) post({ type: 'present', frame: lastDrawn, at: now(), refine: false, key: false });
   if (heldFrames.length === 0) return;
   const held = heldFrames;
   heldFrames = [];

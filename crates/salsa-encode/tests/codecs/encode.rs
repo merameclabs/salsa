@@ -256,6 +256,15 @@ impl Running {
     }
 
     /// Offers a picture and waits for `Taken`.
+    /// [`Running::picture`], of which the viewer was sent `quiet` as it is.
+    async fn picture_quiet(&self, source: u64, damage: Vec<Rect>, quiet: Vec<Rect>) {
+        self.frame
+            .send(&FrameToEncode::Quiet { rects: quiet })
+            .await
+            .unwrap();
+        self.picture(source, damage).await;
+    }
+
     async fn picture(&self, source: u64, damage: Vec<Rect>) {
         self.frame
             .send(&FrameToEncode::Picture { source, damage })
@@ -1956,6 +1965,109 @@ async fn every_block_shows_the_picture_as_it_is_now() {
         e.send(ToEncode::Input).await;
         e.picture(n, rects).await;
     }
+}
+
+/// A change that went to the viewer as it is (`Quiet`) makes no access unit, and no later one
+/// shows the reference's old picture of it: an access unit that codes beside it, so that what
+/// it says it codes covers the change, codes the change too; one that codes elsewhere says
+/// nothing of it. A viewer that draws what each access unit codes, over the exact parts it was
+/// sent, shows the picture.
+#[tokio::test(start_paused = true)]
+async fn a_change_sent_as_it_is_is_coded_only_where_an_access_unit_shows_it() {
+    if CODEC != VideoCodec::Av1 {
+        return;
+    }
+    let (w, h) = (640u16, 368u16);
+    let e = start_native().await;
+    e.send(ToEncode::Exact {
+        rung: Rung::Native,
+        on: true,
+    })
+    .await;
+    let mut px = vec![0u8; usize::from(w) * usize::from(h) * 4];
+    for p in px.as_chunks_mut::<4>().0 {
+        p.copy_from_slice(&[40, 40, 40, 255]);
+    }
+    let fd = memfd(&px, sealed());
+    e.geometry(w, h, &fd).await;
+    e.picture(1, whole(w, h)).await;
+    let mut decoder = Decoder::new();
+    let mut shown: Option<Decoded> = None;
+    // The access units of the next `ms`, decoded: what each said it codes.
+    let mut take = async |ms: u64, shown: &mut Option<Decoded>| {
+        let mut coded = Vec::new();
+        while let Some((m, _)) = e.recv(Some(Instant::now() + Duration::from_millis(ms))).await {
+            if let FromEncode::Frame { data, coded: c, .. } = m {
+                *shown = decoder.decode(&data).unwrap().or(shown.take());
+                coded.push(c);
+            }
+        }
+        coded
+    };
+    assert_eq!(take(500, &mut shown).await.len(), 1, "the key frame");
+    let fill = |px: &mut Vec<u8>, r: Rect, v: u8| {
+        for y in r.y..r.y + r.height {
+            for x in r.x..r.x + r.width {
+                let at = (usize::from(y) * usize::from(w) + usize::from(x)) * 4;
+                px[at..at + 3].copy_from_slice(&[v, v, v]);
+            }
+        }
+    };
+    let rect = |x, y| Rect {
+        x,
+        y,
+        width: 16,
+        height: 16,
+    };
+    let luma = |p: &Decoded, r: Rect| p.y[(usize::from(r.y) + 8) * p.width + usize::from(r.x) + 8];
+    // A glyph, sent to the viewer as it is: no access unit.
+    let glyph = rect(96, 64);
+    fill(&mut px, glyph, 250);
+    fd_write(&fd, &px);
+    e.picture_quiet(2, vec![glyph], vec![glyph]).await;
+    assert!(take(500, &mut shown).await.is_empty(), "nothing to code");
+    assert!(luma(shown.as_ref().unwrap(), glyph) < 100, "the reference has the old picture");
+    // A change far from it: its access unit says nothing of the glyph, which the viewer keeps.
+    let far = rect(480, 288);
+    fill(&mut px, far, 250);
+    fd_write(&fd, &px);
+    e.send(ToEncode::Input).await;
+    e.picture(3, vec![far]).await;
+    let coded = take(40, &mut shown).await;
+    assert_eq!(coded.len(), 1);
+    let touches = |c: &Option<Vec<Rect>>, r: Rect| {
+        c.as_ref().is_none_or(|c| {
+            c.iter().any(|c| {
+                c.x < r.x + r.width && r.x < c.x + c.width && c.y < r.y + r.height && r.y < c.y + c.height
+            })
+        })
+    };
+    assert!(!touches(&coded[0], glyph), "{:?}", coded[0]);
+    assert!(touches(&coded[0], far));
+    // A change beside it: what its access unit codes covers the glyph, and it codes the glyph.
+    let beside = rect(112, 64);
+    fill(&mut px, beside, 250);
+    fd_write(&fd, &px);
+    e.send(ToEncode::Input).await;
+    e.picture(4, vec![beside]).await;
+    let coded = take(40, &mut shown).await;
+    assert_eq!(coded.len(), 1);
+    assert!(touches(&coded[0], glyph), "{:?}", coded[0]);
+    let p = shown.as_ref().unwrap();
+    assert!(luma(p, glyph) > 200 && luma(p, beside) > 200, "{} {}", luma(p, glyph), luma(p, beside));
+    // And a glyph that the viewer no longer takes as it is, is the stream's to show.
+    let last = rect(320, 160);
+    fill(&mut px, last, 250);
+    fd_write(&fd, &px);
+    e.picture_quiet(5, vec![last], vec![last]).await;
+    assert!(take(200, &mut shown).await.is_empty());
+    e.send(ToEncode::Exact {
+        rung: Rung::Native,
+        on: false,
+    })
+    .await;
+    assert!(!take(500, &mut shown).await.is_empty());
+    assert!(luma(shown.as_ref().unwrap(), last) > 200);
 }
 
 /// A video in a window, as the bench's motion scene shows one: bands of colour that move by a

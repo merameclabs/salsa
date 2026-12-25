@@ -25,8 +25,9 @@ alive "$TEXT" || fail "the xterm of text didn't start"
 video_toml dev-vnc "$V_PORT" >"$W/salsa.toml"
 salsa_start --config "$W/salsa.toml"
 
-# compare DIR FROM: every part in DIR numbered FROM or later is the X screen's pixels at its
-# place; prints the pixels they cover together (each place once).
+# compare DIR FROM: the parts in DIR numbered FROM or later, drawn in their order, show the X
+# screen's pixels at every place they cover; prints the pixels they cover together (each place
+# once).
 compare() {
   xwd_file V "$W/screen.rgb" >/dev/null
   local f
@@ -41,6 +42,11 @@ screen = open(sys.argv[1], "rb").read()
 W, H = 1024, 768
 assert len(screen) == W * H * 3, len(screen)
 covered = set()
+# The parts in the order they came: a later one is drawn over an earlier one, as the page draws
+# them (a small change of the still screen comes as it is, and the next change at its place
+# after it), so each place is judged by what the last part there left.
+shown = bytearray(W * H * 3)
+parts = []
 for name in sorted(os.listdir(sys.argv[2])):
     if not name.endswith(".png"):
         continue
@@ -51,8 +57,13 @@ for name in sorted(os.listdir(sys.argv[2])):
     assert len(part) == w * h * 3, f"{name}: {len(part)} bytes"
     for row in range(h):
         at = ((y + row) * W + x) * 3
-        if part[row * w * 3:(row + 1) * w * 3] != screen[at:at + w * 3]:
-            sys.exit(f"{name}: row {row} isn't the X screen's")
+        shown[at:at + w * 3] = part[row * w * 3:(row + 1) * w * 3]
+    parts.append((name, x, y, w, h))
+for name, x, y, w, h in parts:
+    for row in range(h):
+        at = ((y + row) * W + x) * 3
+        if shown[at:at + w * 3] != screen[at:at + w * 3]:
+            sys.exit(f"{name}: row {row} isn't the X screen's, with the parts after it drawn")
     covered.update((x + i, y + j) for j in range(0, h, 16) for i in range(0, w, 16))
 print(len(covered) * 256)
 PY

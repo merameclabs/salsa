@@ -294,13 +294,20 @@ fn video_json(m: &VideoMessage) -> Value {
             }
             v
         }
-        VideoMessage::Exact(e) => json!({
-            "x": e.x,
-            "y": e.y,
-            "width": e.width,
-            "height": e.height,
-            "data": hex(&e.data),
-        }),
+        VideoMessage::Exact(e) => {
+            let mut v = json!({
+                "x": e.x,
+                "y": e.y,
+                "width": e.width,
+                "height": e.height,
+                "data": hex(&e.data),
+            });
+            // When it says so.
+            if e.fresh {
+                v["fresh"] = json!(true);
+            }
+            v
+        }
         VideoMessage::Still(s) => json!({
             "source": s.source,
             "width": s.width,

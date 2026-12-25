@@ -21,7 +21,17 @@
 //!   the last sample) brings the target down to [`DECREASE`] × the incoming rate (or × the target,
 //!   before there is a rate), never up, and at most once per [`DECREASE_GAP`] or twice the least
 //!   round trip (the edge's own: the base delay holds the clocks' offset): the queue built before
-//!   the cut drains after it, and isn't counted twice.
+//!   the cut drains after it, and isn't counted twice. The incoming rate alone can't say what
+//!   a link carries when the screen was still before it queued: its window then holds a
+//!   trickle, or nothing (and the rate is that of the last time the screen moved), and a 1
+//!   Mbit/s link's target fell to the least, 150 kbit/s, at each key frame and each window
+//!   uncovered. So the cut is from **what the link showed** when that is more: an access unit
+//!   that waited `q` in the queue crossed the bottleneck with everything the viewer was sent in
+//!   the time `w` before it (the link keeps their order), so the link carried those bytes in
+//!   `w + q` at most, for any `w` up to [`RATE_WINDOW`]; the most of those rates, kept for
+//!   [`RATE_WINDOW`]. Everything counts there: the access units, and the parts of the picture
+//!   sent as they are ([`RateControl::also`]), which no `VideoReceived` answers and which
+//!   queue the access units behind them.
 //! - **Underuse:** a smoothed queue delay under [`NORMAL`] lets the target grow by [`GROWTH`] a
 //!   second, to no more than [`HEADROOM`] × the incoming rate × the encoder's pace (a still
 //!   screen's few bytes don't raise it without bound), nor [`MAX_BPS`]. Between the two it holds.
@@ -260,6 +270,12 @@ pub(crate) struct RateControl {
     /// was over [`OVERUSE`], of the last [`DELIVERED_FOR`]: what the link carried when it was
     /// the limit.
     delivered: VecDeque<(Instant, u32)>,
+    /// (edge time, bits a second) of what a queued access unit last showed the link carries
+    /// ([`RateControl::shows`]), for [`RATE_WINDOW`].
+    shown: Option<(Instant, u32)>,
+    /// (edge time, bytes) of everything the viewer was sent on the link, access units and the
+    /// rest ([`RateControl::also`]), the newest [`MAX_SENT`] of the last [`BASE_WINDOW`].
+    sends: VecDeque<(Instant, u64)>,
 }
 
 impl RateControl {
@@ -291,7 +307,39 @@ impl RateControl {
             page_late: 0,
             over_since: None,
             delivered: VecDeque::new(),
+            shown: None,
+            sends: VecDeque::new(),
         }
+    }
+
+    /// The viewer was sent `bytes` at `now`: an access unit's ([`RateControl::sent`]), or
+    /// bytes that are none (a part of the picture as it is), which cross the same link and
+    /// which no `VideoReceived` answers.
+    pub(crate) fn also(&mut self, bytes: u64, now: Instant) {
+        trim(&mut self.sends, now, BASE_WINDOW);
+        if self.sends.len() == MAX_SENT {
+            self.sends.pop_front();
+        }
+        self.sends.push_back((now, bytes));
+    }
+
+    /// What an access unit sent at `at`, which waited `queue` µs in the link's queue, shows the
+    /// link carries: the most, over each stretch before it of [`RATE_WINDOW`] at most, of the
+    /// bytes the viewer was sent in the stretch (the access unit's own with them) over the
+    /// stretch and the wait.
+    fn shows(&self, at: Instant, queue: u64) -> Option<u32> {
+        let mut bytes = 0u64;
+        let mut most = None;
+        for &(t, b) in self.sends.iter().rev().skip_while(|&&(t, _)| t > at) {
+            let stretch = at.duration_since(t);
+            if stretch > RATE_WINDOW {
+                break;
+            }
+            bytes += b;
+            let us = stretch.as_micros() as u64 + queue;
+            most = most.max(Some(bytes.saturating_mul(8_000_000) / us.max(1)));
+        }
+        most.map(|rate| rate.min(u64::from(MAX_BPS)) as u32)
     }
 
     /// The target, if the encoder should hear it: it moved [`REPORT_STEP`] or more from what it
@@ -341,6 +389,7 @@ impl RateControl {
             self.in_flight -= old.bytes;
         }
         self.in_flight += bytes;
+        self.also(bytes, now);
         self.sent.push_back(Sent {
             frame,
             layer,
@@ -414,6 +463,13 @@ impl RateControl {
             .expect("pushed");
         let queue = delay - base;
         let before = self.queue_us;
+        if queue >= OVERUSE.as_micros() as i64
+            && let Some(rate) = self.shows(sent.at, queue as u64)
+        {
+            self.shown = Some((now, rate));
+        } else if self.shown.is_some_and(|(at, _)| now >= at + RATE_WINDOW) {
+            self.shown = None;
+        }
         let smoothed = before.map_or(queue as f64, |q| q + SMOOTHING * (queue as f64 - q));
         self.queue_us = Some(smoothed);
         trim(&mut self.queue_ms, now, STATS_WINDOW);
@@ -456,7 +512,7 @@ impl RateControl {
         self.over_since = over.then(|| self.over_since.unwrap_or(now));
         // What arrives while the link queues is what the link carries.
         trim(&mut self.delivered, now, DELIVERED_FOR);
-        if over && let Some(rate) = self.incoming {
+        if over && let Some(rate) = self.carried() {
             match self.delivered.back_mut() {
                 Some((at, most)) if now < *at + Duration::from_secs(1) => *most = rate.max(*most),
                 _ => self.delivered.push_back((now, rate)),
@@ -474,7 +530,7 @@ impl RateControl {
             let trip = self.min_trip().expect("pushed above");
             let gap = DECREASE_GAP.max(2 * trip.min(Duration::from_secs(1)));
             if self.last_decrease.is_none_or(|t| now >= t + gap) {
-                let from = self.incoming.unwrap_or(self.target);
+                let from = self.carried().unwrap_or(self.target);
                 let cut = (DECREASE * f64::from(from)) as u32;
                 self.target = cut.min(self.target).clamp(MIN_BPS, MAX_BPS);
                 self.last_decrease = Some(now);
@@ -492,6 +548,12 @@ impl RateControl {
             self.target = (grown.min(ceiling) as u32).clamp(MIN_BPS, MAX_BPS);
         }
         self.last_update = Some(now);
+    }
+
+    /// What the link is seen to carry while it queues: the incoming rate, or what a queued
+    /// access unit just showed, whichever is more.
+    fn carried(&self) -> Option<u32> {
+        self.incoming.max(self.shown.map(|(_, rate)| rate))
     }
 
     /// The link's measured rate: the median of what arrived a second while its queue was
