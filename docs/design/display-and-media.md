@@ -685,9 +685,9 @@ input away from encoder state.
 > - **What the hub does:** it keeps what the native rung's viewer doesn't show exactly (what
 >   was coded since it last did; everything after a key frame), and asks `salsa frame` for
 >   those parts of its picture (`ToFrame::Exact`) as soon as they have been left alone for
->   700 ms, whatever the rest of the screen does: a key typed, or a cursor's blink, is no exact
->   part of its own (an exact part for every key made typing seven times the video's bytes),
->   and the text beside a blinking cursor comes exact all the same. (A refinement's access
+>   700 ms (250 ms where an access unit coded 256 × 256 pixels or more: a window uncovered, a
+>   page turned, a key frame), whatever the rest of the screen does: a cursor's blink is no
+>   exact part of its own, and the text beside a blinking cursor comes exact all the same. (A refinement's access
 >   units don't count: the screen didn't change.) `salsa frame` answers with PNGs of the rows
 >   of 64 × 64 tiles they touch, leaving out a tile of more than 1,024 colours: a
 >   photograph's, which a PNG doesn't shrink and the video shows as well as a person sees. A
@@ -715,6 +715,28 @@ input away from encoder state.
 >   cost: until its parts come, a still screen shows the quantizer its last content was coded
 >   at, not a refinement's; and a photograph begins to sharpen 700 ms after it stops changing,
 >   not 100 ms.
+> - **A small change goes as it is** (`salsa-frame`'s `direct.rs`): a key's glyph, a caret that
+>   moved, a tooltip. Left to the video it was two pictures of one change, an access unit and,
+>   700 ms on, the exact part over it: a person typing was sent half as many bytes again as
+>   through a gateway that sends lossless images, and read soft letters meanwhile. While the
+>   viewer takes exact parts (`ToFrame::Direct`), `salsa frame` sends such a frame's own rects
+>   as PNGs at the frame's end (`FromFrame::Direct`, before its `Done`), the hub passes them
+>   on at once, and `salsa encode` is told with the picture that it needn't code them
+>   (`FrameToEncode::Quiet`). Small: at most 8 rects of 128 × 128 pixels together and 4 kB of
+>   PNG. Of a still screen: the last frame that went to the video ended 150 ms ago or more,
+>   and no picture waits for the encoder. And not a run of them: 8 such frames within half a
+>   second, or 8 kB of them within one, are something that plays (a spinner), and the video's.
+>   A caret's blink is neither, and goes as it is too: two parts of a hundred bytes in 1.2 s,
+>   where it was two access units, their refinement, and the page's receipts of them.
+>   - **The encoder's reference doesn't show such a change**, and a viewer draws what an
+>     access unit says it codes: so the encoder keeps those blocks (quiet ones, `shown.rs`),
+>     and an access unit whose coded parts would cover one codes it too (the change is then
+>     the video's there, and comes exact again as anything the video codes does). A key
+>     frame codes everything, and a viewer that no longer takes parts has them coded at once.
+>   - **Order:** the page draws parts and frames as they come. An access unit made of an older
+>     picture than a part, which codes over it, reaches the hub after the part (the encoder
+>     was coding as the frame ended): the hub knows each part's display frame and each access
+>     unit's, and asks for that place again at once.
 > - **Who gets it:** the one viewer on the native rung, over V, whose client says it takes them
 >   (`Hello.exact`), while its page is visible and the stream's picture is the surface's size.
 >   Watchers (the layered watch rung, whose encoder isn't told what to code), NVENC's and an

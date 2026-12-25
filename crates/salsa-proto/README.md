@@ -970,8 +970,10 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   colour is at half the resolution); once the stream's picture is settled, the server sends a
   client that said `Hello.exact` the screen's own pixels, a part at a time, where they are
   text, a window's furniture or a plain background (a part with a photograph's colours stays
-  the video's). It comes only on a stream whose picture is the surface's size, and never
-  before the stream's first key frame. It ends nothing: the decoder goes on from its own
+  the video's). A small change of a still screen (a key's glyph) comes as an `Exact` alone,
+  of the changed rect, with no `VideoFrame` of it: what the decoder shows there is then older
+  than the canvas, until a `VideoFrame` codes there. It comes only on a stream whose picture
+  is the surface's size, and never before the stream's first key frame. It ends nothing: the decoder goes on from its own
   picture, and a later `VideoFrame` is drawn over an `Exact` where it is `coded`, and nowhere
   else. A client draws an `Exact` after every `VideoFrame` that came before it and before every
   one that came after (whatever order their decoding ends in), and one that draws a

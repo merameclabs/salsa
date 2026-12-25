@@ -708,6 +708,18 @@ impl<B: Backend> Stream<B> {
     /// A picture: its damaged rects are read and converted, on every started rung. The caller
     /// then answers `Taken`.
     pub fn picture(&mut self, source: u64, damage: &[Rect]) -> Result<(), StreamError> {
+        self.picture_quiet(source, damage, &[])
+    }
+
+    /// [`Stream::picture`], of which the viewer was sent `quiet` as it is (`Quiet`, which came
+    /// before the `Picture`): the native rung's stream, while its viewer takes exact parts,
+    /// doesn't code those rects for their own sake.
+    pub fn picture_quiet(
+        &mut self,
+        source: u64,
+        damage: &[Rect],
+        quiet: &[Rect],
+    ) -> Result<(), StreamError> {
         let Some(memfd) = &self.memfd else {
             return Err(StreamError::Memfd("a Picture before any Geometry".into()));
         };
@@ -736,15 +748,23 @@ impl<B: Backend> Stream<B> {
         let mut upload_us = 0;
         for r in self.rungs.iter_mut().flatten() {
             let t = std::time::Instant::now();
-            r.picture
-                .as_mut()
-                .expect("a started rung has a picture after a Geometry")
-                .update(memfd, damage)?;
+            let picture =
+                (r.picture.as_mut()).expect("a started rung has a picture after a Geometry");
+            let code = match r.exact && r.rung == Rung::Native && !quiet.is_empty() {
+                true => picture.update_quiet(memfd, damage, quiet)?,
+                false => {
+                    picture.update(memfd, damage)?;
+                    true
+                }
+            };
             let us = t.elapsed().as_micros() as u64;
             r.convert_us += us;
             upload_us += us;
-            r.new_picture = true;
-            r.damaged += damaged;
+            // (Nothing to code of a change that went to the viewer as it is.)
+            if code {
+                r.new_picture = true;
+                r.damaged += damaged;
+            }
         }
         if self.rungs.iter().any(Option::is_some) {
             if self.uploads.len() == SAMPLES {
@@ -786,6 +806,10 @@ impl<B: Backend> Stream<B> {
         if let Some(r) = self.rungs[rung.index()].as_mut() {
             let was = std::mem::replace(&mut r.exact, on);
             if was && !on {
+                // What went to the viewer as it was is the stream's to show from now.
+                if r.picture.as_mut().is_some_and(|p| p.unquiet()) {
+                    r.new_picture = true;
+                }
                 r.sharpen(now);
             } else if on && !was {
                 // A refinement it started by itself waits for the edge's word too.

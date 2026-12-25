@@ -79,6 +79,11 @@ pub struct Shown {
     /// Per block: damaged since the last access unit that later ones refer to went out. What a
     /// content access unit has to code; the other changed blocks wait for refinement.
     fresh: Vec<bool>,
+    /// Per block: damaged, and the viewer was sent that change as it is
+    /// ([`salsa_ipc::picture::FrameToEncode::Quiet`]). The reference doesn't show it, and no
+    /// access unit codes it for its own sake; one that would show the block anew (it lies in
+    /// what the access unit codes, [`Shown::coded`]) codes it too ([`Shown::with_quiet`]).
+    quiet: Vec<bool>,
 }
 
 impl Shown {
@@ -93,6 +98,96 @@ impl Shown {
             down,
             changed: vec![true; across * down],
             fresh: vec![true; across * down],
+            quiet: vec![false; across * down],
+        }
+    }
+
+    /// The blocks `area` (picture pixels) touches, as (first column, first row, past the last
+    /// column, past the last row); none for an empty area.
+    fn blocks_of(&self, area: (u32, u32, u32, u32)) -> Option<(usize, usize, usize, usize)> {
+        let (x0, y0, x1, y1) = area;
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let (bx0, by0) = ((x0 / BLOCK) as usize, (y0 / BLOCK) as usize);
+        let bx1 = (x1.div_ceil(BLOCK) as usize).min(self.across);
+        let by1 = (y1.div_ceil(BLOCK) as usize).min(self.down);
+        Some((bx0, by0, bx1, by1))
+    }
+
+    /// The picture's `area` changed, and the viewer was sent the change as it is: its blocks
+    /// are quiet, but those an access unit has to code anyway (damaged since the last one).
+    pub fn quiet(&mut self, area: (u32, u32, u32, u32)) {
+        let Some((bx0, by0, bx1, by1)) = self.blocks_of(area) else {
+            return;
+        };
+        for by in by0..by1 {
+            for i in by * self.across + bx0..by * self.across + bx1 {
+                self.quiet[i] = !self.fresh[i];
+            }
+        }
+    }
+
+    /// The surface rects of a picture changed and went to the viewer as they are:
+    /// [`Shown::quiet`] of each one's area.
+    pub fn quiet_rects(&mut self, rects: &[salsa_ipc::picture::Rect]) {
+        for r in rects {
+            self.quiet(damage_area(&self.geometry, *r));
+        }
+    }
+
+    /// Every quiet block is to be coded after all (the viewer takes no exact parts any more):
+    /// whether there was one.
+    pub fn unquiet(&mut self) -> bool {
+        let mut any = false;
+        for i in 0..self.quiet.len() {
+            if std::mem::take(&mut self.quiet[i]) {
+                (self.fresh[i], self.changed[i], any) = (true, true, true);
+            }
+        }
+        any
+    }
+
+    /// `blocks` and the quiet blocks that an access unit coding them would show anew: those in
+    /// what it codes ([`Shown::coded`]: the superblocks of its blocks and a ring around them),
+    /// and so on from those. They are quiet no longer: damaged, for this access unit to code.
+    /// A viewer draws what an access unit codes, and would draw the reference's old picture
+    /// of a quiet block over the exact part it was sent.
+    pub fn with_quiet(&mut self, blocks: &[bool], most: usize) -> Vec<bool> {
+        let mut blocks = blocks.to_vec();
+        if !self.quiet.contains(&true) {
+            return blocks;
+        }
+        loop {
+            let coded = self.coded(&blocks, most);
+            let mut more = false;
+            for by in 0..self.down {
+                for bx in 0..self.across {
+                    let i = by * self.across + bx;
+                    if !self.quiet[i] {
+                        continue;
+                    }
+                    // The block, in picture pixels as the coded rects are.
+                    let (x0, y0) = (bx as u32 * BLOCK, by as u32 * BLOCK);
+                    let (x1, y1) = (x0 + BLOCK, y0 + BLOCK);
+                    let inside = coded.as_ref().is_none_or(|rects| {
+                        rects.iter().any(|r| {
+                            u32::from(r.x) < x1
+                                && x0 < r.right()
+                                && u32::from(r.y) < y1
+                                && y0 < r.bottom()
+                        })
+                    });
+                    if inside {
+                        (self.quiet[i], self.fresh[i], self.changed[i]) = (false, true, true);
+                        blocks[i] = true;
+                        more = true;
+                    }
+                }
+            }
+            if !more || coded.is_none() {
+                return blocks;
+            }
         }
     }
 
@@ -108,6 +203,7 @@ impl Shown {
         for by in by0..by1 {
             self.changed[by * self.across + bx0..by * self.across + bx1].fill(true);
             self.fresh[by * self.across + bx0..by * self.across + bx1].fill(true);
+            self.quiet[by * self.across + bx0..by * self.across + bx1].fill(false);
         }
     }
 
@@ -306,6 +402,7 @@ impl Shown {
         if key {
             // A key frame starts the stream afresh, as for a viewer's joining decoder.
             self.changed.fill(true);
+            self.quiet.fill(false);
         }
         let Sent::Shows(shows) = sent else {
             return;
@@ -372,6 +469,7 @@ impl Shown {
         self.reference = false;
         self.changed.fill(true);
         self.fresh.fill(true);
+        self.quiet.fill(false);
     }
 
     /// Copies what an access unit decodes to into the input; false if it isn't a picture of the

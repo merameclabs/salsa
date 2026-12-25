@@ -27,8 +27,9 @@ use crate::picture::Rect;
 /// version 14 [`FromFrame::Greyed`]; version 15 [`AuditSample::Size`]'s `codec`; version 16 (a
 /// tls target's open doesn't wait where the picture can't be xrdp's own) [`FromFrame::Desktop`];
 /// version 17 (a still screen's pixels over the video) [`ToFrame::Exact`] and
-/// [`FromFrame::Exact`].
-pub const FRAME_IPC_VERSION: u32 = 17;
+/// [`FromFrame::Exact`]; version 18 (a small change of a still screen goes as it is)
+/// [`ToFrame::Direct`] and [`FromFrame::Direct`].
+pub const FRAME_IPC_VERSION: u32 = 18;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
 /// picture.
@@ -157,6 +158,13 @@ pub enum ToFrame {
         rects: Option<Vec<crate::picture::Rect>>,
         avoid: Vec<crate::picture::Rect>,
         budget: u32,
+    },
+    /// The video's viewer takes exact parts (`on`), or no longer does. While it does, a small
+    /// change of a screen that is otherwise still isn't left to the video: `salsa frame` sends
+    /// its pixels at once ([`FromFrame::Direct`]) and tells `salsa encode` that it did
+    /// ([`crate::picture::FrameToEncode::Quiet`]).
+    Direct {
+        on: bool,
     },
     /// Start the audit track (`docs/design/display-and-media.md` §7.5, `[recording]
     /// audit_track`): from now on `salsa frame` sends [`FromFrame::Audit`] samples of its
@@ -669,6 +677,7 @@ impl std::fmt::Debug for ToFrame {
                 .field("avoid", &avoid.len())
                 .field("budget", budget)
                 .finish(),
+            Self::Direct { on } => f.debug_struct("Direct").field("on", on).finish(),
             Self::Audit => f.write_str("Audit"),
             Self::Checkpoints => f.write_str("Checkpoints"),
         }
@@ -714,6 +723,12 @@ pub enum FromFrame {
         source: u64,
         parts: Vec<(crate::picture::Rect, Vec<u8>)>,
         left: Vec<crate::picture::Rect>,
+    },
+    /// A small change of a still screen, as it is: the rects that display frame `source`
+    /// changed, each a PNG ([`ToFrame::Direct`]). Sent before the frame's `Done`.
+    Direct {
+        source: u64,
+        parts: Vec<(crate::picture::Rect, Vec<u8>)>,
     },
     /// A composed picture shows xrdp's Connection Log window, whole: what xrdp draws, and all it
     /// says, when the host refused the account of a tls target's Client Info PDU. Sent once, at
@@ -774,6 +789,12 @@ impl std::fmt::Debug for FromFrame {
             Self::Observation(o) => f.debug_tuple("Observation").field(o).finish(),
             Self::Tiles(t) => f.debug_tuple("Tiles").field(t).finish(),
             Self::Still(s) => f.debug_tuple("Still").field(s).finish(),
+            Self::Direct { source, parts } => f
+                .debug_struct("Direct")
+                .field("source", source)
+                .field("parts", &parts.len())
+                .field("bytes", &parts.iter().map(|p| p.1.len()).sum::<usize>())
+                .finish(),
             Self::Exact {
                 id,
                 source,

@@ -195,6 +195,8 @@ pub async fn serve_with<B: Backend>(
     let mut from_edge = edge.clone().spawn_reader::<ToEncode>();
     let mut from_frame = picture.clone().spawn_reader::<FrameToEncode>();
     let mut frame_open = true;
+    // The next `Picture`'s rects that went to the viewer as they are (`Quiet`).
+    let mut quiet = Vec::new();
     tokio::pin!(stop);
     loop {
         let deadline = stream.deadline();
@@ -231,8 +233,11 @@ pub async fn serve_with<B: Backend>(
                     let fd = fds.pop().expect("Geometry carries one fd");
                     blocking(|| stream.geometry(fd, width, height)).map_err(ServeError::Stream)?;
                 }
+                Some(Ok((FrameToEncode::Quiet { rects }, _))) => quiet = rects,
                 Some(Ok((FrameToEncode::Picture { source, damage }, _))) => {
-                    blocking(|| stream.picture(source, &damage)).map_err(ServeError::Stream)?;
+                    let quiet = std::mem::take(&mut quiet);
+                    blocking(|| stream.picture_quiet(source, &damage, &quiet))
+                        .map_err(ServeError::Stream)?;
                     match picture.send(&EncodeToFrame::Taken { source }).await {
                         Ok(()) | Err(IpcError::Closed) => {}
                         Err(e) => {

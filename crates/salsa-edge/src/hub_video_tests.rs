@@ -2494,6 +2494,101 @@ async fn a_settled_native_rung_s_viewer_is_sent_the_screen_exact() {
     assert_eq!(told(&mut played), (vec![], vec![]));
 }
 
+/// A small change that `salsa frame` sends as it is (`FromFrame::Direct`) goes to the exact
+/// parts' viewer at once, with no access unit; `salsa frame` is told when the viewer takes
+/// such parts, after the encoder. An access unit of an older picture that codes over such a
+/// part shows what was there before it: that is asked for at once, not once it has been left
+/// alone. With nobody to take it, the part is stale for whoever is next.
+#[tokio::test(start_paused = true)]
+async fn a_small_change_goes_to_the_viewer_as_it_is() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    opener.take();
+    // `salsa frame` hears that the viewer takes parts.
+    let mut direct = Vec::new();
+    while let Ok(m) = played.frame.as_mut().unwrap().try_recv() {
+        if let ToFrame::Direct { on } = m {
+            direct.push(on);
+        }
+    }
+    assert_eq!(direct.last(), Some(&true), "{direct:?}");
+    // The whole picture comes exact first.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let answer = |played: &PlayedHub, id: u64, parts: Vec<Rect>| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Frame(FromFrame::Exact {
+                    id,
+                    source: 1,
+                    parts: parts.into_iter().map(|r| (r, vec![0x89, b'P'])).collect(),
+                    left: Vec::new(),
+                }))
+                .await
+                .unwrap();
+        }
+    };
+    answer(&played, asks[0].0, vec![rect(0, 0, 1024, 64)]).await;
+    settle(&played.hub).await;
+    opener.take();
+
+    // A key's glyph, as it is: to the viewer at once, and nothing is asked for.
+    let glyph = rect(8, 8, 10, 18);
+    (played.events)
+        .send(Event::Frame(FromFrame::Direct {
+            source: 5,
+            parts: vec![(glyph, vec![0x89, b'P', b'N', b'G'])],
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(8, 8, 10, 18)]);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "nothing is stale");
+    let stats = video_stats(&mut played).await;
+    assert_eq!(stats["exact"]["direct"]["parts"], 1, "{stats}");
+
+    // An access unit of display frame 4, which codes over it: the viewer shows frame 4's
+    // picture there again, and is sent frame 5's at once.
+    (played.events)
+        .send(Event::Encode(FromEncode::Frame {
+            rung: Rung::Native,
+            frame: 2,
+            source: 4,
+            key: false,
+            layer: 0,
+            droppable: false,
+            refine: false,
+            data: vec![0, 0, 0, 1, 0x41, 0x88],
+            coded: Some(vec![rect(0, 0, 64, 64)]),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "at once: {asks:?}");
+    assert_eq!(asks[0].1, Some(vec![rect(0, 0, 64, 64)]));
+}
+
 /// A `full` rdp session's opener that asked for passthrough is served V when its link is no
 /// LAN's and its browser decodes the server's video; a lean session, a LAN, a browser that
 /// decodes none of it, a vnc session and any other egress are as they were.

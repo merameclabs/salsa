@@ -115,6 +115,7 @@ impl Running {
                 Some(FromFrame::Tiles(t)) => panic!("unasked tiles: {t:?}"),
                 Some(FromFrame::Still(s)) => panic!("an unasked still: {s:?}"),
                 Some(m @ FromFrame::Exact { .. }) => panic!("unasked exact parts: {m:?}"),
+                Some(m @ FromFrame::Direct { .. }) => panic!("unasked direct parts: {m:?}"),
                 Some(FromFrame::XrdpLog) => panic!("an unasked xrdp log"),
                 Some(FromFrame::Drawn | FromFrame::Desktop) => {}
                 Some(FromFrame::Audit(a)) => panic!("an unasked audit sample: {a:?}"),
@@ -887,6 +888,92 @@ async fn frame_offers_one_sealed_picture_at_a_time() {
     assert!(
         matches!(ended, Ok(())),
         "the edge's socket closing ends it: {ended:?}"
+    );
+}
+
+/// A small change of a still screen goes to the video's viewer as it is, once the edge says the
+/// viewer takes such parts: its rects as PNGs, before the frame's `Done`, and `salsa encode` is
+/// told with the picture that it needn't code them. A large change is the video's alone.
+#[tokio::test]
+async fn a_small_change_of_a_still_screen_goes_to_the_viewer_as_it_is() {
+    let (_logs, _guard) = Captured::start();
+    let f = start();
+    let (w, h) = (128, 96);
+    let mut reference = Reference::new(w, h);
+    let mut first = epoch(1, w, h).to_vec();
+    first.extend([
+        DisplayMessage::FrameBegin { frame: 1 },
+        tile(1, 0, 0, w, h),
+        DisplayMessage::FrameEnd { frame: 1 },
+    ]);
+    reference.tile(1, 0, 0, w, h);
+    f.display(&first).await;
+    let (_geometry, fd) = f.next().await;
+    let fd = fd.unwrap();
+    let (picture, _) = f.next().await;
+    assert!(matches!(picture, FrameToEncode::Picture { source: 1, .. }));
+    f.taken(1).await;
+    f.edge.send(&ToFrame::Direct { on: true }).await.unwrap();
+    // The screen has been still for a while: a key's glyph.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let key = Rect {
+        x: 16,
+        y: 32,
+        width: 10,
+        height: 18,
+    };
+    f.display(&[
+        DisplayMessage::FrameBegin { frame: 2 },
+        tile(2, key.x, key.y, key.width, key.height),
+        DisplayMessage::FrameEnd { frame: 2 },
+    ])
+    .await;
+    reference.tile(2, key.x, key.y, key.width, key.height);
+    let direct = loop {
+        let m = tokio::time::timeout(WAIT, f.edge.recv::<FromFrame>())
+            .await
+            .expect("in time")
+            .unwrap()
+            .expect("the edge's socket is open");
+        match m {
+            FromFrame::Drawn | FromFrame::Desktop => {}
+            m => break m,
+        }
+    };
+    let FromFrame::Direct { source: 2, parts } = direct else {
+        panic!("the change as it is, before its Done: {direct:?}");
+    };
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].0, key);
+    assert!(parts[0].1.starts_with(b"\x89PNG"), "a PNG");
+    assert!(parts[0].1.len() < 2048, "{} bytes", parts[0].1.len());
+    // `salsa encode` takes the picture, and is told what of it went as it is.
+    let (quiet, _) = f.next().await;
+    assert_eq!(quiet, FrameToEncode::Quiet { rects: vec![key] });
+    let (picture, _) = f.next().await;
+    assert_eq!(
+        picture,
+        FrameToEncode::Picture {
+            source: 2,
+            damage: vec![key]
+        }
+    );
+    assert_eq!(read_all(&fd, reference.px.len()), reference.px);
+    f.taken(2).await;
+    // A large change, on a screen as still: the video's, with nothing said of it.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    f.display(&[
+        DisplayMessage::FrameBegin { frame: 3 },
+        tile(3, 0, 0, w, h),
+        DisplayMessage::FrameEnd { frame: 3 },
+    ])
+    .await;
+    let (picture, _) = f.next().await;
+    assert!(matches!(picture, FrameToEncode::Picture { source: 3, .. }));
+    assert_eq!(
+        f.dones().await.len(),
+        1,
+        "its Done, and no Direct before it"
     );
 }
 

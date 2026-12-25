@@ -110,6 +110,26 @@ pub trait Picture {
     /// at the rung's scale.
     fn update(&mut self, memfd: &Memfd, damage: &[Rect]) -> Result<(), StreamError>;
 
+    /// [`Picture::update`], where the viewer was sent `quiet` of the damage as it is
+    /// ([`salsa_ipc::picture::FrameToEncode::Quiet`]): the picture takes all of it, and codes
+    /// the quiet rects only where an access unit would show them anew. Whether anything is left
+    /// for an access unit to code: always, on a picture that isn't given only what changed.
+    fn update_quiet(
+        &mut self,
+        memfd: &Memfd,
+        damage: &[Rect],
+        _quiet: &[Rect],
+    ) -> Result<bool, StreamError> {
+        self.update(memfd, damage)?;
+        Ok(true)
+    }
+
+    /// The quiet rects are coded after all (the viewer takes no exact parts any more): whether
+    /// there were any.
+    fn unquiet(&mut self) -> bool {
+        false
+    }
+
     /// Whether it has an encoder: none before the stream's first access unit (unless primed),
     /// after a rebuild and after a level change.
     fn has_encoder(&self) -> bool;
@@ -446,6 +466,34 @@ impl Picture for SoftwarePicture {
         Ok(())
     }
 
+    fn update_quiet(
+        &mut self,
+        memfd: &Memfd,
+        damage: &[Rect],
+        quiet: &[Rect],
+    ) -> Result<bool, StreamError> {
+        let scaled = self.i420.geometry.scale != 1;
+        if !self.blocks || scaled || self.shown.is_none() {
+            self.update(memfd, damage)?;
+            return Ok(true);
+        }
+        self.i420.update(memfd, damage)?;
+        let shown = self.shown.as_mut().expect("checked above");
+        let mut code = false;
+        // The quiet ones first: a block that another rect damages as well is coded.
+        let (still, moved): (Vec<Rect>, Vec<Rect>) = damage.iter().partition(|r| quiet.contains(r));
+        shown.quiet_rects(&still);
+        if !moved.is_empty() {
+            shown.damaged_rects(&moved);
+            code = true;
+        }
+        Ok(code)
+    }
+
+    fn unquiet(&mut self) -> bool {
+        self.shown.as_mut().is_some_and(Shown::unquiet)
+    }
+
     fn has_encoder(&self) -> bool {
         self.coder.is_some()
     }
@@ -522,15 +570,21 @@ impl Picture for SoftwarePicture {
         let band = self.band.take().filter(|_| !key);
         self.coded = None;
         if let (true, Some(Coder::Av1(av1)), Some(shown)) =
-            (self.blocks, self.coder.as_mut(), self.shown.as_ref())
+            (self.blocks, self.coder.as_mut(), self.shown.as_mut())
         {
+            // With the quiet blocks that it would show anew ([`Shown::with_quiet`]).
+            let most = salsa_ipc::encode::MAX_CODED;
             let blocks = match (&band, key) {
                 (_, true) => None,
-                (Some(band), _) => Some(band.as_slice()),
-                (None, _) => Some(shown.fresh()),
+                (Some(band), _) => Some(shown.with_quiet(band, most)),
+                (None, _) => {
+                    let fresh = shown.fresh().to_vec();
+                    Some(shown.with_quiet(&fresh, most))
+                }
             };
-            av1.active(blocks).map_err(StreamError::Encoder)?;
-            self.coded = blocks.and_then(|b| shown.coded(b, salsa_ipc::encode::MAX_CODED));
+            av1.active(blocks.as_deref())
+                .map_err(StreamError::Encoder)?;
+            self.coded = blocks.and_then(|b| shown.coded(&b, most));
         }
         let input = match self.shown.as_mut() {
             Some(shown) if !key && self.coder.is_some() => shown.input(&self.i420),

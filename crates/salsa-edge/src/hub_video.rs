@@ -1096,7 +1096,7 @@ impl HubTask {
                     self.gateway(rung, source);
                 }
                 if rung == Rung::Native {
-                    self.exact_frame(coded.as_deref(), refine, data.len());
+                    self.exact_frame(coded.as_deref(), refine, data.len(), source);
                 }
                 let coded = coded.map(|rects| {
                     (rects.iter().map(|r| [r.x, r.y, r.width, r.height])).collect::<Vec<_>>()
