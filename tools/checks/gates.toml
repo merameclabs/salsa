@@ -87,6 +87,11 @@
 [lines."container.cluster"]
 areas = ["cluster"]
 
+# The quick start's tarball, built by tools/quick-start/bundle.sh: a change to the bundler or to
+# the texts it ships runs it too.
+[lines."container.tarball"]
+areas = ["quick-start"]
+
 # It runs two salsa serve on one store, and starts an agent run through the harness's agent-run (and
 # its fake vendor).
 [lines."sandbox.cluster.nodes"]
@@ -894,6 +899,9 @@ build = false
 "crates.dev-deps" = { build = false }
 "crates.npm-licences" = { build = false }
 "crates.npm-licences.unit" = { build = false }
+"crates.notices" = { needs = ["00.web.install"] }
+"crates.notices.libraries" = { build = false }
+"crates.notices.unit" = { build = false }
 "old-page.unit" = { build = false }
 "scratch.e2e-check" = { build = false }
 "scratch.e2e-pins" = { build = false }

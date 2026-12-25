@@ -1,0 +1,93 @@
+# The libraries Salsa's artifacts hold beside the salsa binary: the Nix store paths the container
+# image is made of (tools/container/image.py), two files of which the quick start's tarball holds
+# too (tools/quick-start/bundle.sh), and the image's CA certificates. tools/notices/libraries.py
+# reads this for both: it gives an artifact the texts of each library it holds and writes the
+# README that says where each one's source is. It refuses a store path that no entry here matches,
+# and one of another version than the entry's, so that a library can't ship without its licence,
+# or with another release's. README.md, beside this file, says where the texts came from and how
+# to take a new version's.
+#
+# `store` matches a store path's name after its hash, whole; its group `version` must be `version`.
+# `texts` is the directory here, with `files`: each file and what it is. `source` is the release
+# the library was built from, and `nixpkgs` the directory of the expression that built it.
+
+[[library]]
+name = "GCC's runtime libraries"
+store = '(x?gcc)-(?P<version>[0-9.]+)-(lib|libgcc)'
+version = "16.2.0"
+holds = "libgcc_s, libstdc++, libgomp, libatomic, libitm, libssp, libquadmath where the architecture has it, and the sanitizers' runtimes (libasan, libhwasan, liblsan, libtsan, libubsan)"
+licence = "GPL-3.0-or-later WITH GCC-exception-3.1. libquadmath: LGPL-2.1-or-later. The sanitizers' runtimes: Apache-2.0 WITH LLVM-exception, with parts under NCSA OR MIT"
+texts = "gcc-16.2.0"
+source = "https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz"
+nixpkgs = "pkgs/development/compilers/gcc"
+[library.files]
+"COPYING3" = "the GNU General Public License, version 3"
+"COPYING.RUNTIME" = "the GCC Runtime Library Exception, version 3.1"
+"COPYING.LIB" = "the GNU Lesser General Public License, version 2.1 (libquadmath)"
+"libsanitizer-LICENSE.TXT" = "the sanitizers' runtimes' licence (GCC's libsanitizer/LICENSE.TXT)"
+
+[[library]]
+name = "The GNU C Library (glibc)"
+store = 'glibc-(?P<version>[0-9.]+)-[0-9]+'
+version = "2.44"
+holds = "the dynamic loader, libc, libm and the rest of glibc's libraries, its gconv modules and its locale data"
+licence = "LGPL-2.1-or-later, with the parts under other licences that its LICENSES file lists"
+texts = "glibc-2.44"
+source = "https://ftp.gnu.org/gnu/glibc/glibc-2.44.tar.xz"
+nixpkgs = "pkgs/development/libraries/glibc"
+[library.files]
+"COPYING.LESSERv2" = "the GNU Lesser General Public License, version 2.1 (glibc's COPYING.LIB)"
+"COPYINGv2" = "the GNU General Public License, version 2 (glibc's COPYING)"
+"LICENSES" = "the notices of the parts of glibc that are under other licences"
+
+[[library]]
+name = "zlib"
+store = 'zlib-(?P<version>[0-9.]+)'
+version = "1.3.2"
+holds = "libz"
+licence = "Zlib"
+texts = "zlib-1.3.2"
+source = "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz"
+nixpkgs = "pkgs/development/libraries/zlib"
+[library.files]
+"LICENSE" = "the zlib licence, with its copyright notice"
+
+[[library]]
+name = "Libidn2"
+store = 'libidn2-(?P<version>[0-9.]+)'
+version = "2.3.8"
+holds = "libidn2 and its message catalogues; glibc loads it for international domain names"
+licence = "LGPL-3.0-or-later OR GPL-2.0-or-later (the library); Unicode's licence for the data its tables are made from"
+texts = "libidn2-2.3.8"
+source = "https://ftp.gnu.org/gnu/libidn/libidn2-2.3.8.tar.gz"
+nixpkgs = "pkgs/development/libraries/libidn2"
+[library.files]
+"COPYING.LESSERv3" = "the GNU Lesser General Public License, version 3"
+"COPYING" = "the GNU General Public License, version 3, which the Lesser one adds to"
+"COPYINGv2" = "the GNU General Public License, version 2"
+"COPYING.unicode" = "the Unicode licence of the data files"
+
+[[library]]
+name = "GNU libunistring"
+store = 'libunistring-(?P<version>[0-9.]+)'
+version = "1.4.2"
+holds = "libunistring, which libidn2 loads"
+licence = "LGPL-3.0-or-later OR GPL-2.0-or-later"
+texts = "libunistring-1.4.2"
+source = "https://ftp.gnu.org/gnu/libunistring/libunistring-1.4.2.tar.gz"
+nixpkgs = "pkgs/development/libraries/libunistring"
+[library.files]
+"COPYING.LIB" = "the GNU Lesser General Public License, version 3"
+"COPYING" = "the GNU General Public License, version 3, which the Lesser one adds to"
+
+[[library]]
+name = "The CA certificates of Mozilla's root store"
+store = 'nss-cacert-(?P<version>[0-9.]+)'
+version = "3.131.1"
+holds = "/etc/ssl/certs/ca-certificates.crt, which nixpkgs' cacert makes from NSS's certdata.txt"
+licence = "MPL-2.0"
+texts = "nss-3.131.1"
+source = "https://hg-edge.mozilla.org/projects/nss/raw-file/NSS_3_131_1_RTM/lib/ckfw/builtins/certdata.txt"
+nixpkgs = "pkgs/by-name/ca/cacert"
+[library.files]
+"COPYING" = "the Mozilla Public License, version 2.0 (NSS's COPYING)"

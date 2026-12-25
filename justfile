@@ -1290,6 +1290,14 @@ release: web-build
 idle-order *args:
     tools/idle-order "$@"
 
+# THIRD-PARTY-NOTICES, which every artifact carries: the copyright notices and licence texts of every
+# work the server, the web client and salsa-client are built from, written from Cargo.lock,
+# web/package-lock.json and the packages' own licence files (tools/notices/generate.py). Run it
+# after a change to either lockfile, and commit the file: crates.notices fails while it is stale.
+# Write THIRD-PARTY-NOTICES again from the lockfiles.
+notices: web-install
+    python3 -I tools/notices/generate.py
+
 # The quick start's files (README.md, "Quick start"; tools/quick-start/bundle.sh): the release binary
 # made to run beyond the Nix store, as target/quick-start/salsa-linux-ARCH.tar.gz, with SHA256SUMS and
 # quick-start.sh, which downloads from URL (default: the repository's newest GitHub release).

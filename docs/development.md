@@ -42,6 +42,7 @@ uses.
 | `just client-windows`, `just client-downloads DIR` | The Salsa client's builds |
 | `just packages` | `@salsa/client`, `@salsa/elements`, `@salsa/api` and `@salsa/sdk` as tarballs, in `target/packages/` |
 | `just sdk-gen` | Regenerates the REST clients (Python and TypeScript) from `api/openapi.json` |
+| `just notices` | Writes `THIRD-PARTY-NOTICES` again from the lockfiles (`tools/notices/generate.py`) |
 | `just web-build`, `just fmt` | Builds the web client into `web/dist`; formats the Rust code |
 
 **The video codec's build.** Every recipe builds Salsa as it ships: desktops' video is AV1,
@@ -125,8 +126,9 @@ Other things worth knowing:
 | `api/` | The contracts: `openapi.json` and the MCP tools' schemas. The REST clients are generated from them (`just sdk-gen`) |
 | `testdata/` | Golden vectors that the Rust and TypeScript codecs both read |
 | `checks/` | The gate's checks: `NN-<name>/` and `<area>/`, each with its `gate.sh` |
-| `tools/` | `checks/` (the gate's machinery), `harness/` (driving Salsa without a screen), `walk/` (the browser walk), `container/`, `quick-start/` and `client/` (packaging) |
+| `tools/` | `checks/` (the gate's machinery), `harness/` (driving Salsa without a screen), `walk/` (the browser walk), `container/`, `quick-start/` and `client/` (packaging), `notices/` (the third-party notices the packages carry) |
 | `bench/` | The benchmark beside Apache Guacamole: both products on the same targets behind a shaped network link, and the browser that opens their sessions ([its README](../bench/README.md)). It has a dev shell of its own, `nix develop .#bench` |
+| `licences/` | Licence texts that go with what Salsa ships and are in no package's own files: those of the libraries beside the binary, and the standard texts `THIRD-PARTY-NOTICES` falls back to |
 | `vendor/` | Vendored crates with a backported fix, and `salsa-aom` (Salsa's safe encoder over libaom, which calls C), outside the workspace; each one's `SALSA.md` says what changed and why |
 | `flake.nix`, `nix/` | The dev shell, and the patches its test servers (FreeRDP's shadow server, MIT's KDC) are built with |
 | `docs/` | [`PLAN.md`](PLAN.md) (architecture), [`design/`](design/), [`guides/`](guides/README.md) (users, administrators, operators, agents, embedders), [`homelab.md`](homelab.md), [`reports/`](reports/) (measured results) |
@@ -144,6 +146,14 @@ Other things worth knowing:
 - **Dependencies are held by `cargo deny`** (`deny.toml`): advisories, yanked crates, licences and
   sources. An exception there carries its reason. The npm packages' licences are held to the same
   list, from every `package-lock.json` (`checks/crates/npm-licences.py`).
+- **The notices follow the lockfiles.** `THIRD-PARTY-NOTICES` has the copyright notices and
+  licence texts of every work the server, the web client and `salsa-client` are built from, and
+  every artifact carries it. After a change to `Cargo.lock` or `web/package-lock.json`, write it
+  again with `just notices` and commit it: `crates.notices` fails while it is stale, and on a
+  dependency whose licence text it can't find. The libraries shipped beside the binary (the
+  image's store paths, the tarball's `lib/`) have their texts in `licences/`
+  ([its README](../licences/README.md)); `just image` and `just bundle` refuse a library, or a
+  version of one, that has none there.
 - **Builds are `--locked`.** Change `Cargo.lock` and `web/package-lock.json` on purpose, and never
   let an install script run.
 - **The contract comes first.** A change to the REST API changes `api/openapi.json`, and the

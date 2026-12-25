@@ -104,7 +104,8 @@ paths = ["bench/**", "docs/reports/bench.md", "README.md"]
 paths = ["tools/sweep/**", "tools/checks/unittest_jobs.py"]
 
 [areas.crates]  # checks/crates: the crates' graph where it costs every build (no crate salsa-dev is built from depends on it; one build of each crate whatever a cargo command names: crates/salsa-workspace-hack), read from their manifests; and the npm packages' licences, read from every package-lock.json
-paths = ["crates/*/Cargo.toml", "Cargo.lock", "Cargo.toml", ".config/hakari.toml", "package-lock.json", "**/package-lock.json"]
+paths = ["crates/*/Cargo.toml", "Cargo.lock", "Cargo.toml", ".config/hakari.toml", "package-lock.json", "**/package-lock.json",
+  "THIRD-PARTY-NOTICES", "licences/**", "tools/notices/**"]  # the notices every artifact carries, held to the lockfiles (crates.notices)
 
 [areas.link]  # checks/link: the salsa binary's link order (crates/salsa/build.rs, its link/ linker and order file, tools/idle-order, which writes the file), for gate 00's idle_pss
 paths = ["crates/salsa/build.rs", "crates/salsa/link/**", "tools/idle-order"]
@@ -356,12 +357,14 @@ paths = [
 paths = [
   "README.md", "tools/quick-start/**", "web/tests/e2e/app-quick-start.spec.ts",
   "web/tests/e2e/app-quick-start-http.spec.ts", "web/tests/e2e/quick-start-helpers.ts",
+  "licences/**", "tools/notices/libraries.py",  # the texts its tarball carries (container.tarball)
 ]
 
 [areas.container]  # Salsa in a container: the image's builder and compose file (tools/container), the edge's plain HTTP to the container's host alone, and salsa healthcheck, the image's health check; the workflow that publishes it (container.publish holds it to tools/container/publish)
 paths = [
   "tools/container/**", "crates/salsa-edge/src/container.rs", "crates/salsa/src/health.rs",
   ".github/workflows/image.yml",
+  "licences/**", "tools/notices/libraries.py", "THIRD-PARTY-NOTICES",  # what the image carries of them (container.start)
 ]
 
 [areas.embed]  # the embeddable packages and the contract they are generated from

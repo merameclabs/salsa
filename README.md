@@ -304,7 +304,9 @@ parties, hosted or embedded, in a paid product that competes with Meramec Labs' 
 Salsa. Each version becomes available under the Apache License 2.0 four years after it is
 published; [`LICENSE`](LICENSE) is the authoritative text.
 
-Third-party work that the repository carries is credited in [`NOTICE`](NOTICE).
+Third-party work that the repository carries is credited in [`NOTICE`](NOTICE), and
+[`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES) has the copyright notices and licence texts of
+everything the programs are built from; both go with every build Salsa ships.
 
 Apache Guacamole and Apache are trademarks of The Apache Software Foundation. Other names are the
 property of their owners. Salsa is not affiliated with or endorsed by any of them.

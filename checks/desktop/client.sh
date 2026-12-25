@@ -5,7 +5,7 @@
 #   and the enrol command with the server's certificate's pin; the client downloaded from the
 #   server's `/download/salsa-client-linux-ARCH` (`[client] downloads`) is the build's own as
 #   tools/client/bundle.sh makes it, byte for byte: stripped, with the distributions' ELF
-#   interpreter and nothing of /nix/store, with the repository's LICENSE and NOTICE beside it,
+#   interpreter and nothing of /nix/store, with the repository's LICENSE, NOTICE and THIRD-PARTY-NOTICES beside it,
 #   and it is the download that runs below.
 # - `salsa-client enrol URL CODE --pin SHA256 --vnc 127.0.0.1:PORT` enrols and connects; the code
 #   is used up (a second enrolment with it is refused, with the reason, and saves nothing).
@@ -37,7 +37,7 @@ readelf -l "$bundle" | grep -qF "[Requesting program interpreter: /lib/ld-linux-
   [[ $arch == x86_64 ]] || fail "the bundle's interpreter: $(readelf -l "$bundle" | grep -i interpreter)"
 ! readelf -d -l "$bundle" | grep -q /nix/store || fail "the bundle names /nix/store"
 ! readelf -S "$bundle" | grep -qE '\.debug_(info|line|str)' || fail "the bundle keeps its debug info"
-for f in LICENSE NOTICE; do
+for f in LICENSE NOTICE THIRD-PARTY-NOTICES; do
   cmp -s "$REPO_ROOT/$f" "$W/downloads/$f" || fail "the repository's $f isn't beside the bundle"
 done
 printf '[client]\ndownloads = "%s"\n' "$W/downloads" >"$W/salsa.toml"

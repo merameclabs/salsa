@@ -17,9 +17,10 @@
 # `api-ms-win-*` sets among them: Windows 10, Server 2016 and newer), so that it runs on a stock
 # Windows with nothing installed (tools/client/pe-imports.py reads its imports).
 #
-# Beside a build it writes DIR/LICENSE and DIR/NOTICE, the repository's: the licence the client is
-# under, and whose work it carries. The server serves the builds alone (`/download/salsa-client-…`);
-# the two files are for whoever holds or passes on the directory.
+# Beside a build it writes DIR/LICENSE, DIR/NOTICE and DIR/THIRD-PARTY-NOTICES, the repository's:
+# the licence the client is under, whose work it carries, and the notices and licence texts of
+# every work it is built from. The server serves the builds alone (`/download/salsa-client-…`);
+# the three files are for whoever holds or passes on the directory.
 set -euo pipefail
 die() {
   echo "client bundle: $*" >&2
@@ -28,7 +29,7 @@ die() {
 BIN="" OUT=""
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 notices() {
-  install -m 0644 "$HERE/../../LICENSE" "$HERE/../../NOTICE" "$OUT/"
+  install -m 0644 "$HERE/../../LICENSE" "$HERE/../../NOTICE" "$HERE/../../THIRD-PARTY-NOTICES" "$OUT/"
 }
 while (($# > 0)); do
   case $1 in
