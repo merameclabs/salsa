@@ -209,8 +209,8 @@ mod tests {
         assert_eq!(view.stale(s(103)), Duration::ZERO);
         // The lane never came back: aged from where its word ended.
         assert_eq!(view.stale(s(110)), s(7));
-        assert_eq!(view.status(s(163)).fenced, true);
-        assert_eq!(view.status(s(162)).fenced, false);
+        assert!(view.status(s(163)).fenced);
+        assert!(!view.status(s(162)).fenced);
         assert_eq!(view.status(s(110)).applied, 7);
         // It comes back for a write and stands no longer: aged from then, until a reading.
         view.stand(s(120), Some(s(122)));

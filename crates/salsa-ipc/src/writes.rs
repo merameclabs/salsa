@@ -1,54 +1,61 @@
-//! Waiting for files to be written, without looking at them: inotify's `IN_MODIFY` on each,
-//! read through the runtime. The kernel queues an event for every `write` to a watched file,
-//! by this process or any other, from the moment the watch is added, so a wait that begins
-//! after a write still ends for it.
+//! Waiting for files to be written, without looking at them: inotify's `IN_MODIFY` on each.
+//! The kernel queues an event for every `write` to a watched file, by this process or any
+//! other, from the moment the watch is added, so a wait that begins after a write still ends
+//! for it.
+//!
+//! A thread of the watch's own sleeps in `read` on the inotify descriptor, and so runs only
+//! when a file is written. It ends when the watch is dropped and the next event comes (a file
+//! written, or removed, which ends its watch), or with the process.
 
-use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 
 use rustix::fs::inotify;
-use tokio::io::unix::AsyncFd;
+use tokio::sync::mpsc;
 
 /// A watch on some files' writes.
 pub struct Writes {
-    fd: AsyncFd<OwnedFd>,
+    written: mpsc::Receiver<()>,
 }
 
 impl Writes {
-    /// Watches every one of `paths` (each must exist) for writes, from now on. In a runtime.
+    /// Watches every one of `paths` (each must exist) for writes, from now on.
     pub fn of(paths: &[PathBuf]) -> std::io::Result<Self> {
-        let fd = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
+        let fd = inotify::init(inotify::CreateFlags::CLOEXEC)?;
         for path in paths {
             inotify::add_watch(&fd, path, inotify::WatchFlags::MODIFY)?;
         }
-        Ok(Self {
-            fd: AsyncFd::new(fd)?,
-        })
+        // One place: writes that nobody has waited for yet are one write.
+        let (tell, written) = mpsc::channel(1);
+        std::thread::Builder::new()
+            .name("store-writes".into())
+            .spawn(move || {
+                let mut events = [0u8; 1024];
+                loop {
+                    match rustix::io::read(&fd, &mut events[..]) {
+                        Ok(0) => return,
+                        Ok(_) => {
+                            if let Err(mpsc::error::TrySendError::Closed(())) = tell.try_send(()) {
+                                return;
+                            }
+                        }
+                        Err(rustix::io::Errno::INTR) => {}
+                        // The watch is lost: the waiter hears it as the channel's end.
+                        Err(_) => return,
+                    }
+                }
+            })?;
+        Ok(Self { written })
     }
 
     /// Waits until one of the files has been written since the last wait ended (or since the
-    /// watch was made), and forgets every write so far. Cancel-safe: a write whose wait was
-    /// dropped ends the next one. An error means the watch is lost, and tells nothing more.
+    /// watch was made). Cancel-safe: a write whose wait was dropped ends the next one. An error
+    /// means the watch is lost, and tells nothing more.
     pub async fn written(&mut self) -> std::io::Result<()> {
-        let mut events = [0u8; 1024];
-        loop {
-            let mut ready = self.fd.readable().await?;
-            let mut any = false;
-            loop {
-                match rustix::io::read(self.fd.get_ref(), &mut events[..]) {
-                    Ok(0) => break,
-                    Ok(_) => any = true,
-                    Err(rustix::io::Errno::AGAIN) => {
-                        ready.clear_ready();
-                        break;
-                    }
-                    Err(rustix::io::Errno::INTR) => {}
-                    Err(e) => return Err(e.into()),
-                }
-            }
-            if any {
-                return Ok(());
-            }
+        match self.written.recv().await {
+            Some(()) => Ok(()),
+            None => Err(std::io::Error::other(
+                "the watch on the files' writes is lost",
+            )),
         }
     }
 }
