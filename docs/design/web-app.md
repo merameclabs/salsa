@@ -184,6 +184,15 @@ both modes, from the binary's built-in client or from `--web-root DIR` (`DIR/app
 Every answer carries every response's headers, the CSP among them. A build without the app
 answers 404 at `/app/`.
 
+**Compressed.** The built-in client's text and WebAssembly (`.html`, `.js`, `.css`, `.wasm`,
+`.json`, `.webmanifest`, `.svg`, `.txt`) go as zstd to a browser whose `Accept-Encoding` takes it:
+`Content-Encoding: zstd`, `Vary: Accept-Encoding`. The edge compresses each file once, on a
+thread of its own as it starts (level 19, about a second for the whole client), and keeps the
+result when it is smaller by a tenth; until a file's turn has come, to any other browser, and
+from `--web-root`, a file goes as it is (`crates/salsa-edge/src/web_pack.rs`). A first open
+with nothing cached fetched about 1.15 MB of the client before its first picture; compressed, it
+is about a third of that.
+
 **The client's assets.** `@salsa/client`'s six files (`net-worker.js`, `display-worker.js`,
 `codec-worker.js`, `audio-worklet.js`, `ghostty-vt.wasm`, `salsa_codecs_bg.wasm`) keep their
 fixed names, so the build copies them into `/app/assets/client-HASH/`, HASH the first 16 hex digits

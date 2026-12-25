@@ -6,8 +6,8 @@ use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN, REFERRER_POLICY,
-    X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN,
+    REFERRER_POLICY, VARY, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -819,16 +819,14 @@ fn session_kind(state: &AppState, id: &str) -> &'static str {
 fn built_in_assets(prefix: &'static str) -> MethodRouter<AppState> {
     get(
         move |State(state): State<AppState>,
+              headers: HeaderMap,
               path: Result<Path<String>, axum::extract::rejection::PathRejection>| async move {
             let found = path.ok().and_then(|Path(p)| {
-                state
-                    .config
-                    .web_files
-                    .get(&format!("{prefix}{p}"))
-                    .map(|b| (p, b))
+                let name = format!("{prefix}{p}");
+                state.config.web_files.get(&name).map(|b| (name, b))
             });
             match found {
-                Some((p, bytes)) => web_file(&p, bytes),
+                Some((name, bytes)) => web_file(&state, &headers, &name, bytes),
                 None => (StatusCode::NOT_FOUND, "not found").into_response(),
             }
         },
@@ -841,18 +839,20 @@ fn built_in_assets(prefix: &'static str) -> MethodRouter<AppState> {
 /// client without the app is 404.
 fn app_page(web: Option<&std::path::Path>) -> MethodRouter<AppState> {
     let index = web.map(|w| w.join("app").join("index.html"));
-    get(move |State(state): State<AppState>, uri: Uri| {
-        let index = index.clone();
-        async move {
-            let rest = uri.path().strip_prefix("/app/").unwrap_or("");
-            let decoded = crate::app_api::percent_decode(rest);
-            let rest = decoded.as_deref().unwrap_or(rest);
-            if rest.starts_with("assets/") || rest.starts_with("icons/") {
-                return (StatusCode::NOT_FOUND, "not found").into_response();
+    get(
+        move |State(state): State<AppState>, uri: Uri, headers: HeaderMap| {
+            let index = index.clone();
+            async move {
+                let rest = uri.path().strip_prefix("/app/").unwrap_or("");
+                let decoded = crate::app_api::percent_decode(rest);
+                let rest = decoded.as_deref().unwrap_or(rest);
+                if rest.starts_with("assets/") || rest.starts_with("icons/") {
+                    return (StatusCode::NOT_FOUND, "not found").into_response();
+                }
+                read_app_file(&state, &headers, index.as_deref(), "app/index.html").await
             }
-            read_app_file(&state, index.as_deref(), "app/index.html").await
-        }
-    })
+        },
+    )
 }
 
 /// A file of the app's at a fixed name (`app/NAME`: the service worker; the manifest),
@@ -860,9 +860,9 @@ fn app_page(web: Option<&std::path::Path>) -> MethodRouter<AppState> {
 /// client without it.
 fn app_file(web: Option<&std::path::Path>, name: &'static str) -> MethodRouter<AppState> {
     let file = web.map(|w| w.join("app").join(name));
-    get(move |State(state): State<AppState>| {
+    get(move |State(state): State<AppState>, headers: HeaderMap| {
         let file = file.clone();
-        async move { read_app_file(&state, file.as_deref(), &format!("app/{name}")).await }
+        async move { read_app_file(&state, &headers, file.as_deref(), &format!("app/{name}")).await }
     })
 }
 
@@ -874,6 +874,7 @@ fn app_icon(web: Option<&std::path::Path>) -> MethodRouter<AppState> {
     let dir = web.map(|w| w.join("app").join("icons"));
     get(
         move |State(state): State<AppState>,
+              headers: HeaderMap,
               path: Result<Path<String>, axum::extract::rejection::PathRejection>| {
             let dir = dir.clone();
             async move {
@@ -882,7 +883,8 @@ fn app_icon(web: Option<&std::path::Path>) -> MethodRouter<AppState> {
                     _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
                 };
                 let file = dir.map(|d| d.join(&name));
-                read_app_file(&state, file.as_deref(), &format!("app/icons/{name}")).await
+                let built_in = format!("app/icons/{name}");
+                read_app_file(&state, &headers, file.as_deref(), &built_in).await
             }
         },
     )
@@ -901,6 +903,7 @@ fn icon_name(name: &str) -> bool {
 /// one asked has no such file.
 async fn read_app_file(
     state: &AppState,
+    headers: &HeaderMap,
     file: Option<&std::path::Path>,
     built_in: &str,
 ) -> Response {
@@ -910,14 +913,31 @@ async fn read_app_file(
             Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
         },
         None => match state.config.web_files.get(built_in) {
-            Some(bytes) => web_file(built_in, bytes),
+            Some(bytes) => web_file(state, headers, built_in, bytes),
             None => (StatusCode::NOT_FOUND, "not found").into_response(),
         },
     }
 }
 
-fn web_file(path: &str, bytes: &'static [u8]) -> Response {
-    ([(CONTENT_TYPE, content_type(path))], bytes).into_response()
+/// The built-in client's file at `path`: as zstd to a request that takes it, once the file is
+/// compressed ([`crate::web_pack`]); as it is otherwise. A file of a kind that is compressed
+/// says `Vary: Accept-Encoding` either way, since its answer depends on it.
+fn web_file(state: &AppState, headers: &HeaderMap, path: &str, bytes: &'static [u8]) -> Response {
+    let kind = [(CONTENT_TYPE, content_type(path))];
+    if !crate::web_pack::compressible(path) {
+        return (kind, bytes).into_response();
+    }
+    let vary = (VARY, HeaderValue::from_static("accept-encoding"));
+    let packed = crate::web_pack::takes_zstd(headers)
+        .then(|| state.web_packed.zstd(path))
+        .flatten();
+    match packed {
+        Some(zstd) => {
+            let coding = (CONTENT_ENCODING, HeaderValue::from_static("zstd"));
+            (kind, [vary, coding], zstd).into_response()
+        }
+        None => (kind, [vary], bytes).into_response(),
+    }
 }
 
 /// A built-in file's `Content-Type`, by its extension.
@@ -1995,6 +2015,108 @@ pub(crate) mod tests {
         assert_eq!(headers[REFERRER_POLICY], "no-referrer", "{uri}");
         assert_eq!(headers[COOP], "same-origin", "{uri}");
         assert_eq!(headers[COEP], "require-corp", "{uri}");
+    }
+
+    /// A browser that takes zstd gets the built-in client's text and WebAssembly as zstd, once
+    /// they are compressed ([`crate::web_pack`]); any other, and any other file, gets it as it
+    /// is.
+    #[tokio::test]
+    async fn the_built_in_web_client_goes_as_zstd_to_a_browser_that_takes_it() {
+        static SCRIPT: [u8; 20_000] = [b'x'; 20_000];
+        static PAGE: [u8; 4_000] = [b' '; 4_000];
+        static FILES: &[(&str, &[u8])] = &[
+            ("app/assets/app-1.js", &SCRIPT),
+            ("app/assets/small-2.js", b"export {};"),
+            ("app/icons/icon.png", &SCRIPT),
+            ("app/index.html", &PAGE),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let config = EdgeConfig {
+            web_files: crate::WebFiles(FILES),
+            web_root: None,
+            state_dir: dir.path().join("state"),
+            dev: true,
+            ..EdgeConfig::default()
+        };
+        let supervisor = crate::supervisor::in_process("/nonexistent".into()).await;
+        let state = crate::test_state(config, supervisor).await;
+        // The edge compresses them on a thread of its own as it starts: here, now.
+        state.web_packed.fill();
+        let app = router(state);
+        let fetch = |method: &'static str, uri: &'static str, accept: Option<&'static str>| {
+            let app = app.clone();
+            async move {
+                let mut request = Request::builder().method(method).uri(uri);
+                if let Some(accept) = accept {
+                    request = request.header("accept-encoding", accept);
+                }
+                let response = app
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{uri}");
+                let headers = response.headers().clone();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                (headers, body)
+            }
+        };
+        const CHROME: Option<&str> = Some("gzip, deflate, br, zstd");
+        for (uri, bytes, kind, cache) in [
+            (
+                "/app/assets/app-1.js",
+                &SCRIPT[..],
+                "text/javascript; charset=utf-8",
+                CACHE_ASSET,
+            ),
+            ("/app/", &PAGE[..], "text/html; charset=utf-8", "no-cache"),
+            (
+                "/app/targets/dev-ssh",
+                &PAGE[..],
+                "text/html; charset=utf-8",
+                "no-cache",
+            ),
+        ] {
+            let (headers, body) = fetch("GET", uri, CHROME).await;
+            assert_eq!(headers[CONTENT_ENCODING], "zstd", "{uri}");
+            assert_eq!(headers[VARY], "accept-encoding", "{uri}");
+            assert_eq!(headers[CONTENT_TYPE], kind, "{uri}");
+            assert_eq!(headers[CACHE_CONTROL], cache, "{uri}");
+            assert_secure(&headers, uri);
+            assert!(body.len() < bytes.len() / 10, "{uri}: {}", body.len());
+            assert_eq!(
+                zstd::bulk::decompress(&body, bytes.len()).unwrap(),
+                bytes,
+                "{uri}"
+            );
+            // HEAD: the compressed length.
+            let (head, none) = fetch("HEAD", uri, CHROME).await;
+            assert_eq!(head[CONTENT_ENCODING], "zstd", "HEAD {uri}");
+            assert_eq!(
+                head[axum::http::header::CONTENT_LENGTH],
+                body.len().to_string().as_str(),
+                "HEAD {uri}"
+            );
+            assert!(none.is_empty(), "HEAD {uri}");
+            // A browser that doesn't take zstd, or refuses it: the file as it is, and the
+            // answer still says what it depends on.
+            for accept in [None, Some("gzip, deflate, br"), Some("gzip, zstd;q=0")] {
+                let (headers, body) = fetch("GET", uri, accept).await;
+                assert!(headers.get(CONTENT_ENCODING).is_none(), "{uri} {accept:?}");
+                assert_eq!(headers[VARY], "accept-encoding", "{uri} {accept:?}");
+                assert_eq!(headers[CACHE_CONTROL], cache, "{uri} {accept:?}");
+                assert_eq!(&body[..], bytes, "{uri} {accept:?}");
+            }
+        }
+        // A file that compression gains nothing for goes as it is; one of a kind that is
+        // never compressed doesn't depend on what the browser takes.
+        let (headers, body) = fetch("GET", "/app/assets/small-2.js", CHROME).await;
+        assert!(headers.get(CONTENT_ENCODING).is_none());
+        assert_eq!(headers[VARY], "accept-encoding");
+        assert_eq!(&body[..], b"export {};");
+        let (headers, body) = fetch("GET", "/app/icons/icon.png", CHROME).await;
+        assert!(headers.get(CONTENT_ENCODING).is_none());
+        assert!(headers.get(VARY).is_none());
+        assert_eq!(&body[..], &SCRIPT[..]);
     }
 
     #[tokio::test]
