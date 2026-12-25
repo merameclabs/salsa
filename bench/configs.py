@@ -599,7 +599,7 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
     if quick:
         plan = {
             "mode": "quick", "profiles": ["lan", "mobile"], "opens": 2, "keys": 5, "keys_slow_desktop": 5,
-            "bandwidth_profiles": ["lan"], "bandwidth_repeats": {"lan": 1},
+            "bandwidth_profiles": ["lan"], "workload_repeats": 1,
             "seconds": {"idle": 4, "typing": 3, "video": 4}, "idle_repeats": 1, "motion_seconds": 4,
             "clarity_profiles": ["lan"], "clarity_repeats": 1, "sharp_wait": {"fast": 3, "slow": 8},
             "cold_profiles": ["lan"], "cold_opens": {"lan": 1},
@@ -609,11 +609,11 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
     else:
         plan = {
             "mode": "full", "profiles": list(ALL_PROFILES), "opens": 5, "keys": 20, "keys_slow_desktop": 10,
-            # The rates are steady from one repeat to the next (within 3 % when they were taken
-            # twice): once on each profile.
-            "bandwidth_profiles": ["lan", "broadband"], "bandwidth_repeats": {"lan": 1, "broadband": 1},
-            # An idle session uses a few thousandths of a core: ten seconds, three times.
-            "seconds": {"idle": 10, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "idle_repeats": 3, "motion_seconds": 6,
+            # Each workload three times, each time in a session of its own: one sample of a rate
+            # or of a CPU share decides nothing, and a row's lead needs three (report.py).
+            "bandwidth_profiles": ["lan", "broadband"], "workload_repeats": 3,
+            # An idle session uses a few thousandths of a core: ten seconds, twice in each session.
+            "seconds": {"idle": 10, "typing": 5, "scroll": 5, "drag": 5, "video": 6}, "idle_repeats": 2, "motion_seconds": 6,
             "clarity_profiles": ["lan", "constrained"], "clarity_repeats": 3, "sharp_wait": {"fast": 6, "slow": 15},
             "cold_profiles": ["lan", "mobile"], "cold_opens": {"lan": 3, "mobile": 2},
             # A desktop's outages three times each; an SSH shell's 20 s once, for whether the
@@ -649,6 +649,9 @@ def measure_plan(quick: bool, profiles: list[str] | None = None, protocols: list
     for key in ("resilience_profile", "memory_profile"):
         if plan[key] not in have:
             plan[key] = have[0]
+    # Every profile the workloads are measured on, as many times.
+    repeats = plan.pop("workload_repeats")
+    plan["bandwidth_repeats"] = {p: repeats for p in plan["bandwidth_profiles"]}
     return plan
 
 
