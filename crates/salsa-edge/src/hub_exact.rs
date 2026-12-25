@@ -299,7 +299,16 @@ impl HubTask {
             e.direct.pop_front();
         }
         if !messages.is_empty() {
+            let bytes: usize = messages.iter().map(|(_, m)| m.len()).sum();
+            self.exact_counts(bytes as u64);
             self.send_desktop(&id, messages).await;
+        }
+    }
+
+    /// The viewer is sent `bytes` of exact parts: the rate control counts them on its link.
+    fn exact_counts(&mut self, bytes: u64) {
+        if let Some(rate) = self.video.rate.as_mut() {
+            rate.also(bytes, Instant::now());
         }
     }
 
@@ -568,6 +577,7 @@ impl HubTask {
         if let Some(id) = viewer
             && !messages.is_empty()
         {
+            self.exact_counts(sent);
             self.send_desktop(&id, messages).await;
         }
         self.exact_ask();

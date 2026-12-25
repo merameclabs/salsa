@@ -836,7 +836,11 @@ input away from encoder state.
 >   serve WebTransport as well, so the two are paced alike. Over WebTransport quinn's own signals
 >   check them (below).
 > - **The controller:** a smoothed queue delay over 40 ms and growing cuts the target to 0.85 ×
->   the rate that arrived over the last 500 ms (at most once per 300 ms); under 15 ms it grows 25%
+>   the rate that arrived over the last 500 ms (at most once per 300 ms), or to 0.85 × what the
+>   link showed it carries when that is more (an access unit that waited `q` in the queue crossed
+>   with everything sent the viewer in the `w` ≤ 500 ms before it, exact parts too, so the link
+>   carried those bytes in `w + q`: after a still screen the arriving rate is a trickle, and a
+>   key frame or an uncovered window would cut a 1 Mbit/s link's target to the least); under 15 ms it grows 25%
 >   a second, to at most 1.5 × that rate × the encoder's pace (30 over the pictures a second the
 >   edge sent, 1 to 2: with no input `salsa encode` sends 15 a second of text, so half its target);
 >   150 kbit/s to 16 Mbit/s. `salsa encode` hears it as
