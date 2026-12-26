@@ -91,14 +91,21 @@ const MAX_DIRECT: usize = 64;
 /// in every access unit, and a part for each of those was a third more bytes than a drag's
 /// video and half as many again as a scroll's.
 const MOVING_BPS: u64 = 64_000;
-/// Or while that many of them came in the last [`MOVING_WINDOW`], whatever their bytes: a
-/// window dragged over an RDP desktop is 12 to 17 access units a second, some of a hundred
-/// bytes (the codec finds the window where it was), and the parts asked for behind it were
-/// 150 to 300 kbit/s beside the video's 180, each a PNG `salsa frame` made of a place the
-/// window came back to. A typist's keys and a cursor's blink are no access units at all (they
-/// go as they are), and two within the window cost a still screen no wait it didn't have
-/// ([`STILL_BIG`] is as long).
+/// Or while the screen changed by [`MOVING_AREA`] or more this many times in the last
+/// [`MOVING_WINDOW`], whatever the bytes: as an access unit coded it, or as `salsa frame`
+/// composed it. A window dragged over an RDP desktop is 12 to 17 access units a second, some of
+/// a hundred bytes (the codec finds the window where it was), and the parts asked for behind
+/// it were 150 to 300 kbit/s beside the video's 180. And on a 1 Mbit/s link the parts
+/// themselves held the video back: a part of 25 kB is a quarter of a second of the link, the
+/// access units behind it came four a second, which by their bytes alone was a still screen,
+/// and the next part was asked for (a video over a page of text: 14 access units and 210 kB of
+/// parts in 3.3 s, the video's place among them, again and again). What the screen itself did
+/// is `salsa frame`'s to say: it composes every frame, sent or not. Two within the window cost
+/// a still screen no wait it didn't have ([`STILL_BIG`] is as long).
 const MOVING_UNITS: usize = 2;
+/// A change counts there from this many pixels: 128 × 128. A spinner or a clock that ticks ten
+/// times a second is no moving screen, and the text around it comes exact all the same.
+const MOVING_AREA: u32 = 128 * 128;
 /// And while the controller holds a pointer button down, for this long after an access unit
 /// with new content: a window dragged over an RDP desktop comes in bursts with a quarter of a
 /// second and more between them (xrdp's), each pause long enough for the parts of the whole
@@ -188,6 +195,10 @@ pub(crate) struct ExactState {
     recent: VecDeque<(Instant, usize)>,
     /// A controller holds a pointer button down ([`HubTask::exact_pressed`]).
     pressed: bool,
+    /// When the screen last changed by [`MOVING_AREA`] or more, of the last [`MOVING_WINDOW`]:
+    /// as `salsa frame` composed it ([`HubTask::exact_drew`]), and as an access unit coded it.
+    drawn: VecDeque<Instant>,
+    moves: VecDeque<Instant>,
     /// What the viewer was sent as it is, with no access unit ([`FromFrame::Direct`]): each
     /// rect and its display frame, until an access unit codes there.
     direct: VecDeque<(Rect, u64)>,
@@ -228,6 +239,14 @@ impl HubTask {
         e.direct.retain(|(r, _)| !covers(r));
         let older = Stale::Rects(older);
         e.last_frame = Some(now);
+        let area = coded.map(|c| {
+            c.iter()
+                .map(|r| u32::from(r.width) * u32::from(r.height))
+                .sum()
+        });
+        if !refine && area.is_none_or(|a: u32| a >= MOVING_AREA) {
+            note(&mut e.moves, now);
+        }
         while (e.recent.front()).is_some_and(|&(at, _)| now >= at + BUSY_WINDOW) {
             e.recent.pop_front();
         }
@@ -374,9 +393,22 @@ impl HubTask {
         }
     }
 
+    /// `salsa frame` composed a frame that changed `tiles` of the picture's 64 × 64 tiles: the
+    /// screen's own word that it moves, whatever the link let the video send of it.
+    pub(super) fn exact_drew(&mut self, tiles: u32) {
+        if tiles * 64 * 64 >= MOVING_AREA {
+            note(&mut self.video.exact.drawn, Instant::now());
+        }
+    }
+
     /// Whether the screen moves ([`MOVING_BPS`], [`MOVING_UNITS`], [`PRESSED_WINDOW`]).
     fn exact_moving(&self, now: Instant) -> bool {
         let e = &self.video.exact;
+        let within =
+            |q: &VecDeque<Instant>| q.iter().filter(|at| now < **at + MOVING_WINDOW).count();
+        if within(&e.drawn) >= MOVING_UNITS || within(&e.moves) >= MOVING_UNITS {
+            return true;
+        }
         // A drag's pause is no still screen: the button is down, and the screen changed
         // within the drag's window.
         if e.pressed
@@ -387,8 +419,8 @@ impl HubTask {
             return true;
         }
         let recent = (self.video.exact.recent.iter()).filter(|(at, _)| now < *at + MOVING_WINDOW);
-        let (units, bytes) = recent.fold((0, 0u64), |(n, sum), &(_, b)| (n + 1, sum + b as u64));
-        units >= MOVING_UNITS || bytes * 8000 / MOVING_WINDOW.as_millis() as u64 >= MOVING_BPS
+        let bytes: u64 = recent.map(|&(_, bytes)| bytes as u64).sum();
+        bytes * 8000 / MOVING_WINDOW.as_millis() as u64 >= MOVING_BPS
     }
 
     /// When the hub next has something to do for the exact parts on its own: an ask whose time
@@ -656,6 +688,14 @@ impl HubTask {
             "crossed": e.crossed,
         })
     }
+}
+
+/// Notes a moment in `q`, which keeps [`MOVING_WINDOW`] of them.
+fn note(q: &mut VecDeque<Instant>, now: Instant) {
+    while q.front().is_some_and(|at| now >= *at + MOVING_WINDOW) {
+        q.pop_front();
+    }
+    q.push_back(now);
 }
 
 #[cfg(test)]

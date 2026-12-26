@@ -958,10 +958,16 @@ input away from encoder state.
 >   gets those instead, as after any motion). Nothing else is coded coarser: text scrolling and
 >   a video have no button held, a click's change is the first of its run, and a link whose
 >   CBR picks a coarser QP keeps it. And while a button is held, the hub asks for no exact
->   parts until the screen has been left alone for a second, nor while two access units came
->   within 250 ms: an RDP desktop's dragged window comes in bursts, and each pause was long
->   enough for the whole window's place to be asked for, made and sent as PNGs (150 to 300
->   kbit/s beside the video's 180).
+>   parts until the screen has been left alone for a second: an RDP desktop's dragged window
+>   comes in bursts, and each pause was long enough for the whole window's place to be asked
+>   for, made and sent as PNGs (150 to 300 kbit/s beside the video's 180). A controller whose
+>   connection goes takes its button with it.
+> - **A moving screen is asked for no exact parts,** and it moves while it changed by
+>   128 × 128 pixels or more twice within 250 ms: as an access unit coded it, or as `salsa
+>   frame` composed it, which it does for every frame whatever the link let the video send
+>   (on a 1 Mbit/s link a part of 25 kB is a quarter of a second, the access units behind it
+>   came four a second, and by their bytes alone that was a still screen). A spinner or a
+>   clock, however often it ticks, is no moving screen: the text beside it comes exact.
 > - **In a build with the `h264` feature,** an H.264 stream keeps the scheme OpenH264 was given:
 >   its own rate control picks the QPs at the bitrate rule's rate, and under it the CBR does
 >   (OpenH264's key frames stop at QP 40, and a frame's QP moves at most 4 from the last, which

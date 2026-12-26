@@ -2962,6 +2962,7 @@ impl HubTask {
                 refining,
                 blank,
             }) => {
+                self.exact_drew(changed.iter().map(|b| b.count_ones()).sum());
                 // A new size changes the rungs' pictures, and so their cost.
                 let resized = self.video.surface.replace((width, height)) != Some((width, height));
                 // The pictures up to the last Done's frame lack what this batch changed:
@@ -4481,6 +4482,9 @@ impl HubTask {
     }
 
     async fn detach(&mut self, viewer_id: &str) {
+        // A button it held is held no more: its release went with its connection. (Whoever
+        // else holds one says so with their next pointer event, a drag's within a frame.)
+        self.exact_pressed(false);
         // A live view has no resume: its slot goes with its connection, however the hub learnt
         // that it went.
         if self.slots.get(viewer_id).is_some_and(|s| s.live) {
