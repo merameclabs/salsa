@@ -550,7 +550,7 @@ impl Approvals {
         self
     }
 
-    fn now(&self) -> u64 {
+    pub(crate) fn now(&self) -> u64 {
         (self.clock)()
     }
 

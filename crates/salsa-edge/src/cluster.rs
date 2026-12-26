@@ -456,13 +456,14 @@ pub(crate) fn vault_sync(state: &AppState, mut last: i64) {
     // A request taken before the loop's first turn waits for its turns too.
     state.keys.sync_runs();
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(VAULT_POLL);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The other nodes' entries come by a commit: where commits are seen as they land the
+        // turn is taken then, and every ten periods besides ([`crate::db::Db::looks`]).
+        let mut looks = state.db.looks(VAULT_POLL);
         let mut push_put = false;
         loop {
             tokio::select! {
                 () = state.shutdown.cancelled() => return,
-                _ = tick.tick() => {}
+                () = looks.next() => {}
                 () = state.keys.changed_rung() => {}
             }
             state.keys.turn_started();

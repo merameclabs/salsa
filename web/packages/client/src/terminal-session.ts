@@ -46,7 +46,6 @@ import {
   shownBg,
   shownFg,
   wasmConfig,
-  placesCursorOnly,
   writesNoCell,
 } from './emulator.ts';
 import { installTextBlink } from './blink.ts';
@@ -54,6 +53,7 @@ import { type TerminalGap, gapAt, markerCount, markerLine } from './gaps.ts';
 import { deepActive, focusIsFree, startingControl } from './focus.ts';
 import { FitAddon, type GhosttyCell, Terminal } from './ghostty.ts';
 import type { AppearanceState, DiffUpdate, FromWorker, KeyInput, ModesState, MouseInput, NetState, SessionState } from './net/protocol.ts';
+import type { HeldAck } from './net/still-ack.ts';
 import { isEscapeChord } from './compose.ts';
 import { Overlay } from './overlay.ts';
 import { type ReaderSource, ScreenReader } from './screen-reader.ts';
@@ -702,6 +702,18 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#drawOverlay();
   }
 
+  /** Acks the worker held while no prediction could be shown (net/still-ack.ts): each judged against
+   * the screen as it is, which is the screen it came to, and as of when it came, so that what
+   * times a key's echo reads the same as had it come straight here. Nothing is drawn but the
+   * overlay. */
+  #heldAcks(acks: HeldAck[] = []): void {
+    const t = this.#term;
+    for (const { seq, at } of t === null ? [] : acks) {
+      this.#judgePredictions(t!, { echo_ack: seq, full: false } as DiffUpdate, false, false, t!.wasmTerm?.isAlternateScreen() ?? false, true, at - performance.timeOrigin);
+    }
+  }
+
+
   /** @internal Text the program copied (OSC 52, allowed by policy): written to the clipboard; the
    * promise says whether it was. */
   async clipboard(text: string): Promise<boolean> {
@@ -743,7 +755,12 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   protected override message(m: FromWorker): void {
     switch (m.type) {
       case 'diff':
+        // The acks the worker held go first: each is of the screen before this diff.
+        this.#heldAcks(m.acks);
         this.diff(m.diff);
+        break;
+      case 'echoAcks':
+        this.#heldAcks(m.acks);
         break;
       case 'modes':
         this.setModes(m.modes);
@@ -1333,11 +1350,10 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     const resized = t.cols !== d.cols || t.rows !== d.rows;
     const newEpoch = d.epoch !== view.epoch || resized;
     const wasAlt = t.wasmTerm?.isAlternateScreen() ?? false;
+    const still = d.still === true;
     // A new geometry epoch: resize, then the full diff repaints.
     if (resized) t.resize(d.cols, d.rows);
     view.epoch = d.epoch;
-    /** The diff changed nothing a frame is drawn from: none is asked for. */
-    let still = false;
     try {
       if (this.#failNextWrite) {
         this.#failNextWrite = false;
@@ -1346,14 +1362,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       // Output brings a view in the scrollback to the bottom; a diff that writes no cell (a new
       // theme's colours) leaves it where the reader is.
       const place = writesNoCell(d.data) ? t.getViewportY() : 0;
-      // Where the cursor is, when the diff only places it: one that leaves it there changed
-      // nothing drawn (an `echo_ack` alone, 50 ms after each numbered key's echo).
-      const cursor = !newEpoch && !d.full && d.colors === undefined && placesCursorOnly(d.data) ? t.wasmTerm?.getCursor() : undefined;
-      t.write(d.data);
-      if (place !== 0) t.scrollToLine(place);
-      const after = cursor === undefined ? undefined : t.wasmTerm?.getCursor();
-      still = cursor !== undefined && after !== undefined && cursor.x === after.x && cursor.y === after.y;
+      // A diff the worker found to change nothing (net/still-ack.ts: an `echo_ack` alone) is
+      // not written, and asks for no frame.
       if (!still) {
+        t.write(d.data);
+        if (place !== 0) t.scrollToLine(place);
         this.#diffUnpainted = true;
         this.#steady?.(CURSOR_STEADY_MS);
         this.link?.wake();
@@ -1382,10 +1395,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   }
 
   /** Tells typeahead about an applied diff, and whether it scrolled, then redraws the overlay. */
-  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean, still: boolean): void {
+  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean, still: boolean, at?: number): void {
     const screen = screenView(t);
     if (screen === null) return;
-    const now = performance.now();
+    // When the diff came: now, or for an ack the worker held, when the worker got it.
+    const now = at ?? performance.now();
     const switched = (t.wasmTerm?.isAlternateScreen() ?? false) !== wasAlt;
     const echoed = this.#typeahead.diff({ echoAck: d.echo_ack, full: d.full, newEpoch, scrolled, switched }, screen, now);
     for (const key of this.#echoWatch.diff(screen, d.full || newEpoch || scrolled || switched)) {
@@ -1400,15 +1414,10 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       }
     }
     this.#drawOverlay();
-    if (still && this.#awaitingFrame.length > 0) {
-      // No frame comes for a diff that draws nothing: the frame that showed these keys' echo is
-      // past, so T3 has them as shown now. A prediction still to be shown keeps its frame.
-      for (const k of this.#awaitingFrame) {
-        if (k.echo_ms !== undefined && k.echo_frame_ms === undefined) k.echo_frame_ms = now;
-      }
-      if (this.#awaitingFrame.some((k) => k.shown_ms !== undefined && k.frame_ms === undefined)) this.link?.wake();
-      else this.#awaitingFrame.length = 0;
-    }
+    // No frame comes for what draws nothing: the frame that showed these keys' echo is past, so
+    // T3 has them as shown when the ack came. (A prediction still to be shown has asked for its
+    // own frame, which clears the list.)
+    if (still) for (const k of this.#awaitingFrame) if (k.echo_ms !== undefined) k.echo_frame_ms ??= now;
   }
 
   /** A watcher's terminal box scrolls (it keeps the job's size): after a diff, the cursor's row

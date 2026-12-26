@@ -20,9 +20,21 @@ pub struct Writes {
 impl Writes {
     /// Watches every one of `paths` (each must exist) for writes, from now on.
     pub fn of(paths: &[PathBuf]) -> std::io::Result<Self> {
+        Self::watch(paths, inotify::WatchFlags::MODIFY)
+    }
+
+    /// Watches the directory `dir` for a file made in it or moved into it, from now on.
+    pub fn made_in(dir: &std::path::Path) -> std::io::Result<Self> {
+        Self::watch(
+            &[dir.to_path_buf()],
+            inotify::WatchFlags::CREATE | inotify::WatchFlags::MOVED_TO,
+        )
+    }
+
+    fn watch(paths: &[PathBuf], what: inotify::WatchFlags) -> std::io::Result<Self> {
         let fd = inotify::init(inotify::CreateFlags::CLOEXEC)?;
         for path in paths {
-            inotify::add_watch(&fd, path, inotify::WatchFlags::MODIFY)?;
+            inotify::add_watch(&fd, path, what)?;
         }
         // One place: writes that nobody has waited for yet are one write.
         let (tell, written) = mpsc::channel(1);
@@ -106,6 +118,30 @@ mod tests {
             .write_at(b"z", 0)
             .unwrap();
         tokio::time::timeout(Duration::from_secs(2), writes.written())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_made_in_a_watched_directory_ends_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("before"), b"").unwrap();
+        let mut made = Writes::made_in(dir.path()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), made.written())
+                .await
+                .is_err()
+        );
+        // A write to a file already there is not a file made.
+        std::fs::write(dir.path().join("before"), b"x").unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), made.written())
+                .await
+                .is_err()
+        );
+        std::fs::write(dir.path().join("dump"), b"").unwrap();
+        tokio::time::timeout(Duration::from_secs(2), made.written())
             .await
             .unwrap()
             .unwrap();

@@ -1737,6 +1737,98 @@ async fn a_person_reads_and_decides_their_agents_confirmations() {
     );
 }
 
+/// When `waiting_get` reads again while it waits with nothing changed here. Where the store's
+/// commits can't be seen (the kill lane has no change counter: Postgres, or a test's state),
+/// every second, as it always did. Where they are seen: at a commit, so an approval held
+/// anywhere shows at once; at the earliest pending approval's expiry, which no commit tells
+/// of; and not otherwise, so a person with nothing waiting costs the store nothing.
+#[tokio::test]
+async fn a_wait_reads_at_a_commit_and_at_an_expiry_and_every_second_where_commits_are_unseen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, [alice, _bob]) = login(dir.path()).await;
+    let app = crate::http::router(state.clone());
+    let (_, me) = page(&app, "GET", "/api/v1/me", &alice, None).await;
+    let alice_id = me["id"].as_str().unwrap().to_owned();
+    let (_, first) = page(&app, "GET", "/api/v1/me/waiting", &alice, None).await;
+    let version = first["version"].as_str().unwrap().to_owned();
+    let wait = |version: &str, ms: u64| format!("/api/v1/me/waiting?after={version}&wait_ms={ms}");
+    let looks = || state.changes.read().0;
+
+    // Commits unseen: a read at the start and one each second of a 2.5 s wait.
+    let before = looks();
+    page(&app, "GET", &wait(&version, 2500), &alice, None).await;
+    assert_eq!(looks() - before, 3, "a read each second");
+
+    // Commits seen, and none lands: the one read at the start.
+    state.db.looked(true, false);
+    let before = looks();
+    page(&app, "GET", &wait(&version, 2500), &alice, None).await;
+    assert_eq!(looks() - before, 1, "no read without a commit");
+
+    // A confirmation held meanwhile is read at its commit.
+    let waiter = {
+        let (app, alice, uri) = (app.clone(), alice.clone(), wait(&version, 20_000));
+        tokio::spawn(async move { page(&app, "GET", &uri, &alice, None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let agent = format!("ct-0123456789abcdef01234567/for:{alice_id}");
+    let shell = held(&state, &alice_id, &agent, "uname -a", None);
+    let committed = std::time::Instant::now();
+    // The kill lane's word, as its look at the commit gives it.
+    state.db.looked(true, true);
+    let (_, changed) = waiter.await.unwrap();
+    assert!(
+        committed.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        committed.elapsed()
+    );
+    assert_eq!(
+        changed["approvals"],
+        json!([crate::me_approvals_api::item(&shell, true)])
+    );
+    let with_one = changed["version"].as_str().unwrap().to_owned();
+
+    // It expires 1.5 s from now, and nothing is written when it does: the wait reads at that
+    // instant, well inside the second a read each second took, and answers without it.
+    let expires = i64::try_from(state.approvals.now()).unwrap() + 1500;
+    let id = shell.id.clone();
+    state
+        .db
+        .run(move |s| {
+            s.execute_batch(&format!(
+                "UPDATE approvals SET expires_ms = {expires} WHERE id = '{id}'"
+            ))
+        })
+        .await
+        .unwrap();
+    // The page's version of the list has the new expiry.
+    let (_, shorter) = page(&app, "GET", "/api/v1/me/waiting", &alice, None).await;
+    assert_eq!(shorter["approvals"].as_array().unwrap().len(), 1);
+    let with_shorter = shorter["version"].as_str().unwrap().to_owned();
+    assert_ne!(with_shorter, with_one);
+    let before = looks();
+    let started = std::time::Instant::now();
+    let (_, expired) = page(&app, "GET", &wait(&with_shorter, 20_000), &alice, None).await;
+    let took = started.elapsed();
+    assert_eq!(expired["approvals"], json!([]));
+    assert!(
+        took >= Duration::from_millis(1000) && took < Duration::from_millis(2500),
+        "{took:?}"
+    );
+    assert_eq!(
+        looks() - before,
+        2,
+        "the read at the start, and the one at the expiry"
+    );
+
+    // The lane loses its counter: every second again.
+    state.db.looked(false, false);
+    let version = expired["version"].as_str().unwrap().to_owned();
+    let before = looks();
+    page(&app, "GET", &wait(&version, 2500), &alice, None).await;
+    assert_eq!(looks() - before, 3, "a read each second");
+}
+
 /// `waiting_get` is the app's one poll, what waits for
 /// the person in one read. Without `after` it answers at once; with the version it gave, it waits
 /// for a change and answers the lists as soon as one comes, or the version alone (the lists null)

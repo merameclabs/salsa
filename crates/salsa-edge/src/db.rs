@@ -60,6 +60,12 @@ struct Inner {
     /// The store calls made, for the tests that count them (an idle link makes
     /// none) and `GET /api/dev/clients`.
     calls: std::sync::atomic::AtomicU64,
+    /// Counts the commits the kill lane has seen other connections make ([`Db::moved`]), for
+    /// whoever reads the store when it changes ([`Db::looks`]).
+    moved: tokio::sync::watch::Sender<u64>,
+    /// Whether the kill lane sees every commit as it lands, so that [`Db::looks`] can wait for
+    /// one: a SQLite store whose change counter it can ask.
+    write_driven: std::sync::atomic::AtomicBool,
 }
 
 impl Db {
@@ -87,6 +93,8 @@ impl Db {
             permits,
             sealer: Arc::default(),
             calls: Default::default(),
+            moved: tokio::sync::watch::channel(0).0,
+            write_driven: Default::default(),
         })))
     }
 
@@ -244,6 +252,65 @@ impl Db {
     }
 }
 
+/// How many of its periods a reader of a write-driven store lets pass without a read.
+const LOOKS_FLOOR: u32 = 10;
+
+/// When to read something of the store that only a commit changes ([`Db::looks`]).
+pub(crate) struct Looks {
+    db: Db,
+    period: std::time::Duration,
+    moved: tokio::sync::watch::Receiver<u64>,
+    first: bool,
+}
+
+impl Looks {
+    /// The next time to read: at once the first time. After that, where the kill lane sees the
+    /// store's commits as they land ([`Db::moved`]: a SQLite file), when another connection has
+    /// committed since the last look, by this process or any other, and every
+    /// [`LOOKS_FLOOR`] periods all the same; anywhere else, every period, as a ticker would.
+    /// Cancel-safe.
+    pub(crate) async fn next(&mut self) {
+        use std::sync::atomic::Ordering;
+        if std::mem::take(&mut self.first) {
+            self.moved.borrow_and_update();
+            return;
+        }
+        if self.db.0.write_driven.load(Ordering::Relaxed) {
+            tokio::select! {
+                _ = self.moved.changed() => {}
+                () = tokio::time::sleep(self.period * LOOKS_FLOOR) => {}
+            }
+        } else {
+            tokio::time::sleep(self.period).await;
+            self.moved.borrow_and_update();
+        }
+    }
+}
+
+impl Db {
+    /// The looks of a reader that read the store every `period` for what another connection, a
+    /// CLI's or another node's, may have committed ([`Looks::next`]).
+    pub(crate) fn looks(&self, period: std::time::Duration) -> Looks {
+        Looks {
+            db: self.clone(),
+            period,
+            moved: self.0.moved.subscribe(),
+            first: true,
+        }
+    }
+
+    /// The kill lane's word after each of its looks: whether it can tell a commit from none
+    /// (`driven`: the change counter answered), and whether one landed since its last look.
+    /// Losing the counter wakes every reader, which then looks every period again.
+    pub(crate) fn looked(&self, driven: bool, moved: bool) {
+        use std::sync::atomic::Ordering;
+        let was = self.0.write_driven.swap(driven, Ordering::Relaxed);
+        if moved || (was && !driven) {
+            self.0.moved.send_modify(|n| *n = n.wrapping_add(1));
+        }
+    }
+}
+
 impl Inner {
     /// A new connection, this node's, in the pool's commit group.
     fn connect(&self) -> Result<Store> {
@@ -371,6 +438,56 @@ impl Shared for Db {
 pub(crate) mod tests {
     use super::*;
 
+    /// A reader's looks ([`Db::looks`]): where the kill lane sees commits, at a commit and every
+    /// ten periods; anywhere else, every period.
+    #[tokio::test(start_paused = true)]
+    async fn a_reader_looks_at_a_commit_where_commits_are_seen_and_every_period_elsewhere() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open_in(dir.path().to_path_buf()).unwrap();
+        let second = Duration::from_secs(1);
+        let mut looks = db.looks(second);
+        let began = tokio::time::Instant::now();
+        // The first at once; then, with no word from the kill lane, every period.
+        looks.next().await;
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        looks.next().await;
+        looks.next().await;
+        assert_eq!(began.elapsed(), second * 2);
+        // The lane can tell a commit from none: no look until one, but for the floor.
+        db.looked(true, false);
+        let waited = tokio::time::Instant::now();
+        looks.next().await;
+        assert_eq!(waited.elapsed(), second * LOOKS_FLOOR);
+        // A commit the lane saw ends the wait at once, whenever it landed.
+        db.looked(true, true);
+        let waited = tokio::time::Instant::now();
+        looks.next().await;
+        assert_eq!(waited.elapsed(), Duration::ZERO);
+        let waiting = tokio::spawn(async move {
+            looks.next().await;
+            looks
+        });
+        tokio::time::sleep(second * 3).await;
+        assert!(!waiting.is_finished());
+        db.looked(true, true);
+        let mut looks = waiting.await.unwrap();
+        // The lane loses the counter: the reader is woken, and looks every period again.
+        let again = tokio::spawn(async move {
+            let waited = tokio::time::Instant::now();
+            looks.next().await;
+            let woken = waited.elapsed();
+            let waited = tokio::time::Instant::now();
+            looks.next().await;
+            (woken, waited.elapsed())
+        });
+        tokio::time::sleep(second * 2).await;
+        db.looked(false, false);
+        let (woken, period) = again.await.unwrap();
+        assert_eq!(woken, second * 2);
+        assert_eq!(period, second);
+    }
+
     /// Runs the test `name` of this binary again under `tools/pg-scratch run`, which gives it a
     /// Postgres (`SALSA_TEST_POSTGRES_PLAIN`), and checks that it passed.
     pub(crate) fn on_postgres(name: &str) {
@@ -460,6 +577,8 @@ pub(crate) mod tests {
             permits: Some(Arc::new(Semaphore::new(1))),
             sealer: Arc::default(),
             calls: Default::default(),
+            moved: tokio::sync::watch::channel(0).0,
+            write_driven: Default::default(),
         }));
         let e = away.run(|s| s.nodes()).await.unwrap_err();
         assert!(salsa_control::store::is_away(&e), "{e:#}");

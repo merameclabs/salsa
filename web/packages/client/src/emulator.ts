@@ -253,17 +253,6 @@ export function writesNoCell(data: Uint8Array): boolean {
   return data.length <= 32 && CURSOR_ONLY.test(String.fromCharCode(...data));
 }
 
-const CURSOR_PLACE_ONLY = /^(?:\x1b\[(?:\d+(?:;\d+)?)?H)?$/;
-
-/**
- * Whether a diff's `data` only places the cursor (or is empty). One that places it where it
- * already is changes nothing a frame is drawn from: the controller's diff that carries an
- * `echo_ack` alone, 50 ms after each numbered key's echo.
- */
-export function placesCursorOnly(data: Uint8Array): boolean {
-  return data.length <= 16 && CURSOR_PLACE_ONLY.test(String.fromCharCode(...data));
-}
-
 /** What `installShadowSelection` reaches of ghostty-web's selection. */
 interface SelectionInternals {
   boundClickHandler: ((e: MouseEvent) => void) | null;

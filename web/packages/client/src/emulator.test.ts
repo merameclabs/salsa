@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { EMULATOR_INIT, Recolor, SCROLLBACK_LINES, cellRgb, newGhostty, scrollbackBytes, placesCursorOnly, wasmConfig, writesNoCell } from './emulator.ts';
+import { EMULATOR_INIT, Recolor, SCROLLBACK_LINES, cellRgb, newGhostty, scrollbackBytes, wasmConfig, writesNoCell } from './emulator.ts';
 import { DEFAULT_THEME } from './theme.ts';
 
 const WASM = new URL(import.meta.resolve('ghostty-web/ghostty-vt.wasm'));
@@ -101,17 +101,6 @@ test('a theme with one colour in two places maps a foreground as the default, a 
   // Red, in neither place, is red.
   const r = recolor.cell(cell(built[3 + 1]!, built[3 + 1]!));
   assert.deepEqual([cellRgb(r.fg_r, r.fg_g, r.fg_b), cellRgb(r.bg_r, r.bg_g, r.bg_b)], [now[3 + 1], now[3 + 1]]);
-});
-
-test("a diff that only places the cursor is told from one that changes its look or writes a cell", () => {
-  const bytes = (s: string) => new TextEncoder().encode(s);
-  // What the encoder ends every diff with, and so the whole of an `echo_ack`'s diff.
-  for (const place of ['', '\x1b[H', '\x1b[5H', '\x1b[3;6H', '\x1b[24;132H']) assert.equal(placesCursorOnly(bytes(place)), true, place);
-  // The cursor shown, hidden or reshaped is drawn anew; so is any cell.
-  assert.equal(placesCursorOnly(bytes('\x1b[3;6H\x1b[?25l')), false);
-  assert.equal(placesCursorOnly(bytes('\x1b[3;6H\x1b[2 q')), false);
-  assert.equal(placesCursorOnly(bytes('\x1b[3;5Hx\x1b[3;6H')), false);
-  assert.equal(placesCursorOnly(bytes('x')), false);
 });
 
 test('a diff that only places the cursor writes no cell; any other does', () => {
