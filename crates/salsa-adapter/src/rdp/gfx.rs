@@ -2010,4 +2010,36 @@ pub mod fuzzing {
             Ok(())
         }
     }
+
+    /// ZGFX decompresses what its compressor made of them, byte for byte: text, noise, runs,
+    /// and what repeats from far back; in pieces of every size, through one history.
+    /// (`vendor/ironrdp-graphics` looks its tokens up by their bits: `SALSA.md`.)
+    #[test]
+    fn zgfx_decompresses_what_its_compressor_made() {
+        let mut seed = 0x9e37_79b9u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as u8
+        };
+        let mut compressor = zgfx::Compressor::new();
+        let mut decompressor = zgfx::Decompressor::new();
+        let mut earlier: Vec<u8> = Vec::new();
+        for round in 0..200usize {
+            let len = 1 + (round * 37) % 3000;
+            let data: Vec<u8> = match round % 4 {
+                0 => (0..len).map(|_| next()).collect(),
+                1 => (0..len).map(|i| b"the quick brown fox "[i % 20]).collect(),
+                2 => (0..len).map(|i| (i / 97) as u8).collect(),
+                _ => (earlier.iter().rev().take(len).copied().collect::<Vec<u8>>())
+                    .into_iter()
+                    .rev()
+                    .collect(),
+            };
+            let wrapped = zgfx::wrap_compressed(&compressor.compress(&data).unwrap());
+            let mut out = Vec::new();
+            decompressor.decompress(&wrapped, &mut out).unwrap();
+            assert_eq!(out, data, "round {round}, {len} bytes");
+            earlier.extend_from_slice(&data);
+        }
+    }
 }

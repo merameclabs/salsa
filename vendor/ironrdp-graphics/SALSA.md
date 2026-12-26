@@ -100,3 +100,14 @@ oracle (`checks/27-rdp-windows-codecs/differential.sh`) are what hold it.
 
 Drop this directory, and the patch entry, once an ironrdp-graphics release reconstructs
 Progressive in FreeRDP's precision and marks inverted pointer pixels unambiguously.
+
+And one in `src/zgfx/mod.rs`, which changes no byte it decodes:
+
+- `Decompressor::decompress_segment` finds each token by the stream's next bits as a number
+  (`PREFIX_LOOKUP`, made from `TOKEN_TABLE`: for every value of as many bits as the longest
+  prefix has, the first token whose prefix they begin with), and searches the table, as the
+  stock crate does for every token, only where fewer bits than that are left. The search
+  compared up to forty bit slices a literal: the RDP adapter spent about a twentieth of a core
+  on it for xrdp's megabyte a second of tiles while a window was dragged.
+  `crates/salsa-adapter`'s `zgfx_decompresses_what_its_compressor_made` holds it to the
+  crate's own compressor.
