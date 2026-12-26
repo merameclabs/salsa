@@ -436,7 +436,10 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     // The ticket is asked now: the `Open` waits for what this browser draws and decodes.
     const attach = this.beginAttach(target);
     if (this.broken) return;
-    // In the caller's own task (a click's), so that the context may start.
+    // In the caller's own task (a click's), so that the context may start. A vnc desktop has
+    // no sound, and makes none: the context took the click's task 8 ms to make, ahead of
+    // everything that waited for that task to end, the ticket's answer first.
+    this.#audio.soundless = protocol === 'vnc';
     this.#audio.ensure();
     this.#view.show(true);
     // A container that measures 0 × 0 (hidden) asks for no size.
@@ -701,6 +704,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     // An open owns the desktop's size even when it asked for none: a vnc one always (its Open has
     // no size), an rdp one when its container measured 0 × 0 (hidden). It asks once the session
     // is open and the container has a size.
+    this.#audio.soundless = protocol === 'vnc';
     this.opening(request, protocol === 'vnc');
     this.keyboardFor(protocol === 'rdp' ? await this.chooseKeyboard() : null, protocol === 'vnc');
     await this.postOpen(target, protocol, attach);
@@ -893,7 +897,9 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#view.keyMode('keysym');
     this.#view.syncLocks(false);
     this.#keyboardChoice = null;
-    // At load there is no click: the context starts suspended until one.
+    // At load there is no click: the context starts suspended until one. (A join may be of a
+    // desktop that has sound, whatever this session opened before.)
+    this.#audio.soundless = false;
     this.#audio.ensure();
   }
 

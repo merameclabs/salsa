@@ -671,6 +671,7 @@ impl Streams {
         let (behind, behind_rx) = oneshot::channel();
         self.frames.push(behind);
         self.frame_streams.sent.fetch_add(1, Ordering::Relaxed);
+        self.path.sending();
         let due = Instant::now() + self.latency;
         tokio::spawn(frame_writer(
             self.session.clone(),
@@ -712,6 +713,7 @@ impl Streams {
         len: u64,
         timed: Option<hub::Timed>,
     ) -> Result<(), ()> {
+        self.path.sending();
         let bulk = self.bulk.entry(channel).or_insert_with(|| {
             let (queue, queued) = mpsc::unbounded_channel();
             let writer = AbortOnDropHandle::new(tokio::spawn(bulk_writer(

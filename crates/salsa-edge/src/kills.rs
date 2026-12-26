@@ -323,8 +323,6 @@ pub(crate) async fn poll(state: AppState) {
     let mut looked = Instant::now();
     // The last look found the store unchanged or read it: the lane may wait for a write.
     let mut quiet = false;
-    // The counter at the last look that could ask it.
-    let mut seen: Option<i64> = None;
     loop {
         match (&mut writes, read) {
             (Some(written), Some((_, at))) if quiet => {
@@ -354,13 +352,11 @@ pub(crate) async fn poll(state: AppState) {
         }
         looked = Instant::now();
         // Asked before the reading: a commit that lands between the two is read again.
-        let version = watch.as_ref().and_then(crate::db::Watch::version);
+        let (version, moved) = watch.as_ref().map_or((None, false), |w| w.look());
         // Whoever else reads the store when it changes hears of every commit here
-        // ([`crate::db::Db::looks`]).
-        state
-            .db
-            .looked(version.is_some(), version.is_some() && version != seen);
-        seen = version.or(seen);
+        // ([`crate::db::Db::looks`]), but the node's own beat's
+        // ([`crate::db::Db::run_unread`]).
+        state.db.looked(version.is_some(), moved);
         if let (Some(now), Some((then, at))) = (version, read)
             && now == then
             && at.elapsed() < KILL_READ_EVERY

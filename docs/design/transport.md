@@ -50,7 +50,10 @@ CVE policy can still force-cycle old ones (`security.md` §11).
 
 **quinn tuning:**
 - `send_window` = rate × (SRTT + 10 ms). It counts both in-flight and unsent bytes, so smaller
-  values cap throughput. Drop decisions are based on **unsent** bytes.
+  values cap throughput. Drop decisions are based on **unsent** bytes. It is sized every 250 ms
+  while the connection sends; one that sent no more than its heartbeat in two looks running is
+  left alone until it is handed a bulk or frame stream's bytes, and looked at every 2 s for its
+  round trip.
 - Small datagram buffers.
 - Stateless-reset and token keys are derived from a node secret, so they survive edge restarts.
 - A 1 s application heartbeat.

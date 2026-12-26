@@ -63,6 +63,9 @@ export class PageAudio {
   #muted: boolean;
   /** Whether this page asks for sound (the worker can decode, and the page can play). */
   asked = false;
+  /** What the session opened last has no sound to play (a vnc desktop): `ensure()` makes no
+   * context for it. A join, or an rdp desktop's open, clears it. */
+  soundless = false;
   #net: NetAudioStats = blankNetAudioStats();
   #worklet: WorkletStats = blankWorklet();
   /** A frame came in this attachment: the bar's item and Mute show. */
@@ -116,9 +119,10 @@ export class PageAudio {
 
   /** In a click that opens or joins a desktop, or into one, or on Mute: the page's one context,
    * made now (a user gesture lets it start), or resumed if the browser holds it suspended. A page
-   * that joins at load makes it there, suspended until a click. */
+   * that joins at load makes it there, suspended until a click. None is made for a desktop
+   * that has no sound (`soundless`): making one took 8 ms of the click that opens it. */
   ensure(): void {
-    if (!this.asked) return;
+    if (!this.asked || this.soundless) return;
     if (this.#context === null) {
       this.#make();
       return;

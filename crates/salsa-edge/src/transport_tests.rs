@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::quic::{SEND_WINDOW_MAX, SEND_WINDOW_MIN, send_window};
+use crate::quic::{Pace, SEND_WINDOW_MAX, SEND_WINDOW_MIN, send_window};
 
 /// quinn's send window is cwnd x (SRTT + 10 ms) / SRTT, clamped to 64 KiB..=16 MiB.
 #[test]
@@ -55,4 +55,25 @@ async fn wss_sockets_keep_little_unsent() {
     // The client's own socket is the kernel's default: only the edge's accepted ones are set.
     let default = socket2::SockRef::from(&client).tcp_notsent_lowat().unwrap();
     assert!(default != 10_000 && default != 4096, "{default}");
+}
+
+/// A connection is left alone once two looks running found it had sent a heartbeat's at most,
+/// and not before.
+#[test]
+fn a_quic_connection_is_idle_after_two_quiet_looks() {
+    let mut pace = Pace::default();
+    // The handshake's bytes, then the open's.
+    assert!(!pace.idle(6_000));
+    assert!(!pace.idle(140_000));
+    // One quiet look between bursts isn't idleness.
+    assert!(!pace.idle(140_300));
+    assert!(!pace.idle(190_000));
+    // Two are: a heartbeat's packets and no more.
+    assert!(!pace.idle(190_200));
+    assert!(pace.idle(190_400));
+    assert!(pace.idle(190_600));
+    // What it sends again ends it, and typing's trickle doesn't.
+    assert!(!pace.idle(250_000));
+    assert!(!pace.idle(250_900));
+    assert!(pace.idle(251_800));
 }

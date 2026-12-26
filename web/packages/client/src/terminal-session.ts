@@ -40,6 +40,7 @@ import {
   installShadowSelection,
   installWasmConfig,
   newGhostty,
+  oneViewportRead,
   ownRenderLoop,
   repaint,
   scrollbackBytes,
@@ -234,6 +235,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   /** One turn of the terminal's render loop, while the link's frames draw it (a session with no
    * link leaves ghostty-web's own loop running). */
   #draw: (() => void) | null = null;
+  /** Runs a frame's work with one read of the terminal's screen for all of it (emulator.ts). */
+  #oneRead: <T>(work: () => T) => T = (work) => work();
   /** Holds the cursor steady (still.ts), while the link's frames draw the terminal. */
   #steady: ((ms: number) => void) | null = null;
   #fit: FitAddon | null = null;
@@ -576,6 +579,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     installShadowSelection(t);
     installEdgeSelection(t);
     this.#draw = due === undefined ? null : ownRenderLoop(t, due);
+    if (t.wasmTerm !== undefined) this.#oneRead = oneViewportRead(t.wasmTerm);
     due?.();
     // ghostty-web makes the box editable, for an IME's sake, and a focused editable box has the
     // browser's own caret: never shown (the terminal draws its cursor), and never blinking, which
@@ -858,6 +862,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#term?.dispose();
     this.#term = null;
     this.#draw = null;
+    this.#oneRead = (work) => work();
     this.#steady = null;
     this.#fit = null;
     this.container.replaceChildren();
@@ -987,15 +992,19 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   /** Each animation frame the link runs, after the worker's messages: the terminal's drawing,
    * T3's frame times, the paints, `ready`, and expiring predictions. */
   #onFrame(now: number): void {
-    this.#draw?.();
     const frameStarts = this.#frameStarts;
     frameStarts.push(now);
     if (frameStarts.length > 120) frameStarts.shift();
-    if (this.#diffUnpainted) {
+    // The drawing, and whether it drew anything: one read of the screen for both.
+    const nonBlank = this.#oneRead(() => {
+      this.#draw?.();
+      if (!this.#diffUnpainted) return null;
       this.#diffUnpainted = false;
       const t = this.#term;
       const wasm = t?.wasmTerm;
-      const nonBlank = t !== null && wasm !== undefined && hasNonBlankCell(viewportCells(wasm), t.cols * t.rows);
+      return t !== null && wasm !== undefined && hasNonBlankCell(viewportCells(wasm), t.cols * t.rows);
+    });
+    if (nonBlank !== null) {
       this.#paints.push({ at: performance.timeOrigin + now, non_blank: nonBlank });
       if (this.#paints.length > TERMINAL_PAINTS) this.#paints.shift();
       if (nonBlank) this.firstPicture();

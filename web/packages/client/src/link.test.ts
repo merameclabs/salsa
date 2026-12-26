@@ -109,3 +109,97 @@ test('frames run only when asked for: one for a wake, however often, and the nex
   assert.equal(frame(), false);
   assert.equal(frames, 5);
 });
+
+/** A link whose fake worker's messages can be delivered: `fromWorker(message)`. */
+function heardLink(source: TicketSource): { link: Link; fromWorker: (message: unknown) => void } {
+  let heard: (e: { data: unknown }) => void = () => {};
+  let seq = 0;
+  class HeardWorker extends FakeWorker {
+    override addEventListener(type?: string, listener?: (e: { data: unknown }) => void): void {
+      if (type === 'message' && listener !== undefined) heard = listener;
+    }
+  }
+  Object.assign(globalThis, { Worker: HeardWorker });
+  const link = new Link('net-worker.js', source);
+  return { link, fromWorker: (message) => heard({ data: { seq: ++seq, message } }) };
+}
+
+const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+const popKeys = (): Promise<CryptoKeyPair> => crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+const TICKET = { ticket: 't', url: 'wss://salsa.example/swp', edge: 'e', webtransport: null };
+
+test("an open's ticket is asked of the host as the open begins, and the worker's request for it takes that answer", async () => {
+  const asked: TicketRequest[] = [];
+  const { link, fromWorker } = heardLink(async (request) => {
+    asked.push(request);
+    return TICKET;
+  });
+  const pair = await popKeys();
+  link.init(pair, 'auto');
+  link.launchAhead('db-1', pair);
+  // The worker is told at once; the host is asked before any request of the worker's comes.
+  assert.equal(posted.at(-1), 'launchAhead');
+  await turn();
+  assert.equal(asked.length, 1);
+  const request = asked[0]!;
+  assert.equal(request.kind === 'open' && request.target, 'db-1');
+  // The worker's request for the same open, with the same key: the host isn't asked again.
+  fromWorker({ type: 'ticketRequest', id: 7, request });
+  await turn();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(messages.at(-1), { type: 'ticket', id: 7, ticket: TICKET, error: null });
+  // The next request has no answer waiting: the host is asked.
+  fromWorker({ type: 'ticketRequest', id: 8, request });
+  await turn();
+  assert.equal(asked.length, 2);
+  link.dispose();
+});
+
+test('a ticket asked ahead is given up by any other request, by its own failure once taken, and by the link ending', async () => {
+  const asked: { request: TicketRequest; signal: AbortSignal }[] = [];
+  let fail = false;
+  const { link, fromWorker } = heardLink(async (request, signal) => {
+    asked.push({ request, signal });
+    if (fail) throw new Error('refused');
+    return TICKET;
+  });
+  const pair = await popKeys();
+  link.init(pair, 'auto');
+  // Another attachment's request comes first: the answer asked ahead is aborted, not handed over.
+  link.launchAhead('db-1', pair);
+  await turn();
+  fromWorker({ type: 'ticketRequest', id: 1, request: { kind: 'join', session: 's-1', jwk: asked[0]!.request.jwk } });
+  await turn();
+  assert.equal(asked[0]!.signal.aborted, true);
+  assert.equal(asked.length, 2);
+  // Another target's open doesn't take it either, nor one with another key.
+  link.launchAhead('db-1', pair);
+  await turn();
+  fromWorker({ type: 'ticketRequest', id: 2, request: { kind: 'open', target: 'db-2', jwk: asked[0]!.request.jwk } });
+  await turn();
+  assert.equal(asked[2]!.signal.aborted, true);
+  assert.equal(asked.length, 4);
+  // A failure is the request's to hear.
+  fail = true;
+  link.launchAhead('db-1', pair);
+  await turn();
+  fromWorker({ type: 'ticketRequest', id: 3, request: asked[4]!.request });
+  await turn();
+  assert.deepEqual(messages.at(-1), { type: 'ticket', id: 3, ticket: null, error: { code: null, message: 'refused' } });
+  // The worker withdraws a request that took the answer: it is aborted.
+  fail = false;
+  link.launchAhead('db-1', pair);
+  await turn();
+  const before = messages.length;
+  const slow = asked.at(-1)!;
+  fromWorker({ type: 'ticketRequest', id: 4, request: slow.request });
+  fromWorker({ type: 'ticketAbort', id: 4 });
+  await turn();
+  assert.equal(slow.signal.aborted, true);
+  assert.equal(messages.length, before);
+  // And the link's end aborts one nobody took.
+  link.launchAhead('db-1', pair);
+  await turn();
+  link.dispose();
+  assert.equal(asked.at(-1)!.signal.aborted, true);
+});

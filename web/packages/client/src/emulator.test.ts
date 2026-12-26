@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { EMULATOR_INIT, Recolor, SCROLLBACK_LINES, cellRgb, newGhostty, scrollbackBytes, wasmConfig, writesNoCell } from './emulator.ts';
+import type { GhosttyCell } from 'ghostty-web';
+
+import { EMULATOR_INIT, Recolor, SCROLLBACK_LINES, cellRgb, newGhostty, oneViewportRead, scrollbackBytes, wasmConfig, writesNoCell } from './emulator.ts';
 import { DEFAULT_THEME } from './theme.ts';
 
 const WASM = new URL(import.meta.resolve('ghostty-web/ghostty-vt.wasm'));
@@ -122,4 +124,30 @@ test('a diff that only places the cursor writes no cell; any other does', () => 
   assert.equal(writesNoCell(bytes('\x1b[2K\x1b[1;1H\x1b[?25h\x1b[1 q')), false, 'a cleared line');
   assert.equal(writesNoCell(bytes('\x1b]2;title\x1b\\\x1b[1;1H\x1b[?25h\x1b[1 q')), false, 'a title');
   assert.equal(writesNoCell(new Uint8Array()), true);
+});
+
+test("a frame's work reads the screen once, however often it asks; outside it every call reads", () => {
+  let reads = 0;
+  const wasm = {
+    getViewport(): GhosttyCell[] {
+      reads += 1;
+      return [{ codepoint: 64 + reads } as GhosttyCell];
+    },
+  };
+  const frame = oneViewportRead(wasm);
+  // Outside a frame's work, as before: each call reads.
+  assert.equal(wasm.getViewport()[0]!.codepoint, 65);
+  assert.equal(wasm.getViewport()[0]!.codepoint, 66);
+  // Within it: the first call's read, for every call, and for work within the work.
+  const seen = frame(() => [wasm.getViewport()[0]!.codepoint, wasm.getViewport()[0]!.codepoint, frame(() => wasm.getViewport()[0]!.codepoint)]);
+  assert.deepEqual(seen, [67, 67, 67]);
+  assert.equal(reads, 3);
+  // The next frame reads anew, and one whose work throws holds nothing after it.
+  assert.equal(frame(() => wasm.getViewport()[0]!.codepoint), 68);
+  assert.throws(() => frame(() => { wasm.getViewport(); throw new Error('drawing failed'); }));
+  assert.equal(wasm.getViewport()[0]!.codepoint, 70);
+  assert.equal(wasm.getViewport()[0]!.codepoint, 71);
+  // A frame that reads nothing costs no read.
+  frame(() => {});
+  assert.equal(reads, 7);
 });

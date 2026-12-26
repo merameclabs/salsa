@@ -553,7 +553,8 @@ export abstract class SalsaSession<Size> extends EventTarget {
 
   /** @internal Throws unless an `open` or `join` may begin now; then arms `ready`. Returns the
    * attachment's number, for `current()`. An open names its `target`: the net worker is told at
-   * once, and launches ahead of the `Open` (`SwpConnection.launchAhead`). */
+   * once, and launches ahead of the `Open` (`SwpConnection.launchAhead`), and the host's ticket
+   * source is asked from here at once too (`Link.launchAhead`). */
   protected beginAttach(target?: string): number {
     if (this.#disposed) throw new DOMException('the session was disposed', 'InvalidStateError');
     const s = this.#detail.status;
@@ -572,7 +573,12 @@ export abstract class SalsaSession<Size> extends EventTarget {
     this.#pending = true;
     this.#stale = true;
     this.#ensureInit();
-    if (target !== undefined) this.link?.post({ type: 'launchAhead', target });
+    if (target !== undefined && this.link !== null) {
+      const link = this.link;
+      // A session another drives has no key of its own: its worker asks as ever.
+      if (this.#keys === null) link.post({ type: 'launchAhead', target });
+      else void this.#keys.then((keys) => link.launchAhead(target, keys), () => {});
+    }
     this.#refresh();
     return attach;
   }
