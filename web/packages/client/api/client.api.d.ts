@@ -299,11 +299,12 @@ export declare class PointerOverlay {
 }
 
 // src/net/protocol.d.ts
+import type { DiffFields, HeldAck } from './still-ack.ts';
 import type { NetAudioStats } from '../audio/protocol.ts';
 import type { ClipboardFormats } from '../clipboard.ts';
 import type { DialAhead, TicketRequest } from './tickets.ts';
 import type { TransportMode, TransportName } from './transport.ts';
-import type { Appearance, CursorShape, Diff, Egress, KeyboardLayoutId, Key, LeaseRequest, LeaseState, Modes, Mouse, VisibilityState, Notice, Pointer, Role, Marks, Act, VideoCodec } from '../swp/index.ts';
+import type { Appearance, CursorShape, Egress, KeyboardLayoutId, Key, LeaseRequest, LeaseState, Modes, Mouse, VisibilityState, Notice, Pointer, Role, Marks, Act, VideoCodec } from '../swp/index.ts';
 /** `idle` until the first launch: the page connects only to attach. */
 export type ConnStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'error';
 /** Where a connection went (`NetState.path`). */
@@ -627,7 +628,7 @@ export type ToWorker =
     type: 'resync';
 };
 /** A `Diff` for the main thread's emulator. */
-export type DiffUpdate = Omit<Diff, 'type'>;
+export type DiffUpdate = DiffFields;
 /** Worker → main thread. */
 export type FromWorker = {
     type: 'state';
@@ -635,9 +636,19 @@ export type FromWorker = {
 } | {
     type: 'session';
     state: SessionState;
-} | {
+}
+/** `acks`: the `echo_ack`s the worker held meanwhile (still-ack.ts), each with when it came:
+ * judged before the diff is applied, as of then. */
+ | {
     type: 'diff';
     diff: DiffUpdate;
+    acks?: HeldAck[];
+}
+/** `echo_ack`s the worker held, with no diff to go ahead of: their hold ran out, or
+ * predictions are shown again. */
+ | {
+    type: 'echoAcks';
+    acks: HeldAck[];
 } | {
     type: 'modes';
     modes: ModesState;
@@ -714,6 +725,282 @@ export type Posted = {
 } | {
     wake: true;
 };
+
+// src/net/still-ack.d.ts
+import type { Diff } from '../swp/terminal.ts';
+/** A diff as the page gets it. `still`: it changes nothing the page has (it only places the
+ * cursor where the last diff left it), so the page needn't write it or ask for a frame. */
+export type DiffFields = Omit<Diff, 'type'> & {
+    still?: boolean;
+};
+/** The longest an ack is held with no diff to go ahead of: under the 2 s at which the page gives
+ * a prediction up as unjudged (typeahead.ts's `EXPIRY_MIN_MS`). */
+export declare const HOLD_MS = 1000;
+/** An ack that was held: the input's `seq`, and when the worker got it (ms since the Unix epoch,
+ * `performance.timeOrigin + performance.now()`, which is the same instant on any thread). */
+export interface HeldAck {
+    seq: number;
+    at: number;
+}
+/** `setTimeout` and `clearTimeout`, or a test's. */
+export interface Timers {
+    set(f: () => void, ms: number): unknown;
+    clear(timer: unknown): void;
+}
+export declare class StillAcks {
+    #private;
+    /** `handOver` gives the page acks with no diff: when their hold runs out, or predictions are
+     * shown again. `now` is the worker's clock, in ms since the Unix epoch. */
+    constructor(handOver: (acks: HeldAck[]) => void, now: () => number, timers?: Timers);
+    /**
+     * The round trip the page was just told (`srttMs`): whether it could show predictions is the
+     * page's own rule (typeahead.ts: on above an SRTT of 30 ms, off at 20 ms or below, and never
+     * before a first sample), kept here too, so that the page needn't tell. Where the page shows
+     * none for another reason (it isn't the session's controller), no ack comes at all. When
+     * predictions could be shown again, what is held is handed over at once.
+     */
+    srtt(srttMs: number): void;
+    /** Whether acks go to the page as they come. */
+    setPrompt(prompt: boolean): void;
+    /**
+     * A diff from the server. Null: it changes nothing and its ack is held; the caller sends its
+     * `Ack` and gives the page nothing. Otherwise it goes to the page, after the acks returned
+     * (those held, oldest first; often none).
+     */
+    take(diff: DiffFields): HeldAck[] | null;
+    /** A new attachment: nothing is known of the page's screen, and nothing is held. */
+    reset(): void;
+}
+
+// src/swp/terminal.d.ts
+import { MessageWriter } from './message.ts';
+export declare const TerminalMsgType: {
+    readonly Input: 1;
+    readonly Resize: 2;
+    readonly Output: 3;
+    readonly Diff: 4;
+    readonly Ack: 5;
+    readonly Key: 6;
+    readonly Paste: 7;
+    readonly Appearance: 8;
+    readonly Mouse: 9;
+    readonly Focus: 10;
+    readonly Modes: 11;
+    readonly Notice: 12;
+    readonly Clipboard: 13;
+};
+/** The most bytes one `Input` carries. */
+export declare const MAX_INPUT: number;
+/** The longest `Paste.text`, in UTF-8 bytes. */
+export declare const MAX_PASTE: number;
+/** The longest `Clipboard.text`, in UTF-8 bytes. */
+export declare const MAX_CLIPBOARD: number;
+/** The longest `Notice.kind` and `Notice.detail`, in UTF-8 bytes. */
+export declare const MAX_NOTICE_FIELD = 64;
+/** The number of colours in a theme: foreground, background, cursor, then palette 0–15. */
+export declare const THEME_LEN = 19;
+/** The largest `cell_px` dimension, in device pixels; both are at least 1. */
+export declare const MAX_CELL_PX = 1024;
+/** The most `Modes.mouse` can be. */
+export declare const MAX_MOUSE_LEVEL = 4;
+/** `Key.mods` bits. */
+export declare const Mods: {
+    readonly shift: 1;
+    readonly alt: 2;
+    readonly ctrl: 4;
+    readonly meta: 8;
+};
+/** `Key.action`: 0 press, 1 repeat, 2 release. */
+export declare const KeyAction: {
+    readonly press: 0;
+    readonly repeat: 1;
+    readonly release: 2;
+};
+/** `Mouse.action`. */
+export declare const MouseAction: {
+    readonly press: 0;
+    readonly release: 1;
+    readonly motion: 2;
+};
+/** `Mouse.button`. */
+export declare const MouseButton: {
+    readonly none: 0;
+    readonly left: 1;
+    readonly middle: 2;
+    readonly right: 3;
+    readonly wheelUp: 4;
+    readonly wheelDown: 5;
+    readonly wheelLeft: 6;
+    readonly wheelRight: 7;
+    readonly back: 8;
+    readonly forward: 9;
+};
+export declare const NOTICE_ACTIONS: readonly ['blocked', 'allowed'];
+export type NoticeAction = (typeof NOTICE_ACTIONS)[number];
+/** Retired: the server answers it with `Error{code: "unsupported"}`. */
+export interface Input {
+    type: 'Input';
+    data: Uint8Array;
+}
+/** Only the controller's count. */
+export interface Resize {
+    type: 'Resize';
+    cols: number;
+    rows: number;
+}
+/** Retired: the server never sends it. */
+export interface Output {
+    type: 'Output';
+    data: Uint8Array;
+}
+/** A screen update: restricted-VT `data` against the last state this viewer was sent. */
+export interface Diff {
+    type: 'Diff';
+    seq: number;
+    epoch: number;
+    cols: number;
+    rows: number;
+    data: Uint8Array;
+    full: boolean;
+    /** Lines the diff skipped: `[first_line, count]`, with count ≥ 1. */
+    gap?: [number, number];
+    /** The screen's current foreground, background and cursor colours, each `0xRRGGBB`: in a full
+     * diff and whenever they change. */
+    colors?: [number, number, number];
+    /** The highest input `seq` the server wrote to the program at least 50 ms before it took this
+     * diff's screen (≥ 1). The controller's diffs only. */
+    echo_ack?: number;
+}
+/** Sent once the diff `seq` is in the client's emulator. */
+export interface Ack {
+    type: 'Ack';
+    seq: number;
+}
+export interface Key {
+    type: 'Key';
+    /** `KeyboardEvent.key`. */
+    key: string;
+    /** `KeyboardEvent.code`. */
+    code: string;
+    mods: number;
+    /** The composed text (IME), if any. */
+    text?: string;
+    action: number;
+    /** The input's number (≥ 1), on presses and repeats from the controller's page. Key presses,
+     * repeats and pastes share one sequence, from 1 per session, carried across a resume. */
+    seq?: number;
+}
+export interface Paste {
+    type: 'Paste';
+    text: string;
+    /** The input's number (≥ 1); see `Key.seq`. */
+    seq?: number;
+}
+/** The browser's look; the controller's only. */
+export interface Appearance {
+    type: 'Appearance';
+    /** Foreground, background, cursor, then palette 0–15, each `0xRRGGBB`. */
+    theme: number[];
+    /** The cell's width and height in device pixels. */
+    cell_px: [number, number];
+}
+/** A mouse event; the controller's only. Positions are device pixels from the text area. */
+export interface Mouse {
+    type: 'Mouse';
+    action: number;
+    button: number;
+    mods: number;
+    x: number;
+    y: number;
+}
+/** The controller's focus changed. */
+export interface Focus {
+    type: 'Focus';
+    focused: boolean;
+}
+/** What the program asked for: how much mouse input to send, focus reports, alternate scroll, key
+ * releases. */
+export interface Modes {
+    type: 'Modes';
+    /** 0 none, 1 X10, 2 normal, 3 button motion, 4 any motion. */
+    mouse: number;
+    focus: boolean;
+    alt_scroll: boolean;
+    /** The program asked for key releases (kitty's event types): only then are they sent. */
+    releases: boolean;
+}
+/** A side effect the remote program tried, and what the policy did. */
+export interface Notice {
+    type: 'Notice';
+    kind: string;
+    action: NoticeAction;
+    count: number;
+    detail?: string;
+}
+/** Text the remote program copied; to the controller only. */
+export interface Clipboard {
+    type: 'Clipboard';
+    text: string;
+}
+export type TerminalMessage = Input | Resize | Output | Diff | Ack | Key | Paste | Appearance | Mouse | Focus | Modes | Notice | Clipboard;
+export declare function encodeTerminal(m: TerminalMessage): Uint8Array;
+/** Exactly `THEME_LEN` colours, each at most 0xFFFFFF. */
+export declare function themeValue(raw: Uint8Array): number[];
+/** Exactly 2 values, each 1–`MAX_CELL_PX`. */
+export declare function cellPxValue(raw: Uint8Array): [number, number];
+/** A `Notice`'s fields; the input channel's `Notice` shares them. */
+export declare function writeNotice(w: MessageWriter, m: Omit<Notice, 'type'>): void;
+export declare function readNotice(fields: Iterable<[number, Uint8Array]>): Notice;
+export declare function decodeTerminal(payload: Uint8Array): TerminalMessage;
+
+// src/swp/message.d.ts
+/** A string's length in UTF-8 bytes, without encoding it (a lone surrogate is U+FFFD's 3). */
+export declare function utf8Length(s: string): number;
+export declare class MessageWriter {
+    #private;
+    constructor(msgType: number);
+    field(tag: number, value: Uint8Array): this;
+    uint(tag: number, value: number): this;
+    /** A sint: a signed integer, zigzag-encoded into one varint. */
+    sint(tag: number, value: number): this;
+    uints(tag: number, values: readonly number[]): this;
+    string(tag: number, value: string): this;
+    /** A strings: each string's varint byte length, then its UTF-8. */
+    strings(tag: number, values: readonly string[]): this;
+    bytes(tag: number, value: Uint8Array): this;
+    bool(tag: number, value: boolean): this;
+    finish(): Uint8Array;
+}
+/** Splits a payload into its message type and its raw fields, in wire order. */
+export declare function readMessage(payload: Uint8Array): [msgType: number, fields: Iterable<[tag: number, value: Uint8Array]>];
+/** Stores a known field's value, rejecting a duplicate before decoding the value. */
+export declare function put<T>(slots: Map<number, T>, tag: number, raw: Uint8Array, decode: (raw: Uint8Array) => T): void;
+/** Collects the known fields of a message, by tag, in one pass in wire order. */
+export declare function collect(fields: Iterable<[number, Uint8Array]>, decoders: Record<number, (raw: Uint8Array) => unknown>): Map<number, unknown>;
+export declare function required<T>(value: T | undefined): T;
+/** A uint: one varint that fills the value exactly, in any valid form. */
+export declare function uint(raw: Uint8Array): number;
+/** A sint: a uint holding a zigzag-encoded signed integer (n ≥ 0 as 2n, n < 0 as −2n − 1). */
+export declare function sint(raw: Uint8Array): number;
+/** A uint decoder that takes `min`–`max` only. */
+export declare function ranged(min: number, max: number): (raw: Uint8Array) => number;
+/** A uints: zero or more concatenated varints that fill the value exactly. */
+export declare function uints(raw: Uint8Array): number[];
+export declare function string(raw: Uint8Array): string;
+/**
+ * A strings: zero or more strings, each a varint byte length and that many bytes of UTF-8, filling
+ * the value exactly. Elements are checked in order: a length (or its varint) that runs past the
+ * end is invalid_value, and bytes that aren't UTF-8 are invalid_utf8.
+ */
+export declare function strings(raw: Uint8Array): string[];
+export declare function bytes(raw: Uint8Array): Uint8Array;
+/** A byte string that mustn't be empty. */
+export declare function nonEmptyBytes(raw: Uint8Array): Uint8Array;
+/** `n` if it's within `min`–`max`. */
+export declare function inRange(n: number, min: number, max: number): number;
+/** A uint of at least 1. */
+export declare const positive: (raw: Uint8Array) => number;
+export declare function bool(raw: Uint8Array): boolean;
 
 // src/audio/protocol.d.ts
 /** Net worker → worklet, over the port the page hands both. */
@@ -1562,6 +1849,10 @@ export interface Act {
 export type CursorMessage = CursorShape | CursorPosition | Act;
 export declare function encodeCursor(m: CursorMessage): Uint8Array;
 export declare function decodeCursor(payload: Uint8Array): CursorMessage;
+/** `payload` as the pointer's message it is (its position or its shape), decoded as
+ * `decodeCursor` decodes one and refused as it refuses one, or `null` for an `Act`: for a reader
+ * of the pointer alone, which needs no act's decoder (the page's player, playback.ts). */
+export declare function decodePointer(payload: Uint8Array): CursorPosition | CursorShape | null;
 
 // src/swp/display.d.ts
 export declare const DisplayMsgType: {
@@ -1727,6 +2018,10 @@ export type DisplayMessage = Epoch | CreateSurface | Codec | SurfaceToSurface | 
 export declare function encodeDisplay(m: DisplayMessage): Uint8Array;
 /** A surface or rect side: 1–`MAX_SIDE`. */
 export declare const surfaceSide: (raw: Uint8Array) => number;
+/** `bytesIn` as a `Codec`, decoded as `decodeDisplay` decodes one (and refused as it refuses
+ * one), or `null` for a message of another type: for a reader that looks at codecs alone, which
+ * needs none of the other messages' decoders (the page's player, playback.ts). */
+export declare function decodeCodec(bytesIn: Uint8Array): Codec | null;
 export declare function decodeDisplay(bytesIn: Uint8Array): DisplayMessage;
 
 // src/swp/feedback.d.ts
@@ -1880,236 +2175,6 @@ export type InputMessage = Pointer | KeySym | Scancode | Notice | Sync | Desktop
 export declare function encodeInput(m: InputMessage): Uint8Array;
 export declare function decodeInput(payload: Uint8Array): InputMessage;
 
-// src/swp/terminal.d.ts
-import { MessageWriter } from './message.ts';
-export declare const TerminalMsgType: {
-    readonly Input: 1;
-    readonly Resize: 2;
-    readonly Output: 3;
-    readonly Diff: 4;
-    readonly Ack: 5;
-    readonly Key: 6;
-    readonly Paste: 7;
-    readonly Appearance: 8;
-    readonly Mouse: 9;
-    readonly Focus: 10;
-    readonly Modes: 11;
-    readonly Notice: 12;
-    readonly Clipboard: 13;
-};
-/** The most bytes one `Input` carries. */
-export declare const MAX_INPUT: number;
-/** The longest `Paste.text`, in UTF-8 bytes. */
-export declare const MAX_PASTE: number;
-/** The longest `Clipboard.text`, in UTF-8 bytes. */
-export declare const MAX_CLIPBOARD: number;
-/** The longest `Notice.kind` and `Notice.detail`, in UTF-8 bytes. */
-export declare const MAX_NOTICE_FIELD = 64;
-/** The number of colours in a theme: foreground, background, cursor, then palette 0–15. */
-export declare const THEME_LEN = 19;
-/** The largest `cell_px` dimension, in device pixels; both are at least 1. */
-export declare const MAX_CELL_PX = 1024;
-/** The most `Modes.mouse` can be. */
-export declare const MAX_MOUSE_LEVEL = 4;
-/** `Key.mods` bits. */
-export declare const Mods: {
-    readonly shift: 1;
-    readonly alt: 2;
-    readonly ctrl: 4;
-    readonly meta: 8;
-};
-/** `Key.action`: 0 press, 1 repeat, 2 release. */
-export declare const KeyAction: {
-    readonly press: 0;
-    readonly repeat: 1;
-    readonly release: 2;
-};
-/** `Mouse.action`. */
-export declare const MouseAction: {
-    readonly press: 0;
-    readonly release: 1;
-    readonly motion: 2;
-};
-/** `Mouse.button`. */
-export declare const MouseButton: {
-    readonly none: 0;
-    readonly left: 1;
-    readonly middle: 2;
-    readonly right: 3;
-    readonly wheelUp: 4;
-    readonly wheelDown: 5;
-    readonly wheelLeft: 6;
-    readonly wheelRight: 7;
-    readonly back: 8;
-    readonly forward: 9;
-};
-export declare const NOTICE_ACTIONS: readonly ['blocked', 'allowed'];
-export type NoticeAction = (typeof NOTICE_ACTIONS)[number];
-/** Retired: the server answers it with `Error{code: "unsupported"}`. */
-export interface Input {
-    type: 'Input';
-    data: Uint8Array;
-}
-/** Only the controller's count. */
-export interface Resize {
-    type: 'Resize';
-    cols: number;
-    rows: number;
-}
-/** Retired: the server never sends it. */
-export interface Output {
-    type: 'Output';
-    data: Uint8Array;
-}
-/** A screen update: restricted-VT `data` against the last state this viewer was sent. */
-export interface Diff {
-    type: 'Diff';
-    seq: number;
-    epoch: number;
-    cols: number;
-    rows: number;
-    data: Uint8Array;
-    full: boolean;
-    /** Lines the diff skipped: `[first_line, count]`, with count ≥ 1. */
-    gap?: [number, number];
-    /** The screen's current foreground, background and cursor colours, each `0xRRGGBB`: in a full
-     * diff and whenever they change. */
-    colors?: [number, number, number];
-    /** The highest input `seq` the server wrote to the program at least 50 ms before it took this
-     * diff's screen (≥ 1). The controller's diffs only. */
-    echo_ack?: number;
-}
-/** Sent once the diff `seq` is in the client's emulator. */
-export interface Ack {
-    type: 'Ack';
-    seq: number;
-}
-export interface Key {
-    type: 'Key';
-    /** `KeyboardEvent.key`. */
-    key: string;
-    /** `KeyboardEvent.code`. */
-    code: string;
-    mods: number;
-    /** The composed text (IME), if any. */
-    text?: string;
-    action: number;
-    /** The input's number (≥ 1), on presses and repeats from the controller's page. Key presses,
-     * repeats and pastes share one sequence, from 1 per session, carried across a resume. */
-    seq?: number;
-}
-export interface Paste {
-    type: 'Paste';
-    text: string;
-    /** The input's number (≥ 1); see `Key.seq`. */
-    seq?: number;
-}
-/** The browser's look; the controller's only. */
-export interface Appearance {
-    type: 'Appearance';
-    /** Foreground, background, cursor, then palette 0–15, each `0xRRGGBB`. */
-    theme: number[];
-    /** The cell's width and height in device pixels. */
-    cell_px: [number, number];
-}
-/** A mouse event; the controller's only. Positions are device pixels from the text area. */
-export interface Mouse {
-    type: 'Mouse';
-    action: number;
-    button: number;
-    mods: number;
-    x: number;
-    y: number;
-}
-/** The controller's focus changed. */
-export interface Focus {
-    type: 'Focus';
-    focused: boolean;
-}
-/** What the program asked for: how much mouse input to send, focus reports, alternate scroll, key
- * releases. */
-export interface Modes {
-    type: 'Modes';
-    /** 0 none, 1 X10, 2 normal, 3 button motion, 4 any motion. */
-    mouse: number;
-    focus: boolean;
-    alt_scroll: boolean;
-    /** The program asked for key releases (kitty's event types): only then are they sent. */
-    releases: boolean;
-}
-/** A side effect the remote program tried, and what the policy did. */
-export interface Notice {
-    type: 'Notice';
-    kind: string;
-    action: NoticeAction;
-    count: number;
-    detail?: string;
-}
-/** Text the remote program copied; to the controller only. */
-export interface Clipboard {
-    type: 'Clipboard';
-    text: string;
-}
-export type TerminalMessage = Input | Resize | Output | Diff | Ack | Key | Paste | Appearance | Mouse | Focus | Modes | Notice | Clipboard;
-export declare function encodeTerminal(m: TerminalMessage): Uint8Array;
-/** Exactly `THEME_LEN` colours, each at most 0xFFFFFF. */
-export declare function themeValue(raw: Uint8Array): number[];
-/** Exactly 2 values, each 1–`MAX_CELL_PX`. */
-export declare function cellPxValue(raw: Uint8Array): [number, number];
-/** A `Notice`'s fields; the input channel's `Notice` shares them. */
-export declare function writeNotice(w: MessageWriter, m: Omit<Notice, 'type'>): void;
-export declare function readNotice(fields: Iterable<[number, Uint8Array]>): Notice;
-export declare function decodeTerminal(payload: Uint8Array): TerminalMessage;
-
-// src/swp/message.d.ts
-/** A string's length in UTF-8 bytes, without encoding it (a lone surrogate is U+FFFD's 3). */
-export declare function utf8Length(s: string): number;
-export declare class MessageWriter {
-    #private;
-    constructor(msgType: number);
-    field(tag: number, value: Uint8Array): this;
-    uint(tag: number, value: number): this;
-    /** A sint: a signed integer, zigzag-encoded into one varint. */
-    sint(tag: number, value: number): this;
-    uints(tag: number, values: readonly number[]): this;
-    string(tag: number, value: string): this;
-    /** A strings: each string's varint byte length, then its UTF-8. */
-    strings(tag: number, values: readonly string[]): this;
-    bytes(tag: number, value: Uint8Array): this;
-    bool(tag: number, value: boolean): this;
-    finish(): Uint8Array;
-}
-/** Splits a payload into its message type and its raw fields, in wire order. */
-export declare function readMessage(payload: Uint8Array): [msgType: number, fields: Iterable<[tag: number, value: Uint8Array]>];
-/** Stores a known field's value, rejecting a duplicate before decoding the value. */
-export declare function put<T>(slots: Map<number, T>, tag: number, raw: Uint8Array, decode: (raw: Uint8Array) => T): void;
-/** Collects the known fields of a message, by tag, in one pass in wire order. */
-export declare function collect(fields: Iterable<[number, Uint8Array]>, decoders: Record<number, (raw: Uint8Array) => unknown>): Map<number, unknown>;
-export declare function required<T>(value: T | undefined): T;
-/** A uint: one varint that fills the value exactly, in any valid form. */
-export declare function uint(raw: Uint8Array): number;
-/** A sint: a uint holding a zigzag-encoded signed integer (n ≥ 0 as 2n, n < 0 as −2n − 1). */
-export declare function sint(raw: Uint8Array): number;
-/** A uint decoder that takes `min`–`max` only. */
-export declare function ranged(min: number, max: number): (raw: Uint8Array) => number;
-/** A uints: zero or more concatenated varints that fill the value exactly. */
-export declare function uints(raw: Uint8Array): number[];
-export declare function string(raw: Uint8Array): string;
-/**
- * A strings: zero or more strings, each a varint byte length and that many bytes of UTF-8, filling
- * the value exactly. Elements are checked in order: a length (or its varint) that runs past the
- * end is invalid_value, and bytes that aren't UTF-8 are invalid_utf8.
- */
-export declare function strings(raw: Uint8Array): string[];
-export declare function bytes(raw: Uint8Array): Uint8Array;
-/** A byte string that mustn't be empty. */
-export declare function nonEmptyBytes(raw: Uint8Array): Uint8Array;
-/** `n` if it's within `min`–`max`. */
-export declare function inRange(n: number, min: number, max: number): number;
-/** A uint of at least 1. */
-export declare const positive: (raw: Uint8Array) => number;
-export declare function bool(raw: Uint8Array): boolean;
-
 // src/swp/errors.d.ts
 export declare const DECODE_ERROR_CODES: readonly ['truncated', 'reserved_flags', 'frame_too_large', 'message_too_large', 'unknown_message_type', 'missing_field', 'duplicate_field', 'invalid_utf8', 'invalid_value'];
 export type DecodeErrorCode = (typeof DECODE_ERROR_CODES)[number];
@@ -2182,7 +2247,6 @@ export declare function decodeVarint(buf: Uint8Array, offset?: number): [value: 
 
 // src/session.d.ts
 import { type AssetUrls } from './assets.ts';
-import { Link } from './link.ts';
 import { type PromptState, type Proxmox, type Redirect, type SessionState } from './net/protocol.ts';
 import type { TicketSource } from './net/tickets.ts';
 import { type WatchersDetail } from './watchers.ts';
@@ -2317,8 +2381,6 @@ export interface SessionEventMap<Size> {
 }
 /** The internal entry's options, under `INTERNAL` in a session's options: Salsa's page's. */
 export interface SessionInternals {
-    /** A link the page made and shares; the page drives the session (above). */
-    readonly link?: Link;
     /** Explicit asset URLs: the page's hashed ones. */
     readonly assets?: AssetUrls;
     /** A session that never connects: no net worker. A recording player's own desktop
@@ -2419,35 +2481,6 @@ export declare const ASSET_NAMES: {
 export declare function assetUrls(base?: string | URL): AssetUrls;
 /** `url`'s module, compiled once (CSP: `'wasm-unsafe-eval'`, and `connect-src` for the fetch). */
 export declare function compiledWasm(url: string): Promise<WebAssembly.Module>;
-
-// src/link.d.ts
-import type { FromWorker, ToWorker } from './net/protocol.ts';
-import { type TicketSource } from './net/tickets.ts';
-import type { TransportMode } from './net/transport.ts';
-export type LinkListener = (message: FromWorker) => void;
-export declare class Link {
-    #private;
-    /** `url` is the net worker's script URL, already through the Trusted Types policy. */
-    constructor(url: string | URL, tickets: TicketSource, name?: string);
-    /** Whether `init` was posted. */
-    get inited(): boolean;
-    /** Sets the worker up with the session's key pair, its transport choice, and where it dials ahead
-     * (the ticket source's `dialAhead`). */
-    init(keys: CryptoKeyPair, transport: TransportMode): void;
-    post(message: ToWorker, transfer?: Transferable[]): void;
-    /** Adds a listener for the worker's messages, in order; listeners run in the order added. */
-    listen(listener: LinkListener): void;
-    /** Adds work for each animation frame the link runs (`wake`), after the ring is drained. */
-    onFrame(work: (now: number) => void): void;
-    /** Asks for the next animation frame: one, however often it is asked for before it comes. */
-    wake(): void;
-    /** Ends the worker: nothing more is posted or delivered. The frame work goes on (Salsa's page
-     * ends its link in a view that connects nowhere, and its terminal is still drawn from frames). */
-    terminate(): void;
-    /** Ends the worker and the frame loop. */
-    dispose(): void;
-    get terminated(): boolean;
-}
 
 // src/watchers.d.ts
 import type { WatchersState } from './net/protocol.ts';
@@ -2650,22 +2683,9 @@ export interface GapDetail {
 export interface TerminalEventMap extends SessionEventMap<TerminalSize> {
     gap: CustomEvent<GapDetail>;
 }
-/** What Salsa's page does where an embedder's terminal does nothing. */
-export interface TerminalHooks {
-    /** The escape chord, after the `escape` event: the page moves the focus to its Close button. */
-    escape(): void;
-    /** A terminal is about to be made in the container, which must show to be measured. */
-    creating(): void;
-}
-export interface TerminalInternals extends SessionInternals {
-    readonly hooks?: Partial<TerminalHooks>;
-    /** Screen-reader mode's toggle, live region and rows. */
-    readonly reader?: {
-        toggle: HTMLButtonElement;
-        live: HTMLElement;
-        rows: HTMLElement;
-    };
-}
+/** A terminal session's internal options: the session's (the page that drove its own terminal,
+ * with its hooks and its screen-reader toggle, is gone, and its options with it). */
+export type TerminalInternals = SessionInternals;
 /** The terminal's buffer: its scrollback's lines, oldest first, then its screen's rows. */
 export interface TerminalBuffer {
     readonly length: number;
@@ -2775,7 +2795,7 @@ export interface TerminalTheme {
 // src/desktop-session.d.ts
 import { type ClipboardFormats } from './clipboard.ts';
 import type { FromDisplay } from './display/protocol.ts';
-import { type LayoutSetting, type SettingsStorage } from './keyboard.ts';
+import { type LayoutSetting } from './keyboard.ts';
 import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
 import { type KeyboardLayoutId } from './swp/index.ts';
 /** `zoom`'s values. */
@@ -2822,43 +2842,14 @@ export interface DesktopEventMap extends SessionEventMap<DesktopSize> {
     /** A member of `details` changed (not at every present). */
     details: CustomEvent<DesktopDetails>;
 }
-/** What Salsa's page does where an embedder's desktop does nothing. */
-export interface DesktopHooks {
-    /** The escape chord, after the `escape` event: the page moves the focus to its toolbar. */
-    escape(): void;
-    /** A notice of the page's own (`clipboard_to_remote`, …). */
-    notice(kind: string, action: string, detail: string | undefined): void;
-    /** The display worker presented, or showed a still: the session bar's items. */
-    presented(): void;
-    /** The egress changed. */
-    egress(): void;
-    /** A desktop resize was asked: the session bar's `display:` item. */
-    display(): void;
-    /** The clipboard's toast shows or hides (the browser refused a write). */
-    toast(show: boolean): void;
-    /** The sound's state changed: Mute and the bar's `audio:` item. */
-    audio(): void;
-}
 /** The keyboard's settings: the layout (`auto`, `translated` or one), and Cmd as Ctrl. */
 export interface KeyboardSettings {
     layout: LayoutSetting;
     cmdCtrl: boolean;
 }
-export interface DesktopInternals extends SessionInternals {
-    readonly hooks?: Partial<DesktopHooks>;
-    /** The text field's `aria-describedby`. */
-    readonly describedBy?: string;
-    /** The page's `?keyboard=`, its settings (changed in place), and the layout it detected. */
-    readonly keyboard?: {
-        query: string | null;
-        settings: KeyboardSettings;
-        detected: Promise<KeyboardLayoutId | null>;
-    };
-    /** The page's query, which may choose the egress (`?egress=`). */
-    readonly search?: string;
-    /** Where the sound's Mute is remembered. */
-    readonly storage?: SettingsStorage;
-}
+/** A desktop session's internal options: the session's (the page that drove its own desktop,
+ * with its hooks, its keyboard settings and its query's egress, is gone, and its options with it). */
+export type DesktopInternals = SessionInternals;
 /** What the desktop player (Salsa's page) takes of the display worker. */
 export interface DesktopPlayerLink {
     /** Whether it took `m`. */
@@ -2947,7 +2938,8 @@ import type { CheckpointPicture, NoCheckpoint } from '../player/checkpoint.ts';
 import type { Egress, StillReason, VideoColor } from '../swp/index.ts';
 /** The net worker → the display worker, over the port the page gave them: a new desktop
  * attachment, each display-channel (16) and video-channel (17) message's payload, and the
- * attachment's end. */
+ * attachment's end. The display channel's come as `messages`: the payloads one read of the link
+ * gave, in order, each in its own buffer. */
 export type FromNet = 
 /** An attachment begins; one that `continues` the display stream keeps its state.
  * `passthrough`: it asked for passthrough, so a single-surface stream on channel 16 is a vnc
@@ -2958,8 +2950,13 @@ export type FromNet =
     stills?: boolean;
     passthrough?: boolean;
 } | {
-    type: 'message';
-    payload: Uint8Array;
+    type: 'messages';
+    payloads: Uint8Array[];
+}
+/** A desktop was asked for with passthrough: its codecs' payloads are a sign-in away, and the
+ * display worker warms the codecs meanwhile (`warm.ts`). */
+ | {
+    type: 'warm';
 } | {
     type: 'video';
     payload: Uint8Array;

@@ -92,10 +92,9 @@ export interface PlayerOptions {
   readonly zoom?: DesktopZoom;
 }
 
-/** @internal Salsa's old page's: its hashed assets, and its own desktop session and boxes. */
+/** @internal A page's own hashed assets. */
 export interface PlayerInternals {
   readonly assets?: AssetUrls;
-  readonly desktop?: { readonly session: DesktopSession; readonly box: HTMLElement; readonly pointer: HTMLCanvasElement };
 }
 
 /** `time` events while playing: at most this often. */
@@ -141,10 +140,10 @@ export class RecordingPlayer extends EventTarget {
         this.dispatchEvent(new CustomEvent('timeline', { detail: { entries, truncated } }));
       },
     };
-    // Its own drawing goes in a box of its own; the old page's desktop session draws in its boxes.
+    // Its own drawing goes in a box of its own.
     this.#box = document.createElement('div');
     this.#box.style.position = 'relative';
-    if (options.kind !== 'desktop' || internals?.desktop === undefined) container.append(this.#box);
+    container.append(this.#box);
     if (options.kind !== 'desktop') {
       this.#records = null;
       this.#engine = new CastEngine(
@@ -156,51 +155,43 @@ export class RecordingPlayer extends EventTarget {
       );
       return;
     }
-    // A desktop: the old page's own session, or one of this player's that never connects.
-    let surface: DesktopSurface;
-    let session: DesktopSession;
-    if (internals?.desktop !== undefined) {
-      ({ session } = internals.desktop);
-      const { canvas, gl } = session.canvases;
-      surface = { ...desktopCalls(session), box: internals.desktop.box, canvas2d: canvas, gl, pointer: internals.desktop.pointer };
-    } else {
-      // The desktop fits the container's box, and scrolls in it at 100% (`zoom`).
-      this.#box.style.height = '100%';
-      this.#box.style.overflow = 'auto';
-      session = new DesktopSession(this.#box, {
-        tickets: () => Promise.reject(new Error('a recording player connects nowhere')),
-        [INTERNAL]: { assets, offline: true },
-      } as never);
-      this.#own = session;
-      const { canvas, gl, input } = session.canvases;
-      // Nothing is typed into a recording.
-      input.remove();
-      // A seek's display checkpoint, over the desktop and under the pointer.
-      const checkpoint = document.createElement('canvas');
-      checkpoint.setAttribute('part', 'checkpoint');
-      checkpoint.dataset['testid'] = 'player-checkpoint';
-      checkpoint.style.position = 'absolute';
-      checkpoint.style.pointerEvents = 'none';
-      this.#box.append(checkpoint);
-      // The fields an agent's type_secret typed into, greyed over both.
-      const blanks = document.createElement('canvas');
-      blanks.setAttribute('part', 'blanks');
-      blanks.dataset['testid'] = 'player-blanks';
-      blanks.style.position = 'absolute';
-      blanks.style.pointerEvents = 'none';
-      this.#box.append(blanks);
-      const pointer = document.createElement('canvas');
-      pointer.setAttribute('part', 'pointer');
-      pointer.style.position = 'absolute';
-      pointer.style.pointerEvents = 'none';
-      this.#box.append(pointer);
-      // The agent's marks, drawn by the view as a watched desktop's.
-      const marks = (m: Marks | null) => session.view.marks(m);
-      surface = { ...desktopCalls(session), box: this.#box, canvas2d: canvas, gl, pointer, checkpoint, blanks, marks };
-      void canPlay().then((can) => {
-        session.audio.asked = can;
-      });
-    }
+    // A desktop: a session of this player's own, which never connects.
+    // The desktop fits the container's box, and scrolls in it at 100% (`zoom`).
+    this.#box.style.height = '100%';
+    this.#box.style.overflow = 'auto';
+    const session = new DesktopSession(this.#box, {
+      tickets: () => Promise.reject(new Error('a recording player connects nowhere')),
+      [INTERNAL]: { assets, offline: true },
+    } as never);
+    this.#own = session;
+    const { canvas, gl, input } = session.canvases;
+    // Nothing is typed into a recording.
+    input.remove();
+    // A seek's display checkpoint, over the desktop and under the pointer.
+    const checkpoint = document.createElement('canvas');
+    checkpoint.setAttribute('part', 'checkpoint');
+    checkpoint.dataset['testid'] = 'player-checkpoint';
+    checkpoint.style.position = 'absolute';
+    checkpoint.style.pointerEvents = 'none';
+    this.#box.append(checkpoint);
+    // The fields an agent's type_secret typed into, greyed over both.
+    const blanks = document.createElement('canvas');
+    blanks.setAttribute('part', 'blanks');
+    blanks.dataset['testid'] = 'player-blanks';
+    blanks.style.position = 'absolute';
+    blanks.style.pointerEvents = 'none';
+    this.#box.append(blanks);
+    const pointer = document.createElement('canvas');
+    pointer.setAttribute('part', 'pointer');
+    pointer.style.position = 'absolute';
+    pointer.style.pointerEvents = 'none';
+    this.#box.append(pointer);
+    // The agent's marks, drawn by the view as a watched desktop's.
+    const marks = (m: Marks | null) => session.view.marks(m);
+    const surface: DesktopSurface = { ...desktopCalls(session), box: this.#box, canvas2d: canvas, gl, pointer, checkpoint, blanks, marks };
+    void canPlay().then((can) => {
+      session.audio.asked = can;
+    });
     const engine = new RecordsEngine(
       surface,
       host,

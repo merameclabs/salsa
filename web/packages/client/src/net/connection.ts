@@ -102,6 +102,7 @@ import type {
   SessionState,
 } from './protocol.ts';
 import { Liveness, livenessLookMs } from './liveness.ts';
+import { type HeldAck, StillAcks } from './still-ack.ts';
 import { sessionBusy } from './protocol.ts';
 import { type PopJwk, popInput, publicJwk, signPop } from './pop.ts';
 import { LAUNCH_AHEAD_MS, type CheckedTicket, type DialAhead, TicketError, type TicketRequest, type TicketSource, checkDialAhead, checkTicket } from './tickets.ts';
@@ -242,7 +243,8 @@ function reconnectDelay(n: number): number {
 export interface ConnectionEvents {
   state(state: NetState): void;
   session(state: SessionState): void;
-  diff(diff: Diff): void;
+  /** A diff for the page, after the acks that were held for it (often none). */
+  diff(diff: Diff, held: HeldAck[]): void;
   modes(modes: ModesState): void;
   notice(notice: NoticeState): void;
   /** Text the remote program copied: only the controller gets it. */
@@ -253,6 +255,8 @@ export interface ConnectionEvents {
   prompt(prompt: PromptState): void;
   /** A new smoothed round trip, in milliseconds. */
   rtt(srttMs: number): void;
+  /** `echo_ack`s that were held (still-ack.ts) and are the page's now, with no diff. */
+  echoAcks?(acks: HeldAck[]): void;
   /** A desktop attachment begins or ends: the display worker starts again at an `Epoch`, or,
    * for a resume that `continues` the display stream, keeps its state. */
   displayEdge(edge: 'begin' | 'end', continues?: boolean, stills?: boolean, passthrough?: boolean): void;
@@ -411,6 +415,11 @@ export class SwpConnection {
   #viewerId: string | null = null;
   /** The last diff handed to the emulator. */
   #lastSeq = 0;
+  /** Which diffs carry an ack alone and needn't go to the page. */
+  readonly #stillAcks = new StillAcks(
+    (acks) => this.#events.echoAcks?.(acks),
+    () => performance.timeOrigin + performance.now(),
+  );
   /** The emulator was replaced: the next `Resume` asks for everything (`last_seq` 0). */
   #resync = false;
   /** The display stream's messages since its `Epoch` that the page holds (0: none, or
@@ -456,6 +465,9 @@ export class SwpConnection {
   #pings = new Map<number, number>();
   #pingNonce = 0;
   #srtt: number | null = null;
+  /** When the last round-trip probe went, and how one is sent while probes run. */
+  #probedAt = 0;
+  #probe: (() => void) | null = null;
   /** The last `Pointer`'s number in this attachment (0 before one), and its
    * buttons, which make the next one with no wheel motion. */
   #pointerSeq = 0;
@@ -1156,6 +1168,7 @@ export class SwpConnection {
     this.#session = session;
     this.#viewerId = null;
     this.#lastSeq = 0;
+    this.#stillAcks.reset();
     this.#resync = false;
     this.#events.session({ ...session });
     // Sent behind the new connection's `Proof`; cleared by the answer.
@@ -1206,6 +1219,8 @@ export class SwpConnection {
           // A passthrough page whose picture is intact continues its display stream.
           const continues = this.#egress === 'passthrough' && this.#layout && this.#displaySeq > 0;
           this.#resumedFrom = continues ? this.#displaySeq : undefined;
+          // A resume always starts with a diff for the page, whatever it holds.
+          this.#stillAcks.reset();
           this.#send({
             type: 'Resume',
             session_id: this.#session.sessionId,
@@ -1260,6 +1275,8 @@ export class SwpConnection {
   ack(seq: number): void {
     this.#sendTerminal({ type: 'Ack', seq });
   }
+
+
 
   /** Answers the session's prompt of `round`, one answer per prompt; the session is then
    * connecting again until the target answers. */
@@ -1324,6 +1341,7 @@ export class SwpConnection {
   resync(): void {
     this.#resync = true;
     this.#lastSeq = 0;
+    this.#stillAcks.reset();
     this.drop();
   }
 
@@ -1586,6 +1604,9 @@ export class SwpConnection {
         break;
       case 'Ping':
         this.#send({ type: 'Pong', nonce: message.nonce });
+        // The client's own probe goes with its answer when one is nearly due: one packet for
+        // the server to wake for each heartbeat, not two.
+        if (performance.now() - this.#probedAt >= RTT_PROBE_MS * 0.75) this.#probe?.();
         break;
       case 'Pong':
         this.#pong(message.nonce);
@@ -1721,7 +1742,15 @@ export class SwpConnection {
     switch (message.type) {
       case 'Diff':
         this.#lastSeq = message.seq;
-        this.#events.diff(message);
+        // An ack that comes alone while no prediction is shown changes nothing the page has:
+        // it is acknowledged here, and held for the next diff that goes there, or a second
+        // (still-ack.ts).
+        const held = this.#stillAcks.take(message);
+        if (held === null) {
+          this.ack(message.seq);
+          break;
+        }
+        this.#events.diff(message, held);
         break;
       case 'Modes': {
         const { type: _, ...modes } = message;
@@ -1807,11 +1836,17 @@ export class SwpConnection {
     clearInterval(this.#rttTimer);
     const probe = () => {
       this.#pingNonce += 1;
-      this.#pings.set(this.#pingNonce, performance.now());
+      this.#probedAt = performance.now();
+      this.#pings.set(this.#pingNonce, this.#probedAt);
       this.#send({ type: 'Ping', nonce: this.#pingNonce });
     };
+    this.#probe = probe;
     probe();
-    this.#rttTimer = setInterval(probe, RTT_PROBE_MS);
+    // The timer's probe goes only when none went with an answer to the server's `Ping`
+    // (above): a server whose heartbeat is slower than the probes, or off.
+    this.#rttTimer = setInterval(() => {
+      if (performance.now() - this.#probedAt >= RTT_PROBE_MS - 50) probe();
+    }, RTT_PROBE_MS);
   }
 
   /** A `Pong` for one of the client's pings: a round-trip sample. */
@@ -1822,6 +1857,8 @@ export class SwpConnection {
     const sample = performance.now() - sent;
     this.#srtt = this.#srtt === null ? sample : this.#srtt + SRTT_GAIN * (sample - this.#srtt);
     this.#events.rtt(this.#srtt);
+    // After the page has the round trip: whether it could show predictions now (still-ack.ts).
+    this.#stillAcks.srtt(this.#srtt);
   }
 
   /** Stops reconnecting (the worker is going away). */

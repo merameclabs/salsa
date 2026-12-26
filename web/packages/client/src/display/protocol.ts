@@ -6,13 +6,17 @@ import type { Egress, StillReason, VideoColor } from '../swp/index.ts';
 
 /** The net worker → the display worker, over the port the page gave them: a new desktop
  * attachment, each display-channel (16) and video-channel (17) message's payload, and the
- * attachment's end. */
+ * attachment's end. The display channel's come as `messages`: the payloads one read of the link
+ * gave, in order, each in its own buffer. */
 export type FromNet =
   /** An attachment begins; one that `continues` the display stream keeps its state.
    * `passthrough`: it asked for passthrough, so a single-surface stream on channel 16 is a vnc
    * passthrough primary's (Tight's JPEG), not rects. */
   | { type: 'begin'; continues?: boolean; stills?: boolean; passthrough?: boolean }
-  | { type: 'message'; payload: Uint8Array }
+  | { type: 'messages'; payloads: Uint8Array[] }
+  /** A desktop was asked for with passthrough: its codecs' payloads are a sign-in away, and the
+   * display worker warms the codecs meanwhile (`warm.ts`). */
+  | { type: 'warm' }
   | { type: 'video'; payload: Uint8Array }
   | { type: 'end' };
 

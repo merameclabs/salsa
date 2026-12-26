@@ -1058,3 +1058,239 @@ fn progressive_difference_tiles_read_a_freed_tiles_reference() {
     decoder.delete_surface(1);
     assert_eq!((decoder.tile_states(), decoder.tile_references()), (0, 0));
 }
+
+/// A held open's stream starts at the frame its picture stands on (`standing`): a fill of the
+/// whole screen stands, and so does FreeRDP's shadow server's whole screen of `TILE_SIMPLE`s on
+/// a 320 × 200 surface; sent again without its CONTEXT block, as a host sends every frame after
+/// its first, it stands with a lead that gives the band layout. A model that takes the epoch's structure, then that
+/// frame with the lead at its start, has the picture of the one that took everything, and they
+/// stay alike over what follows. A frame that leaves some of the screen, and any frame once the
+/// epoch kept a cache slot, doesn't stand.
+#[test]
+fn a_frame_of_the_whole_screen_from_its_own_bytes_is_one_the_picture_stands_on() {
+    let first = testdata("shadow-progressive-first.bin");
+    // SYNC (12 bytes), CONTEXT (10), then the frame: the same without its CONTEXT.
+    assert_eq!(first[12..14], [0xC3, 0xCC]);
+    let bare = [&first[..12], &first[22..]].concat();
+    let whole = [0, 0, 320, 200];
+    let structure = [
+        epoch(1),
+        layout(320, 200),
+        surface(1, 320, 200),
+        place(1, 0, 0),
+    ];
+    let mut m = Model::default();
+    apply_all(&mut m, &structure);
+    assert_eq!(m.stands_on(), None);
+    // xrdp's own screen: a fill of the whole of it, which reads nothing and stands too.
+    apply_all(&mut m, &[begin(1), fill(1, [9, 9, 9], &[whole])]);
+    assert_eq!(m.stands_on(), None, "not while its frame is open");
+    apply_all(&mut m, &[end(1)]);
+    assert_eq!(m.stands_on(), Some((1, Vec::new())));
+    // The whole screen, with its CONTEXT: it stands, and needs no lead.
+    apply_all(
+        &mut m,
+        &[begin(2), codec(1, CODEC_PROGRESSIVE, whole, &first)],
+    );
+    assert_eq!(m.stands_on(), None, "not while its frame is open");
+    apply_all(&mut m, &[end(2)]);
+    assert_eq!(m.stands_on(), Some((2, Vec::new())));
+    // Again, without one: it stands with the band layout in its lead.
+    let frame = [begin(3), codec(1, CODEC_PROGRESSIVE, whole, &bare), end(3)];
+    apply_all(&mut m, &frame);
+    let (on, lead) = m.stands_on().expect("frame 3 stands");
+    assert_eq!(on, 3);
+    let [DisplayMessage::Codec(context)] = lead.as_slice() else {
+        panic!("{lead:?}");
+    };
+    assert_eq!(
+        (
+            context.surface,
+            context.codec,
+            context.width,
+            context.height
+        ),
+        (1, CODEC_PROGRESSIVE, 320, 200)
+    );
+    assert_eq!(context.payload, first[..22], "a SYNC and the CONTEXT");
+
+    // The model that takes the structure and the stream from frame 3, the lead at its start.
+    let mut from = Model::default();
+    apply_all(&mut from, &structure);
+    apply_all(&mut from, &frame[..1]);
+    apply_all(&mut from, &lead);
+    apply_all(&mut from, &frame[1..]);
+    assert_eq!(from.picture(), m.picture());
+    assert_ne!(at(&m, 5, 5), [9, 9, 9], "the frame drew over xrdp's screen");
+    // Without the lead, the frame has no band layout to decode with.
+    let mut without = Model::default();
+    apply_all(&mut without, &structure);
+    apply_all(&mut without, &frame[..1]);
+    assert_eq!(breaks(&mut without, &frame[1]), 6);
+    // What follows draws alike on both: the same tiles again, and a fill.
+    for model in [&mut m, &mut from] {
+        apply_all(
+            model,
+            &[
+                begin(4),
+                codec(1, CODEC_PROGRESSIVE, whole, &bare),
+                fill(1, [1, 2, 3], &[[10, 10, 20, 20]]),
+                end(4),
+            ],
+        );
+    }
+    assert_eq!(from.picture(), m.picture());
+    // Frame 4 drew a fill over its tiles, which reads nothing: the picture stands on it.
+    assert_eq!(m.stands_on().map(|s| s.0), Some(4));
+
+    // The whole screen again, its first tile coded as a difference from the pass before: the
+    // frame builds on that pass, and doesn't stand. (A `TILE_SIMPLE`'s flags are 13 bytes in.)
+    let tile = bare
+        .windows(2)
+        .position(|w| w == [0xC5, 0xCC])
+        .expect("a tile");
+    let mut builds = bare.clone();
+    builds[tile + 13] |= 1;
+    apply_all(
+        &mut m,
+        &[
+            begin(5),
+            codec(1, CODEC_PROGRESSIVE, whole, &builds),
+            end(5),
+        ],
+    );
+    assert_eq!(m.stands_on().map(|s| s.0), Some(4));
+
+    // A frame of part of the screen (Windows Server 2019's flyout, on its own surface's size)
+    // doesn't stand; nor does a whole one once the epoch kept a cache slot.
+    let mut partial = Model::default();
+    apply_all(
+        &mut partial,
+        &[
+            epoch(1),
+            layout(1024, 768),
+            surface(1, 1024, 768),
+            place(1, 0, 0),
+            begin(1),
+            codec(
+                1,
+                CODEC_PROGRESSIVE,
+                [0, 0, 1024, 768],
+                &testdata("server2019-progressive/1.bin"),
+            ),
+            end(1),
+        ],
+    );
+    assert_eq!(partial.stands_on(), None);
+    let mut cached = Model::default();
+    apply_all(&mut cached, &structure);
+    apply_all(
+        &mut cached,
+        &[
+            begin(1),
+            fill(1, [9, 9, 9], &[whole]),
+            store(1, 1, [0, 0, 8, 8]),
+            end(1),
+            begin(2),
+            codec(1, CODEC_PROGRESSIVE, whole, &first),
+            end(2),
+        ],
+    );
+    assert_eq!(cached.stands_on(), None);
+    // A surface that isn't the whole output: nothing stands.
+    let mut small = Model::default();
+    apply_all(
+        &mut small,
+        &[
+            epoch(1),
+            layout(640, 400),
+            surface(1, 320, 200),
+            place(1, 0, 0),
+            begin(1),
+            codec(1, CODEC_PROGRESSIVE, whole, &first),
+            end(1),
+        ],
+    );
+    assert_eq!(small.stands_on(), None);
+}
+
+/// What the decoder says a Progressive stream read of the state from before it, and the stream
+/// that gives a surface its band layout alone: a SYNC and a CONTEXT block as the codec's own
+/// encoder writes them, which draws nothing. A decoder given it in place of the streams before a
+/// frame that reads no tile's earlier pass decodes that frame, and a difference after it, as the
+/// decoder that saw them all.
+#[test]
+fn a_progressive_stream_says_what_it_read_and_the_context_stream_stands_in_for_it() {
+    use ironrdp_graphics::progressive::{ProgressiveDecoder, StreamReads, context_stream};
+    use ironrdp_pdu::codecs::rfx::progressive::{
+        FLAG_DWT_REDUCE_EXTRAPOLATE, ProgressiveBlock, ProgressiveContextPdu, ProgressiveSyncPdu,
+        encode_progressive_stream,
+    };
+    for (reduce_extrapolate, flags) in [(false, 0), (true, FLAG_DWT_REDUCE_EXTRAPOLATE)] {
+        let encoded = encode_progressive_stream(&[
+            ProgressiveBlock::Sync(ProgressiveSyncPdu),
+            ProgressiveBlock::Context(ProgressiveContextPdu {
+                context_id: 0,
+                tile_size: 0x0040,
+                flags,
+            }),
+        ])
+        .unwrap();
+        assert_eq!(context_stream(reduce_extrapolate)[..], encoded[..]);
+        let mut decoder = ProgressiveDecoder::new();
+        assert_eq!(decoder.band_layout(1), None);
+        let tiles = decoder
+            .decode_bitmap(1, 0, 320, 200, &context_stream(reduce_extrapolate))
+            .unwrap();
+        assert!(tiles.is_empty(), "it draws nothing");
+        assert_eq!(decoder.band_layout(1), Some(reduce_extrapolate));
+    }
+
+    let first = testdata("shadow-progressive-first.bin");
+    let bare = [&first[..12], &first[22..]].concat();
+    let tile = bare.windows(2).position(|w| w == [0xC5, 0xCC]).unwrap();
+    let mut builds = bare.clone();
+    builds[tile + 13] |= 1;
+    let mut saw_all = ProgressiveDecoder::new();
+    saw_all.decode_bitmap(1, 0, 320, 200, &first).unwrap();
+    assert!(saw_all.last_reads().nothing());
+    let layout = saw_all.band_layout(1).expect("the CONTEXT's");
+    let mut saw_frame = ProgressiveDecoder::new();
+    saw_frame
+        .decode_bitmap(1, 0, 320, 200, &context_stream(layout))
+        .unwrap();
+    for (stream, reads) in [
+        (
+            &bare,
+            StreamReads {
+                context: true,
+                tiles: false,
+            },
+        ),
+        (
+            &builds,
+            StreamReads {
+                context: true,
+                tiles: true,
+            },
+        ),
+    ] {
+        let all = saw_all.decode_bitmap(1, 0, 320, 200, stream).unwrap();
+        let alone = saw_frame.decode_bitmap(1, 0, 320, 200, stream).unwrap();
+        assert_eq!(saw_all.last_reads(), reads);
+        assert_eq!(saw_frame.last_reads(), reads);
+        assert_eq!(all.len(), 20);
+        assert_eq!(alone.len(), 20);
+        for (a, b) in all.iter().zip(&alone) {
+            assert_eq!((a.x_idx, a.y_idx), (b.x_idx, b.y_idx));
+            assert_eq!(a.pixels, b.pixels, "tile ({}, {})", a.x_idx, a.y_idx);
+            assert_eq!(a.update_rectangles, b.update_rectangles);
+        }
+    }
+    // Without it, the frame has no band layout to decode with.
+    assert!(
+        ProgressiveDecoder::new()
+            .decode_bitmap(1, 0, 320, 200, &bare)
+            .is_err()
+    );
+}

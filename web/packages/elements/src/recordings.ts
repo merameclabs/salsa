@@ -66,7 +66,8 @@ export interface RecordingsMessages {
   readonly retry: string;
 }
 
-const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// (Pure: a build that leaves the words out leaves this out with them.)
+const WHEN = /* @__PURE__ */ new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** `M:SS`, or `H:MM:SS` from an hour. */
 export function durationText(ms: number): string {

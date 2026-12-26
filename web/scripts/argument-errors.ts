@@ -9,6 +9,14 @@
 // one's message (and what it would have computed for it): the error is still thrown where it was,
 // of the same type, with its stack and any `cause`. The packages' own builds, an embedder's page
 // and `vite dev` keep the words: this is the app's bundle only.
+//
+// The same goes for a module whose every `Error` refuses a constant of the build, not anything a
+// person or a server gave (`checks`): the settings form's model (app/src/admin/schema-form.ts)
+// refuses a schema it can't draw, the schema is @salsa/api's bundled constant, and its unit test
+// builds the form from that constant, so the words say what only that test's reader reads. The
+// client's shims of ghostty-web's internals (emulator.ts, still.ts) are the same: each refuses a
+// ghostty-web without a member it reaches for, the lock file pins ghostty-web, and the tests open
+// terminals on it. 0.3 kB of app_js_kb, gzipped, together.
 
 import type { Plugin } from 'vite';
 import { parseSync } from 'vite';
@@ -26,18 +34,18 @@ interface Node {
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && typeof (v as { type?: unknown }).type === 'string';
 
 /**
- * `code` (the module `file`, JavaScript) with each `new TypeError(…)` and `new RangeError(…)`, or
- * the same called without `new`, given no message: a lone message goes, and one before options
+ * `code` (the module `file`, JavaScript) with each `new TypeError(…)` and `new RangeError(…)` (or
+ * each of `errors`), or the same called without `new`, given no message: a lone message goes, and one before options
  * (`{ cause }`) is `''`. Null when it has none. Throws when the module names either otherwise than
  * to make one, test one (`instanceof`) or read a member of it (it may bind the name itself, and
  * its errors be another's), or doesn't parse.
  */
-export function withoutArgumentMessages(code: string, file: string): string | null {
+export function withoutArgumentMessages(code: string, file: string, errors: ReadonlySet<string> = ARGUMENT_ERRORS): string | null {
   const parsed = parseSync(file, code);
   if (parsed.errors.length > 0) throw new Error(`${file} doesn't parse: ${parsed.errors[0]!.message} (web/scripts/argument-errors.ts)`);
   const cuts: Array<{ start: number; end: number; text: string }> = [];
   const visit = (node: Node, parent: Node | null, key: string): void => {
-    if (node.type === 'Identifier' && ARGUMENT_ERRORS.has(node['name'] as string)) {
+    if (node.type === 'Identifier' && errors.has(node['name'] as string)) {
       const made = (parent?.type === 'NewExpression' || parent?.type === 'CallExpression') && key === 'callee';
       const tested = parent?.type === 'BinaryExpression' && parent['operator'] === 'instanceof' && key === 'right';
       const member = parent?.type === 'MemberExpression' && key === 'object';
@@ -65,9 +73,12 @@ export function withoutArgumentMessages(code: string, file: string): string | nu
   return out;
 }
 
+/** The errors whose messages go from a module of `checks`: those, and its plain ones. */
+const CHECK_ERRORS: ReadonlySet<string> = new Set([...ARGUMENT_ERRORS, 'Error']);
+
 /** The Vite plugin: `withoutArgumentMessages` on each module `libraries` names, once it is
- * JavaScript, in a build only. */
-export function argumentErrorsTerse(libraries: (id: string) => boolean): Plugin {
+ * JavaScript, in a build only; and on each module `checks` names, with its `Error`s too. */
+export function argumentErrorsTerse(libraries: (id: string) => boolean, checks: (id: string) => boolean = () => false): Plugin {
   return {
     name: 'salsa-app-argument-errors-terse',
     apply: 'build',
@@ -75,9 +86,10 @@ export function argumentErrorsTerse(libraries: (id: string) => boolean): Plugin 
     enforce: 'post',
     transform(code, id) {
       const file = id.split('?')[0]!;
-      if (!libraries(file) || !/\.[cm]?[jt]sx?$/.test(file)) return null;
+      const check = checks(file);
+      if ((!check && !libraries(file)) || !/\.[cm]?[jt]sx?$/.test(file)) return null;
       try {
-        const out = withoutArgumentMessages(code, file);
+        const out = withoutArgumentMessages(code, file, check ? CHECK_ERRORS : ARGUMENT_ERRORS);
         return out === null ? null : { code: out, map: null };
       } catch (e) {
         this.error((e as Error).message);

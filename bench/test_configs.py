@@ -318,10 +318,19 @@ class Processes(unittest.TestCase):
         self.assertFalse(configs.cpu_between(a, ok, 100)["precise"])
         self.assertFalse(configs.cpu_between({"cpu_s": 0.0, "threads": {}}, ok, 100)["precise"])
 
-    def test_the_full_plan_measures_idle_three_times_for_ten_seconds(self):
+    def test_the_full_plan_measures_every_workload_three_times_and_quick_once(self):
         plan = configs.measure_plan(False)
-        self.assertEqual((plan["seconds"]["idle"], plan["idle_repeats"]), (10, 3))
-        self.assertEqual(configs.measure_plan(True)["idle_repeats"], 1)
+        # Three sessions on each profile the workloads are measured on, idle twice in each.
+        self.assertEqual(plan["bandwidth_repeats"], {"lan": 3, "broadband": 3})
+        self.assertEqual((plan["seconds"]["idle"], plan["idle_repeats"]), (10, 2))
+        quick = configs.measure_plan(True)
+        self.assertEqual((quick["bandwidth_repeats"], quick["idle_repeats"]), ({"lan": 1}, 1))
+        # Named with a profile, the workloads are measured there as many times.
+        named = configs.measure_plan(False, ["mobile"], ["ssh"], ["workloads"])
+        self.assertEqual(named["bandwidth_repeats"], {"mobile": 3})
+        # No profile of theirs in the run: none.
+        self.assertEqual(configs.measure_plan(False, ["mobile"])["bandwidth_repeats"], {})
+        self.assertNotIn("workload_repeats", plan)
 
     def test_a_tree_is_its_roots_that_live_and_all_under_them(self):
         parents = {10: 1, 11: 10, 12: 11, 13: 10, 20: 1, 21: 20}

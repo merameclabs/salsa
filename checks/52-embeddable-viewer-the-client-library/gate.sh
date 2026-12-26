@@ -70,7 +70,7 @@ metric embed embed_samples .samples ge 40 connects "20 of each element"
 # (web/scripts/ghostty-wasm.ts), and the limits came down by 170 with it.
 budget bundle -- bash "$C/bundle.sh"
 metric bundle client_js_kb .client_js_kb le 150 kB "@salsa/client's dist JavaScript, ghostty-web and fzstd included; 96 without ghostty-web's embedded WebAssembly (261 with it)"
-metric bundle client_wasm_kb .client_wasm_kb le 220 kB "its two WebAssembly modules: 209, the codecs' without its name section"
+metric bundle client_wasm_kb .client_wasm_kb le 220 kB "its two WebAssembly modules: 218, the codecs' without its name section; 9 of them are the packed display stream's zstd decoder and the run-length Planar one"
 # elements_js_kb was 30 while salsa-elements.js imported the lists from salsa-lists.js: it is one
 # self-contained file, with its own copy of the lists that salsa-lists.js has, and the two files
 # came to 33.2 (24.4 and 8.8) where they were about 25.5 importing one from the other. The
@@ -78,4 +78,4 @@ metric bundle client_wasm_kb .client_wasm_kb le 220 kB "its two WebAssembly modu
 metric bundle elements_js_kb .elements_js_kb le 36 kB "@salsa/elements' dist JavaScript, both files (salsa-elements.js, which has the lists too, and salsa-lists.js), without @salsa/client"
 # The old page's JavaScript (page_js_kb, 150 kB) went with the page; the app's has gate 53's
 # budgets (53.bundle).
-metric bundle page_wasm_kb .page_wasm_kb le 220 kB "Salsa's page's WebAssembly, the app's (its client assets): 209"
+metric bundle page_wasm_kb .page_wasm_kb le 220 kB "Salsa's page's WebAssembly, the app's (its client assets): 218"

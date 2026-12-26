@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
+import { build as buildSettingsForm } from './app/src/admin/schema-form.ts';
 import { API_LEFT_OUT } from './app/src/api-left-out.ts';
 import { ASSET_NAMES } from './packages/client/src/assets.ts';
 import { apiMethodsLeftOut } from './scripts/api-methods.ts';
@@ -15,7 +16,7 @@ import { ghosttyWithoutEmbeddedWasm } from './scripts/ghostty-wasm.ts';
 import { PRAGMA, PRAGMA_FRAG, preactH } from './scripts/preact-h.ts';
 import { HELPER_ID, smallPreloadHelper } from './scripts/preload-helper.ts';
 import { apiSchemasWithoutDescriptions } from './scripts/schema-descriptions.ts';
-import { shadowStylesMinified } from './scripts/shadow-css.ts';
+import { rootProperties, shadowStylesMinified } from './scripts/shadow-css.ts';
 import { shortProps } from './scripts/short-props.ts';
 
 // The web application: web/app/, built into web/dist/app/,
@@ -43,7 +44,9 @@ import { shortProps } from './scripts/short-props.ts';
 // - The messages of @salsa/client's and @salsa/elements' argument errors (a `TypeError` or a
 //   `RangeError`: a property or an argument the library refuses, which the app's types never give
 //   it) are left out (scripts/argument-errors.ts): 0.8 kB of app_js_kb, gzipped. The errors are still
-//   thrown, where they were; `vite dev` and the packages' own builds keep their words.
+//   thrown, where they were; `vite dev` and the packages' own builds keep their words. So are the
+//   words of the settings form's refusals of a schema it can't draw, and of the client's refusals
+//   of a ghostty-web whose internals moved (`CHECKS`; 0.3 kB).
 // - @salsa/api's schema constants are bundled without their descriptions, which the app never
 //   shows (scripts/schema-descriptions.ts), and its `Api` without the methods the app never calls
 //   (app/src/api-left-out.ts, scripts/api-methods.ts).
@@ -56,6 +59,9 @@ import { shortProps } from './scripts/short-props.ts';
 // - `<salsa-confirmations>` is left out (1.0 kB of app_js_kb, gzipped): the app never shows it (its
 //   inbox is confirms/), and `__SALSA_ELEMENTS_CONFIRMATIONS__: false` skips its `define`, so
 //   nothing uses its class and the bundler drops it. The packages' own build defines the tag.
+//   So is what only another host page uses (`__SALSA_ELEMENTS_HOST__: false`; 0.2 kB):
+//   `PROPERTIES.tokens`, the table of the design tokens' names for a host page's code, which
+//   neither page of the app reads.
 // - @salsa/elements is bundled from its sources (`@salsa/elements` is packages/elements/src/index.ts,
 //   `@salsa/elements/lists` src/lists.ts), not from its dist/ files: salsa-elements.js is one
 //   self-contained file for an embedder, with its own copy of the lists that salsa-lists.js has, and
@@ -67,7 +73,8 @@ import { shortProps } from './scripts/short-props.ts';
 //   words its modules use, and the rest load with the lazily loaded views that use them
 //   (scripts/catalogue-split.ts). A key named only as the literal a t() call takes is a number
 //   there, in the call and in the catalogue (also catalogue-split.ts).
-// - The elements' shadow roots' styles are minified (scripts/shadow-css.ts), each call of `Api` names
+// - The elements' shadow roots' styles are minified, and the agent's and the lists' lose the
+//   fallbacks of the design tokens the app's page always defines (scripts/shadow-css.ts), each call of `Api` names
 //   no operation's id and its methods are made from one string, a line each (scripts/api-methods.ts), and Vite's preload helper is a smaller one that
 //   does what the app needs of it (scripts/preload-helper.ts).
 // - Each export of a chunk that no chunk loads with import() (the design system's, the lists') is
@@ -115,6 +122,15 @@ const CLIENT_DIST = path.join(import.meta.dirname, 'packages', 'client', 'dist')
  * bundles), and @salsa/elements'. */
 const LIBRARIES = (id: string): boolean =>
   id.startsWith(CLIENT_SRC + path.sep) || id.startsWith(ELEMENTS_SRC + path.sep) || id.includes(`${path.sep}node_modules${path.sep}ghostty-web${path.sep}`);
+/** The modules whose every error refuses a constant of the build, which their tests check
+ * (scripts/argument-errors.ts): the settings form's model, of @salsa/api's schema constant, and
+ * the client's two shims of ghostty-web's internals, of the ghostty-web the lock file pins (each
+ * says a member it reaches for `is gone`). */
+const CHECKS: ReadonlySet<string> = new Set([
+  path.join(APP_SRC, 'admin', 'schema-form.ts'),
+  path.join(CLIENT_SRC, 'emulator.ts'),
+  path.join(CLIENT_SRC, 'still.ts'),
+]);
 const CLIENT_ASSETS = Object.values(ASSET_NAMES);
 
 function clientAssets(): { dir: string; files: Array<[string, Buffer]> } {
@@ -181,13 +197,17 @@ export default defineConfig({
   base: BASE,
   plugins: [
     copyClientAssets(assets),
-    ghosttyWithoutEmbeddedWasm(),
-    argumentErrorsTerse(LIBRARIES),
+    // (Without the words of what it leaves out: only the app's own code calls it here.)
+    ghosttyWithoutEmbeddedWasm({ words: false }),
+    argumentErrorsTerse(LIBRARIES, (id) => CHECKS.has(id)),
     chunkWithout('frame', 'ds'),
     chunkWithout('person-views', 'salsa-client'),
-    apiSchemasWithoutDescriptions(),
+    // (The settings' schema checked here by the form's own model: `__SALSA_SCHEMA_CHECKED__`.)
+    apiSchemasWithoutDescriptions((settings) => void buildSettingsForm(settings, false)),
     apiMethodsLeftOut(API_LEFT_OUT),
-    shadowStylesMinified(),
+    // The agent's and the lists' styles, which only the app's page shows, without their fallbacks
+    // of the design tokens that page always has (scripts/shadow-css.ts).
+    shadowStylesMinified({ defined: rootProperties(readFileSync(path.join(APP_SRC, 'ds', 'tokens.css'), 'utf8')), only: ['ui.ts', 'agent.ts', 'targets.ts', 'recordings.ts'] }),
     shortProps(),
     preactH(),
     constTablesInlined(),
@@ -210,7 +230,9 @@ export default defineConfig({
     __SALSA_CLIENT_ASSETS__: JSON.stringify(`/app/assets/${assets.dir}/`),
     __SALSA_ELEMENTS_WORDS__: 'false',
     __SALSA_ELEMENTS_CONFIRMATIONS__: 'false',
+    __SALSA_ELEMENTS_HOST__: 'false',
     __SALSA_CLIENT_WORDS__: 'false',
+    __SALSA_SCHEMA_CHECKED__: 'true',
   },
   oxc: {
     jsx: { runtime: 'classic', pragma: PRAGMA, pragmaFrag: PRAGMA_FRAG },

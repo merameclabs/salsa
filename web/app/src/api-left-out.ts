@@ -7,6 +7,8 @@
 // list then.
 
 export const API_LEFT_OUT = [
+  // A launch is redeemed in its own request (tickets.ts): the app redeems no code.
+  'ticketRedeem',
   'sessionOpen',
   'sessionList',
   'sessionClose',

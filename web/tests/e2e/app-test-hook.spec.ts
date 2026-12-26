@@ -81,8 +81,10 @@ test('the hook exposes no secret @app', async ({ page }) => {
   page.on('response', async (response) => {
     const path = new URL(response.url()).pathname;
     if (path !== '/api/v1/launches' && path !== '/api/v1/tickets') return;
-    const body = (await response.json().catch(() => ({}))) as { code?: string; ticket?: string };
-    for (const secret of [body.code, body.ticket]) if (typeof secret === 'string') secrets.push(secret);
+    // A launch's answer has its code and, redeemed at once, its ticket; a redeem's is the ticket.
+    const body = (await response.json().catch(() => ({}))) as { code?: string; ticket?: string | { ticket?: string } };
+    const ticket = typeof body.ticket === 'object' ? body.ticket.ticket : body.ticket;
+    for (const secret of [body.code, ticket]) if (typeof secret === 'string') secrets.push(secret);
   });
   await page.goto(appUrl());
   await page.getByTestId('salsa-target-dev-ssh').click();
@@ -154,8 +156,10 @@ test("a recording player's hook reads its player, and exposes no secret @app", a
   page.on('response', async (response) => {
     const path = new URL(response.url()).pathname;
     if (path !== '/api/v1/launches' && path !== '/api/v1/tickets') return;
-    const body = (await response.json().catch(() => ({}))) as { code?: string; ticket?: string };
-    for (const secret of [body.code, body.ticket]) if (typeof secret === 'string') secrets.push(secret);
+    // A launch's answer has its code and, redeemed at once, its ticket; a redeem's is the ticket.
+    const body = (await response.json().catch(() => ({}))) as { code?: string; ticket?: string | { ticket?: string } };
+    const ticket = typeof body.ticket === 'object' ? body.ticket.ticket : body.ticket;
+    for (const secret of [body.code, ticket]) if (typeof secret === 'string') secrets.push(secret);
   });
   const { id, line } = await recordTerminal(page);
   expect(secrets.length).toBe(2);

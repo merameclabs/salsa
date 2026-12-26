@@ -25,6 +25,17 @@ test("an argument error is thrown as it was, of its type, without its message or
   assert.equal(zoom('fit'), 'fit');
 });
 
+test("a module of checks loses its plain errors' words too, and any other keeps them", () => {
+  const code = "export function build(s) {\n  if (s.type === undefined) throw new Error(`schema-form: ${s.at} has no type`);\n  return s;\n}";
+  assert.equal(withoutArgumentMessages(code, 'schema-form.js'), null);
+  const out = withoutArgumentMessages(code, 'schema-form.js', new Set(['TypeError', 'RangeError', 'Error']))!;
+  assert.match(out, /throw new Error\(\);/);
+  assert.doesNotMatch(out, /schema-form:|has no type/);
+  const build = new Function(`${out.replace('export ', '')}; return build;`)() as (s: unknown) => unknown;
+  assert.throws(() => build({ at: '/x' }), (e: unknown) => e instanceof Error && e.message === '');
+  assert.deepEqual(build({ type: 'string' }), { type: 'string' });
+});
+
 test('a cause stays, and a lone message goes with its trailing comma', () => {
   const out = withoutArgumentMessages("new TypeError('m', { cause: e }); new RangeError(\n  'm',\n);", 'x.js')!;
   assert.equal(out, "new TypeError('', { cause: e }); new RangeError();");

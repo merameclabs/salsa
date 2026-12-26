@@ -511,11 +511,12 @@ pub(crate) const SWEEP_MS: u64 = 1000;
 /// process (its sessions go on; the values go). Reads the rows
 /// every [`SWEEP_MS`] while anything is held. Logs `held values forgotten` (`name`).
 pub(crate) async fn sweep(state: AppState) {
-    let mut tick = tokio::time::interval(Duration::from_millis(SWEEP_MS));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // What a sweep reads only a commit changes: where commits are seen as they land, it
+    // sweeps then, and every ten periods besides ([`crate::db::Db::looks`]).
+    let mut looks = state.db.looks(Duration::from_millis(SWEEP_MS));
     loop {
         tokio::select! {
-            _ = tick.tick() => {}
+            () = looks.next() => {}
             () = state.shutdown.cancelled() => return,
         }
         sweep_once(&state.db, &state.keys).await;

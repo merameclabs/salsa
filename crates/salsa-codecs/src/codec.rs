@@ -62,6 +62,128 @@ fn bgra_to_rgba(bgra: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// A planar payload's RGBA, when it is the kind a desktop's pixels come as: run-length planes of
+/// R, G and B as they are (no colour loss level, so no chroma to convert or to stretch), after
+/// an alpha plane or not. `None` for any other kind, and for one whose planes don't decode:
+/// IronRDP's decoder, which `salsa frame` runs, answers those, and refuses what it refuses.
+///
+/// What this gives is what that decoder gives, a few times sooner: a full-screen update is a
+/// megapixel of these. Each line's values go straight to their place in their plane, added to
+/// the line above (MS-RDPEGDI 3.1.9.2.3) a run at a time, and the planes become pixels in one
+/// pass. `planes` is the planes' room, kept from call to call.
+pub fn planar_rle(
+    payload: &[u8],
+    width: usize,
+    height: usize,
+    planes: &mut Vec<u8>,
+) -> Option<Vec<u8>> {
+    let (&header, mut coded) = payload.split_first()?;
+    // Run-length planes, colour loss level 0; the subsampling bit means nothing without one.
+    if header & 0x17 != 0x10 {
+        return None;
+    }
+    let alpha = header & 0x20 == 0;
+    // The reference's own check: a segment gives 47 values at most, so a line takes this many.
+    if coded.len() < height * width.div_ceil(47) * (3 + usize::from(alpha)) {
+        return None;
+    }
+    let size = width * height;
+    planes.resize(size * 3, 0);
+    if alpha {
+        // Read, as the reference reads it, and left out: the picture is opaque. R's values
+        // take its place.
+        coded = &coded[planar_plane(coded, width, height, &mut planes[..size])?..];
+    }
+    for plane in planes.chunks_exact_mut(size) {
+        coded = &coded[planar_plane(coded, width, height, plane)?..];
+    }
+    let (r, rest) = planes.split_at(size);
+    let (g, b) = rest.split_at(size);
+    let mut pixels = vec![0; size * 4];
+    let rgba = pixels.as_chunks_mut::<4>().0.iter_mut();
+    for (((pixel, r), g), b) in rgba.zip(r).zip(g).zip(b) {
+        *pixel = [*r, *g, *b, 255];
+    }
+    Some(pixels)
+}
+
+/// One run-length plane of `width` × `height` values at the start of `coded`, written to
+/// `plane`: the bytes it takes, or `None` if a line's segments don't end at its end, or the
+/// bytes do before the lines.
+fn planar_plane(coded: &[u8], width: usize, height: usize, plane: &mut [u8]) -> Option<usize> {
+    // A delta's value: its sign is its lowest bit.
+    let value = |delta: u8| {
+        if delta & 1 == 1 {
+            255 - (delta >> 1)
+        } else {
+            delta >> 1
+        }
+    };
+    let mut pos = 0;
+    for row in 0..height {
+        let rest = &coded[pos..];
+        pos += if row == 0 {
+            // The first line's values are themselves.
+            let line = &mut plane[..width];
+            planar_line(rest, width, |column, raw, run, last| {
+                let (values, again) =
+                    line[column..column + raw.len() + run].split_at_mut(raw.len());
+                values.copy_from_slice(raw);
+                again.fill(last);
+            })?
+        } else {
+            // Every other line's are deltas from the line above.
+            let (above, line) = plane[(row - 1) * width..].split_at_mut(width);
+            planar_line(rest, width, |column, raw, run, last| {
+                let (run_from, end) = (column + raw.len(), column + raw.len() + run);
+                let values = line[column..run_from].iter_mut();
+                for ((pixel, above), delta) in values.zip(&above[column..run_from]).zip(raw) {
+                    *pixel = above.wrapping_add(value(*delta));
+                }
+                let delta = value(last);
+                let again = line[run_from..end].iter_mut();
+                for (pixel, above) in again.zip(&above[run_from..end]) {
+                    *pixel = above.wrapping_add(delta);
+                }
+            })?
+        };
+    }
+    Some(pos)
+}
+
+/// One line's segments (MS-RDPEGDI 2.2.2.5.1.2) at the start of `line`, each given to `segment`:
+/// the column it starts at, its raw values, and how many times the last value comes again after
+/// them (the line's last raw value so far, or 0). Returns the bytes the line takes, or `None` if
+/// its segments pass `width`, one has no header, or the bytes end first.
+fn planar_line(
+    line: &[u8],
+    width: usize,
+    mut segment: impl FnMut(usize, &[u8], usize, u8),
+) -> Option<usize> {
+    let (mut pos, mut column, mut last) = (0, 0, 0);
+    while column < width {
+        let control = *line.get(pos)?;
+        if control == 0 {
+            return None;
+        }
+        // A run of 16 or 32 and more has no raw values: their count's bits are the run's.
+        let (run, raw) = match (usize::from(control & 15), usize::from(control >> 4)) {
+            (1, more) => (16 + more, 0),
+            (2, more) => (32 + more, 0),
+            (run, raw) => (run, raw),
+        };
+        if column + raw + run > width {
+            return None;
+        }
+        let raw = line.get(pos + 1..pos + 1 + raw)?;
+        last = raw.last().copied().unwrap_or(last);
+        segment(column, raw, run, last);
+        pos += 1 + raw.len();
+        column += raw.len() + run;
+    }
+    Some(pos)
+}
+
 /// The decoders of one epoch: ClearCodec keeps its V-bar and glyph caches from call to call.
 #[derive(Default)]
 pub struct Decoders {
@@ -70,6 +192,8 @@ pub struct Decoders {
     /// over a megabyte.
     clearcodec: Option<ClearCodecDecoder>,
     rgb: Vec<u8>,
+    /// A planar payload's planes, while they become pixels.
+    planes: Vec<u8>,
 }
 
 impl Decoders {
@@ -99,6 +223,10 @@ impl Decoders {
                 Ok(bgra_to_rgba(payload))
             }
             CODEC_PLANAR => {
+                let (w, h) = (usize::from(width), usize::from(height));
+                if let Some(rgba) = planar_rle(payload, w, h, &mut self.planes) {
+                    return Ok(rgba);
+                }
                 self.rgb.clear();
                 let decoded = self.planar.decode_bitmap_stream_to_rgb24(
                     payload,

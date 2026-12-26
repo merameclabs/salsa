@@ -46,7 +46,6 @@ import {
   shownBg,
   shownFg,
   wasmConfig,
-  placesCursorOnly,
   writesNoCell,
 } from './emulator.ts';
 import { installTextBlink } from './blink.ts';
@@ -54,11 +53,12 @@ import { type TerminalGap, gapAt, markerCount, markerLine } from './gaps.ts';
 import { deepActive, focusIsFree, startingControl } from './focus.ts';
 import { FitAddon, type GhosttyCell, Terminal } from './ghostty.ts';
 import type { AppearanceState, DiffUpdate, FromWorker, KeyInput, ModesState, MouseInput, NetState, SessionState } from './net/protocol.ts';
+import type { HeldAck } from './net/still-ack.ts';
 import { isEscapeChord } from './compose.ts';
 import { Overlay } from './overlay.ts';
 import { type ReaderSource, ScreenReader } from './screen-reader.ts';
 import { cellText, scrollbackLine, viewportCells, visibleLines } from './screen-text.ts';
-import { INTERNAL, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
+import { SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
 import { KeyAction, Mods, MouseAction, MouseButton } from './swp/index.ts';
 import { installStillRender } from './still.ts';
 import type { TerminalTheme } from './terminal-theme.ts';
@@ -119,19 +119,9 @@ export interface TerminalEventMap extends SessionEventMap<TerminalSize> {
   gap: CustomEvent<GapDetail>;
 }
 
-/** What Salsa's page does where an embedder's terminal does nothing. */
-export interface TerminalHooks {
-  /** The escape chord, after the `escape` event: the page moves the focus to its Close button. */
-  escape(): void;
-  /** A terminal is about to be made in the container, which must show to be measured. */
-  creating(): void;
-}
-
-export interface TerminalInternals extends SessionInternals {
-  readonly hooks?: Partial<TerminalHooks>;
-  /** Screen-reader mode's toggle, live region and rows. */
-  readonly reader?: { toggle: HTMLButtonElement; live: HTMLElement; rows: HTMLElement };
-}
+/** A terminal session's internal options: the session's (the page that drove its own terminal,
+ * with its hooks and its screen-reader toggle, is gone, and its options with it). */
+export type TerminalInternals = SessionInternals;
 
 /** `MouseEvent.button` as an SWP button. */
 const BUTTONS: Record<number, number> = {
@@ -240,7 +230,6 @@ function focusTerminal(t: Terminal): void {
 }
 
 export class TerminalSession extends SalsaSession<TerminalSize> {
-  readonly #hooks: TerminalHooks;
   #term: Terminal | null = null;
   /** One turn of the terminal's render loop, while the link's frames draw it (a session with no
    * link leaves ghostty-web's own loop running). */
@@ -304,7 +293,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   #startedFrom: Element | null = null;
   /** Diffs apply strictly in order, even while one waits for a new terminal. */
   #applying: Promise<void> | undefined;
-  #reader: ScreenReader | null;
+  #reader: ScreenReader | null = null;
   /** An own screen-reader mode's live region and rows, kept across terminals. */
   #readerDom: HTMLElement[] = [];
   #size: TerminalSize | null = null;
@@ -314,16 +303,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#theme = Object.freeze(themeValues(options.theme));
     this.#built = this.#theme;
     this.#colors = this.#themeColors();
-    const internals = (options as { [INTERNAL]?: TerminalInternals })[INTERNAL];
-    this.#hooks = {
-      escape: () => {},
-      creating: () => {},
-      ...internals?.hooks,
-    };
     // Compiled now, so the first open needn't wait; a rejection shows when a terminal is made.
     compiledWasm(this.assets.ghosttyWasm).catch(() => {});
-    const r = internals?.reader;
-    this.#reader = r === undefined ? null : new ScreenReader(r.toggle, r.live, r.rows, () => this.#readerSource(), () => this.canvas());
     this.#listen();
     this.link?.onFrame((now) => this.#onFrame(now));
     const shown = () => this.#shown();
@@ -552,7 +533,6 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     container.style.background = '';
     container.replaceChildren();
     // Visible first: the fit measures the container, and a hidden element can't take focus.
-    this.#hooks.creating();
     this.#view.epoch = 0;
     this.#view.diffs = 0;
     this.#view.bytes = 0;
@@ -722,6 +702,18 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#drawOverlay();
   }
 
+  /** Acks the worker held while no prediction could be shown (net/still-ack.ts): each judged against
+   * the screen as it is, which is the screen it came to, and as of when it came, so that what
+   * times a key's echo reads the same as had it come straight here. Nothing is drawn but the
+   * overlay. */
+  #heldAcks(acks: HeldAck[] = []): void {
+    const t = this.#term;
+    for (const { seq, at } of t === null ? [] : acks) {
+      this.#judgePredictions(t!, { echo_ack: seq, full: false } as DiffUpdate, false, false, t!.wasmTerm?.isAlternateScreen() ?? false, true, at - performance.timeOrigin);
+    }
+  }
+
+
   /** @internal Text the program copied (OSC 52, allowed by policy): written to the clipboard; the
    * promise says whether it was. */
   async clipboard(text: string): Promise<boolean> {
@@ -763,7 +755,12 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   protected override message(m: FromWorker): void {
     switch (m.type) {
       case 'diff':
+        // The acks the worker held go first: each is of the screen before this diff.
+        this.#heldAcks(m.acks);
         this.diff(m.diff);
+        break;
+      case 'echoAcks':
+        this.#heldAcks(m.acks);
         break;
       case 'modes':
         this.setModes(m.modes);
@@ -834,7 +831,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       rows.setAttribute('aria-label', 'Terminal rows');
       this.#readerDom = [live, rows];
       this.container.append(live, rows);
-      this.#reader = new ScreenReader(null, live, rows, () => this.#readerSource(), () => this.canvas());
+      this.#reader = new ScreenReader(live, rows, () => this.#readerSource(), () => this.canvas());
     }
     this.#reader.on = want;
   }
@@ -1099,13 +1096,12 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       (e) => {
         // The escape chord: the Enter isn't sent, the modifiers it holds are
         // released, and the `escape` event says so; unless it is prevented, the keyboard leaves the
-        // terminal. Salsa's page's hook runs after it.
+        // terminal.
         if (isEscapeChord(e, this.chord)) {
           e.preventDefault();
           e.stopPropagation();
           this.releaseModifiers();
           this.escaped();
-          this.#hooks.escape();
           return;
         }
         if (e.isComposing || e.keyCode === 229 || clipboardShortcut(e)) return;
@@ -1354,11 +1350,10 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     const resized = t.cols !== d.cols || t.rows !== d.rows;
     const newEpoch = d.epoch !== view.epoch || resized;
     const wasAlt = t.wasmTerm?.isAlternateScreen() ?? false;
+    const still = d.still === true;
     // A new geometry epoch: resize, then the full diff repaints.
     if (resized) t.resize(d.cols, d.rows);
     view.epoch = d.epoch;
-    /** The diff changed nothing a frame is drawn from: none is asked for. */
-    let still = false;
     try {
       if (this.#failNextWrite) {
         this.#failNextWrite = false;
@@ -1367,14 +1362,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       // Output brings a view in the scrollback to the bottom; a diff that writes no cell (a new
       // theme's colours) leaves it where the reader is.
       const place = writesNoCell(d.data) ? t.getViewportY() : 0;
-      // Where the cursor is, when the diff only places it: one that leaves it there changed
-      // nothing drawn (an `echo_ack` alone, 50 ms after each numbered key's echo).
-      const cursor = !newEpoch && !d.full && d.colors === undefined && placesCursorOnly(d.data) ? t.wasmTerm?.getCursor() : undefined;
-      t.write(d.data);
-      if (place !== 0) t.scrollToLine(place);
-      const after = cursor === undefined ? undefined : t.wasmTerm?.getCursor();
-      still = cursor !== undefined && after !== undefined && cursor.x === after.x && cursor.y === after.y;
+      // A diff the worker found to change nothing (net/still-ack.ts: an `echo_ack` alone) is
+      // not written, and asks for no frame.
       if (!still) {
+        t.write(d.data);
+        if (place !== 0) t.scrollToLine(place);
         this.#diffUnpainted = true;
         this.#steady?.(CURSOR_STEADY_MS);
         this.link?.wake();
@@ -1403,10 +1395,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   }
 
   /** Tells typeahead about an applied diff, and whether it scrolled, then redraws the overlay. */
-  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean, still: boolean): void {
+  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean, still: boolean, at?: number): void {
     const screen = screenView(t);
     if (screen === null) return;
-    const now = performance.now();
+    // When the diff came: now, or for an ack the worker held, when the worker got it.
+    const now = at ?? performance.now();
     const switched = (t.wasmTerm?.isAlternateScreen() ?? false) !== wasAlt;
     const echoed = this.#typeahead.diff({ echoAck: d.echo_ack, full: d.full, newEpoch, scrolled, switched }, screen, now);
     for (const key of this.#echoWatch.diff(screen, d.full || newEpoch || scrolled || switched)) {
@@ -1421,15 +1414,10 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       }
     }
     this.#drawOverlay();
-    if (still && this.#awaitingFrame.length > 0) {
-      // No frame comes for a diff that draws nothing: the frame that showed these keys' echo is
-      // past, so T3 has them as shown now. A prediction still to be shown keeps its frame.
-      for (const k of this.#awaitingFrame) {
-        if (k.echo_ms !== undefined && k.echo_frame_ms === undefined) k.echo_frame_ms = now;
-      }
-      if (this.#awaitingFrame.some((k) => k.shown_ms !== undefined && k.frame_ms === undefined)) this.link?.wake();
-      else this.#awaitingFrame.length = 0;
-    }
+    // No frame comes for what draws nothing: the frame that showed these keys' echo is past, so
+    // T3 has them as shown when the ack came. (A prediction still to be shown has asked for its
+    // own frame, which clears the list.)
+    if (still) for (const k of this.#awaitingFrame) if (k.echo_ms !== undefined) k.echo_frame_ms ??= now;
   }
 
   /** A watcher's terminal box scrolls (it keeps the job's size): after a diff, the cursor's row

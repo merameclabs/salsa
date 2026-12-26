@@ -75,6 +75,31 @@ validates each command before forwarding it.
 > Windows' Progressive tiles packed to 75–80 % in the hosts' fixtures (the wallpaper's passes
 > repeat), ClearCodec to 11–30 %. Packed, Windows Server 2025's drag fixture is 48 % of what the
 > browser got before, and under what Windows sent.
+>
+> **The browser's side of it** is in the codecs' WebAssembly and the two workers. xrdp draws a
+> screen as 64 × 64 Planar tiles: 260 `Packed` messages for 1280 × 800, 94 kB that unpack to
+> 296 kB, and the first frame of every open. The display worker took 22–28 ms from that frame's
+> `FrameBegin` to its present, most of it unpacking: its JavaScript zstd decoder moved its
+> 256 KiB window at each message, and ran as code the browser hadn't compiled yet. Now:
+> - the stream is unpacked by `salsa-codecs`'s `unpack.rs`, a zstd decoder for these frames
+>   alone (a window descriptor, no dictionary; every length checked, a block and a message held
+>   to their sizes), which keeps the window in front of what it writes and moves it once per
+>   window written (`unpack.ts`);
+> - Planar's run-length planes of R, G and B, which is what a desktop's pixels come as, are
+>   decoded by `codec.rs`'s `planar_rle`: each line straight to its place in its plane, added to
+>   the line above a run at a time, and the planes to pixels in one pass. It gives what IronRDP's
+>   decoder gives (a test spoils payloads and compares the two, and `salsa frame`'s), and any
+>   other Planar stream is still IronRDP's. A megapixel takes 1.9 ms in V8 once warm, from 3.9;
+> - the net worker posts the display messages one read of the link gave as one message
+>   (`net/worker.ts`), so a screen of tiles is one task for the display worker, not 266;
+> - and while a passthrough desktop's `Open` waits for the target's sign-in, the display worker
+>   warms the unpacker and the Planar decoder on a canned stream of six tiles (`warm.ts`: 16 ms of
+>   its thread, in turns of 2, from 50 ms after the `Open`, over as soon as the attachment
+>   begins), so the first frame finds them compiled.
+>
+> The same frame takes 11–15 ms (16–22 without the warm-up), and a drag over passthrough costs the
+> browser 36 % of a core where it cost 45 (the bench's RDP drag on a LAN; scroll and typing,
+> which send few tiles, are as they were).
 
 - **Validation:** before forwarding, the gateway checks:
   - every rect lies within its surface;
@@ -110,8 +135,19 @@ validates each command before forwarding it.
 > a panel, a window at the edge); so does a picture more than a plain screen (`Drawn`: under
 > 95% of its whole tiles alike, where xrdp's own while it logs on is plain) with no refusal for 1 s,
 > which is the wait of a desktop whose edges are one colour, and 20 s whatever came. Then the
-> stream kept goes to the viewers. A lean tls target opens full, as a legacy host's does: only
-> `salsa frame` tells the refusal.
+> stream kept goes to the viewers: all of it, or, when the picture that opened it stands on one
+> frame, the epoch's structure and the stream from that frame on. xrdp's own screen while it logs
+> on is a whole screen that the desktop's frame redraws (a third of the kept bytes, and half of
+> what the opener decoded before it showed the desktop). `salsa frame`, which decodes the
+> stream, says so (`Whole`) when the frame wrote every pixel of the one surface with draws that
+> read nothing (fills, uncompressed and planar rects, Progressive tiles sent from their own
+> bytes: no upgrade, no difference), left no tile's coefficients from before it, and nothing
+> before it in the epoch left more than pixels and tiles behind (no cache slot, no ClearCodec,
+> H.264 or RemoteFX context); a Progressive stream with no CONTEXT block gets the surface's
+> band layout again in a message that draws nothing (`crates/salsa-frame/src/standing.rs`). The
+> edge takes the earlier frames' messages out by their type, and reads none. A lean tls target
+> opens full,
+> as a legacy host's does: only `salsa frame` tells the refusal.
 > `salsa rdp probe` ends `auth_failed` when its picture is that window.
 - **GFX DVC:** reassembled and ZGFX-decompressed at the gateway. ZGFX keeps about 2.5 MB of
   history for the life of the channel.

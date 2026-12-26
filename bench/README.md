@@ -342,17 +342,21 @@ is and how it is read; this is how much of each a run takes (`configs.py`, `meas
 | First picture, cached | 5 opens, every profile, after one uncounted on the first | 2 |
 | First picture, empty cache | 3 on `lan`, 2 on `mobile` | 1, on `lan` |
 | Key to picture | 20 keys; 10 on a desktop where the link is slower than `broadband` | 5 |
-| Bandwidth, the servers' CPU, the browser's | idle 10 s three times, the others 5 s (video 6 s) once, on `lan` and `broadband` | idle, typing and video alone, 4 s and 3 s, once, on `lan` |
+| Bandwidth, the servers' CPU, the browser's | three sessions each, on `lan` and `broadband`: in each, idle 10 s twice and the others 5 s (video 6 s) once | idle, typing and video alone, 4 s and 3 s, once, on `lan` |
 | Motion | 6 s, every profile, read two seconds at a time | 4 s |
 | Settled picture, time to sharp | three times, on `lan` and `constrained` | once, on `lan` |
 | Outages | a desktop's: 5 s and 20 s, three times each; an SSH shell's 20 s once; on `broadband` | a desktop's 5 s, once, on `lan` |
 | The servers' start | 3 | 1 |
 
-The whole matrix took 70 min on the 7-core machine it was written on, with two bandwidth
-repeats on `broadband` and 8 s of idle, which it has since dropped (about 5 min less, not
-measured again); `--quick` took 11.5 min before it lost two workloads. Where it trims, it trims
-what says least: a desktop's key on a slow link is the link's round
-trip in both products, the rates of a workload are the same from one repeat to the next, and an
+The whole matrix took 55 min on the 7-core machine it was written on while each workload was
+measured once; with each measured three times it is about 25 min more (an estimate, from the
+workloads' own seconds, until a whole run says). `--quick` took 11.5 min before it lost two
+workloads, and measures each once. Every workload row (bandwidth, the servers' CPU, the
+browser's) has three samples or more, from three sessions, so the rule that decides every other
+row decides it: a lead is medians more than 5 % apart, or spreads (p10 to p90) that don't
+overlap; one sample of a CPU share or a rate decided rows either way from one run to the next.
+Where the matrix trims, it trims what says least: a desktop's key on a slow link is the link's
+round trip in both products, and an
 SSH session's outage is its desktop's (the same transport), so it is run once, for whether the
 same shell is there afterwards.
 

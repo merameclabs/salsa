@@ -1353,6 +1353,61 @@ pub struct ProgressiveDecoder {
     surface_context_flags: BTreeMap<u16, bool>,
     /// Salsa (T5f): the state a final pass is decoded in, which no tile keeps.
     scratch: Box<TileState>,
+    /// Salsa: what the last stream `decode_bitmap` took read of what came before it.
+    last: StreamReads,
+}
+
+/// Salsa: what a Progressive stream read of the decoder's state from before it, so that a caller
+/// can tell a stream that stands alone: one that the same decoder, with none of that state,
+/// would decode to the same tiles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamReads {
+    /// It had no CONTEXT block: its band layout is the one an earlier stream of its surface
+    /// described.
+    pub context: bool,
+    /// One of its tiles is an upgrade pass, or a first pass coded as a difference: it builds
+    /// on the coefficients an earlier pass of that tile left.
+    pub tiles: bool,
+}
+
+/// Salsa: a Progressive stream of a SYNC and a CONTEXT block alone, which gives a surface its
+/// band layout and draws nothing: what a decoder that never saw the stream that carried the
+/// CONTEXT needs before one that carries none (`StreamReads::context`).
+pub fn context_stream(reduce_extrapolate: bool) -> [u8; 22] {
+    [
+        // RFX_PROGRESSIVE_SYNC: blockType 0xCCC0, blockLen 12, magic 0xCACCACCA, version 0x0100.
+        0xC0,
+        0xCC,
+        12,
+        0,
+        0,
+        0,
+        0xCA,
+        0xAC,
+        0xCC,
+        0xCA,
+        0x00,
+        0x01,
+        // RFX_PROGRESSIVE_CONTEXT: blockType 0xCCC3, blockLen 10, ctxId 0, tileSize 0x0040,
+        // flags (RFX_DWT_REDUCE_EXTRAPOLATE is 0x01).
+        0xC3,
+        0xCC,
+        10,
+        0,
+        0,
+        0,
+        0,
+        0x40,
+        0x00,
+        u8::from(reduce_extrapolate),
+    ]
+}
+
+impl StreamReads {
+    /// Whether the stream read nothing from before it.
+    pub fn nothing(self) -> bool {
+        !self.context && !self.tiles
+    }
 }
 
 impl ProgressiveDecoder {
@@ -1365,7 +1420,23 @@ impl ProgressiveDecoder {
             frame_active: false,
             surface_context_flags: BTreeMap::new(),
             scratch: Box::new(TileState::new()),
+            last: StreamReads::default(),
         }
+    }
+
+    /// Salsa: what the stream of the last `decode_bitmap` call read of the state from before it.
+    /// A call that failed while it parsed its blocks leaves the call before's.
+    pub fn last_reads(&self) -> StreamReads {
+        self.last
+    }
+
+    /// Salsa: the band layout `surface_id`'s streams decode with when they name none (whether
+    /// it is the reduce-extrapolate one): the last CONTEXT block's of that surface.
+    pub fn band_layout(&self, surface_id: u16) -> Option<bool> {
+        self.surfaces
+            .get(&surface_id)
+            .map(|surface| surface.use_reduce_extrapolate)
+            .or_else(|| self.surface_context_flags.get(&surface_id).copied())
     }
 
     /// Start an RDPGFX frame, resetting the set of tiles available to REGION blocks.
@@ -1400,7 +1471,7 @@ impl ProgressiveDecoder {
         surface_height: u16,
         bitmap_data: &[u8],
     ) -> Result<Vec<DecodedTile>, ProgressiveDecodeError> {
-        use ironrdp_pdu::codecs::rfx::progressive::{ProgressiveBlock, decode_progressive_stream};
+        use ironrdp_pdu::codecs::rfx::progressive::{ProgressiveBlock, ProgressiveTile, decode_progressive_stream};
 
         let blocks = decode_progressive_stream(bitmap_data)?;
 
@@ -1426,6 +1497,18 @@ impl ProgressiveDecoder {
         if let Some(flag) = signalled {
             self.surface_context_flags.insert(surface_id, flag);
         }
+        // Salsa: what this stream reads of what came before it (`last_reads`).
+        self.last = StreamReads {
+            context: signalled.is_none(),
+            tiles: blocks.iter().any(|block| match block {
+                ProgressiveBlock::Region(region) => region.tiles.iter().any(|tile| match tile {
+                    ProgressiveTile::Simple(tile) => tile.flags & TILE_FLAG_DIFFERENCE != 0,
+                    ProgressiveTile::First(tile) => tile.flags & TILE_FLAG_DIFFERENCE != 0,
+                    ProgressiveTile::Upgrade(_) => true,
+                }),
+                _ => false,
+            }),
+        };
         let use_reduce_extrapolate = signalled
             .or_else(|| {
                 self.surfaces

@@ -203,10 +203,30 @@ pub(crate) async fn watch(stop: CancellationToken) {
         return;
     };
     let ask = dir.join(DUMP);
+    // A file made in the directory ends the wait (inotify); where the directory can't be
+    // watched, it is looked at every [`POLL`], as it was.
+    let mut made = salsa_ipc::writes::Writes::made_in(&dir).ok();
+    let mut first = true;
     loop {
-        tokio::select! {
-            _ = stop.cancelled() => return,
-            _ = tokio::time::sleep(POLL) => {}
+        // The first look is at once: the file may be there already.
+        if !std::mem::take(&mut first) {
+            let wait = async {
+                match made.as_mut() {
+                    Some(watch) => watch.written().await.is_ok(),
+                    None => {
+                        tokio::time::sleep(POLL).await;
+                        true
+                    }
+                }
+            };
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                watched = wait => {
+                    if !watched {
+                        made = None;
+                    }
+                }
+            }
         }
         if std::fs::remove_file(&ask).is_err() {
             continue;

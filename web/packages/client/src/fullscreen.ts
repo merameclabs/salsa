@@ -41,7 +41,6 @@ export interface FullScreenHooks {
 
 export class FullScreen {
   readonly #panel: Element;
-  readonly #button: HTMLButtonElement | null;
   readonly #hooks: FullScreenHooks;
   readonly #listening = new AbortController();
   #lock: KeyboardLockKind | null = null;
@@ -50,10 +49,8 @@ export class FullScreen {
   /** This instance holds `navigator.keyboard.lock()`, and hasn't unlocked it. */
   #locked = false;
 
-  /** `button`, when there is one, reads "Full screen" or "Exit full screen". */
-  constructor(panel: Element, button: HTMLButtonElement | null, hooks: FullScreenHooks) {
+  constructor(panel: Element, hooks: FullScreenHooks) {
     this.#panel = panel;
-    this.#button = button;
     this.#hooks = hooks;
     document.addEventListener(
       'fullscreenchange',
@@ -62,7 +59,6 @@ export class FullScreen {
       },
       { signal: this.#listening.signal },
     );
-    this.#render();
   }
 
   /** Whether the session panel is in full screen. */
@@ -108,7 +104,6 @@ export class FullScreen {
       return;
     }
     this.#lock = lock;
-    this.#render();
     this.#hooks.entered();
   }
 
@@ -136,14 +131,5 @@ export class FullScreen {
     this.#locked = false;
     this.#held = false;
     this.#lock = null;
-    this.#render();
-  }
-
-  #render(): void {
-    if (this.#button === null) return;
-    const on = this.active;
-    const text = on ? 'Exit full screen' : 'Full screen';
-    if (this.#button.textContent !== text) this.#button.textContent = text;
-    this.#button.setAttribute('aria-pressed', String(on));
   }
 }

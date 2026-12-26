@@ -156,8 +156,6 @@ export interface SessionEventMap<Size> {
 
 /** The internal entry's options, under `INTERNAL` in a session's options: Salsa's page's. */
 export interface SessionInternals {
-  /** A link the page made and shares; the page drives the session (above). */
-  readonly link?: Link;
   /** Explicit asset URLs: the page's hashed ones. */
   readonly assets?: AssetUrls;
   /** A session that never connects: no net worker. A recording player's own desktop
@@ -327,12 +325,8 @@ export abstract class SalsaSession<Size> extends EventTarget {
     const internals = (options as { [INTERNAL]?: SessionInternals })[INTERNAL];
     this.assets = internals?.assets ?? assetUrls(options.assets);
     this.#transport = transportMode(options.transport ?? null);
-    this.driven = internals?.link !== undefined || internals?.offline === true;
-    if (internals?.link !== undefined) {
-      this.link = internals.link;
-      return;
-    }
-    if (internals?.offline === true) {
+    this.driven = internals?.offline === true;
+    if (this.driven) {
       this.link = null;
       return;
     }
@@ -688,7 +682,7 @@ export abstract class SalsaSession<Size> extends EventTarget {
     if (this.#fullscreenOf !== element) {
       this.#fullscreen?.dispose();
       this.#fullscreenOf = element;
-      this.#fullscreen = new FullScreen(element, null, {
+      this.#fullscreen = new FullScreen(element, {
         entered: () => this.focus(),
         refused: () => {
           this.#fullscreenRefused = true;

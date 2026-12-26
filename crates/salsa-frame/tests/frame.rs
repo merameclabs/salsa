@@ -117,7 +117,7 @@ impl Running {
                 Some(m @ FromFrame::Exact { .. }) => panic!("unasked exact parts: {m:?}"),
                 Some(m @ FromFrame::Direct { .. }) => panic!("unasked direct parts: {m:?}"),
                 Some(FromFrame::XrdpLog) => panic!("an unasked xrdp log"),
-                Some(FromFrame::Drawn | FromFrame::Desktop) => {}
+                Some(FromFrame::Drawn | FromFrame::Desktop | FromFrame::Whole { .. }) => {}
                 Some(FromFrame::Audit(a)) => panic!("an unasked audit sample: {a:?}"),
                 Some(FromFrame::Checkpoint(p)) => panic!("an unasked checkpoint: {}", p.len()),
                 Some(FromFrame::Greyed { inks }) => panic!("unasked greying: {inks:?}"),

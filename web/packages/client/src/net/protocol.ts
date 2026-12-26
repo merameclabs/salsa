@@ -1,5 +1,6 @@
 // Messages between the main thread and the net worker.
 
+import type { DiffFields, HeldAck } from './still-ack.ts';
 import type { NetAudioStats } from '../audio/protocol.ts';
 import type { ClipboardFormats } from '../clipboard.ts';
 import type { DialAhead, TicketRequest } from './tickets.ts';
@@ -7,7 +8,6 @@ import type { TransportMode, TransportName } from './transport.ts';
 import type {
   Appearance,
   CursorShape,
-  Diff,
   Egress,
   KeyboardLayoutId,
   Key,
@@ -256,13 +256,18 @@ export type ToWorker =
   | { type: 'resync' };
 
 /** A `Diff` for the main thread's emulator. */
-export type DiffUpdate = Omit<Diff, 'type'>;
+export type DiffUpdate = DiffFields;
 
 /** Worker → main thread. */
 export type FromWorker =
   | { type: 'state'; state: NetState }
   | { type: 'session'; state: SessionState }
-  | { type: 'diff'; diff: DiffUpdate }
+  /** `acks`: the `echo_ack`s the worker held meanwhile (still-ack.ts), each with when it came:
+   * judged before the diff is applied, as of then. */
+  | { type: 'diff'; diff: DiffUpdate; acks?: HeldAck[] }
+  /** `echo_ack`s the worker held, with no diff to go ahead of: their hold ran out, or
+   * predictions are shown again. */
+  | { type: 'echoAcks'; acks: HeldAck[] }
   | { type: 'modes'; modes: ModesState }
   | { type: 'notice'; notice: NoticeState }
   | { type: 'clipboard'; text: string }

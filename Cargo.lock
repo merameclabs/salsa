@@ -4937,6 +4937,7 @@ dependencies = [
  "salsa-proto",
  "sha2",
  "wasm-bindgen",
+ "zstd",
 ]
 
 [[package]]
