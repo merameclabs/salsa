@@ -57,10 +57,7 @@ Guacamole leads, the page says so, in a list of its own.
   pixels) is compared with the target's own framebuffer, taken at the same moment at the end of
   the wait: PSNR, SSIM and the share of pixels that are exactly the same. **Time to sharp:** the
   time from the video's removal until the page's picture is within 45 dB PSNR of the target's
-  framebuffer and stays so. The framebuffer it is held to is the target's once that has stopped
-  changing (three captures in a row the same): the desktop's panel keeps the removed window's
-  button for about half a second, so the target's own screen reaches its final picture only
-  500 to 620 ms after the removal, and no page can show that picture sooner. A try that never gets there within the wait (6 s; 15 s on a link of
+  framebuffer and stays so. A try that never gets there within the wait (6 s; 15 s on a link of
   2 Mbit/s or less) has no time: the table of tries says how close it came.
 - **Back after an outage:** with a desktop's session open and the video playing, every packet is
   dropped both ways for 5 s, then for 20 s: the time from the link's return to a frame made

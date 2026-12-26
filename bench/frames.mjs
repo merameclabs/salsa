@@ -294,14 +294,3 @@ export function sharpAt(series, t0, margin = 0.5) {
   while (i > 0 && series[i - 1].psnr >= settled - margin) i--;
   return Math.max(0, series[i].t - t0);
 }
-
-/**
- * The run of captures of a screen that are the same picture, byte for byte, with one more
- * capture (`picture`: {data}, taken at `at`): the run and it when it is the same picture as
- * theirs, else it alone. A screen has stood still once the run is as long as the caller asks;
- * its first capture is then the picture it stood still at, and when.
- */
-export function sameRun(run, picture, at) {
-  const same = run.length > 0 && Buffer.compare(run[0].picture.data, picture.data) === 0;
-  return same ? [...run, { picture, at }] : [{ picture, at }];
-}

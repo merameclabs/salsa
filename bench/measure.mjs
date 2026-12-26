@@ -10,7 +10,7 @@
 
 import fs from 'node:fs';
 import { control } from './control.mjs';
-import { changed, codeAge, compare, firstPicture, keyLatency, motionStats, pictureStats, psnr, readCode, realPicture, sameRun, samples, sharpAt } from './frames.mjs';
+import { changed, codeAge, compare, firstPicture, keyLatency, motionStats, pictureStats, psnr, readCode, realPicture, samples, sharpAt } from './frames.mjs';
 import {
   PRODUCTS, capabilities, close, decode, decodePng, key, launch, linkCounters, newContext, oneToOne, open, quiet, regionOf,
   Screencast, failure, settle, settleOnPicture, shot, signIn, sleep,
@@ -449,24 +449,12 @@ async function textScene(s, profile) {
 /** What counts as sharp: this close to the target's own framebuffer. */
 const SHARP_DB = 45;
 
-/** The target's framebuffer is the reference once this many captures in a row are the same. */
-const STABLE = 3;
-
 /**
  * A screen of small type. Motion is shown over it, then removed: the text is uncovered and
  * stays. `clarity.sharp_ms` is the time from then until the page's picture is within SHARP_DB of
  * the target's own framebuffer and stays so; when it never is within the window, there is no
  * time, and the outcome says how close it came. The picture at the window's end against the
  * target's, taken at the same moment, is the settled picture's PSNR, SSIM and exact pixels.
- *
- * The reference is the target's framebuffer once it has stopped changing: the first capture
- * that the STABLE - 1 after it equal, byte for byte. The target's own screen goes on changing
- * after the window is gone (the desktop's panel keeps the window's button for half a second:
- * captured every 100 ms, the screen was 25.3 dB from its final picture until 500 ms after the
- * stop, and the final picture from 620 ms on), and a reference taken 250 ms after the stop was
- * that passing picture: a product was sharp only if it showed it before the target left it. The
- * page's pictures are kept from the stop on and judged against the reference once there is one;
- * the time is still counted from the stop.
  */
 async function sharpness(s, profile) {
   const desktop = DESKTOP[s.protocol];
@@ -474,41 +462,18 @@ async function sharpness(s, profile) {
   await control('scene', { desktop, mode: 'video-over' });
   await sleep(3000);
   const stopped = await control('scene', { desktop, mode: 'video-stop' });
+  await sleep(250);
+  const want = await target(desktop);
   const series = [];
   const wait = slowLink(profile) ? plan.sharp_wait.slow : plan.sharp_wait.fast;
   const end = Date.now() + wait * 1000;
   let good = 0;
-  let want = null;
-  let wantAt = null;
-  let captures = [];
-  let kept = [];
-  const judge = (x) => {
+  while (Date.now() < end && good < 3) {
+    const x = await shot(s);
     const db = psnr(decodePng(x.png), want);
     series.push({ t: x.t, psnr: db });
     good = db >= SHARP_DB ? good + 1 : 0;
-  };
-  while (Date.now() < end && good < 3) {
-    const x = await shot(s);
-    if (want) judge(x);
-    else {
-      kept.push(x);
-      const now = await target(desktop);
-      const at = Date.now();
-      captures = sameRun(captures, now, at);
-      if (captures.length >= STABLE) {
-        want = captures[0].picture;
-        wantAt = captures[0].at;
-        for (const k of kept) judge(k);
-        kept = [];
-      }
-    }
     await sleep(120);
-  }
-  if (!want) {
-    // The target never stood still within the wait: its last picture is the reference.
-    want = (captures.at(-1) ?? { picture: await target(desktop) }).picture;
-    for (const k of kept) judge(k);
-    out.notes.push(`${s.product} ${s.protocol} on ${profile}: the target's screen never stood still for ${STABLE} captures after the motion stopped`);
   }
   const [now, last] = await Promise.all([target(desktop), shot(s)]);
   const c = compare(decodePng(last.png), now);
@@ -522,7 +487,7 @@ async function sharpness(s, profile) {
   sample('clarity.ssim', s.protocol, profile, s.product, c.ssim);
   sample('clarity.exact_pct', s.protocol, profile, s.product, c.exact_pct);
   out.outcomes.sharp.push({ profile, protocol: s.protocol, product: s.product, sharp_ms: ms === null ? null : Math.round(ms), reached_db: +c.psnr_db.toFixed(1),
-    best_db: +Math.max(...series.map((x) => x.psnr)).toFixed(1), window_s: wait, reference_ms: wantAt === null ? null : Math.round(wantAt - stopped.t) });
+    best_db: +Math.max(...series.map((x) => x.psnr)).toFixed(1), window_s: wait });
 }
 
 /** One product's session of one protocol on one profile, and the work done in it, a step at a
