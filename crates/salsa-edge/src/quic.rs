@@ -85,6 +85,13 @@ const DATAGRAM_BUFFER: usize = 65_536;
 pub(crate) const SEND_WINDOW_MIN: u64 = 65_536;
 pub(crate) const SEND_WINDOW_MAX: u64 = 16_777_216;
 const SEND_WINDOW_EVERY: Duration = Duration::from_millis(250);
+/// How often a connection that carries nothing but its heartbeat is looked at
+/// ([`size_send_window`]): its window has nothing to follow, and its round trip, which an open
+/// reads ([`QuicPath::trip`]), moves slowly.
+const SEND_WINDOW_IDLE_EVERY: Duration = Duration::from_secs(2);
+/// What a connection sends in [`SEND_WINDOW_EVERY`] while it is idle, at most: a heartbeat's
+/// packets are a few hundred bytes a second.
+const IDLE_BYTES: u64 = 2_048;
 
 /// The send window for a congestion window `cwnd` (bytes) and a smoothed RTT `srtt`: rate x
 /// (SRTT + 10 ms) with rate = cwnd / SRTT, that is cwnd x (SRTT + 10 ms) / SRTT (`transport.md`
@@ -109,9 +116,17 @@ pub(crate) struct QuicPath {
     pub(crate) srtt_us: AtomicU64,
     pub(crate) cwnd: AtomicU64,
     pub(crate) congestion_events: AtomicU64,
+    /// The connection was handed something to send beside its main stream ([`Self::sending`]).
+    sending: tokio::sync::Notify,
 }
 
 impl QuicPath {
+    /// The connection is handed a bulk stream's or a frame stream's bytes: its send window is
+    /// sized again from now, if it had been left alone ([`size_send_window`]).
+    pub(crate) fn sending(&self) {
+        self.sending.notify_one();
+    }
+
     /// The path's round trip as quinn last smoothed it; none before it was first read.
     pub(crate) fn trip(&self) -> Option<Duration> {
         let srtt_us = self.srtt_us.load(Ordering::Relaxed);
@@ -126,6 +141,7 @@ impl Default for QuicPath {
             srtt_us: AtomicU64::new(0),
             cwnd: AtomicU64::new(0),
             congestion_events: AtomicU64::new(0),
+            sending: tokio::sync::Notify::new(),
         }
     }
 }
@@ -133,9 +149,15 @@ impl Default for QuicPath {
 /// Sizes `conn`'s send window to its rate every [`SEND_WINDOW_EVERY`] ([`send_window`]), and
 /// keeps it and the path's RTT and congestion in `path`. Never returns: it idles once the
 /// connection has closed.
+///
+/// A connection that sent no more than its heartbeat in two looks running is left alone: its
+/// window has no rate to follow, and four wake-ups a second for each idle session were a tenth
+/// of what an idle server did. It is looked at again when it is handed bytes to send
+/// ([`QuicPath::sending`]), and every [`SEND_WINDOW_IDLE_EVERY`] for its round trip.
 async fn size_send_window(conn: quinn::Connection, path: Arc<QuicPath>) {
     let mut every = tokio::time::interval(SEND_WINDOW_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut pace = Pace::default();
     loop {
         tokio::select! {
             _ = conn.closed() => break,
@@ -146,16 +168,49 @@ async fn size_send_window(conn: quinn::Connection, path: Arc<QuicPath>) {
         path.srtt_us
             .store(srtt.as_micros() as u64, Ordering::Relaxed);
         path.cwnd.store(cwnd, Ordering::Relaxed);
+        let stats = conn.stats();
         path.congestion_events
-            .store(conn.stats().path.congestion_events, Ordering::Relaxed);
+            .store(stats.path.congestion_events, Ordering::Relaxed);
         // Setting it wakes the connection's driver: only when it changes, so an idle connection
         // stays idle. It starts at the connection's own [`SEND_WINDOW`].
         if window != path.send_window.load(Ordering::Relaxed) {
             conn.set_send_window(window);
             path.send_window.store(window, Ordering::Relaxed);
         }
+        if pace.idle(stats.udp_tx.bytes) {
+            tokio::select! {
+                _ = conn.closed() => break,
+                () = path.sending.notified() => {}
+                () = tokio::time::sleep(SEND_WINDOW_IDLE_EVERY) => {}
+            }
+            // The next look is a period from now, as the looks of a busy connection are apart:
+            // a connection handed bytes at every wake is still looked at four times a second.
+            every.reset();
+        }
     }
     std::future::pending::<()>().await;
+}
+
+/// Whether a connection is idle, from what QUIC had sent at each look ([`size_send_window`]).
+#[derive(Debug, Default)]
+pub(crate) struct Pace {
+    /// The bytes QUIC had sent at the last look.
+    sent: u64,
+    /// The last look found it had sent no more than a heartbeat's since the one before.
+    quiet: bool,
+}
+
+impl Pace {
+    /// A look, at which QUIC has sent `sent` bytes in all: whether the connection is idle, that
+    /// is whether this look and the one before each found at most [`IDLE_BYTES`] more. One
+    /// quiet look alone isn't idleness: a connection between two bursts has one.
+    pub(crate) fn idle(&mut self, sent: u64) -> bool {
+        let quiet = sent.saturating_sub(self.sent) <= IDLE_BYTES;
+        let idle = quiet && self.quiet;
+        self.sent = sent;
+        self.quiet = quiet;
+        idle
+    }
 }
 
 /// quinn's transport settings for every connection.
