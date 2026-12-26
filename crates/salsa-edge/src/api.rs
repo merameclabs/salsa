@@ -3158,11 +3158,19 @@ mod tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let opened: Value = serde_json::from_slice(&bytes).unwrap();
         let h = opened["handle"].as_str().unwrap().to_owned();
-        // The adapter answers a slow job after 3.5 s: each caller goes after 0.3 s.
+        // The adapter answers a slow job after 3.5 s: each caller goes after 1 s, which leaves a
+        // slow machine half of it for what comes before the span starts.
         let jobs = format!("/api/v1/sessions/{h}/jobs");
-        let left = Duration::from_millis(300);
+        let left = Duration::from_secs(1);
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        };
         let gone = tokio::time::timeout(left, rest(&jobs, r#"{"cmd": "slow job"}"#)).await;
         assert!(gone.is_err(), "the job was answered");
+        let mut went = vec![now()];
         let call = mcp_call(
             &app,
             &agent,
@@ -3175,10 +3183,11 @@ mod tests {
             tokio::time::timeout(left, call).await.is_err(),
             "the call was answered"
         );
+        went.push(now());
 
         let (_, spans) = queue.oldest().expect("spans wait");
         assert_eq!(spans.len(), 3, "{spans:#?}");
-        for (span, api) in spans[1..].iter().zip(["rest", "mcp"]) {
+        for ((span, api), went) in spans[1..].iter().zip(["rest", "mcp"]).zip(went) {
             assert_eq!(span["name"], "execute_tool shell_run", "{span}");
             assert_eq!(attribute(span, "salsa.api"), api);
             assert_eq!(attribute(span, "salsa.call.outcome"), "incomplete");
@@ -3188,8 +3197,14 @@ mod tests {
             let nanos = |key: &str| span[key].as_str().unwrap().parse::<u128>().unwrap();
             let took = nanos("endTimeUnixNano") - nanos("startTimeUnixNano");
             assert!(
-                (250_000_000..3_000_000_000).contains(&took),
+                (500_000_000..3_000_000_000).contains(&took),
                 "{took} ns: {span}"
+            );
+            // It ends when its caller went: not later, and not long before.
+            let end = nanos("endTimeUnixNano");
+            assert!(
+                end <= went && went - end < 500_000_000,
+                "ended at {end}, its caller went at {went}: {span}"
             );
         }
     }
