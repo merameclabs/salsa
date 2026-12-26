@@ -728,6 +728,22 @@ input away from encoder state.
 >   of 64 × 64 tiles they touch, leaving out a tile of more than 1,024 colours: a
 >   photograph's, which a PNG doesn't shrink and the video shows as well as a person sees. A
 >   part that touches what an access unit coded since the ask is not sent, and stays stale.
+>   A part of at most 256 colours is a PNG with a palette, at 1, 2, 4 or 8 bits a pixel, which
+>   text is: a 512 × 64 part of small type is 7 kB so, and was 11 kB as RGB.
+> - **What changed last comes first, and sooner after a pace:** what the last access units
+>   coded is asked for by itself, before the rest of what is stale, and so is what the budget
+>   left of it, until none is left; and whatever else moves or plays meanwhile (but a drag),
+>   at half the link then. A screen that had been changing at a pace (a video: 128 × 128 pixels
+>   or more, less than 250 ms apart, as `salsa frame` composed it) and then didn't has stopped
+>   after twice the time between its last two changes and 30 ms, 100 ms at least, where the
+>   link shows no queue: it is asked for then, not a quarter of a second on, and it is no
+>   moving screen from then. On a link that queues a video's pictures come as the link lets
+>   them, and the quarter of a second stands.
+> - **What is drawn again as it was is no change:** `salsa frame` trims each frame's damage to
+>   the 64 × 64 tiles whose hash changed (it hashes them anyway), a rect for each run of them.
+>   A window that closes makes the desktop under it draw itself again, most of it as it was:
+>   the stream coded all of that (a 480 × 360 window's end was an access unit of 625,000
+>   pixels), and the viewer's exact pixels there were the video's again, to be sent once more.
 > - **At what rate:** each ask has a budget of 100 ms of the link's rate, and the next waits
 >   that long, so that an access unit never queues long behind one. The rate is the most of
 >   one and a half times the rate control's target and nine tenths of what the link was seen
