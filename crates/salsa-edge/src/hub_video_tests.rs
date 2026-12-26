@@ -2617,7 +2617,8 @@ async fn a_small_change_goes_to_the_viewer_as_it_is() {
 /// the screen has been left alone for a second: an RDP desktop's dragged window comes in
 /// bursts with a quarter of a second and more between them, and each pause was long enough for
 /// the parts of the whole window's place to be asked for, made and sent. With the button up, or
-/// a second after the last change, what is stale is asked for as ever.
+/// a second after the last change, what is stale is asked for as ever. A controller whose
+/// connection goes takes its button with it.
 #[tokio::test(start_paused = true)]
 async fn a_drag_s_pauses_are_asked_no_exact_parts() {
     use salsa_ipc::picture::Rect;
@@ -2628,7 +2629,7 @@ async fn a_drag_s_pauses_are_asked_no_exact_parts() {
         exact: true,
         ..link
     };
-    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    let (mut played, controller) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
     rung_key(&played, Rung::Native, 1).await;
     settle(&played.hub).await;
     // The whole picture comes exact first.
@@ -2742,6 +2743,137 @@ async fn a_drag_s_pauses_are_asked_no_exact_parts() {
     settle(&played.hub).await;
     assert!(exact_asks(&mut played).is_empty(), "within the second");
     tokio::time::advance(Duration::from_millis(200)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+
+    // A controller whose connection goes with its button down (it still is) holds it no
+    // more: the encoder is told, and nothing is held back for it.
+    assert_eq!(pressed(&mut played), [true]);
+    played
+        .hub
+        .send(Cmd::Detach {
+            viewer_id: controller,
+            generation: 1,
+        })
+        .await;
+    settle(&played.hub).await;
+    assert_eq!(pressed(&mut played), [false], "its connection went");
+}
+
+/// A moving screen is one that changes by 128 × 128 pixels or more, twice within a quarter of
+/// a second: as an access unit codes it, or as `salsa frame` composes it (which it does for
+/// every frame, whatever the link let the video send). Nothing is asked for meanwhile. A
+/// spinner's few pixels, however often, are no moving screen: what is stale beside it is
+/// asked for as soon as it has been left alone.
+#[tokio::test(start_paused = true)]
+async fn a_screen_moves_by_what_changes_of_it_not_by_how_often() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 1,
+            parts: vec![(rect(0, 0, 1024, 768), vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    let coded = |played: &PlayedHub, frame: u64, r: Rect| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Encode(FromEncode::Frame {
+                    rung: Rung::Native,
+                    frame,
+                    source: frame,
+                    key: false,
+                    layer: 0,
+                    droppable: false,
+                    refine: false,
+                    data: vec![0, 0, 0, 1, 0x41, 0x88],
+                    coded: Some(vec![r]),
+                }))
+                .await
+                .unwrap();
+        }
+    };
+    let (window, spinner) = (rect(256, 128, 512, 384), rect(900, 700, 32, 32));
+
+    // A window appears, and a spinner turns beside it ten times a second: the window's place
+    // is asked for once it has been left alone (250 ms), spinner or no.
+    coded(&played, 2, window).await;
+    settle(&played.hub).await;
+    for frame in 3..6 {
+        tokio::time::advance(Duration::from_millis(100)).await;
+        coded(&played, frame, spinner).await;
+        settle(&played.hub).await;
+    }
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0].1.as_ref().is_some_and(|r| r.contains(&window)),
+        "{asks:?}"
+    );
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 5,
+            parts: vec![(window, vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+
+    // The window's place changes once (stale again), and then `salsa frame` composes frames
+    // that change a quarter of the screen every 100 ms, of which the link lets the video send
+    // none: the screen moves, and nothing is asked for.
+    coded(&played, 6, window).await;
+    settle(&played.hub).await;
+    let moved = vec![0xFF; 6];
+    for frame in 7..14 {
+        tokio::time::advance(Duration::from_millis(100)).await;
+        (played.events)
+            .send(Event::Frame(FromFrame::Done {
+                frame,
+                width: 1024,
+                height: 768,
+                changed: moved.clone(),
+                refining: 0,
+                blank: false,
+            }))
+            .await
+            .unwrap();
+        settle(&played.hub).await;
+        assert!(
+            exact_asks(&mut played).is_empty(),
+            "frame {frame}: it moves"
+        );
+    }
+    // It stops: asked for a quarter of a second on.
+    tokio::time::advance(Duration::from_millis(300)).await;
     settle(&played.hub).await;
     let asks = exact_asks(&mut played);
     assert_eq!(asks.len(), 1, "{asks:?}");

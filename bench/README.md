@@ -317,7 +317,11 @@ Chromium from `web/node_modules`, headless, in the browser's namespace.
   desktop's window manager took about every third press for something other than a move, in
   both products alike, and the window stayed put for a stroke or three: those rows were a
   pointer moving over a still screen (a tenth of a drag's bytes), in a mix that changed from
-  run to run. And the bench asks the target's own screen where the window is (`xdotool`, the
+  run to run. The pointer moves every 33 ms by the clock, not 33 ms after the page took
+  the last move: pages take a pointer event in 1 to 9 ms, by product and by link, and the
+  slower one was moved, and drew, a fifth fewer times in the same five seconds. How many
+  pictures of the moving window the page showed a second is kept beside the rows
+  (`outcomes.drags`), so that a drag's CPU and bytes can be read per picture. And the bench asks the target's own screen where the window is (`xdotool`, the
   `window` command) before the first stroke and as each ends: a stroke that didn't take the
   window at least half its way fails the try, for either product, and its rows are struck.
 - **What the browser can do** (`capabilities`) is recorded with every run: WebTransport, and for

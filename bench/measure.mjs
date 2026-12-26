@@ -10,7 +10,7 @@
 
 import fs from 'node:fs';
 import { control } from './control.mjs';
-import { codeAge, compare, firstPicture, keyLatency, motionStats, pictureStats, psnr, readCode, realPicture, sharpAt } from './frames.mjs';
+import { changed, codeAge, compare, firstPicture, keyLatency, motionStats, pictureStats, psnr, readCode, realPicture, samples, sharpAt } from './frames.mjs';
 import {
   PRODUCTS, capabilities, close, decode, decodePng, key, launch, linkCounters, newContext, oneToOne, open, quiet, regionOf,
   Screencast, failure, settle, settleOnPicture, shot, signIn, sleep,
@@ -19,7 +19,7 @@ import {
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const plan = cfg.plan;
 const log = (msg) => process.stderr.write(`measure: ${msg}\n`);
-const out = { started: new Date().toISOString(), sessions: [], samples: [], outcomes: { resilience: [], failures: [], sharp: [] }, notes: [], scene_delays: [] };
+const out = { started: new Date().toISOString(), sessions: [], samples: [], outcomes: { resilience: [], failures: [], sharp: [], drags: [] }, notes: [], scene_delays: [] };
 const save = () => fs.writeFileSync(cfg.out, JSON.stringify(out));
 
 // --- Samples -----------------------------------------------------------------------------------------
@@ -282,10 +282,16 @@ function dragging(s, moved) {
     where();
     await m.move(x, y);
     await m.down();
+    // A move every 33 ms by the clock, not 33 ms after the page took the last one: how long a
+    // page takes a pointer event differs by product and by link (a stroke of 30 moves took
+    // 1.0 to 1.25 s), and a product that took them slower was moved, and drew, fewer times.
+    let next = Date.now();
     while (!signal.aborted) {
       for (let i = 1; i <= 30; i++) {
         await m.move(x + dir * i * 4, y + dir * i * 2);
-        await sleep(33);
+        next += 33;
+        const wait = next - Date.now();
+        if (wait > 0) await sleep(wait);
       }
       where();
       x += dir * 120;
@@ -554,7 +560,19 @@ async function block(context, profile, protocol, product, repeat) {
         await step('drag', async () => {
           await surface(s, 'type');
           const moved = [];
+          const t0 = Date.now();
           await work(s, profile, 'drag', plan.seconds.drag, dragging(s, moved));
+          const t1 = Date.now();
+          // How many pictures of the moving window the page showed a second (a frame whose
+          // session differs from the one before by more than a pointer does), beside the
+          // drag's rows: its CPU and bytes are for that many.
+          const frames = s.cast.since(t0).filter((f) => f.t <= t1);
+          let pictures = 0;
+          for (let i = 1; i < frames.length; i++) {
+            const [a, b] = [decode(frames[i - 1]), decode(frames[i])];
+            if (changed(a, b, samples(b, s.region)) >= 0.003) pictures++;
+          }
+          out.outcomes.drags.push({ profile, protocol, product, fps: +(pictures / ((t1 - t0) / 1000)).toFixed(1), strokes: moved.length - 1 });
           if (process.env.SALSA_BENCH_DEBUG) log(`  ${product} ${protocol} drag: the window at ${(await Promise.all(moved)).map((p) => (p.error ? p.error : `${p.x},${p.y}`)).join(' ')}`);
           await dragged(moved);
         });
