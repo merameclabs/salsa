@@ -69,6 +69,10 @@ const BUSY_WINDOW: Duration = Duration::from_millis(500);
 /// The encoder is told to refine this long after a change at the latest, where what changed
 /// never stays still long enough to be asked for.
 const HOLD_MAX: Duration = Duration::from_secs(2);
+/// The parts take half the link for this long after an access unit with new content.
+const CHANGED_LATELY: Duration = Duration::from_secs(1);
+/// The most rects remembered as coded last ([`ExactState::first`]).
+const MAX_FIRST: usize = 8;
 const MIN_BUDGET: u32 = 4 * 1024;
 const MAX_BUDGET: u32 = 256 * 1024;
 /// What an access unit coded is asked for once no access unit coded it again for this long:
@@ -195,6 +199,12 @@ pub(crate) struct ExactState {
     recent: VecDeque<(Instant, usize)>,
     /// A controller holds a pointer button down ([`HubTask::exact_pressed`]).
     pressed: bool,
+    /// What access units coded last, newest last, [`MAX_FIRST`] at most: asked for before the
+    /// rest of what is stale. And what an ask of those alone left out, until its answer.
+    first: Vec<Rect>,
+    rest: Option<Stale>,
+    /// The ask in flight is of what changed last alone: its parts take the link whole.
+    asked_first: bool,
     /// When the screen last changed by [`MOVING_AREA`] or more, of the last [`MOVING_WINDOW`]:
     /// as `salsa frame` composed it ([`HubTask::exact_drew`]), and as an access unit coded it.
     drawn: VecDeque<Instant>,
@@ -251,6 +261,15 @@ impl HubTask {
             e.recent.pop_front();
         }
         if !refine {
+            match coded {
+                Some(rects) => {
+                    e.first.retain(|r| !rects.contains(r));
+                    e.first.extend_from_slice(rects);
+                    let over = e.first.len().saturating_sub(MAX_FIRST);
+                    e.first.drain(..over);
+                }
+                None => e.first.clear(),
+            }
             e.recent.push_back((now, bytes));
             e.held_since.get_or_insert(now);
             // What it codes is the video's again, whatever part was sent of it.
@@ -286,6 +305,7 @@ impl HubTask {
     pub(super) fn exact_reset(&mut self) {
         let e = &mut self.video.exact;
         (e.stale, e.settled, e.asked) = (Stale::All, false, None);
+        (e.rest, e.first) = (None, Vec::new());
         e.fresh.clear();
         e.fresh_all = None;
         // A new stream's encoder knows nothing of the viewer.
@@ -539,6 +559,7 @@ impl HubTask {
             // it is stale for whoever is next.
             let e = &mut self.video.exact;
             (e.stale, e.asked) = (Stale::All, None);
+            (e.rest, e.first) = (None, Vec::new());
             return;
         }
         if self.video.exact.asked.is_some() || self.video.rate_held {
@@ -574,9 +595,35 @@ impl HubTask {
         let mut since = Stale::none();
         since.add(Some(&avoid));
         e.asked = Some((e.ids, since));
-        let rects = match &e.stale {
-            Stale::All => None,
-            Stale::Rects(rects) => Some(rects.clone()),
+        // What changed last comes first, by itself, when more than it is stale: a window that
+        // closed over a page still on its way is what the person looks at.
+        let newest: Vec<Rect> = (e.first.iter().copied())
+            .filter(|r| !avoid.contains(r) && e.stale.touches(*r))
+            .collect();
+        // (What is still changing waits its turn.)
+        e.first.retain(|r| avoid.contains(r));
+        let more = match &e.stale {
+            Stale::All => true,
+            Stale::Rects(rects) => rects.iter().any(|r| !newest.contains(r)),
+        };
+        e.asked_first = !newest.is_empty();
+        let rects = if !newest.is_empty() && more {
+            e.rest = Some(match &e.stale {
+                Stale::All => Stale::All,
+                Stale::Rects(rects) => Stale::Rects(
+                    rects
+                        .iter()
+                        .copied()
+                        .filter(|r| !newest.contains(r))
+                        .collect(),
+                ),
+            });
+            Some(newest)
+        } else {
+            match &e.stale {
+                Stale::All => None,
+                Stale::Rects(rects) => Some(rects.clone()),
+            }
         };
         display.frame(ToFrame::Exact {
             id: e.ids,
@@ -609,9 +656,15 @@ impl HubTask {
         let Some((_, since)) = e.asked.take_if(|(asked, _)| *asked == id) else {
             return;
         };
-        // What is stale now: what the budget left, and what was coded since the ask.
+        // What is stale now: what the budget left, what was coded since the ask, and what the
+        // ask left out.
         let mut stale = since.clone();
         stale.add(Some(&left));
+        match e.rest.take() {
+            Some(Stale::All) => stale = Stale::All,
+            Some(Stale::Rects(rest)) => stale.add(Some(&rest)),
+            None => {}
+        }
         let viewer = self.exact_viewer();
         let mut sent = 0u64;
         let mut messages = Vec::new();
@@ -645,7 +698,14 @@ impl HubTask {
         e.stale = stale;
         e.parts += messages.len() as u64;
         e.bytes += sent;
-        e.next = Some(Instant::now() + Duration::from_millis(sent * 8000 / rate));
+        // The bytes' time on the link; twice that while the screen has changed lately, so that
+        // the parts take half the link and the video's next access unit the other. But for
+        // what changed last, which is what stopped: nothing waits behind it but the rest.
+        let changed =
+            (e.recent.back()).is_some_and(|(at, _)| Instant::now() < *at + CHANGED_LATELY);
+        let first = std::mem::take(&mut e.asked_first);
+        let share = if changed && !first { 2 } else { 1 };
+        e.next = Some(Instant::now() + Duration::from_millis(share * sent * 8000 / rate));
         if let Some(id) = viewer
             && !messages.is_empty()
         {

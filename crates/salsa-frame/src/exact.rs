@@ -8,8 +8,11 @@
 //!   [`MAX_COLOURS`] colours, which is text (smoothed, in colours), a window's furniture, a flat
 //!   or a shaded background. A tile of more is a photograph's or a video's: a PNG of it is most of its bytes, and the
 //!   video's refined picture of it is as good as a person sees. It is left as the video has it.
-//! - **A budget** in bytes ends an answer early: the rows it didn't reach are `left`, for the
+//! - **A budget** in bytes ends an answer early: the runs it didn't reach are `left`, for the
 //!   next ask, so that a slow link carries a screen a part at a time and never queues behind one.
+//!   It is looked at before each part, and a part is [`MAX_RUN`] tiles at most: a whole row of
+//!   a 1280-pixel page of text was 20 kB in one part, a fifth of a second of a 1 Mbit/s link in
+//!   front of whatever the video had to say next.
 
 use salsa_ipc::picture::Rect;
 
@@ -17,6 +20,9 @@ use crate::model::Surface;
 
 /// The side of a tile.
 pub const TILE: u16 = 64;
+
+/// The most tiles in one part: 512 pixels of a row.
+pub const MAX_RUN: u16 = 8;
 
 /// The most colours a tile sent as it is has, of its 4,096 pixels. Lines of smoothed text in
 /// several colours come to a few hundred (each colour's shades towards the background); a
@@ -64,16 +70,16 @@ pub fn parts(
     for ty in 0..down {
         let row = &wanted[usize::from(ty) * usize::from(across)..][..usize::from(across)];
         // Runs of wanted tiles; within the budget, of plain ones.
-        let spent = bytes >= budget;
-        let keep = |tx: u16| row[usize::from(tx)] && (spent || plain(picture, tile(tx, ty, 1)));
         let mut tx = 0;
         while tx < across {
+            let spent = bytes >= budget;
+            let keep = |tx: u16| row[usize::from(tx)] && (spent || plain(picture, tile(tx, ty, 1)));
             if !keep(tx) {
                 tx += 1;
                 continue;
             }
             let start = tx;
-            while tx < across && keep(tx) {
+            while tx < across && tx - start < MAX_RUN && keep(tx) {
                 tx += 1;
             }
             let rect = tile(start, ty, tx - start);
@@ -260,6 +266,43 @@ mod tests {
         assert_eq!(left, [rect(64), rect(128), rect(192)]);
         let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
         assert_eq!(rest.len(), 3);
+        assert!(none.is_empty());
+    }
+
+    /// A part is `MAX_RUN` tiles at most, and the budget is looked at before each: a wide row
+    /// comes as several, and an answer ends after the part that reaches its budget, in the
+    /// middle of a row if need be.
+    #[test]
+    fn a_wide_row_is_several_parts_and_the_budget_ends_between_them() {
+        let p = picture(1280, 128, |x, y| [(x % 16) as u8, (y % 16) as u8, 0]);
+        let rect = |x, y, width| Rect {
+            x,
+            y,
+            width,
+            height: 64,
+        };
+        let (all, none) = parts(&p, None, &[], usize::MAX);
+        let rects: Vec<Rect> = all.iter().map(|p| p.0).collect();
+        assert_eq!(
+            rects,
+            [
+                rect(0, 0, 512),
+                rect(512, 0, 512),
+                rect(1024, 0, 256),
+                rect(0, 64, 512),
+                rect(512, 64, 512),
+                rect(1024, 64, 256)
+            ]
+        );
+        assert!(none.is_empty());
+        // A budget of one byte: the first part, and the rest of its row with the next row.
+        let (first, left) = parts(&p, None, &[], 1);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].0, rect(0, 0, 512));
+        assert_eq!(left, rects[1..]);
+        // What was left comes at the next ask, part for part.
+        let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
+        assert_eq!(rest.iter().map(|p| p.0).collect::<Vec<_>>(), rects[1..]);
         assert!(none.is_empty());
     }
 }
