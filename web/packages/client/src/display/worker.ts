@@ -59,6 +59,7 @@ import { Pool } from './pool.ts';
 import { chooseCompositor, composeParam, rendererOf } from './software-gl.ts';
 import { unpackParts } from './tiles.ts';
 import { UnpackError, Unpacker, isPacked } from './unpack.ts';
+import { warmUp } from './warm.ts';
 import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
 import {
   colorSpaceOf,
@@ -112,6 +113,8 @@ let broken = false;
 /** The attachment's packed stream (README §6b): every attachment starts one, a continuing resume
  * too, since the edge's starts with the attachment. */
 let unpacker = new Unpacker();
+/** The codecs have had their warm-up (`warm.ts`). */
+let warmed = false;
 /** Each `Codec`'s parts joined to it (rule 9), as the stream comes; a new stream starts again. */
 let joiner = new Joiner();
 /** The egress last posted in this attachment, and whether its pictures are on the WebGL canvas
@@ -712,6 +715,7 @@ function onNet(message: FromNet): void {
       // An attachment: every path starts again, unless it continues the display stream after a
       // resume, which keeps the passthrough state.
       attachment += 1;
+      unpacker.end();
       unpacker = new Unpacker();
       live = true;
       playing = false;
@@ -739,11 +743,25 @@ function onNet(message: FromNet): void {
         invalid(`a video message that doesn't decode: ${e.code}`);
       }
       return;
-    case 'message':
-      break;
+    case 'warm':
+      // Once for the worker: the browser keeps what it compiled.
+      if (codecs && !warmed && !live) {
+        warmed = true;
+        warmUp(() => live);
+      }
+      return;
+    case 'messages':
+      // What one read of the link gave: each as it came, in this one task. The steps they queue
+      // (a codec's upload, a frame's present) run after the last, so of two frames that came
+      // together only the second is presented.
+      for (const payload of message.payloads) onMessage(payload);
+      return;
   }
+}
+
+/** One display-channel payload of the attachment, as the net worker gave it. */
+function onMessage(payload: Uint8Array): void {
   if (broken) return;
-  let payload = message.payload;
   // Unpacked as it comes, whatever happens to it next, so that the stream stays whole.
   if (isPacked(payload)) {
     try {
