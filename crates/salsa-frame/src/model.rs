@@ -723,6 +723,17 @@ impl Model {
                     &self.damage.0,
                     whole,
                 );
+                if !whole {
+                    // What was drawn again as it was is no change.
+                    let changed: Vec<Rect> = (self.damage.0.iter())
+                        .flat_map(|r| self.tiles.trim(*r))
+                        .collect();
+                    self.damage = Damage::default();
+                    self.damage.merge(changed);
+                    if self.damage.0.is_empty() {
+                        return Ok(None);
+                    }
+                }
                 Ok(Some(Ready {
                     frame: *frame,
                     whole,

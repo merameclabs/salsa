@@ -37,6 +37,8 @@ pub struct Tiles {
     changed: Vec<u8>,
     /// The damaged tiles of an update, before they are hashed: reused.
     touched: Vec<usize>,
+    /// The tiles whose hash the last update changed, in order ([`Tiles::trim`]).
+    last: Vec<usize>,
 }
 
 impl Tiles {
@@ -81,6 +83,7 @@ impl Tiles {
             for i in 0..n {
                 self.changed[i / 8] |= 1 << (i % 8);
             }
+            self.last = (0..n).collect();
             return true;
         }
         self.touched.clear();
@@ -91,10 +94,12 @@ impl Tiles {
         self.touched.dedup();
         let touched = std::mem::take(&mut self.touched);
         let mut any = false;
+        self.last.clear();
         for &i in &touched {
             let hash = self.hash(pixels, i % self.cols, i / self.cols);
             if self.hashes[i] != hash {
                 any = true;
+                self.last.push(i);
                 self.hashes[i] = hash;
                 if self.changed.is_empty() {
                     self.changed = vec![0; (self.cols * self.rows).div_ceil(8)];
@@ -104,6 +109,56 @@ impl Tiles {
         }
         self.touched = touched;
         any
+    }
+
+    /// What of `rect` the last update (one of damage, not a grid made anew) changed: the rect
+    /// within the tiles of its own whose hash changed, a rect for each run of them in a row of
+    /// tiles (one for the same run in the rows under it); none when none did. A target that
+    /// draws again what is there (a window repainted as another closes over it) damages pixels
+    /// that stay as they were: a picture of those is bytes for nothing, and the viewer's exact
+    /// pixels there would be the video's again.
+    pub fn trim(&self, rect: Rect) -> Vec<Rect> {
+        let side = usize::from(TILE);
+        let (x0, y0) = (usize::from(rect.x), usize::from(rect.y));
+        let x1 = (rect.right() as usize).min(usize::from(self.width));
+        let y1 = (rect.bottom() as usize).min(usize::from(self.height));
+        let mut out: Vec<Rect> = Vec::new();
+        if x0 >= x1 || y0 >= y1 || self.cols == 0 {
+            return out;
+        }
+        let changed =
+            |tx: usize, ty: usize| self.last.binary_search(&(ty * self.cols + tx)).is_ok();
+        let (tx0, tx1) = (x0 / side, (x1 - 1) / side + 1);
+        for ty in y0 / side..(y1 - 1) / side + 1 {
+            let (top, bottom) = ((ty * side).max(y0), ((ty + 1) * side).min(y1));
+            let mut tx = tx0;
+            while tx < tx1 {
+                if !changed(tx, ty) {
+                    tx += 1;
+                    continue;
+                }
+                let start = tx;
+                while tx < tx1 && changed(tx, ty) {
+                    tx += 1;
+                }
+                let (left, right) = ((start * side).max(x0), (tx * side).min(x1));
+                let run = Rect {
+                    x: left as u16,
+                    y: top as u16,
+                    width: (right - left) as u16,
+                    height: (bottom - top) as u16,
+                };
+                // The same run in the row above: one rect of both.
+                let above = out.iter_mut().find(|r| {
+                    r.x == run.x && r.width == run.width && usize::from(r.y + r.height) == top
+                });
+                match above {
+                    Some(r) => r.height += run.height,
+                    None => out.push(run),
+                }
+            }
+        }
+        out
     }
 
     /// Whether the picture is blank: it has a whole 64 × 64 tile, and every whole tile has the
@@ -491,5 +546,44 @@ mod tests {
         })
         .unwrap();
         assert_eq!(m.refining.count(now), 0, "an Epoch clears them all");
+    }
+
+    /// A rect is trimmed to the tiles of its own that the last update changed: drawn again as
+    /// it was, it is none; changed in one corner, it is that corner's tiles within it; and
+    /// after a grid made anew, all of it.
+    #[test]
+    fn a_rect_is_trimmed_to_the_tiles_the_update_changed() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let (w, h) = (300u16, 200u16);
+        let mut pixels = vec![7u8; usize::from(w) * usize::from(h) * 4];
+        let mut tiles = Tiles::default();
+        let all = rect(0, 0, w, h);
+        assert!(tiles.update(&pixels, w, h, &[all], true));
+        assert_eq!(tiles.trim(rect(10, 10, 100, 100)), [rect(10, 10, 100, 100)]);
+        // Drawn again as it was.
+        let window = rect(30, 20, 200, 150);
+        assert!(!tiles.update(&pixels, w, h, &[window], false));
+        assert!(tiles.trim(window).is_empty());
+        // One pixel of tile (2, 1) changes: x 128..192, y 64..128.
+        pixels[(100 * usize::from(w) + 150) * 4] = 9;
+        assert!(tiles.update(&pixels, w, h, &[window, rect(0, 0, 20, 20)], false));
+        assert_eq!(tiles.trim(window), [rect(128, 64, 64, 64)]);
+        assert_eq!(tiles.trim(rect(140, 90, 20, 20)), [rect(140, 90, 20, 20)]);
+        assert!(tiles.trim(rect(0, 0, 20, 20)).is_empty());
+        // Tiles (0, 0), (1, 0), (0, 1), (1, 1) and (3, 1) change: a run of two in two rows is
+        // one rect, and the tile apart is another; each within the rect.
+        for (x, y) in [(40, 30), (100, 30), (40, 100), (100, 100), (200, 100)] {
+            pixels[(y * usize::from(w) + x) * 4] = 11;
+        }
+        assert!(tiles.update(&pixels, w, h, &[window], false));
+        assert_eq!(
+            tiles.trim(window),
+            [rect(30, 20, 98, 108), rect(192, 64, 38, 64)]
+        );
     }
 }
