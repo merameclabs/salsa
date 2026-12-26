@@ -35,6 +35,7 @@ pub mod model;
 pub mod nscodec;
 pub mod observe;
 pub mod offer;
+pub mod planar;
 pub mod replay;
 pub mod sandbox;
 mod standing;

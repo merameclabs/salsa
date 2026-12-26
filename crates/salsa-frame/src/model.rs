@@ -1150,6 +1150,11 @@ impl Model {
     fn decode_planar(&mut self, payload: &[u8], w: u16, h: u16) -> Result<(), RuleError> {
         let (w, h) = (usize::from(w), usize::from(h));
         let started = CpuClock::now();
+        // A desktop's pixels come as run-length planes: straight to RGBA ([`crate::planar`]).
+        if crate::planar::rle(payload, w, h, &mut self.rgb, &mut self.scratch) {
+            self.decode_ms.add_cpu(started);
+            return Ok(());
+        }
         self.rgb.clear();
         let decoded = self
             .planar
