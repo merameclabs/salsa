@@ -670,9 +670,11 @@ pub(crate) fn beat(state: &AppState) {
             let carried = state.salsa_clients.carried();
             let now_url = own_url(&state);
             let new_url = (now_url != url).then(|| now_url.clone());
+            // What a beat writes no reader of this node waits for: its commit wakes none of
+            // them ([`crate::db::Db::run_unread`]).
             let beat = state
                 .db
-                .run(move |s| {
+                .run_unread(move |s| {
                     let written = s.node_beat(&name, &id, clock, room)?;
                     if let Some(new_url) = new_url
                         && written.written()

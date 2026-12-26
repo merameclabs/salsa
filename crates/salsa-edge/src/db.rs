@@ -66,6 +66,9 @@ struct Inner {
     /// Whether the kill lane sees every commit as it lands, so that [`Db::looks`] can wait for
     /// one: a SQLite store whose change counter it can ask.
     write_driven: std::sync::atomic::AtomicBool,
+    /// The kill lane's watching connection, while the lane runs ([`Db::watch`]): a write no
+    /// reader here reads back is taken out of what the lane sees with it ([`Db::run_unread`]).
+    watching: Mutex<std::sync::Weak<Watch>>,
 }
 
 impl Db {
@@ -95,6 +98,7 @@ impl Db {
             calls: Default::default(),
             moved: tokio::sync::watch::channel(0).0,
             write_driven: Default::default(),
+            watching: Mutex::default(),
         })))
     }
 
@@ -204,8 +208,12 @@ impl Db {
 }
 
 /// A connection that only watches a store in a file for other connections' commits
-/// ([`Db::watch`]).
-pub(crate) struct Watch(Store);
+/// ([`Db::watch`]), and the counter the kill lane last saw on it.
+pub(crate) struct Watch {
+    store: Mutex<Store>,
+    /// The counter at the lane's last look that could ask it ([`Self::look`]).
+    seen: Mutex<Option<i64>>,
+}
 
 impl Watch {
     /// SQLite's change counter as this connection sees it (`PRAGMA data_version`): it differs
@@ -214,27 +222,97 @@ impl Watch {
     /// it is asked where it stands, with no thread of its own. `None` when it can't be asked
     /// (the store is busy being recovered, or gone): then only a read tells.
     pub(crate) fn version(&self) -> Option<i64> {
-        self.0.data_version().ok().flatten()
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.data_version().ok().flatten()
+    }
+
+    /// The kill lane's look: the counter now ([`Self::version`]), and whether a commit has
+    /// landed since its last look, other than those [`Db::run_unread`] took out.
+    pub(crate) fn look(&self) -> (Option<i64>, bool) {
+        let version = self.version();
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let moved = version.is_some() && version != *seen;
+        *seen = version.or(*seen);
+        (version, moved)
+    }
+
+    /// The counter now, if the lane has seen every commit so far: it is where the lane's last
+    /// look left it.
+    fn stands(&self) -> Option<i64> {
+        let version = self.version()?;
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        (*seen == Some(version)).then_some(version)
+    }
+
+    /// The counter went from `from` to `to` by commits no reader here reads: the lane has seen
+    /// `to`, unless it has looked meanwhile.
+    fn unread(&self, from: i64, to: i64) {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if *seen == Some(from) {
+            *seen = Some(to);
+        }
     }
 }
 
 impl Db {
     /// A connection of its own to watch the store's commits with, when the store is a SQLite
     /// file; `None` for a store elsewhere (Postgres), which has no such counter, and for a file
-    /// that can't be opened.
-    pub(crate) async fn watch(&self) -> Option<Watch> {
+    /// that can't be opened. The kill lane's: [`Db::run_unread`] finds it while the lane holds it.
+    pub(crate) async fn watch(&self) -> Option<Arc<Watch>> {
         let Location::File(_) = &self.0.location else {
             return None;
         };
         let location = self.0.location.clone();
-        tokio::task::spawn_blocking(move || {
-            let watch = Watch(Store::open_at(&location).ok()?.watching().ok()?);
+        let watch = tokio::task::spawn_blocking(move || {
+            let watch = Watch {
+                store: Mutex::new(Store::open_at(&location).ok()?.watching().ok()?),
+                seen: Mutex::new(None),
+            };
             // Asked once here: the counter counts from a connection's first look.
-            watch.version().map(|_| watch)
+            watch.version().map(|_| Arc::new(watch))
         })
         .await
         .ok()
-        .flatten()
+        .flatten()?;
+        *self.0.watching.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&watch);
+        Some(watch)
+    }
+
+    /// [`Db::run`] for a write that nothing on this node reads back (the node's own beat, every
+    /// two seconds): those who read the store when a commit lands ([`Db::looks`]) aren't woken
+    /// for it, each to read what hadn't changed.
+    ///
+    /// The kill lane's counter moves at any commit but its own connection's, and can't say whose
+    /// it was. The connection `f` runs on can: its own counter moves at every commit but `f`'s.
+    /// So the lane's is taken past `f`'s commits only when the lane had seen everything before
+    /// `f` began (asked after this connection's counter) and this connection's counter stands
+    /// where it stood once the lane's has been asked again: a commit by anyone else before,
+    /// while or after `f` moves one of the two, and the lane then sees a commit as it always
+    /// did. Without a lane watching (Postgres, or before its first look), this is `run`.
+    pub(crate) async fn run_unread<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    {
+        let watch = (self.0.watching.lock())
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade();
+        let Some(watch) = watch else {
+            return self.run(f).await;
+        };
+        self.run(move |s| {
+            let before = s.data_version().ok().flatten();
+            let stood = before.and_then(|_| watch.stands());
+            let result = f(s);
+            if let (Some(before), Some(from)) = (before, stood)
+                && let Some(to) = watch.version()
+                && s.data_version().ok().flatten() == Some(before)
+            {
+                watch.unread(from, to);
+            }
+            result
+        })
+        .await
     }
 }
 
@@ -488,6 +566,68 @@ pub(crate) mod tests {
         assert_eq!(period, second);
     }
 
+    /// [`Db::run_unread`]: the kill lane's look sees every commit but the one it made, whenever
+    /// another lands: before it, while it runs, or after.
+    #[tokio::test]
+    async fn a_write_no_reader_reads_moves_no_look_and_hides_no_other_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open_in(dir.path().to_path_buf()).unwrap();
+        let write = |s: &mut Store| {
+            s.execute_batch("CREATE TABLE IF NOT EXISTS t (n); INSERT INTO t VALUES (1)")
+        };
+        // With no lane watching, it is a plain call.
+        db.run_unread(write).await.unwrap();
+        let watch = db.watch().await.unwrap();
+        // The lane's first look: nothing was seen before it.
+        assert!(watch.look().1);
+        assert!(!watch.look().1);
+        // A commit of anyone's is seen, once.
+        db.run(write).await.unwrap();
+        assert!(watch.look().1);
+        assert!(!watch.look().1);
+        // The unread write's isn't, though the counter moved.
+        let before = watch.version();
+        db.run_unread(write).await.unwrap();
+        assert_ne!(watch.version(), before);
+        assert!(!watch.look().1);
+        // A commit the lane hasn't looked at yet stays to be seen through an unread write.
+        db.run(write).await.unwrap();
+        db.run_unread(write).await.unwrap();
+        assert!(watch.look().1);
+        assert!(!watch.look().1);
+        // And so does one that lands while the unread write runs, on another connection: before
+        // its own commit, or after it.
+        let path = dir.path().join(salsa_control::store::DB_FILE);
+        for after in [false, true] {
+            let location = Location::File(path.clone());
+            db.run_unread(move |s| {
+                let other = || Store::open_at(&location)?.execute_batch("INSERT INTO t VALUES (2)");
+                if !after {
+                    other()?;
+                }
+                s.execute_batch("INSERT INTO t VALUES (1)")?;
+                if after {
+                    other()?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert!(
+                watch.look().1,
+                "a commit during the write, after its own: {after}"
+            );
+            assert!(!watch.look().1);
+        }
+        // One after the write, before the lane looks.
+        db.run_unread(write).await.unwrap();
+        db.run(write).await.unwrap();
+        assert!(watch.look().1);
+        // The lane gone, it is a plain call again.
+        drop(watch);
+        db.run_unread(write).await.unwrap();
+    }
+
     /// Runs the test `name` of this binary again under `tools/pg-scratch run`, which gives it a
     /// Postgres (`SALSA_TEST_POSTGRES_PLAIN`), and checks that it passed.
     pub(crate) fn on_postgres(name: &str) {
@@ -579,6 +719,7 @@ pub(crate) mod tests {
             calls: Default::default(),
             moved: tokio::sync::watch::channel(0).0,
             write_driven: Default::default(),
+            watching: Mutex::default(),
         }));
         let e = away.run(|s| s.nodes()).await.unwrap_err();
         assert!(salsa_control::store::is_away(&e), "{e:#}");
