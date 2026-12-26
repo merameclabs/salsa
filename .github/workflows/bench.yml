@@ -313,17 +313,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # The commit goes on the branch as it is now, not as it was when the run began: only these
+          # three files are this commit's, and GitHub refuses a push from GITHUB_TOKEN that differs
+          # from the repository in a workflow, as one does when a workflow changed in those hours.
+          git commit -q -m "bench: the benchmark, measured again" -m "Measured by the bench workflow at $GITHUB_SHA. $score."
+          git fetch -q "$remote" "$GITHUB_REF_NAME"
+          git rebase -q FETCH_HEAD
           if [[ $PUSH_TO_MAIN == true ]]; then
-            git commit -q -m "bench: the benchmark, measured again" -m "Measured by the bench workflow at $GITHUB_SHA. $score."
-            # main may have moved on while the benchmark ran: only these three files are this commit's.
-            git fetch -q "$remote" "$GITHUB_REF_NAME"
-            git rebase -q FETCH_HEAD
             git push "$remote" "HEAD:$GITHUB_REF_NAME"
             echo "The results are on \`$GITHUB_REF_NAME\`. $score." >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git switch -C "$BRANCH"
-          git commit -q -m "bench: the benchmark, measured again" -m "Measured by the bench workflow at $GITHUB_SHA. $score."
           git push --force "$remote" "$BRANCH"
 
           {
