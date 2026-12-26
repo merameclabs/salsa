@@ -51,8 +51,10 @@ class Passes(unittest.TestCase):
     def passes(self, *args: str) -> subprocess.CompletedProcess:
         path = self.tmp / "results.jsonl"
         path.write_text("".join(json.dumps(r) + "\n" for r in self.results) + "not json\n")
+        # The tool prints the machine's local time: the tests' zone, wherever they run.
         return subprocess.run([sys.executable, "-I", str(TOOL), *args, "--results", str(path)],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "TZ": "CST6"})
 
     def test_the_last_passes_of_the_command_as_it_is_now_and_their_medians(self):
         self.result("r0", "demo.x", 99.0, at(6, 0), key="k1")  # its command before: not counted

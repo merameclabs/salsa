@@ -67,7 +67,7 @@ echo "2026-01-01T00:00:00.000+00:00 paused 15.0 s (real clock 15.0 s): the whole
 line r1 paused
 ((rc != 0)) || fail "the line that fails in a pause exited 0: $out"
 grep -Fq "== vm-pauses: 1 pause(s) while this ran (" <<<"$out" || fail "a pause while the line ran wasn't named in its log: $out"
-grep -Eq "^  [0-9T:.-]+ paused 3.0 s \(real clock 3.0 s\): the whole VM stopped" <<<"$out" || fail "the pause's own line isn't in the log: $out"
+grep -Eq "^  [0-9T:.+-]+ paused 3.0 s \(real clock 3.0 s\): the whole VM stopped" <<<"$out" || fail "the pause's own line isn't in the log: $out"
 ! grep -q 2026-01-01 <<<"$out" || fail "a pause from before the line ran was named: $out"
 free "$pauses" || fail "a recorder still holds $pauses after a failed line"
 
