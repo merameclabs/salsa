@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use ironrdp_graphics::rdp6::BitmapStreamEncoder;
 use ironrdp_graphics::zgfx;
 use salsa_adapter::rdp::gfx::{self, Out, Translator};
 use salsa_adapter::rdp::sgfx;
@@ -291,6 +292,123 @@ fn codecs_progressive_split_decodes_like_one_decoder() {
         assert!(frames >= 30, "{frames} frames");
         assert!(tiles_seen > 0, "no tile drawn");
     }
+}
+
+/// One run-length plane of `values`, a `width` × `height` picture's: what IronRDP's encoder
+/// writes for it.
+fn planar_plane(width: u16, height: u16, values: &[u8]) -> Vec<u8> {
+    let mut stream = vec![0; 1 + 3 * (values.len() * 2 + 64)];
+    let plane = || values.iter().copied();
+    let n = BitmapStreamEncoder::new(width.into(), height.into())
+        .encode_channels_stream((plane(), plane(), plane()), &mut stream, true)
+        .expect("encodes");
+    // A header, then the plane three times.
+    assert_eq!((n - 1) % 3, 0);
+    stream[1..1 + (n - 1) / 3].to_vec()
+}
+
+#[test]
+fn codecs_planar_run_length_planes_decode_like_salsa_frame_whole_and_spoiled() {
+    let mut seed = 2463534242u32;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize
+    };
+    // Widths around a segment's most (47 values) and a line of several, and one pixel.
+    let sizes = [
+        (1, 1),
+        (1, 9),
+        (5, 3),
+        (46, 2),
+        (47, 5),
+        (48, 5),
+        (64, 64),
+        (95, 17),
+        (333, 21),
+    ];
+    let mut spoiled_and_drawn = 0;
+    for (width, height) in sizes {
+        let n = usize::from(width) * usize::from(height);
+        for kind in 0..4 {
+            // Four planes (alpha's first): noise, one value, runs of a few values, and lines
+            // that repeat the one above with a change here and there.
+            let planes: Vec<Vec<u8>> = (0..4)
+                .map(|_| {
+                    let mut plane = vec![0u8; n];
+                    let mut value = random() as u8;
+                    for i in 0..n {
+                        plane[i] = match kind {
+                            0 => random() as u8,
+                            1 => value,
+                            2 => {
+                                if random().is_multiple_of(9) {
+                                    value = random() as u8;
+                                }
+                                value
+                            }
+                            _ if i >= usize::from(width) && !random().is_multiple_of(20) => {
+                                plane[i - usize::from(width)]
+                            }
+                            _ => random() as u8,
+                        };
+                    }
+                    plane
+                })
+                .collect();
+            for alpha in [false, true] {
+                // 0x10: run-length planes; 0x20: no alpha plane.
+                let mut payload = vec![if alpha { 0x10 } else { 0x30 }];
+                for plane in planes.iter().skip(1 - usize::from(alpha)).take(4) {
+                    payload.extend(planar_plane(width, height, plane));
+                }
+                let rgb = &planes[1..];
+                let picture: Vec<u8> = (0..n)
+                    .flat_map(|i| [rgb[0][i], rgb[1][i], rgb[2][i], 255])
+                    .collect();
+                let rect = [0, 0, width, height];
+
+                // The quick decoder takes it, and draws what salsa frame draws: the picture.
+                let fast =
+                    codec::planar_rle(&payload, width.into(), height.into(), &mut Vec::new());
+                assert!(
+                    fast.as_ref() == Some(&picture),
+                    "{width}x{height} kind {kind}"
+                );
+                let drawn = same_as_frame(width, height, &[(CODEC_PLANAR, rect, payload.clone())]);
+                assert!(drawn == picture, "{width}x{height} kind {kind}");
+
+                // Spoiled (cut short, a bit turned, a byte or the header replaced), it is
+                // refused when salsa frame refuses it, and draws what salsa frame draws when not.
+                for round in 0..150 {
+                    let mut spoiled = payload.clone();
+                    let at = random() % spoiled.len();
+                    match round % 4 {
+                        0 => spoiled.truncate(at.max(1)),
+                        1 => spoiled[at] ^= 1 << (random() % 8),
+                        2 => spoiled[at] = random() as u8,
+                        _ => spoiled[0] = [0x10, 0x30, 0x18, 0x38, 0x50, 0xB0][random() % 6],
+                    }
+                    let refused = frame_refuses(width, height, CODEC_PLANAR, rect, &spoiled);
+                    let ours = Decoders::new().decode(CODEC_PLANAR, width, height, &spoiled);
+                    assert_eq!(
+                        ours.is_err(),
+                        refused,
+                        "{width}x{height} kind {kind} round {round}"
+                    );
+                    if !refused {
+                        same_as_frame(width, height, &[(CODEC_PLANAR, rect, spoiled)]);
+                        spoiled_and_drawn += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        spoiled_and_drawn > 1000,
+        "{spoiled_and_drawn} spoiled payloads drawn"
+    );
 }
 
 /// Whether salsa frame's model refuses a `Codec` message on a `width` × `height` surface.
