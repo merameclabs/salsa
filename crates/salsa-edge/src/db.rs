@@ -211,8 +211,16 @@ impl Db {
 /// ([`Db::watch`]), and the counter the kill lane last saw on it.
 pub(crate) struct Watch {
     store: Mutex<Store>,
-    /// The counter at the lane's last look that could ask it ([`Self::look`]).
-    seen: Mutex<Option<i64>>,
+    /// What the lane has seen, and the unread writes under way ([`Db::run_unread`]).
+    lane: Mutex<Lane>,
+}
+
+#[derive(Default)]
+struct Lane {
+    /// The counter at the lane's last look that could ask it ([`Watch::look`]).
+    seen: Option<i64>,
+    /// The unread writes that have begun and not ended: a look meanwhile judges nothing.
+    writing: u32,
 }
 
 impl Watch {
@@ -227,29 +235,42 @@ impl Watch {
     }
 
     /// The kill lane's look: the counter now ([`Self::version`]), and whether a commit has
-    /// landed since its last look, other than those [`Db::run_unread`] took out.
+    /// landed since its last look, other than those [`Db::run_unread`] took out. A look while
+    /// such a write is under way judges nothing, and says no: the write's commit wakes the
+    /// lane (it is a write to the store's files) before the write has said whether anyone
+    /// else's came with it, and the write itself says so when it ends ([`Self::end`]).
     pub(crate) fn look(&self) -> (Option<i64>, bool) {
+        let mut lane = self.lane.lock().unwrap_or_else(|e| e.into_inner());
         let version = self.version();
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let moved = version.is_some() && version != *seen;
-        *seen = version.or(*seen);
+        if lane.writing > 0 {
+            return (version, false);
+        }
+        let moved = version.is_some() && version != lane.seen;
+        lane.seen = version.or(lane.seen);
         (version, moved)
     }
 
-    /// The counter now, if the lane has seen every commit so far: it is where the lane's last
-    /// look left it.
-    fn stands(&self) -> Option<i64> {
+    /// An unread write begins: the counter now, if the lane has seen every commit so far (it is
+    /// where the lane's last look left it).
+    fn begin(&self) -> Option<i64> {
+        let mut lane = self.lane.lock().unwrap_or_else(|e| e.into_inner());
+        lane.writing += 1;
         let version = self.version()?;
-        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        (*seen == Some(version)).then_some(version)
+        (lane.seen == Some(version)).then_some(version)
     }
 
-    /// The counter went from `from` to `to` by commits no reader here reads: the lane has seen
-    /// `to`, unless it has looked meanwhile.
-    fn unread(&self, from: i64, to: i64) {
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        if *seen == Some(from) {
-            *seen = Some(to);
+    /// An unread write ends. `unread` is the counter before it and after it when nothing but
+    /// its own commits moved the counter between the two: the lane has then seen the second,
+    /// unless another unread write is still under way. Whether it was taken out so.
+    fn end(&self, unread: Option<(i64, i64)>) -> bool {
+        let mut lane = self.lane.lock().unwrap_or_else(|e| e.into_inner());
+        lane.writing -= 1;
+        match unread {
+            Some((from, to)) if lane.seen == Some(from) && lane.writing == 0 => {
+                lane.seen = Some(to);
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -266,7 +287,7 @@ impl Db {
         let watch = tokio::task::spawn_blocking(move || {
             let watch = Watch {
                 store: Mutex::new(Store::open_at(&location).ok()?.watching().ok()?),
-                seen: Mutex::new(None),
+                lane: Mutex::default(),
             };
             // Asked once here: the counter counts from a connection's first look.
             watch.version().map(|_| Arc::new(watch))
@@ -287,8 +308,10 @@ impl Db {
     /// So the lane's is taken past `f`'s commits only when the lane had seen everything before
     /// `f` began (asked after this connection's counter) and this connection's counter stands
     /// where it stood once the lane's has been asked again: a commit by anyone else before,
-    /// while or after `f` moves one of the two, and the lane then sees a commit as it always
-    /// did. Without a lane watching (Postgres, or before its first look), this is `run`.
+    /// while or after `f` moves one of the two. The lane's looks while `f` runs judge nothing
+    /// ([`Watch::look`]); a write that couldn't be taken out wakes the readers itself as it
+    /// ends, and the lane sees its commit at its next look, as it always did. Without a lane
+    /// watching (Postgres, or before the lane has a connection), this is `run`.
     pub(crate) async fn run_unread<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
@@ -300,19 +323,21 @@ impl Db {
         let Some(watch) = watch else {
             return self.run(f).await;
         };
-        self.run(move |s| {
-            let before = s.data_version().ok().flatten();
-            let stood = before.and_then(|_| watch.stands());
-            let result = f(s);
-            if let (Some(before), Some(from)) = (before, stood)
-                && let Some(to) = watch.version()
-                && s.data_version().ok().flatten() == Some(before)
-            {
-                watch.unread(from, to);
-            }
-            result
-        })
-        .await
+        let (result, unread) = self
+            .run(move |s| {
+                let before = s.data_version().ok().flatten();
+                let stood = watch.begin();
+                let result = f(s);
+                let to = watch.version();
+                let alone = before.is_some() && s.data_version().ok().flatten() == before;
+                let unread = watch.end(stood.zip(to).filter(|_| alone));
+                Ok((result, unread))
+            })
+            .await?;
+        if !unread {
+            self.0.moved.send_modify(|n| *n = n.wrapping_add(1));
+        }
+        result
     }
 }
 
@@ -622,6 +647,26 @@ pub(crate) mod tests {
         // One after the write, before the lane looks.
         db.run_unread(write).await.unwrap();
         db.run(write).await.unwrap();
+        assert!(watch.look().1);
+        // The lane woken by the write's own commit looks before the write has ended: it judges
+        // nothing then, and finds nothing to see after.
+        let looking = watch.clone();
+        let during = db
+            .run_unread(move |s| {
+                s.execute_batch("INSERT INTO t VALUES (1)")?;
+                Ok(looking.look().1)
+            })
+            .await
+            .unwrap();
+        assert!(!during);
+        assert!(!watch.look().1);
+        // The readers aren't woken by a write taken out; one that couldn't be wakes them itself.
+        let readers = db.0.moved.subscribe();
+        db.run_unread(write).await.unwrap();
+        assert!(!readers.has_changed().unwrap());
+        db.run(write).await.unwrap();
+        db.run_unread(write).await.unwrap();
+        assert!(readers.has_changed().unwrap());
         assert!(watch.look().1);
         // The lane gone, it is a plain call again.
         drop(watch);

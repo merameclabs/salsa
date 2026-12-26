@@ -432,7 +432,9 @@ The lane's counter can't say whose commit moved it, but the beat's own connectio
 moves at every commit but its own): the lane's is taken past the beat only when the lane had
 seen everything before the beat began and the beat's connection saw no other commit until the
 lane's counter had been asked again (`Db::run_unread`), so a commit that lands beside a beat is
-seen as any other is. On Postgres, and wherever the change counter can't be
+seen as any other is. The lane's own look while the beat is being written judges nothing (the
+beat's write to the log wakes the lane before the beat has ended), and a beat that couldn't be
+taken out wakes the readers itself. On Postgres, and wherever the change counter can't be
 asked, every reader ticks as it did. From that age: at T (`[outage] stale_after_s`, 5 min) the node is fenced, and
 refuses launches, resumes and joins; `locking = "fail_closed"` freezes input at T (the adapters'
 `Lock`) and refuses agents' calls, and ends every session at 2T; the lease (`lease_s`, 4 h) ends
