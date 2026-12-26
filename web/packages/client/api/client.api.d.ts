@@ -728,8 +728,11 @@ export type Posted = {
 
 // src/net/still-ack.d.ts
 import type { Diff } from '../swp/terminal.ts';
-/** A diff as the page gets it. */
-export type DiffFields = Omit<Diff, 'type'>;
+/** A diff as the page gets it. `still`: it changes nothing the page has (it only places the
+ * cursor where the last diff left it), so the page needn't write it or ask for a frame. */
+export type DiffFields = Omit<Diff, 'type'> & {
+    still?: boolean;
+};
 /** The longest an ack is held with no diff to go ahead of: under the 2 s at which the page gives
  * a prediction up as unjudged (typeahead.ts's `EXPIRY_MIN_MS`). */
 export declare const HOLD_MS = 1000;

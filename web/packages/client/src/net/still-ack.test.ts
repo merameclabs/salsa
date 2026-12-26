@@ -135,8 +135,19 @@ test('while predictions are shown every diff goes to the page, and what was held
   const { w, acks } = world();
   acks.setPrompt(true);
   assert.deepEqual(acks.take(diff(1, '$ \x1b[1;3H', { full: true })), []);
-  // Shown: the ack alone goes to the page.
-  assert.deepEqual(acks.take(diff(2, '\x1b[1;3H', { echo_ack: 1 })), []);
+  // Shown: the ack alone goes to the page, marked as changing nothing, which is what has the
+  // page ask for no frame for it.
+  const alone = diff(2, '\x1b[1;3H', { echo_ack: 1 });
+  assert.deepEqual(acks.take(alone), []);
+  assert.equal(alone.still, true);
+  assert.equal(alone.echo_ack, 1);
+  // A diff that changes anything isn't marked: the cursor elsewhere, a cell, the cursor hidden.
+  for (const data of ['\x1b[1;4H', '\x1b[1;4Hx\x1b[1;5H', '\x1b[1;5H\x1b[?25l']) {
+    const other = diff(2, data, { echo_ack: 1 });
+    assert.deepEqual(acks.take(other), []);
+    assert.equal(other.still, undefined, JSON.stringify(data));
+  }
+  assert.deepEqual(acks.take(diff(2, '\x1b[1;3H')), []);
   acks.setPrompt(false);
   const came = w.now;
   assert.equal(acks.take(diff(3, '\x1b[1;3H', { echo_ack: 2 })), null);

@@ -28,8 +28,9 @@ const PLACE_ONLY = /^\x1b\[(?:\d+(?:;\d+)?)?H$/;
 /** The most of a diff's end that is looked at: a place, a visibility and a shape fit in it. */
 const TAIL = 40;
 
-/** A diff as the page gets it. */
-export type DiffFields = Omit<Diff, 'type'>;
+/** A diff as the page gets it. `still`: it changes nothing the page has (it only places the
+ * cursor where the last diff left it), so the page needn't write it or ask for a frame. */
+export type DiffFields = Omit<Diff, 'type'> & { still?: boolean };
 
 /** The longest an ack is held with no diff to go ahead of: under the 2 s at which the page gives
  * a prediction up as unjudged (typeahead.ts's `EXPIRY_MIN_MS`). */
@@ -110,7 +111,13 @@ export class StillAcks {
       diff.data.length <= TAIL &&
       PLACE_ONLY.test(latin1(diff.data)) &&
       latin1(diff.data) === s.place;
-    if (still && !this.#prompt) {
+    if (still && this.#prompt) {
+      // Predictions can be shown: it goes to the page, which is told it changes nothing, and so
+      // asks for no frame.
+      diff.still = true;
+      return [];
+    }
+    if (still) {
       if (diff.echo_ack !== undefined) {
         this.#held.push({ seq: diff.echo_ack, at: this.#now() });
         this.#timer ??= this.#timers.set(() => {

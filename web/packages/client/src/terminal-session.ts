@@ -1371,6 +1371,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     const resized = t.cols !== d.cols || t.rows !== d.rows;
     const newEpoch = d.epoch !== view.epoch || resized;
     const wasAlt = t.wasmTerm?.isAlternateScreen() ?? false;
+    const still = d.still === true;
     // A new geometry epoch: resize, then the full diff repaints.
     if (resized) t.resize(d.cols, d.rows);
     view.epoch = d.epoch;
@@ -1382,11 +1383,15 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       // Output brings a view in the scrollback to the bottom; a diff that writes no cell (a new
       // theme's colours) leaves it where the reader is.
       const place = writesNoCell(d.data) ? t.getViewportY() : 0;
-      t.write(d.data);
-      if (place !== 0) t.scrollToLine(place);
-      this.#diffUnpainted = true;
-      this.#steady?.(CURSOR_STEADY_MS);
-      this.link?.wake();
+      // A diff the worker found to change nothing (net/still-ack.ts: an `echo_ack` alone) is
+      // not written, and asks for no frame.
+      if (!still) {
+        t.write(d.data);
+        if (place !== 0) t.scrollToLine(place);
+        this.#diffUnpainted = true;
+        this.#steady?.(CURSOR_STEADY_MS);
+        this.link?.wake();
+      }
     } catch (e) {
       return this.#recover(d, e);
     }
@@ -1396,7 +1401,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     let lineFeeds = 0;
     for (let i = 0; i < d.data.length; i++) if (d.data[i] === 0x0a) lineFeeds += 1;
     view.scrolled += lineFeeds;
-    this.#judgePredictions(t, d, lineFeeds > 0, newEpoch, wasAlt, false);
+    this.#judgePredictions(t, d, lineFeeds > 0, newEpoch, wasAlt, still);
     if (this.#watching()) this.#keepCursorInView(t);
     this.#reader?.changed();
     view.diffs += 1;

@@ -95,7 +95,8 @@ timeout.
   cursor, and nothing else), acknowledges it, and holds its ack, with the time it came, for the
   next diff that goes to the page, or for a second if none does; the page judges it as of that
   time, against the screen it came to. While predictions can be shown, every ack goes to the
-  page as it comes, and one held when that begins goes at once.
+  page as it comes, marked by the worker as changing nothing, so that the page writes nothing
+  and asks for no frame for it; and one held when that begins goes at once.
 - **The cursor** is shown, and doesn't blink, for about a blink after each diff: while a person
   types or a program writes it stays where the eye follows it, and left alone it blinks again.
   The browser's own caret, which the terminal's box has because it is editable for an IME, is
