@@ -329,16 +329,9 @@ impl I420 {
     /// A row at a time, over slices: a drag's or a scroll's damage is half a million pixels
     /// thirty times a second, and a pixel looked up by its coordinates (each clamped to the
     /// picture, each read checked) took four times as long as its arithmetic.
-    pub fn convert_from(
-        &mut self,
-        src: RgbSource<'_>,
-        (x0, y0, x1, y1): (u32, u32, u32, u32),
-    ) {
+    pub fn convert_from(&mut self, src: RgbSource<'_>, (x0, y0, x1, y1): (u32, u32, u32, u32)) {
         let g = self.geometry;
-        let (pw, ph) = (
-            usize::from(g.picture_width),
-            usize::from(g.picture_height),
-        );
+        let (pw, ph) = (usize::from(g.picture_width), usize::from(g.picture_height));
         let (cw, ch) = (usize::from(g.coded_width), usize::from(g.coded_height));
         let (x0, y0) = (x0 as usize, y0 as usize);
         let x1 = if x1 as usize >= pw { cw } else { x1 as usize };
@@ -554,7 +547,12 @@ mod tests {
                         (0, 0, pw.next_multiple_of(2).min(pw), ph),
                         (0, 0, 2.min(pw), 2.min(ph)),
                         (pw.saturating_sub(3) & !1, ph.saturating_sub(3) & !1, pw, ph),
-                        (pw / 4 & !1, ph / 4 & !1, (pw / 2).next_multiple_of(2).min(pw), ph / 2),
+                        (
+                            (pw / 4) & !1,
+                            (ph / 4) & !1,
+                            (pw / 2).next_multiple_of(2).min(pw),
+                            ph / 2,
+                        ),
                         (0, ph.saturating_sub(1) & !1, pw, ph),
                     ];
                     for area in areas {

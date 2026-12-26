@@ -332,8 +332,13 @@ mod tests {
             file.read_exact_at(&mut got, 0).unwrap();
             for r in damage {
                 for y in usize::from(r.y)..usize::from(r.y + r.height) {
-                    let row = y * stride + usize::from(r.x) * 4..y * stride + usize::from(r.x + r.width) * 4;
-                    assert_eq!(got[row.clone()], surface.pixels[row], "width {width}, row {y}");
+                    let row = y * stride + usize::from(r.x) * 4
+                        ..y * stride + usize::from(r.x + r.width) * 4;
+                    assert_eq!(
+                        got[row.clone()],
+                        surface.pixels[row],
+                        "width {width}, row {y}"
+                    );
                 }
             }
             // Rows no rect touches are as they were.
