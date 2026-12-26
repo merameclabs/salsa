@@ -5,7 +5,7 @@
 import type { FromWorker, Posted } from './protocol.ts';
 import { Ring } from './ring.ts';
 
-const encoder = new TextEncoder();
+const encoder = /* @__PURE__ */ new TextEncoder();
 const decoder = new TextDecoder();
 
 /** `[u32 JSON length][JSON][bytes]`: a diff's data, or a cursor's pixels, stay out of the JSON. */

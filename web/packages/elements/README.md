@@ -175,7 +175,9 @@ the defaults). A host that bundles the package and sets every word of each eleme
 leave the defaults out: its bundler defines `__SALSA_ELEMENTS_WORDS__` as `false` (Vite's `define`,
 as Salsa's app does), and the four constants are then empty objects. A host that never shows
 `<salsa-confirmations>` can leave it out the same way: `__SALSA_ELEMENTS_CONFIRMATIONS__` as `false`
-skips its `define`, and its bundler drops the element's code (Salsa's app does this too). Each piece a host's tests look for has a `data-testid` starting `salsa-`, inside an
+skips its `define`, and its bundler drops the element's code (Salsa's app does this too). And one
+whose own code never reads `PROPERTIES.tokens`, the table of the design tokens' names, defines
+`__SALSA_ELEMENTS_HOST__` as `false`: the table is then empty. Each piece a host's tests look for has a `data-testid` starting `salsa-`, inside an
 open shadow root (Playwright's `getByTestId` finds it), and is in the tree only while it shows.
 `web/examples/plain/elements.js` uses all four. The three lists (not the agent) are also the entry
 `@salsa/elements/lists` (`dist/salsa-lists.js`), which imports nothing: a page that shows only lists

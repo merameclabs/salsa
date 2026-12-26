@@ -296,6 +296,29 @@ function rectsValue(raw: Uint8Array): number[] {
   return v;
 }
 
+/** A `Codec` message's fields, checked. */
+function codecOf(fields: ReturnType<typeof readMessage>[1]): Codec {
+  const f = collect(fields, { 1: surfaceId, 2: codecId, 3: coord, 4: coord, 5: surfaceSide, 6: surfaceSide, 7: nonEmptyBytes });
+  return {
+    type: 'Codec',
+    surface: required(f.get(1) as number | undefined),
+    codec: required(f.get(2) as number | undefined),
+    x: required(f.get(3) as number | undefined),
+    y: required(f.get(4) as number | undefined),
+    width: required(f.get(5) as number | undefined),
+    height: required(f.get(6) as number | undefined),
+    payload: required(f.get(7) as Uint8Array | undefined),
+  };
+}
+
+/** `bytesIn` as a `Codec`, decoded as `decodeDisplay` decodes one (and refused as it refuses
+ * one), or `null` for a message of another type: for a reader that looks at codecs alone, which
+ * needs none of the other messages' decoders (the page's player, playback.ts). */
+export function decodeCodec(bytesIn: Uint8Array): Codec | null {
+  const [msgType, fields] = readMessage(bytesIn);
+  return msgType === DisplayMsgType.Codec ? codecOf(fields) : null;
+}
+
 export function decodeDisplay(bytesIn: Uint8Array): DisplayMessage {
   const [msgType, fields] = readMessage(bytesIn);
   switch (msgType) {
@@ -316,19 +339,8 @@ export function decodeDisplay(bytesIn: Uint8Array): DisplayMessage {
         height: required(f.get(3) as number | undefined),
       };
     }
-    case DisplayMsgType.Codec: {
-      const f = collect(fields, { 1: surfaceId, 2: codecId, 3: coord, 4: coord, 5: surfaceSide, 6: surfaceSide, 7: nonEmptyBytes });
-      return {
-        type: 'Codec',
-        surface: required(f.get(1) as number | undefined),
-        codec: required(f.get(2) as number | undefined),
-        x: required(f.get(3) as number | undefined),
-        y: required(f.get(4) as number | undefined),
-        width: required(f.get(5) as number | undefined),
-        height: required(f.get(6) as number | undefined),
-        payload: required(f.get(7) as Uint8Array | undefined),
-      };
-    }
+    case DisplayMsgType.Codec:
+      return codecOf(fields);
     case DisplayMsgType.SurfaceToSurface: {
       const f = collect(fields, { 1: surfaceId, 2: rectValue, 3: surfaceId, 4: pointsValue });
       return {

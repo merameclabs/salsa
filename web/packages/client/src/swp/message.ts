@@ -7,7 +7,8 @@ import { ByteWriter } from './bytes.ts';
 import { DecodeError } from './errors.ts';
 import { decodeVarint, encodeVarint } from './varint.ts';
 
-const utf8Encoder = new TextEncoder();
+// (Pure: a bundle that encodes no string, the page's, leaves it out.)
+const utf8Encoder = /* @__PURE__ */ new TextEncoder();
 // fatal: reject invalid UTF-8 like Rust's String::from_utf8; ignoreBOM: keep a leading U+FEFF.
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 

@@ -16,10 +16,10 @@ export * from './index.ts';
 export { type AssetUrls, assetUrls, compiledWasm } from './assets.ts';
 export { Link } from './link.ts';
 export { INTERNAL, type SessionInternals, promptDetail } from './session.ts';
-export { type TerminalBuffer, type TerminalHooks, type TerminalInternals, type T3Key, type TerminalPaint, terminalBuffer } from './terminal-session.ts';
+export { type TerminalBuffer, type TerminalInternals, type T3Key, type TerminalPaint, terminalBuffer } from './terminal-session.ts';
 export { type PlayerInternals } from './player/recording-player.ts';
 export { type DesktopPlayerView, type DesktopSurface, type PlayerDisplayStats, RecordsEngine } from './player/records-engine.ts';
-export { type DesktopHooks, type DesktopInternals, type DesktopModeState, type DesktopPlayerLink, type KeyboardSettings } from './desktop-session.ts';
+export { type DesktopInternals, type DesktopModeState, type DesktopPlayerLink, type KeyboardSettings } from './desktop-session.ts';
 
 /** Salsa's page's assets: its build's hashed `/assets/` files. */
 export const PAGE_ASSETS: AssetUrls = {

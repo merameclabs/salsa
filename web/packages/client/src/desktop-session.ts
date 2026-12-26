@@ -27,7 +27,7 @@ import { type DesktopRequest, desktopRequest } from './desktop-size.ts';
 import { poolSize } from './display/pool.ts';
 import { sessionWorker } from './workers.ts';
 import type { CanvasRgb, FromDisplay, ReplayOptions, ReplayResult, Snapshot, ToDisplay } from './display/protocol.ts';
-import { type DecoderHost, chooseEgress, decodableCodecs, desktopMode, egressParam, joinEgress, openEgress } from './egress.ts';
+import { type DecoderHost, chooseEgress, decodableCodecs, desktopMode, joinEgress, openEgress } from './egress.ts';
 import { isLayoutSetting, type KeyboardChoice, type LayoutSetting, type SettingsStorage, keyboardMode, loadSettings } from './keyboard.ts';
 import { browserLayout } from './layouts.ts';
 import { Lifecycle, type LifecycleAction } from './lifecycle.ts';
@@ -35,7 +35,7 @@ import type { FromWorker, NetState, PointerSent, SessionState } from './net/prot
 import { sessionBusy } from './net/protocol.ts';
 import { realClock } from './pointer.ts';
 import { ResizeRequester } from './resize.ts';
-import { type DesktopSize, INTERNAL, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
+import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
 import { EGRESSES, type Egress, type KeyboardLayoutId, type VideoCodec } from './swp/index.ts';
 import { scriptUrl } from './trusted-types.ts';
 
@@ -93,41 +93,15 @@ export interface DesktopEventMap extends SessionEventMap<DesktopSize> {
 
 const NO_DETAILS: DesktopDetails = { egress: null, still: null, display: null, keyboard: null, sound: 'none' };
 
-/** What Salsa's page does where an embedder's desktop does nothing. */
-export interface DesktopHooks {
-  /** The escape chord, after the `escape` event: the page moves the focus to its toolbar. */
-  escape(): void;
-  /** A notice of the page's own (`clipboard_to_remote`, …). */
-  notice(kind: string, action: string, detail: string | undefined): void;
-  /** The display worker presented, or showed a still: the session bar's items. */
-  presented(): void;
-  /** The egress changed. */
-  egress(): void;
-  /** A desktop resize was asked: the session bar's `display:` item. */
-  display(): void;
-  /** The clipboard's toast shows or hides (the browser refused a write). */
-  toast(show: boolean): void;
-  /** The sound's state changed: Mute and the bar's `audio:` item. */
-  audio(): void;
-}
-
 /** The keyboard's settings: the layout (`auto`, `translated` or one), and Cmd as Ctrl. */
 export interface KeyboardSettings {
   layout: LayoutSetting;
   cmdCtrl: boolean;
 }
 
-export interface DesktopInternals extends SessionInternals {
-  readonly hooks?: Partial<DesktopHooks>;
-  /** The text field's `aria-describedby`. */
-  readonly describedBy?: string;
-  /** The page's `?keyboard=`, its settings (changed in place), and the layout it detected. */
-  readonly keyboard?: { query: string | null; settings: KeyboardSettings; detected: Promise<KeyboardLayoutId | null> };
-  /** The page's query, which may choose the egress (`?egress=`). */
-  readonly search?: string;
-  /** Where the sound's Mute is remembered. */
-  readonly storage?: SettingsStorage;
-}
+/** A desktop session's internal options: the session's (the page that drove its own desktop,
+ * with its hooks, its keyboard settings and its query's egress, is gone, and its options with it). */
+export type DesktopInternals = SessionInternals;
 
 /** What the desktop player (Salsa's page) takes of the display worker. */
 export interface DesktopPlayerLink {
@@ -154,7 +128,6 @@ export interface DesktopModeState {
 }
 
 export class DesktopSession extends SalsaSession<DesktopSize> {
-  readonly #hooks: DesktopHooks;
   readonly #view: DesktopView;
   readonly #canvas: HTMLCanvasElement;
   readonly #gl: HTMLCanvasElement;
@@ -210,19 +183,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
 
   constructor(container: HTMLElement, options: DesktopSessionOptions) {
     super(container, options);
-    const internals = (options as { [INTERNAL]?: DesktopInternals })[INTERNAL];
-    this.#hooks = {
-      escape: () => {},
-      notice: () => {},
-      presented: () => {},
-      egress: () => {},
-      display: () => {},
-      toast: () => {},
-      audio: () => {},
-      ...internals?.hooks,
-    };
-    this.#asked = egressParam(internals?.search ?? '') ?? EGRESSES.find((e) => e === options.egress) ?? null;
-    this.#keyboard = internals?.keyboard ?? {
+    this.#asked = EGRESSES.find((e) => e === options.egress) ?? null;
+    this.#keyboard = {
       query: null,
       settings: loadSettings(NO_STORAGE, applePlatform()),
       detected: browserLayout(),
@@ -235,7 +197,6 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     input.className = 'desktop-input';
     input.dataset['testid'] = 'desktop-input';
     input.setAttribute('aria-label', 'Desktop keyboard input');
-    if (internals?.describedBy !== undefined) input.setAttribute('aria-describedby', internals.describedBy);
     input.setAttribute('autocapitalize', 'off');
     input.setAttribute('autocomplete', 'off');
     input.setAttribute('autocorrect', 'off');
@@ -267,11 +228,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     } catch {
       // The sound fails alone; the worker's failure says why.
     }
-    this.#audio = new PageAudio((m, t) => this.#audioPost(m, t), workletUrl, internals?.storage ?? NO_STORAGE);
-    this.#audio.onchange = () => {
-      this.#hooks.audio();
-      this.#detailsChanged();
-    };
+    this.#audio = new PageAudio((m, t) => this.#audioPost(m, t), workletUrl, NO_STORAGE);
+    this.#audio.onchange = () => this.#detailsChanged();
     // An own link asks for sound as Salsa's page does: the answer is known before a
     // click, so that the click's `ensure()` may start the context.
     if (!this.driven) {
@@ -342,7 +300,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         },
       },
       realClock,
-      (show) => this.#hooks.toast(show),
+      () => {},
     );
 
     this.#view = new DesktopView(container, canvas, gl, input, {
@@ -364,11 +322,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
       clipboardTooLarge: (format) => this.#ownNotice('clipboard_to_remote', 'blocked', clipDetail('size', format)),
       copyChord: () => this.#clipboard.copyChord(),
       // The `escape` event first: unless it is prevented, the keyboard
-      // leaves the desktop, and an own full screen ends. Salsa's page's hook runs after it.
-      escape: () => {
-        this.escaped();
-        this.#hooks.escape();
-      },
+      // leaves the desktop, and an own full screen ends.
+      escape: () => this.escaped(),
       controlling: () => this.controlling(),
       sync: (locks) => this.link?.post({ type: 'sync', locks }),
       chord: () => this.chord,
@@ -388,7 +343,6 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
       this.link?.post({ type: 'desktopResize', ...asked });
       this.#resizesSent.push({ ...asked, at: performance.timeOrigin + performance.now() });
       if (this.#resizesSent.length > RESIZES_KEPT) this.#resizesSent.shift();
-      this.#hooks.display();
       this.#detailsChanged();
     });
     const follow = new ResizeObserver(() => this.follow());
@@ -1044,9 +998,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#detailsChanged();
   }
 
-  /** The session's own notice (a paste too large, …): Salsa's page's hook, and the `notice` event. */
+  /** The session's own notice (a paste too large, …): the `notice` event. */
   #ownNotice(kind: string, action: string, detail: string | undefined): void {
-    this.#hooks.notice(kind, action, detail);
     this.notice(kind, action, detail);
   }
 
@@ -1142,19 +1095,16 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         break;
       case 'present':
         view.present(m.frame, m.at, m.refine, m.key);
-        this.#hooks.presented();
         this.firstPicture();
         this.#detailsChanged();
         break;
       case 'egress':
         view.egress(m.egress, m.gl);
-        this.#hooks.egress();
         this.#detailsChanged();
         break;
       // A still on the canvas, or one that didn't decode.
       case 'still':
         view.still(m.source, m.reason, m.width, m.height);
-        this.#hooks.presented();
         this.firstPicture();
         this.#detailsChanged();
         break;

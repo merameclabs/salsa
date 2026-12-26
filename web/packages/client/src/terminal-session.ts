@@ -58,7 +58,7 @@ import { isEscapeChord } from './compose.ts';
 import { Overlay } from './overlay.ts';
 import { type ReaderSource, ScreenReader } from './screen-reader.ts';
 import { cellText, scrollbackLine, viewportCells, visibleLines } from './screen-text.ts';
-import { INTERNAL, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
+import { SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
 import { KeyAction, Mods, MouseAction, MouseButton } from './swp/index.ts';
 import { installStillRender } from './still.ts';
 import type { TerminalTheme } from './terminal-theme.ts';
@@ -119,19 +119,9 @@ export interface TerminalEventMap extends SessionEventMap<TerminalSize> {
   gap: CustomEvent<GapDetail>;
 }
 
-/** What Salsa's page does where an embedder's terminal does nothing. */
-export interface TerminalHooks {
-  /** The escape chord, after the `escape` event: the page moves the focus to its Close button. */
-  escape(): void;
-  /** A terminal is about to be made in the container, which must show to be measured. */
-  creating(): void;
-}
-
-export interface TerminalInternals extends SessionInternals {
-  readonly hooks?: Partial<TerminalHooks>;
-  /** Screen-reader mode's toggle, live region and rows. */
-  readonly reader?: { toggle: HTMLButtonElement; live: HTMLElement; rows: HTMLElement };
-}
+/** A terminal session's internal options: the session's (the page that drove its own terminal,
+ * with its hooks and its screen-reader toggle, is gone, and its options with it). */
+export type TerminalInternals = SessionInternals;
 
 /** `MouseEvent.button` as an SWP button. */
 const BUTTONS: Record<number, number> = {
@@ -240,7 +230,6 @@ function focusTerminal(t: Terminal): void {
 }
 
 export class TerminalSession extends SalsaSession<TerminalSize> {
-  readonly #hooks: TerminalHooks;
   #term: Terminal | null = null;
   /** One turn of the terminal's render loop, while the link's frames draw it (a session with no
    * link leaves ghostty-web's own loop running). */
@@ -304,7 +293,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   #startedFrom: Element | null = null;
   /** Diffs apply strictly in order, even while one waits for a new terminal. */
   #applying: Promise<void> | undefined;
-  #reader: ScreenReader | null;
+  #reader: ScreenReader | null = null;
   /** An own screen-reader mode's live region and rows, kept across terminals. */
   #readerDom: HTMLElement[] = [];
   #size: TerminalSize | null = null;
@@ -314,16 +303,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#theme = Object.freeze(themeValues(options.theme));
     this.#built = this.#theme;
     this.#colors = this.#themeColors();
-    const internals = (options as { [INTERNAL]?: TerminalInternals })[INTERNAL];
-    this.#hooks = {
-      escape: () => {},
-      creating: () => {},
-      ...internals?.hooks,
-    };
     // Compiled now, so the first open needn't wait; a rejection shows when a terminal is made.
     compiledWasm(this.assets.ghosttyWasm).catch(() => {});
-    const r = internals?.reader;
-    this.#reader = r === undefined ? null : new ScreenReader(r.toggle, r.live, r.rows, () => this.#readerSource(), () => this.canvas());
     this.#listen();
     this.link?.onFrame((now) => this.#onFrame(now));
     const shown = () => this.#shown();
@@ -552,7 +533,6 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     container.style.background = '';
     container.replaceChildren();
     // Visible first: the fit measures the container, and a hidden element can't take focus.
-    this.#hooks.creating();
     this.#view.epoch = 0;
     this.#view.diffs = 0;
     this.#view.bytes = 0;
@@ -834,7 +814,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       rows.setAttribute('aria-label', 'Terminal rows');
       this.#readerDom = [live, rows];
       this.container.append(live, rows);
-      this.#reader = new ScreenReader(null, live, rows, () => this.#readerSource(), () => this.canvas());
+      this.#reader = new ScreenReader(live, rows, () => this.#readerSource(), () => this.canvas());
     }
     this.#reader.on = want;
   }
@@ -1099,13 +1079,12 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       (e) => {
         // The escape chord: the Enter isn't sent, the modifiers it holds are
         // released, and the `escape` event says so; unless it is prevented, the keyboard leaves the
-        // terminal. Salsa's page's hook runs after it.
+        // terminal.
         if (isEscapeChord(e, this.chord)) {
           e.preventDefault();
           e.stopPropagation();
           this.releaseModifiers();
           this.escaped();
-          this.#hooks.escape();
           return;
         }
         if (e.isComposing || e.keyCode === 229 || clipboardShortcut(e)) return;
