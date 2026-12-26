@@ -65,7 +65,22 @@ impl Memfd {
         let at = (u64::from(y) * u64::from(self.width) + u64::from(x0)) * 4;
         self.file.read_exact_at(out, at)
     }
+
+    /// Reads rows `y0` to `y1` (exclusive) whole into `out`, in one read.
+    pub fn read_rows(&self, y0: u32, y1: u32, out: &mut Vec<u8>) -> std::io::Result<()> {
+        let stride = usize::from(self.width) * 4;
+        out.resize((y1 - y0) as usize * stride, 0);
+        self.file.read_exact_at(out, u64::from(y0) * stride as u64)
+    }
 }
+
+/// A surface no wider than this many bytes a row is read whole rows at a time, [`BLOCK_ROWS`] to
+/// a read, whatever the area's width; a wider one where the area is half its width or more. A
+/// read of the memfd costs about what copying 8 kB does, so a row of 1280 pixels read whole
+/// (5 kB) costs less than the read that would fetch a part of it: a dragged window's damage was
+/// 880 reads a picture, and three fifths of the time its conversion took.
+const WHOLE_ROWS: usize = 8192;
+const BLOCK_ROWS: u32 = 32;
 
 /// How a surface becomes the encoded picture: the whole-factor fit, which lives in
 /// `salsa_ipc::encode` so that the edge's frame budget uses the same rule.
@@ -144,6 +159,20 @@ pub fn scale_rows<E: From<std::io::Error>>(
     let f = u32::from(g.scale);
     let (sw, sh) = (u32::from(g.width), u32::from(g.height));
     let (sx0, sx1) = (x0 * f, (x1 * f).min(sw));
+    let stride = sw as usize * 4;
+    let (at, len) = (sx0 as usize * 4, (sx1 - sx0) as usize * 4);
+    if f == 1 && (stride <= WHOLE_ROWS || len * 2 >= stride) {
+        let mut py = y0;
+        while py < y1 {
+            let end = (py + BLOCK_ROWS).min(y1);
+            memfd.read_rows(py, end, &mut scratch.row)?;
+            for (i, whole) in scratch.row.chunks_exact(stride).enumerate() {
+                row(py + i as u32, &whole[at..at + len])?;
+            }
+            py = end;
+        }
+        return Ok(());
+    }
     for py in y0..y1 {
         let (sy0, sy1) = (py * f, ((py + 1) * f).min(sh));
         if f == 1 {
@@ -197,6 +226,10 @@ pub fn scale_into(
         let out = &mut dst[py as usize * pitch + x0 * bpp..py as usize * pitch + x1 * bpp];
         if bpp == 4 {
             out.copy_from_slice(rgba);
+        } else if bpp == 3 {
+            for (o, i) in (out.as_chunks_mut::<3>().0.iter_mut()).zip(rgba.as_chunks::<4>().0) {
+                *o = [i[0], i[1], i[2]];
+            }
         } else {
             for (o, i) in out.chunks_exact_mut(bpp).zip(rgba.as_chunks::<4>().0) {
                 o.copy_from_slice(&i[..bpp]);
@@ -292,53 +325,132 @@ impl I420 {
 
     /// Converts `src`'s `area` (picture pixels, as [`damage_area`] gives it) into Y, Cb and Cr.
     /// Where it reaches the picture's last column or row, the padding beyond repeats them.
+    ///
+    /// A row at a time, over slices: a drag's or a scroll's damage is half a million pixels
+    /// thirty times a second, and a pixel looked up by its coordinates (each clamped to the
+    /// picture, each read checked) took four times as long as its arithmetic.
     pub fn convert_from(
         &mut self,
         src: RgbSource<'_>,
-        (x0, y0, mut x1, mut y1): (u32, u32, u32, u32),
+        (x0, y0, x1, y1): (u32, u32, u32, u32),
     ) {
         let g = self.geometry;
-        let (pw, ph) = (u32::from(g.picture_width), u32::from(g.picture_height));
-        let (cw, ch) = (u32::from(g.coded_width), u32::from(g.coded_height));
-        if x1 >= pw {
-            x1 = cw;
+        let (pw, ph) = (
+            usize::from(g.picture_width),
+            usize::from(g.picture_height),
+        );
+        let (cw, ch) = (usize::from(g.coded_width), usize::from(g.coded_height));
+        let (x0, y0) = (x0 as usize, y0 as usize);
+        let x1 = if x1 as usize >= pw { cw } else { x1 as usize };
+        let y1 = if y1 as usize >= ph { ch } else { y1 as usize };
+        if x0 >= x1.min(pw) || y0 >= y1 {
+            return;
         }
-        if y1 >= ph {
-            y1 = ch;
-        }
-        let color = self.color;
-        let at = |x: u32, y: u32| -> (f32, f32, f32) {
-            let i = y.min(ph - 1) as usize * src.pitch + x.min(pw - 1) as usize * src.bpp;
-            (
-                f32::from(src.data[i]),
-                f32::from(src.data[i + 1]),
-                f32::from(src.data[i + 2]),
-            )
-        };
+        let (color, bpp) = (self.color, src.bpp);
+        // The picture's own columns of the area; the padding's repeat its last.
+        let own = x1.min(pw);
+        let row_of = |y: usize| &src.data[y.min(ph - 1) * src.pitch..][..pw * bpp];
         for y in y0..y1 {
-            for x in x0..x1 {
-                let (r, g, b) = at(x, y);
-                self.y[(y * cw + x) as usize] = match color {
-                    VideoColor::Bt709Full => clamp(luma(r, g, b)),
-                    VideoColor::Bt601Limited => bt601_limited(r, g, b).0,
-                };
+            let row = row_of(y);
+            let (out, pad) = self.y[y * cw + x0..y * cw + x1].split_at_mut(own - x0);
+            match bpp {
+                3 => luma_row::<3>(color, &row[x0 * 3..own * 3], out),
+                4 => luma_row::<4>(color, &row[x0 * 4..own * 4], out),
+                _ => {
+                    for (o, p) in out.iter_mut().zip(row[x0 * bpp..].chunks_exact(bpp)) {
+                        *o = luma_of(color, p[0], p[1], p[2]);
+                    }
+                }
             }
+            let last = &row[(pw - 1) * bpp..];
+            pad.fill(luma_of(color, last[0], last[1], last[2]));
         }
         let half = cw / 2;
+        // The chroma cells whose four pixels are the picture's own, and those at its edge.
+        let (cx0, cx1) = (x0 / 2, x1.div_ceil(2));
+        let whole = cx1.min(pw / 2);
         for cy in y0 / 2..y1.div_ceil(2) {
-            for cx in x0 / 2..x1.div_ceil(2) {
-                let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let p = at(2 * cx + dx, 2 * cy + dy);
-                    r += p.0;
-                    g += p.1;
-                    b += p.2;
+            let (top, bottom) = (row_of(2 * cy), row_of(2 * cy + 1));
+            let at = cy * half;
+            let (u, v) = (
+                &mut self.u[at + cx0..at + whole],
+                &mut self.v[at + cx0..at + whole],
+            );
+            let cells = cx0 * 2 * bpp..whole * 2 * bpp;
+            match bpp {
+                3 => chroma_row::<3>(color, &top[cells.clone()], &bottom[cells], u, v),
+                4 => chroma_row::<4>(color, &top[cells.clone()], &bottom[cells], u, v),
+                _ => {
+                    let pairs = (top[cells.clone()].chunks_exact(2 * bpp))
+                        .zip(bottom[cells].chunks_exact(2 * bpp));
+                    for ((u, v), (t, b)) in u.iter_mut().zip(v.iter_mut()).zip(pairs) {
+                        let sum = |c: usize| {
+                            u32::from(t[c])
+                                + u32::from(t[bpp + c])
+                                + u32::from(b[c])
+                                + u32::from(b[bpp + c])
+                        };
+                        (*u, *v) = chroma_of(color, sum(0), sum(1), sum(2));
+                    }
                 }
-                let (_, cb, cr) = Self::yuv(color, r / 4.0, g / 4.0, b / 4.0);
-                self.u[(cy * half + cx) as usize] = cb;
-                self.v[(cy * half + cx) as usize] = cr;
+            }
+            for cx in whole.max(cx0)..cx1 {
+                let (xa, xb) = ((2 * cx).min(pw - 1) * bpp, (2 * cx + 1).min(pw - 1) * bpp);
+                let sum = |c: usize| {
+                    u32::from(top[xa + c])
+                        + u32::from(top[xb + c])
+                        + u32::from(bottom[xa + c])
+                        + u32::from(bottom[xb + c])
+                };
+                (self.u[at + cx], self.v[at + cx]) = chroma_of(color, sum(0), sum(1), sum(2));
             }
         }
+    }
+}
+
+/// Y of one pixel.
+#[inline(always)]
+fn luma_of(color: VideoColor, r: u8, g: u8, b: u8) -> u8 {
+    let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
+    match color {
+        VideoColor::Bt709Full => clamp(luma(r, g, b)),
+        VideoColor::Bt601Limited => bt601_limited(r, g, b).0,
+    }
+}
+
+/// Cb and Cr of a 2 × 2 cell, from the sums of its four pixels' R, G and B: of their mean.
+#[inline(always)]
+fn chroma_of(color: VideoColor, r: u32, g: u32, b: u32) -> (u8, u8) {
+    let (r, g, b) = (r as f32 / 4.0, g as f32 / 4.0, b as f32 / 4.0);
+    let (_, cb, cr) = match color {
+        VideoColor::Bt709Full => bt709(r, g, b),
+        VideoColor::Bt601Limited => bt601_limited(r, g, b),
+    };
+    (cb, cr)
+}
+
+/// A row's Y, from pixels of `B` bytes each (R, G, B first).
+fn luma_row<const B: usize>(color: VideoColor, row: &[u8], out: &mut [u8]) {
+    for (o, p) in out.iter_mut().zip(row.as_chunks::<B>().0) {
+        *o = luma_of(color, p[0], p[1], p[2]);
+    }
+}
+
+/// A row of chroma cells, from the two rows of pixels (`B` bytes each) they cover.
+fn chroma_row<const B: usize>(
+    color: VideoColor,
+    top: &[u8],
+    bottom: &[u8],
+    u: &mut [u8],
+    v: &mut [u8],
+) {
+    let pairs = (top.as_chunks::<B>().0.as_chunks::<2>().0.iter())
+        .zip(bottom.as_chunks::<B>().0.as_chunks::<2>().0);
+    for ((u, v), (t, b)) in u.iter_mut().zip(v.iter_mut()).zip(pairs) {
+        let sum = |c: usize| {
+            u32::from(t[0][c]) + u32::from(t[1][c]) + u32::from(b[0][c]) + u32::from(b[1][c])
+        };
+        (*u, *v) = chroma_of(color, sum(0), sum(1), sum(2));
     }
 }
 
@@ -366,5 +478,97 @@ impl openh264::formats::YUVSource for I420 {
 
     fn v(&self) -> &[u8] {
         &self.v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The conversion a pixel at a time, by its coordinates: what [`I420::convert_from`] must
+    /// give, byte for byte.
+    fn by_pixels(i: &mut I420, src: RgbSource<'_>, (x0, y0, mut x1, mut y1): (u32, u32, u32, u32)) {
+        let g = i.geometry;
+        let (pw, ph) = (u32::from(g.picture_width), u32::from(g.picture_height));
+        let (cw, ch) = (u32::from(g.coded_width), u32::from(g.coded_height));
+        if x1 >= pw {
+            x1 = cw;
+        }
+        if y1 >= ph {
+            y1 = ch;
+        }
+        let at = |x: u32, y: u32| -> (f32, f32, f32) {
+            let i = y.min(ph - 1) as usize * src.pitch + x.min(pw - 1) as usize * src.bpp;
+            (
+                f32::from(src.data[i]),
+                f32::from(src.data[i + 1]),
+                f32::from(src.data[i + 2]),
+            )
+        };
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (r, g, b) = at(x, y);
+                i.y[(y * cw + x) as usize] = I420::yuv(i.color, r, g, b).0;
+            }
+        }
+        let half = cw / 2;
+        for cy in y0 / 2..y1.div_ceil(2) {
+            for cx in x0 / 2..x1.div_ceil(2) {
+                let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let p = at(2 * cx + dx, 2 * cy + dy);
+                    r += p.0;
+                    g += p.1;
+                    b += p.2;
+                }
+                let (_, cb, cr) = I420::yuv(i.color, r / 4.0, g / 4.0, b / 4.0);
+                i.u[(cy * half + cx) as usize] = cb;
+                i.v[(cy * half + cx) as usize] = cr;
+            }
+        }
+    }
+
+    /// A row at a time gives what a pixel at a time gives: for both colours, 3 and 4 bytes a
+    /// pixel, a pitch wider than the picture, a picture of odd sides (whose padding repeats its
+    /// last column and row), and areas at its corners, in its middle and of all of it.
+    #[test]
+    fn a_row_at_a_time_converts_as_a_pixel_at_a_time_does() {
+        let mut seed = 0x2545_f491u32;
+        for (w, h) in [(64u16, 48u16), (37, 21), (2, 2), (130, 7)] {
+            let g = Geometry::of(w, h);
+            let (pw, ph) = (u32::from(g.picture_width), u32::from(g.picture_height));
+            for color in [VideoColor::Bt709Full, VideoColor::Bt601Limited] {
+                for bpp in [3usize, 4] {
+                    let pitch = usize::from(g.picture_width) * bpp + 5;
+                    let mut data = vec![0u8; pitch * usize::from(g.picture_height)];
+                    for b in &mut data {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        *b = (seed >> 24) as u8;
+                    }
+                    let src = RgbSource {
+                        data: &data,
+                        pitch,
+                        bpp,
+                    };
+                    let areas = [
+                        (0, 0, pw.next_multiple_of(2).min(pw), ph),
+                        (0, 0, 2.min(pw), 2.min(ph)),
+                        (pw.saturating_sub(3) & !1, ph.saturating_sub(3) & !1, pw, ph),
+                        (pw / 4 & !1, ph / 4 & !1, (pw / 2).next_multiple_of(2).min(pw), ph / 2),
+                        (0, ph.saturating_sub(1) & !1, pw, ph),
+                    ];
+                    for area in areas {
+                        let mut fast = I420::with_color(g, color, false);
+                        let mut slow = I420::with_color(g, color, false);
+                        fast.convert_from(src, area);
+                        by_pixels(&mut slow, src, area);
+                        let what = format!("{w}x{h} {color:?} bpp {bpp} area {area:?}");
+                        assert_eq!(fast.y, slow.y, "{what}: Y");
+                        assert_eq!(fast.u, slow.u, "{what}: Cb");
+                        assert_eq!(fast.v, slow.v, "{what}: Cr");
+                    }
+                }
+            }
+        }
     }
 }
