@@ -51,9 +51,9 @@ launch old --target dev-ssh
 OLD_CODE=$CODE
 OLD_T0=$(mono_ms)
 
-# The launch's answer: a code that lives 30 s.
+# The launch's answer: a code that lives 30 s, and no ticket, since no key came with it.
 launch l1 --target dev-ssh
-jqf l1 '.status == 200 and (.body | keys == ["code", "expires_at"]) and (.body.code | test("^[A-Za-z0-9_-]{43}$"))'
+jqf l1 '.status == 200 and (.body | keys == ["code", "expires_at", "ticket"]) and .body.ticket == null and (.body.code | test("^[A-Za-z0-9_-]{43}$"))'
 L1_CODE=$CODE
 python3 -I -c '
 import datetime, sys
