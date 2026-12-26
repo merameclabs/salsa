@@ -1219,6 +1219,8 @@ export class SwpConnection {
           // A passthrough page whose picture is intact continues its display stream.
           const continues = this.#egress === 'passthrough' && this.#layout && this.#displaySeq > 0;
           this.#resumedFrom = continues ? this.#displaySeq : undefined;
+          // A resume always starts with a diff for the page, whatever it holds.
+          this.#stillAcks.reset();
           this.#send({
             type: 'Resume',
             session_id: this.#session.sessionId,
