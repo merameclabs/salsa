@@ -94,8 +94,8 @@ validates each command before forwarding it.
 >   (`net/worker.ts`), so a screen of tiles is one task for the display worker, not 266;
 > - and while a passthrough desktop's `Open` waits for the target's sign-in, the display worker
 >   warms the unpacker and the Planar decoder on a canned stream of six tiles (`warm.ts`: 16 ms of
->   its thread, in turns of 2, over as soon as the attachment begins), so the first frame finds
->   them compiled.
+>   its thread, in turns of 2, from 50 ms after the `Open`, over as soon as the attachment
+>   begins), so the first frame finds them compiled.
 >
 > The same frame takes 11–15 ms (16–22 without the warm-up), and a drag over passthrough costs the
 > browser 36 % of a core where it cost 45 (the bench's RDP drag on a LAN; scroll and typing,

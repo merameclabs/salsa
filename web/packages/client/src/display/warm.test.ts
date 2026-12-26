@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { CODEC_PLANAR, decodeDisplay, encodeDisplay } from '../swp/index.ts';
 import { Decoders, initSync } from './codecs/salsa_codecs.js';
 import { Unpacker } from './unpack.ts';
-import { TURN_MS, WARM_MS, WARM_STREAM, warmPass, warmStream, warmUp } from './warm.ts';
+import { TURN_MS, WARM_AFTER_MS, WARM_MS, WARM_STREAM, warmPass, warmStream, warmUp } from './warm.ts';
 
 // The codecs as the page loads them (`npm run build` makes them).
 initSync({ module: new WebAssembly.Module(readFileSync(new URL('./codecs/salsa_codecs_bg.wasm', import.meta.url))) });
@@ -127,12 +127,16 @@ test("the warm-up's stream is its six tiles, packed as the edge packs", async ()
   assert.ok(WARM_STREAM.join('').length < 3000, `${WARM_STREAM.join('').length} characters`);
 });
 
-test('a warm-up takes turns until its time is spent, and ends when the attachment begins', () => {
+test('a warm-up waits, takes turns until its time is spent, and ends when the attachment begins', () => {
   // A clock that each reading moves on by a quarter of a ms: a turn is eight passes or so.
   let clock = 0;
   const now = (): number => (clock += 0.25);
   const queued: (() => void)[] = [];
-  const later = (turn: () => void): void => void queued.push(turn);
+  const waits: number[] = [];
+  const later = (turn: () => void, ms: number): void => {
+    queued.push(turn);
+    waits.push(ms);
+  };
 
   warmUp(() => false, later, now);
   let turns = 0;
@@ -141,6 +145,8 @@ test('a warm-up takes turns until its time is spent, and ends when the attachmen
     queued.shift()!();
     turns += 1;
   }
+  // The first turn waits for the open's own work, and each one after only gives the thread back.
+  assert.deepEqual(waits, [WARM_AFTER_MS, ...Array.from({ length: turns - 1 }, () => 0)]);
   // Each turn runs just past TURN_MS, and the turns stop once WARM_MS are spent.
   assert.ok(turns >= Math.floor(WARM_MS / (TURN_MS + 1)) && turns <= WARM_MS / TURN_MS, `${turns} turns`);
 

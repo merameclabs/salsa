@@ -9,7 +9,10 @@
 // and decoders of its own: by the first real message the browser has that code compiled well.
 //
 // It costs `WARM_MS` of this thread, in turns of `TURN_MS` with the thread given back between
-// them, and it ends the moment the attachment begins. It draws nothing and keeps nothing.
+// them, and it ends the moment the attachment begins. It draws nothing and keeps nothing. It
+// starts `WARM_AFTER_MS` after the `Open`, once the open's own first work is done: the page's
+// start and the net worker's handshake, and on a machine that is the gateway's too (the bench's)
+// the session's start and the target's connect, which a warm-up beside them made 3 ms longer.
 
 import { decodeDisplay } from '../swp/index.ts';
 import { Decoders } from './codecs/salsa_codecs.js';
@@ -19,6 +22,8 @@ import { Unpacker } from './unpack.ts';
 export const WARM_MS = 16;
 /** One turn's share of it. */
 export const TURN_MS = 2;
+/** How long after its `Open` a warm-up starts, in ms. */
+export const WARM_AFTER_MS = 50;
 
 /** A packed display stream (`unpack.ts`) of six 64 × 64 planar tiles, each `Packed` in base64:
  * a gradient, text on a dark ground, a flat panel with an edge, noise, and the first two again
@@ -54,11 +59,12 @@ export function warmPass(stream: Uint8Array[], decoders: Decoders): number {
   return bytes;
 }
 
-/** Warms the codecs: turns of passes until `WARM_MS` are spent or `over()` says the attachment
- * has begun. `later` gives the thread back between turns. */
+/** Warms the codecs: from `WARM_AFTER_MS` on, turns of passes until `WARM_MS` are spent or
+ * `over()` says the attachment has begun. `later` runs a turn after `ms`, and so gives the
+ * thread back between turns. */
 export function warmUp(
   over: () => boolean,
-  later: (turn: () => void) => void = (turn) => void setTimeout(turn, 0),
+  later: (turn: () => void, ms: number) => void = (turn, ms) => void setTimeout(turn, ms),
   now: () => number = () => performance.now(),
 ): void {
   const stream = warmStream();
@@ -77,7 +83,7 @@ export function warmUp(
       decoders.free();
     }
     spent += now() - from;
-    if (spent < WARM_MS) later(turn);
+    if (spent < WARM_MS) later(turn, 0);
   };
-  later(turn);
+  later(turn, WARM_AFTER_MS);
 }
