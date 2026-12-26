@@ -325,7 +325,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # The generator has cargo download every crate of the lockfile beside the dev shell.
       - uses: ./.github/actions/dev-shell
+        with:
+          free-disk: "true"
 
       - name: Its own tests
         run: nix develop -c python3 -m unittest discover -s tools/notices -p 'test_*.py'
