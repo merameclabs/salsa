@@ -57,7 +57,11 @@ ticket (a `ticket` of at most 4,096 bytes, a `wss:` `url`, an `edge`, and `webtr
 
 An `open(target)` has the source asked at once, before its `Open` is ready: the `Open` waits a
 few tens of milliseconds for what the page can draw (a desktop's canvases and decoders, a
-terminal's font), and the ticket's round trips overlap that wait. A failure of the source is the session's error
+terminal's font), and the ticket's round trips overlap that wait. The source is called in
+`open()`'s own turn of the page's thread (after its key is read, with no task between), not when
+the session's worker gets to ask for the ticket: a click that opens a session keeps the page's
+thread for tens of milliseconds making its view, and the request for the ticket leaves during
+that work, not after it. A failure of the source is the session's error
 once the `Open` is ready. A `close()` before the ticket comes aborts the request (its `signal`),
 as it always did.
 

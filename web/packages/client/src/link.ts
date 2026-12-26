@@ -12,7 +12,8 @@
 import { Inbox } from './net/delivery.ts';
 import type { FromWorker, Posted, ToWorker } from './net/protocol.ts';
 import { Ring } from './net/ring.ts';
-import { type DialAhead, TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
+import { publicJwk } from './net/pop.ts';
+import { type DialAhead, LAUNCH_AHEAD_MS, type PublicJwk, TicketError, type TicketRequest, type TicketSource } from './net/tickets.ts';
 import type { TransportMode } from './net/transport.ts';
 import { sessionWorker } from './workers.ts';
 
@@ -30,6 +31,11 @@ export class Link {
   readonly #frames: ((now: number) => void)[] = [];
   /** The worker's ticket requests in flight, by id. */
   readonly #requests = new Map<number, AbortController>();
+  /** An open's ticket asked of the host before the worker asked for it (`launchAhead`), until
+   * the worker's request takes it, or `LAUNCH_AHEAD_MS`. */
+  #early: { target: string; jwk: PublicJwk; answer: Promise<unknown>; abort: AbortController; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** The newest `launchAhead`: an older one whose key is still being read asks nothing. */
+  #aheads = 0;
   /** An animation frame is asked for. */
   #framing = false;
   #frame = 0;
@@ -90,6 +96,42 @@ export class Link {
     this.#worker.postMessage(message, { transfer });
   }
 
+  /**
+   * An open of `target` follows (a session's `open()`), by the session whose key pair is `keys`:
+   * the worker is told, which dials ahead and asks for the ticket (`SwpConnection.launchAhead`),
+   * and the host's ticket source is asked here and now, not when the worker's request reaches
+   * this thread. At a click this thread is busy making the session's view for tens of
+   * milliseconds, and the worker's request waited behind that: the ticket's own request then
+   * left some 15 ms after the click's work began where it now leaves within it, and its answer
+   * is here when the thread is next free. The worker's request for the same open takes that
+   * answer; anything else it asks for first, a `close`, or `LAUNCH_AHEAD_MS` gives it up.
+   */
+  launchAhead(target: string, keys: CryptoKeyPair): void {
+    this.post({ type: 'launchAhead', target });
+    const ahead = ++this.#aheads;
+    void publicJwk(keys.publicKey).then(
+      (jwk) => {
+        if (this.#ended || ahead !== this.#aheads) return;
+        this.#dropEarly();
+        const abort = new AbortController();
+        const early = { target, jwk, answer: this.#answer({ kind: 'open', target, jwk }, abort.signal), abort, timer: setTimeout(() => this.#dropEarly(early), LAUNCH_AHEAD_MS) };
+        // Its failure is the request's to hear, when it takes it.
+        early.answer.catch(() => {});
+        this.#early = early;
+      },
+      // No key to show: the worker's own request says so.
+      () => {},
+    );
+  }
+
+  /** Gives up the ticket asked ahead (`early`, or whichever there is). */
+  #dropEarly(early = this.#early): void {
+    if (early === null || this.#early !== early) return;
+    this.#early = null;
+    clearTimeout(early.timer);
+    early.abort.abort();
+  }
+
   /** Adds a listener for the worker's messages, in order; listeners run in the order added. */
   listen(listener: LinkListener): void {
     this.#listeners.push(listener);
@@ -112,6 +154,7 @@ export class Link {
   terminate(): void {
     if (this.#ended) return;
     this.#ended = true;
+    this.#dropEarly();
     for (const abort of this.#requests.values()) abort.abort();
     this.#requests.clear();
     this.#worker.terminate();
@@ -155,17 +198,33 @@ export class Link {
     for (const listener of this.#listeners) listener(message);
   }
 
-  /** Asks the host's ticket source for the worker, and posts back its answer, unless the worker
-   * withdrew the request meanwhile. A source that throws synchronously fails like one that rejects. */
-  #ask(id: number, request: TicketRequest): void {
-    const abort = new AbortController();
-    this.#requests.set(id, abort);
-    let answer: Promise<unknown>;
+  /** The host's ticket source's answer to `request`. A source that throws synchronously fails
+   * like one that rejects. */
+  #answer(request: TicketRequest, signal: AbortSignal): Promise<unknown> {
     try {
-      answer = Promise.resolve(this.#tickets(request, abort.signal));
+      return Promise.resolve(this.#tickets(request, signal));
     } catch (e) {
-      answer = Promise.reject(e);
+      return Promise.reject(e);
     }
+  }
+
+  /** Asks the host's ticket source for the worker, and posts back its answer, unless the worker
+   * withdrew the request meanwhile. The open that was asked for ahead (`launchAhead`) takes that
+   * answer; any other request gives it up. */
+  #ask(id: number, request: TicketRequest): void {
+    const early = this.#early;
+    let abort: AbortController;
+    let answer: Promise<unknown>;
+    if (early !== null && request.kind === 'open' && request.target === early.target && request.jwk.x === early.jwk.x && request.jwk.y === early.jwk.y) {
+      this.#early = null;
+      clearTimeout(early.timer);
+      ({ abort, answer } = early);
+    } else {
+      this.#dropEarly();
+      abort = new AbortController();
+      answer = this.#answer(request, abort.signal);
+    }
+    this.#requests.set(id, abort);
     answer.then(
       (ticket) => {
         if (this.#requests.delete(id)) this.post({ type: 'ticket', id, ticket, error: null });
