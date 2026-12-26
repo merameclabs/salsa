@@ -158,6 +158,8 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
       connection.open(message.target, message.cols, message.rows);
       break;
     case 'openDesktop':
+      // Its first frame is the target's whole screen, in its own codecs.
+      if (message.egress === 'passthrough') toDisplay({ type: 'warm' });
       connection.openDesktop(
         message.target,
         message.egress,

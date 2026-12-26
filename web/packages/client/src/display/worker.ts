@@ -59,6 +59,7 @@ import { Pool } from './pool.ts';
 import { chooseCompositor, composeParam, rendererOf } from './software-gl.ts';
 import { unpackParts } from './tiles.ts';
 import { UnpackError, Unpacker, isPacked } from './unpack.ts';
+import { warmUp } from './warm.ts';
 import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
 import {
   colorSpaceOf,
@@ -112,6 +113,8 @@ let broken = false;
 /** The attachment's packed stream (README §6b): every attachment starts one, a continuing resume
  * too, since the edge's starts with the attachment. */
 let unpacker = new Unpacker();
+/** The codecs have had their warm-up (`warm.ts`). */
+let warmed = false;
 /** Each `Codec`'s parts joined to it (rule 9), as the stream comes; a new stream starts again. */
 let joiner = new Joiner();
 /** The egress last posted in this attachment, and whether its pictures are on the WebGL canvas
@@ -738,6 +741,13 @@ function onNet(message: FromNet): void {
       } catch (e) {
         if (!(e instanceof DecodeError)) throw e;
         invalid(`a video message that doesn't decode: ${e.code}`);
+      }
+      return;
+    case 'warm':
+      // Once for the worker: the browser keeps what it compiled.
+      if (codecs && !warmed && !live) {
+        warmed = true;
+        warmUp(() => live);
       }
       return;
     case 'messages':

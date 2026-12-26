@@ -14,6 +14,9 @@ export type FromNet =
    * passthrough primary's (Tight's JPEG), not rects. */
   | { type: 'begin'; continues?: boolean; stills?: boolean; passthrough?: boolean }
   | { type: 'messages'; payloads: Uint8Array[] }
+  /** A desktop was asked for with passthrough: its codecs' payloads are a sign-in away, and the
+   * display worker warms the codecs meanwhile (`warm.ts`). */
+  | { type: 'warm' }
   | { type: 'video'; payload: Uint8Array }
   | { type: 'end' };
 
