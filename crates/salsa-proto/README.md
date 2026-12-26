@@ -964,8 +964,8 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   unit before it does (to within a level in a few samples at block edges, the decoder's
   deblocking), so a client that drew that one may draw these parts alone. Without
   `coded` it is the whole picture (every key frame is).
-- **`Exact`**: a part of the desktop as it is, pixel for pixel: a PNG (8 bits, RGB) of `width`
-  × `height`, drawn at (`x`, `y`) of the surface over what the video shows there. A video's
+- **`Exact`**: a part of the desktop as it is, pixel for pixel: a PNG (RGB at 8 bits, or a
+  palette of up to 256 colours at 1, 2, 4 or 8 bits) of `width` × `height`, drawn at (`x`, `y`) of the surface over what the video shows there. A video's
   picture of a still screen is as sharp as its codec makes it, which is not the screen (its
   colour is at half the resolution); once the stream's picture is settled, the server sends a
   client that said `Hello.exact` the screen's own pixels, a part at a time, where they are
