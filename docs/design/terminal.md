@@ -88,8 +88,14 @@ timeout.
   its blink, the place in the scrollback, a selection, a link under the pointer), from an
   animation frame that is asked for only then. A terminal nobody types at gives the browser no
   frame to begin or to composite but its cursor's blink, and a key's echo is the next frame's
-  only work. A diff that changes nothing drawn asks for no frame: the one that carries only an
-  `echo_ack`, 50 ms after a numbered key's echo, places the cursor where it is.
+  only work. An `echo_ack` that comes alone (in a diff
+  that only places the cursor where it is, 50 ms after a numbered key's echo) doesn't reach the
+  page's thread while no prediction can be shown (an SRTT that hasn't gone above 30 ms, or has
+  fallen to 20 ms): the net worker knows it by its bytes (the place the last diff left the
+  cursor, and nothing else), acknowledges it, and holds its ack, with the time it came, for the
+  next diff that goes to the page, or for a second if none does; the page judges it as of that
+  time, against the screen it came to. While predictions can be shown, every ack goes to the
+  page as it comes, and one held when that begins goes at once.
 - **The cursor** is shown, and doesn't blink, for about a blink after each diff: while a person
   types or a program writes it stays where the eye follows it, and left alone it blinks again.
   The browser's own caret, which the terminal's box has because it is editable for an IME, is

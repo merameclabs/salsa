@@ -67,7 +67,8 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
       state: (state) => post({ type: 'state', state }),
       session: (state) => post({ type: 'session', state }),
       // The decoder gives each diff's data its own buffer, so it can be transferred.
-      diff: ({ type: _, ...diff }) => post({ type: 'diff', diff }, [diff.data.buffer]),
+      diff: ({ type: _, ...diff }, held) => post(held.length === 0 ? { type: 'diff', diff } : { type: 'diff', diff, acks: held }, [diff.data.buffer]),
+      echoAcks: (acks) => post({ type: 'echoAcks', acks }),
       modes: (modes) => post({ type: 'modes', modes }),
       notice: (notice) => post({ type: 'notice', notice }),
       clipboard: (text) => post({ type: 'clipboard', text }),
