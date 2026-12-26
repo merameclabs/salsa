@@ -221,3 +221,21 @@ test('sharp is when the picture reached its settled quality and stayed', () => {
   assert.equal(sharpAt([{ t: 100, psnr: 99 }, { t: 200, psnr: 99 }], 150), 0);
   assert.equal(sharpAt([], 0), null);
 });
+
+test('a screen has stood still once its captures are the same picture in a row', async () => {
+  const { sameRun } = await import('./frames.mjs');
+  const shot = (v) => ({ data: Buffer.from([v, v, v, 7]) });
+  // The passing picture twice, a picture in between, then the final one three times.
+  let run = [];
+  const lengths = [];
+  for (const [v, at] of [[1, 100], [1, 200], [2, 300], [3, 400], [3, 500], [3, 600]]) {
+    run = sameRun(run, shot(v), at);
+    lengths.push(run.length);
+  }
+  assert.deepEqual(lengths, [1, 2, 1, 1, 2, 3]);
+  // The run's first capture is the picture the screen stood still at, and when.
+  assert.equal(run[0].at, 400);
+  assert.equal(run[0].picture.data[0], 3);
+  // A capture of another size is another picture.
+  assert.equal(sameRun(run, { data: Buffer.from([3, 3, 3]) }, 700).length, 1);
+});

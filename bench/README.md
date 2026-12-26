@@ -361,6 +361,19 @@ round trip in both products, and an
 SSH session's outage is its desktop's (the same transport), so it is run once, for whether the
 same shell is there afterwards.
 
+- **Time to sharp is held to the target's screen once it stands still.** After the video's
+  window is removed the target's own screen goes on changing: its panel keeps the window's
+  button for about half a second. Captured every 100 ms on an idle bench (both desktops), the
+  framebuffer was 25.3 dB from its final picture until about 500 ms after the removal, and was
+  the final picture from about 620 ms on. A reference taken 250 ms after the removal, as it
+  was, is that passing picture: a product was then sharp only if its page showed the passing
+  picture three shots in a row before the target left it, and a page that went straight to
+  the final picture was never sharp against it. So `measure.mjs` (`sharpness`) keeps the
+  page's shots from the removal on, captures the target's framebuffer beside each, and takes as
+  the reference the first capture that the two after it equal byte for byte (`frames.mjs`,
+  `sameRun`); the shots are judged against it, and the time is still counted from the removal.
+  The 45 dB and the waits are as they were. Each try's `reference_ms` (`outcomes.sharp`) says
+  when the target stood still.
 - **CPU is each thread's run time,** not `/proc/PID/stat`'s ticks: `bench/run`'s `snapshot`
   reads `/proc/PID/task/TID/schedstat` (nanoseconds the scheduler gave the thread) for every
   thread of a tree, and `configs.cpu_between` sums what each grew by between two snapshots. A
