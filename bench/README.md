@@ -6,10 +6,10 @@ browser, and between the browser and the two products a network link that is sha
 packets. It is made so that anyone can run it again and get the numbers for themselves.
 
 `bench/run smoke` shows that it stands (all six sessions come to a real picture, behind any
-profile of the link); `bench/run measure` takes the measures and writes one results file; and
+profile of the link); `bench/run measure` takes the measures and writes one results file;
 `bench/run report` turns a results file into the tables of
-[docs/reports/bench.md](../docs/reports/bench.md), which says what each indicator is. The
-side-by-side videos are not here yet.
+[docs/reports/bench.md](../docs/reports/bench.md), which says what each indicator is; and
+`bench/run video` records the side-by-side videos.
 
 ```sh
 nix develop -c just release                      # Salsa's release binary, from this checkout
@@ -20,6 +20,7 @@ nix develop .#bench -c bench/run link --verify   # what each profile really deli
 nix develop .#bench -c bench/run measure --quick # two profiles, fewer of everything: about 10 min
 nix develop .#bench -c bench/run measure --out bench/results/latest.json   # the whole matrix
 nix develop .#bench -c bench/run report --readme # the docs' tables, from bench/results/latest.json
+nix develop .#bench -c bench/run video --out DIR # the side-by-side videos, one pair a profile
 nix develop .#bench -c bench/run down            # stops all of it
 ```
 
