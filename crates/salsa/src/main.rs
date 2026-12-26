@@ -33,6 +33,9 @@ mod recording;
 mod sandbox;
 mod store;
 
+/// How long a thread of the edge's blocking pool waits for its next call before it ends.
+const BLOCKING_KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// The version this binary says it is: a published build's own (`SALSA_VERSION`, which
 /// `tools/container/publish version` gives image.yml's), else the workspace's.
 const VERSION: &str = match option_env!("SALSA_VERSION") {
@@ -1516,6 +1519,11 @@ fn run_edge(args: EdgeArgs, fds: &[std::os::fd::OwnedFd]) -> Result<()> {
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
+        // The store's calls run on the blocking pool, a few a second on an idle server and
+        // now and then two at once: with tokio's ten seconds, the pool's second and third
+        // threads ended and were started again a few times a minute for as long as the server
+        // ran.
+        .thread_keep_alive(BLOCKING_KEEP_ALIVE)
         .enable_all()
         .build()?;
     runtime.block_on(async {
