@@ -2,15 +2,18 @@
 // page asks for `pack: zstd`, and the edge sends a codec payload that repeats itself (RDP's
 // ClearCodec, Planar, Progressive, Alpha and uncompressed) as the next bytes of one zstd stream for
 // the attachment, flushed at each message. The display worker unpacks each as it comes, before
-// anything else sees the stream, with a decoder that lives as long as the attachment.
+// anything else sees the stream, with a decoder that lives as long as the attachment: the codecs'
+// WebAssembly's (`crates/salsa-codecs/src/unpack.rs`), which every payload a `Packed` carries
+// needs anyway. A full-screen update comes as hundreds of messages, and a JavaScript decoder
+// spent longer unpacking them than the codecs did decoding them, the opener's first frame most
+// of all.
 //
 // The edge is trusted, but what it packed came from a target: the stream's window is held to
 // 1 MiB (the edge's is 256 KiB), a `Packed` must give exactly one whole message of at most
 // `MAX_MESSAGE` there and then, and anything else breaks the stream.
 
-import { Decompress } from 'fzstd';
-
 import { DisplayMsgType, decodeDisplay } from '../swp/index.ts';
+import { Unpack } from './codecs/salsa_codecs.js';
 import { MAGIC, MAX_WINDOW, descriptorWindow } from './zstd.ts';
 
 /** The largest message a `Packed` may carry: channel 16's reassembly limit. */
@@ -38,11 +41,10 @@ export function streamWindow(data: Uint8Array): number | null {
   return descriptorWindow(data[5]!);
 }
 
-/** One attachment's stream. */
+/** One attachment's stream. The codecs' WebAssembly is loaded before its first message: a
+ * desktop attachment begins once the page knows what its display worker can do. */
 export class Unpacker {
-  #stream: Decompress | null = null;
-  #chunks: Uint8Array[] = [];
-  #size = 0;
+  #stream: Unpack | null = null;
 
   /** The message `payload` (a `Packed`) carries. Throws `UnpackError`, after which the stream
    * is no use: the attachment's display is broken. */
@@ -53,35 +55,23 @@ export class Unpacker {
       const window = streamWindow(m.data);
       if (window === null) throw new UnpackError("a stream that doesn't start with a zstd frame of its kind");
       if (window > MAX_WINDOW) throw new UnpackError(`a stream whose window is ${window} bytes`);
-      this.#stream = new Decompress((chunk) => {
-        this.#size += chunk.length;
-        if (this.#size <= MAX_MESSAGE) this.#chunks.push(chunk);
-      });
+      this.#stream = new Unpack();
     }
-    this.#chunks = [];
-    this.#size = 0;
+    let out: Uint8Array;
     try {
-      this.#stream.push(m.data);
+      // The page's own copy, not a view of the decoder's memory.
+      out = this.#stream.unpack(m.data, MAX_MESSAGE);
     } catch (e) {
       throw new UnpackError(`a stream that doesn't unpack: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (this.#size === 0) throw new UnpackError("a Packed message that isn't a whole message");
-    if (this.#size > MAX_MESSAGE) throw new UnpackError(`a Packed message of ${this.#size} bytes`);
-    // fzstd's chunks can be views of its window: the message is a copy of the page's own.
-    const out = this.#chunks.length === 1 ? this.#chunks[0]!.slice() : concat(this.#chunks, this.#size);
-    this.#chunks = [];
     // A Packed never carries another.
     if (isPacked(out)) throw new UnpackError('a Packed message inside another');
     return out;
   }
-}
 
-function concat(chunks: Uint8Array[], size: number): Uint8Array {
-  const out = new Uint8Array(size);
-  let pos = 0;
-  for (const c of chunks) {
-    out.set(c, pos);
-    pos += c.length;
+  /** The attachment is over: the stream's memory, its window, goes back to the codecs. */
+  end(): void {
+    this.#stream?.free();
+    this.#stream = null;
   }
-  return out;
 }

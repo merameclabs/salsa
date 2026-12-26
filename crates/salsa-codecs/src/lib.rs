@@ -2,7 +2,7 @@
 //! runs, compiled to WebAssembly for the page's display worker and its Progressive pool.
 //!
 //! - [`codec`] is the pure Rust core, with no `wasm-bindgen` type in it, so the native tests run
-//!   it.
+//!   it. [`unpack`] is the packed display stream's zstd, as pure.
 //! - This module is the thin `#[wasm_bindgen]` layer over it, which turns the core's errors into
 //!   `JsError`. `JsError::new` panics off wasm32, so nothing native calls it.
 //!
@@ -12,6 +12,7 @@
 use wasm_bindgen::prelude::*;
 
 pub mod codec;
+pub mod unpack;
 
 fn js(e: codec::CodecError) -> JsError {
     JsError::new(&e.0)
@@ -43,6 +44,28 @@ impl Decoders {
         payload: &[u8],
     ) -> Result<Vec<u8>, JsError> {
         self.inner.decode(codec, width, height, payload).map_err(js)
+    }
+}
+
+/// One attachment's packed display stream (`Packed`): its zstd frame, unpacked a message at a
+/// time.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Unpack {
+    inner: unpack::Unpack,
+}
+
+#[wasm_bindgen]
+impl Unpack {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Unpack {
+        Self::default()
+    }
+
+    /// The message a `Packed`'s data carries, of at most `max` bytes. An error leaves the stream
+    /// of no use.
+    pub fn unpack(&mut self, data: &[u8], max: u32) -> Result<Vec<u8>, JsError> {
+        self.inner.unpack(data, max as usize).map_err(js)
     }
 }
 

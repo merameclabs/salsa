@@ -712,6 +712,7 @@ function onNet(message: FromNet): void {
       // An attachment: every path starts again, unless it continues the display stream after a
       // resume, which keeps the passthrough state.
       attachment += 1;
+      unpacker.end();
       unpacker = new Unpacker();
       live = true;
       playing = false;

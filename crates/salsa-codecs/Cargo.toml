@@ -26,6 +26,8 @@ salsa-frame.workspace = true
 salsa-ipc.workspace = true
 salsa-proto.workspace = true
 sha2.workspace = true
+# The edge's packer's, which the tests pack streams with for `unpack`.
+zstd.workspace = true
 
 [lints]
 workspace = true
