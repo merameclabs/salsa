@@ -303,7 +303,9 @@ Chromium from `web/node_modules`, headless, in the browser's namespace.
 - **Pictures** are DevTools' screencast of the page (`Screencast`: JPEG, every frame, each with
   its time), read by `frames.mjs`, which knows nothing of either product: how much of a region
   changed, when a first picture or a key's picture arrived, and whether a region shows a real
-  picture.
+  picture. The screencast costs the browser CPU, and more for the larger page, so it is stopped
+  for the one piece of work whose browser CPU is recorded and whose pictures nothing reads: the
+  typing.
 - **A real picture, not "connected"** (`frames.mjs`, `realPicture`): a terminal must show its
   prompt's glyphs on its background; a desktop must have at least 5 % of its region off its
   commonest colour and at least 12 colours, which a black or one-colour screen has not.

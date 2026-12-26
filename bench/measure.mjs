@@ -549,7 +549,16 @@ async function block(context, profile, protocol, product, repeat) {
       });
       await step('typing', async () => {
         await surface(s, 'type');
-        await work(s, profile, 'typing', plan.seconds.typing, typing(s));
+        // Nothing reads the page's pictures while it is typed in, so none are taken: the
+        // browser's CPU here is the page's, not also the rig's capture of it (a JPEG of the
+        // whole page a frame, and Salsa's page is the larger: bench/rig.mjs's pageSizes).
+        await s.cast.stop();
+        try {
+          await work(s, profile, 'typing', plan.seconds.typing, typing(s));
+        } finally {
+          await s.cast.start();
+          await sleep(300);
+        }
       });
       if (plan.seconds.scroll) await step('scroll', async () => {
         await surface(s, 'scroll');

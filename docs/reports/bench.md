@@ -88,7 +88,9 @@ Guacamole leads, the page says so, in a list of its own.
 - **It is one machine.** The browser, both products and the desktops share its cores, and all
   video is decoded in software in a headless browser. The page says how busy the machine was.
 - **The pictures are read from DevTools' screencast,** which gives at most about 60 frames a
-  second and has a cost of its own: the same for both products.
+  second and has a cost of its own, in the browser's CPU: a JPEG of the whole page a frame, and
+  Salsa's page is the larger, since its session is a box inside its app. Typing is measured with
+  no screencast, since nothing reads its pictures. The video's browser CPU includes it, for both.
 - **A session that failed under its work has no number for it,** and is listed.
 - **A frame's age is less the target's own delay** in showing it, which is measured before each
   watch (by dumping the target's screen) to within a frame's time or so.
