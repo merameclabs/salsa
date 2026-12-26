@@ -526,12 +526,90 @@ fn sandbox(session: &str, ipc: InheritedIpc) -> bool {
 
 /// Sends queued messages to the edge until the queue closes or the edge goes away.
 pub(crate) fn ipc_writer(ipc: InheritedIpc, out: std::sync::mpsc::Receiver<FromAdapter>) {
-    while let Ok(message) = out.recv() {
+    let mut next = out.recv().ok();
+    while let Some(message) = next.take() {
+        // The display batches that queued behind this one go with it, and those of a frame
+        // still being drawn that come within a moment.
+        let (message, after) = gather(message, &out, HOLD);
         if let Err(e) = ipc.send(&message) {
             tracing::debug!("IPC send failed: {e}");
             break;
         }
+        next = after.or_else(|| out.recv().ok());
     }
+}
+
+/// How long a display batch that ends in the middle of a frame's drawing waits for more of the
+/// frame, and the bytes from which it doesn't wait.
+const HOLD: Duration = Duration::from_millis(4);
+const HOLD_BYTES: usize = 64 * 1024;
+
+/// Whether a display batch ends in the middle of a frame's drawing: its last message is on the
+/// display channel and draws (a `Codec` or its part, a fill, a copy, a cache's) or begins a
+/// frame. Nobody shows a frame before its `FrameEnd`.
+fn drawing(batch: &[ipc::DisplayOut]) -> bool {
+    use salsa_proto::display::msg_type as ty;
+    batch.last().is_some_and(|m| {
+        m.channel == salsa_proto::channel::DISPLAY
+            && matches!(
+                salsa_proto::varint::decode(&m.message).map(|(ty, _)| ty),
+                Ok(ty::CODEC
+                    | ty::CODEC_PART
+                    | ty::FRAME_BEGIN
+                    | ty::SOLID_FILL
+                    | ty::SURFACE_TO_SURFACE
+                    | ty::SURFACE_TO_CACHE
+                    | ty::CACHE_TO_SURFACE)
+            )
+    })
+}
+
+/// `message`, and with a `Display` the `Display`s behind it as one batch, in their order, up to
+/// [`ipc::MAX_DISPLAY_BATCH`] bytes; and the message taken from the queue that didn't go with
+/// it, if one was. What is queued already is gathered at once. And while the batch ends in the
+/// middle of a frame's drawing ([`drawing`]) and is under [`HOLD_BYTES`], more is waited for,
+/// `hold` from the first at most: a frame's end, a pointer's shape and every message of another
+/// kind go at once.
+///
+/// An RDP host that sends a frame as a tile a PDU (xrdp: 160 tiles a frame of a dragged window,
+/// 3,700 a second, about 270 µs apart) had each tile cross to the edge, and from it to `salsa
+/// frame`, as a message of its own: a write, a read and a wake-up each, three times over.
+fn gather(
+    message: FromAdapter,
+    out: &std::sync::mpsc::Receiver<FromAdapter>,
+    hold: Duration,
+) -> (FromAdapter, Option<FromAdapter>) {
+    let FromAdapter::Display(mut batch) = message else {
+        return (message, None);
+    };
+    let size = |batch: &[ipc::DisplayOut]| batch.iter().map(|m| m.message.len()).sum::<usize>();
+    let mut bytes = size(&batch);
+    let mut after = None;
+    let until = Instant::now() + hold;
+    loop {
+        let queued = match out.try_recv() {
+            Ok(queued) => queued,
+            Err(_) if bytes < HOLD_BYTES && drawing(&batch) => {
+                let left = until.saturating_duration_since(Instant::now());
+                match out.recv_timeout(left) {
+                    Ok(queued) => queued,
+                    Err(_) => break,
+                }
+            }
+            Err(_) => break,
+        };
+        match queued {
+            FromAdapter::Display(more) if bytes + size(&more) <= ipc::MAX_DISPLAY_BATCH => {
+                bytes += size(&more);
+                batch.extend(more);
+            }
+            other => {
+                after = Some(other);
+                break;
+            }
+        }
+    }
+    (FromAdapter::Display(batch), after)
 }
 
 /// Reads the edge's messages. Keys, pastes, mouse events and focus changes go on the engine's
@@ -1723,5 +1801,109 @@ mod tests {
         assert_eq!(failure.0, FailCode::TargetUnreachable);
         assert_eq!(failure.1, "127.0.0.1:22: the SSH handshake timed out");
         assert_eq!(started.elapsed(), CONNECT_TIMEOUT);
+    }
+}
+
+#[cfg(test)]
+mod gather_tests {
+    use super::*;
+
+    fn display(n: usize, len: usize) -> FromAdapter {
+        FromAdapter::Display(
+            (0..n)
+                .map(|i| ipc::DisplayOut {
+                    channel: 16,
+                    message: vec![i as u8; len],
+                })
+                .collect(),
+        )
+    }
+
+    fn messages(m: &FromAdapter) -> Vec<usize> {
+        match m {
+            FromAdapter::Display(batch) => batch.iter().map(|m| m.message.len()).collect(),
+            _ => panic!("no Display"),
+        }
+    }
+
+    /// The display batches queued behind one go with it, in their order; a message of another
+    /// kind ends the gathering and is handed back, as is a batch that would take the whole past
+    /// the IPC's bound; an empty queue is not waited for, and another kind gathers nothing.
+    #[test]
+    fn queued_display_batches_go_as_one() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Nothing queued: the batch as it is.
+        let (one, after) = gather(display(2, 10), &rx, HOLD);
+        assert_eq!(messages(&one), [10, 10]);
+        assert!(after.is_none());
+        // Three queued, then a login, then one more.
+        for m in [display(1, 5), display(2, 6), display(1, 7)] {
+            tx.send(m).unwrap();
+        }
+        tx.send(FromAdapter::Logon { complete: true }).unwrap();
+        tx.send(display(1, 8)).unwrap();
+        let (all, after) = gather(display(1, 4), &rx, HOLD);
+        assert_eq!(messages(&all), [4, 5, 6, 6, 7]);
+        assert!(matches!(after, Some(FromAdapter::Logon { complete: true })));
+        // Another kind gathers nothing: the batch behind it stays queued.
+        let (logon, none) = gather(after.unwrap(), &rx, HOLD);
+        assert!(matches!(logon, FromAdapter::Logon { .. }) && none.is_none());
+        let (last, after) = gather(rx.recv().unwrap(), &rx, HOLD);
+        assert_eq!(messages(&last), [8]);
+        assert!(after.is_none());
+        // The bound: a batch that would pass it is the next message.
+        tx.send(display(1, ipc::MAX_DISPLAY_BATCH - 10)).unwrap();
+        tx.send(display(1, 3)).unwrap();
+        let (first, after) = gather(display(1, 20), &rx, HOLD);
+        assert_eq!(messages(&first), [20]);
+        let (big, after) = gather(after.unwrap(), &rx, HOLD);
+        assert_eq!(messages(&big), [ipc::MAX_DISPLAY_BATCH - 10, 3]);
+        assert!(after.is_none());
+    }
+
+    fn message(ty: u8) -> FromAdapter {
+        FromAdapter::Display(vec![ipc::DisplayOut {
+            channel: salsa_proto::channel::DISPLAY,
+            message: vec![ty, 1, 2],
+        }])
+    }
+
+    /// A batch that ends in the middle of a frame's drawing waits a moment for more of the
+    /// frame, and goes at its `FrameEnd`; with no more coming it goes when the moment is over;
+    /// and a batch that ends a frame, or is a pointer's shape, waits for nothing.
+    #[test]
+    fn a_frame_still_being_drawn_waits_a_moment_for_its_end() {
+        use salsa_proto::display::msg_type as ty;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let later = tx.clone();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            later.send(message(ty::CODEC as u8)).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            later.send(message(ty::FRAME_END as u8)).unwrap();
+        });
+        let started = Instant::now();
+        let (frame, after) = gather(message(ty::FRAME_BEGIN as u8), &rx, Duration::from_secs(5));
+        sender.join().unwrap();
+        assert_eq!(messages(&frame).len(), 3, "the frame whole");
+        assert!(after.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "gone at its end"
+        );
+        // No more comes: gone when the moment is over, and not before.
+        let started = Instant::now();
+        let (alone, _) = gather(message(ty::CODEC as u8), &rx, Duration::from_millis(30));
+        assert_eq!(messages(&alone).len(), 1);
+        assert!(started.elapsed() >= Duration::from_millis(30));
+        // A frame's end and a pointer's shape wait for nothing.
+        let started = Instant::now();
+        gather(message(ty::FRAME_END as u8), &rx, Duration::from_secs(5));
+        let cursor = FromAdapter::Display(vec![ipc::DisplayOut {
+            channel: salsa_proto::channel::CURSOR,
+            message: vec![ty::CODEC as u8, 1],
+        }]);
+        gather(cursor, &rx, Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }
