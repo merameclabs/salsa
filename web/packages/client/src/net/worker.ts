@@ -31,8 +31,30 @@ const audio = new AudioPipe({
 });
 
 function toDisplay(message: FromNet, transfer: Transferable[] = []): void {
+  // In order: the display messages that came before it go first.
+  flushDisplay();
   if (message.type === 'begin') attachments += 1;
   display?.postMessage(message, transfer);
+}
+
+/** The display messages the connection has given since the last post. One read of the link
+ * gives many (a full-screen update is hundreds of codec payloads), and the display worker gets
+ * them as one message, in one task: a task each cost it more than some of them took to draw. */
+let displayed: Uint8Array[] = [];
+
+/** A display-channel message's payload, in its own buffer: posted once the read that gave it
+ * has given the rest of its messages. */
+function displayMessage(payload: Uint8Array): void {
+  if (displayed.length === 0) queueMicrotask(flushDisplay);
+  displayed.push(payload);
+}
+
+function flushDisplay(): void {
+  if (displayed.length === 0) return;
+  const payloads = displayed;
+  displayed = [];
+  const message: FromNet = { type: 'messages', payloads };
+  display?.postMessage(message, payloads.map((p) => p.buffer));
 }
 
 function post(message: FromWorker, transfer: Transferable[] = []): void {
@@ -87,7 +109,7 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
             : { type: 'end' },
         );
       },
-      display: (payload) => toDisplay({ type: 'message', payload }, [payload.buffer]),
+      display: displayMessage,
       video: (payload) => toDisplay({ type: 'video', payload }, [payload.buffer]),
       cursor: (cursor) => post({ type: 'cursor', cursor }),
       cursorPosition: (x, y) => post({ type: 'cursorPosition', x, y }),

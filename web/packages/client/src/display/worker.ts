@@ -740,11 +740,18 @@ function onNet(message: FromNet): void {
         invalid(`a video message that doesn't decode: ${e.code}`);
       }
       return;
-    case 'message':
-      break;
+    case 'messages':
+      // What one read of the link gave: each as it came, in this one task. The steps they queue
+      // (a codec's upload, a frame's present) run after the last, so of two frames that came
+      // together only the second is presented.
+      for (const payload of message.payloads) onMessage(payload);
+      return;
   }
+}
+
+/** One display-channel payload of the attachment, as the net worker gave it. */
+function onMessage(payload: Uint8Array): void {
   if (broken) return;
-  let payload = message.payload;
   // Unpacked as it comes, whatever happens to it next, so that the stream stays whole.
   if (isPacked(payload)) {
     try {
