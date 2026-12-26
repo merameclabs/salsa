@@ -4117,8 +4117,10 @@ pub(crate) mod tests {
             let answer: Value = serde_json::from_str(&reply).unwrap();
             assert_eq!(
                 answer.as_object().unwrap().keys().collect::<Vec<_>>(),
-                ["code", "expires_at"]
+                ["code", "expires_at", "ticket"]
             );
+            // No key came with the launch: nothing was redeemed, and the code is still good.
+            assert!(answer["ticket"].is_null(), "{reply}");
             let code = code_of(&reply);
             assert_eq!(code.len(), 43);
             let key = jwk();
