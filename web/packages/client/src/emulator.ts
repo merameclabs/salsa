@@ -19,7 +19,7 @@
 // `buildWasmConfig`, `renderCellBackground`, `renderCellText`, `linkDetector`, `scrollbarOpacity` and
 // the selection's `updateAutoScroll` are private, pinned to 0.4.0; a rename throws.
 
-import { CellFlags, Ghostty, type CanvasRenderer, type GhosttyCell, type Terminal } from 'ghostty-web';
+import { CellFlags, Ghostty, type CanvasRenderer, type GhosttyCell, type GhosttyTerminal, type Terminal } from 'ghostty-web';
 
 /** The bytes every new emulator is written first: grapheme clustering (mode 2027) off. */
 export const EMULATOR_INIT = '\x1b[?2027l';
@@ -235,6 +235,37 @@ export function ownRenderLoop(terminal: Terminal, due: () => void): () => void {
     const { renderer, wasmTerm } = terminal;
     if (t.isDisposed || !t.isOpen || renderer === undefined || wasmTerm === undefined) return;
     renderer.render(wasmTerm, false, terminal.getViewportY(), terminal, t.scrollbarOpacity);
+  };
+}
+
+/**
+ * One read of `wasm`'s viewport for everything a frame's work reads of it. ghostty-web's
+ * `getViewport` copies every cell of the screen out of the WebAssembly memory and into its
+ * objects at each call, and its `getLine`, which the renderer calls for the cursor's row and for
+ * each row that changed, calls it for the whole screen each time: a key's echo read the screen
+ * three or four times over, and a screen that scrolled once for every row. Nothing writes to
+ * the terminal while a frame's work runs, so every read within the returned function's `work`
+ * after the first gets what the first read; outside it, each call reads, as before.
+ */
+export function oneViewportRead(wasm: Pick<GhosttyTerminal, 'getViewport'>): <T>(work: () => T) => T {
+  const read = wasm.getViewport.bind(wasm);
+  let held = false;
+  let cells: GhosttyCell[] | null = null;
+  wasm.getViewport = () => {
+    if (!held) return read();
+    cells ??= read();
+    return cells;
+  };
+  return (work) => {
+    // A frame's work within a frame's work shares the outer one's read.
+    if (held) return work();
+    held = true;
+    try {
+      return work();
+    } finally {
+      held = false;
+      cells = null;
+    }
   };
 }
 
