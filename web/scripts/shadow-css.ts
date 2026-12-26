@@ -8,6 +8,15 @@
 // one whose minified text has one (lightningcss escapes a control character as `\1 `), which the
 // template literal would read as its own escape.
 
+//
+// A style of an element that only the app's own page shows (the agent's, the lists': ui.ts,
+// agent.ts, targets.ts, recordings.ts) also loses each fallback of a property that page defines:
+// `var(--salsa-space-4, 1rem)` is `var(--salsa-space-4)` where the app's design tokens
+// (app/src/ds/tokens.css) give `--salsa-space-4` on `:root`, in either theme, so the fallback is
+// what an embedder's page without the tokens gets and the app's never does. 0.2 kB of app_js_kb,
+// gzipped. The iframe page, which a host page themes, shows none of those elements, and the
+// session elements' style (index.ts) keeps every fallback.
+
 import { transform } from 'lightningcss';
 import path from 'node:path';
 import type { Plugin } from 'vite';
@@ -29,11 +38,53 @@ function literal(text: string): boolean {
   return !/\$\{|[\\`]/.test(text);
 }
 
-/** `code` with each `.replaceSync(`…`)` style minified, and how many there were. */
-export function withStylesMinified(code: string, where: string): { code: string; styles: number } {
+/** The custom properties `css` declares in a rule whose selectors include `:root`: what every
+ * element of a page with that style sheet inherits, whatever its theme. `css` is flat rules. */
+export function rootProperties(css: string): Set<string> {
+  const found = new Set<string>();
+  for (const [, selectors, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!selectors!.split(',').some((selector) => selector.trim() === ':root')) continue;
+    for (const [, name] of body!.matchAll(/(--[a-z0-9-]+)\s*:/g)) found.add(name!);
+  }
+  return found;
+}
+
+/** `css` with each `var(--name, fallback)` whose `--name` is in `defined` written `var(--name)`:
+ * the fallback (another `var()`, perhaps) is never used where the property is always defined. */
+export function withoutFallbacks(css: string, defined: ReadonlySet<string>): string {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const start = css.indexOf('var(', at);
+    if (start < 0) return out + css.slice(at);
+    // To the call's own closing parenthesis, and its first comma outside any inner call.
+    let end = start + 4;
+    let comma = -1;
+    for (let depth = 1; depth > 0 && end < css.length; end++) {
+      const c = css[end];
+      if (c === '(') depth += 1;
+      else if (c === ')') depth -= 1;
+      else if (c === ',' && depth === 1 && comma < 0) comma = end;
+    }
+    const name = css.slice(start + 4, comma < 0 ? end - 1 : comma).trim();
+    if (comma >= 0 && defined.has(name)) {
+      out += `${css.slice(at, start)}var(${name})`;
+      at = end;
+    } else {
+      // Left as it is; a `var()` inside its fallback is read in its turn.
+      out += css.slice(at, start + 4);
+      at = start + 4;
+    }
+  }
+}
+
+/** `code` with each `.replaceSync(`…`)` style minified, and how many there were; with `defined`,
+ * each without its fallbacks of those properties first. */
+export function withStylesMinified(code: string, where: string, defined: ReadonlySet<string> | null = null): { code: string; styles: number } {
   let styles = 0;
-  const out = code.replace(STYLE, (call, css: string) => {
-    if (!literal(css)) return call;
+  const out = code.replace(STYLE, (call, written: string) => {
+    if (!literal(written)) return call;
+    const css = defined === null ? written : withoutFallbacks(written, defined);
     const min = minifyCss(css, where);
     if (!literal(min)) return call;
     styles += 1;
@@ -42,10 +93,12 @@ export function withStylesMinified(code: string, where: string): { code: string;
   return { code: out, styles };
 }
 
-/** The Vite plugin: applies `withStylesMinified` to @salsa/elements' sources. A build that found no
+/** The Vite plugin: applies `withStylesMinified` to @salsa/elements' sources; with `page`, to the
+ * modules it names (`only`, by file name) without their fallbacks of the properties the page
+ * defines. A build that found no
  * style fails: the elements write them some other way now, and they'd be bundled whole again with
  * nothing said. */
-export function shadowStylesMinified(): Plugin {
+export function shadowStylesMinified(page: { readonly defined: ReadonlySet<string>; readonly only: readonly string[] } | null = null): Plugin {
   const dir = `${path.sep}packages${path.sep}elements${path.sep}src${path.sep}`;
   let styles = 0;
   return {
@@ -57,7 +110,9 @@ export function shadowStylesMinified(): Plugin {
     transform(code, id) {
       const file = id.split('?')[0]!;
       if (!file.includes(dir) || !file.endsWith('.ts')) return null;
-      const out = withStylesMinified(code, path.relative(process.cwd(), file));
+      // `page`: the properties a page defines, for the modules of the elements only it shows.
+      const defined = page !== null && page.only.includes(path.basename(file)) ? page.defined : null;
+      const out = withStylesMinified(code, path.relative(process.cwd(), file), defined);
       if (out.styles === 0) return null;
       styles += out.styles;
       return { code: out.code, map: null };

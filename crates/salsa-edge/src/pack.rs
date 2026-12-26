@@ -26,13 +26,17 @@ use salsa_proto::message;
 /// zstd's level: its default, which packs a desktop's stream about as well as 6 does for half
 /// the time (the fixtures: 334 against 330 KB of 709).
 const LEVEL: i32 = 3;
-/// The stream's window, 256 KiB: what the browser keeps of it. The fixtures pack within 0.3 % of
-/// a 4 MiB window's size, and the browser's decoder copies its window at each message, so a
-/// larger one only costs it time.
+/// The stream's window, 256 KiB: what the browser keeps of it, in its codecs' memory. The
+/// fixtures pack within 0.3 % of a 4 MiB window's size, so a larger one buys nothing. (The
+/// browser's decoder, `salsa-codecs`'s `unpack.rs`, moves its window once per window written,
+/// not at each message as the JavaScript one before it did: a larger window would no longer cost
+/// it time, only memory, up to the 1 MiB it accepts.)
 pub(crate) const WINDOW_LOG: u32 = 18;
 
-/// The fewest bytes the stream's first `Packed` carries: the browser's decoder (fzstd) reads a
-/// frame's header only once it holds 18 bytes, a header's most, and gives nothing before.
+/// The fewest bytes the stream's first `Packed` carries: 18, a frame header's most. A page built
+/// before the browser unpacked in its codecs' WebAssembly reads a frame's header only once it
+/// holds that many (its JavaScript decoder's rule) and gives nothing before; today's reads the
+/// header and the blocks of whatever a `Packed` holds.
 pub(crate) const FIRST_DATA: usize = 18;
 
 /// One attachment's zstd stream.

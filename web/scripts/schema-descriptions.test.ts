@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import { build } from '../app/src/admin/schema-form.ts';
 import { PreferencesSchema, TargetSettingsSchema } from '../packages/api/src/api.ts';
-import { apiSchemasWithoutDescriptions, apiWithoutDescriptions, withoutDescriptions } from './schema-descriptions.ts';
+import { FORM_SKIPS, apiSchemasWithoutDescriptions, apiWithoutDescriptions, withoutDescriptions, withoutFormChecks, withoutFormSkips } from './schema-descriptions.ts';
 
 test('a schema loses its descriptions, and its subschemas theirs, wherever a schema can be', () => {
   const schema = {
@@ -33,6 +33,78 @@ test('a schema loses its descriptions, and its subschemas theirs, wherever a sch
     },
     $defs: { B: { type: 'string', not: { const: '' } } },
   });
+});
+
+test("the rules a form doesn't read go from a schema and its subschemas, and a property of a rule's name stays", () => {
+  const schema = {
+    type: 'object',
+    required: ['pattern'],
+    properties: {
+      pattern: { type: 'string', pattern: '^a', minLength: 1, maxLength: 9, not: { const: '' }, writeOnly: true, default: 'a' },
+      port: { type: 'integer', minimum: 1, maximum: 65535 },
+      list: { type: 'array', minItems: 1, maxItems: 4, uniqueItems: true, items: { type: 'string', pattern: 'b', enum: ['maximum'] } },
+    },
+    $defs: { D: { oneOf: [{ type: 'string', maxLength: 3 }, { const: 'minimum' }] } },
+    default: { pattern: 'a value, not a schema' },
+  };
+  assert.deepEqual(withoutFormSkips(schema), {
+    type: 'object',
+    required: ['pattern'],
+    properties: {
+      pattern: { type: 'string', default: 'a' },
+      port: { type: 'integer' },
+      list: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['maximum'] } },
+    },
+    $defs: { D: { oneOf: [{ type: 'string' }, { const: 'minimum' }] } },
+    default: { pattern: 'a value, not a schema' },
+  });
+});
+
+test('what a form only checks goes once the build has checked it: required, and a closed object', () => {
+  const schema = {
+    type: 'object',
+    required: ['required', 'open'],
+    additionalProperties: false,
+    properties: {
+      required: { type: 'object', required: ['a'], additionalProperties: false, properties: { a: { type: 'string' } } },
+      open: { type: 'object', additionalProperties: { type: 'string' } },
+    },
+    default: { required: ['a value, not a schema'], additionalProperties: false },
+  };
+  assert.deepEqual(withoutFormChecks(schema), {
+    type: 'object',
+    properties: {
+      required: { type: 'object', properties: { a: { type: 'string' } } },
+      open: { type: 'object', additionalProperties: { type: 'string' } },
+    },
+    default: { required: ['a value, not a schema'], additionalProperties: false },
+  });
+});
+
+test("the settings' schema is checked whole by the form's model before the build leaves its checks' keywords out", () => {
+  const file = path.join(import.meta.dirname, '..', 'packages', 'api', 'src', 'api.ts');
+  const code = readFileSync(file, 'utf8');
+  const constant = (text: string, name: string): Record<string, unknown> =>
+    JSON.parse(new RegExp(`^export const ${name} = (.+) as const;$`, 'm').exec(text)![1]!) as Record<string, unknown>;
+  let seen: unknown = null;
+  const out = apiWithoutDescriptions(code, (settings) => {
+    seen = settings;
+    build(settings, false);
+  });
+  // The model saw the whole schema, less its descriptions.
+  assert.deepEqual(seen, withoutDescriptions(constant(code, 'TargetSettingsSchema')));
+  const bundled = constant(out, 'TargetSettingsSchema');
+  assert.deepEqual(bundled, withoutFormChecks(withoutFormSkips(withoutDescriptions(constant(code, 'TargetSettingsSchema')))));
+  assert.doesNotMatch(JSON.stringify(bundled), /"required":\[|"additionalProperties":false/);
+  // Told so, the bundle's model draws the same form of it; not told, it refuses it.
+  assert.deepEqual(build(bundled, true), build(TargetSettingsSchema));
+  assert.throws(() => build(bundled, false), /takes additional properties/);
+  // The preferences' schema is as without the check.
+  assert.deepEqual(constant(out, 'PreferencesSchema'), constant(apiWithoutDescriptions(code), 'PreferencesSchema'));
+  // A settings schema the form can't draw fails the build, with the model's words.
+  const open = code.replace(/^(export const TargetSettingsSchema = \{)/m, '$1"additionalProperties": true, ');
+  assert.notEqual(open, code);
+  assert.throws(() => apiWithoutDescriptions(open, (settings) => void build(settings, false)), /schema-form: /);
 });
 
 test('a property named description stays, and so does a value that holds one', () => {
@@ -93,8 +165,15 @@ test("@salsa/api's own module: every constant is found, none keeps a description
   assert.equal(described(before.get('TargetSettingsSchema')), true);
   for (const [name, schema] of after) {
     assert.equal(described(schema), false, `${name} keeps a description`);
-    assert.deepEqual(schema, withoutDescriptions(before.get(name)), name);
+    // The settings' also lose the rules their form doesn't read; the others are otherwise whole.
+    const plain = withoutDescriptions(before.get(name));
+    assert.deepEqual(schema, name === 'TargetSettingsSchema' ? withoutFormSkips(plain) : plain, name);
   }
+  const ruled = (value: unknown, inProperties = false): boolean =>
+    typeof value === 'object' && value !== null
+      && Object.entries(value).some(([k, v]) => (!inProperties && FORM_SKIPS.has(k)) || ruled(v, !Array.isArray(value) && !inProperties && k === 'properties'));
+  assert.equal(ruled(before.get('TargetSettingsSchema')), true);
+  assert.equal(ruled(after.get('TargetSettingsSchema')), false);
   // What the app reads of them is as it was: the form's tree (a node carries no description: a
   // field's help is the catalogue's), and the preferences' rules.
   assert.deepEqual(build(after.get('TargetSettingsSchema') as Parameters<typeof build>[0]), build(TargetSettingsSchema));

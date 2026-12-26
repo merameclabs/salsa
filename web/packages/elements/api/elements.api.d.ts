@@ -49,6 +49,45 @@ export interface SalsaTerminalElementEventMap extends SalsaElementEventMap<Termi
      * and its end. */
     'salsa-transfer': CustomEvent<TransferDetail>;
 }
+/** Salsa's design tokens, which the elements with text and controls of their own read
+ * (`<salsa-targets>`, `<salsa-recordings>`, `<salsa-confirmations>`, `<salsa-agent>`); their text
+ * takes the page's own font and colour: `PROPERTIES.tokens`. */
+declare const TOKENS: {
+    readonly bg: '--salsa-color-bg';
+    readonly surface: '--salsa-color-surface';
+    /** A field's background: when unset, `bg`. */
+    readonly sunken: '--salsa-color-sunken';
+    readonly text: '--salsa-color-text';
+    readonly textMuted: '--salsa-color-text-muted';
+    readonly border: '--salsa-color-border';
+    /** The lines between rows and around cards: when unset, `border`. */
+    readonly borderSubtle: '--salsa-color-border-subtle';
+    readonly accent: '--salsa-color-accent';
+    readonly accentText: '--salsa-color-accent-text';
+    /** Behind the person's own words in `<salsa-agent>`'s conversation. */
+    readonly accentSubtle: '--salsa-color-accent-subtle';
+    readonly danger: '--salsa-color-danger';
+    /** The words on `danger`: `<salsa-agent>`'s Stop. */
+    readonly dangerText: '--salsa-color-danger-text';
+    /** The status colours of `<salsa-agent>`: each a state's pill's words, on its `Subtle`. */
+    readonly dangerSubtle: '--salsa-color-danger-subtle';
+    readonly success: '--salsa-color-success';
+    readonly successSubtle: '--salsa-color-success-subtle';
+    readonly warning: '--salsa-color-warning';
+    readonly warningSubtle: '--salsa-color-warning-subtle';
+    readonly info: '--salsa-color-info';
+    readonly infoSubtle: '--salsa-color-info-subtle';
+    readonly focus: '--salsa-color-focus';
+    readonly fontFamilyMono: '--salsa-font-family-mono';
+    readonly fontSize1: '--salsa-font-size-1';
+    readonly space1: '--salsa-space-1';
+    readonly space2: '--salsa-space-2';
+    readonly space3: '--salsa-space-3';
+    readonly space4: '--salsa-space-4';
+    readonly radius: '--salsa-radius';
+    /** A message's and a card's corners in `<salsa-agent>`. */
+    readonly radiusLg: '--salsa-radius-lg';
+};
 /**
  * Every custom property an element reads, and what it is: the embedder's guide lists the same
  * (`checks/embed/theme.py`). Each name is written out in full here, where the check finds it.
@@ -84,45 +123,10 @@ export declare const PROPERTIES: {
         readonly brightCyan: '--salsa-terminal-bright-cyan';
         readonly brightWhite: '--salsa-terminal-bright-white';
     };
-    /** Salsa's design tokens, which the elements with text and controls of their own read
-     * (`<salsa-targets>`, `<salsa-recordings>`, `<salsa-confirmations>`, `<salsa-agent>`); their text
-     * takes the page's own font and colour. */
-    readonly tokens: {
-        readonly bg: '--salsa-color-bg';
-        readonly surface: '--salsa-color-surface';
-        /** A field's background: when unset, `bg`. */
-        readonly sunken: '--salsa-color-sunken';
-        readonly text: '--salsa-color-text';
-        readonly textMuted: '--salsa-color-text-muted';
-        readonly border: '--salsa-color-border';
-        /** The lines between rows and around cards: when unset, `border`. */
-        readonly borderSubtle: '--salsa-color-border-subtle';
-        readonly accent: '--salsa-color-accent';
-        readonly accentText: '--salsa-color-accent-text';
-        /** Behind the person's own words in `<salsa-agent>`'s conversation. */
-        readonly accentSubtle: '--salsa-color-accent-subtle';
-        readonly danger: '--salsa-color-danger';
-        /** The words on `danger`: `<salsa-agent>`'s Stop. */
-        readonly dangerText: '--salsa-color-danger-text';
-        /** The status colours of `<salsa-agent>`: each a state's pill's words, on its `Subtle`. */
-        readonly dangerSubtle: '--salsa-color-danger-subtle';
-        readonly success: '--salsa-color-success';
-        readonly successSubtle: '--salsa-color-success-subtle';
-        readonly warning: '--salsa-color-warning';
-        readonly warningSubtle: '--salsa-color-warning-subtle';
-        readonly info: '--salsa-color-info';
-        readonly infoSubtle: '--salsa-color-info-subtle';
-        readonly focus: '--salsa-color-focus';
-        readonly fontFamilyMono: '--salsa-font-family-mono';
-        readonly fontSize1: '--salsa-font-size-1';
-        readonly space1: '--salsa-space-1';
-        readonly space2: '--salsa-space-2';
-        readonly space3: '--salsa-space-3';
-        readonly space4: '--salsa-space-4';
-        readonly radius: '--salsa-radius';
-        /** A message's and a card's corners in `<salsa-agent>`. */
-        readonly radiusLg: '--salsa-radius-lg';
-    };
+    /** Salsa's design tokens (`TOKENS`, above): a table for a host page's own code, which the
+     * elements never read. A build that defines `__SALSA_ELEMENTS_HOST__` false (Salsa's app's,
+     * whose pages read none of it) leaves it out. */
+    readonly tokens: typeof TOKENS;
 };
 /** What both elements share: the attributes, the ticket source, the session and its events. */
 declare abstract class SalsaElement extends HTMLElement {

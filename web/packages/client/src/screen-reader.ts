@@ -1,4 +1,4 @@
-// Screen-reader mode, toggled by the user and remembered in localStorage.
+// Screen-reader mode, which the session's host turns on and off (and remembers, if it does).
 //
 // - A visually hidden mirror lists the terminal's rows (`role="list"`), rewritten after diffs at
 //   most every 100 ms, so a screen reader's browse or review mode can read them line by line.
@@ -20,8 +20,6 @@ export const TYPED_MS = 5000;
 export const LIVE_KEEP = 50;
 /** The mirror's rows are rewritten at most this often, and an announcement waits this long. */
 export const UPDATE_MS = 100;
-/** `localStorage`'s key, and its value while the mode is on. */
-export const STORAGE_KEY = 'salsa.screenReader';
 
 /** What the announcer reads from the emulator. */
 export interface ReaderSource {
@@ -108,10 +106,8 @@ export class Announcer {
   }
 }
 
-/** The DOM: the toggle, the live region, the mirror, and the canvas's `aria-hidden`. With no
- * toggle (an embedder's session), the host sets `on`, and nothing is remembered. */
+/** The DOM: the live region, the mirror, and the canvas's `aria-hidden`. The host sets `on`. */
 export class ScreenReader {
-  readonly #toggle: HTMLButtonElement | null;
   readonly #live: HTMLElement;
   readonly #mirror: HTMLElement;
   readonly #source: () => ReaderSource | null;
@@ -123,26 +119,15 @@ export class ScreenReader {
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    toggle: HTMLButtonElement | null,
     live: HTMLElement,
     mirror: HTMLElement,
     source: () => ReaderSource | null,
     canvas: () => HTMLCanvasElement | null,
   ) {
-    this.#toggle = toggle;
     this.#live = live;
     this.#mirror = mirror;
     this.#source = source;
     this.#canvas = canvas;
-    if (toggle === null) return;
-    toggle.addEventListener('click', () => this.#set(!this.#on, true));
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem(STORAGE_KEY);
-    } catch {
-      // Storage refused: the mode starts off.
-    }
-    this.#set(stored === 'on', false);
   }
 
   /** Whether the mode is on. */
@@ -150,22 +135,13 @@ export class ScreenReader {
     return this.#on;
   }
 
-  /** The host's switch (no toggle): not remembered. */
+  /** The host's switch. */
   set on(on: boolean) {
-    if (on !== this.#on) this.#set(on, false);
+    if (on !== this.#on) this.#set(on);
   }
 
-  #set(on: boolean, remember: boolean): void {
+  #set(on: boolean): void {
     this.#on = on;
-    this.#toggle?.setAttribute('aria-pressed', String(on));
-    if (remember) {
-      try {
-        if (on) localStorage.setItem(STORAGE_KEY, 'on');
-        else localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        // Not remembered.
-      }
-    }
     clearTimeout(this.#mirrorTimer);
     clearTimeout(this.#flushTimer);
     this.#mirrorTimer = undefined;

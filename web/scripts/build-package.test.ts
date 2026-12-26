@@ -10,6 +10,7 @@ import {
   asBundled,
   ENCODER_METHODS,
   LOADER_LEFT_OUT,
+  OUT_OF_TURN,
   SHORT_PROPERTIES,
   LEFT_OUT_METHODS,
   OPTIONS_LEFT_OUT,
@@ -19,6 +20,7 @@ import {
   withoutEmbeddedWasm,
   withoutEnumNames,
   withoutKeyEncoding,
+  withoutLeftOutWords,
   withoutLoader,
   withoutMethods,
   withoutOptionChanges,
@@ -365,4 +367,21 @@ test("the page's client carries no zstd decoder: the display worker, which has o
   const zstd = 'invalid zstd data';
   assert.ok((await clientFile('display-worker.js')).includes(zstd));
   assert.ok(!(await clientFile('salsa-client.js')).includes(zstd), 'salsa-client.js bundles fzstd (4.6 kB of app_js_kb): what of the page reads zstd?');
+});
+
+test("the app's bundle throws what ghostty-web's left-out parts throw, without the words", () => {
+  const bundled = asBundled(readFileSync(GHOSTTY, 'utf8'));
+  const out = withoutLeftOutWords(bundled);
+  for (const words of [LOADER_LEFT_OUT, WASM_CONFIG_LEFT_OUT, OPTIONS_LEFT_OUT, ...OUT_OF_TURN]) {
+    assert.ok(bundled.includes(JSON.stringify(words)));
+    assert.equal(out.includes(words), false);
+  }
+  // Each throw is where it was, and nothing else changed.
+  const thrown = (code: string): number => code.split('throw new Error(').length;
+  assert.equal(thrown(out), thrown(bundled));
+  assert.equal(out.replaceAll('new Error()', ''), bundled.replace(/new Error\("(?:Salsa's build of ghostty-web |Terminal )[^"]*"\)/g, ''));
+  // What isn't the caller's doing keeps its words.
+  for (const kept of ['Failed to get 2D rendering context', 'Failed to create terminal']) assert.ok(out.includes(kept), kept);
+  // A module without one of them is another ghostty-web than this was written for.
+  assert.throws(() => withoutLeftOutWords(bundled.replace(JSON.stringify(OPTIONS_LEFT_OUT), '"x"')), /doesn't throw/);
 });

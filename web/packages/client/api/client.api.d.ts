@@ -1562,6 +1562,10 @@ export interface Act {
 export type CursorMessage = CursorShape | CursorPosition | Act;
 export declare function encodeCursor(m: CursorMessage): Uint8Array;
 export declare function decodeCursor(payload: Uint8Array): CursorMessage;
+/** `payload` as the pointer's message it is (its position or its shape), decoded as
+ * `decodeCursor` decodes one and refused as it refuses one, or `null` for an `Act`: for a reader
+ * of the pointer alone, which needs no act's decoder (the page's player, playback.ts). */
+export declare function decodePointer(payload: Uint8Array): CursorPosition | CursorShape | null;
 
 // src/swp/display.d.ts
 export declare const DisplayMsgType: {
@@ -1727,6 +1731,10 @@ export type DisplayMessage = Epoch | CreateSurface | Codec | SurfaceToSurface | 
 export declare function encodeDisplay(m: DisplayMessage): Uint8Array;
 /** A surface or rect side: 1–`MAX_SIDE`. */
 export declare const surfaceSide: (raw: Uint8Array) => number;
+/** `bytesIn` as a `Codec`, decoded as `decodeDisplay` decodes one (and refused as it refuses
+ * one), or `null` for a message of another type: for a reader that looks at codecs alone, which
+ * needs none of the other messages' decoders (the page's player, playback.ts). */
+export declare function decodeCodec(bytesIn: Uint8Array): Codec | null;
 export declare function decodeDisplay(bytesIn: Uint8Array): DisplayMessage;
 
 // src/swp/feedback.d.ts
@@ -2182,7 +2190,6 @@ export declare function decodeVarint(buf: Uint8Array, offset?: number): [value: 
 
 // src/session.d.ts
 import { type AssetUrls } from './assets.ts';
-import { Link } from './link.ts';
 import { type PromptState, type Proxmox, type Redirect, type SessionState } from './net/protocol.ts';
 import type { TicketSource } from './net/tickets.ts';
 import { type WatchersDetail } from './watchers.ts';
@@ -2317,8 +2324,6 @@ export interface SessionEventMap<Size> {
 }
 /** The internal entry's options, under `INTERNAL` in a session's options: Salsa's page's. */
 export interface SessionInternals {
-    /** A link the page made and shares; the page drives the session (above). */
-    readonly link?: Link;
     /** Explicit asset URLs: the page's hashed ones. */
     readonly assets?: AssetUrls;
     /** A session that never connects: no net worker. A recording player's own desktop
@@ -2419,35 +2424,6 @@ export declare const ASSET_NAMES: {
 export declare function assetUrls(base?: string | URL): AssetUrls;
 /** `url`'s module, compiled once (CSP: `'wasm-unsafe-eval'`, and `connect-src` for the fetch). */
 export declare function compiledWasm(url: string): Promise<WebAssembly.Module>;
-
-// src/link.d.ts
-import type { FromWorker, ToWorker } from './net/protocol.ts';
-import { type TicketSource } from './net/tickets.ts';
-import type { TransportMode } from './net/transport.ts';
-export type LinkListener = (message: FromWorker) => void;
-export declare class Link {
-    #private;
-    /** `url` is the net worker's script URL, already through the Trusted Types policy. */
-    constructor(url: string | URL, tickets: TicketSource, name?: string);
-    /** Whether `init` was posted. */
-    get inited(): boolean;
-    /** Sets the worker up with the session's key pair, its transport choice, and where it dials ahead
-     * (the ticket source's `dialAhead`). */
-    init(keys: CryptoKeyPair, transport: TransportMode): void;
-    post(message: ToWorker, transfer?: Transferable[]): void;
-    /** Adds a listener for the worker's messages, in order; listeners run in the order added. */
-    listen(listener: LinkListener): void;
-    /** Adds work for each animation frame the link runs (`wake`), after the ring is drained. */
-    onFrame(work: (now: number) => void): void;
-    /** Asks for the next animation frame: one, however often it is asked for before it comes. */
-    wake(): void;
-    /** Ends the worker: nothing more is posted or delivered. The frame work goes on (Salsa's page
-     * ends its link in a view that connects nowhere, and its terminal is still drawn from frames). */
-    terminate(): void;
-    /** Ends the worker and the frame loop. */
-    dispose(): void;
-    get terminated(): boolean;
-}
 
 // src/watchers.d.ts
 import type { WatchersState } from './net/protocol.ts';
@@ -2650,22 +2626,9 @@ export interface GapDetail {
 export interface TerminalEventMap extends SessionEventMap<TerminalSize> {
     gap: CustomEvent<GapDetail>;
 }
-/** What Salsa's page does where an embedder's terminal does nothing. */
-export interface TerminalHooks {
-    /** The escape chord, after the `escape` event: the page moves the focus to its Close button. */
-    escape(): void;
-    /** A terminal is about to be made in the container, which must show to be measured. */
-    creating(): void;
-}
-export interface TerminalInternals extends SessionInternals {
-    readonly hooks?: Partial<TerminalHooks>;
-    /** Screen-reader mode's toggle, live region and rows. */
-    readonly reader?: {
-        toggle: HTMLButtonElement;
-        live: HTMLElement;
-        rows: HTMLElement;
-    };
-}
+/** A terminal session's internal options: the session's (the page that drove its own terminal,
+ * with its hooks and its screen-reader toggle, is gone, and its options with it). */
+export type TerminalInternals = SessionInternals;
 /** The terminal's buffer: its scrollback's lines, oldest first, then its screen's rows. */
 export interface TerminalBuffer {
     readonly length: number;
@@ -2775,7 +2738,7 @@ export interface TerminalTheme {
 // src/desktop-session.d.ts
 import { type ClipboardFormats } from './clipboard.ts';
 import type { FromDisplay } from './display/protocol.ts';
-import { type LayoutSetting, type SettingsStorage } from './keyboard.ts';
+import { type LayoutSetting } from './keyboard.ts';
 import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
 import { type KeyboardLayoutId } from './swp/index.ts';
 /** `zoom`'s values. */
@@ -2822,43 +2785,14 @@ export interface DesktopEventMap extends SessionEventMap<DesktopSize> {
     /** A member of `details` changed (not at every present). */
     details: CustomEvent<DesktopDetails>;
 }
-/** What Salsa's page does where an embedder's desktop does nothing. */
-export interface DesktopHooks {
-    /** The escape chord, after the `escape` event: the page moves the focus to its toolbar. */
-    escape(): void;
-    /** A notice of the page's own (`clipboard_to_remote`, …). */
-    notice(kind: string, action: string, detail: string | undefined): void;
-    /** The display worker presented, or showed a still: the session bar's items. */
-    presented(): void;
-    /** The egress changed. */
-    egress(): void;
-    /** A desktop resize was asked: the session bar's `display:` item. */
-    display(): void;
-    /** The clipboard's toast shows or hides (the browser refused a write). */
-    toast(show: boolean): void;
-    /** The sound's state changed: Mute and the bar's `audio:` item. */
-    audio(): void;
-}
 /** The keyboard's settings: the layout (`auto`, `translated` or one), and Cmd as Ctrl. */
 export interface KeyboardSettings {
     layout: LayoutSetting;
     cmdCtrl: boolean;
 }
-export interface DesktopInternals extends SessionInternals {
-    readonly hooks?: Partial<DesktopHooks>;
-    /** The text field's `aria-describedby`. */
-    readonly describedBy?: string;
-    /** The page's `?keyboard=`, its settings (changed in place), and the layout it detected. */
-    readonly keyboard?: {
-        query: string | null;
-        settings: KeyboardSettings;
-        detected: Promise<KeyboardLayoutId | null>;
-    };
-    /** The page's query, which may choose the egress (`?egress=`). */
-    readonly search?: string;
-    /** Where the sound's Mute is remembered. */
-    readonly storage?: SettingsStorage;
-}
+/** A desktop session's internal options: the session's (the page that drove its own desktop,
+ * with its hooks, its keyboard settings and its query's egress, is gone, and its options with it). */
+export type DesktopInternals = SessionInternals;
 /** What the desktop player (Salsa's page) takes of the display worker. */
 export interface DesktopPlayerLink {
     /** Whether it took `m`. */
@@ -2947,7 +2881,8 @@ import type { CheckpointPicture, NoCheckpoint } from '../player/checkpoint.ts';
 import type { Egress, StillReason, VideoColor } from '../swp/index.ts';
 /** The net worker → the display worker, over the port the page gave them: a new desktop
  * attachment, each display-channel (16) and video-channel (17) message's payload, and the
- * attachment's end. */
+ * attachment's end. The display channel's come as `messages`: the payloads one read of the link
+ * gave, in order, each in its own buffer. */
 export type FromNet = 
 /** An attachment begins; one that `continues` the display stream keeps its state.
  * `passthrough`: it asked for passthrough, so a single-surface stream on channel 16 is a vnc
@@ -2958,8 +2893,13 @@ export type FromNet =
     stills?: boolean;
     passthrough?: boolean;
 } | {
-    type: 'message';
-    payload: Uint8Array;
+    type: 'messages';
+    payloads: Uint8Array[];
+}
+/** A desktop was asked for with passthrough: its codecs' payloads are a sign-in away, and the
+ * display worker warms the codecs meanwhile (`warm.ts`). */
+ | {
+    type: 'warm';
 } | {
     type: 'video';
     payload: Uint8Array;

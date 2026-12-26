@@ -16,8 +16,8 @@ import {
   CODEC_REMOTEFX,
   type CursorShape,
   DisplayMsgType,
-  decodeCursor,
-  decodeDisplay,
+  decodeCodec,
+  decodePointer,
 } from '../swp/index.ts';
 
 /** A seek to `target_ms` goes on with the current stream when it is ahead of the
@@ -115,12 +115,12 @@ export function pointerAfter(state: PointerState, r: RecordEntry): PointerState 
   if (r.kind !== Kind.cursor && r.kind !== Kind.pointer) return state;
   let m;
   try {
-    m = decodeCursor(r.payload);
+    m = decodePointer(r.payload);
   } catch {
     return state;
   }
-  if (r.kind === Kind.cursor && m.type === 'CursorShape') return { ...state, shape: m };
-  if (r.kind === Kind.pointer && m.type === 'CursorPosition') return { ...state, at: { x: m.x, y: m.y } };
+  if (r.kind === Kind.cursor && m?.type === 'CursorShape') return { ...state, shape: m };
+  if (r.kind === Kind.pointer && m?.type === 'CursorPosition') return { ...state, at: { x: m.x, y: m.y } };
   return state;
 }
 
@@ -158,8 +158,8 @@ const FRAMED_ONLY = new Set<number>([CODEC_BITMAP, CODEC_REMOTEFX, CODEC_NSCODEC
 export function framedOnly(payload: Uint8Array): boolean {
   if (payload[0] !== DisplayMsgType.Codec) return false;
   try {
-    const m = decodeDisplay(payload);
-    return m.type === 'Codec' && FRAMED_ONLY.has(m.codec);
+    const m = decodeCodec(payload);
+    return m !== null && FRAMED_ONLY.has(m.codec);
   } catch {
     // The worker finds what doesn't decode.
     return false;
@@ -173,8 +173,8 @@ export function unsupported(payload: Uint8Array, caps: Capabilities): boolean {
   if (type === DisplayMsgType.Layout) return !(caps.webgl2 && caps.wasm);
   if (type !== DisplayMsgType.Codec || caps.h264) return false;
   try {
-    const m = decodeDisplay(payload);
-    return m.type === 'Codec' && AVC.has(m.codec);
+    const m = decodeCodec(payload);
+    return m !== null && AVC.has(m.codec);
   } catch {
     // The worker finds what doesn't decode.
     return false;

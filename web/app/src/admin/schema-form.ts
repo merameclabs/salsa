@@ -106,8 +106,21 @@ function known(schema: Schema, keywords: Set<string>, where: string): void {
   }
 }
 
-/** The tree of the JSON Schema `schema` (its `$defs` hold what its `$ref`s name). */
-export function build(schema: Schema): Node {
+/** Whether the build checked `TargetSettingsSchema` with this model (`build`, run on the whole
+ * schema by scripts/schema-descriptions.ts) and then left out the two keywords the model only
+ * checks, `required` and `additionalProperties`. The app's build defines it `true`
+ * (vite.app.config.ts); undefined, as under the tests, the build's own check and `vite dev`, the
+ * schema is whole and the model checks them as it builds. Declared here, not with the app's other
+ * constants (env.d.ts): the build's scripts load this module too. */
+declare const __SALSA_SCHEMA_CHECKED__: boolean | undefined;
+
+/** Whether the build made those checks already. */
+const CHECKED = typeof __SALSA_SCHEMA_CHECKED__ !== 'undefined' && __SALSA_SCHEMA_CHECKED__;
+
+/** The tree of the JSON Schema `schema` (its `$defs` hold what its `$ref`s name). `checked`: the
+ * schema is one whose objects were found closed, with every member required, and comes without
+ * those two keywords (the app's bundle's). */
+export function build(schema: Schema, checked: boolean = CHECKED): Node {
   const defs = isSchema(schema.$defs) ? schema.$defs : {};
   const root: Schema = Object.fromEntries(Object.entries(schema).filter(([k]) => !META.includes(k)));
 
@@ -154,12 +167,12 @@ export function build(schema: Schema): Node {
     const type = s.type;
     if (type === 'object') {
       known(s, OBJECT_KEYWORDS, where);
-      if (s.additionalProperties !== false) throw new Error(`schema-form: ${where} takes additional properties`);
+      if (!checked && s.additionalProperties !== false) throw new Error(`schema-form: ${where} takes additional properties`);
       const properties = isSchema(s.properties) ? s.properties : {};
       const required = Array.isArray(s.required) ? s.required : [];
       const members = Object.entries(properties).map(([key, member]) => {
         if (!isSchema(member)) throw new Error(`schema-form: ${where}/${key} isn't a schema`);
-        if (!required.includes(key)) throw new Error(`schema-form: ${where}/${key} isn't required: every member is on the wire`);
+        if (!checked && !required.includes(key)) throw new Error(`schema-form: ${where}/${key} isn't required: every member is on the wire`);
         return { key, node: node(member, `${where}/${key}`, [...path, key]) };
       });
       return { kind: 'object', ...common, members };

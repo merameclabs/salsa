@@ -81,7 +81,8 @@ export interface ConfirmationsMessages {
   readonly retry: string;
 }
 
-const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
+// (Pure: a build that leaves the element out leaves this out with it.)
+const TIME = /* @__PURE__ */ new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
 /** `iso`'s time of day, as a person reads it; the text itself when it isn't a time. */
 function clock(iso: string): string {

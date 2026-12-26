@@ -181,6 +181,46 @@ const IDLE: StatusDetail = {
   exitSignal: null,
 };
 
+/** Salsa's design tokens, which the elements with text and controls of their own read
+ * (`<salsa-targets>`, `<salsa-recordings>`, `<salsa-confirmations>`, `<salsa-agent>`); their text
+ * takes the page's own font and colour: `PROPERTIES.tokens`. */
+const TOKENS = {
+  bg: '--salsa-color-bg',
+  surface: '--salsa-color-surface',
+  /** A field's background: when unset, `bg`. */
+  sunken: '--salsa-color-sunken',
+  text: '--salsa-color-text',
+  textMuted: '--salsa-color-text-muted',
+  border: '--salsa-color-border',
+  /** The lines between rows and around cards: when unset, `border`. */
+  borderSubtle: '--salsa-color-border-subtle',
+  accent: '--salsa-color-accent',
+  accentText: '--salsa-color-accent-text',
+  /** Behind the person's own words in `<salsa-agent>`'s conversation. */
+  accentSubtle: '--salsa-color-accent-subtle',
+  danger: '--salsa-color-danger',
+  /** The words on `danger`: `<salsa-agent>`'s Stop. */
+  dangerText: '--salsa-color-danger-text',
+  /** The status colours of `<salsa-agent>`: each a state's pill's words, on its `Subtle`. */
+  dangerSubtle: '--salsa-color-danger-subtle',
+  success: '--salsa-color-success',
+  successSubtle: '--salsa-color-success-subtle',
+  warning: '--salsa-color-warning',
+  warningSubtle: '--salsa-color-warning-subtle',
+  info: '--salsa-color-info',
+  infoSubtle: '--salsa-color-info-subtle',
+  focus: '--salsa-color-focus',
+  fontFamilyMono: '--salsa-font-family-mono',
+  fontSize1: '--salsa-font-size-1',
+  space1: '--salsa-space-1',
+  space2: '--salsa-space-2',
+  space3: '--salsa-space-3',
+  space4: '--salsa-space-4',
+  radius: '--salsa-radius',
+  /** A message's and a card's corners in `<salsa-agent>`. */
+  radiusLg: '--salsa-radius-lg',
+} as const;
+
 /**
  * Every custom property an element reads, and what it is: the embedder's guide lists the same
  * (`checks/embed/theme.py`). Each name is written out in full here, where the check finds it.
@@ -216,45 +256,10 @@ export const PROPERTIES = {
     brightCyan: '--salsa-terminal-bright-cyan',
     brightWhite: '--salsa-terminal-bright-white',
   },
-  /** Salsa's design tokens, which the elements with text and controls of their own read
-   * (`<salsa-targets>`, `<salsa-recordings>`, `<salsa-confirmations>`, `<salsa-agent>`); their text
-   * takes the page's own font and colour. */
-  tokens: {
-    bg: '--salsa-color-bg',
-    surface: '--salsa-color-surface',
-    /** A field's background: when unset, `bg`. */
-    sunken: '--salsa-color-sunken',
-    text: '--salsa-color-text',
-    textMuted: '--salsa-color-text-muted',
-    border: '--salsa-color-border',
-    /** The lines between rows and around cards: when unset, `border`. */
-    borderSubtle: '--salsa-color-border-subtle',
-    accent: '--salsa-color-accent',
-    accentText: '--salsa-color-accent-text',
-    /** Behind the person's own words in `<salsa-agent>`'s conversation. */
-    accentSubtle: '--salsa-color-accent-subtle',
-    danger: '--salsa-color-danger',
-    /** The words on `danger`: `<salsa-agent>`'s Stop. */
-    dangerText: '--salsa-color-danger-text',
-    /** The status colours of `<salsa-agent>`: each a state's pill's words, on its `Subtle`. */
-    dangerSubtle: '--salsa-color-danger-subtle',
-    success: '--salsa-color-success',
-    successSubtle: '--salsa-color-success-subtle',
-    warning: '--salsa-color-warning',
-    warningSubtle: '--salsa-color-warning-subtle',
-    info: '--salsa-color-info',
-    infoSubtle: '--salsa-color-info-subtle',
-    focus: '--salsa-color-focus',
-    fontFamilyMono: '--salsa-font-family-mono',
-    fontSize1: '--salsa-font-size-1',
-    space1: '--salsa-space-1',
-    space2: '--salsa-space-2',
-    space3: '--salsa-space-3',
-    space4: '--salsa-space-4',
-    radius: '--salsa-radius',
-    /** A message's and a card's corners in `<salsa-agent>`. */
-    radiusLg: '--salsa-radius-lg',
-  },
+  /** Salsa's design tokens (`TOKENS`, above): a table for a host page's own code, which the
+   * elements never read. A build that defines `__SALSA_ELEMENTS_HOST__` false (Salsa's app's,
+   * whose pages read none of it) leaves it out. */
+  tokens: (typeof __SALSA_ELEMENTS_HOST__ === 'undefined' || __SALSA_ELEMENTS_HOST__ ? TOKENS : {}) as typeof TOKENS,
 } as const satisfies { background: string; agentMark: string; terminalPadding: string; terminal: Required<{ [K in keyof TerminalTheme]: string }>; tokens: Record<string, string> };
 
 /**

@@ -136,7 +136,18 @@ function decodeAct(fields: Iterable<[number, Uint8Array]>): Act {
 
 export function decodeCursor(payload: Uint8Array): CursorMessage {
   const [msgType, fields] = readMessage(payload);
-  if (msgType === CursorMsgType.Act) return decodeAct(fields);
+  return msgType === CursorMsgType.Act ? decodeAct(fields) : pointerOf(msgType, fields);
+}
+
+/** `payload` as the pointer's message it is (its position or its shape), decoded as
+ * `decodeCursor` decodes one and refused as it refuses one, or `null` for an `Act`: for a reader
+ * of the pointer alone, which needs no act's decoder (the page's player, playback.ts). */
+export function decodePointer(payload: Uint8Array): CursorPosition | CursorShape | null {
+  const [msgType, fields] = readMessage(payload);
+  return msgType === CursorMsgType.Act ? null : pointerOf(msgType, fields);
+}
+
+function pointerOf(msgType: number, fields: ReturnType<typeof readMessage>[1]): CursorPosition | CursorShape {
   if (msgType === CursorMsgType.CursorPosition) {
     const f = collect(fields, { 1: cursorCoord, 2: cursorCoord });
     return {

@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { minifyCss, shadowStylesMinified, withStylesMinified } from './shadow-css.ts';
+import { minifyCss, rootProperties, shadowStylesMinified, withoutFallbacks, withStylesMinified } from './shadow-css.ts';
 
 test('a style handed to replaceSync is minified, and one with ${…} or a backslash is left as it is', () => {
   const code = `sheet.replaceSync(\`
@@ -56,4 +56,55 @@ test("the plugin writes the elements' sources alone, and fails a build that mini
   assert.throws(() => plugin.generateBundle.call(build), /minified no shadow root's style/);
   assert.deepEqual(plugin.transform(code, '/repo/web/packages/elements/src/ui.ts?v=1'), { code: 's.replaceSync(`.a{color:red}`);', map: null });
   plugin.generateBundle.call(build);
+});
+
+test("a fallback goes where its property is always defined, and stays everywhere else", () => {
+  const defined = new Set(['--salsa-space-4', '--salsa-color-border-subtle', '--salsa-color-text']);
+  const css = [
+    '.a { margin: 0 0 var(--salsa-space-4, 1rem); gap: var(--salsa-space-2, 0.5rem) var( --salsa-space-4 , calc(2 * 0.5rem)); }',
+    ':host { --_line: var(--salsa-color-border-subtle, var(--salsa-color-border, #e2e2e6)); --_sunken: var(--salsa-color-sunken, var(--salsa-color-text, #000)); }',
+    '.b { color: var(--salsa-color-text); width: calc(100% - var(--_w, 1px)); }',
+  ].join('\n');
+  assert.equal(
+    withoutFallbacks(css, defined),
+    [
+      '.a { margin: 0 0 var(--salsa-space-4); gap: var(--salsa-space-2, 0.5rem) var(--salsa-space-4); }',
+      ':host { --_line: var(--salsa-color-border-subtle); --_sunken: var(--salsa-color-sunken, var(--salsa-color-text)); }',
+      '.b { color: var(--salsa-color-text); width: calc(100% - var(--_w, 1px)); }',
+    ].join('\n'),
+  );
+  assert.equal(withoutFallbacks(css, new Set()), css);
+  // In a module's style: before it is minified, and only when the properties are given.
+  const code = 'sheet.replaceSync(`.a { margin: var(--salsa-space-4, 1rem) var(--salsa-space-1, 0.25rem); }`);';
+  assert.equal(withStylesMinified(code, 'x.ts', defined).code, 'sheet.replaceSync(`.a{margin:var(--salsa-space-4) var(--salsa-space-1,.25rem)}`);');
+  assert.equal(withStylesMinified(code, 'x.ts').code, 'sheet.replaceSync(`.a{margin:var(--salsa-space-4,1rem) var(--salsa-space-1,.25rem)}`);');
+});
+
+test("the properties a page always has are those of its :root rules, in every theme", () => {
+  const css = [
+    '/* :root { --not-this: 1; } */',
+    ':root { --salsa-space-1: 0.25rem; --salsa-radius: 0.375rem; }',
+    ':root,\n[data-theme="light"] { color-scheme: light; --salsa-color-bg: #f7f7f8; }',
+    '[data-theme="dark"] { --salsa-color-bg: #111113; --salsa-only-dark: 1; }',
+    '.x:root { --salsa-nor-this: 1; }',
+  ].join('\n');
+  assert.deepEqual([...rootProperties(css)].sort(), ['--salsa-color-bg', '--salsa-radius', '--salsa-space-1']);
+  // The app's own tokens: every property the agent's and the lists' styles fall back from is one.
+  const web = path.join(import.meta.dirname, '..');
+  const tokens = rootProperties(readFileSync(path.join(web, 'app', 'src', 'ds', 'tokens.css'), 'utf8'));
+  for (const name of ['ui.ts', 'agent.ts', 'targets.ts', 'recordings.ts']) {
+    const source = readFileSync(path.join(web, 'packages', 'elements', 'src', name), 'utf8');
+    const read = new Set([...source.matchAll(/var\((--salsa-[a-z0-9-]+)\s*,/g)].map((m) => m[1]!));
+    assert.ok(read.size > 0, name);
+    for (const property of read) assert.ok(tokens.has(property), `${name} falls back from ${property}, which tokens.css doesn't give :root`);
+  }
+});
+
+test("the plugin takes the fallbacks from the modules it is given alone", () => {
+  type Hooks = { buildStart(): void; transform(code: string, id: string): { code: string } | null };
+  const plugin = shadowStylesMinified({ defined: new Set(['--salsa-space-4']), only: ['ui.ts'] }) as unknown as Hooks;
+  const code = 'sheet.replaceSync(`.a { margin: var(--salsa-space-4, 1rem); }`);';
+  plugin.buildStart();
+  assert.equal(plugin.transform(code, '/repo/web/packages/elements/src/ui.ts')?.code, 'sheet.replaceSync(`.a{margin:var(--salsa-space-4)}`);');
+  assert.equal(plugin.transform(code, '/repo/web/packages/elements/src/index.ts')?.code, 'sheet.replaceSync(`.a{margin:var(--salsa-space-4,1rem)}`);');
 });

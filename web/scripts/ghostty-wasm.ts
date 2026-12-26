@@ -683,14 +683,44 @@ export function asBundled(code: string): string {
   return withShortProperties(inlined, SHORT_PROPERTIES);
 }
 
-/** The Vite plugin: applies `asBundled` to ghostty-web's own module. */
-export function ghosttyWithoutEmbeddedWasm(): Plugin {
+/** What ghostty-web's `Terminal` throws at a caller that uses it out of turn: before `open()`,
+ * after `dispose()`, or opened twice. */
+export const OUT_OF_TURN = [
+  'Terminal must be opened before use. Call terminal.open(parent) first.',
+  'Terminal has been disposed',
+  'Terminal is already open',
+  'Terminal not open',
+];
+
+/** What the left-out parts throw (`LOADER_LEFT_OUT`, `WASM_CONFIG_LEFT_OUT`, `OPTIONS_LEFT_OUT`),
+ * and `OUT_OF_TURN`: words for the developer of a page that calls ghostty-web as Salsa's build
+ * can't, or out of turn. */
+const LEFT_OUT_WORDS = [LOADER_LEFT_OUT, WASM_CONFIG_LEFT_OUT, OPTIONS_LEFT_OUT, ...OUT_OF_TURN];
+
+/** `asBundled`'s module with each of those errors thrown without its words: for a bundle whose
+ * own code is all that calls ghostty-web, and never so (Salsa's app's; 0.3 kB of app_js_kb,
+ * gzipped). What ghostty-web says of a failure that isn't its caller's (no 2D context, no
+ * memory, a terminal that didn't open) keeps its words. Throws when one of them isn't there to cut. */
+export function withoutLeftOutWords(bundled: string): string {
+  let out = bundled;
+  for (const words of LEFT_OUT_WORDS) {
+    const thrown = `new Error(${JSON.stringify(words)})`;
+    if (!out.includes(thrown)) throw new Error(`ghostty-web's module, as bundled, doesn't throw ${JSON.stringify(words)} (web/scripts/ghostty-wasm.ts)`);
+    out = out.replaceAll(thrown, 'new Error()');
+  }
+  return out;
+}
+
+/** The Vite plugin: applies `asBundled` to ghostty-web's own module; with `words` false, and
+ * `withoutLeftOutWords` after it. */
+export function ghosttyWithoutEmbeddedWasm({ words = true }: { words?: boolean } = {}): Plugin {
   return {
     name: 'salsa-ghostty-without-embedded-wasm',
     enforce: 'pre',
     transform(code, id) {
       if (!id.split('?')[0]!.endsWith(`${path.sep}ghostty-web${path.sep}dist${path.sep}ghostty-web.js`)) return null;
-      return { code: asBundled(code), map: null };
+      const bundled = asBundled(code);
+      return { code: words ? bundled : withoutLeftOutWords(bundled), map: null };
     },
   };
 }

@@ -70,8 +70,8 @@ function hooks(): FullScreenHooks & { entered: () => void; count: () => number }
 }
 
 test('a full screen holds its keyboard lock after another one in the page has come and gone', async () => {
-  const first = new FullScreen(panel(), null, hooks());
-  const second = new FullScreen(panel(), null, hooks());
+  const first = new FullScreen(panel(), hooks());
+  const second = new FullScreen(panel(), hooks());
 
   await first.enter();
   assert.equal(first.lock, 'keyboard');
@@ -95,8 +95,8 @@ test('a full screen holds its keyboard lock after another one in the page has co
 });
 
 test("the browser's own way out unlocks the keyboard of the full screen that ended, once", async () => {
-  const first = new FullScreen(panel(), null, hooks());
-  new FullScreen(panel(), null, hooks());
+  const first = new FullScreen(panel(), hooks());
+  new FullScreen(panel(), hooks());
   await first.enter();
   doc.change(null);
   assert.equal(first.active, false);
@@ -105,8 +105,8 @@ test("the browser's own way out unlocks the keyboard of the full screen that end
 });
 
 test("an instance that never entered full screen doesn't unlock the keyboard when another's ends", async () => {
-  const idle = new FullScreen(panel(), null, hooks());
-  const other = new FullScreen(panel(), null, hooks());
+  const idle = new FullScreen(panel(), hooks());
+  const other = new FullScreen(panel(), hooks());
   await other.enter();
   await other.exit();
   assert.deepEqual(keyboard.calls, ['lock', 'unlock']);
@@ -114,7 +114,7 @@ test("an instance that never entered full screen doesn't unlock the keyboard whe
 });
 
 test('dispose ends the full screen and removes the listener', async () => {
-  const first = new FullScreen(panel(), null, hooks());
+  const first = new FullScreen(panel(), hooks());
   await first.enter();
   first.dispose();
   await Promise.resolve();
@@ -124,7 +124,7 @@ test('dispose ends the full screen and removes the listener', async () => {
   // A disposed instance doesn't enter again, and sees nothing of a later full screen.
   await first.enter();
   assert.equal(first.active, false);
-  const second = new FullScreen(panel(), null, hooks());
+  const second = new FullScreen(panel(), hooks());
   await second.enter();
   doc.change(null);
   assert.deepEqual(keyboard.calls, ['lock', 'unlock', 'lock', 'unlock']);
@@ -142,7 +142,7 @@ test('an instance disposed while its request was pending leaves full screen once
       }),
   };
   const h = hooks();
-  const late = new FullScreen(element as unknown as Element, null, h);
+  const late = new FullScreen(element as unknown as Element, h);
   const entering = late.enter();
   late.dispose();
   enter();
