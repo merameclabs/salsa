@@ -238,6 +238,40 @@ export function ownRenderLoop(terminal: Terminal, due: () => void): () => void {
   };
 }
 
+/** The emulator's methods that change its screen. */
+const SCREEN_WRITERS = ['write', 'resize'] as const;
+
+/**
+ * One copy of `wasm`'s viewport for every read between two changes of its screen. ghostty-web's
+ * `getViewport` copies every cell of the screen out of the WebAssembly memory and into its
+ * objects at each call (about 0.2 ms for a screen of 140 × 45), and a key typed read it three
+ * times with the same screen each time but once: at the key (is the cursor at the end of its
+ * line?), at its echo, which is the one change, and in the frame that draws the echo. The copy
+ * made at the first read after a change (after `update()`, which brings the emulator's render
+ * state up to it) serves until the next `write` or `resize`, which are all that change a
+ * screen. ghostty-web fills the same array at each real read and nothing else writes to it, so
+ * a held copy is the screen.
+ */
+export function oneScreenCopy(wasm: Pick<GhosttyTerminal, 'getViewport' | 'update' | (typeof SCREEN_WRITERS)[number]>): void {
+  const read = wasm.getViewport.bind(wasm);
+  let cells: GhosttyCell[] | null = null;
+  for (const name of SCREEN_WRITERS) {
+    const change = wasm[name] as (...args: unknown[]) => void;
+    if (typeof change !== 'function') throw new Error(`ghostty-web: GhosttyTerminal.${name} is gone`);
+    (wasm as unknown as Record<string, unknown>)[name] = (...args: unknown[]): void => {
+      cells = null;
+      change.apply(wasm, args);
+    };
+  }
+  wasm.getViewport = () => {
+    if (cells === null) {
+      wasm.update();
+      cells = read();
+    }
+    return cells;
+  };
+}
+
 /**
  * One read of `wasm`'s viewport for everything a frame's work reads of it. ghostty-web's
  * `getViewport` copies every cell of the screen out of the WebAssembly memory and into its

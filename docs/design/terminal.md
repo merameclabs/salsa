@@ -108,7 +108,10 @@ timeout.
 - **Accessibility:** a screen-reader mode, which is a pass criterion for S4.
 - **Drawing:** the canvas is drawn only when its picture changes (a diff, the cursor's place or
   its blink, the place in the scrollback, a selection, a link under the pointer), from an
-  animation frame that is asked for only then. A terminal nobody types at gives the browser no
+  animation frame that is asked for only then. The emulator's screen is copied out of its
+  WebAssembly memory once for each change of it (a write or a resize), whoever reads it and
+  however often: a key typed read the whole screen at the key, at its echo and in the echo's
+  frame, a fifth of a millisecond each time, with one change among the three. A terminal nobody types at gives the browser no
   frame to begin or to composite but its cursor's blink, and a key's echo is the next frame's
   only work. An `echo_ack` that comes alone (in a diff
   that only places the cursor where it is, when no other diff has carried a numbered key's ack) doesn't reach the

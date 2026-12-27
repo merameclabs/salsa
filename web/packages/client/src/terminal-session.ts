@@ -40,6 +40,7 @@ import {
   installShadowSelection,
   installWasmConfig,
   newGhostty,
+  oneScreenCopy,
   oneViewportRead,
   ownRenderLoop,
   repaint,
@@ -581,7 +582,10 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     installShadowSelection(t);
     installEdgeSelection(t);
     this.#draw = due === undefined ? null : ownRenderLoop(t, due);
-    if (t.wasmTerm !== undefined) this.#oneRead = oneViewportRead(t.wasmTerm);
+    if (t.wasmTerm !== undefined) {
+      oneScreenCopy(t.wasmTerm);
+      this.#oneRead = oneViewportRead(t.wasmTerm);
+    }
     due?.();
     // ghostty-web makes the box editable, for an IME's sake, and a focused editable box has the
     // browser's own caret: never shown (the terminal draws its cursor), and never blinking, which
