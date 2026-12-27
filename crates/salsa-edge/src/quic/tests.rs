@@ -1249,9 +1249,10 @@ fn a_lost_first_flight_is_sent_again_within_three_first_round_trips() {
         .unwrap();
     // The client's Initial reaches the edge, which accepts it and sends its flight.
     let mut initial = Vec::new();
-    dialing
+    let sent = dialing
         .poll_transmit(start, 1, &mut initial)
         .expect("an Initial");
+    initial.truncate(sent.size);
     let mut out = Vec::new();
     let Some(DatagramEvent::NewConnection(incoming)) = server.handle(
         start,
