@@ -86,6 +86,14 @@ compared in S3. quinn's BBR is experimental BBRv1.
   from this browser (it failed, or WSS was ready first), and meanwhile offers that edge's sessions
   no WebTransport, so WSS connects at once: on a network that drops UDP, the race's 250 ms are paid
   once an hour, not by every connection. A race WebTransport wins forgets the edge.
+- **A lost race is checked.** One lost packet of WebTransport's handshake loses a race too, where
+  UDP gets through: on a link that loses 2 % of its packets each way, about one open in six. An
+  hour of WSS alone is then the worse transport for that very link, with no race to cover a lost
+  SYN (a second, and three for two). So as the app remembers a loss, the page dials the edge's
+  WebTransport once more by itself, pinned to the ticket's hashes, and one that connects within
+  3 s forgets the loss just written. It sends nothing and is closed as it connects. Where UDP is
+  dropped it never connects and the loss stands. WebKit, which the client never races, is never
+  checked (`web/app/src/workspace/transport-memory.ts`).
 - **Connected ahead of the ticket:** a session's connection is made while its launch and ticket
   are asked, where the app knows how the ticket's connection will be made: WSS alone to an edge
   whose WebTransport is remembered lost, else the race, with WebTransport pinned to the

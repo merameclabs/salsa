@@ -212,3 +212,47 @@ test("a session races WebTransport ahead with the hashes its edge's last ticket 
   assert.equal(aheadOf(s), null);
   assert.notEqual((await s.tickets(REQUEST, signal)).webtransport, null);
 });
+
+test('a lost race is checked: WebTransport that reaches the edge after all forgets the loss, and one that does not leaves it', async () => {
+  const clock = { now: 9_000 };
+  for (const reached of [true, false]) {
+    const store = new Store();
+    const asked: [string, readonly string[]][] = [];
+    let answer: (reached: boolean) => void = () => {};
+    const s = rememberingTickets(async () => ticket(), store, () => clock.now, (url, hashes) => {
+      asked.push([url, hashes]);
+      return new Promise((resolve) => (answer = resolve));
+    });
+    await s.tickets(REQUEST, signal);
+    s.status('open', 'wss');
+    // Remembered at once: a session opened meanwhile doesn't race what may never connect.
+    assert.deepEqual(JSON.parse(store.items.get(MEMORY_KEY)!), { 'salsa.example:8443': 9_000 });
+    assert.deepEqual(asked, [['https://salsa.example:8443/swp', [HASH]]]);
+    answer(reached);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(JSON.parse(store.items.get(MEMORY_KEY)!), reached ? {} : { 'salsa.example:8443': 9_000 }, `reached: ${reached}`);
+  }
+});
+
+test('a race WebTransport won is not checked, and a check forgets no loss newer than its own', async () => {
+  const store = new Store();
+  const clock = { now: 9_000 };
+  let asked = 0;
+  let answer: (reached: boolean) => void = () => {};
+  const s = rememberingTickets(async () => ticket(), store, () => clock.now, () => {
+    asked++;
+    return new Promise((resolve) => (answer = resolve));
+  });
+  await s.tickets(REQUEST, signal);
+  s.status('open', 'webtransport');
+  assert.equal(asked, 0);
+  await s.tickets({ kind: 'resume', session: 's', viewer: 'v', jwk: REQUEST.jwk }, signal);
+  s.status('open', 'wss');
+  assert.equal(asked, 1);
+  // Another tab's session lost its race meanwhile: that loss is its own to check.
+  store.items.set(MEMORY_KEY, JSON.stringify({ 'salsa.example:8443': 9_500 }));
+  clock.now = 9_600;
+  answer(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(store.items.get(MEMORY_KEY)!), { 'salsa.example:8443': 9_500 });
+});
