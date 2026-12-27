@@ -261,7 +261,7 @@ reports every message as `unknown_message_type`.
 
 | Type | Message | Direction | Fields (tag `name`: type) |
 |---|---|---|---|
-| 1 | `Hello` | client → server | 1 `versions`: uints, required, non-empty · 2 `client_mode`: string, required, one of `desktop`, `basic`, `lite` · 3 `user_agent`: string, optional, ≤ 256 bytes · 4 `ticket`: string, optional at decode, ≤ 4,096 bytes · 5 `video_received`: bool, optional, false when absent · 6 `exact`: bool, optional, false when absent |
+| 1 | `Hello` | client → server | 1 `versions`: uints, required, non-empty · 2 `client_mode`: string, required, one of `desktop`, `basic`, `lite` · 3 `user_agent`: string, optional, ≤ 256 bytes · 4 `ticket`: string, optional at decode, ≤ 4,096 bytes · 5 `video_received`: bool, optional, false when absent · 6 `exact`: bool, optional, false when absent · 7 `exact_zstd`: bool, optional, false when absent |
 | 2 | `Welcome` | server → client | 1 `version`: uint · 2 `connection_id`: string · 3 `server_version`: string · 4 `heartbeat_ms`: uint (all required) |
 | 3 | `Ping` | both ways | 1 `nonce`: uint, required |
 | 4 | `Pong` | both ways | 1 `nonce`: uint, required |
@@ -295,7 +295,10 @@ reports every message as `unknown_message_type`.
 - `Hello.exact` says the client draws a `VideoFrame`'s `coded` parts alone, and takes `Exact`
   (§6c): the server may then send it a still screen's pixels as they are over the video. A
   client that doesn't say so is never sent an `Exact`, and draws every frame whole.
-- `Hello` tags 7–15 are reserved for later capability reports. Today they are unknown tags, so
+- `Hello.exact_zstd` says the client draws an `Exact` whose `zstd` is set (§6c): the server may
+  then send it a part as one zstd frame of its pixels, not a PNG. It says nothing without
+  `exact`, and a client that doesn't say so is sent PNGs alone.
+- `Hello` tags 8–15 are reserved for later capability reports. Today they are unknown tags, so
   they are ignored.
 - `Open` with `cols` or `rows` outside 1–1000, `Closed` with an unknown `reason`, and an
   unknown `role`, are `invalid_value`.
@@ -925,7 +928,7 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
 |---|---|---|
 | 1 | `VideoConfig` | 1 `codec`: string, a WebCodecs codec string (below) · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `picture_width`: uint, 1–`width` · 5 `picture_height`: uint, 1–`height` · 6 `color`: string, `bt709-full` or `bt601-limited`, optional |
 | 2 | `VideoFrame` | 1 `frame`: uint, ≥ 1 · 2 `key`: bool · 3 `refine`: bool · 4 `data`: bytes, non-empty · 5 `after`: uint, ≥ 1, optional · 6 `coded`: bytes, optional: 1 to 64 rects of 8 bytes |
-| 4 | `Exact` | 1 `x`: uint, ≤ 8191 · 2 `y`: uint, ≤ 8191 · 3 `width`: uint, 1–8192 · 4 `height`: uint, 1–8192 · 5 `data`: bytes, non-empty · 6 `fresh`: bool, optional |
+| 4 | `Exact` | 1 `x`: uint, ≤ 8191 · 2 `y`: uint, ≤ 8191 · 3 `width`: uint, 1–8192 · 4 `height`: uint, 1–8192 · 5 `data`: bytes, non-empty · 6 `fresh`: bool, optional · 7 `zstd`: bool, optional |
 | 3 | `Still` | 1 `source`: uint, the display frame it shows · 2 `width`: uint, 1–8192 · 3 `height`: uint, 1–8192 · 4 `surface_width`: uint, 1–8192, ≥ `width` · 5 `surface_height`: uint, 1–8192, ≥ `height` · 6 `reason`: string, `join`, `behind`, `stills` or `budget` · 7 `data`: bytes, non-empty, a JPEG |
 
 - Values outside these rules are `invalid_value`. The decoder checks the picture against `width`
@@ -965,7 +968,15 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   deblocking), so a client that drew that one may draw these parts alone. Without
   `coded` it is the whole picture (every key frame is).
 - **`Exact`**: a part of the desktop as it is, pixel for pixel: a PNG (RGB at 8 bits, or a
-  palette of up to 256 colours at 1, 2, 4 or 8 bits) of `width` × `height`, drawn at (`x`, `y`) of the surface over what the video shows there. A video's
+  palette of up to 256 colours at 1, 2, 4 or 8 bits) of `width` × `height`, drawn at (`x`, `y`) of the surface over what the video shows there.
+  With `zstd` (only to a client that said `Hello.exact_zstd`) `data` is no PNG but one zstd
+  frame whose content is the part's pixels, `width` × `height` × 4 bytes of R, G, B and 255,
+  rows top to bottom: a `zstd-raw` payload (§6b), under its rules (the frame states its content
+  size, exactly the part's, and asks for no window over 1 MiB beyond it). A client that can't
+  unpack one drops the part, as it drops a PNG that doesn't decode. Such a part is a
+  rectangle of up to 2 MiB of pixels, where a PNG is a run of at most 512 × 64: a page's
+  lines are the same glyphs again lines apart, which zstd's window reaches and a PNG's
+  doesn't. A video's
   picture of a still screen is as sharp as its codec makes it, which is not the screen (its
   colour is at half the resolution); once the stream's picture is settled, the server sends a
   client that said `Hello.exact` the screen's own pixels, a part at a time, where they are

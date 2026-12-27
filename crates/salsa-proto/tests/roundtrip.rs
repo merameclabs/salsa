@@ -75,6 +75,7 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
                         ticket,
                         video_received,
                         exact: false,
+                        exact_zstd: false,
                     })
                 }
             ),

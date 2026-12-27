@@ -747,8 +747,10 @@ export class SwpConnection {
           ticket: issued.ticket,
           // Each VideoFrame's VideoReceived (#videoReceived): the server may wait for them.
           video_received: true,
-          // The display worker draws `VideoFrame.coded` and `Exact` (display/worker.ts).
+          // The display worker draws `VideoFrame.coded` and `Exact` (display/worker.ts), a
+          // zstd frame's too.
           exact: true,
+          exact_zstd: true,
         };
         // The edge's `Challenge` came ahead (the transport kept it, and handed it over as the
         // handlers were set): `Hello` waits the moment its `Proof` takes to sign, and goes with it.

@@ -1097,8 +1097,9 @@ struct Conn {
     asked_video: salsa_proto::video::VideoCodecs,
     /// Its `Hello.video_received`: each attachment's link has it.
     video_received: bool,
-    /// Its `Hello.exact`, likewise.
+    /// Its `Hello.exact`, likewise; and its `exact_zstd`.
     exact: bool,
+    exact_zstd: bool,
     /// Its link is a LAN's by what its handshake showed: it came from this machine, or its
     /// `Challenge` that followed its `Hello` was answered within [`hub::LAN_HANDSHAKE`]. (A
     /// `Challenge` sent ahead of `Hello` is answered when the client has its ticket, which is
@@ -1151,6 +1152,7 @@ struct Offered {
     user_agent: Option<String>,
     video_received: bool,
     exact: bool,
+    exact_zstd: bool,
 }
 
 /// What the connection's ticket grants: its principal, and one attachment.
@@ -1261,7 +1263,7 @@ impl Pending {
         audio: Option<salsa_proto::control::AudioCodec>,
         name: String,
         video_received: bool,
-        exact: bool,
+        (exact, exact_zstd): (bool, bool),
         video: salsa_proto::video::VideoCodecs,
     ) -> (Self, Link) {
         let (tx, events) = mpsc::unbounded_channel();
@@ -1279,6 +1281,7 @@ impl Pending {
             owner: false,
             video_received,
             exact,
+            exact_zstd,
             video,
         };
         (
@@ -1344,6 +1347,7 @@ impl Conn {
             asked_video: salsa_proto::video::VideoCodecs::LEGACY,
             video_received: false,
             exact: false,
+            exact_zstd: false,
             lan: false,
             challenged: None,
             last_received: Instant::now(),
@@ -1904,7 +1908,7 @@ impl Conn {
             audio,
             name,
             self.video_received,
-            self.exact,
+            (self.exact, self.exact_zstd),
             self.asked_video,
         );
         pending.pack = self.asked_pack;
@@ -2912,6 +2916,8 @@ impl Conn {
             ticket,
             video_received,
             exact,
+            exact_zstd,
+            ..
         } = match decoded {
             Ok(ControlMessage::Hello(hello)) => hello,
             Ok(other) => {
@@ -3006,6 +3012,7 @@ impl Conn {
                 user_agent,
                 video_received,
                 exact,
+                exact_zstd,
             },
         };
         if sent {
@@ -3070,6 +3077,7 @@ impl Conn {
         );
         self.video_received = offered.video_received;
         self.exact = offered.exact;
+        self.exact_zstd = offered.exact && offered.exact_zstd;
         self.stage = Stage::Open(Grant {
             key: ticket.jwk.thumbprint(),
             principal: ticket.principal,

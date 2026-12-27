@@ -398,11 +398,12 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                     edge.send(&FromFrame::Observation(answer)).await?;
                 }
                 Some(Ok((ToFrame::Direct { on }, _))) => direct.set(on),
-                Some(Ok((ToFrame::Exact { id, rects, avoid, budget }, _))) => {
+                Some(Ok((ToFrame::Exact { id, rects, avoid, have, budget, zstd }, _))) => {
                     // In the loop, as a still is. Nothing of a picture half drawn.
                     let (parts, left) = match model.picture().filter(|_| !model.half_drawn()) {
                         Some(picture) => {
-                            exact::parts(picture, rects.as_deref(), &avoid, budget as usize)
+                            let form = if zstd { exact::Form::Zstd } else { exact::Form::Png };
+                            exact::parts(picture, rects.as_deref(), &avoid, &have, budget as usize, form)
                         }
                         None => (Vec::new(), rects.unwrap_or_default()),
                     };

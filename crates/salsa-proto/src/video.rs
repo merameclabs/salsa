@@ -111,8 +111,9 @@ pub struct VideoFrame {
 /// The most rects a [`VideoFrame`]'s `coded` names.
 pub const MAX_CODED: usize = 64;
 
-/// A part of the desktop's picture as it is, pixel for pixel: a PNG of `width` × `height` at
-/// (`x`, `y`) of the surface, drawn over the video's picture there. Sent while the screen is
+/// A part of the desktop's picture as it is, pixel for pixel: `width` × `height` at (`x`, `y`)
+/// of the surface, as a PNG or (`zstd`) as one zstd frame of its pixels, drawn over the video's
+/// picture there. Sent while the screen is
 /// still, to a viewer whose `Open` or `Resume` said `exact`, on a stream whose picture is the
 /// surface's size; the video goes on from its own picture, and a later `VideoFrame` draws over it
 /// where it is `coded`.
@@ -123,12 +124,18 @@ pub struct Exact {
     pub y: u16,
     pub width: u16,
     pub height: u16,
-    /// Tag 5: a PNG of that size, 8 bits, RGB, non-empty.
+    /// Tag 5, non-empty: a PNG of that size, 8 bits, RGB or a palette's; or, with `zstd`, one
+    /// zstd frame whose content is the part's pixels, `width` × `height` × 4 bytes of R, G, B
+    /// and 255, rows top to bottom (a `zstd-raw` payload, README §6: the frame states its
+    /// content size, and asks for no window over 1 MiB).
     pub data: Vec<u8>,
     /// Tag 6, when true: the part shows what the screen changed to (a small change sent as it
     /// is, with no `VideoFrame` of it), not the stream's own picture made exact. A client counts
     /// its drawing as a picture presented, as it does a `VideoFrame` that is no refinement.
     pub fresh: bool,
+    /// Tag 7, when true: `data` is a zstd frame, not a PNG. Only to a client whose `Hello` said
+    /// `exact_zstd`.
+    pub zstd: bool,
 }
 
 impl std::fmt::Debug for Exact {
@@ -140,6 +147,7 @@ impl std::fmt::Debug for Exact {
             .field("height", &self.height)
             .field("data_len", &self.data.len())
             .field("fresh", &self.fresh)
+            .field("zstd", &self.zstd)
             .finish()
     }
 }
@@ -309,6 +317,9 @@ impl VideoMessage {
                 if e.fresh {
                     w.bool(6, true);
                 }
+                if e.zstd {
+                    w.bool(7, true);
+                }
             }
             Self::Still(s) => {
                 w.uint(1, s.source)
@@ -452,7 +463,7 @@ impl VideoMessage {
             msg_type::EXACT => {
                 let (mut x, mut y, mut width, mut height, mut data) =
                     (None, None, None, None, None);
-                let mut fresh = None;
+                let (mut fresh, mut zstd) = (None, None);
                 let place = |raw: &[u8]| -> Result<u16, DecodeError> {
                     u16::try_from(message::uint(raw)?)
                         .ok()
@@ -473,6 +484,7 @@ impl VideoMessage {
                             message::bytes(raw)
                         })?,
                         6 => put(&mut fresh, raw, message::bool)?,
+                        7 => put(&mut zstd, raw, message::bool)?,
                         _ => {}
                     }
                 }
@@ -483,6 +495,7 @@ impl VideoMessage {
                     height: required(height)?,
                     data: required(data)?,
                     fresh: fresh.unwrap_or(false),
+                    zstd: zstd.unwrap_or(false),
                 }))
             }
             _ => Err(DecodeError::UnknownMessageType),
@@ -769,6 +782,7 @@ mod tests {
             height: 11,
             data: vec![0x89, 0x50],
             fresh,
+            zstd: false,
         };
         let (plain, fresh) = (
             VideoMessage::Exact(exact(false)).encode(),
@@ -785,6 +799,30 @@ mod tests {
             VideoMessage::decode(&fresh),
             Ok(VideoMessage::Exact(exact(true)))
         );
+    }
+
+    #[test]
+    fn an_exact_says_zstd_in_tag_7_and_only_when_it_is() {
+        let exact = |fresh, zstd| Exact {
+            x: 8,
+            y: 16,
+            width: 4,
+            height: 11,
+            data: vec![0x28, 0xb5, 0x2f, 0xfd],
+            fresh,
+            zstd,
+        };
+        let (plain, packed) = (
+            VideoMessage::Exact(exact(true, false)).encode(),
+            VideoMessage::Exact(exact(true, true)).encode(),
+        );
+        // A PNG's message is the one a client that knows no tag 7 was always sent.
+        assert!(packed.len() > plain.len());
+        assert_eq!(packed[..plain.len()], plain[..]);
+        for (fresh, zstd) in [(false, false), (false, true), (true, false), (true, true)] {
+            let m = VideoMessage::Exact(exact(fresh, zstd));
+            assert_eq!(VideoMessage::decode(&m.encode()), Ok(m));
+        }
     }
 
     #[test]

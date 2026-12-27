@@ -13,6 +13,15 @@
 //!   It is looked at before each part, and a part is [`MAX_RUN`] tiles at most: a whole row of
 //!   a 1280-pixel page of text was 20 kB in one part, a fifth of a second of a 1 Mbit/s link in
 //!   front of whatever the video had to say next.
+//! - **As zstd frames** ([`Form::Zstd`], for a viewer whose client draws them): a part is then a
+//!   rectangle of tiles, the one that holds the most of what is asked for at each turn (of
+//!   plain tiles, at least half of them asked for), up to [`MAX_ZSTD_PIXELS`], and its pixels
+//!   go as one zstd frame. A tile to be avoided is asked for by none, and may be in one. A page's lines are the same
+//!   glyphs again and again, lines apart: a PNG's deflate looks back 32 kB, a few rows of a
+//!   run of tiles and nothing of the run above it, and zstd looks back over the whole part. The
+//!   544 × 480 pixels a 480 × 360 window uncovered on a page of small coloured type were
+//!   239 kB as runs of PNGs (two seconds of a 1 Mbit/s link), 70 kB as one PNG, and are 20 kB
+//!   as one zstd frame.
 
 use salsa_ipc::picture::Rect;
 
@@ -29,20 +38,36 @@ pub const MAX_RUN: u16 = 8;
 /// photograph's or a video's tile to thousands.
 pub const MAX_COLOURS: usize = 1024;
 
-/// The parts of `picture` within `rects` (all of it for `None`) as PNGs of RGB, until they come
-/// to `budget` bytes; and the rects not reached. No part holds a tile that `avoid` touches: what
-/// is still changing (a blinking cursor, a field being typed in) is left for when it is still.
+/// What a part's bytes are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// A PNG of a run of tiles.
+    Png,
+    /// One zstd frame of a rectangle of tiles' pixels, R, G, B and 255 ([`zstd`]).
+    Zstd,
+}
+
+/// The most pixels in one part that is a zstd frame: 2 MiB of them as they are, 1024 × 512.
+/// (The frame's window is the page's most, 1 MiB: [`ZSTD_WINDOW_LOG`].)
+pub const MAX_ZSTD_PIXELS: usize = 1 << 19;
+
+/// The parts of `picture` within `rects` (all of it for `None`), as PNGs of runs of tiles or as
+/// zstd frames of rectangles of them (`form`), until they come to `budget` bytes; and the rects
+/// not reached. No part holds a tile that `avoid` touches: what is still changing (a blinking
+/// cursor, a field being typed in) is left for when it is still. Nor one that is wholly within
+/// a rect of `have`: the viewer has it exact already.
 pub fn parts(
     picture: &Surface,
     rects: Option<&[Rect]>,
     avoid: &[Rect],
+    have: &[Rect],
     budget: usize,
+    form: Form,
 ) -> (Vec<(Rect, Vec<u8>)>, Vec<Rect>) {
     let (w, h) = (picture.width, picture.height);
     let (across, down) = (w.div_ceil(TILE), h.div_ceil(TILE));
     // The tiles asked for.
-    let mut wanted = vec![rects.is_none(); usize::from(across) * usize::from(down)];
-    let mut mark = |rects: &[Rect], to: bool| {
+    let mark = |grid: &mut [bool], rects: &[Rect], to: bool| {
         for r in rects {
             let (x1, y1) = (
                 r.x.saturating_add(r.width).min(w),
@@ -53,13 +78,33 @@ pub fn parts(
             }
             for ty in r.y / TILE..=(y1 - 1) / TILE {
                 for tx in r.x / TILE..=(x1 - 1) / TILE {
-                    wanted[usize::from(ty) * usize::from(across) + usize::from(tx)] = to;
+                    grid[usize::from(ty) * usize::from(across) + usize::from(tx)] = to;
                 }
             }
         }
     };
-    mark(rects.unwrap_or_default(), true);
-    mark(avoid, false);
+    let mut wanted = vec![rects.is_none(); usize::from(across) * usize::from(down)];
+    mark(&mut wanted, rects.unwrap_or_default(), true);
+    mark(&mut wanted, avoid, false);
+    // What the viewer has: the tiles a rect of it holds whole (its parts are tiles' rects).
+    for r in have {
+        let (x1, y1) = (
+            r.x.saturating_add(r.width).min(w),
+            r.y.saturating_add(r.height).min(h),
+        );
+        for ty in r.y.div_ceil(TILE)..down {
+            for tx in r.x.div_ceil(TILE)..across {
+                let (right, bottom) = (
+                    (tx * TILE).saturating_add(TILE).min(w),
+                    (ty * TILE).saturating_add(TILE).min(h),
+                );
+                if right > x1 || bottom > y1 {
+                    break;
+                }
+                wanted[usize::from(ty) * usize::from(across) + usize::from(tx)] = false;
+            }
+        }
+    }
     let tile = |tx: u16, ty: u16, count: u16| Rect {
         x: tx * TILE,
         y: ty * TILE,
@@ -67,6 +112,114 @@ pub fn parts(
         height: TILE.min(h - ty * TILE),
     };
     let (mut out, mut left, mut bytes) = (Vec::new(), Vec::new(), 0usize);
+    if form == Form::Zstd {
+        // The plain tiles asked for, as the fewest rectangles of tiles: each the rectangle
+        // that holds the most of them yet, of plain tiles, at least half of them asked for,
+        // and no more pixels than a part holds. What is asked for is the rects
+        // access units coded, ragged at their edges and with holes where the viewer has a
+        // tile already: as the runs of its rows it was six frames, none of which had the
+        // others' lines to look back at (a window uncovered: 72 kB so, 20 kB as the box
+        // around it). The tiles a rectangle takes in besides are exact pixels the viewer may
+        // have: a few bytes each where they are more of the same page.
+        let at = |tx: u16, ty: u16| usize::from(ty) * usize::from(across) + usize::from(tx);
+        let mut kept: Vec<bool> = (0..down)
+            .flat_map(|ty| (0..across).map(move |tx| (tx, ty)))
+            .map(|(tx, ty)| wanted[at(tx, ty)] && plain(picture, tile(tx, ty, 1)))
+            .collect();
+        // Whether a tile may be in a part: found out when a rectangle would take it in.
+        let mut usable: Vec<Option<bool>> = kept.iter().map(|k| k.then_some(true)).collect();
+        let mut rectangles: Vec<Rect> = Vec::new();
+        loop {
+            // The box of what is left of what is asked for.
+            let mut around: Option<(u16, u16, u16, u16)> = None;
+            for (tx, ty) in (0..down).flat_map(|ty| (0..across).map(move |tx| (tx, ty))) {
+                if kept[at(tx, ty)] {
+                    let (x0, x1, y0, y1) = around.unwrap_or((tx, tx, ty, ty));
+                    around = Some((x0.min(tx), x1.max(tx), y0.min(ty), y1.max(ty)));
+                }
+            }
+            let Some((x0, x1, y0, y1)) = around else {
+                break;
+            };
+            for (tx, ty) in (y0..=y1).flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty))) {
+                let u = &mut usable[at(tx, ty)];
+                // (What is to be avoided may be in a rectangle, though it is asked for none:
+                // a caret's tile in the middle of a page is no reason to send the page as
+                // the eight rectangles around it.)
+                if u.is_none() {
+                    *u = Some(plain(picture, tile(tx, ty, 1)));
+                }
+            }
+            // Counts over the box of what is left: the tiles asked for, and those of no use.
+            let (bw, bh) = (usize::from(x1 - x0) + 1, usize::from(y1 - y0) + 1);
+            let mut sums = vec![(0u32, 0u32); (bw + 1) * (bh + 1)];
+            for j in 0..bh {
+                for i in 0..bw {
+                    let t = at(x0 + i as u16, y0 + j as u16);
+                    let (k, u) = (u32::from(kept[t]), u32::from(usable[t] != Some(true)));
+                    let (up, left, both) = (
+                        sums[j * (bw + 1) + i + 1],
+                        sums[(j + 1) * (bw + 1) + i],
+                        sums[j * (bw + 1) + i],
+                    );
+                    sums[(j + 1) * (bw + 1) + i + 1] =
+                        (k + up.0 + left.0 - both.0, u + up.1 + left.1 - both.1);
+                }
+            }
+            let within = |i0: usize, j0: usize, i1: usize, j1: usize| {
+                let s = |j: usize, i: usize| sums[j * (bw + 1) + i];
+                let (a, b, c, d) = (s(j1 + 1, i1 + 1), s(j0, i1 + 1), s(j1 + 1, i0), s(j0, i0));
+                (a.0 + d.0 - b.0 - c.0, a.1 + d.1 - b.1 - c.1)
+            };
+            // (asked for, pixels, the rectangle): the most asked for, then the fewest pixels.
+            let mut best: Option<(u32, usize, Rect)> = None;
+            for j0 in 0..bh {
+                for i0 in 0..bw {
+                    for j1 in j0..bh {
+                        for i1 in i0..bw {
+                            let (asked, useless) = within(i0, j0, i1, j1);
+                            let tiles = ((i1 - i0 + 1) * (j1 - j0 + 1)) as u32;
+                            if useless > 0 || asked * 2 < tiles {
+                                continue;
+                            }
+                            let (x, y) = ((x0 + i0 as u16) * TILE, (y0 + j0 as u16) * TILE);
+                            let rect = Rect {
+                                x,
+                                y,
+                                width: ((x0 + i1 as u16 + 1) * TILE).min(w) - x,
+                                height: ((y0 + j1 as u16 + 1) * TILE).min(h) - y,
+                            };
+                            let pixels = usize::from(rect.width) * usize::from(rect.height);
+                            let better = best.is_none_or(|(most, least, _)| {
+                                asked > most || (asked == most && pixels < least)
+                            });
+                            if pixels <= MAX_ZSTD_PIXELS && better {
+                                best = Some((asked, pixels, rect));
+                            }
+                        }
+                    }
+                }
+            }
+            // (A tile asked for is a rectangle by itself.)
+            let Some((_, _, rect)) = best else { break };
+            for ty in rect.y / TILE..(rect.y + rect.height).div_ceil(TILE) {
+                for tx in rect.x / TILE..(rect.x + rect.width).div_ceil(TILE) {
+                    (kept[at(tx, ty)], usable[at(tx, ty)]) = (false, Some(false));
+                }
+            }
+            rectangles.push(rect);
+        }
+        let mut coder = None;
+        for rect in rectangles {
+            if bytes >= budget {
+                left.push(rect);
+            } else if let Some(frame) = zstd(&mut coder, picture, rect) {
+                bytes += frame.len();
+                out.push((rect, frame));
+            }
+        }
+        return (out, left);
+    }
     for ty in 0..down {
         let row = &wanted[usize::from(ty) * usize::from(across)..][..usize::from(across)];
         // Runs of wanted tiles; within the budget, of plain ones.
@@ -108,6 +261,39 @@ fn plain(picture: &Surface, tile: Rect) -> bool {
     colours.sort_unstable();
     colours.dedup();
     colours.len() <= MAX_COLOURS
+}
+
+/// A zstd frame's level: its default.
+const ZSTD_LEVEL: i32 = 3;
+/// And its window, 1 MiB: the most a page's decoder gives a frame (`zstd-raw`'s rule), and
+/// 128 rows of text back in a part 1,280 pixels wide.
+const ZSTD_WINDOW_LOG: u32 = 20;
+
+/// The rect of the picture as one zstd frame of its pixels, R, G, B and 255, rows top to
+/// bottom: what the display stream's `zstd-raw` payload is, which a page decodes already. The
+/// frame states its content's size.
+pub(crate) fn zstd(
+    coder: &mut Option<zstd::bulk::Compressor<'static>>,
+    picture: &Surface,
+    rect: Rect,
+) -> Option<Vec<u8>> {
+    use zstd::zstd_safe::CParameter;
+    if coder.is_none() {
+        let mut new = zstd::bulk::Compressor::new(ZSTD_LEVEL).ok()?;
+        new.set_parameter(CParameter::WindowLog(ZSTD_WINDOW_LOG))
+            .ok()?;
+        *coder = Some(new);
+    }
+    let stride = usize::from(picture.width) * 4;
+    let mut pixels = Vec::with_capacity(usize::from(rect.width) * usize::from(rect.height) * 4);
+    for y in rect.y..rect.y + rect.height {
+        pixels.extend_from_slice(
+            &picture.pixels[usize::from(y) * stride + usize::from(rect.x) * 4..]
+                [..usize::from(rect.width) * 4],
+        );
+    }
+    // (The model's pixels are opaque: their fourth byte is 255 already.)
+    coder.as_mut()?.compress(&pixels).ok()
 }
 
 /// The most colours of a part sent with a palette.
@@ -231,7 +417,7 @@ mod tests {
     #[test]
     fn a_plain_picture_comes_exact_a_row_of_tiles_at_a_time() {
         let p = picture(200, 100, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
-        let (parts, left) = parts(&p, None, &[], usize::MAX);
+        let (parts, left) = parts(&p, None, &[], &[], usize::MAX, Form::Png);
         assert!(left.is_empty());
         let rects: Vec<Rect> = parts.iter().map(|(r, _)| *r).collect();
         let rect = |x, y, width, height| Rect {
@@ -263,7 +449,7 @@ mod tests {
                 [10, 20, 30]
             }
         });
-        let all: Vec<Rect> = parts(&p, None, &[], usize::MAX)
+        let all: Vec<Rect> = parts(&p, None, &[], &[], usize::MAX, Form::Png)
             .0
             .into_iter()
             .map(|p| p.0)
@@ -289,17 +475,24 @@ mod tests {
             rect(60, 100, 10, 1),
             rect(300, 0, 5, 5),
         ];
-        let some: Vec<Rect> = (parts(&p, Some(&asked), &[], usize::MAX).0.into_iter())
-            .map(|p| p.0)
-            .collect();
-        assert_eq!(some, [rect(0, 64, 192, 64)]);
-        assert!(parts(&p, Some(&[]), &[], usize::MAX).0.is_empty());
-        // What is to be avoided splits a run around its tiles, and is in no part.
-        let avoided: Vec<Rect> = (parts(&p, None, &[rect(200, 70, 2, 2)], usize::MAX)
+        let some: Vec<Rect> = (parts(&p, Some(&asked), &[], &[], usize::MAX, Form::Png)
             .0
             .into_iter())
         .map(|p| p.0)
         .collect();
+        assert_eq!(some, [rect(0, 64, 192, 64)]);
+        assert!(
+            parts(&p, Some(&[]), &[], &[], usize::MAX, Form::Png)
+                .0
+                .is_empty()
+        );
+        // What is to be avoided splits a run around its tiles, and is in no part.
+        let avoided: Vec<Rect> =
+            (parts(&p, None, &[rect(200, 70, 2, 2)], &[], usize::MAX, Form::Png)
+                .0
+                .into_iter())
+            .map(|p| p.0)
+            .collect();
         assert_eq!(
             avoided,
             [
@@ -314,7 +507,7 @@ mod tests {
     #[test]
     fn a_budget_leaves_the_rest_for_the_next_ask() {
         let p = picture(128, 256, |x, y| [(x % 16) as u8, (y % 16) as u8, 0]);
-        let (first, left) = parts(&p, None, &[], 1);
+        let (first, left) = parts(&p, None, &[], &[], 1, Form::Png);
         assert_eq!(first.len(), 1, "the first row alone");
         let rect = |y| Rect {
             x: 0,
@@ -323,7 +516,7 @@ mod tests {
             height: 64,
         };
         assert_eq!(left, [rect(64), rect(128), rect(192)]);
-        let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
+        let (rest, none) = parts(&p, Some(&left), &[], &[], usize::MAX, Form::Png);
         assert_eq!(rest.len(), 3);
         assert!(none.is_empty());
     }
@@ -340,7 +533,7 @@ mod tests {
             width,
             height: 64,
         };
-        let (all, none) = parts(&p, None, &[], usize::MAX);
+        let (all, none) = parts(&p, None, &[], &[], usize::MAX, Form::Png);
         let rects: Vec<Rect> = all.iter().map(|p| p.0).collect();
         assert_eq!(
             rects,
@@ -355,12 +548,12 @@ mod tests {
         );
         assert!(none.is_empty());
         // A budget of one byte: the first part, and the rest of its row with the next row.
-        let (first, left) = parts(&p, None, &[], 1);
+        let (first, left) = parts(&p, None, &[], &[], 1, Form::Png);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].0, rect(0, 0, 512));
         assert_eq!(left, rects[1..]);
         // What was left comes at the next ask, part for part.
-        let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
+        let (rest, none) = parts(&p, Some(&left), &[], &[], usize::MAX, Form::Png);
         assert_eq!(rest.iter().map(|p| p.0).collect::<Vec<_>>(), rects[1..]);
         assert!(none.is_empty());
     }
@@ -433,5 +626,287 @@ mod tests {
             with_palette.len(),
             as_rgb.len()
         );
+    }
+
+    /// A frame's content, checked as a page checks a `zstd-raw` payload: one frame that states
+    /// its content's size and asks for no window over 1 MiB.
+    fn unzstd(frame: &[u8], rect: Rect) -> Vec<u8> {
+        let size = usize::from(rect.width) * usize::from(rect.height) * 4;
+        assert_eq!(frame[..4], [0x28, 0xb5, 0x2f, 0xfd]);
+        assert_eq!(
+            zstd::zstd_safe::get_frame_content_size(frame).unwrap(),
+            Some(size as u64)
+        );
+        // A frame with a window descriptor states a window; one without (a single segment)
+        // has its content for one.
+        let single = frame[4] & 0x20 != 0;
+        if !single {
+            let wd = u32::from(frame[5]);
+            let base = 1u64 << (10 + (wd >> 3));
+            assert!(base + base / 8 * u64::from(wd & 7) <= 1 << 20, "{wd:#x}");
+        } else {
+            assert!(size <= 1 << 20);
+        }
+        let pixels = zstd::bulk::decompress(frame, size).unwrap();
+        assert_eq!(pixels.len(), size);
+        pixels
+    }
+
+    /// As zstd frames, the tiles asked for are one part where they are a rectangle, and its
+    /// content is the picture's pixels there, R, G, B and 255; a tile avoided or not plain is
+    /// in none, and what is around it comes as the largest rectangles there are.
+    #[test]
+    fn as_zstd_a_part_is_a_rectangle_of_tiles_and_its_pixels_are_the_pictures() {
+        let p = picture(300, 200, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
+        let (parts, left) = parts(&p, None, &[], &[], usize::MAX, Form::Zstd);
+        assert!(left.is_empty());
+        assert_eq!(
+            parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [Rect {
+                x: 0,
+                y: 0,
+                width: 300,
+                height: 200
+            }]
+        );
+        let pixels = unzstd(&parts[0].1, parts[0].0);
+        assert_eq!(pixels, p.pixels);
+        // A tile avoided in the second row: the rows over and under it are whole, its own row
+        // is the runs beside it.
+        let avoid = [Rect {
+            x: 70,
+            y: 70,
+            width: 2,
+            height: 2,
+        }];
+        let (parts, left) = super::parts(&p, None, &avoid, &[], usize::MAX, Form::Zstd);
+        assert!(left.is_empty());
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        // The tile avoided is asked for by no part, and is in the one part there is: the
+        // picture whole.
+        assert_eq!(
+            parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [rect(0, 0, 300, 200)]
+        );
+        for (r, frame) in &parts {
+            let pixels = unzstd(frame, *r);
+            for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (
+                    r.x + (i % usize::from(r.width)) as u16,
+                    r.y + (i / usize::from(r.width)) as u16,
+                );
+                assert_eq!(*px, [(x / 8) as u8, (y / 8) as u8, 7, 255], "({x}, {y})");
+            }
+        }
+        // Only what is asked for; a photograph's tile is left to the video.
+        let noisy = picture(256, 128, |x, y| {
+            if (64..128).contains(&x) && y < 64 {
+                let v = u32::from(x) * 7919 + u32::from(y) * 104_729;
+                [
+                    (v % 251) as u8,
+                    (v / 251 % 241) as u8,
+                    (v / 60491 % 239) as u8,
+                ]
+            } else {
+                [10, 20, 30]
+            }
+        });
+        let all: Vec<Rect> = (super::parts(&noisy, None, &[], &[], usize::MAX, Form::Zstd)
+            .0
+            .iter())
+        .map(|p| p.0)
+        .collect();
+        assert_eq!(
+            all,
+            [
+                rect(128, 0, 128, 128),
+                rect(0, 0, 64, 128),
+                rect(64, 64, 64, 64)
+            ]
+        );
+        let asked = [rect(130, 70, 4, 4)];
+        let some: Vec<Rect> =
+            (super::parts(&noisy, Some(&asked), &[], &[], usize::MAX, Form::Zstd)
+                .0
+                .iter())
+            .map(|p| p.0)
+            .collect();
+        assert_eq!(some, [rect(128, 64, 64, 64)]);
+    }
+
+    /// The budget is looked at before each zstd part, as before each PNG; and no part is over
+    /// [`MAX_ZSTD_PIXELS`]: a taller rectangle is two.
+    #[test]
+    fn as_zstd_the_budget_leaves_whole_rectangles_and_a_part_has_a_most() {
+        let p = picture(1280, 800, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
+        let (all, none) = parts(&p, None, &[], &[], usize::MAX, Form::Zstd);
+        assert!(none.is_empty());
+        let rects: Vec<Rect> = all.iter().map(|p| p.0).collect();
+        // The most tiles in a part's pixels (17 across and 8 down, the screen's last row of
+        // tiles being 32 high), then the most of what is left.
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(
+            rects,
+            [
+                rect(0, 320, 1088, 480),
+                rect(0, 0, 1280, 320),
+                rect(1088, 320, 192, 480)
+            ]
+        );
+        let (first, left) = parts(&p, None, &[], &[], 1, Form::Zstd);
+        assert_eq!(first.iter().map(|p| p.0).collect::<Vec<_>>(), rects[..1]);
+        assert_eq!(left, rects[1..]);
+        // What was left, asked for again, comes whole: every pixel of it is in a part (laid
+        // out anew, as the largest rectangles of what is asked for now).
+        let (rest, none) = parts(&p, Some(&left), &[], &[], usize::MAX, Form::Zstd);
+        assert!(none.is_empty());
+        let within = |r: &Rect, x: u16, y: u16| {
+            (r.x..r.x + r.width).contains(&x) && (r.y..r.y + r.height).contains(&y)
+        };
+        for l in &left {
+            for (x, y) in [(l.x, l.y), (l.x + l.width - 1, l.y + l.height - 1)] {
+                assert!(rest.iter().any(|p| within(&p.0, x, y)), "({x}, {y})");
+            }
+        }
+    }
+
+    /// A page of smoothed type whose lines come again lines apart is far smaller as one zstd
+    /// frame than as PNGs of runs of tiles: a PNG looks back 32 kB, zstd over the whole part.
+    #[test]
+    fn a_page_of_type_is_smaller_as_one_zstd_frame_than_as_runs_of_pngs() {
+        // Glyphs 7 × 13 in shades of eight inks, a line's text coming again eight lines down.
+        let page = picture(544, 480, |x, y| {
+            let (col, line) = (u32::from(x / 7), u32::from(y / 16));
+            let glyph = (col * 31 + (line % 8) * 17 + col * col) % 23;
+            let (gx, gy) = (u32::from(x % 7), u32::from(y % 16));
+            let stroke = gy > 2 && gy < 14 && (gx * 3 + gy * 5 + glyph * 7) % 11 < 4;
+            let shade = ((gx * 5 + gy * 3 + glyph) % 6) as u8 * 24;
+            let ink = (line % 8) as u8;
+            match stroke {
+                true => [200 - shade + ink, 220 - shade, 90 + ink * 20 - shade / 2],
+                false => [0, 0, 0],
+            }
+        });
+        let pngs = parts(&page, None, &[], &[], usize::MAX, Form::Png).0;
+        let frames = parts(&page, None, &[], &[], usize::MAX, Form::Zstd).0;
+        let bytes = |parts: &[(Rect, Vec<u8>)]| parts.iter().map(|p| p.1.len()).sum::<usize>();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(unzstd(&frames[0].1, frames[0].0), page.pixels);
+        assert!(
+            bytes(&frames) * 2 < bytes(&pngs),
+            "{} bytes as zstd, {} as PNGs",
+            bytes(&frames),
+            bytes(&pngs)
+        );
+    }
+
+    /// A tile the viewer has whole is in no part and isn't left; one it has part of is sent.
+    #[test]
+    fn what_the_viewer_has_is_in_no_part() {
+        let p = picture(300, 200, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        // It has the first two rows of tiles but for the last, narrow column's second row
+        // (236 wide: three tiles and most of a fourth), and a rect that holds no tile whole.
+        let have = [
+            rect(0, 0, 300, 64),
+            rect(0, 64, 236, 64),
+            rect(10, 130, 100, 60),
+        ];
+        // As PNGs, a row of tiles' runs each.
+        let (parts, left) = parts(&p, None, &[], &have, usize::MAX, Form::Png);
+        assert!(left.is_empty());
+        assert_eq!(
+            parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [
+                rect(192, 64, 108, 64),
+                rect(0, 128, 300, 64),
+                rect(0, 192, 300, 8)
+            ]
+        );
+        // And with a budget spent at once, what it has is not among what is left.
+        let (first, left) = super::parts(&p, None, &[], &have, 1, Form::Png);
+        assert_eq!(first.len(), 1);
+        assert_eq!(left, [rect(0, 128, 300, 64), rect(0, 192, 300, 8)]);
+        // As zstd, where what it has is no part of a box: the first row's tiles are its own.
+        let have = [rect(0, 0, 300, 64), rect(0, 128, 300, 72)];
+        let asked = [
+            rect(0, 0, 300, 64),
+            rect(128, 64, 64, 64),
+            rect(0, 128, 300, 72),
+        ];
+        let (parts, left) = super::parts(&p, Some(&asked), &[], &have, usize::MAX, Form::Zstd);
+        assert!(left.is_empty());
+        assert_eq!(
+            parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [rect(128, 64, 64, 64)]
+        );
+    }
+
+    /// What is asked for is ragged (the rects access units coded, less a tile the viewer
+    /// has): as zstd it comes as the box around it, one part, where at least half the box is
+    /// asked for and all of it is plain and left alone; else as the largest such rectangles.
+    #[test]
+    fn as_zstd_what_is_asked_for_comes_as_its_box_where_it_is_most_of_it() {
+        let p = picture(640, 384, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        // Three rows of tiles, the middle one a tile longer, and a tile of the first the
+        // viewer has: nine tiles of a box of twelve.
+        let asked = [
+            rect(64, 64, 192, 64),
+            rect(64, 128, 256, 64),
+            rect(64, 192, 192, 64),
+        ];
+        let have = [rect(128, 64, 64, 64)];
+        let (parts, left) = parts(&p, Some(&asked), &[], &have, usize::MAX, Form::Zstd);
+        assert!(left.is_empty());
+        assert_eq!(
+            parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [rect(64, 64, 256, 192)]
+        );
+        let pixels = unzstd(&parts[0].1, parts[0].0);
+        for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (64 + (i % 256) as u16, 64 + (i / 256) as u16);
+            assert_eq!(*px, [(x / 8) as u8, (y / 8) as u8, 7, 255], "({x}, {y})");
+        }
+        // A tile of the box that is to be avoided is asked for by none, and the box takes it
+        // in as it takes in the tile the viewer has. By itself it is no part.
+        let avoid = [rect(300, 70, 2, 2)];
+        let boxed: Vec<Rect> =
+            (super::parts(&p, Some(&asked), &avoid, &have, usize::MAX, Form::Zstd)
+                .0
+                .iter())
+            .map(|p| p.0)
+            .collect();
+        assert_eq!(boxed, [rect(64, 64, 256, 192)]);
+        let alone = [rect(256, 64, 64, 64)];
+        assert!((super::parts(&p, Some(&alone), &avoid, &[], usize::MAX, Form::Zstd).0).is_empty());
+        // Two tiles at the ends of a row: the box would be mostly what wasn't asked for.
+        let apart = [rect(0, 0, 64, 64), rect(576, 0, 64, 64)];
+        let two: Vec<Rect> = (super::parts(&p, Some(&apart), &[], &[], usize::MAX, Form::Zstd)
+            .0
+            .iter())
+        .map(|p| p.0)
+        .collect();
+        assert_eq!(two, apart);
     }
 }

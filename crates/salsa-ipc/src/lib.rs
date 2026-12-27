@@ -3916,7 +3916,9 @@ mod tests {
         // ToFrame::Exact and FromFrame::Exact: a still screen's pixels for the video's viewer (17).
         // ToFrame::Direct and FromFrame::Direct: a small change as it is (18).
         // FromFrame::Whole: the frame a picture stands on, for a held open (19).
-        assert_eq!(frame::FRAME_IPC_VERSION, 19);
+        // ToFrame::Exact.zstd and .have: exact parts as zstd frames, none of what the viewer
+        // has (20).
+        assert_eq!(frame::FRAME_IPC_VERSION, 20);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
         // Frame.coded and FromEncode::Settled. ToEncode::Exact and ToEncode::Sharpen (9).

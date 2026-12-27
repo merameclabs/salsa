@@ -721,8 +721,9 @@ input away from encoder state.
 > - **What the hub does:** it keeps what the native rung's viewer doesn't show exactly (what
 >   was coded since it last did; everything after a key frame), and asks `salsa frame` for
 >   those parts of its picture (`ToFrame::Exact`) as soon as they have been left alone for
->   700 ms (250 ms where an access unit coded 256 × 256 pixels or more: a window uncovered, a
->   page turned, a key frame), whatever the rest of the screen does: a cursor's blink is no
+>   700 ms (250 ms where an access unit coded 256 × 256 pixels or more in all, whatever the
+>   sizes of its rects: a window uncovered, a page turned, a key frame), whatever the rest of
+>   the screen does: a cursor's blink is no
 >   exact part of its own, and the text beside a blinking cursor comes exact all the same. (A refinement's access
 >   units don't count: the screen didn't change.) `salsa frame` answers with PNGs of the rows
 >   of 64 × 64 tiles they touch, leaving out a tile of more than 1,024 colours: a
@@ -730,6 +731,21 @@ input away from encoder state.
 >   part that touches what an access unit coded since the ask is not sent, and stays stale.
 >   A part of at most 256 colours is a PNG with a palette, at 1, 2, 4 or 8 bits a pixel, which
 >   text is: a 512 × 64 part of small type is 7 kB so, and was 11 kB as RGB.
+> - **As zstd frames, to a client that draws them** (`Hello.exact_zstd`, `Exact.zstd`; the page
+>   does): a part is then a rectangle of tiles' pixels as one zstd frame, what the display
+>   stream's `zstd-raw` payload is, up to 2 MiB of them. The parts of an answer are the fewest
+>   rectangles of tiles that hold what is asked for: each the one that holds the most of it
+>   yet, of plain tiles, at least half of them asked for (the box around a ragged ask, where
+>   the box is mostly it; a tile that is still changing is asked for by none and may be in
+>   one). A page's lines
+>   are the same glyphs again lines apart: a PNG's deflate looks back 32 kB, a few rows of one
+>   run of tiles, and zstd over the whole part (its window is 1 MiB). What a 480 × 360 window
+>   uncovered on a page of small coloured type, with the ring of blocks its video coded around
+>   it, was 239 kB as PNGs of runs of tiles, two seconds of a 1 Mbit/s link; it is 70 kB as
+>   one PNG and 20 kB as one zstd frame (that page's lines repeat every eight; where none
+>   does, about what the PNG is). And no tile the viewer has exact already is in an answer
+>   (`ToFrame::Exact`'s `have`): what is stale is rects as the access units named them, one
+>   over another, and a part sent for one covered much of the next.
 > - **What changed last comes first, and sooner after a pace:** what the last access units
 >   coded is asked for by itself, before the rest of what is stale, and so is what the budget
 >   left of it, until none is left; and whatever else moves or plays meanwhile (but a drag),
@@ -738,7 +754,14 @@ input away from encoder state.
 >   after twice the time between its last two changes and 30 ms, 100 ms at least, where the
 >   link shows no queue: it is asked for then, not a quarter of a second on, and it is no
 >   moving screen from then. On a link that queues a video's pictures come as the link lets
->   them, and the quarter of a second stands.
+>   them, and the quarter of a second stands. For a second after a stop its parts take the
+>   link whole, whatever the video's last half second weighed, and the ask's budget is half a
+>   second of the link, not a tenth (a quarter where no pace says it stopped). A video's
+>   access units name its window and the blocks around it a little differently each time: a
+>   wide change over what a wide change coded a moment ago is that place coded again, so the
+>   whole of it has been left alone when its last picture has. And what little is stale besides what changed
+>   last (no more than three times it, as the tiles they touch: the ring a video's access
+>   units coded around its window) is asked for with it, not a quarter of a second after.
 > - **What is drawn again as it was is no change:** `salsa frame` trims each frame's damage to
 >   the 64 × 64 tiles whose hash changed (it hashes them anyway), a rect for each run of them.
 >   A window that closes makes the desktop under it draw itself again, most of it as it was:

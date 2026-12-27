@@ -29,8 +29,9 @@ use crate::picture::Rect;
 /// version 17 (a still screen's pixels over the video) [`ToFrame::Exact`] and
 /// [`FromFrame::Exact`]; version 18 (a small change of a still screen goes as it is)
 /// [`ToFrame::Direct`] and [`FromFrame::Direct`]; version 19 (a held open's stream starts at the
-/// frame its picture stands on) [`FromFrame::Whole`].
-pub const FRAME_IPC_VERSION: u32 = 19;
+/// frame its picture stands on) [`FromFrame::Whole`]; version 20 (exact parts as zstd frames,
+/// and none of what the viewer has) [`ToFrame::Exact`]'s `zstd` and `have`.
+pub const FRAME_IPC_VERSION: u32 = 20;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
 /// picture.
@@ -153,12 +154,17 @@ pub enum ToFrame {
     /// The current picture's pixels as they are, for a viewer of its video
     /// (`salsa_frame::exact`): within `rects` (all of it for `None`) but what `avoid` touches,
     /// until they come to `budget` bytes. `salsa frame` answers [`FromFrame::Exact`] with the
-    /// same `id`.
+    /// same `id`. With `zstd` the parts are zstd frames of their pixels, each as large a
+    /// rectangle of what is asked for as can be (the viewer's client draws those); else PNGs.
+    /// A tile wholly within `have` is in no part and is not left either: the viewer has it
+    /// exact already, from a part sent for another rect.
     Exact {
         id: u64,
         rects: Option<Vec<crate::picture::Rect>>,
         avoid: Vec<crate::picture::Rect>,
+        have: Vec<crate::picture::Rect>,
         budget: u32,
+        zstd: bool,
     },
     /// The video's viewer takes exact parts (`on`), or no longer does. While it does, a small
     /// change of a screen that is otherwise still isn't left to the video: `salsa frame` sends
@@ -670,13 +676,17 @@ impl std::fmt::Debug for ToFrame {
                 id,
                 rects,
                 avoid,
+                have,
                 budget,
+                zstd,
             } => f
                 .debug_struct("Exact")
                 .field("id", id)
                 .field("rects", &rects.as_ref().map(Vec::len))
                 .field("avoid", &avoid.len())
+                .field("have", &have.len())
                 .field("budget", budget)
+                .field("zstd", zstd)
                 .finish(),
             Self::Direct { on } => f.debug_struct("Direct").field("on", on).finish(),
             Self::Audit => f.write_str("Audit"),
@@ -718,7 +728,8 @@ pub enum FromFrame {
     /// The answer to [`ToFrame::Still`].
     Still(Still),
     /// The answer to [`ToFrame::Exact`]: the display frame the picture shows, its parts as PNGs
-    /// (none before a picture), and the rects the budget didn't reach.
+    /// or as zstd frames, as asked (none before a picture), and the rects the budget didn't
+    /// reach.
     Exact {
         id: u64,
         source: u64,

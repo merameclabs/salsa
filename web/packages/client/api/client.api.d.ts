@@ -1460,6 +1460,8 @@ export interface Hello {
     /** The client draws a `VideoFrame`'s `coded` parts alone and takes `Exact` (README §6c): the
      * server may send a still screen's pixels as they are over the video. */
     exact?: boolean;
+    /** The client draws an `Exact` whose `zstd` is set: one zstd frame of the part's pixels. */
+    exact_zstd?: boolean;
 }
 export interface Welcome {
     type: 'Welcome';
@@ -1758,12 +1760,16 @@ export interface Exact {
     y: number;
     width: number;
     height: number;
-    /** A PNG, non-empty. */
+    /** A PNG, non-empty; or, with `zstd`, one zstd frame of the part's pixels: `width` × `height`
+     * × 4 bytes of R, G, B and 255, rows top to bottom (a `zstd-raw` payload). */
     data: Uint8Array;
     /** The part shows what the screen changed to (a small change sent as it is, with no
      * VideoFrame of it), not the stream's own picture made exact: drawing it presents a picture.
      * Present only when true. */
     fresh?: true;
+    /** `data` is a zstd frame, not a PNG. Present only when true; sent only to a client whose
+     * `Hello` said `exact_zstd`. */
+    zstd?: true;
 }
 /** Why a still was sent. */
 export declare const STILL_REASONS: readonly ['join', 'behind', 'stills', 'budget'];

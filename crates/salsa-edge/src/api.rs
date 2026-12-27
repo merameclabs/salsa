@@ -3442,6 +3442,7 @@ mod tests {
                 owner: false,
                 video_received: false,
                 exact: false,
+                exact_zstd: false,
                 video: salsa_proto::video::VideoCodecs::ALL,
             },
         )

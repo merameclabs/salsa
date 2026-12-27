@@ -306,6 +306,9 @@ fn video_json(m: &VideoMessage) -> Value {
             if e.fresh {
                 v["fresh"] = json!(true);
             }
+            if e.zstd {
+                v["zstd"] = json!(true);
+            }
             v
         }
         VideoMessage::Still(s) => json!({
@@ -404,6 +407,7 @@ fn control_json(m: &ControlMessage) -> Value {
             ticket,
             video_received,
             exact,
+            exact_zstd,
         }) => {
             let mut v = json!({"versions": versions, "client_mode": client_mode.as_str()});
             if let Some(ua) = user_agent {
@@ -417,6 +421,9 @@ fn control_json(m: &ControlMessage) -> Value {
             }
             if *exact {
                 v["exact"] = json!(true);
+            }
+            if *exact_zstd {
+                v["exact_zstd"] = json!(true);
             }
             v
         }
