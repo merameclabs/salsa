@@ -1043,6 +1043,23 @@ input away from encoder state.
 >   never lowers the shared rung's bitrate, which stays the frame budget's: one slow watcher
 >   would lower every other's picture. The edge's queue (64 KiB and on) still drops for a page
 >   that sends no `VideoReceived`, or a link that falls faster than this follows.
+> - **A viewer that shows its pictures late** (`VideoLate`, SWP §6e; `salsa_ipc::encode::pace`):
+>   the rate control above reads when an access unit arrived, which says nothing of a page whose
+>   decoder can't keep up (AV1 decoded in software on a machine with two busy cores). The
+>   display worker compares each frame's arrival (the net worker's stamp) with when it drew it;
+>   once every frame for 200 ms was drawn 50 ms or more after it arrived, the page says so, and
+>   again each 200 ms while it lasts. Each one the edge counts (the native rung's slot's, its
+>   page visible, 150 ms or more after the last) widens the least time between the rung's access
+>   units by a quarter, from 33.3 ms to 100 at most, and `salsa encode` narrows it back by a
+>   tenth a second until it is gone. Every access unit is still the newest picture, so what the
+>   page can't show is never made, sent or decoded, where it was shown in order, each older than
+>   the last. A stall of a moment costs nothing: what queued is drawn at once after it. Measured
+>   on the benchmark's video with the whole benchmark held to 0.45 of a core over two (a cgroup
+>   quota: the machine it was built on has cores to spare): the page drew frames a median 25 to
+>   60 ms after they arrived, and the pace moved between 37 and 59 ms. What it doesn't see: a
+>   compositor that shows fewer frames than the worker draws, and anything before the page (the
+>   picture's way through `salsa frame` and `salsa encode` was 60 to 80 ms at the median there,
+>   and the transport's queue under 10).
 > - **The encoder's CBR** (`salsa-encode`'s `cbr.rs`):
 >   `salsa encode` picks every access unit's QP and libaom codes it at that quantizer
 >   (`AV1E_SET_QUANTIZER_ONE_PASS`, live, no key frame); libaom's own rate control is not used.
@@ -1514,6 +1531,12 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
   `failIfMajorPerformanceCaveat`; the WebGL2 one otherwise, and always on a GPU. Desktop mode
   still needs WebGL2 itself. `salsa.compose` (`gl` or `2d`) in the page's `localStorage` names
   one whatever the browser's WebGL is, for tests and for comparing the two on one machine.
+- **V, drawn in software:** a decoded frame's coded rects are drawn with `drawImage` from a
+  `VideoFrame` that is their box alone (`visibleRect` over the same pixels; `video.ts`,
+  `codedBox`), where that is under half the picture. A browser with no GPU converts all of the
+  frame it is handed to RGB before it draws any of it: for a 480 × 360 video in a window on a
+  1280 × 800 desktop that was a megapixel thirty times a second, and most of the display
+  worker's time (a Chrome trace: 135 of its 160 ms a second inside the draw).
 - **Chrome/Windows candidate (S2):** the worker composites and calls `transferToImageBitmap()`.
   The main thread draws onto a `desynchronized` 2D canvas. `desynchronized` has no effect on an
   OffscreenCanvas in any engine.
