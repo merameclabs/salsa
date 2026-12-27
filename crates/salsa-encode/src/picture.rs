@@ -82,6 +82,12 @@ impl Memfd {
 const WHOLE_ROWS: usize = 8192;
 const BLOCK_ROWS: u32 = 32;
 
+/// Whether columns `x0` to `x1` of an unscaled surface's rows are read as whole rows.
+fn whole_rows(g: &Geometry, x0: u32, x1: u32) -> bool {
+    let stride = usize::from(g.width) * 4;
+    stride <= WHOLE_ROWS || (x1.saturating_sub(x0) as usize * 4) * 2 >= stride
+}
+
 /// How a surface becomes the encoded picture: the whole-factor fit, which lives in
 /// `salsa_ipc::encode` so that the edge's frame budget uses the same rule.
 pub use salsa_ipc::encode::Geometry;
@@ -161,7 +167,7 @@ pub fn scale_rows<E: From<std::io::Error>>(
     let (sx0, sx1) = (x0 * f, (x1 * f).min(sw));
     let stride = sw as usize * 4;
     let (at, len) = (sx0 as usize * 4, (sx1 - sx0) as usize * 4);
-    if f == 1 && (stride <= WHOLE_ROWS || len * 2 >= stride) {
+    if f == 1 && whole_rows(g, x0, x1) {
         let mut py = y0;
         while py < y1 {
             let end = (py + BLOCK_ROWS).min(y1);
@@ -303,12 +309,55 @@ impl I420 {
     /// Reads `damage` (surface rects, each within it) from the memfd into its own RGB picture
     /// and converts it. The rects are widened to whole f × f blocks and 2 × 2 chroma cells, and
     /// the padding follows the picture's last column and row.
+    ///
+    /// The rects that are read whole rows at a time ([`whole_rows`]) are read together, each
+    /// row of the memfd once however many of them it crosses: a dragged window's damage is a
+    /// rect down each of its sides and more between, and read a rect at a time its rows were
+    /// read twice over (1,152 rows for the 640 they cross, the reads 0.30 ms of the 0.55 ms a
+    /// 1280 × 800 picture's update took).
     pub fn update(&mut self, memfd: &Memfd, damage: &[Rect]) -> std::io::Result<()> {
         let g = self.geometry;
         let pitch = usize::from(g.picture_width) * 3;
-        for rect in damage {
-            let area = damage_area(&g, *rect);
-            scale_into(memfd, &g, area, &mut self.rgb, pitch, 3, &mut self.scratch)?;
+        let areas: Vec<_> = damage.iter().map(|r| damage_area(&g, *r)).collect();
+        let together = |a: &(u32, u32, u32, u32)| g.scale == 1 && whole_rows(&g, a.0, a.2);
+        // The rows those rects cross, in order, as spans that don't meet.
+        let mut spans: Vec<(u32, u32)> = (areas.iter().filter(|a| together(a)))
+            .filter(|a| a.0 < a.2 && a.1 < a.3)
+            .map(|a| (a.1, a.3))
+            .collect();
+        spans.sort_unstable();
+        let mut rows: Vec<(u32, u32)> = Vec::with_capacity(spans.len());
+        for (y0, y1) in spans {
+            match rows.last_mut() {
+                Some(last) if y0 <= last.1 => last.1 = last.1.max(y1),
+                _ => rows.push((y0, y1)),
+            }
+        }
+        let stride = usize::from(g.width) * 4;
+        for (y0, y1) in rows {
+            let mut py = y0;
+            while py < y1 {
+                let end = (py + BLOCK_ROWS).min(y1);
+                memfd.read_rows(py, end, &mut self.scratch.row)?;
+                for a in areas.iter().filter(|a| together(a)) {
+                    let (x0, x1) = (a.0 as usize, a.2 as usize);
+                    for y in py.max(a.1)..end.min(a.3) {
+                        let from = &self.scratch.row[(y - py) as usize * stride..][x0 * 4..x1 * 4];
+                        let to = &mut self.rgb[y as usize * pitch..][x0 * 3..x1 * 3];
+                        for (o, i) in
+                            (to.as_chunks_mut::<3>().0.iter_mut()).zip(from.as_chunks::<4>().0)
+                        {
+                            *o = [i[0], i[1], i[2]];
+                        }
+                    }
+                }
+                py = end;
+            }
+        }
+        for area in areas {
+            if !together(&area) {
+                scale_into(memfd, &g, area, &mut self.rgb, pitch, 3, &mut self.scratch)?;
+            }
             let rgb = std::mem::take(&mut self.rgb);
             self.convert_from(
                 RgbSource {
@@ -477,6 +526,7 @@ impl openh264::formats::YUVSource for I420 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nix::fcntl::FcntlArg;
 
     /// The conversion a pixel at a time, by its coordinates: what [`I420::convert_from`] must
     /// give, byte for byte.
@@ -565,6 +615,95 @@ mod tests {
                         assert_eq!(fast.u, slow.u, "{what}: Cb");
                         assert_eq!(fast.v, slow.v, "{what}: Cr");
                     }
+                }
+            }
+        }
+    }
+
+    /// A sealed memfd of `width` × `height` pixels, holding `rgba`.
+    fn memfd_of(width: u16, height: u16, rgba: &[u8]) -> Memfd {
+        use nix::sys::memfd::{MFdFlags, memfd_create};
+        use std::os::unix::fs::FileExt;
+        let fd = memfd_create("test", MFdFlags::MFD_CLOEXEC | MFdFlags::MFD_ALLOW_SEALING).unwrap();
+        let file = File::from(fd);
+        file.set_len(rgba.len() as u64).unwrap();
+        file.write_all_at(rgba, 0).unwrap();
+        fcntl(&file, FcntlArg::F_ADD_SEALS(required_seals())).unwrap();
+        Memfd::check(file.into(), width, height).unwrap()
+    }
+
+    /// Rects that share rows are read together, and the picture is what each rect by itself
+    /// makes it: the damage's pixels are the memfd's, and no other pixel changes. On a surface
+    /// narrow enough for whole rows always, and on one so wide that only a wide rect is.
+    #[test]
+    fn rects_that_share_rows_update_as_each_alone_does() {
+        let mut seed = 0x9e37_79b9u32;
+        let mut noise = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect()
+        };
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        for (w, h) in [(200u16, 120u16), (2200, 80)] {
+            let g = Geometry::of(w, h);
+            assert_eq!(g.scale, 1);
+            let whole = [rect(0, 0, w, h)];
+            let (old, new) = (
+                noise(w as usize * h as usize * 4),
+                noise(w as usize * h as usize * 4),
+            );
+            // Down both sides of a window and across its top, a rect inside another's rows, one
+            // that is the same rows again, one apart from all, and (on the wide surface) one
+            // wide enough to be read as whole rows beside ones that aren't.
+            let damage = [
+                rect(16, 8, 10, 70),
+                rect(150, 8, 34, 70),
+                rect(26, 8, 124, 12),
+                rect(64, 30, 7, 9),
+                rect(150, 8, 34, 70),
+                rect(3, 100, 5, 3),
+                rect(40, 20, w - 60, 50),
+            ];
+            let mut together = I420::new(g);
+            together.update(&memfd_of(w, h, &old), &whole).unwrap();
+            let mut alone = I420::new(g);
+            alone.update(&memfd_of(w, h, &old), &whole).unwrap();
+            let memfd = memfd_of(w, h, &new);
+            together.update(&memfd, &damage).unwrap();
+            for r in damage {
+                alone.update(&memfd, &[r]).unwrap();
+            }
+            assert_eq!(together.y, alone.y, "{w}x{h}: Y");
+            assert_eq!(together.u, alone.u, "{w}x{h}: Cb");
+            assert_eq!(together.v, alone.v, "{w}x{h}: Cr");
+            assert_eq!(together.rgb, alone.rgb, "{w}x{h}: RGB");
+            // And the damage's pixels are the new picture's, the others the old one's.
+            let mut all_new = I420::new(g);
+            all_new.update(&memfd, &whole).unwrap();
+            let mut all_old = I420::new(g);
+            all_old.update(&memfd_of(w, h, &old), &whole).unwrap();
+            let cw = usize::from(g.coded_width);
+            for y in 0..usize::from(h) {
+                for x in 0..usize::from(w) {
+                    let inside = damage.iter().any(|r| {
+                        let a = damage_area(&g, *r);
+                        (a.0 as usize..a.2 as usize).contains(&x)
+                            && (a.1 as usize..a.3 as usize).contains(&y)
+                    });
+                    let want = if inside { &all_new } else { &all_old };
+                    assert_eq!(
+                        together.y[y * cw + x],
+                        want.y[y * cw + x],
+                        "{w}x{h} ({x}, {y})"
+                    );
                 }
             }
         }
