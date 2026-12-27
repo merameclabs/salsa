@@ -22,10 +22,9 @@
 //!   (`Hello.exact_zstd`), zstd frames of rectangles of tiles (`salsa_frame::exact`), a third
 //!   of the bytes or less for a page of type. And no tile the viewer has exact already is in
 //!   an answer ([`ToFrame::Exact`]'s `have`).
-//! - **A screen that has just stopped** ([`HubTask::exact_stopped`]): its parts take the link
-//!   whole, and the ask's budget is [`STOPPED_BUDGET_TIME`] of the link (half of it where no
-//!   pace says it stopped). What little is stale besides what changed last goes with it
-//!   ([`ALONG`]).
+//! - **A screen that changed at a pace and has just stopped** ([`HubTask::exact_stopped`]):
+//!   its parts take the link whole, and the ask's budget is [`STOPPED_BUDGET_TIME`] of the
+//!   link. What little is stale besides what changed last goes with it ([`ALONG`]).
 //! - **The link's rate** for the parts is the most of one and a half times the rate control's
 //!   target and nine tenths of what the link was seen to deliver while it queued
 //!   ([`rate::RateControl::delivered`]). The target alone is far under a slow link's rate once
@@ -64,10 +63,9 @@ use super::*;
 /// An ask's budget: this long of the link's rate, within [`MIN_BUDGET`] and [`MAX_BUDGET`].
 const BUDGET_TIME: Duration = Duration::from_millis(100);
 /// And this long for an ask of what a screen that changed at a pace and has just stopped left
-/// ([`HubTask::exact_stopped`]; half of it where no pace says so): nothing is behind those
-/// parts but the rest of them, and each ask's answer was a part and a wait (a window a video
-/// closed over came in six asks over 1.2 s of a 1 Mbit/s link, 72 kB that are 20 kB as one
-/// part).
+/// ([`HubTask::exact_stopped`]): nothing is behind those parts but the rest of them, and each
+/// ask's answer was a part and a wait (a window a video closed over came in six asks over
+/// 1.2 s of a 1 Mbit/s link, 72 kB that are 20 kB as one part).
 const STOPPED_BUDGET_TIME: Duration = Duration::from_millis(500);
 /// What is stale besides what changed last is asked for with it when all of it is no more
 /// than this many times what changed last, as the tiles they touch: the ring of blocks a
@@ -113,6 +111,9 @@ const STOPPED_LEAST: Duration = Duration::from_millis(100);
 const STOPPED_MARGIN: Duration = Duration::from_millis(30);
 /// While the screen moves or the video takes the link, the hub looks again this often.
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
+/// And this long after an answer that sent nothing and left a part too large for an ask that
+/// wasn't sure the screen had stopped ([`ToFrame::Exact`]'s `sure`).
+const UNSURE_AGAIN: Duration = Duration::from_millis(100);
 /// 256 × 256 pixels.
 const BIG: u32 = 256 * 256;
 /// The screen moves ([`MOVING_BPS`]) by its access units of this long.
@@ -558,14 +559,18 @@ impl HubTask {
         goes(&e.drawn) || goes(&e.moves)
     }
 
-    /// The screen had been changing and stopped, within the last [`CHANGED_LATELY`]: its last
-    /// change of [`MOVING_AREA`] or more, as `salsa frame` composed it, is older than a big
-    /// change is left alone ([`ExactState::still_big`], which a pace makes short). What its
-    /// video weighed until then is over: the parts of what it left take the link whole, and
-    /// wait for no half second without access units.
+    /// The screen had been changing at a pace and stopped, within the last [`CHANGED_LATELY`]:
+    /// its last change, as `salsa frame` composed it, is older than a big change is left alone
+    /// ([`ExactState::still_big`], which the pace made short). What its video weighed until
+    /// then is over: the parts of what it left take the link whole, and wait for no half
+    /// second without access units. (Not without a pace: on a link that queues a quarter of
+    /// a second with no picture is as often the link's as the video's end. Taken for its end,
+    /// a video's first frame was 60 kB of parts in front of it on a 1 Mbit/s link, the gap
+    /// those made was taken for its end again, and its real end waited behind them all.)
     fn exact_stopped(&self, now: Instant) -> bool {
         let e = &self.video.exact;
-        (e.drew).is_some_and(|at| now >= at + e.still_big() && now < at + CHANGED_LATELY)
+        let since = e.drew.filter(|_| e.pace.is_some());
+        since.is_some_and(|at| now >= at + e.still_big() && now < at + CHANGED_LATELY)
     }
 
     /// What changed last and has been left alone, of what is stale: asked for first, whatever
@@ -738,13 +743,11 @@ impl HubTask {
         let Some(display) = self.session.display.as_ref() else {
             return;
         };
-        // (Half of it where no pace says the screen stopped: on a link that queues, a quarter
-        // of a second without a picture may be the link's.)
         let stopped = self.exact_stopped(now) && !newest.is_empty();
-        let time = match (stopped, self.video.exact.pace.is_some()) {
-            (true, true) => STOPPED_BUDGET_TIME,
-            (true, false) => STOPPED_BUDGET_TIME / 2,
-            (false, _) => BUDGET_TIME,
+        let time = if stopped {
+            STOPPED_BUDGET_TIME
+        } else {
+            BUDGET_TIME
         };
         let budget = (u64::from(self.exact_rate()) * time.as_millis() as u64 / 8000)
             .clamp(u64::from(MIN_BUDGET), u64::from(MAX_BUDGET)) as u32;
@@ -818,6 +821,18 @@ impl HubTask {
         // the access units named them, one over another, and a part sent for one covers much
         // of the next.
         let have = e.have.clone();
+        // Whether the screen is known to have stopped: its last change of [`MOVING_AREA`] or
+        // more, as `salsa frame` composed it, is older than a big change is left alone after
+        // a pace, and than twice that without one (on a link that queues, a quarter of a
+        // second with no picture is as often the link's as the video's end). Only then does a
+        // part of far more than the budget go.
+        let sure = e.drew.is_none_or(|at| {
+            now >= at
+                + match e.pace {
+                    Some(_) => big,
+                    None => 2 * STILL_BIG,
+                }
+        });
         display.frame(ToFrame::Exact {
             id: e.ids,
             rects,
@@ -825,6 +840,7 @@ impl HubTask {
             have,
             budget,
             zstd,
+            sure,
         });
     }
 
@@ -931,7 +947,13 @@ impl HubTask {
         } else {
             1
         };
-        e.next = Some(Instant::now() + Duration::from_millis(share * sent * 8000 / rate));
+        // (Nothing sent of what was left: a part too large for an ask that wasn't sure the
+        // screen had stopped. It is asked for again a little later, when it may be.)
+        let wait = match sent == 0 && !left.is_empty() {
+            true => UNSURE_AGAIN,
+            false => Duration::from_millis(share * sent * 8000 / rate),
+        };
+        e.next = Some(Instant::now() + wait);
         tracing::debug!(
             id,
             parts = messages.len(),

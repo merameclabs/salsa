@@ -3436,3 +3436,126 @@ async fn what_little_is_stale_besides_what_changed_last_goes_along() {
     assert_eq!(rects.len(), 10, "{rects:?}");
     assert!(rects.contains(&window) && (0..9).all(|i| rects.contains(&strip(i))));
 }
+
+/// An ask is sure the screen has stopped (a part of far more than the budget may go) once its
+/// last wide change, as `salsa frame` composed it, is half a second old where no pace says it
+/// stopped: a quarter of a second with no picture is as often a queueing link's as a video's
+/// end. An answer that sent nothing and left a part for that is asked for again a tenth of a
+/// second on. With no such change at all, an ask is sure.
+#[tokio::test(start_paused = true)]
+async fn an_ask_is_sure_once_the_screen_is_known_to_have_stopped() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        exact_zstd: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    // The whole picture of a screen that never moved: sure.
+    let sure_of = |asks: &[ToFrame]| -> Vec<(u64, bool)> {
+        (asks.iter())
+            .map(|m| match m {
+                ToFrame::Exact { id, sure, .. } => (*id, *sure),
+                _ => unreachable!(),
+            })
+            .collect()
+    };
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(asks[0].1, "nothing moved");
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 1,
+            parts: vec![(rect(0, 0, 1024, 768), vec![0x28, 0xb5, 0x2f, 0xfd])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    // A window is uncovered: one picture composed, at no pace, and its access unit.
+    let window = rect(256, 256, 512, 256);
+    (played.events)
+        .send(Event::Frame(FromFrame::Done {
+            frame: 2,
+            width: 1024,
+            height: 768,
+            changed: vec![0xFF; 6],
+            refining: 0,
+            blank: false,
+        }))
+        .await
+        .unwrap();
+    (played.events)
+        .send(Event::Encode(FromEncode::Frame {
+            rung: Rung::Native,
+            frame: 2,
+            source: 2,
+            key: false,
+            layer: 0,
+            droppable: false,
+            refine: false,
+            data: vec![0, 0, 0, 1, 0x41, 0x88],
+            coded: Some(vec![window]),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    // 300 ms on it is asked for, and the ask isn't sure; its part was too large, and is left.
+    let unanswered = |played: &PlayedHub, id: u64| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Frame(FromFrame::Exact {
+                    id,
+                    source: 2,
+                    parts: Vec::new(),
+                    left: vec![window],
+                }))
+                .await
+                .unwrap();
+        }
+    };
+    tokio::time::advance(Duration::from_millis(300)).await;
+    settle(&played.hub).await;
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(!asks[0].1, "300 ms after a change at no pace");
+    unanswered(&played, asks[0].0).await;
+    settle(&played.hub).await;
+    // Not at once again: a tenth of a second on, and still not sure.
+    tokio::time::advance(Duration::from_millis(50)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks_whole(&mut played).is_empty(), "50 ms on");
+    tokio::time::advance(Duration::from_millis(60)).await;
+    settle(&played.hub).await;
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(!asks[0].1, "410 ms after it");
+    unanswered(&played, asks[0].0).await;
+    settle(&played.hub).await;
+    // Half a second after the change: sure.
+    tokio::time::advance(Duration::from_millis(110)).await;
+    settle(&played.hub).await;
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(asks[0].1, "520 ms after it");
+    assert!(
+        exact_of(&opener.take()).is_empty(),
+        "nothing was sent meanwhile"
+    );
+}

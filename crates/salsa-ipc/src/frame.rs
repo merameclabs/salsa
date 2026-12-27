@@ -30,7 +30,7 @@ use crate::picture::Rect;
 /// [`FromFrame::Exact`]; version 18 (a small change of a still screen goes as it is)
 /// [`ToFrame::Direct`] and [`FromFrame::Direct`]; version 19 (a held open's stream starts at the
 /// frame its picture stands on) [`FromFrame::Whole`]; version 20 (exact parts as zstd frames,
-/// and none of what the viewer has) [`ToFrame::Exact`]'s `zstd` and `have`.
+/// and none of what the viewer has) [`ToFrame::Exact`]'s `zstd`, `have` and `sure`.
 pub const FRAME_IPC_VERSION: u32 = 20;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
@@ -157,7 +157,9 @@ pub enum ToFrame {
     /// same `id`. With `zstd` the parts are zstd frames of their pixels, each as large a
     /// rectangle of what is asked for as can be (the viewer's client draws those); else PNGs.
     /// A tile wholly within `have` is in no part and is not left either: the viewer has it
-    /// exact already, from a part sent for another rect.
+    /// exact already, from a part sent for another rect. A zstd frame of more than twice what
+    /// the budget has left is not sent but left, unless `sure` and the answer's first: the
+    /// screen has stopped, and nothing but its parts is behind them.
     Exact {
         id: u64,
         rects: Option<Vec<crate::picture::Rect>>,
@@ -165,6 +167,7 @@ pub enum ToFrame {
         have: Vec<crate::picture::Rect>,
         budget: u32,
         zstd: bool,
+        sure: bool,
     },
     /// The video's viewer takes exact parts (`on`), or no longer does. While it does, a small
     /// change of a screen that is otherwise still isn't left to the video: `salsa frame` sends
@@ -679,6 +682,7 @@ impl std::fmt::Debug for ToFrame {
                 have,
                 budget,
                 zstd,
+                sure,
             } => f
                 .debug_struct("Exact")
                 .field("id", id)
@@ -687,6 +691,7 @@ impl std::fmt::Debug for ToFrame {
                 .field("have", &have.len())
                 .field("budget", budget)
                 .field("zstd", zstd)
+                .field("sure", sure)
                 .finish(),
             Self::Direct { on } => f.debug_struct("Direct").field("on", on).finish(),
             Self::Audit => f.write_str("Audit"),

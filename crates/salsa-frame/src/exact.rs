@@ -16,7 +16,9 @@
 //! - **As zstd frames** ([`Form::Zstd`], for a viewer whose client draws them): a part is then a
 //!   rectangle of tiles, the one that holds the most of what is asked for at each turn (of
 //!   plain tiles, at least half of them asked for), up to [`MAX_ZSTD_PIXELS`], and its pixels
-//!   go as one zstd frame. A tile to be avoided is asked for by none, and may be in one. A page's lines are the same
+//!   go as one zstd frame. A tile to be avoided is asked for by none, and may be in one. A
+//!   part of more than twice what the budget has left waits for an ask that is sure the
+//!   screen has stopped. A page's lines are the same
 //!   glyphs again and again, lines apart: a PNG's deflate looks back 32 kB, a few rows of a
 //!   run of tiles and nothing of the run above it, and zstd looks back over the whole part. The
 //!   544 × 480 pixels a 480 × 360 window uncovered on a page of small coloured type were
@@ -43,8 +45,11 @@ pub const MAX_COLOURS: usize = 1024;
 pub enum Form {
     /// A PNG of a run of tiles.
     Png,
-    /// One zstd frame of a rectangle of tiles' pixels, R, G, B and 255 ([`zstd`]).
-    Zstd,
+    /// One zstd frame of a rectangle of tiles' pixels, R, G, B and 255 ([`zstd`]). A frame of
+    /// more than twice what the budget has left is not sent but left for another ask; unless
+    /// `sure`, and the answer's first: the screen is known to have stopped, and nothing but
+    /// its parts is behind them.
+    Zstd { sure: bool },
 }
 
 /// The most pixels in one part that is a zstd frame: 2 MiB of them as they are, 1024 × 512.
@@ -112,7 +117,7 @@ pub fn parts(
         height: TILE.min(h - ty * TILE),
     };
     let (mut out, mut left, mut bytes) = (Vec::new(), Vec::new(), 0usize);
-    if form == Form::Zstd {
+    if let Form::Zstd { sure } = form {
         // The plain tiles asked for, as the fewest rectangles of tiles: each the rectangle
         // that holds the most of them yet, of plain tiles, at least half of them asked for,
         // and no more pixels than a part holds. What is asked for is the rects
@@ -209,14 +214,29 @@ pub fn parts(
             }
             rectangles.push(rect);
         }
+        // A part of more than twice what the budget has left is left for another ask, unless
+        // the ask is sure and it is the first: a rectangle is as large as what is asked for,
+        // and what is asked for by mistake (a video's frame of few colours, in a gap of its
+        // pictures on a link that queues, which looked like its end) was one part of 60 kB in
+        // front of the video on a 1 Mbit/s link, where a budget of 12 kB had been asked; the
+        // gap that made was taken for the video's end again. (It isn't halved: a page's
+        // halves are each most of what the page is, its lines being one another's.)
         let mut coder = None;
         for rect in rectangles {
             if bytes >= budget {
                 left.push(rect);
-            } else if let Some(frame) = zstd(&mut coder, picture, rect) {
-                bytes += frame.len();
-                out.push((rect, frame));
+                continue;
             }
+            let Some(frame) = zstd(&mut coder, picture, rect) else {
+                continue;
+            };
+            let first = sure && out.is_empty();
+            if !first && frame.len() > (budget - bytes).saturating_mul(2) {
+                left.push(rect);
+                continue;
+            }
+            bytes += frame.len();
+            out.push((rect, frame));
         }
         return (out, left);
     }
@@ -658,7 +678,7 @@ mod tests {
     #[test]
     fn as_zstd_a_part_is_a_rectangle_of_tiles_and_its_pixels_are_the_pictures() {
         let p = picture(300, 200, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
-        let (parts, left) = parts(&p, None, &[], &[], usize::MAX, Form::Zstd);
+        let (parts, left) = parts(&p, None, &[], &[], usize::MAX, Form::Zstd { sure: true });
         assert!(left.is_empty());
         assert_eq!(
             parts.iter().map(|p| p.0).collect::<Vec<_>>(),
@@ -679,7 +699,8 @@ mod tests {
             width: 2,
             height: 2,
         }];
-        let (parts, left) = super::parts(&p, None, &avoid, &[], usize::MAX, Form::Zstd);
+        let (parts, left) =
+            super::parts(&p, None, &avoid, &[], usize::MAX, Form::Zstd { sure: true });
         assert!(left.is_empty());
         let rect = |x, y, width, height| Rect {
             x,
@@ -716,9 +737,16 @@ mod tests {
                 [10, 20, 30]
             }
         });
-        let all: Vec<Rect> = (super::parts(&noisy, None, &[], &[], usize::MAX, Form::Zstd)
-            .0
-            .iter())
+        let all: Vec<Rect> = (super::parts(
+            &noisy,
+            None,
+            &[],
+            &[],
+            usize::MAX,
+            Form::Zstd { sure: true },
+        )
+        .0
+        .iter())
         .map(|p| p.0)
         .collect();
         assert_eq!(
@@ -730,12 +758,18 @@ mod tests {
             ]
         );
         let asked = [rect(130, 70, 4, 4)];
-        let some: Vec<Rect> =
-            (super::parts(&noisy, Some(&asked), &[], &[], usize::MAX, Form::Zstd)
-                .0
-                .iter())
-            .map(|p| p.0)
-            .collect();
+        let some: Vec<Rect> = (super::parts(
+            &noisy,
+            Some(&asked),
+            &[],
+            &[],
+            usize::MAX,
+            Form::Zstd { sure: true },
+        )
+        .0
+        .iter())
+        .map(|p| p.0)
+        .collect();
         assert_eq!(some, [rect(128, 64, 64, 64)]);
     }
 
@@ -744,7 +778,7 @@ mod tests {
     #[test]
     fn as_zstd_the_budget_leaves_whole_rectangles_and_a_part_has_a_most() {
         let p = picture(1280, 800, |x, y| [(x / 8) as u8, (y / 8) as u8, 7]);
-        let (all, none) = parts(&p, None, &[], &[], usize::MAX, Form::Zstd);
+        let (all, none) = parts(&p, None, &[], &[], usize::MAX, Form::Zstd { sure: true });
         assert!(none.is_empty());
         let rects: Vec<Rect> = all.iter().map(|p| p.0).collect();
         // The most tiles in a part's pixels (17 across and 8 down, the screen's last row of
@@ -763,12 +797,19 @@ mod tests {
                 rect(1088, 320, 192, 480)
             ]
         );
-        let (first, left) = parts(&p, None, &[], &[], 1, Form::Zstd);
+        let (first, left) = parts(&p, None, &[], &[], 1, Form::Zstd { sure: true });
         assert_eq!(first.iter().map(|p| p.0).collect::<Vec<_>>(), rects[..1]);
         assert_eq!(left, rects[1..]);
         // What was left, asked for again, comes whole: every pixel of it is in a part (laid
         // out anew, as the largest rectangles of what is asked for now).
-        let (rest, none) = parts(&p, Some(&left), &[], &[], usize::MAX, Form::Zstd);
+        let (rest, none) = parts(
+            &p,
+            Some(&left),
+            &[],
+            &[],
+            usize::MAX,
+            Form::Zstd { sure: true },
+        );
         assert!(none.is_empty());
         let within = |r: &Rect, x: u16, y: u16| {
             (r.x..r.x + r.width).contains(&x) && (r.y..r.y + r.height).contains(&y)
@@ -798,7 +839,7 @@ mod tests {
             }
         });
         let pngs = parts(&page, None, &[], &[], usize::MAX, Form::Png).0;
-        let frames = parts(&page, None, &[], &[], usize::MAX, Form::Zstd).0;
+        let frames = parts(&page, None, &[], &[], usize::MAX, Form::Zstd { sure: true }).0;
         let bytes = |parts: &[(Rect, Vec<u8>)]| parts.iter().map(|p| p.1.len()).sum::<usize>();
         assert_eq!(frames.len(), 1);
         assert_eq!(unzstd(&frames[0].1, frames[0].0), page.pixels);
@@ -849,7 +890,14 @@ mod tests {
             rect(128, 64, 64, 64),
             rect(0, 128, 300, 72),
         ];
-        let (parts, left) = super::parts(&p, Some(&asked), &[], &have, usize::MAX, Form::Zstd);
+        let (parts, left) = super::parts(
+            &p,
+            Some(&asked),
+            &[],
+            &have,
+            usize::MAX,
+            Form::Zstd { sure: true },
+        );
         assert!(left.is_empty());
         assert_eq!(
             parts.iter().map(|p| p.0).collect::<Vec<_>>(),
@@ -877,7 +925,14 @@ mod tests {
             rect(64, 192, 192, 64),
         ];
         let have = [rect(128, 64, 64, 64)];
-        let (parts, left) = parts(&p, Some(&asked), &[], &have, usize::MAX, Form::Zstd);
+        let (parts, left) = parts(
+            &p,
+            Some(&asked),
+            &[],
+            &have,
+            usize::MAX,
+            Form::Zstd { sure: true },
+        );
         assert!(left.is_empty());
         assert_eq!(
             parts.iter().map(|p| p.0).collect::<Vec<_>>(),
@@ -891,22 +946,83 @@ mod tests {
         // A tile of the box that is to be avoided is asked for by none, and the box takes it
         // in as it takes in the tile the viewer has. By itself it is no part.
         let avoid = [rect(300, 70, 2, 2)];
-        let boxed: Vec<Rect> =
-            (super::parts(&p, Some(&asked), &avoid, &have, usize::MAX, Form::Zstd)
-                .0
-                .iter())
-            .map(|p| p.0)
-            .collect();
+        let boxed: Vec<Rect> = (super::parts(
+            &p,
+            Some(&asked),
+            &avoid,
+            &have,
+            usize::MAX,
+            Form::Zstd { sure: true },
+        )
+        .0
+        .iter())
+        .map(|p| p.0)
+        .collect();
         assert_eq!(boxed, [rect(64, 64, 256, 192)]);
         let alone = [rect(256, 64, 64, 64)];
-        assert!((super::parts(&p, Some(&alone), &avoid, &[], usize::MAX, Form::Zstd).0).is_empty());
+        assert!(
+            (super::parts(
+                &p,
+                Some(&alone),
+                &avoid,
+                &[],
+                usize::MAX,
+                Form::Zstd { sure: true }
+            )
+            .0)
+                .is_empty()
+        );
         // Two tiles at the ends of a row: the box would be mostly what wasn't asked for.
         let apart = [rect(0, 0, 64, 64), rect(576, 0, 64, 64)];
-        let two: Vec<Rect> = (super::parts(&p, Some(&apart), &[], &[], usize::MAX, Form::Zstd)
-            .0
-            .iter())
+        let two: Vec<Rect> = (super::parts(
+            &p,
+            Some(&apart),
+            &[],
+            &[],
+            usize::MAX,
+            Form::Zstd { sure: true },
+        )
+        .0
+        .iter())
         .map(|p| p.0)
         .collect();
         assert_eq!(two, apart);
+    }
+
+    /// A part of more than twice what the budget has left is left for another ask, unless
+    /// the ask is sure the screen has stopped and the part is its first; with no budget, or
+    /// one it is within twice of, it comes.
+    #[test]
+    fn as_zstd_a_part_far_over_the_budget_waits_for_an_ask_that_is_sure() {
+        // Noise of sixteen colours: about half a byte a pixel packed, and plain.
+        let p = picture(256, 512, |x, y| {
+            let mut v =
+                (u32::from(x)).wrapping_mul(0x9E37_79B1) ^ (u32::from(y)).wrapping_mul(0x85EB_CA6B);
+            v ^= v >> 15;
+            v = v.wrapping_mul(0x2C1B_3C6D);
+            v ^= v >> 12;
+            [(v % 16 * 16) as u8, 40, 200]
+        });
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: 256,
+            height: 512,
+        };
+        let unsure = Form::Zstd { sure: false };
+        let all = parts(&p, None, &[], &[], usize::MAX, unsure).0;
+        assert_eq!(all.iter().map(|p| p.0).collect::<Vec<_>>(), [whole]);
+        let size = all[0].1.len();
+        assert!(size > 16_000, "{size} bytes");
+        // A budget of an eighth of it: nothing is sent, and it is left, whole.
+        let (none, left) = parts(&p, None, &[], &[], size / 8, unsure);
+        assert!(none.is_empty());
+        assert_eq!(left, [whole]);
+        // Within twice the budget, it comes; and whatever the budget, when the ask is sure.
+        let (one, left) = parts(&p, None, &[], &[], size * 2 / 3, unsure);
+        assert_eq!((one.len(), left.len()), (1, 0));
+        let (one, left) = parts(&p, None, &[], &[], size / 8, Form::Zstd { sure: true });
+        assert_eq!((one.len(), left.len()), (1, 0));
+        assert_eq!(unzstd(&one[0].1, whole), p.pixels);
     }
 }

@@ -758,7 +758,11 @@ input away from encoder state.
 >   rectangles of tiles that hold what is asked for: each the one that holds the most of it
 >   yet, of plain tiles, at least half of them asked for (the box around a ragged ask, where
 >   the box is mostly it; a tile that is still changing is asked for by none and may be in
->   one). A page's lines
+>   one). A part of more than twice what the ask's budget has left is not sent but asked for
+>   again, until the ask is sure the screen has stopped (a pace says so, or half a second
+>   has passed with no picture of it): what is asked for by mistake, a video's frame of few
+>   colours in a gap of its pictures on a link that queues, was one part of 60 kB in front
+>   of the video on a 1 Mbit/s link, and the gap that made was taken for its end again. A page's lines
 >   are the same glyphs again lines apart: a PNG's deflate looks back 32 kB, a few rows of one
 >   run of tiles, and zstd over the whole part (its window is 1 MiB). What a 480 × 360 window
 >   uncovered on a page of small coloured type, with the ring of blocks its video coded around
@@ -775,9 +779,9 @@ input away from encoder state.
 >   after twice the time between its last two changes and 30 ms, 100 ms at least, where the
 >   link shows no queue: it is asked for then, not a quarter of a second on, and it is no
 >   moving screen from then. On a link that queues a video's pictures come as the link lets
->   them, and the quarter of a second stands. For a second after a stop its parts take the
->   link whole, whatever the video's last half second weighed, and the ask's budget is half a
->   second of the link, not a tenth (a quarter where no pace says it stopped). A video's
+>   them, and the quarter of a second stands. For a second after such a stop its parts take
+>   the link whole, whatever the video's last half second weighed, and the ask's budget is
+>   half a second of the link, not a tenth. A video's
 >   access units name its window and the blocks around it a little differently each time: a
 >   wide change over what a wide change coded a moment ago is that place coded again, so the
 >   whole of it has been left alone when its last picture has. And what little is stale besides what changed
