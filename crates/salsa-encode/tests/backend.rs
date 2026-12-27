@@ -544,7 +544,10 @@ fn the_native_rung_makes_fewer_pictures_for_a_late_viewer() {
 
     // A video at 100 pictures a second: every one goes.
     for at in (0..100).step_by(10) {
-        assert!(send(&mut stream, at).is_some(), "a video's frame at {at} ms");
+        assert!(
+            send(&mut stream, at).is_some(),
+            "a video's frame at {at} ms"
+        );
     }
     // Its viewer is late: 50 ms between access units from now. The last went at 90 ms, so the
     // next goes at 140, with the newest picture, and the stream wakes for it.
@@ -567,7 +570,10 @@ fn the_native_rung_makes_fewer_pictures_for_a_late_viewer() {
     assert_eq!(late(&stream, 3900), Some(33));
     assert_eq!(late(&stream, 4000), None);
     for at in (5000..5100).step_by(10) {
-        assert!(send(&mut stream, at).is_some(), "a video's frame at {at} ms");
+        assert!(
+            send(&mut stream, at).is_some(),
+            "a video's frame at {at} ms"
+        );
     }
     // A pace set again, and the rung stopped and started: it has none.
     stream.pace(Rung::Native, 100, ms(5100));

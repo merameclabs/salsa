@@ -1536,7 +1536,8 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
   `codedBox`), where that is under half the picture. A browser with no GPU converts all of the
   frame it is handed to RGB before it draws any of it: for a 480 × 360 video in a window on a
   1280 × 800 desktop that was a megapixel thirty times a second, and most of the display
-  worker's time (a Chrome trace: 135 of its 160 ms a second inside the draw).
+  worker's time (a Chrome trace: 135 of its 160 ms a second inside the draw). With the box the
+  worker takes 4.4 % of a core for that video where it took 12.0 %.
 - **Chrome/Windows candidate (S2):** the worker composites and calls `transferToImageBitmap()`.
   The main thread draws onto a `desynchronized` 2D canvas. `desynchronized` has no effect on an
   OffscreenCanvas in any engine.

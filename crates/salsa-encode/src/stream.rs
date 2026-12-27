@@ -436,7 +436,8 @@ impl<P: Picture> RungStream<P> {
                     && !within(waiting.last_input, INPUT_WINDOW)
                     && !within(waiting.last_pictures, PICTURES_WINDOW))
                 .then_some(at);
-                text.max(self.constraint.interval().map(|i| last + i)).max(late)
+                text.max(self.constraint.interval().map(|i| last + i))
+                    .max(late)
             }
             Rung::Watch => self.last_au.map(|t| t + watch_pace(self.level)),
         }
