@@ -2879,6 +2879,246 @@ async fn a_screen_moves_by_what_changes_of_it_not_by_how_often() {
     assert_eq!(asks.len(), 1, "{asks:?}");
 }
 
+/// What changed last is asked for first, by itself, when more than it is stale: a window that
+/// closed over a page still on its way is what the person looks at. The rest stays stale, and
+/// is asked for next. And while the screen has changed within the last second the parts take
+/// half the link: the next ask waits twice the sent bytes' time on it.
+#[tokio::test(start_paused = true)]
+async fn what_changed_last_comes_exact_first_and_leaves_the_video_half_the_link() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    // The whole picture is asked for; the answer is its first row, and the rest is left.
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, None);
+    let rows: Vec<Rect> = (1..12).map(|i| rect(0, i * 64, 1024, 64)).collect();
+    let window = rect(256, 256, 512, 256);
+    // Before the answer, a window closes over the page: one access unit of its place.
+    (played.events)
+        .send(Event::Encode(FromEncode::Frame {
+            rung: Rung::Native,
+            frame: 2,
+            source: 2,
+            key: false,
+            layer: 0,
+            droppable: false,
+            refine: false,
+            data: vec![0, 0, 0, 1, 0x41, 0x88],
+            coded: Some(vec![window]),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    // The answer's part is 100,000 bytes: at the 24 Mbit/s the parts' rate starts at, 33 ms of
+    // the link.
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 1,
+            parts: vec![(rect(0, 0, 1024, 64), vec![0x89; 100_000])],
+            left: rows.clone(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    // The screen changed a moment ago: the next ask waits twice the bytes' time, and no less.
+    tokio::time::advance(Duration::from_millis(40)).await;
+    settle(&played.hub).await;
+    assert!(
+        exact_asks(&mut played).is_empty(),
+        "half the link is the video's"
+    );
+    // Then the page goes on, without the window's place, which is still changing.
+    tokio::time::advance(Duration::from_millis(40)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0].1.as_ref().is_some_and(|r| r.contains(&rows[0])),
+        "{asks:?}"
+    );
+    // Its answer comes once the window's place has been left alone (250 ms): one more row.
+    tokio::time::advance(Duration::from_millis(200)).await;
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 2,
+            parts: vec![(rows[0], vec![0x89, b'P'])],
+            left: rows[1..].to_vec(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    // What changed last is asked for next, by itself, before the rows that are left.
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![window]), "what changed last, first");
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 2,
+            parts: vec![(window, vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(256, 256, 512, 256)]);
+    // Then the rest of the page: the rows still left.
+    tokio::time::advance(Duration::from_millis(50)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let rest = asks[0].1.clone().expect("rects");
+    assert!(rows[1..].iter().all(|r| rest.contains(r)), "{rest:?}");
+    assert!(!rest.contains(&window), "{rest:?}");
+}
+
+/// A screen that changed at a pace and then stopped is asked for sooner than a quarter of a
+/// second on: twice the time between its last two changes and 30 ms, 100 ms at least. A video
+/// that drew every 33 ms and went is asked for 100 ms after its last picture, by itself, before
+/// the page that was still on its way; what the budget left of its place comes next, by
+/// itself again; and only then the rest.
+#[tokio::test(start_paused = true)]
+async fn what_stopped_at_a_pace_is_asked_for_sooner_and_until_none_of_it_is_left() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    // The whole picture is asked for; its answer will be the first row, the others left.
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let rows: Vec<Rect> = (1..12).map(|i| rect(0, i * 64, 1024, 64)).collect();
+    let page = asks[0].0;
+    // A video plays over the page: a picture every 33 ms, composed and coded. The page's
+    // answer comes while it plays.
+    let video = rect(256, 256, 512, 256);
+    for frame in 2..10u64 {
+        tokio::time::advance(Duration::from_millis(33)).await;
+        if frame == 4 {
+            (played.events)
+                .send(Event::Frame(FromFrame::Exact {
+                    id: page,
+                    source: 1,
+                    parts: vec![(rect(0, 0, 1024, 64), vec![0x89, b'P'])],
+                    left: rows.clone(),
+                }))
+                .await
+                .unwrap();
+        }
+        (played.events)
+            .send(Event::Frame(FromFrame::Done {
+                frame,
+                width: 1024,
+                height: 768,
+                changed: vec![0xFF; 6],
+                refining: 0,
+                blank: false,
+            }))
+            .await
+            .unwrap();
+        (played.events)
+            .send(Event::Encode(FromEncode::Frame {
+                rung: Rung::Native,
+                frame,
+                source: frame,
+                key: false,
+                layer: 0,
+                droppable: false,
+                refine: false,
+                data: vec![0, 0, 0, 1, 0x41, 0x88],
+                coded: Some(vec![video]),
+            }))
+            .await
+            .unwrap();
+        settle(&played.hub).await;
+        assert!(
+            exact_asks(&mut played).is_empty(),
+            "frame {frame}: it plays"
+        );
+    }
+    opener.take();
+    // It stops. 80 ms on nothing is asked for; 120 ms on its place is, by itself.
+    tokio::time::advance(Duration::from_millis(80)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "80 ms: not yet stopped");
+    tokio::time::advance(Duration::from_millis(40)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![video]), "what stopped, first");
+    // The budget reaches half of it: the other half is asked for next, before the page's rows.
+    let (top, bottom) = (rect(256, 256, 512, 128), rect(256, 384, 512, 128));
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 9,
+            parts: vec![(top, vec![0x89, b'P'])],
+            left: vec![bottom],
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_millis(5)).await;
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(256, 256, 512, 128)]);
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].1, Some(vec![bottom]), "what was left of it, next");
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 9,
+            parts: vec![(bottom, vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_millis(5)).await;
+    settle(&played.hub).await;
+    // Then the rest of the page.
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let rest = asks[0].1.clone().expect("rects");
+    assert!(rows.iter().all(|r| rest.contains(r)), "{rest:?}");
+    assert!(!rest.contains(&bottom), "{rest:?}");
+}
+
 /// A `full` rdp session's opener that asked for passthrough is served V when its link is no
 /// LAN's and its browser decodes the server's video; a lean session, a LAN, a browser that
 /// decodes none of it, a vnc session and any other egress are as they were.

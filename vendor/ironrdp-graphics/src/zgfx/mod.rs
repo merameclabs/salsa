@@ -169,10 +169,22 @@ impl Decompressor {
             // Token prefix lookup uses bit-budget-aware indexing so a truncated
             // segment whose remaining bits are shorter than every prefix surfaces
             // as TokenBitsNotFound rather than an out-of-range slice panic.
-            let token = TOKEN_TABLE
-                .iter()
-                .find(|token| bits.get(..token.prefix.len()).is_some_and(|s| s == token.prefix))
-                .ok_or(ZgfxError::TokenBitsNotFound)?;
+            // Salsa: the token by the next bits as a number, where there are as many left as
+            // the longest prefix has (PREFIX_LOOKUP); the search through the table is for a
+            // segment's last bits alone. Searched for every token, the table was compared
+            // forty bit slices a literal: xrdp's megabyte a second of tiles took a twentieth
+            // of a core.
+            let (longest, lookup) = &*PREFIX_LOOKUP;
+            let token = match bits.get(..*longest) {
+                Some(head) => lookup
+                    .get(head.load_be::<usize>())
+                    .and_then(|i| TOKEN_TABLE.get(usize::from(*i)))
+                    .ok_or(ZgfxError::TokenBitsNotFound)?,
+                None => TOKEN_TABLE
+                    .iter()
+                    .find(|token| bits.get(..token.prefix.len()).is_some_and(|s| s == token.prefix))
+                    .ok_or(ZgfxError::TokenBitsNotFound)?,
+            };
             // The prefix length was just validated by the find above; this split
             // cannot exceed the remaining bit budget.
             let _prefix = bits.split_to(token.prefix.len());
@@ -434,6 +446,22 @@ enum TokenType {
         distance_base: u32,
     },
 }
+
+/// Salsa: the longest prefix's bits, and for each value of that many bits (the stream's next,
+/// most significant first) the index in [`TOKEN_TABLE`] of the first token whose prefix they
+/// begin with, `u8::MAX` where none does: what the search through the table finds.
+static PREFIX_LOOKUP: LazyLock<(usize, Vec<u8>)> = LazyLock::new(|| {
+    let longest = TOKEN_TABLE.iter().map(|token| token.prefix.len()).max().unwrap_or(0);
+    let lookup = (0..1usize << longest)
+        .map(|value| {
+            TOKEN_TABLE
+                .iter()
+                .position(|token| token.prefix.load_be::<usize>() == value >> (longest - token.prefix.len()))
+                .map_or(u8::MAX, |i| u8::try_from(i).unwrap_or(u8::MAX))
+        })
+        .collect();
+    (longest, lookup)
+});
 
 static TOKEN_TABLE: LazyLock<[Token; 40]> = LazyLock::new(|| {
     [

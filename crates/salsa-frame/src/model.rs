@@ -723,6 +723,17 @@ impl Model {
                     &self.damage.0,
                     whole,
                 );
+                if !whole {
+                    // What was drawn again as it was is no change.
+                    let changed: Vec<Rect> = (self.damage.0.iter())
+                        .flat_map(|r| self.tiles.trim(*r))
+                        .collect();
+                    self.damage = Damage::default();
+                    self.damage.merge(changed);
+                    if self.damage.0.is_empty() {
+                        return Ok(None);
+                    }
+                }
                 Ok(Some(Ready {
                     frame: *frame,
                     whole,
@@ -1139,6 +1150,11 @@ impl Model {
     fn decode_planar(&mut self, payload: &[u8], w: u16, h: u16) -> Result<(), RuleError> {
         let (w, h) = (usize::from(w), usize::from(h));
         let started = CpuClock::now();
+        // A desktop's pixels come as run-length planes: straight to RGBA ([`crate::planar`]).
+        if crate::planar::rle(payload, w, h, &mut self.rgb, &mut self.scratch) {
+            self.decode_ms.add_cpu(started);
+            return Ok(());
+        }
         self.rgb.clear();
         let decoded = self
             .planar

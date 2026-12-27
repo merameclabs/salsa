@@ -410,6 +410,31 @@ impl Encoder {
         Ok(())
     }
 
+    /// The threads the next pictures are coded on: 1 to the configuration's `threads` (more are
+    /// that many). libaom takes the change as it goes, with no key frame, and keeps the
+    /// workers it started.
+    ///
+    /// A second thread shortens a picture's coding and adds to its cost: libaom readies every
+    /// worker for every picture, whatever the picture has to code. At 1280 × 800 a typed key's
+    /// picture took 0.5 ms of one core and 1.0 ms of two, in the same 0.5 ms; a dragged
+    /// window's 2.4 ms and 3.0 ms, in 2.2 ms and 2.0 ms. A key frame's 30 ms are 20 on two.
+    pub fn set_threads(&mut self, threads: u32) -> Result<(), String> {
+        let threads = threads.clamp(1, self.config.threads);
+        if self.cfg.g_threads == threads {
+            return Ok(());
+        }
+        self.cfg.g_threads = threads;
+        // SAFETY: the context is initialized, and the configuration is the one it was made
+        // with but for the threads (and the bitrate, if that was retargeted).
+        let res = unsafe { aom::aom_codec_enc_config_set(&mut self.ctx, &self.cfg) };
+        check(&self.ctx, res, "setting the threads")
+    }
+
+    /// The threads the next picture is coded on ([`Encoder::set_threads`]).
+    pub fn threads(&self) -> u32 {
+        self.cfg.g_threads
+    }
+
     /// The picture's 16 × 16 blocks, across and down: the size of [`Encoder::set_active`]'s map.
     pub fn blocks(&self) -> (usize, usize) {
         // As libaom counts them, from the picture's sides aligned to 8.
@@ -423,7 +448,7 @@ impl Encoder {
     /// without one it skips a block whose source didn't change since the last picture, however
     /// coarsely the reference shows it. A key frame codes every block whatever the map.
     ///
-    /// libaom is given the map again before each picture ([`Encoder::encode`]): it keeps the
+    /// libaom is given the map before each picture ([`Encoder::encode`]), not here: it keeps the
     /// map in its segmentation, which a picture's skipped blocks are taken out of as it is
     /// coded (at [`INTER_SPEED`]; at speed 10 they stayed), so that the picture after it
     /// coded every block.
@@ -436,7 +461,7 @@ impl Encoder {
             ));
         }
         self.active = Some(active.iter().map(|a| u8::from(*a)).collect());
-        self.give_active()
+        Ok(())
     }
 
     /// Gives libaom the active map, if one was set.
@@ -990,6 +1015,41 @@ mod tests {
 
     /// What the encoder says a temporal unit decodes to is what a decoder decodes it to; and a
     /// stream of three layers decodes with its top layer missed, and with its middle one too.
+    /// The threads change from one picture to the next, both ways, with no key frame, and a
+    /// decoder shows each picture as the encoder's reconstruction has it; they are never more
+    /// than the configuration's.
+    #[test]
+    fn the_threads_change_as_the_stream_goes() {
+        let mut e = Encoder::new(&Config {
+            threads: 2,
+            ..config(1)
+        })
+        .unwrap();
+        assert_eq!(e.threads(), 2);
+        let mut d = Decoder::new().unwrap();
+        for (n, threads) in [2, 1, 1, 2, 1, 2, 2, 1].into_iter().enumerate() {
+            e.set_threads(threads).unwrap();
+            assert_eq!(e.threads(), threads);
+            let p = picture(n);
+            // (A key frame in the middle, on two threads after one.)
+            let tu = e.encode(planes(&p), n as u64 * 33, n == 5).unwrap();
+            assert_eq!(tu.key, n == 0 || n == 5, "picture {n}");
+            let decoded = d.decode(&tu.data).unwrap();
+            let shown = e.shown().unwrap();
+            for row in 0..192 {
+                assert_eq!(
+                    decoded.y[row * 320..(row + 1) * 320],
+                    shown.y[row * shown.strides.0..row * shown.strides.0 + 320],
+                    "picture {n} on {threads}, row {row}"
+                );
+            }
+        }
+        e.set_threads(8).unwrap();
+        assert_eq!(e.threads(), 2);
+        e.set_threads(0).unwrap();
+        assert_eq!(e.threads(), 1);
+    }
+
     #[test]
     fn a_decoder_shows_the_reconstruction_and_takes_missed_layers() {
         let mut e = Encoder::new(&config(3)).unwrap();

@@ -682,7 +682,9 @@ input away from encoder state.
 > - **Its settings** (`salsa-encode`'s `av1.rs`): real-time usage at `cpu-used` 10, screen-content
 >   tuning with the palette tool on and intra block copy off, no lookahead, no dropped frames, key
 >   frames only when asked. One thread for a small picture, two from 250,000 pixels, four from
->   2.5 million. The native rung is one layer; the watch rung three temporal layers (L1T3).
+>   2.5 million: for a key frame, and for any picture that codes more than 640,000 pixels. A
+>   picture that codes less is coded on one thread (below). The native rung is one layer; the
+>   watch rung three temporal layers (L1T3).
 > - **The stream:** §4's. The codec string is `av01.0.LLM.08`, the level from the picture's size.
 >   The colour is BT.709 at full range.
 > - **One codec a session:** the server's first choice among those its opener's browser decodes
@@ -728,6 +730,22 @@ input away from encoder state.
 >   of 64 × 64 tiles they touch, leaving out a tile of more than 1,024 colours: a
 >   photograph's, which a PNG doesn't shrink and the video shows as well as a person sees. A
 >   part that touches what an access unit coded since the ask is not sent, and stays stale.
+>   A part of at most 256 colours is a PNG with a palette, at 1, 2, 4 or 8 bits a pixel, which
+>   text is: a 512 × 64 part of small type is 7 kB so, and was 11 kB as RGB.
+> - **What changed last comes first, and sooner after a pace:** what the last access units
+>   coded is asked for by itself, before the rest of what is stale, and so is what the budget
+>   left of it, until none is left; and whatever else moves or plays meanwhile (but a drag),
+>   at half the link then. A screen that had been changing at a pace (a video: 128 × 128 pixels
+>   or more, less than 250 ms apart, as `salsa frame` composed it) and then didn't has stopped
+>   after twice the time between its last two changes and 30 ms, 100 ms at least, where the
+>   link shows no queue: it is asked for then, not a quarter of a second on, and it is no
+>   moving screen from then. On a link that queues a video's pictures come as the link lets
+>   them, and the quarter of a second stands.
+> - **What is drawn again as it was is no change:** `salsa frame` trims each frame's damage to
+>   the 64 × 64 tiles whose hash changed (it hashes them anyway), a rect for each run of them.
+>   A window that closes makes the desktop under it draw itself again, most of it as it was:
+>   the stream coded all of that (a 480 × 360 window's end was an access unit of 625,000
+>   pixels), and the viewer's exact pixels there were the video's again, to be sent once more.
 > - **At what rate:** each ask has a budget of 100 ms of the link's rate, and the next waits
 >   that long, so that an access unit never queues long behind one. The rate is the most of
 >   one and a half times the rate control's target and nine tenths of what the link was seen
@@ -806,6 +824,32 @@ input away from encoder state.
 > is given again before every picture.
 > | 1080p, native and watch | 178 MB | 155 MB |
 > | 4K, native and watch | 422 MB | 231 MB |
+>
+> **libaom's threads follow what a picture codes** (`salsa-encode`'s `inter_threads`,
+> `vendor/salsa-aom`'s `Encoder::set_threads`). libaom readies every one of its threads for
+> every picture, whatever the picture has to code, and a desktop's pictures code little: a
+> dragged window's about 90,000 pixels of a 1280 × 800 screen (the blocks its damage touches).
+> On two threads a typed key's access unit took 1.0 ms of a core where one thread takes 0.5,
+> a dragged window's 3.0 ms for 2.4, a scrolled terminal's 5.2 ms for 4.4, and was made
+> 0.2 ms sooner at most. So a picture that isn't a key frame and codes at most 640,000 pixels
+> is coded on one thread: `salsa encode` took 12.7 % of a core while a window was dragged in
+> a VNC desktop, and takes 8.2 %. A key frame (30 ms on one thread, 20 on two) and a picture
+> that codes more keep the picture's threads; libaom takes the change from one picture to the
+> next with no key frame.
+>
+> **What a picture costs beside its coding** (measured on the benchmark's drag, a picture of
+> 38 rects and 40,000 pixels thirty times a second):
+> - `salsa encode` reads the rows its damage crosses from the memfd once, whole (a read's own
+>   cost is that of copying a few kB, and a row of 1280 pixels is 5 kB): read a rect at a time,
+>   the rows two rects share were read twice. And it rounds each sample without `round`, which x86-64
+>   before SSE4.1 has no instruction for: a call into libm for every sample there.
+> - `salsa frame` hashes the tiles the damage touches with four hashers side by side (0.6 µs a
+>   tile, 2.3 µs with one), and writes the rows the damage crosses into the memfd whole: 560
+>   rows, 2.9 MB and 0.36 ms a picture, the largest thing it does for one.
+> - The adapter's writer and its recorder take what came in a moment together (1 ms and 2 ms)
+>   while a frame is being drawn, and aren't woken by each message: an RDP host that sends a
+>   tile a PDU sends 3,700 a second. The two threads took 2.2 % of a core between them while a
+>   window was dragged, and take 1.2 %.
 >
 > - **Decode:** 0.7–2.2 ms a frame in Chromium's software decoder. Chromium and Firefox decode
 >   AV1, VP9 and VP8; Playwright's Firefox build has no H.264. Safari decodes AV1 only where the

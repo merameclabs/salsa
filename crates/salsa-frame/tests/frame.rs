@@ -752,7 +752,8 @@ async fn frame_offers_one_sealed_picture_at_a_time() {
     );
     assert!(read_all(&fd, reference.px.len()) == reference.px);
 
-    // More than 64 rects become their bounding box.
+    // More than 64 rects become their bounding box, and of that the tiles that changed: the
+    // pixels are in columns 0 to 64 and rows 0 to 78, so in tiles (0, 0), (1, 0) and (0, 1).
     let mut frame = vec![DisplayMessage::FrameBegin { frame: n + 1 }];
     for i in 0..(MAX_DAMAGE_RECTS as u16 + 1) {
         frame.push(tile(100 + u32::from(i), i, 2 * (i % 40), 1, 1));
@@ -767,12 +768,20 @@ async fn frame_offers_one_sealed_picture_at_a_time() {
         picture,
         FrameToEncode::Picture {
             source: n,
-            damage: vec![Rect {
-                x: 0,
-                y: 0,
-                width: 65,
-                height: 79
-            }]
+            damage: vec![
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 65,
+                    height: 64
+                },
+                Rect {
+                    x: 0,
+                    y: 64,
+                    width: 64,
+                    height: 15
+                }
+            ]
         }
     );
     assert!(read_all(&fd, reference.px.len()) == reference.px);

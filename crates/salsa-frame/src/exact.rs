@@ -8,8 +8,11 @@
 //!   [`MAX_COLOURS`] colours, which is text (smoothed, in colours), a window's furniture, a flat
 //!   or a shaded background. A tile of more is a photograph's or a video's: a PNG of it is most of its bytes, and the
 //!   video's refined picture of it is as good as a person sees. It is left as the video has it.
-//! - **A budget** in bytes ends an answer early: the rows it didn't reach are `left`, for the
+//! - **A budget** in bytes ends an answer early: the runs it didn't reach are `left`, for the
 //!   next ask, so that a slow link carries a screen a part at a time and never queues behind one.
+//!   It is looked at before each part, and a part is [`MAX_RUN`] tiles at most: a whole row of
+//!   a 1280-pixel page of text was 20 kB in one part, a fifth of a second of a 1 Mbit/s link in
+//!   front of whatever the video had to say next.
 
 use salsa_ipc::picture::Rect;
 
@@ -17,6 +20,9 @@ use crate::model::Surface;
 
 /// The side of a tile.
 pub const TILE: u16 = 64;
+
+/// The most tiles in one part: 512 pixels of a row.
+pub const MAX_RUN: u16 = 8;
 
 /// The most colours a tile sent as it is has, of its 4,096 pixels. Lines of smoothed text in
 /// several colours come to a few hundred (each colour's shades towards the background); a
@@ -64,16 +70,16 @@ pub fn parts(
     for ty in 0..down {
         let row = &wanted[usize::from(ty) * usize::from(across)..][..usize::from(across)];
         // Runs of wanted tiles; within the budget, of plain ones.
-        let spent = bytes >= budget;
-        let keep = |tx: u16| row[usize::from(tx)] && (spent || plain(picture, tile(tx, ty, 1)));
         let mut tx = 0;
         while tx < across {
+            let spent = bytes >= budget;
+            let keep = |tx: u16| row[usize::from(tx)] && (spent || plain(picture, tile(tx, ty, 1)));
             if !keep(tx) {
                 tx += 1;
                 continue;
             }
             let start = tx;
-            while tx < across && keep(tx) {
+            while tx < across && tx - start < MAX_RUN && keep(tx) {
                 tx += 1;
             }
             let rect = tile(start, ty, tx - start);
@@ -104,25 +110,76 @@ fn plain(picture: &Surface, tile: Rect) -> bool {
     colours.len() <= MAX_COLOURS
 }
 
-/// The rect of the picture as a PNG: 8 bits, RGB.
+/// The most colours of a part sent with a palette.
+const MAX_PALETTE: usize = 256;
+
+/// The rect of the picture as a PNG: with a palette where it has at most [`MAX_PALETTE`]
+/// colours (at 1, 2, 4 or 8 bits a pixel, by how many), else RGB at 8 bits. Text is a few
+/// colours and their shades: a 512 × 64 part of small type was 11 kB as RGB, and a slow link's
+/// tenth of a second.
 pub(crate) fn png(picture: &Surface, rect: Rect) -> Option<Vec<u8>> {
     let stride = usize::from(picture.width) * 4;
-    let mut rgb = Vec::with_capacity(usize::from(rect.width) * usize::from(rect.height) * 3);
-    for y in rect.y..rect.y + rect.height {
-        let row = &picture.pixels[usize::from(y) * stride + usize::from(rect.x) * 4..]
-            [..usize::from(rect.width) * 4];
+    let rows = (rect.y..rect.y + rect.height).map(|y| {
+        &picture.pixels[usize::from(y) * stride + usize::from(rect.x) * 4..]
+            [..usize::from(rect.width) * 4]
+    });
+    let colour = |p: &[u8; 4]| u32::from_be_bytes([0, p[0], p[1], p[2]]);
+    // The part's colours, while they are few.
+    let mut palette: Vec<u32> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    'count: for row in rows.clone() {
         for p in row.as_chunks::<4>().0 {
-            rgb.extend_from_slice(&p[..3]);
+            if seen.insert(colour(p)) {
+                palette.push(colour(p));
+                if palette.len() > MAX_PALETTE {
+                    break 'count;
+                }
+            }
         }
     }
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, rect.width.into(), rect.height.into());
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
     // The bytes are a slow link's seconds; the time is a few milliseconds a row of tiles.
     encoder.set_compression(png::Compression::High);
+    if palette.len() > MAX_PALETTE {
+        let mut rgb = Vec::with_capacity(usize::from(rect.width) * usize::from(rect.height) * 3);
+        for row in rows {
+            for p in row.as_chunks::<4>().0 {
+                rgb.extend_from_slice(&p[..3]);
+            }
+        }
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(&rgb).ok()?;
+        writer.finish().ok()?;
+        return Some(out);
+    }
+    palette.sort_unstable();
+    let (depth, bits) = match palette.len() {
+        0..=2 => (png::BitDepth::One, 1),
+        3..=4 => (png::BitDepth::Two, 2),
+        5..=16 => (png::BitDepth::Four, 4),
+        _ => (png::BitDepth::Eight, 8),
+    };
+    // Each row's indices, packed from the high bits down, to a whole byte.
+    let across = (usize::from(rect.width) * bits).div_ceil(8);
+    let mut indices = vec![0u8; across * usize::from(rect.height)];
+    for (row, packed) in rows.zip(indices.chunks_exact_mut(across)) {
+        for (x, p) in row.as_chunks::<4>().0.iter().enumerate() {
+            let index = palette.binary_search(&colour(p)).ok()? as u8;
+            packed[x * bits / 8] |= index << (8 - bits - x * bits % 8);
+        }
+    }
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_depth(depth);
+    encoder.set_palette(
+        (palette.iter())
+            .flat_map(|c| c.to_be_bytes().into_iter().skip(1))
+            .collect::<Vec<u8>>(),
+    );
     let mut writer = encoder.write_header().ok()?;
-    writer.write_image_data(&rgb).ok()?;
+    writer.write_image_data(&indices).ok()?;
     writer.finish().ok()?;
     Some(out)
 }
@@ -147,10 +204,13 @@ mod tests {
         }
     }
 
-    fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-            .read_info()
-            .unwrap();
+    /// A part's size and its pixels as RGB, whichever way its PNG holds them; and whether it
+    /// has a palette.
+    fn decoded(png: &[u8]) -> (u32, u32, Vec<u8>, bool) {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let mut reader = decoder.read_info().unwrap();
+        let indexed = reader.info().color_type == png::ColorType::Indexed;
         let mut buf = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut buf).unwrap();
         assert_eq!(
@@ -158,7 +218,12 @@ mod tests {
             (png::ColorType::Rgb, png::BitDepth::Eight)
         );
         buf.truncate(info.buffer_size());
-        (info.width, info.height, buf)
+        (info.width, info.height, buf, indexed)
+    }
+
+    fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        let (width, height, rgb, _) = decoded(png);
+        (width, height, rgb)
     }
 
     /// A plain screen comes whole, a run of tiles a row, each PNG the picture's pixels there; a
@@ -261,5 +326,112 @@ mod tests {
         let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
         assert_eq!(rest.len(), 3);
         assert!(none.is_empty());
+    }
+
+    /// A part is `MAX_RUN` tiles at most, and the budget is looked at before each: a wide row
+    /// comes as several, and an answer ends after the part that reaches its budget, in the
+    /// middle of a row if need be.
+    #[test]
+    fn a_wide_row_is_several_parts_and_the_budget_ends_between_them() {
+        let p = picture(1280, 128, |x, y| [(x % 16) as u8, (y % 16) as u8, 0]);
+        let rect = |x, y, width| Rect {
+            x,
+            y,
+            width,
+            height: 64,
+        };
+        let (all, none) = parts(&p, None, &[], usize::MAX);
+        let rects: Vec<Rect> = all.iter().map(|p| p.0).collect();
+        assert_eq!(
+            rects,
+            [
+                rect(0, 0, 512),
+                rect(512, 0, 512),
+                rect(1024, 0, 256),
+                rect(0, 64, 512),
+                rect(512, 64, 512),
+                rect(1024, 64, 256)
+            ]
+        );
+        assert!(none.is_empty());
+        // A budget of one byte: the first part, and the rest of its row with the next row.
+        let (first, left) = parts(&p, None, &[], 1);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].0, rect(0, 0, 512));
+        assert_eq!(left, rects[1..]);
+        // What was left comes at the next ask, part for part.
+        let (rest, none) = parts(&p, Some(&left), &[], usize::MAX);
+        assert_eq!(rest.iter().map(|p| p.0).collect::<Vec<_>>(), rects[1..]);
+        assert!(none.is_empty());
+    }
+
+    /// A part of few colours comes with a palette, at as few bits a pixel as its colours take,
+    /// and one of more as RGB: either way the pixels are the picture's, and text is smaller
+    /// with a palette than as RGB.
+    #[test]
+    fn a_part_of_few_colours_has_a_palette_and_the_same_pixels() {
+        let rect = Rect {
+            x: 3,
+            y: 5,
+            width: 61,
+            height: 20,
+        };
+        let pixels_of = |p: &Surface| -> Vec<u8> {
+            let mut rgb = Vec::new();
+            for y in rect.y..rect.y + rect.height {
+                for x in rect.x..rect.x + rect.width {
+                    let at = (usize::from(y) * usize::from(p.width) + usize::from(x)) * 4;
+                    rgb.extend_from_slice(&p.pixels[at..at + 3]);
+                }
+            }
+            rgb
+        };
+        for colours in [1u16, 2, 3, 4, 5, 16, 17, 256, 257, 1000] {
+            let p = picture(80, 32, |x, y| {
+                let c = (x * 7 + y * 13) % colours;
+                [(c % 256) as u8, (c / 256) as u8, (c * 3 % 256) as u8]
+            });
+            let (width, height, rgb, indexed) = decoded(&png(&p, rect).unwrap());
+            assert_eq!((width, height), (61, 20), "{colours} colours");
+            assert_eq!(rgb, pixels_of(&p), "{colours} colours");
+            assert_eq!(indexed, colours <= 256, "{colours} colours");
+        }
+        // Smoothed text: strokes in shades of two inks on a ground.
+        let text = picture(512, 64, |x, y| {
+            let glyph = (x / 7 * 31 + y / 13 * 17) % 11;
+            let stroke = (x % 7 + glyph) % 5 < 2 && y % 13 > 2;
+            let shade = ((x * 5 + y * 3) % 4) as u8 * 40;
+            match (stroke, glyph % 2) {
+                (true, 0) => [220 - shade, 220 - shade, 220 - shade],
+                (true, _) => [90, 200 - shade, 120],
+                _ => [24, 26, 30],
+            }
+        });
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: 512,
+            height: 64,
+        };
+        let with_palette = png(&text, whole).unwrap();
+        let mut rgb = Vec::new();
+        for p in text.pixels.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&p[..3]);
+        }
+        let mut as_rgb = Vec::new();
+        let mut encoder = png::Encoder::new(&mut as_rgb, 512, 64);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::High);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&rgb).unwrap();
+        writer.finish().unwrap();
+        assert!(decoded(&with_palette).3);
+        assert!(
+            with_palette.len() < as_rgb.len(),
+            "{} bytes with a palette, {} as RGB",
+            with_palette.len(),
+            as_rgb.len()
+        );
     }
 }

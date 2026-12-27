@@ -191,6 +191,8 @@ pub struct RungStream<P> {
     run: u32,
     /// The controller holds a pointer button down ([`Stream::pressed`]).
     pressed: bool,
+    /// Its last access unit with new content was of pictures that look like text.
+    last_text: bool,
     /// Conversion time not yet counted in an access unit's `encode_us`.
     convert_us: u64,
     /// The edge's rate control's bitrate for it (`Rate`), none before its first.
@@ -233,6 +235,7 @@ impl<P: Picture> RungStream<P> {
             last_content: None,
             run: 0,
             pressed: false,
+            last_text: false,
             convert_us: 0,
             rate: None,
             cbr: Cbr::default(),
@@ -941,8 +944,14 @@ impl<B: Backend> Stream<B> {
             } else {
                 continue;
             };
+            // A scene of text by itself: what waits looks like text, and the access unit before
+            // it was no text's, or was a while ago (a window closed over a page, a page turned).
+            let running = r.last_content.is_some_and(|t| now < t + MOVING_GAP);
+            let text = i == Rung::Native.index() && self.waiting.text;
+            let scene = text && !refine && !key && !(running && r.last_text);
             let made = encode(
                 r,
+                scene,
                 self.cap,
                 self.backend.color(),
                 &mut self.frames,
@@ -970,9 +979,9 @@ impl<B: Backend> Stream<B> {
                 }
             } else {
                 if !made.is_empty() {
-                    let running = r.last_content.is_some_and(|t| now < t + MOVING_GAP);
                     r.run = if running { r.run + 1 } else { 1 };
                     r.last_content = Some(now);
+                    r.last_text = text;
                 }
                 if r.rung == Rung::Native {
                     // Nothing waits: the next picture's look is its own.
@@ -1056,6 +1065,7 @@ fn refit<B: Backend>(
 #[allow(clippy::too_many_arguments)]
 fn encode<P: Picture>(
     r: &mut RungStream<P>,
+    scene: bool,
     cap: usize,
     color: VideoColor,
     frames: &mut u64,
@@ -1099,6 +1109,11 @@ fn encode<P: Picture>(
         }
     }
     let mut qp = cbr_bps.map(|bps| r.cbr.qp(kind, pixels, now, bps, cbr_fps, r.qp_floor));
+    // A scene of text by itself is coded to be read ([`Cbr::scene_qp`]), on a link that
+    // holds the stream under the rule: over it the CBR's own QP is finer already.
+    if let (Kind::Content, true, Some(bps), Some(q)) = (kind, scene, r.under_rule(), qp) {
+        qp = Some(q.min(r.cbr.scene_qp(pixels, now, bps, cbr_fps, r.qp_floor)));
+    }
     // A drag's access units, past the run's first.
     let moving = r.run >= MOVING_RUN && r.last_content.is_some_and(|t| now < t + MOVING_GAP);
     // (What the CBR picked by itself, when the drag's step is over it: the picture after the

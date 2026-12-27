@@ -152,12 +152,38 @@ pub fn layers_of(unit: &[u8]) -> Option<u8> {
     Some(((idc & 0xFF).count_ones() as u8).max(1))
 }
 
+/// A picture that isn't a key frame is coded on one thread while it codes at most this many
+/// pixels ([`inter_threads`]).
+pub const ONE_THREAD_PIXELS: u32 = 640_000;
+
+/// The encoder's threads for a picture that isn't a key frame and codes `coded` of the
+/// picture's `pixels`: one up to [`ONE_THREAD_PIXELS`], and [`threads`]'s for more.
+///
+/// libaom readies each of its threads for every picture, whatever the picture codes: a second
+/// thread added 0.5 to 0.8 ms of a core to each access unit of a 1280 × 800 desktop (a typed
+/// key's 0.5 ms became 1.0, a dragged window's 2.4 ms 3.0, a scrolled terminal's 4.4 ms 5.2)
+/// and took 0.2 ms off the time a drag's or a scroll's was made in, none off a key's. That is
+/// a fifth of a drag's cost thirty times a second, for nothing a person sees. Where a picture
+/// codes more than this (6 ms and more on one thread), the threads shorten it by a third, at a
+/// tenth of its cost or less.
+pub fn inter_threads(pixels: u32, coded: u32) -> u32 {
+    match coded {
+        0..=ONE_THREAD_PIXELS => 1,
+        _ => threads(pixels),
+    }
+}
+
 /// A libaom encoder for one geometry.
 pub struct Av1 {
     encoder: Encoder,
     codec: String,
     /// An active map was set ([`Av1::active`]).
     mapped: bool,
+    /// The pixels the next access unit codes, unless it is a key frame: the active map's
+    /// blocks', or the whole picture's.
+    coding: u32,
+    /// It has made an access unit.
+    started: bool,
 }
 
 impl Av1 {
@@ -191,6 +217,8 @@ impl Av1 {
             encoder,
             codec: codec_string(g),
             mapped: false,
+            coding: width * height,
+            started: false,
         })
     }
 
@@ -211,17 +239,25 @@ impl Av1 {
     /// The blocks the next access unit codes ([`crate::shown`]'s, 16 × 16 each, row by row):
     /// libaom skips the others, which then show what its reference shows. `None`: all of them.
     pub fn active(&mut self, blocks: Option<&[bool]>) -> Result<(), String> {
+        let config = self.encoder.config();
+        let pixels = config.width * config.height;
         match blocks {
             Some(blocks) => {
                 self.mapped = true;
+                let coded = blocks.iter().filter(|b| **b).count() as u32;
+                self.coding = (coded * 16 * 16).min(pixels);
                 self.encoder.set_active(blocks)
             }
             // A map once set stays: one of every block undoes it.
             None if self.mapped => {
+                self.coding = pixels;
                 let (across, down) = self.encoder.blocks();
                 self.encoder.set_active(&vec![true; across * down])
             }
-            None => Ok(()),
+            None => {
+                self.coding = pixels;
+                Ok(())
+            }
         }
     }
 
@@ -239,7 +275,15 @@ impl Av1 {
             width: w,
             height: h,
         };
+        // (A key frame is the picture whole, and the encoder's first is one whatever is asked.)
+        let pixels = (w * h) as u32;
+        let threads = match key || !self.started {
+            true => threads(pixels),
+            false => inter_threads(pixels, self.coding),
+        };
+        self.encoder.set_threads(threads)?;
         let unit = self.encoder.encode(planes, at_ms, key)?;
+        self.started = true;
         Ok(AccessUnit {
             codec: unit.key.then(|| self.codec.clone()),
             droppable: unit.droppable,
@@ -406,5 +450,79 @@ mod tests {
         assert_eq!(threads(64 * 48), 1);
         assert!((1..=2).contains(&threads(1280 * 800)));
         assert!((1..=4).contains(&threads(3840 * 2160)));
+    }
+
+    /// A picture that isn't a key frame takes one thread while it codes little, and the
+    /// picture's threads when it codes much.
+    #[test]
+    fn pictures_that_code_little_take_one_thread() {
+        let desktop = 1280 * 800;
+        assert_eq!(inter_threads(desktop, 0), 1);
+        assert_eq!(inter_threads(desktop, 16 * 16), 1, "a typed key");
+        assert_eq!(inter_threads(desktop, 960 * 640), 1, "a dragged window");
+        assert_eq!(inter_threads(desktop, desktop), threads(desktop));
+        assert_eq!(
+            inter_threads(3840 * 2160, 1920 * 1080),
+            threads(3840 * 2160)
+        );
+        assert_eq!(inter_threads(64 * 48, 64 * 48), 1);
+    }
+
+    /// The encoder's threads follow what each access unit codes: its first, a key frame, takes
+    /// the picture's; one that codes a few blocks takes one; one that codes the picture whole
+    /// takes the picture's again, and so does a key frame asked for. Every one of them decodes,
+    /// to what the encoder says it shows.
+    #[test]
+    fn the_threads_follow_what_an_access_unit_codes() {
+        let g = Geometry::of(1280, 800);
+        let (w, h) = (usize::from(g.coded_width), usize::from(g.coded_height));
+        let mut picture = I420::new(g);
+        let settings = Settings {
+            qp_floor: 0,
+            bitrate: 4_000_000,
+            max_fps: 30.0,
+            layers: 1,
+            qp: Some(24),
+        };
+        let mut e = Av1::new(&settings, &picture).unwrap();
+        let most = threads((w * h) as u32);
+        let (across, down) = e.encoder.blocks();
+        let mut decoder = salsa_aom::Decoder::new().unwrap();
+        let mut seed = 0x2545_f491u32;
+        // (what the access unit codes: a few blocks, or all; a key frame; its threads)
+        let few: Vec<bool> = (0..across * down)
+            .map(|i| i % across < 4 && i / across < 4)
+            .collect();
+        let steps = [
+            (None, true, most),
+            (Some(&few), false, 1),
+            (Some(&few), false, 1),
+            (None, false, most),
+            (Some(&few), false, 1),
+            (Some(&few), true, most),
+            (Some(&few), false, 1),
+        ];
+        for (n, (blocks, key, threads)) in steps.into_iter().enumerate() {
+            // New noise in the first 64 x 64 pixels, which the few blocks cover.
+            for y in 0..64 {
+                for x in 0..64 {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    picture.y[y * w + x] = (seed >> 24) as u8;
+                }
+            }
+            e.active(blocks.map(Vec::as_slice)).unwrap();
+            let au = e.encode(&picture, n as u64 * 33, key).unwrap();
+            assert_eq!(au.key, key, "access unit {n}");
+            assert_eq!(e.encoder.threads(), threads, "access unit {n}");
+            let decoded = decoder.decode(&au.data).unwrap();
+            let shown = e.shown().unwrap();
+            for row in 0..h {
+                assert_eq!(
+                    decoded.y[row * w..(row + 1) * w],
+                    shown.y[row * shown.strides.0..row * shown.strides.0 + w],
+                    "access unit {n}, row {row}"
+                );
+            }
+        }
     }
 }

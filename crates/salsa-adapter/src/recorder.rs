@@ -8,7 +8,8 @@
 //!   counted, and a `lost` record goes in before the next one that fits.
 //! - **Sealing** (the `recorder` thread): records gather into the open segment, which is sealed
 //!   when its plaintext reaches [`SEGMENT_BYTES`], when its first record is [`SEAL_AFTER`] old, or
-//!   when the recording ends (the `end` event, in a segment flagged `last`).
+//!   when the recording ends (the `end` event, in a segment flagged `last`). It takes the records
+//!   that came within [`NAP`] of one together, and is not woken by each.
 //! - **Writing** (the `spool-writer` thread): every sealed segment, in order, with one
 //!   `write_all` each, then one `fdatasync` per batch. A record is durable once that returns. A
 //!   failed write or sync is retried every [`RETRY_AFTER`], carrying on from where it stopped. A
@@ -50,6 +51,13 @@ pub const FINAL_WRITE: Duration = Duration::from_secs(1);
 /// The lag is checked at least this often while a record waits to be durable. With none
 /// waiting the recorder sleeps until the next record comes: an idle session's wakes nothing.
 pub const LAG_CHECK: Duration = Duration::from_millis(100);
+/// After a record the recorder sleeps this long, and then takes what came meanwhile together:
+/// a thread that waits on its queue is woken by every record, a system call for the thread
+/// that handed it over and a turn of this one, and a desktop's records come thousands a second
+/// (an RDP host's tiles, 3,700: the recorder's thread took 0.8 % of a core while a window was
+/// dragged, and takes 0.3 %). Each record has its own time already; a segment is sealed, and
+/// the lag checked, this much later at most.
+pub const NAP: Duration = Duration::from_millis(2);
 /// How often a stalled writer looks again.
 const STALL_POLL: Duration = Duration::from_millis(10);
 /// Segment buffers kept for reuse after they are written; more are freed.
@@ -579,24 +587,20 @@ impl Thread {
                 self.quiet = false;
             }
             match received {
-                Ok(Msg::Record {
-                    t_us,
-                    kind,
-                    payload,
-                    arrived,
-                }) => {
-                    if self.ended.is_none() {
-                        self.add(t_us, kind, &payload, arrived);
-                    } else {
-                        // Taken before a failure ended the recording: it goes nowhere.
-                        let mut gate = lock(&self.shared.gate);
-                        gate.pending = gate.pending.saturating_sub(record_size(payload.len()));
+                Ok(message) => {
+                    let record = matches!(message, Msg::Record { .. });
+                    self.take(message);
+                    if record {
+                        // The records behind it are taken with it; and those that come in the
+                        // next moment are taken together after it, the thread asleep meanwhile
+                        // and not woken by each ([`NAP`]).
+                        while let Ok(more) = rx.try_recv() {
+                            self.take(more);
+                        }
+                        std::thread::sleep(NAP);
                     }
                 }
-                Ok(Msg::End { t_us, payload }) => self.finish(t_us, &payload),
-                Ok(Msg::Written { buffers }) => self.written(buffers),
-                Ok(Msg::Lock(locked)) => self.lock(locked),
-                Ok(Msg::Lost) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     // Every handle is gone without an end: what is open goes out unflagged.
                     disconnected = true;
@@ -636,6 +640,30 @@ impl Thread {
                     return;
                 }
             }
+        }
+    }
+
+    /// One message from a [`Recorder`] or the spool's writer.
+    fn take(&mut self, message: Msg) {
+        match message {
+            Msg::Record {
+                t_us,
+                kind,
+                payload,
+                arrived,
+            } => {
+                if self.ended.is_none() {
+                    self.add(t_us, kind, &payload, arrived);
+                } else {
+                    // Taken before a failure ended the recording: it goes nowhere.
+                    let mut gate = lock(&self.shared.gate);
+                    gate.pending = gate.pending.saturating_sub(record_size(payload.len()));
+                }
+            }
+            Msg::End { t_us, payload } => self.finish(t_us, &payload),
+            Msg::Written { buffers } => self.written(buffers),
+            Msg::Lock(locked) => self.lock(locked),
+            Msg::Lost => {}
         }
     }
 
@@ -1091,6 +1119,58 @@ pub(crate) mod tests {
             (kind::RESIZE, vec![0, 100, 0, 30])
         );
         assert_eq!(status(&r)["records"], 8);
+    }
+
+    /// Records that come faster than the recorder looks (it sleeps [`NAP`] after one, and takes
+    /// what came meanwhile together) are all recorded, in their order and with their own
+    /// times, and the end after them ends the recording as ever.
+    #[test]
+    fn records_that_come_while_the_recorder_sleeps_are_taken_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, file, setup) = recording(dir.path(), RecordingMode::BestEffort);
+        let (hooks, _edge, _stopped) = capture_hooks();
+        let (r, done) = Recorder::start(ID, file, setup, hooks).unwrap();
+        // Three bursts, a nap and more apart: 600 records of a few bytes, about 50 µs apart.
+        for burst in 0..3u32 {
+            for i in 0..200u32 {
+                let n = burst * 200 + i;
+                r.push(u64::from(n) * 10, kind::OUTPUT, n.to_be_bytes().to_vec());
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            std::thread::sleep(NAP * 3);
+        }
+        r.end(
+            Instant::now(),
+            &End::Exit {
+                status: Some(0),
+                signal: None,
+            },
+        );
+        done.recv_timeout(FINAL_WRITE + Duration::from_millis(500))
+            .unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let mut records = Vec::new();
+        let v = salsa_rec::verify(
+            &data,
+            ID,
+            |_| Ok(DataKey::from_bytes(&KEY).unwrap()),
+            |rec| records.push((rec.t_us, rec.kind, rec.payload.to_vec())),
+        )
+        .unwrap();
+        assert!(v.complete);
+        assert_eq!(records.len(), 601);
+        for (n, (t_us, kind, payload)) in records[..600].iter().enumerate() {
+            assert_eq!(
+                (*t_us, *kind, &payload[..]),
+                (n as u64 * 10, kind::OUTPUT, &(n as u32).to_be_bytes()[..])
+            );
+        }
+        assert_eq!(records[600].1, kind::EVENT);
+        let s = status(&r);
+        assert_eq!(
+            (s["records"].clone(), s["durable_records"].clone()),
+            (json!(601), json!(601))
+        );
     }
 
     #[test]

@@ -170,9 +170,7 @@ impl Offer {
         };
         self.blank = false;
         let (file, ..) = self.memfd.as_ref().expect("made above");
-        for rect in &damage {
-            write_rect(file, surface, *rect).map_err(OfferError::Memfd)?;
-        }
+        write_damage(file, surface, &damage).map_err(OfferError::Memfd)?;
         if !quiet.is_empty()
             && let Err(e) = socket.send(&FrameToEncode::Quiet { rects: quiet }).await
         {
@@ -220,6 +218,48 @@ fn new_memfd(surface: &Surface) -> io::Result<File> {
     Ok(file)
 }
 
+/// A surface no wider than this many bytes a row is written whole rows at a time: a write costs
+/// about what copying 8 kB does, so a row of 1280 pixels written whole (5 kB) costs less than
+/// the write of a part of it. A dragged window's damage was 880 writes a picture.
+const WHOLE_ROWS: usize = 8192;
+
+/// Writes the damaged rects of the surface into the memfd. On a narrow surface
+/// ([`WHOLE_ROWS`]) the rows they touch are written whole, each run of rows in one write: what
+/// lies beside a rect in its rows is the surface's too, and `salsa encode` reads only what a
+/// `Picture` names. Otherwise each rect by itself ([`write_rect`]).
+fn write_damage(file: &File, surface: &Surface, damage: &[Rect]) -> io::Result<()> {
+    let stride = usize::from(surface.width) * 4;
+    if stride > WHOLE_ROWS {
+        for rect in damage {
+            write_rect(file, surface, *rect)?;
+        }
+        return Ok(());
+    }
+    for (y0, y1) in row_runs(damage, surface.height) {
+        let (at, end) = (usize::from(y0) * stride, usize::from(y1) * stride);
+        file.write_all_at(&surface.pixels[at..end], at as u64)?;
+    }
+    Ok(())
+}
+
+/// The runs of rows `rects` touch, each (first, one past the last), in order and apart; none
+/// past `height`.
+fn row_runs(rects: &[Rect], height: u16) -> Vec<(u16, u16)> {
+    let mut spans: Vec<(u16, u16)> = (rects.iter())
+        .map(|r| (r.y.min(height), r.y.saturating_add(r.height).min(height)))
+        .filter(|(y0, y1)| y0 < y1)
+        .collect();
+    spans.sort_unstable();
+    let mut runs: Vec<(u16, u16)> = Vec::new();
+    for (y0, y1) in spans {
+        match runs.last_mut() {
+            Some(last) if y0 <= last.1 => last.1 = last.1.max(y1),
+            _ => runs.push((y0, y1)),
+        }
+    }
+    runs
+}
+
 /// Writes `rect` of the surface into the memfd at the same place, row by row (whole rows at once).
 fn write_rect(file: &File, surface: &Surface, rect: Rect) -> io::Result<()> {
     let stride = usize::from(surface.width) * 4;
@@ -235,4 +275,74 @@ fn write_rect(file: &File, surface: &Surface, rect: Rect) -> io::Result<()> {
         file.write_all_at(&surface.pixels[at..at + row], at as u64)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::FileExt;
+
+    use super::*;
+
+    fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// The rows rects touch come as runs in order, those that meet or overlap as one, and none
+    /// past the surface.
+    #[test]
+    fn rects_rows_are_runs_in_order_and_apart() {
+        let rects = [
+            rect(10, 40, 5, 10),
+            rect(0, 0, 4, 8),
+            rect(30, 8, 4, 4),
+            rect(0, 45, 100, 30),
+            rect(0, 90, 10, 50),
+            rect(0, 200, 10, 5),
+        ];
+        assert_eq!(row_runs(&rects, 100), [(0, 12), (40, 75), (90, 100)]);
+        assert!(row_runs(&[], 100).is_empty());
+    }
+
+    /// What the damage names is in the memfd as the surface has it, whichever way it is
+    /// written: whole rows on a narrow surface, each rect by itself on a wide one.
+    #[test]
+    fn the_damage_is_in_the_memfd_as_the_surface_has_it() {
+        for width in [64u16, 2100] {
+            let height = 40u16;
+            let stride = usize::from(width) * 4;
+            let mut pixels = vec![0u8; stride * usize::from(height)];
+            for (i, b) in pixels.iter_mut().enumerate() {
+                *b = (i * 31 % 251) as u8;
+            }
+            let surface = Surface {
+                id: 1,
+                width,
+                height,
+                pixels,
+            };
+            let file = new_memfd(&surface).unwrap();
+            let damage = [rect(3, 2, 20, 5), rect(40, 4, 10, 10), rect(0, 30, 64, 10)];
+            write_damage(&file, &surface, &damage).unwrap();
+            let mut got = vec![0u8; surface.pixels.len()];
+            file.read_exact_at(&mut got, 0).unwrap();
+            for r in damage {
+                for y in usize::from(r.y)..usize::from(r.y + r.height) {
+                    let row = y * stride + usize::from(r.x) * 4
+                        ..y * stride + usize::from(r.x + r.width) * 4;
+                    assert_eq!(
+                        got[row.clone()],
+                        surface.pixels[row],
+                        "width {width}, row {y}"
+                    );
+                }
+            }
+            // Rows no rect touches are as they were.
+            assert!(got[20 * stride..30 * stride].iter().all(|b| *b == 0));
+        }
+    }
 }
