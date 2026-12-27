@@ -102,6 +102,28 @@ export function drawGeometry(c: VideoConfig): DrawGeometry {
   };
 }
 
+/** The box of a frame's `coded` rects within a `width` × `height` picture: x, y, width and height,
+ * each even (a 4:2:0 frame's chroma has one sample for two pixels each way) but for a side cut at
+ * the picture's odd edge. Null when the rects leave nothing of the picture, or their box is over
+ * half of it. The worker draws a frame's box from a view of the frame that is the box alone: a
+ * browser that draws a frame in software converts the whole of what it is handed to RGB first,
+ * a megapixel of a 1280 × 800 desktop for a 480 × 360 video in a window. */
+export function codedBox(coded: readonly (readonly [number, number, number, number])[], width: number, height: number): [number, number, number, number] | null {
+  let [x0, y0, x1, y1] = [width, height, 0, 0];
+  for (const [x, y, w, h] of coded) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, Math.min(x + w, width));
+    y1 = Math.max(y1, Math.min(y + h, height));
+  }
+  x0 -= x0 % 2;
+  y0 -= y0 % 2;
+  x1 = Math.min(x1 + (x1 % 2), width);
+  y1 = Math.min(y1 + (y1 % 2), height);
+  if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) * 2 > width * height) return null;
+  return [x0, y0, x1 - x0, y1 - y0];
+}
+
 /** How a still is drawn: the canvas is the surface, and the whole image is scaled
  * over it, as `drawImage(bitmap, 0, 0, width, height, 0, 0, surface_width, surface_height)`. */
 export interface StillGeometry {

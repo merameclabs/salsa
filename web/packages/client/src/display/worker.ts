@@ -63,6 +63,7 @@ import { warmUp } from './warm.ts';
 import { decompressExact } from './zstd.ts';
 import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
 import {
+  codedBox,
   colorSpaceOf,
   type DrawGeometry,
   type StillGeometry,
@@ -588,10 +589,23 @@ function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
   // doesn't show the frame before it, or the picture isn't the surface's size.
   const unscaled = g.pictureWidth === g.width && g.pictureHeight === g.height;
   if (info.coded !== undefined && !wholeDue && unscaled) {
+    // From a view of the frame that is the rects' box alone, where that is a part of it
+    // (video.ts, `codedBox`); a browser that makes no such view draws from the frame.
+    const box = codedBox(info.coded, g.width, g.height);
+    let [from, bx, by]: [VideoFrame, number, number] = [frame, 0, 0];
+    if (box !== null) {
+      try {
+        from = new VideoFrame(frame, { visibleRect: { x: box[0], y: box[1], width: box[2], height: box[3] }, displayWidth: box[2], displayHeight: box[3] });
+        [bx, by] = [box[0], box[1]];
+      } catch {
+        from = frame;
+      }
+    }
     for (const [x, y, w, h] of info.coded) {
       const [cw, ch] = [Math.min(w, g.width - x), Math.min(h, g.height - y)];
-      if (cw > 0 && ch > 0) context.drawImage(frame, x, y, cw, ch, x, y, cw, ch);
+      if (cw > 0 && ch > 0) context.drawImage(from, x - bx, y - by, cw, ch, x, y, cw, ch);
     }
+    if (from !== frame) from.close();
   } else {
     context.drawImage(frame, 0, 0, g.pictureWidth, g.pictureHeight, 0, 0, g.width, g.height);
   }

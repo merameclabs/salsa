@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Screen, Still, StillReason, VideoConfig, VideoFrame } from '../swp/index.ts';
-import { COLOR_SPACE, VideoError, VideoRules, colorSpaceOf, drawGeometry, stillGeometry } from './video.ts';
+import { COLOR_SPACE, VideoError, VideoRules, codedBox, colorSpaceOf, drawGeometry, stillGeometry } from './video.ts';
 
 function config(width = 64, height = 48, picture_width = width, picture_height = height): VideoConfig {
   return { type: 'VideoConfig', codec: 'avc1.42c01f', width, height, picture_width, picture_height };
@@ -291,4 +291,20 @@ test('a stream without a color is decoded as BT.709 at full range', () => {
   // A config as the decoder hands it over: no color field means bt709-full.
   assert.equal(config().color, undefined);
   assert.deepEqual(colorSpaceOf(config().color), expected);
+});
+
+test("a frame's rects are drawn from their box, even-sided, where it is a part of the picture", () => {
+  // A 480 × 360 video in a window on a 1280 × 800 desktop: the box is the window.
+  assert.deepEqual(codedBox([[400, 220, 480, 360]], 1280, 800), [400, 220, 480, 360]);
+  // Odd edges go out to the even ones around them (a chroma sample is two pixels each way).
+  assert.deepEqual(codedBox([[401, 221, 478, 357]], 1280, 800), [400, 220, 480, 358]);
+  // Several rects have one box.
+  assert.deepEqual(codedBox([[16, 32, 64, 16], [48, 64, 160, 32]], 1280, 800), [16, 32, 192, 64]);
+  // A rect over the picture's edge is cut at it, at an odd edge too.
+  assert.deepEqual(codedBox([[1000, 700, 400, 200]], 1279, 799), [1000, 700, 279, 99]);
+  // Over half the picture, or nothing of it: the frame is drawn from as it is.
+  assert.equal(codedBox([[0, 0, 1280, 401]], 1280, 800), null);
+  assert.equal(codedBox([[0, 0, 16, 16], [1264, 784, 16, 16]], 1280, 800), null);
+  assert.equal(codedBox([[1280, 0, 16, 16]], 1280, 800), null);
+  assert.equal(codedBox([], 1280, 800), null);
 });
