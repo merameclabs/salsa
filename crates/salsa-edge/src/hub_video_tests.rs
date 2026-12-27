@@ -200,7 +200,8 @@ fn touches(encoded: &[ToEncode], rung: Rung) -> bool {
         | ToEncode::Hold { rung: r, .. }
         | ToEncode::Exact { rung: r, .. }
         | ToEncode::Sharpen { rung: r, .. }
-        | ToEncode::Rate { rung: r, .. } => *r == rung,
+        | ToEncode::Rate { rung: r, .. }
+        | ToEncode::Pace { rung: r, .. } => *r == rung,
         ToEncode::Query { .. }
         | ToEncode::Shutdown
         | ToEncode::Input
@@ -1691,6 +1692,94 @@ async fn the_native_rung_s_rate_follows_its_viewer_s_arrivals() {
     let at = start + held_at * 33_000 + 20 * 30_000;
     video_received(&played, &controller, 1, held_at, at).await;
     assert_eq!(holds_of(&encoded(&mut played), Rung::Native), [false]);
+}
+
+async fn video_late(played: &PlayedHub, viewer: &str, generation: u64, frame: u64, ms: u16) {
+    played
+        .hub
+        .send(Cmd::VideoLate {
+            viewer_id: viewer.to_owned(),
+            generation,
+            frame,
+            ms,
+        })
+        .await;
+    settle(&played.hub).await;
+}
+
+/// The native rung makes fewer pictures for a viewer that shows them late. Each `VideoLate` of
+/// its slot widens the rung's pace by a quarter, from a 30 a second stream's interval, and
+/// `salsa encode` hears it as `Pace`; one within [`super::video::LATE_GAP`] of the last isn't
+/// counted, and as time passes the next step starts from an interval that narrowed back. A
+/// watcher's, an old attachment's, a hidden page's and one of a frame never made change nothing.
+#[tokio::test(start_paused = true)]
+async fn the_native_rung_s_pace_follows_its_viewer_s_lateness() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (_opener, link) = Conn::new();
+    let (mut played, controller) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    let (w, _wc) = join(&played, Egress::V).await;
+    rung_key(&played, Rung::Watch, 2).await;
+    native_au(&played, 3, 4_000).await;
+    let _ = encoded(&mut played);
+    let paces = |played: &mut PlayedHub| -> Vec<(Rung, u16)> {
+        encoded(played)
+            .into_iter()
+            .filter_map(|m| match m {
+                ToEncode::Pace { rung, interval_ms } => Some((rung, interval_ms)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Nobody's but the native rung's slot's, of a frame the session made.
+    video_late(&played, &w.viewer_id, w.generation, 3, 120).await;
+    video_late(&played, &controller, 7, 3, 120).await;
+    video_late(&played, &controller, 1, 99, 120).await;
+    assert_eq!(paces(&mut played), []);
+    let stats = video_stats(&mut played).await;
+    assert_eq!(stats["rungs"]["native"]["late"]["counted"], 0, "{stats}");
+    assert_eq!(stats["rungs"]["watch"]["late"], serde_json::Value::Null);
+
+    // Its own: 33.3 ms × 1.25, then again once the gap has passed, and not within it.
+    video_late(&played, &controller, 1, 3, 120).await;
+    assert_eq!(paces(&mut played), [(Rung::Native, 41)]);
+    tokio::time::advance(Duration::from_millis(100)).await;
+    video_late(&played, &controller, 1, 3, 150).await;
+    assert_eq!(paces(&mut played), []);
+    tokio::time::advance(Duration::from_millis(100)).await;
+    video_late(&played, &controller, 1, 3, 180).await;
+    // (41 ms, a fifth of a second later 40.1, a quarter wider.)
+    assert_eq!(paces(&mut played), [(Rung::Native, 50)]);
+    let stats = video_stats(&mut played).await;
+    let late = &stats["rungs"]["native"]["late"];
+    assert_eq!(late["counted"], 2, "{late}");
+    assert_eq!(late["ignored"], 1, "{late}");
+    assert_eq!(late["last_ms"], 180, "{late}");
+    assert_eq!(late["interval_ms"], 50, "{late}");
+
+    // Ten seconds on the pace has narrowed back to none, and a step starts from the full rate.
+    tokio::time::advance(Duration::from_secs(10)).await;
+    let stats = video_stats(&mut played).await;
+    let late = &stats["rungs"]["native"]["late"];
+    assert_eq!(late["interval_ms"], serde_json::Value::Null, "{late}");
+    video_late(&played, &controller, 1, 3, 90).await;
+    assert_eq!(paces(&mut played), [(Rung::Native, 41)]);
+
+    // A hidden page shows nothing: its lateness is no decoder's.
+    played
+        .hub
+        .send(Cmd::Visibility {
+            viewer_id: controller.clone(),
+            generation: 1,
+            state: Visibility::Hidden,
+        })
+        .await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    video_late(&played, &controller, 1, 3, 90).await;
+    assert_eq!(paces(&mut played), []);
 }
 
 /// The rate control's hold of the native rung ends by time. Once overuse has

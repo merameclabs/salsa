@@ -15,9 +15,9 @@ use crate::Message;
 /// [`FromEncode::Frame`]'s `layer`. Version 7 added its `droppable`, for streams whose access
 /// units don't say it in a header the edge reads, and [`ToEncode::Codec`]. Version 8 added its
 /// `coded`, and [`FromEncode::Settled`]. Version 9 added [`ToEncode::Exact`] and
-/// [`ToEncode::Sharpen`]. Version 10 added [`ToEncode::Pressed`]. The GPU encode broker
-/// speaks this channel too, one per attached session.
-pub const ENCODE_IPC_VERSION: u32 = 10;
+/// [`ToEncode::Sharpen`]. Version 10 added [`ToEncode::Pressed`]. Version 11 added
+/// [`ToEncode::Pace`]. The GPU encode broker speaks this channel too, one per attached session.
+pub const ENCODE_IPC_VERSION: u32 = 11;
 
 /// The most rects a [`FromEncode::Frame`]'s `coded` names (SWP's `VideoFrame.coded` takes as
 /// many).
@@ -266,6 +266,54 @@ pub enum ToEncode {
     Pressed {
         on: bool,
     },
+    /// `rung`'s one viewer shows its pictures late (SWP's `VideoLate`: a decoder or a page
+    /// that doesn't keep up with the stream): from now its access units with new content are at
+    /// least `interval_ms` apart, each the newest picture, and the pictures between are never
+    /// made. The interval narrows again by itself ([`pace::after`]) until the rung makes every
+    /// picture again. The edge sends it for the native rung, at each `VideoLate` it counts.
+    Pace {
+        rung: Rung,
+        interval_ms: u16,
+    },
+}
+
+/// The native rung's pace for a viewer that shows its pictures late: what the edge and `salsa
+/// encode` both reckon, so that the edge knows the interval in force without being told.
+///
+/// - **Down:** each `VideoLate` the edge counts widens the interval between access units by
+///   [`STEP`](pace::STEP), from the one in force (or [`FULL`](pace::FULL), a 30 a second
+///   stream's), to at most [`MOST`](pace::MOST). A viewer that is still late after it says so
+///   again, a fifth of a second later, and the interval widens again: three steps halve the
+///   pictures.
+/// - **Back:** the interval narrows by a tenth each second with no `VideoLate`
+///   ([`BACK`](pace::BACK)), and at [`FULL`](pace::FULL) it is gone: the rung makes every
+///   picture the desktop draws again. A viewer that can't show that many says so within a
+///   quarter of a second of being late, so a machine that stays slow is tried again every few
+///   seconds, each try a few pictures late by a frame or two.
+pub mod pace {
+    use std::time::Duration;
+
+    /// A 30 a second stream's interval: where the first step starts from, and where a pace
+    /// that narrowed back to it ends.
+    pub const FULL: Duration = Duration::from_micros(33_333);
+    /// How much a `VideoLate` widens the interval.
+    pub const STEP: f64 = 1.25;
+    /// The widest interval: 10 pictures a second.
+    pub const MOST: Duration = Duration::from_millis(100);
+    /// What is left of the interval after each second without a `VideoLate`.
+    pub const BACK: f64 = 0.9;
+
+    /// The interval in force `elapsed` after it was set to `set`; none once it has narrowed
+    /// to [`FULL`].
+    pub fn after(set: Duration, elapsed: Duration) -> Option<Duration> {
+        let now = set.mul_f64(BACK.powf(elapsed.as_secs_f64()));
+        (now > FULL).then_some(now)
+    }
+
+    /// The interval a `VideoLate` sets, from the one in force (`after`'s).
+    pub fn wider(in_force: Option<Duration>) -> Duration {
+        in_force.unwrap_or(FULL).max(FULL).mul_f64(STEP).min(MOST)
+    }
 }
 
 /// The most rects a [`ToEncode::Sharpen`] names.
@@ -377,6 +425,32 @@ impl Message for FromEncode {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A late viewer's pace: each step a quarter wider, to 10 pictures a second at most, and
+    /// back by a tenth a second until it is gone.
+    #[test]
+    fn a_pace_widens_by_steps_and_narrows_back_to_none() {
+        use std::time::Duration;
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let first = pace::wider(None);
+        assert!((ms(first) - 41.67).abs() < 0.01, "{first:?}");
+        let second = pace::wider(Some(first));
+        assert!((ms(second) - 52.08).abs() < 0.01, "{second:?}");
+        // Never wider than the most, from wherever.
+        assert_eq!(pace::wider(Some(Duration::from_millis(90))), pace::MOST);
+        assert_eq!(pace::wider(Some(pace::MOST)), pace::MOST);
+        // An interval under a 30 a second stream's counts as that.
+        assert_eq!(pace::wider(Some(Duration::from_millis(5))), first);
+        // Back: a tenth a second, and gone at the full rate (the first step's after 2.1 s, the
+        // most after 10.4 s).
+        assert_eq!(pace::after(first, Duration::ZERO), Some(first));
+        let later = pace::after(first, Duration::from_secs(1)).unwrap();
+        assert!((ms(later) - 37.5).abs() < 0.01, "{later:?}");
+        assert!(pace::after(first, Duration::from_millis(2100)).is_some());
+        assert_eq!(pace::after(first, Duration::from_millis(2200)), None);
+        assert!(pace::after(pace::MOST, Duration::from_millis(10_400)).is_some());
+        assert_eq!(pace::after(pace::MOST, Duration::from_millis(10_500)), None);
+    }
 
     #[test]
     fn rungs_fit_their_boxes_by_whole_factors() {

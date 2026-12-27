@@ -1811,7 +1811,7 @@ impl Conn {
     }
 
     /// One feedback message (channel 2): `Presented`,
-    /// `Received`, `Visibility`, `Lost`, `VideoReceived` and `FollowAlong`
+    /// `Received`, `Visibility`, `Lost`, `VideoReceived`, `VideoLate` and `FollowAlong`
     /// go to the hub, which checks
     /// them for the slot they concern and ignores the rest. An unknown type is ignored, as on
     /// channels 1 and 6. A terminal session's page says only whether it is visible
@@ -1861,6 +1861,12 @@ impl Conn {
                     generation,
                     frame,
                     at_us,
+                },
+                FeedbackMessage::VideoLate { frame, ms } => hub::Cmd::VideoLate {
+                    viewer_id,
+                    generation,
+                    frame,
+                    ms,
                 },
                 // Follow along: the hub keeps it for an agent's desktop.
                 FeedbackMessage::FollowAlong { on } => hub::Cmd::Follow {

@@ -131,6 +131,7 @@ fn feedback_json(m: &FeedbackMessage) -> Value {
             json!({"frame": frame, "at_us": at_us})
         }
         FeedbackMessage::FollowAlong { on } => json!({"on": on}),
+        FeedbackMessage::VideoLate { frame, ms } => json!({"frame": frame, "ms": ms}),
     };
     v["type"] = json!(m.name());
     v

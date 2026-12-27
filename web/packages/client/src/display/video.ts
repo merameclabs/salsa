@@ -102,6 +102,64 @@ export function drawGeometry(c: VideoConfig): DrawGeometry {
   };
 }
 
+/** The box of a frame's `coded` rects within a `width` × `height` picture: x, y, width and height,
+ * each even (a 4:2:0 frame's chroma has one sample for two pixels each way) but for a side cut at
+ * the picture's odd edge. Null when the rects leave nothing of the picture, or their box is over
+ * half of it. The worker draws a frame's box from a view of the frame that is the box alone: a
+ * browser that draws a frame in software converts the whole of what it is handed to RGB first,
+ * a megapixel of a 1280 × 800 desktop for a 480 × 360 video in a window. */
+export function codedBox(coded: readonly (readonly [number, number, number, number])[], width: number, height: number): [number, number, number, number] | null {
+  let [x0, y0, x1, y1] = [width, height, 0, 0];
+  for (const [x, y, w, h] of coded) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, Math.min(x + w, width));
+    y1 = Math.max(y1, Math.min(y + h, height));
+  }
+  x0 -= x0 % 2;
+  y0 -= y0 % 2;
+  x1 = Math.min(x1 + (x1 % 2), width);
+  y1 = Math.min(y1 + (y1 % 2), height);
+  if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) * 2 > width * height) return null;
+  return [x0, y0, x1 - x0, y1 - y0];
+}
+
+/** A frame shown this long after it arrived is late: a frame and a half of a 30 a second
+ * stream, where a decoder that keeps up shows one within a few ms. */
+export const LATE_MS = 50;
+/** Every frame late for this long is a decoder, or a page, that doesn't keep up with the stream:
+ * the server is told (`VideoLate`), and again each time as much has passed while it lasts. A
+ * page that stalled a moment shows what queued meanwhile within a few ms of each other, and is
+ * on time again before this. */
+export const LATE_FOR_MS = 200;
+/** `VideoLate.ms`'s largest value (swp/feedback.ts). */
+const MOST_LATE_MS = 10_000;
+
+/** Whether the frames are shown late (README §6e, `VideoLate`): pure, for `node --test`. */
+export class Lateness {
+  /** When the frames began to be late, or when the server was last told. */
+  #since: number | null = null;
+
+  /** A frame that arrived at `arrived` was shown at `now` (both ms): how late to tell the server
+   * it was, or null when there is nothing to tell. */
+  shown(arrived: number, now: number): number | null {
+    const late = now - arrived;
+    if (late < LATE_MS) {
+      this.#since = null;
+      return null;
+    }
+    this.#since ??= now;
+    if (now - this.#since < LATE_FOR_MS) return null;
+    this.#since = now;
+    return Math.min(Math.round(late), MOST_LATE_MS);
+  }
+
+  /** A new stream, or a page that shows nothing: no frame is late. */
+  reset(): void {
+    this.#since = null;
+  }
+}
+
 /** How a still is drawn: the canvas is the surface, and the whole image is scaled
  * over it, as `drawImage(bitmap, 0, 0, width, height, 0, 0, surface_width, surface_height)`. */
 export interface StillGeometry {

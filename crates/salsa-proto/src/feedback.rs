@@ -13,6 +13,7 @@ pub mod msg_type {
     pub const AUDIO_DELAY: u64 = 5;
     pub const VIDEO_RECEIVED: u64 = 6;
     pub const FOLLOW_ALONG: u64 = 7;
+    pub const VIDEO_LATE: u64 = 8;
 }
 
 /// `Received.held_ms`'s largest value: the most a client holds a `Received` back.
@@ -20,6 +21,9 @@ pub const MAX_RECEIVED_HELD_MS: u16 = 250;
 
 /// `AudioDelay.ms`'s largest value.
 pub const MAX_AUDIO_DELAY_MS: u16 = 2000;
+
+/// `VideoLate.ms`'s largest value: a client says no more, however late it is.
+pub const MAX_VIDEO_LATE_MS: u16 = 10_000;
 
 /// A page's visibility (`Visibility.state`): `visible`, `hidden` by the document's
 /// visibility, or `away`, hidden for its whole grace (60 s).
@@ -82,6 +86,13 @@ pub enum FeedbackMessage {
     /// it at each change, and again after each `Resumed` while it is on; any other slot's is
     /// ignored.
     FollowAlong { on: bool },
+    /// The client showed the V access unit that `VideoFrame.frame` names `ms` after it
+    /// arrived, and has been that late with every one for a while: its decoder, or its page,
+    /// doesn't keep up with the stream. Tag 1, `frame`, a uint of at least 1, required. Tag 2,
+    /// `ms`, required, 1–[`MAX_VIDEO_LATE_MS`]. A V attachment sends it while it is behind,
+    /// and none while its pictures are shown as they come; the server makes the native rung's
+    /// slot fewer pictures a second for it, and ignores anyone else's.
+    VideoLate { frame: u64, ms: u16 },
 }
 
 impl FeedbackMessage {
@@ -94,6 +105,7 @@ impl FeedbackMessage {
             Self::AudioDelay { .. } => msg_type::AUDIO_DELAY,
             Self::VideoReceived { .. } => msg_type::VIDEO_RECEIVED,
             Self::FollowAlong { .. } => msg_type::FOLLOW_ALONG,
+            Self::VideoLate { .. } => msg_type::VIDEO_LATE,
         }
     }
 
@@ -107,6 +119,7 @@ impl FeedbackMessage {
             Self::AudioDelay { .. } => "AudioDelay",
             Self::VideoReceived { .. } => "VideoReceived",
             Self::FollowAlong { .. } => "FollowAlong",
+            Self::VideoLate { .. } => "VideoLate",
         }
     }
 
@@ -136,6 +149,10 @@ impl FeedbackMessage {
             }
             Self::FollowAlong { on } => {
                 w.bool(1, *on);
+            }
+            Self::VideoLate { frame, ms } => {
+                w.uint(1, *frame);
+                w.uint(2, (*ms).into());
             }
         }
         w.finish()
@@ -224,6 +241,27 @@ impl FeedbackMessage {
                 }
                 Ok(Self::FollowAlong { on: required(on)? })
             }
+            msg_type::VIDEO_LATE => {
+                let (mut frame, mut ms) = (None, None);
+                for field in fields {
+                    let (tag, raw) = field?;
+                    match tag {
+                        1 => put(&mut frame, raw, message::positive)?,
+                        2 => put(&mut ms, raw, |raw| {
+                            const MAX_LATE: u64 = MAX_VIDEO_LATE_MS as u64;
+                            match message::uint(raw)? {
+                                ms @ 1..=MAX_LATE => Ok(ms as u16),
+                                _ => Err(DecodeError::InvalidValue),
+                            }
+                        })?,
+                        _ => {}
+                    }
+                }
+                Ok(Self::VideoLate {
+                    frame: required(frame)?,
+                    ms: required(ms)?,
+                })
+            }
             _ => Err(DecodeError::UnknownMessageType),
         }
     }
@@ -255,6 +293,31 @@ mod tests {
         assert_eq!(
             FeedbackMessage::decode(&unknown),
             Err(DecodeError::UnknownMessageType)
+        );
+    }
+
+    #[test]
+    fn video_late_rules() {
+        let m = FeedbackMessage::VideoLate { frame: 300, ms: 85 };
+        assert_eq!(m.encode(), [8, 1, 2, 0x41, 0x2c, 2, 2, 0x40, 0x55]);
+        assert_eq!(FeedbackMessage::decode(&m.encode()), Ok(m));
+        let most = FeedbackMessage::VideoLate {
+            frame: 1,
+            ms: MAX_VIDEO_LATE_MS,
+        };
+        assert_eq!(FeedbackMessage::decode(&most.encode()), Ok(most));
+        for (frame, ms) in [(0, 85), (300, 0), (300, u64::from(MAX_VIDEO_LATE_MS) + 1)] {
+            let bad = MessageWriter::new(8).uint(1, frame).uint(2, ms).finish();
+            assert_eq!(
+                FeedbackMessage::decode(&bad),
+                Err(DecodeError::InvalidValue),
+                "frame {frame}, {ms} ms"
+            );
+        }
+        let missing = MessageWriter::new(8).uint(1, 300).finish();
+        assert_eq!(
+            FeedbackMessage::decode(&missing),
+            Err(DecodeError::MissingField)
         );
     }
 }

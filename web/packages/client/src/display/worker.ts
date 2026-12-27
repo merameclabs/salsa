@@ -63,6 +63,8 @@ import { warmUp } from './warm.ts';
 import { decompressExact } from './zstd.ts';
 import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
 import {
+  Lateness,
+  codedBox,
   colorSpaceOf,
   type DrawGeometry,
   type StillGeometry,
@@ -140,7 +142,7 @@ let glPainted = false;
 /** What `probeAcceleration` found for a codec and size: the same on every stream of the page. */
 const accelerations = new Map<string, 'prefer-hardware' | 'no-preference'>();
 /** Video messages waiting for the decoder's configuration, in order. */
-let waiting: VideoMessage[] | null = null;
+let waiting: { m: VideoMessage; at: number }[] | null = null;
 /** Each access unit in the decoder: its frame number and flags, by timestamp. */
 const inFlight = new Map<number, FrameInfo>();
 /** Counts attachments and configurations, so a late probe's answer is dropped. */
@@ -154,6 +156,8 @@ let hiddenFrame: { frame: VideoFrame; info: FrameInfo } | null = null;
  * (`VideoFrame.coded`; absent, all of it). */
 interface FrameInfo {
   frame: number;
+  /** When it arrived (the net worker's time). */
+  at: number;
   key: boolean;
   refine: boolean;
   coded?: [number, number, number, number][];
@@ -170,6 +174,8 @@ let lastDrawn = 0;
 /** The next frame is drawn whole, whatever it codes: the canvas doesn't show the frame before it
  * (a new stream, or a page that was hidden). */
 let wholeDue = true;
+/** Whether the frames are shown late: the net worker tells the server while they are. */
+const lateness = new Lateness();
 /** The `Exact` parts drawn, for the stats. */
 let exactDrawn = 0;
 /** The stills that have come, and the V frames drawn: a still whose decoding ends
@@ -443,6 +449,7 @@ function closeDecoder(): void {
   lastSubmitted = 0;
   lastDrawn = 0;
   wholeDue = true;
+  lateness.reset();
   decoder = null;
   geometry = null;
   waiting = null;
@@ -470,6 +477,7 @@ function draw(frame: VideoFrame, expected: number): void {
     hiddenFrame?.frame.close();
     hiddenFrame = { frame, info };
     wholeDue = true;
+    lateness.reset();
   } else {
     drawFrame(frame, info, g);
   }
@@ -591,10 +599,23 @@ function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
   // doesn't show the frame before it, or the picture isn't the surface's size.
   const unscaled = g.pictureWidth === g.width && g.pictureHeight === g.height;
   if (info.coded !== undefined && !wholeDue && unscaled) {
+    // From a view of the frame that is the rects' box alone, where that is a part of it
+    // (video.ts, `codedBox`); a browser that makes no such view draws from the frame.
+    const box = codedBox(info.coded, g.width, g.height);
+    let [from, bx, by]: [VideoFrame, number, number] = [frame, 0, 0];
+    if (box !== null) {
+      try {
+        from = new VideoFrame(frame, { visibleRect: { x: box[0], y: box[1], width: box[2], height: box[3] }, displayWidth: box[2], displayHeight: box[3] });
+        [bx, by] = [box[0], box[1]];
+      } catch {
+        from = frame;
+      }
+    }
     for (const [x, y, w, h] of info.coded) {
       const [cw, ch] = [Math.min(w, g.width - x), Math.min(h, g.height - y)];
-      if (cw > 0 && ch > 0) context.drawImage(frame, x, y, cw, ch, x, y, cw, ch);
+      if (cw > 0 && ch > 0) context.drawImage(from, x - bx, y - by, cw, ch, x, y, cw, ch);
     }
+    if (from !== frame) from.close();
   } else {
     context.drawImage(frame, 0, 0, g.pictureWidth, g.pictureHeight, 0, 0, g.width, g.height);
   }
@@ -602,7 +623,14 @@ function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
   frame.close();
   framesDrawn += 1;
   presentedOver('v');
-  post({ type: 'present', frame: info.frame, at: now(), refine: info.refine, key: info.key });
+  const at = now();
+  post({ type: 'present', frame: info.frame, at, refine: info.refine, key: info.key });
+  // A decoder, or a page, that doesn't keep up: the server makes fewer pictures for it.
+  const ms = lateness.shown(info.at, at);
+  if (ms !== null && live) {
+    const late: ToNet = { type: 'late', frame: info.frame, ms, attachment };
+    net?.postMessage(late);
+  }
 }
 
 /** A still, decoded with `createImageBitmap` and drawn over the whole surface. A newer
@@ -688,9 +716,9 @@ async function configure(codec: string, g: DrawGeometry, color: VideoColor): Pro
   const queued = waiting;
   waiting = null;
   // In order; a VideoConfig among them makes the rest wait for its decoder in turn.
-  for (const m of queued) {
+  for (const { m, at } of queued) {
     if (broken) return;
-    onVideo(m);
+    onVideo(m, at);
   }
 }
 
@@ -708,9 +736,9 @@ function decoderFailed(e: DOMException, mine: number): void {
   invalid(`rule 4: the decoder failed: ${e.message}`);
 }
 
-function onVideo(m: VideoMessage): void {
+function onVideo(m: VideoMessage, at: number): void {
   if (waiting !== null) {
-    waiting.push(m);
+    waiting.push({ m, at });
     return;
   }
   let step;
@@ -757,7 +785,7 @@ function onVideo(m: VideoMessage): void {
     return;
   }
   const timestamp = step.frame * 1000;
-  inFlight.set(timestamp, { frame: step.frame, key: step.key, refine: step.refine, ...(step.coded === undefined ? {} : { coded: step.coded }) });
+  inFlight.set(timestamp, { frame: step.frame, at, key: step.key, refine: step.refine, ...(step.coded === undefined ? {} : { coded: step.coded }) });
   lastSubmitted = step.frame;
   try {
     decoder.decode(new EncodedVideoChunk({ type: step.key ? 'key' : 'delta', timestamp, data: step.data }));
@@ -796,7 +824,7 @@ function onNet(message: FromNet): void {
     case 'video':
       if (broken) return;
       try {
-        onVideo(decodeVideo(message.payload));
+        onVideo(decodeVideo(message.payload), message.at);
       } catch (e) {
         if (!(e instanceof DecodeError)) throw e;
         invalid(`a video message that doesn't decode: ${e.code}`);

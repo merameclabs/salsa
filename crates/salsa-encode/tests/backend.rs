@@ -509,6 +509,81 @@ fn the_native_rung_paces_output_nobody_is_typing_at() {
     assert_eq!(sources(&stream.pump(ms(last + pace + 1)).unwrap()), [11]);
 }
 
+/// A viewer that shows its pictures late (`Pace`): a video's frames then go at least the
+/// interval apart, each the newest picture; the interval narrows back as time passes, and at a
+/// 30 a second stream's it is gone. A rung stopped and started again has none.
+#[test]
+fn the_native_rung_makes_fewer_pictures_for_a_late_viewer() {
+    let script = Scripted::default();
+    let t0 = Instant::now();
+    let ms = |n: u64| t0 + Duration::from_millis(n);
+    let mut stream = Stream::new(script.clone(), t0);
+    stream.start(Rung::Native, Level::Full).unwrap();
+    stream.geometry(painted(64, 48, film).0, 64, 48).unwrap();
+    let mut source = 0;
+    // A picture at `at`: the source of the access unit that went then, if one did.
+    let mut send = |stream: &mut Stream<Scripted>, at: u64| -> Option<u64> {
+        source += 1;
+        stream.picture(source, &whole(64, 48)).unwrap();
+        let out = stream.pump(ms(at)).unwrap();
+        let sent = out.iter().find_map(|m| match m {
+            FromEncode::Frame {
+                source,
+                refine: false,
+                ..
+            } => Some(*source),
+            _ => None,
+        });
+        assert!(sent.is_none_or(|s| s == source), "the newest picture");
+        sent
+    };
+    let late = |stream: &Stream<Scripted>, at: u64| {
+        let pace = stream.rung(Rung::Native).unwrap().late_pace(ms(at));
+        pace.map(|d| d.as_millis() as u64)
+    };
+
+    // A video at 100 pictures a second: every one goes.
+    for at in (0..100).step_by(10) {
+        assert!(
+            send(&mut stream, at).is_some(),
+            "a video's frame at {at} ms"
+        );
+    }
+    // Its viewer is late: 50 ms between access units from now. The last went at 90 ms, so the
+    // next goes at 140, with the newest picture, and the stream wakes for it.
+    stream.pace(Rung::Native, 50, ms(100));
+    assert_eq!(late(&stream, 100), Some(50));
+    for at in [100, 110, 120, 130] {
+        assert_eq!(send(&mut stream, at), None, "paced at {at} ms");
+    }
+    assert_eq!(stream.deadline(), Some(ms(140)));
+    assert!(send(&mut stream, 140).is_some());
+    // Over the next second the interval narrows from 50 ms to 45: 21 access units, where the
+    // video drew 100 pictures.
+    let sent = (150..=1140)
+        .step_by(10)
+        .filter(|&at| send(&mut stream, at).is_some())
+        .count();
+    assert!((20..=22).contains(&sent), "{sent} access units in a second");
+    assert_eq!(late(&stream, 1100), Some(45));
+    // After 3.9 s it is under a 30 a second stream's interval, and gone: every picture again.
+    assert_eq!(late(&stream, 3900), Some(33));
+    assert_eq!(late(&stream, 4000), None);
+    for at in (5000..5100).step_by(10) {
+        assert!(
+            send(&mut stream, at).is_some(),
+            "a video's frame at {at} ms"
+        );
+    }
+    // A pace set again, and the rung stopped and started: it has none.
+    stream.pace(Rung::Native, 100, ms(5100));
+    assert_eq!(late(&stream, 5100), Some(100));
+    stream.stop(Rung::Native);
+    stream.pace(Rung::Native, 100, ms(5100));
+    stream.start(Rung::Native, Level::Full).unwrap();
+    assert_eq!(late(&stream, 5100), None);
+}
+
 /// Only text is paced. A video's frames go as the desktop
 /// draws them with nobody at the keys, and so does text for `PICTURES_WINDOW` after one, text
 /// that waits when one comes, and a change that is neither (a flat shape, a blank).

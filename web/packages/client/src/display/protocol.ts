@@ -17,13 +17,16 @@ export type FromNet =
   /** A desktop was asked for with passthrough: its codecs' payloads are a sign-in away, and the
    * display worker warms the codecs meanwhile (`warm.ts`). */
   | { type: 'warm' }
-  | { type: 'video'; payload: Uint8Array }
+  /** `at`: when it arrived, in ms of `performance.timeOrigin + performance.now()`, a clock the
+   * two workers share. */
+  | { type: 'video'; payload: Uint8Array; at: number }
   | { type: 'end' };
 
 /** The display worker → the net worker, over the same port: the attachment's frame `frame` was
- * presented. `attachment` counts the `begin`s each side has seen, so a present of an
- * attachment that has ended is never reported for the next. */
-export type ToNet = { type: 'presented'; frame: number; attachment: number };
+ * presented; or its V frame `frame` was shown `ms` after it arrived, as those before it for a
+ * while (video.ts, `Lateness`). `attachment` counts the `begin`s each side has seen, so a present
+ * of an attachment that has ended is never reported for the next. */
+export type ToNet = { type: 'presented'; frame: number; attachment: number } | { type: 'late'; frame: number; ms: number; attachment: number };
 
 /** The display worker → a Progressive pool worker. */
 export type ToCodec =
