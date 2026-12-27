@@ -3,9 +3,12 @@
 // twice that in a page that just loaded), and each session starts its own on the way to its first
 // picture: a terminal its net worker, a desktop that and its display and codec workers. A page that
 // calls `prepareSessions()` has one of each started while it is idle; a session takes the one that
-// is ready, and the next is started once a session has shown its first picture and the page is
-// idle again: not during the session's own open. A page that never calls it
-// starts each worker as the session needs it, as before.
+// is ready, and the next is started `REFILL_SETTLE_MS` after a session has drawn its first
+// picture, when the page is idle again: not during the session's own open, and not in the two or
+// three frames the browser then takes to put that picture on the screen. (Started as the picture
+// was drawn, a desktop's five or six workers were made and their scripts compiled in exactly
+// those frames: nothing on a machine with cores to spare, and the picture's own time on one
+// with two.) A page that never calls it starts each worker as the session needs it, as before.
 //
 // A worker that is ready runs nothing of its own: each one waits for its session's first message.
 // One whose script failed to load is dropped as it is taken, and the session starts its own, which
@@ -53,6 +56,10 @@ function whenIdle(work: () => void): void {
 /** @internal How long after a session took a worker the next is started, if no session showed
  * its first picture meanwhile (which starts it sooner: `pictureShown`). */
 export const REFILL_AFTER_MS = 5000;
+
+/** @internal How long after a session's first picture the next workers and key are made: the
+ * picture is on the screen by then, and what a desktop draws after its first frame mostly too. */
+export const REFILL_SETTLE_MS = 1000;
 
 /** The keys of workers sessions took, whose next waits for a first picture (or the time above). */
 const taken = new Set<string>();
@@ -102,7 +109,7 @@ export function keepKey(): void {
 /**
  * @internal The key pair made ahead for a session, with its public JWK, if `prepareSessions()`
  * has one ready: the session's alone from here. The next is made once a session has shown its
- * first picture (or `REFILL_AFTER_MS` on), when the page is idle.
+ * first picture and `REFILL_SETTLE_MS` have passed (or `REFILL_AFTER_MS`), when the page is idle.
  */
 export function sessionKey(): MadeKey | null {
   const made = madeKey;
@@ -111,10 +118,13 @@ export function sessionKey(): MadeKey | null {
   return made;
 }
 
-/** @internal A session showed its first picture: the workers and the key taken for it are
- * replaced now, while the page is idle, rather than during its open (or the next session's). */
+/** @internal A session drew its first picture: the workers and the key taken for it are
+ * replaced `REFILL_SETTLE_MS` on, while the page is idle, rather than during its open (or the
+ * next session's). */
 export function pictureShown(): void {
-  if (taken.size > 0 || (keyKept && madeKey === null)) refillTaken();
+  if (taken.size === 0 && !(keyKept && madeKey === null)) return;
+  if (fallback !== null) clearTimeout(fallback);
+  fallback = setTimeout(refillTaken, REFILL_SETTLE_MS);
 }
 
 /** Starts the worker `key` names when the page is next idle, unless one is ready or due. */

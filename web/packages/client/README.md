@@ -119,7 +119,9 @@ A browser takes tens of milliseconds to start each worker, and a session starts 
 to its first picture (a terminal one, a desktop three or more). A page likely to open a session
 can call `prepareSessions({ assets, kinds })` (`kinds`: `'terminal'`, `'desktop'`, default both)
 once: while the page is idle, it starts those workers and compiles the WebAssembly, and from then
-on it keeps one of each ready, which the next session made with the same `assets` takes. It makes
+on it keeps one of each ready, which the next session made with the same `assets` takes (the
+ones a session took are replaced a second after its first picture, when the page is idle, not
+while that picture is on its way to the screen). It makes
 the next session's key pair too (a session's alone, as ever, and never stored), so that the
 session asks for its ticket in the turn its `open()` is called in. It costs
 the page those idle workers' memory, a few MB each. Salsa's app calls it once its home is idle.

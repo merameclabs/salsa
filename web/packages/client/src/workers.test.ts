@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
-import { REFILL_AFTER_MS, keepKey, keepReady, pictureShown, sessionKey, sessionWorker } from './workers.ts';
+import { REFILL_AFTER_MS, REFILL_SETTLE_MS, keepKey, keepReady, pictureShown, sessionKey, sessionWorker } from './workers.ts';
 
 /** Every fake worker started, in order. */
 let started: FakeWorker[] = [];
@@ -31,7 +31,7 @@ class FakeWorker {
   }
 }
 
-const saved = { Worker: globalThis.Worker, ric: globalThis.requestIdleCallback, setTimeout: globalThis.setTimeout };
+const saved = { Worker: globalThis.Worker, ric: globalThis.requestIdleCallback, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
 beforeEach(() => {
   started = [];
   idle = [];
@@ -39,14 +39,22 @@ beforeEach(() => {
   Object.assign(globalThis, {
     Worker: FakeWorker,
     requestIdleCallback: (work: () => void) => idle.push(work),
-    setTimeout: (work: () => void, ms: number) => timers.push({ work, ms }),
+    setTimeout: (work: () => void, ms: number) => {
+      const timer = { work, ms };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer: unknown) => {
+      timers = timers.filter((t) => t !== timer);
+    },
   });
 });
 afterEach(() => {
   // What a test took is replaced, and its fallback timer forgotten: the next test starts afresh.
   pictureShown();
+  for (const timer of timers.splice(0)) timer.work();
   runIdle();
-  Object.assign(globalThis, { Worker: saved.Worker, requestIdleCallback: saved.ric, setTimeout: saved.setTimeout });
+  Object.assign(globalThis, { Worker: saved.Worker, requestIdleCallback: saved.ric, setTimeout: saved.setTimeout, clearTimeout: saved.clearTimeout });
 });
 
 function runIdle(): void {
@@ -60,6 +68,13 @@ function later(): void {
     timer.work();
   }
   runIdle();
+}
+
+/** A session's first picture has been on the screen a while: the one timer there is then is
+ * the picture's (REFILL_SETTLE_MS), which runs. */
+function settled(): void {
+  assert.deepEqual(timers.map((timer) => timer.ms), [REFILL_SETTLE_MS], 'the picture replaces the fallback timer');
+  for (const timer of timers.splice(0)) timer.work();
 }
 
 test('a page that prepared nothing starts each worker as the session asks for it', () => {
@@ -115,7 +130,7 @@ test('a session that takes one before the page was idle starts its own, and one 
   assert.notEqual(sessionWorker('/c/codec-worker.js', 'salsa-codec-0'), own);
 });
 
-test("a session's first picture starts the next of each worker taken, once the page is idle", () => {
+test("a session's first picture starts the next of each worker taken, once it has settled and the page is idle", () => {
   keepReady('/d/net-worker.js', 'salsa-net');
   keepReady('/d/display-worker.js', 'salsa-display');
   runIdle();
@@ -127,6 +142,10 @@ test("a session's first picture starts the next of each worker taken, once the p
   assert.equal(started.length, 2);
   assert.equal(timers.length, 1);
   pictureShown();
+  // Not in the frames that put the picture on the screen, whether the page is idle or not.
+  runIdle();
+  assert.equal(started.length, 2, 'not before the picture has settled');
+  settled();
   assert.equal(started.length, 2, 'not before the page is idle');
   runIdle();
   assert.deepEqual(started.slice(2).map((w) => w.name), ['salsa-net', 'salsa-display']);
@@ -167,6 +186,10 @@ test('a key pair made ahead is one session\'s, with its public half read, and th
   await moment();
   assert.equal(sessionKey(), null);
   pictureShown();
+  runIdle();
+  await moment();
+  assert.equal(sessionKey(), null, 'not before the picture has settled');
+  settled();
   await moment();
   assert.equal(sessionKey(), null, 'not before the page is idle');
   runIdle();
