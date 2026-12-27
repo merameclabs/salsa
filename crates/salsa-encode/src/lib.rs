@@ -221,6 +221,9 @@ pub async fn serve_with<B: Backend>(
                     stream.sharpen(rung, &exact, Instant::now())
                 }
                 Some(Ok((ToEncode::Rate { rung, bps }, _))) => stream.rate(rung, bps),
+                Some(Ok((ToEncode::Pace { rung, interval_ms }, _))) => {
+                    stream.pace(rung, interval_ms, Instant::now());
+                }
                 Some(Ok((ToEncode::Query { id }, _))) => {
                     let json = stats(&stream);
                     edge.send(&FromEncode::Reply { id, json }).await.map_err(ipc)?;
@@ -300,6 +303,7 @@ pub fn stats_json<B: Backend>(stream: &Stream<B>) -> serde_json::Map<String, ser
                 "qp_floor": r.qp_floor(),
                 "qp": r.qp(),
                 "constraint": (r.rung == Rung::Native).then(|| r.constraint().json(Instant::now())),
+                "late_pace_ms": r.late_pace(Instant::now()).map(|d| d.as_millis() as u64),
                 "encode_us": percentiles(&c.encode_us),
             })
         })

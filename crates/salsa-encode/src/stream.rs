@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use salsa_ipc::encode::{FromEncode, Level, MAX_ACCESS_UNIT, Rung, VideoColor};
+use salsa_ipc::encode::{FromEncode, Level, MAX_ACCESS_UNIT, Rung, VideoColor, pace};
 use salsa_ipc::picture::{MAX_DAMAGE_RECTS, Rect};
 use tokio::time::Instant;
 
@@ -206,6 +206,10 @@ pub struct RungStream<P> {
     /// The native rung's step under constraint: fewer pictures, then a smaller one
     /// ([`crate::constraint`]). The watch rung's stays at none.
     constraint: Constraint,
+    /// The native rung's pace for a viewer that shows its pictures late ([`ToEncode::Pace`]):
+    /// the interval it was set to, and when. It narrows back by itself
+    /// ([`salsa_ipc::encode::pace::after`]).
+    pace: Option<(Duration, Instant)>,
     pub counts: Counts,
 }
 
@@ -239,8 +243,16 @@ impl<P: Picture> RungStream<P> {
             damaged: 0.0,
             qp: None,
             constraint: Constraint::default(),
+            pace: None,
             counts: Counts::default(),
         }
+    }
+
+    /// The least time between access units with new content that the viewer's lateness asks
+    /// for at `now`, while it asks for one.
+    pub fn late_pace(&self, now: Instant) -> Option<Duration> {
+        let (set, at) = self.pace?;
+        pace::after(set, now.saturating_duration_since(at))
     }
 
     pub fn held(&self) -> bool {
@@ -410,19 +422,21 @@ impl<P: Picture> RungStream<P> {
     /// ([`Waiting::text`]): [`OUTPUT_PACE`] after its last with new content, unless a person's
     /// input came within [`INPUT_WINDOW`] of then, or moving pictures within
     /// [`PICTURES_WINDOW`] (at once); and constrained to fewer pictures, its step's interval
-    /// after it whatever waits, input and video included. On the watch rung its level's pace
-    /// after its last.
+    /// after it whatever waits, input and video included; and so for a viewer that shows its
+    /// pictures late, its pace's interval ([`ToEncode::Pace`]). On the watch rung its level's
+    /// pace after its last.
     fn paced_at(&self, waiting: &Waiting) -> Option<Instant> {
         match self.rung {
             Rung::Native => {
                 let last = self.last_content?;
+                let late = self.late_pace(last).map(|i| last + i);
                 let at = last + OUTPUT_PACE;
                 let within = |t: Option<Instant>, window| t.is_some_and(|t| t + window >= at);
                 let text = (waiting.text
                     && !within(waiting.last_input, INPUT_WINDOW)
                     && !within(waiting.last_pictures, PICTURES_WINDOW))
                 .then_some(at);
-                text.max(self.constraint.interval().map(|i| last + i))
+                text.max(self.constraint.interval().map(|i| last + i)).max(late)
             }
             Rung::Watch => self.last_au.map(|t| t + watch_pace(self.level)),
         }
@@ -700,6 +714,15 @@ impl<B: Backend> Stream<B> {
     pub fn rate(&mut self, rung: Rung, bps: u32) {
         if let Some(r) = self.rungs[rung.index()].as_mut() {
             r.rate = Some(bps.max(MIN_RATE));
+        }
+    }
+
+    /// `Pace{rung, interval_ms}`: the rung's viewer shows its pictures late, and from `now`
+    /// its access units with new content are at least that far apart, less as time passes
+    /// ([`RungStream::late_pace`]). A rung stopped, or started again, has none.
+    pub fn pace(&mut self, rung: Rung, interval_ms: u16, now: Instant) {
+        if let Some(r) = self.rungs[rung.index()].as_mut() {
+            r.pace = Some((Duration::from_millis(interval_ms.into()), now));
         }
     }
 
