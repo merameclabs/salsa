@@ -1116,6 +1116,12 @@ export class SwpConnection {
     this.#sendFeedback([presented]);
   }
 
+  /** The display worker showed V frame `frame` `ms` after it arrived, as those before it for a
+   * while: `VideoLate` on channel 2, while a desktop is attached. */
+  videoLate(frame: number, ms: number): void {
+    if (this.#main === DISPLAY_CHANNEL) this.#sendFeedback([encodeFeedback({ type: 'VideoLate', frame, ms })]);
+  }
+
   /** Holds frame `frame`'s `Received` for its `Presented`, after sending the one held before. */
   #holdReceived(frame: number): void {
     this.#sendHeldReceived();

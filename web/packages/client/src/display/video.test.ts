@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Screen, Still, StillReason, VideoConfig, VideoFrame } from '../swp/index.ts';
-import { COLOR_SPACE, VideoError, VideoRules, codedBox, colorSpaceOf, drawGeometry, stillGeometry } from './video.ts';
+import { COLOR_SPACE, LATE_FOR_MS, LATE_MS, Lateness, VideoError, VideoRules, codedBox, colorSpaceOf, drawGeometry, stillGeometry } from './video.ts';
 
 function config(width = 64, height = 48, picture_width = width, picture_height = height): VideoConfig {
   return { type: 'VideoConfig', codec: 'avc1.42c01f', width, height, picture_width, picture_height };
@@ -307,4 +307,32 @@ test("a frame's rects are drawn from their box, even-sided, where it is a part o
   assert.equal(codedBox([[0, 0, 16, 16], [1264, 784, 16, 16]], 1280, 800), null);
   assert.equal(codedBox([[1280, 0, 16, 16]], 1280, 800), null);
   assert.equal(codedBox([], 1280, 800), null);
+});
+
+test('frames shown late for a while are told, and again while it lasts; a stall is not', () => {
+  const l = new Lateness();
+  // Shown as they come, a few ms after each arrives: nothing to tell.
+  for (let t = 0; t < 1000; t += 33) assert.equal(l.shown(t, t + 4), null);
+  // A decoder that falls behind: each frame later than the one before. Told once it has lasted
+  // LATE_FOR_MS, with how late that frame was, then again each LATE_FOR_MS.
+  const told: [number, number][] = [];
+  for (let n = 0; n < 20; n++) {
+    const [arrived, shown] = [2000 + n * 33, 2000 + n * 33 + LATE_MS + n * 10];
+    const ms = l.shown(arrived, shown);
+    if (ms !== null) told.push([n, ms]);
+  }
+  assert.deepEqual(told, [[5, 100], [10, 150], [15, 200]]);
+  // On time again, then a stall of 150 ms: the frames that queued are shown at once after it,
+  // late, and the next ones on time. Nothing is told.
+  assert.equal(l.shown(3000, 3004), null);
+  for (const arrived of [3033, 3066, 3100, 3133]) assert.equal(l.shown(arrived, 3190), null);
+  assert.equal(l.shown(3166, 3192), null);
+  for (let t = 3200; t < 3600; t += 33) assert.equal(l.shown(t, t + 4), null);
+  // A new stream starts the count again, and the most it says is 10 s.
+  assert.equal(l.shown(4000, 4100), null);
+  l.reset();
+  assert.equal(l.shown(4033, 4150), null);
+  assert.equal(l.shown(4066, 4150 + LATE_FOR_MS - 1), null);
+  assert.equal(l.shown(4100, 4150 + LATE_FOR_MS), 250);
+  assert.equal(l.shown(5000, 60_000), 10_000);
 });

@@ -63,6 +63,7 @@ import { warmUp } from './warm.ts';
 import { decompressExact } from './zstd.ts';
 import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
 import {
+  Lateness,
   codedBox,
   colorSpaceOf,
   type DrawGeometry,
@@ -138,7 +139,7 @@ let painted = false;
 /** What `probeAcceleration` found for a codec and size: the same on every stream of the page. */
 const accelerations = new Map<string, 'prefer-hardware' | 'no-preference'>();
 /** Video messages waiting for the decoder's configuration, in order. */
-let waiting: VideoMessage[] | null = null;
+let waiting: { m: VideoMessage; at: number }[] | null = null;
 /** Each access unit in the decoder: its frame number and flags, by timestamp. */
 const inFlight = new Map<number, FrameInfo>();
 /** Counts attachments and configurations, so a late probe's answer is dropped. */
@@ -152,6 +153,8 @@ let hiddenFrame: { frame: VideoFrame; info: FrameInfo } | null = null;
  * (`VideoFrame.coded`; absent, all of it). */
 interface FrameInfo {
   frame: number;
+  /** When it arrived (the net worker's time). */
+  at: number;
   key: boolean;
   refine: boolean;
   coded?: [number, number, number, number][];
@@ -168,6 +171,8 @@ let lastDrawn = 0;
 /** The next frame is drawn whole, whatever it codes: the canvas doesn't show the frame before it
  * (a new stream, or a page that was hidden). */
 let wholeDue = true;
+/** Whether the frames are shown late: the net worker tells the server while they are. */
+const lateness = new Lateness();
 /** The `Exact` parts drawn, for the stats. */
 let exactDrawn = 0;
 /** The stills that have come, and the V frames drawn: a still whose decoding ends
@@ -441,6 +446,7 @@ function closeDecoder(): void {
   lastSubmitted = 0;
   lastDrawn = 0;
   wholeDue = true;
+  lateness.reset();
   decoder = null;
   geometry = null;
   waiting = null;
@@ -468,6 +474,7 @@ function draw(frame: VideoFrame, expected: number): void {
     hiddenFrame?.frame.close();
     hiddenFrame = { frame, info };
     wholeDue = true;
+    lateness.reset();
   } else {
     drawFrame(frame, info, g);
   }
@@ -613,7 +620,14 @@ function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
   frame.close();
   framesDrawn += 1;
   presentedOver('v');
-  post({ type: 'present', frame: info.frame, at: now(), refine: info.refine, key: info.key });
+  const at = now();
+  post({ type: 'present', frame: info.frame, at, refine: info.refine, key: info.key });
+  // A decoder, or a page, that doesn't keep up: the server makes fewer pictures for it.
+  const ms = lateness.shown(info.at, at);
+  if (ms !== null && live) {
+    const late: ToNet = { type: 'late', frame: info.frame, ms, attachment };
+    net?.postMessage(late);
+  }
 }
 
 /** A still, decoded with `createImageBitmap` and drawn over the whole surface. A newer
@@ -699,9 +713,9 @@ async function configure(codec: string, g: DrawGeometry, color: VideoColor): Pro
   const queued = waiting;
   waiting = null;
   // In order; a VideoConfig among them makes the rest wait for its decoder in turn.
-  for (const m of queued) {
+  for (const { m, at } of queued) {
     if (broken) return;
-    onVideo(m);
+    onVideo(m, at);
   }
 }
 
@@ -719,9 +733,9 @@ function decoderFailed(e: DOMException, mine: number): void {
   invalid(`rule 4: the decoder failed: ${e.message}`);
 }
 
-function onVideo(m: VideoMessage): void {
+function onVideo(m: VideoMessage, at: number): void {
   if (waiting !== null) {
-    waiting.push(m);
+    waiting.push({ m, at });
     return;
   }
   let step;
@@ -768,7 +782,7 @@ function onVideo(m: VideoMessage): void {
     return;
   }
   const timestamp = step.frame * 1000;
-  inFlight.set(timestamp, { frame: step.frame, key: step.key, refine: step.refine, ...(step.coded === undefined ? {} : { coded: step.coded }) });
+  inFlight.set(timestamp, { frame: step.frame, at, key: step.key, refine: step.refine, ...(step.coded === undefined ? {} : { coded: step.coded }) });
   lastSubmitted = step.frame;
   try {
     decoder.decode(new EncodedVideoChunk({ type: step.key ? 'key' : 'delta', timestamp, data: step.data }));
@@ -807,7 +821,7 @@ function onNet(message: FromNet): void {
     case 'video':
       if (broken) return;
       try {
-        onVideo(decodeVideo(message.payload));
+        onVideo(decodeVideo(message.payload), message.at);
       } catch (e) {
         if (!(e instanceof DecodeError)) throw e;
         invalid(`a video message that doesn't decode: ${e.code}`);

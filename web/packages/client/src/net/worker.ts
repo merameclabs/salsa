@@ -111,7 +111,7 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
         );
       },
       display: displayMessage,
-      video: (payload) => toDisplay({ type: 'video', payload }, [payload.buffer]),
+      video: (payload) => toDisplay({ type: 'video', payload, at: performance.timeOrigin + performance.now() }, [payload.buffer]),
       cursor: (cursor) => post({ type: 'cursor', cursor }),
       cursorPosition: (x, y) => post({ type: 'cursorPosition', x, y }),
       act: (act) => post({ type: 'act', act }),
@@ -135,7 +135,9 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
     display = message.port;
     // The display worker's presents: `Presented` for this attachment's frames only.
     display.addEventListener('message', (e: MessageEvent<ToNet>) => {
-      if (e.data.type === 'presented' && e.data.attachment === attachments) connection?.presented(e.data.frame);
+      if (e.data.attachment !== attachments) return;
+      if (e.data.type === 'presented') connection?.presented(e.data.frame);
+      else connection?.videoLate(e.data.frame, e.data.ms);
     });
     display.start();
     return;
