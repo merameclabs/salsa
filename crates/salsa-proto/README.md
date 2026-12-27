@@ -504,15 +504,18 @@ reports every message as `unknown_message_type`.
   sequence, and carries on counting across a `Resume`. Releases carry no `seq`, and a new `Open`
   or `Join` starts again at 1. Only the browser page numbers its input, and only while it is the
   session's controller; dev tools and agents send none. The page numbers an input only while its
-  typeahead could show predictions soon (a round trip above 20 ms, none measured yet, or a
-  numbered input still unacknowledged): each numbered input costs a diff that carries only its
+  typeahead could show predictions soon (a round trip above 8 ms, none measured yet, or a
+  numbered input still unacknowledged): a numbered input may cost a diff that carries only its
   ack, so on a short round trip a key costs its echo alone. Numbers skip nothing: an input sent
   without one doesn't take the next.
 - **`Diff.echo_ack`** is the highest input `seq` the server wrote to the program at
   least 50 ms before it took this diff's screen (Mosh's echo ack). The client's typeahead judges
   its predictions for that input against the diff's screen. It goes in the controller's diffs
-  only, never before the controller's first numbered input; when an ack is due and nothing
-  visible changed, the server still sends a small diff (the cursor's position) to carry it.
+  only, never before the controller's first numbered input. Any diff carries the ack that is
+  due by then. When none has, the server sends a small diff (the cursor's position) to carry
+  it: 50 ms after it wrote an input the page's typeahead can't predict, and 250 ms after one
+  it can (a printable key or Backspace, with no modifier but Shift), which the page confirms
+  by its echo; so a line typed at a steady pace is acknowledged by its own echoes.
 - **`Diff.colors`** is the screen's current foreground, background and cursor
   colours, `0xRRGGBB`, after the program's OSC 10, 11 and 12 (or the session's theme when it set
   none). It is in every full diff and in any diff where they changed. OSC 4/10/11/12 never reach

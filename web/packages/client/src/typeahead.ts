@@ -8,23 +8,30 @@
 //   after Enter the next prediction waits for the new prompt and anchors on the real cursor.
 // - A prediction is shown only while the trigger is on and some prediction of its epoch has been
 //   confirmed. So nothing appears at a no-echo prompt: its first prediction is never confirmed.
+// - A diff after which the emulator's cell shows a predicted character confirms it there and
+//   then: the cell was blank when the key was predicted, and held no earlier prediction, so
+//   that is its echo. (The gateway
+//   acknowledges a key it expects to be predicted with the next diff it sends, or a quarter of a
+//   second after it wrote it: a line typed at a steady pace costs no diff but its echoes.)
 // - A diff whose `echo_ack` covers a prediction judges it against the emulator's cell: confirmed
 //   if the cell shows the predicted text, refuted otherwise. A refuted shown prediction rolls
 //   every prediction back (a misprediction); a refuted tentative one quietly kills its epoch.
 // - Full diffs, geometry changes, screen switches, scrolling and reconnects drop everything.
-// - Display turns on above an SRTT of 30 ms and off at 20 ms; underlining above 80 ms and off at
-//   50 ms. Only the session's controller predicts.
+// - Display turns on above an SRTT of 16 ms and off at 8 ms; underlining above 80 ms and off at
+//   50 ms. Only the session's controller predicts. Mosh, in a native terminal, shows above 30 ms
+//   and stops at 20 ms. A page draws once a frame (16.7 ms at 60 Hz): a prediction is in the
+//   next frame after its key, and an echo in the next frame after the round trip. Past a frame
+//   of round trip the echo is always a frame or more behind the prediction; under half a frame
+//   it is in the same frame more often than not, and a prediction would gain nothing.
 // - The controller numbers its keys and pastes (`seq`) only while predictions could be shown
-//   soon: above an SRTT of 20 ms, before the first sample, and while a numbered input is still
-//   to be judged. Each numbered input costs a diff that carries only its `echo_ack` 50 ms after
-//   the echo (and that diff's `Ack`): on a short round trip, where nothing is shown, a key costs
-//   its echo alone. An input sent without a number
-//   starts a new epoch, so predicting starts again from a confirmed one once numbers resume.
+//   soon: above an SRTT of 8 ms, before the first sample, and while a numbered input is still
+//   to be judged. An input sent without a number starts a new epoch, so predicting starts again
+//   from a confirmed one once numbers resume.
 
 /** Show predictions above this SRTT… */
-export const SRTT_TRIGGER_HIGH = 30;
+export const SRTT_TRIGGER_HIGH = 16;
 /** …until it falls to this or below. */
-export const SRTT_TRIGGER_LOW = 20;
+export const SRTT_TRIGGER_LOW = 8;
 /** Underline them above this SRTT… */
 export const FLAG_TRIGGER_HIGH = 80;
 /** …until it falls to this or below. */
@@ -115,6 +122,10 @@ export class Typeahead {
   #waitFor = 0;
   /** The highest `echo_ack` seen. */
   #acked = 0;
+  /** The predictions an echo confirms: a character predicted in a blank cell that no earlier
+   * prediction was in. (Typed, erased and typed again within a round trip, a cell shows the
+   * first key's echo, then a blank, then the last key's: only the ack tells them apart.) */
+  readonly #byEcho = new WeakSet<Prediction>();
 
   /** No prediction can be made: an unpredicted key or paste isn't acknowledged yet. */
   get waiting(): boolean {
@@ -211,8 +222,12 @@ export class Typeahead {
 
   #predict(col: number, row: number, text: string, cursor: { col: number; row: number }, seq: number, now: number): Prediction {
     // One prediction per cell: a new one replaces the old.
-    this.predictions = this.predictions.filter((p) => p.row !== row || p.col !== col);
+    const kept = this.predictions.filter((p) => p.row !== row || p.col !== col);
     const p: Prediction = { col, row, text, seq, epoch: this.epoch, cursor, madeAt: now, everShown: false };
+    // A character in a cell that is blank, with nothing else on its way to it: the next thing
+    // the cell shows is its echo.
+    if (!blank(text) && kept.length === this.predictions.length) this.#byEcho.add(p);
+    this.predictions = kept;
     this.predictions.push(p);
     this.stats.made += 1;
     return p;
@@ -255,10 +270,18 @@ export class Typeahead {
     this.#newEpoch();
   }
 
+  /** `p` was echoed as predicted: its epoch's predictions are shown from here on. */
+  #confirm(p: Prediction): void {
+    this.confirmedEpoch = Math.max(this.confirmedEpoch, p.epoch);
+    this.stats.confirmed += 1;
+    this.predictions = this.predictions.filter((q) => q !== p);
+  }
+
   /**
-   * A diff was applied. Disruptions drop everything; otherwise each prediction the diff's
-   * `echo_ack` covers is judged against the emulator's screen, in seq order. Returns the seqs
-   * whose predicted text the screen now shows (their echo arrived), judged or not.
+   * A diff was applied. Disruptions drop everything; otherwise each predicted character the
+   * screen now shows is confirmed, and each prediction the diff's `echo_ack` covers is judged
+   * against the emulator's screen, in seq order. Returns the seqs whose predicted text the
+   * screen now shows (their echo arrived).
    */
   diff(d: AppliedDiff, screen: ScreenView, now: number): number[] {
     if (d.echoAck !== undefined) this.#acked = Math.max(this.#acked, d.echoAck);
@@ -269,13 +292,14 @@ export class Typeahead {
       this.#dropAll();
       return echoed;
     }
+    // An echo confirms its prediction without waiting for the ack: the cell was blank when the
+    // key was predicted, and no earlier key's echo was still to come to it.
+    for (const p of this.predictions.filter((q) => this.#byEcho.has(q) && echoed.includes(q.seq))) this.#confirm(p);
     for (const p of [...this.predictions].sort((a, b) => a.seq - b.seq)) {
       if (p.seq > this.#acked || !this.predictions.includes(p)) continue;
       const cell = screen.cellText(p.col, p.row);
       if (blank(p.text) ? blank(cell) : cell === p.text) {
-        this.confirmedEpoch = Math.max(this.confirmedEpoch, p.epoch);
-        this.stats.confirmed += 1;
-        this.predictions = this.predictions.filter((q) => q !== p);
+        this.#confirm(p);
       } else if (p.epoch > this.confirmedEpoch) {
         // Tentative: its epoch, and every later one, dies quietly.
         const dead = this.predictions.filter((q) => q.epoch >= p.epoch);

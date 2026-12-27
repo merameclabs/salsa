@@ -102,7 +102,55 @@ test('typeahead never shows a no-echo password', async ({ page }) => {
   expect(t.stats.mispredicted).toBe(0);
 });
 
-test('typeahead stays off below 30 ms and for viewers', async ({ page, browser }) => {
+test('typeahead shows a near link\'s keys before their echo, not underlined', async ({ page }) => {
+  // 20 ms: under Mosh's trigger for a native terminal, and over a frame of a page's.
+  await openAt(page, '?dev_latency_ms=20', 16);
+  await confirmFirst(page, 'e');
+  const before = (await typeahead(page)).stats;
+  await page.keyboard.type('cho', { delay: 100 });
+  // Each was drawn in its keydown handler (the echo is back before the page can be asked).
+  await expect.poll(async () => (await typeahead(page)).stats.confirmed).toBe(before.confirmed + 3);
+  const t = await typeahead(page);
+  expect(t.enabled).toBe(true);
+  expect(t.underline).toBe(false);
+  expect(t.stats.shown).toBe(before.shown + 3);
+  expect(t.stats.mispredicted).toBe(0);
+  expect((await screenText(page)).split('\n')).toContain(`${PROMPT} echo`);
+  const keys = (await t3Keys(page)).slice(-3);
+  for (const k of keys) {
+    expect(k.shown_ms, `key ${k.seq}`).toBeDefined();
+    expect(k.echo_ms, `key ${k.seq}`).toBeDefined();
+    expect(k.shown_ms! - k.key_ms, `key ${k.seq}: drawn in the key's own task`).toBeLessThan(k.echo_ms! - k.key_ms);
+    expect(k.echo_ms! - k.key_ms, `key ${k.seq}`).toBeGreaterThanOrEqual(20);
+  }
+});
+
+test('typeahead never shows a no-echo password on a near link', async ({ page }) => {
+  await openAt(page, '?dev_latency_ms=20', 16);
+  // The epoch before the prompt is a confirmed one: what is typed after it must not be shown.
+  await confirmFirst(page, 'x');
+  await page.keyboard.press('Control+U');
+  await typeLine(page, `read -rs -p 'Password: ' pw; echo "got \${#pw}"`);
+  await expect.poll(() => screenText(page)).toMatch(/^Password: ?$/m);
+  await notWaiting(page);
+  const shownBefore = (await typeahead(page)).stats.shown;
+  for (const ch of 'hunter2') {
+    await page.keyboard.type(ch);
+    const t = await typeahead(page);
+    expect(t.predictions.filter((p) => p.shown)).toEqual([]);
+    expect(t.stats.shown).toBe(shownBefore);
+    await page.waitForTimeout(30);
+  }
+  // The held ack gives the unechoed predictions up, unseen.
+  await expect.poll(async () => (await typeahead(page)).predictions.length).toBe(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => screenText(page)).toMatch(/got 7$/m);
+  const t = await typeahead(page);
+  expect(t.stats.shown).toBe(shownBefore);
+  expect(t.stats.mispredicted).toBe(0);
+});
+
+test('typeahead stays off on a short round trip and for viewers', async ({ page, browser }) => {
   await openAt(page, '', 0);
   await expect.poll(async () => (await typeahead(page)).srtt_ms).not.toBeNull();
   await notWaiting(page);

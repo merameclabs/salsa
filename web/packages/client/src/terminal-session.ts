@@ -13,7 +13,7 @@
 // colours. If the emulator throws on a diff, the session replaces it and resyncs from a full diff.
 //
 // While it controls a session it numbers the keys and pastes it sends (`seq`) when typeahead asks
-// (above 20 ms of round trip), and runs typeahead (typeahead.ts): above 30 ms, a predicted
+// (above 8 ms of round trip), and runs typeahead (typeahead.ts): above 16 ms, a predicted
 // character is drawn on an overlay (overlay.ts) in the keydown handler itself, underlined until
 // the gateway confirms it. Screen-reader mode (screen-reader.ts) mirrors the rows and announces new output, where the host
 // gives it its elements (Salsa's page does).

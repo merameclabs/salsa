@@ -109,25 +109,26 @@ test('a diff that moves the cursor, or does anything else, goes to the page', ()
   assert.deepEqual((acks.take(diff(11, '\x1b[5;1H', { epoch: 2, cols: 100 })) ?? []).map((a) => a.seq), [3], 'another spelling is another diff');
 });
 
-test("the round trip decides as the page's typeahead does: shown above 30 ms, until it falls to 20", () => {
+test("the round trip decides as the page's typeahead does: shown above 16 ms, until it falls to 8", () => {
   const { w, acks } = quiet();
   const alone = (seq: number) => acks.take(diff(seq, '\x1b[1;3H', { echo_ack: seq }));
   // No sample yet, and a short round trip: held.
   assert.equal(alone(2), null);
-  acks.srtt(12);
+  acks.srtt(5);
   assert.equal(alone(3), null);
   // Between the two triggers nothing changes: still held.
-  acks.srtt(25);
+  acks.srtt(12);
   assert.equal(alone(4), null);
+  acks.srtt(16);
   assert.deepEqual(w.handed, []);
-  // Above 30 ms predictions are shown: what was held goes at once, and acks go as they come.
-  acks.srtt(31);
+  // Above 16 ms predictions are shown: what was held goes at once, and acks go as they come.
+  acks.srtt(17);
   assert.deepEqual((w.handed as HeldAck[][]).flat().map((a) => a.seq), [2, 3, 4]);
   assert.deepEqual(alone(5), []);
-  // It stays so down to 20 ms, where it ends.
-  acks.srtt(25);
+  // It stays so down to 8 ms, where it ends.
+  acks.srtt(9);
   assert.deepEqual(alone(6), []);
-  acks.srtt(20);
+  acks.srtt(8);
   assert.equal(alone(7), null);
 });
 

@@ -9,7 +9,9 @@ list=$(bash "${REPO_ROOT:-.}/checks/00-walking-skeleton/e2e-list.sh") || fail "p
 for t in "typeahead shows predictions underlined before the echo" \
   "typeahead predictions give way to the confirmed echo" \
   "typeahead rolls back a misprediction" "typeahead never shows a no-echo password" \
-  "typeahead stays off below 30 ms and for viewers" \
+  "typeahead stays off on a short round trip and for viewers" \
+  "typeahead shows a near link's keys before their echo, not underlined" \
+  "typeahead never shows a no-echo password on a near link" \
   "screen-reader mode is off until the user turns it on" \
   "screen-reader mirror rows match the terminal" \
   "screen-reader live region announces new output once" \
