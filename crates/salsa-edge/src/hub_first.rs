@@ -7,15 +7,18 @@
 //! between the target's picture and the person seeing it.
 //!
 //! So the hub keeps that frame's tiles as they pass ([`FirstScreen`]), and sends them to the
-//! opener as one `Screen` (README §6c) once the frame is whole: ahead of the stream's key frame,
-//! which follows and draws over it as it would have drawn first.
+//! opener as one `Screen` (README §6c) the moment the frame is whole: ahead of the stream's key
+//! frame, which follows and draws over it as it would have drawn first, and ahead of the
+//! stream's `VideoConfig` too where the encoder hasn't said it yet (it makes its encoder while
+//! the target draws, and its `Config` came 10 to 18 ms after the first frame was whole): a
+//! `Screen` has its surface's size, and the page needs no decoder for it.
 //!
 //! - **To whom:** the opener of a person's vnc session, over V, whose page takes `Screen`
 //!   (`Hello.screen`) and whose link was a LAN's at its `Open` ([`Link::screen`]): the tiles are
 //!   several times the key frame's bytes (67 kB against 16 kB for a 1280 × 800 desktop), which
-//!   on a LAN cost nothing and on a far link would cost more than the encoder's time. Only
-//!   after its stream's `VideoConfig` went to it ahead of the key frame (the page's canvas has
-//!   the surface's size by it), and never once the key frame went.
+//!   on a LAN cost nothing and on a far link would cost more than the encoder's time. Never
+//!   once the key frame went, and not while a sign-in is undecided (a page takes no picture of a
+//!   session it hasn't heard opened).
 //! - **What:** the session's first epoch's first frame, when it is zstd-raw tiles alone, on its
 //!   one surface, their areas the surface's, in at most [`MAX_SCREEN_BYTES`]. Anything else (a
 //!   second `Epoch` first, a copy, a JPEG, a part of a payload, a frame that doesn't cover the
@@ -141,20 +144,16 @@ impl FirstScreen {
 
 impl HubTask {
     /// Whether `slot` may be sent the first picture as it is, now: the opener's, over V on the
-    /// native rung, whose page takes it on a LAN, to which the stream's `VideoConfig` went
-    /// ahead of a key frame that hasn't gone.
+    /// native rung, whose page takes it on a LAN and has heard the session opened, before any
+    /// key frame went to it.
     fn takes_screen(&self, slot: &Slot) -> bool {
-        let Some((generation, link)) = &slot.conn else {
-            return false;
-        };
-        link.screen
+        (slot.conn.as_ref()).is_some_and(|(_, link)| link.screen)
+            && self.signin.is_none()
             && !slot.held
             && slot.awaits_key
             && !slot.keyed
             && slot.owes_still.is_none()
-            && slot.config_ahead == Some((*generation, Rung::Native))
             && self.rung_of(slot) == Some(Rung::Native)
-            && self.video.rungs[Rung::Native.index()].unscaled
     }
 
     /// A batch of the display stream, before it is routed: the first frame's tiles are kept
@@ -182,7 +181,7 @@ impl HubTask {
     }
 
     /// Sends the first picture to the slot that may take it, if it is whole: at the frame's
-    /// end, and when the stream's `VideoConfig` goes ahead to a slot the frame was whole before.
+    /// end, and at the stream's `Config` if no slot could take it before.
     pub(super) async fn send_first_screen(&mut self) {
         let FirstScreen::Ready(screen) = &self.first else {
             return;
@@ -193,7 +192,6 @@ impl HubTask {
         else {
             return;
         };
-        // Its size is the stream's surface's, which the page's canvas has.
         let screen = screen.clone();
         self.first = FirstScreen::Over;
         tracing::debug!(viewer = %id, bytes = screen.len(), "the first picture goes as it is");

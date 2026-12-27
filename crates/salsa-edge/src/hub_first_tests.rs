@@ -83,9 +83,9 @@ async fn opened(state: &crate::AppState, screen: bool) -> (PlayedHub, Conn) {
     (played, conn)
 }
 
-/// The first frame's tiles go to the opener as one `Screen`, once the frame is whole, after the
-/// stream's `VideoConfig` and ahead of its key frame, which then goes alone: tile for tile what
-/// the adapter sent. Nothing of a later frame goes so.
+/// The first frame's tiles go to the opener as one `Screen`, once the frame is whole, ahead of
+/// the stream's key frame, which then goes alone: tile for tile what the adapter sent. Nothing
+/// of a later frame goes so.
 #[tokio::test(start_paused = true)]
 async fn the_first_frame_goes_to_the_opener_as_it_is_ahead_of_the_key_frame() {
     let dir = tempfile::tempdir().unwrap();
@@ -125,23 +125,19 @@ async fn the_first_frame_goes_to_the_opener_as_it_is_ahead_of_the_key_frame() {
     assert_eq!(video_of(&mut conn).0, ["VideoFrame"]);
 }
 
-/// A frame that is whole before the encoder said its stream waits for the `VideoConfig`, and
-/// goes right after it. One the key frame came before never goes.
+/// A frame that is whole before the encoder has said its stream goes at once, ahead of the
+/// `VideoConfig`: the page needs no decoder for it. One the key frame came before never goes.
 #[tokio::test(start_paused = true)]
-async fn the_first_picture_waits_for_the_streams_config_and_not_past_its_key_frame() {
+async fn the_first_picture_waits_for_no_config_and_never_follows_the_key_frame() {
     let dir = tempfile::tempdir().unwrap();
     let state = dev_state(dir.path()).await;
     let (played, mut conn) = opened(&state, true).await;
     display(&played, &epoch()).await;
     display(&played, &frame_of(1, whole())).await;
-    assert_eq!(
-        video_of(&mut conn).0,
-        Vec::<&str>::new(),
-        "no canvas for it yet"
-    );
+    assert_eq!(video_of(&mut conn).0, ["Screen"], "ahead of the config");
     rung_config(&played, Rung::Native).await;
     settle(&played.hub).await;
-    assert_eq!(video_of(&mut conn).0, ["VideoConfig", "Screen"]);
+    assert_eq!(video_of(&mut conn).0, ["VideoConfig"]);
     rung_au(&played, Rung::Native, 1, Au::Key).await;
     assert_eq!(video_of(&mut conn).0, ["VideoFrame"]);
 

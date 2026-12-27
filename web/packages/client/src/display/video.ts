@@ -2,7 +2,7 @@
 // a V stream. Pure, with no WebCodecs, so it runs under `node --test`; the display worker
 // (worker.ts) decodes and draws what it allows.
 //
-// 1. An attachment's first video message is a `VideoConfig` or a `Still`.
+// 1. An attachment's first video message is a `VideoConfig`, a `Still` or a `Screen`.
 // 2. The first `VideoFrame` after each `VideoConfig` has `key` true.
 // 3. `VideoFrame.frame` is greater than the last one received.
 // 4. The decoder accepts the codec and decodes every frame: the worker's to check.
@@ -10,8 +10,9 @@
 //    stream.
 // 6. A `stills` attachment gets no `VideoConfig` and no `VideoFrame`.
 //
-// A `Screen` (the desktop's first picture as it is) is drawn between a `VideoConfig` of its size
-// and that stream's first frame, and dropped anywhere else: it breaks no rule.
+// A `Screen` (the desktop's first picture as it is) is drawn before the attachment's first
+// `VideoConfig`, or between a `VideoConfig` of its size and that stream's first frame, and
+// dropped anywhere else: it breaks no rule, and it is no frame of any stream.
 //
 // A closed stream (`close()`) drops channel 17's frames until the next `VideoConfig`: after the page
 // went away, after Chromium reclaimed the decoder, and from each display `Epoch` on. Over
@@ -168,11 +169,13 @@ export class VideoRules {
       return { type: 'config', config: m, geometry: drawGeometry(m) };
     }
     if (this.#closed !== 'open') return { type: 'drop' };
-    // The whole picture as it is, ahead of the stream's own: under the key frame that follows,
-    // on the canvas its config sized. After a frame, or of another size, it has no place.
+    // The whole picture as it is, ahead of the stream's own: under the key frame that follows.
+    // Before any config it says the surface's size itself; after one, it is that config's
+    // surface or it has no place, as it has none after a frame or a still.
     if (m.type === 'Screen') {
-      const fits = m.width === this.#surface[0] && m.height === this.#surface[1];
-      return this.#state === 'config' && this.#awaitsKey && fits ? { type: 'screen', screen: m } : { type: 'drop' };
+      const ahead = this.#state === 'none';
+      const fits = this.#state === 'config' && this.#awaitsKey && m.width === this.#surface[0] && m.height === this.#surface[1];
+      return ahead || fits ? { type: 'screen', screen: m } : { type: 'drop' };
     }
     // A part of the picture as it is, over the stream's: with no picture of the stream's under
     // it (before its key frame, or after a still), there is nothing to draw it over.

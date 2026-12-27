@@ -199,12 +199,15 @@ test('a still may come first, and a still ends the video stream until the next V
   assert.equal(rule(() => r3.apply(frame(1, true))), 1);
 });
 
-test('a Screen is drawn between a VideoConfig of its size and its stream\'s first frame, and dropped anywhere else', () => {
+test('a Screen is drawn ahead of the first VideoConfig, or between one of its size and its stream\'s first frame, and dropped anywhere else', () => {
   const screen = (width = 64, height = 48): Screen => ({ type: 'Screen', width, height, tiles: [[0, 0, width, height, 1]], data: Uint8Array.of(7) });
   const rules = new VideoRules();
   rules.begin();
-  // Before any VideoConfig there is no canvas of its size: dropped, and no rule broken.
-  assert.equal(rules.apply(screen()).type, 'drop');
+  // Ahead of any VideoConfig it says its surface itself, and is no frame: one still can't
+  // come before a config.
+  assert.equal(rules.apply(screen(32, 48)).type, 'screen');
+  assert.equal(rule(() => rules.apply(frame(1, true))), 1);
+  rules.begin();
   rules.apply(config());
   // Of another surface than the stream's.
   assert.equal(rules.apply(screen(32, 48)).type, 'drop');

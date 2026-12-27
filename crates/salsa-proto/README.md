@@ -994,12 +994,15 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   stream's key frame, which the gateway composes and encodes and the client decodes before
   anything shows; where the tiles' bytes cost the link nothing (the opener of a vnc session,
   on a LAN: `docs/design/display-and-media.md` §7.3), the server sends a client that said `Hello.screen` the first frame as the
-  adapter translated it, after the stream's `VideoConfig`, and the key frame follows and is
-  drawn over it. A client draws it only between a `VideoConfig` whose surface is its size and
-  that stream's first `VideoFrame`, on a page that is seen; anywhere else it drops it, and a
-  tile that isn't its rect's pixels ends the drawing there. Neither breaks a rule: the key
-  frame is then the first picture. It is no frame of the stream (rule 2 holds for the
-  `VideoFrame` after it), and no `Presented` or `VideoReceived` answers it.
+  adapter translated it, the moment it is whole: ahead of the stream's key frame, which
+  follows and is drawn over it, and ahead of the stream's `VideoConfig` too where the encoder
+  hasn't said it yet (a `Screen` says its surface's size itself, and takes no decoder). A
+  client draws it only before the attachment's first `VideoConfig`, or between a `VideoConfig`
+  whose surface is its size and that stream's first `VideoFrame`, on a page that is seen;
+  anywhere else it drops it, and tiles that aren't the surface's pixels are no picture. Neither
+  breaks a rule: the key frame is then the first picture. It is no frame of the stream (rules
+  1 and 2 hold for the `VideoFrame` after it: a `VideoConfig` comes first, and its first frame
+  is a key frame), and no `Presented` or `VideoReceived` answers it.
 - **`Still`**: a baseline JPEG of the whole desktop from `salsa frame`, fitted into
   1280 × 720 (720 × 1280 upright), drawn over the whole `surface_width` × `surface_height` canvas.
   `reason` says why it came: `join` (the slot waits for its rung's key frame after a `Join`,
@@ -1014,7 +1017,8 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
   protocol error.
 
 **The video rules,** which a client enforces on what it receives:
-1. An attachment's first channel-17 message is a `VideoConfig` or a `Still`.
+1. An attachment's first channel-17 message is a `VideoConfig`, a `Still` or a `Screen`, and no
+   `VideoFrame` comes before a `VideoConfig`.
 2. The first `VideoFrame` after each `VideoConfig` has `key` true.
 3. `VideoFrame.frame` is greater than the last `VideoFrame.frame` received.
 4. The client's decoder accepts the codec and decodes every frame.
@@ -1025,7 +1029,7 @@ H.264 from a server built with its H.264 encoder (and from a GPU's NVENC).
 A client that sees rule 1, 2, 3, 5 or 6 broken closes the connection with 4000 (`bad video
 stream: RULE`). A still that doesn't decode as an image is dropped and counted, not a protocol
 error. A V viewer that opens gets nothing on 17 before a `VideoConfig` and a key frame, but a
-`Screen` between them; one that
+`Screen` before or between them; one that
 joins or resumes may get a `Still` first (§7a). The canvas keeps its last picture until the new
 stream's first decoded frame.
 

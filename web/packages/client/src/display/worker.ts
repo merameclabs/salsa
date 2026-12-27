@@ -436,7 +436,6 @@ function closeDecoder(): void {
   exacts = [];
   for (const h of heldFrames) h.frame.close();
   heldFrames = [];
-  screenWaits = null;
   lastSubmitted = 0;
   lastDrawn = 0;
   wholeDue = true;
@@ -522,17 +521,18 @@ function onExact(exact: Exact): void {
   );
 }
 
-/** A `Screen` that came before the WASM codecs did, until they come or its stream ends. */
+/** A `Screen` that came before the WASM codecs did, until they come, a frame or a still is
+ * drawn, or the attachment ends. */
 let screenWaits: Screen | null = null;
 
-/** A `Screen`: the desktop's first picture as it is, put on the canvas at its stream's size
- * ahead of the key frame, which then draws over it. The WASM codecs make the surface of its
- * tiles (a JavaScript decoder's first megabytes run as cold code, and took as long as the key
- * frame's way round). A page that is hidden draws none, and tiles that aren't the surface's
- * pixels are no picture. Neither breaks a rule: the key frame is the first picture then. */
+/** A `Screen`: the desktop's first picture as it is, put on the canvas ahead of its stream's key
+ * frame, which then draws over it, and ahead of the stream's `VideoConfig` where that hasn't
+ * come (the rules pass none after a frame). The WASM codecs make the surface of its tiles (a
+ * JavaScript decoder's first megabytes run as cold code, and took as long as the key frame's
+ * way round). A page that is hidden draws none, and tiles that aren't the surface's pixels are
+ * no picture. Neither breaks a rule: the key frame is the first picture then. */
 function onScreen(screen: Screen): void {
-  const g = geometry;
-  if (canvas === undefined || context === null || g === null || !firstFrame || !presenting) return;
+  if (canvas === undefined || context === null || !presenting) return;
   if (!codecs) {
     // Ahead of the codecs (a page that loaded on its session compiles them meanwhile): drawn
     // when they come, if the stream's first frame hasn't been by then.
@@ -545,11 +545,14 @@ function onScreen(screen: Screen): void {
   } catch {
     return;
   }
-  // The canvas takes the stream's size here, if it hasn't: as its first frame would give it.
-  if (canvas.width !== g.width || canvas.height !== g.height) {
-    canvas.width = g.width;
-    canvas.height = g.height;
+  // The canvas takes the surface's size here, if it hasn't (the size the desktop had last time,
+  // or its config's): as the stream's first frame would give it. The page hears of it as at a
+  // config.
+  if (canvas.width !== screen.width || canvas.height !== screen.height) {
+    canvas.width = screen.width;
+    canvas.height = screen.height;
   }
+  if (geometry === null) post({ type: 'surface', width: screen.width, height: screen.height });
   context.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.length), screen.width, screen.height), 0, 0);
   painted = true;
   presentedOver('v');
@@ -562,6 +565,7 @@ function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
     return;
   }
   painted = true;
+  screenWaits = null;
   if (firstFrame) {
     // The new stream's first picture: only now may the canvas take its size, which clears it.
     firstFrame = false;
@@ -623,6 +627,7 @@ function drawStill(bitmap: ImageBitmap, still: Still, g: StillGeometry): void {
     return;
   }
   painted = true;
+  screenWaits = null;
   if (canvas.width !== g.width || canvas.height !== g.height) {
     canvas.width = g.width;
     canvas.height = g.height;
@@ -755,6 +760,7 @@ function onNet(message: FromNet): void {
       // An attachment: every path starts again, unless it continues the display stream after a
       // resume, which keeps the passthrough state.
       attachment += 1;
+      screenWaits = null;
       unpacker.end();
       unpacker = new Unpacker();
       live = true;
@@ -772,6 +778,7 @@ function onNet(message: FromNet): void {
       // The attachment's end: the decoder goes, and the rest waits for the next one, which may
       // continue it.
       live = false;
+      screenWaits = null;
       closeDecoder();
       return;
     case 'video':

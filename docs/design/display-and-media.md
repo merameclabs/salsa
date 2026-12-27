@@ -1100,7 +1100,8 @@ Firefox can't measure it.
 > the page's draw, all of it processors' time, and several times that on a slow machine. The
 > hub now keeps the session's first frame as it passes to `salsa frame` (its zstd-raw tiles,
 > read for their places and never for their pixels), and once the frame is whole sends them
-> to the opener as one `Screen` on channel 17, after the stream's `VideoConfig`. The display
+> to the opener as one `Screen` on channel 17, ahead of the stream's `VideoConfig` where the
+> encoder hasn't said it yet (its `Config` came 10 to 18 ms after the frame was whole). The display
 > worker's WASM makes the surface of them (each tile one zstd frame, which states its size:
 > 5 to 7 ms for that desktop) and puts it on the canvas; the key frame follows and is drawn
 > over it. A `Screen` is 67 kB for that desktop where its key frame is 16 kB, so it goes only
@@ -1114,12 +1115,13 @@ Firefox can't measure it.
 >   stand in the opener's queue past the backpressure mark when the key frame came). A frame with a copy,
 >   a JPEG or a payload in parts, one that covers less, or one after a second `Epoch`, is not
 >   sent: the key frame is the first picture, as before.
-> - **When:** after the `VideoConfig` went ahead to that attachment (so the page has the
->   stream's geometry), and never once the key frame went. A frame that is whole before the
->   encoder has said its stream waits for the `VideoConfig` and goes right after it.
-> - **The page** draws it only before the stream's first frame, on a page that is seen, with
->   the WASM codecs loaded; anything else, and tiles that are not exactly the surface's
->   pixels, draw nothing and break no rule. It counts as the session's first picture (`ready`)
+> - **When:** the moment the frame is whole, whether the stream's `VideoConfig` has gone or
+>   not (a `Screen` says its surface's size, and the page needs no decoder for it), and never
+>   once the key frame went, nor while a sign-in is undecided.
+> - **The page** draws it only before the stream's first frame, on a page that is seen, once
+>   the WASM codecs are loaded (one that comes before them waits for them, or for the first
+>   frame); anything else, and tiles that are not exactly the surface's pixels, draw nothing
+>   and break no rule. It counts as the session's first picture (`ready`)
 >   and in `desktopStats().screens`, not in `frames`; no `Presented` or `VideoReceived` answers
 >   it.
 >
