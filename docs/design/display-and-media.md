@@ -682,7 +682,9 @@ input away from encoder state.
 > - **Its settings** (`salsa-encode`'s `av1.rs`): real-time usage at `cpu-used` 10, screen-content
 >   tuning with the palette tool on and intra block copy off, no lookahead, no dropped frames, key
 >   frames only when asked. One thread for a small picture, two from 250,000 pixels, four from
->   2.5 million. The native rung is one layer; the watch rung three temporal layers (L1T3).
+>   2.5 million: for a key frame, and for any picture that codes more than 640,000 pixels. A
+>   picture that codes less is coded on one thread (below). The native rung is one layer; the
+>   watch rung three temporal layers (L1T3).
 > - **The stream:** §4's. The codec string is `av01.0.LLM.08`, the level from the picture's size.
 >   The colour is BT.709 at full range.
 > - **One codec a session:** the server's first choice among those its opener's browser decodes
@@ -822,6 +824,18 @@ input away from encoder state.
 > is given again before every picture.
 > | 1080p, native and watch | 178 MB | 155 MB |
 > | 4K, native and watch | 422 MB | 231 MB |
+>
+> **libaom's threads follow what a picture codes** (`salsa-encode`'s `inter_threads`,
+> `vendor/salsa-aom`'s `Encoder::set_threads`). libaom readies every one of its threads for
+> every picture, whatever the picture has to code, and a desktop's pictures code little: a
+> dragged window's about 90,000 pixels of a 1280 × 800 screen (the blocks its damage touches).
+> On two threads a typed key's access unit took 1.0 ms of a core where one thread takes 0.5,
+> a dragged window's 3.0 ms for 2.4, a scrolled terminal's 5.2 ms for 4.4, and was made
+> 0.2 ms sooner at most. So a picture that isn't a key frame and codes at most 640,000 pixels
+> is coded on one thread: `salsa encode` took 12.7 % of a core while a window was dragged in
+> a VNC desktop, and takes 8.2 %. A key frame (30 ms on one thread, 20 on two) and a picture
+> that codes more keep the picture's threads; libaom takes the change from one picture to the
+> next with no key frame.
 >
 > - **Decode:** 0.7–2.2 ms a frame in Chromium's software decoder. Chromium and Firefox decode
 >   AV1, VP9 and VP8; Playwright's Firefox build has no H.264. Safari decodes AV1 only where the
