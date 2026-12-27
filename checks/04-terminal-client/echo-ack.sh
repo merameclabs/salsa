@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Gate 04 (black box): echo acknowledgements. The probe numbers its input and the controller's
-# diffs acknowledge each input 50 ms after the server wrote it, also at a no-echo prompt where
-# the screen doesn't change. Acks never go backwards, a viewer never gets one, and unnumbered
+# diffs acknowledge each input 50 ms or more after the server wrote it (in a diff of its own
+# after 50 ms, or 250 ms for a key the page predicts, when no other carries it), also at a
+# no-echo prompt where the screen doesn't change. Acks never go backwards, a viewer never gets one, and unnumbered
 # input gets none.
 set -euo pipefail
 source "$REPO_ROOT/checks/03-terminal-fidelity/lib.sh"
