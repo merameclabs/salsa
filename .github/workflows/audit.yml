@@ -72,4 +72,8 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       - name: pip-audit
-        run: nix shell --inputs-from . nixpkgs#pip-audit -c pip-audit sdk/python
+        # pip-audit asks its interpreter for pip (`python -m pip`), which nixpkgs' bare interpreter
+        # doesn't have: pip's own package goes on its path.
+        run: |
+          pip=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#python3Packages.pip^out')
+          PYTHONPATH=$(echo "$pip"/lib/python3*/site-packages) nix shell --inputs-from . nixpkgs#pip-audit -c pip-audit sdk/python
