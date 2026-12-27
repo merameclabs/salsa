@@ -20,7 +20,7 @@ impl Unpacker {
     }
 
     fn unpack(&mut self, packed: &[u8]) -> Vec<u8> {
-        let DisplayMessage::Packed { data } = DisplayMessage::decode(packed).unwrap() else {
+        let DisplayMessage::Packed { data, .. } = DisplayMessage::decode(packed).unwrap() else {
             panic!("not a Packed");
         };
         let mut out = vec![0; 2 << 20];
@@ -108,7 +108,8 @@ fn pack_each_message_unpacks_whole_as_it_comes() {
     for (i, m) in messages.iter().enumerate() {
         let packed = packer.pack(m).unwrap().unwrap();
         if i == 0 {
-            let DisplayMessage::Packed { data } = DisplayMessage::decode(&packed).unwrap() else {
+            let DisplayMessage::Packed { data, .. } = DisplayMessage::decode(&packed).unwrap()
+            else {
                 unreachable!()
             };
             // Magic, then a descriptor with no single segment: the window is 2^(10 + exponent).
@@ -138,7 +139,8 @@ fn pack_starts_the_stream_with_a_packed_the_browser_reads_at_once() {
             let mut unpacker = Unpacker::new();
             let m = codec(CODEC_CLEARCODEC, vec![byte; len]);
             let packed = packer.pack(&m).unwrap().expect("a Codec starts the stream");
-            let DisplayMessage::Packed { data } = DisplayMessage::decode(&packed).unwrap() else {
+            let DisplayMessage::Packed { data, .. } = DisplayMessage::decode(&packed).unwrap()
+            else {
                 unreachable!()
             };
             assert!(
@@ -202,4 +204,90 @@ fn pack_windows_streams_to_under_what_windows_sent() {
         assert!(sent * 100 < raw * most_percent, "{sent} of {raw}");
         assert!(sent < wire, "{sent} packed, against Windows' {wire}");
     }
+}
+
+/// A stream of many in one: a run of payloads is one `Packed` that says how many, and unpacks
+/// to each one's length and bytes; one by itself is a `Packed` of one, as ever, in the same
+/// stream. Its window is 2 MiB, and a tile that comes back after more than the older
+/// stream's 256 KiB packs to a few bytes; a frame's tiles together are less than a `Packed`
+/// each.
+#[test]
+fn pack_many_packs_a_run_of_payloads_into_one_packed() {
+    use super::{MANY_WINDOW_LOG, packs};
+    // Tiles that don't shrink by themselves (a hash's bytes), each its own.
+    let tile = |n: u32| {
+        let mut x = n.wrapping_mul(2_654_435_761) | 1;
+        let payload: Vec<u8> = (0..600)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as u8
+            })
+            .collect();
+        codec(CODEC_PLANAR, payload)
+    };
+    let mut packer = Packer::many().unwrap();
+    assert!(packer.takes_many() && !Packer::new().unwrap().takes_many());
+    let mut unpacker = Unpacker::new();
+    let many = |unpacker: &mut Unpacker, packed: &[u8], count: u32| -> Vec<Vec<u8>> {
+        let m = DisplayMessage::decode(packed).unwrap();
+        assert!(
+            matches!(m, DisplayMessage::Packed { count: Some(n), .. } if n == count),
+            "{m:?}"
+        );
+        let all = unpacker.unpack(packed);
+        let (mut out, mut at) = (Vec::new(), 0);
+        while at < all.len() {
+            let len = u32::from_le_bytes(all[at..at + 4].try_into().unwrap()) as usize;
+            out.push(all[at + 4..at + 4 + len].to_vec());
+            at += 4 + len;
+        }
+        out
+    };
+    let first: Vec<Vec<u8>> = (0..40).map(tile).collect();
+    assert!(first.iter().all(|m| packs(m)));
+    let run: Vec<&[u8]> = first.iter().map(|m| &m[..]).collect();
+    let packed = packer.pack_many(&run).unwrap();
+    let DisplayMessage::Packed { data, .. } = DisplayMessage::decode(&packed).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(&data[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
+    assert_eq!(u32::from(data[5] >> 3) + 10, MANY_WINDOW_LOG);
+    assert_eq!(many(&mut unpacker, &packed, 40), first);
+    // One by itself, in the same stream: a `Packed` with no count, its message as it is.
+    let alone = packer.pack(&first[7]).unwrap().unwrap();
+    assert!(matches!(
+        DisplayMessage::decode(&alone).unwrap(),
+        DisplayMessage::Packed { count: None, .. }
+    ));
+    assert_eq!(unpacker.unpack(&alone), first[7]);
+    assert!(alone.len() < 24, "{} bytes", alone.len());
+    // 1 MiB of other tiles, then the first frame's again: within the window, 16 bytes a tile
+    // of 600 that packs to nothing by itself; and less together than a `Packed` each is, from
+    // a stream that was packed the same things one at a time.
+    let mut each = Packer::many().unwrap();
+    for m in first.iter().chain([&first[7]]) {
+        each.pack(m).unwrap();
+    }
+    for n in 0..44 {
+        let other: Vec<Vec<u8>> = (0..40).map(|i| tile(1000 + n * 40 + i)).collect();
+        let run: Vec<&[u8]> = other.iter().map(|m| &m[..]).collect();
+        let packed = packer.pack_many(&run).unwrap();
+        assert_eq!(many(&mut unpacker, &packed, 40), other);
+        for m in &other {
+            each.pack(m).unwrap();
+        }
+    }
+    let again = packer.pack_many(&run).unwrap();
+    assert_eq!(many(&mut unpacker, &again, 40), first);
+    assert!(again.len() < 40 * 24, "{} bytes", again.len());
+    let one_each: usize = (first.iter())
+        .map(|m| each.pack(m).unwrap().unwrap().len())
+        .sum();
+    assert!(
+        again.len() + 40 * 8 < one_each,
+        "{} against {one_each}",
+        again.len()
+    );
 }

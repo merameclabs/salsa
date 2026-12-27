@@ -1462,6 +1462,9 @@ export interface Hello {
     exact?: boolean;
     /** The client draws an `Exact` whose `zstd` is set: one zstd frame of the part's pixels. */
     exact_zstd?: boolean;
+    /** The client unpacks a `Packed` that carries several display messages (its `count`), from a
+     * stream whose window is up to 2 MiB. */
+    packed_many?: boolean;
 }
 export interface Welcome {
     type: 'Welcome';
@@ -2019,11 +2022,16 @@ export interface EvictCache {
 export interface Packed {
     type: 'Packed';
     data: Uint8Array;
+    /** With it, `data` unpacks to that many messages (1–4096), none a `Packed`: each one's length,
+     * a u32 little-endian, then its bytes. Only to a client whose `Hello` said `packed_many`. */
+    count?: number;
 }
 export type DisplayMessage = Epoch | CreateSurface | Codec | SurfaceToSurface | FrameBegin | FrameEnd | Layout | DeleteSurface | MapSurfaceToOutput | SolidFill | SurfaceToCache | CacheToSurface | EvictCache | Packed | CodecPart;
 export declare function encodeDisplay(m: DisplayMessage): Uint8Array;
 /** A surface or rect side: 1–`MAX_SIDE`. */
 export declare const surfaceSide: (raw: Uint8Array) => number;
+/** The most display messages one `Packed` carries. */
+export declare const MAX_PACKED = 4096;
 /** `bytesIn` as a `Codec`, decoded as `decodeDisplay` decodes one (and refused as it refuses
  * one), or `null` for a message of another type: for a reader that looks at codecs alone, which
  * needs none of the other messages' decoders (the page's player, playback.ts). */

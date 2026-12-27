@@ -261,7 +261,7 @@ reports every message as `unknown_message_type`.
 
 | Type | Message | Direction | Fields (tag `name`: type) |
 |---|---|---|---|
-| 1 | `Hello` | client → server | 1 `versions`: uints, required, non-empty · 2 `client_mode`: string, required, one of `desktop`, `basic`, `lite` · 3 `user_agent`: string, optional, ≤ 256 bytes · 4 `ticket`: string, optional at decode, ≤ 4,096 bytes · 5 `video_received`: bool, optional, false when absent · 6 `exact`: bool, optional, false when absent · 7 `exact_zstd`: bool, optional, false when absent |
+| 1 | `Hello` | client → server | 1 `versions`: uints, required, non-empty · 2 `client_mode`: string, required, one of `desktop`, `basic`, `lite` · 3 `user_agent`: string, optional, ≤ 256 bytes · 4 `ticket`: string, optional at decode, ≤ 4,096 bytes · 5 `video_received`: bool, optional, false when absent · 6 `exact`: bool, optional, false when absent · 7 `exact_zstd`: bool, optional, false when absent · 8 `packed_many`: bool, optional, false when absent |
 | 2 | `Welcome` | server → client | 1 `version`: uint · 2 `connection_id`: string · 3 `server_version`: string · 4 `heartbeat_ms`: uint (all required) |
 | 3 | `Ping` | both ways | 1 `nonce`: uint, required |
 | 4 | `Pong` | both ways | 1 `nonce`: uint, required |
@@ -298,7 +298,10 @@ reports every message as `unknown_message_type`.
 - `Hello.exact_zstd` says the client draws an `Exact` whose `zstd` is set (§6c): the server may
   then send it a part as one zstd frame of its pixels, not a PNG. It says nothing without
   `exact`, and a client that doesn't say so is sent PNGs alone.
-- `Hello` tags 8–15 are reserved for later capability reports. Today they are unknown tags, so
+- `Hello.packed_many` says the client unpacks a `Packed` that carries several display messages
+  (its `count`, §6b), from a stream whose window is up to 2 MiB. A client that doesn't say so
+  is sent a message in each `Packed`, from a stream of at most 1 MiB.
+- `Hello` tags 9–15 are reserved for later capability reports. Today they are unknown tags, so
   they are ignored.
 - `Open` with `cols` or `rows` outside 1–1000, `Closed` with an unknown `reason`, and an
   unknown `role`, are `invalid_value`.
@@ -549,7 +552,7 @@ rects path, or the gateway's `salsa frame`) enforces the display rules below.
 | 11 | `SurfaceToCache` | 1 `surface`: uint, 1–65535 · 2 `slot`: uint, 1–25600 · 3 `rect`: uints, exactly 4, as `SurfaceToSurface.rect` |
 | 12 | `CacheToSurface` | 1 `slot`: uint, 1–25600 · 2 `surface`: uint, 1–65535 · 3 `points`: uints, an even count of 2–512, as `SurfaceToSurface.points` |
 | 13 | `EvictCache` | 1 `slot`: uint, 1–25600 |
-| 14 | `Packed` | 1 `data`: bytes, non-empty: the next bytes of the attachment's zstd stream, which unpack to exactly one display message |
+| 14 | `Packed` | 1 `data`: bytes, non-empty: the next bytes of the attachment's zstd stream, which unpack to exactly one display message · 2 `count`: uint, optional, 1–4096: with it, `data` unpacks to that many display messages, each after its length |
 | 15 | `CodecPart` | 1 `codec`: uint, as `Codec.codec` · 2 `payload`: bytes, non-empty: the first bytes of the next `Codec`'s payload (rule 9) |
 
 - **`Packed` (type 14) and `pack`.** An `Open`, `Join` or `Resume` with `pack: zstd` (any other
@@ -567,6 +570,19 @@ rects path, or the gateway's `salsa frame`) enforces the display rules below.
   client's display. `display_seq` counts a `Packed` as the one message it carries. The browser
   asks for it on every desktop attachment; a recording, `salsa frame` and the stream a client
   that didn't ask gets never hold a `Packed`.
+  - **Many in one (`count`, `Hello.packed_many`).** To a client whose `Hello` said
+    `packed_many`, the server may send the payloads of a batch that stand one after another
+    as one `Packed` with a `count`: its `data` unpacks to `count` display messages, none of
+    them a `Packed`, each as its length (a u32, little-endian) and then its bytes, 1 MiB at
+    most in all. The stream of such an attachment has a window of at most 2 MiB (the edge's is
+    2 MiB; a payload by itself still comes as a `Packed` with no `count`, in the same stream).
+    A `Packed` that doesn't unpack to exactly `count` messages breaks the client's display,
+    and `display_seq` counts it as `count` messages. Why: xrdp draws a frame as 64 × 64 tiles,
+    a command each, and a `Packed` for each of a dragged window's 900 changed tiles a second
+    was 20 bytes of every 110, the message's own and a block of the stream's; and a window
+    that comes back to where it was a second ago draws what it drew there, which 256 KiB of
+    stream no longer holds. The same five seconds of a drag: 799 kbit/s one in a `Packed`
+    with 256 KiB, 394 so.
   - Why: RDP's graphics channel comes compressed with ZGFX (about 2.5 MB of history), which the
     gateway takes off to check every command. Without it a browser got 1.4 to 1.9 times the
     bytes the target sent (the hosts' fixtures); packed, Windows Server 2025's drag fixture is

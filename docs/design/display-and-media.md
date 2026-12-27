@@ -76,6 +76,27 @@ validates each command before forwarding it.
 > repeat), ClearCodec to 11–30 %. Packed, Windows Server 2025's drag fixture is 48 % of what the
 > browser got before, and under what Windows sent.
 >
+> **A dragged window's stream** (xrdp, the benchmark's RDP desktop on a LAN) was 2.4 Mbit/s so,
+> four times what a gateway that sends images sent. Captured where the edge packs it, five
+> seconds of the drag were 17,400 Planar tiles in 113 frames, 17 Mbit/s before packing: xrdp
+> draws the 64 × 64 tiles of the box around where the window was and where it is, laid from
+> the box's own corner, 150 a frame. Three things, each measured on that capture:
+> - **Three tiles in four draw pixels the screen has** (12 of the 17 Mbit/s): the terminal's
+>   black, the wallpaper beside it. The adapter drops a tile that decodes to what its rect
+>   shows (`gfx.rs`, `Shown`: the pixels that Planar and Uncompressed payloads drew and nothing
+>   has drawn over since, a decode of 3 µs a tile and a comparison). No payload's hash finds
+>   them: the box moves, so no tile is at the rect it was at the frame before. What is dropped
+>   reaches neither the recording, nor `salsa frame`, nor the page. The tiles left pack to
+>   799 kbit/s.
+> - **A `Packed` for each tile was a fifth of that:** the message's own bytes and a block of
+>   the zstd stream, 20 of every 110. A client that says it unpacks them (`Hello.packed_many`)
+>   gets a batch's payloads that stand together in one `Packed` (its `count`; each message
+>   after its length): 660 kbit/s.
+> - **A window that comes back to where it was a second ago draws what it drew there,** and
+>   256 KiB of stream is half a second of those tiles. Such a client's stream has a 2 MiB
+>   window: 394 kbit/s, and less of the edge's time than before (0.7 ms of zstd a second from
+>   5.9; the page's decoder keeps 2 MiB where it kept 256 KiB).
+>
 > **The browser's side of it** is in the codecs' WebAssembly and the two workers. xrdp draws a
 > screen as 64 × 64 Planar tiles: 260 `Packed` messages for 1280 × 800, 94 kB that unpack to
 > 296 kB, and the first frame of every open. The display worker took 22–28 ms from that frame's

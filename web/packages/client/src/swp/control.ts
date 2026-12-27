@@ -114,6 +114,9 @@ export interface Hello {
   exact?: boolean;
   /** The client draws an `Exact` whose `zstd` is set: one zstd frame of the part's pixels. */
   exact_zstd?: boolean;
+  /** The client unpacks a `Packed` that carries several display messages (its `count`), from a
+   * stream whose window is up to 2 MiB. */
+  packed_many?: boolean;
 }
 
 export interface Welcome {
@@ -414,6 +417,7 @@ export function encodeControl(m: ControlMessage): Uint8Array {
       if (m.video_received === true) w.bool(5, true);
       if (m.exact === true) w.bool(6, true);
       if (m.exact_zstd === true) w.bool(7, true);
+      if (m.packed_many === true) w.bool(8, true);
       break;
     case 'Welcome':
       w.uint(1, m.version).string(2, m.connection_id).string(3, m.server_version).uint(4, m.heartbeat_ms);
@@ -719,7 +723,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
   const [msgType, fields] = readMessage(payload);
   switch (msgType) {
     case MsgType.Hello: {
-      const f = collect(fields, { 1: nonEmptyUints, 2: clientMode, 3: userAgent, 4: ticket, 5: bool, 6: bool, 7: bool });
+      const f = collect(fields, { 1: nonEmptyUints, 2: clientMode, 3: userAgent, 4: ticket, 5: bool, 6: bool, 7: bool, 8: bool });
       const hello: Hello = {
         type: 'Hello',
         versions: required(f.get(1) as number[] | undefined),
@@ -732,6 +736,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       if (f.get(5) === true) hello.video_received = true;
       if (f.get(6) === true) hello.exact = true;
       if (f.get(7) === true) hello.exact_zstd = true;
+      if (f.get(8) === true) hello.packed_many = true;
       return hello;
     }
     case MsgType.Welcome: {

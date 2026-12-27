@@ -772,9 +772,10 @@ function onNet(message: FromNet): void {
 function onMessage(payload: Uint8Array): void {
   if (broken) return;
   // Unpacked as it comes, whatever happens to it next, so that the stream stays whole.
+  let payloads = [payload];
   if (isPacked(payload)) {
     try {
-      payload = unpacker.unpack(payload);
+      payloads = unpacker.unpackAll(payload);
     } catch (e) {
       if (e instanceof UnpackError) invalid(e.message);
       else if (e instanceof DecodeError) invalid(`a message that doesn't decode: ${e.code}`);
@@ -783,7 +784,7 @@ function onMessage(payload: Uint8Array): void {
     }
   }
   if (replay !== null || playing) return;
-  onDisplay(payload);
+  for (const one of payloads) onDisplay(one);
 }
 
 /** One display-channel payload, live or replayed. */

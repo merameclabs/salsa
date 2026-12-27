@@ -14,7 +14,11 @@
 
 import { DisplayMsgType, decodeDisplay } from '../swp/index.ts';
 import { Unpack } from './codecs/salsa_codecs.js';
-import { MAGIC, MAX_WINDOW, descriptorWindow } from './zstd.ts';
+import { unpackParts } from './tiles.ts';
+import { MAGIC, descriptorWindow } from './zstd.ts';
+
+/** The largest window a stream may state: 2 MiB, what the codecs' decoder takes. */
+export const MAX_STREAM_WINDOW = 2 * 1024 * 1024;
 
 /** The largest message a `Packed` may carry: channel 16's reassembly limit. */
 export const MAX_MESSAGE = 1024 * 1024;
@@ -46,15 +50,32 @@ export function streamWindow(data: Uint8Array): number | null {
 export class Unpacker {
   #stream: Unpack | null = null;
 
-  /** The message `payload` (a `Packed`) carries. Throws `UnpackError`, after which the stream
-   * is no use: the attachment's display is broken. */
+  /** The messages `payload` (a `Packed`) carries: one, or as many as its `count` says. Throws
+   * `UnpackError`, after which the stream is no use: the attachment's display is broken. */
+  unpackAll(payload: Uint8Array): Uint8Array[] {
+    const m = decodeDisplay(payload);
+    const out = this.unpack(payload);
+    if (m.type !== 'Packed' || m.count === undefined) return [out];
+    let parts: Uint8Array[];
+    try {
+      parts = unpackParts(out, 'a packed message');
+    } catch (e) {
+      throw new UnpackError(e instanceof Error ? e.message : String(e));
+    }
+    if (parts.length !== m.count) throw new UnpackError(`a Packed of ${parts.length} messages that says ${m.count}`);
+    if (parts.some((part) => part.length === 0 || isPacked(part))) throw new UnpackError('a Packed message inside another');
+    return parts;
+  }
+
+  /** What `payload` (a `Packed`) unpacks to: its one message, or its many with their lengths
+   * (`unpackAll`). */
   unpack(payload: Uint8Array): Uint8Array {
     const m = decodeDisplay(payload);
     if (m.type !== 'Packed') throw new UnpackError('not a Packed message');
     if (this.#stream === null) {
       const window = streamWindow(m.data);
       if (window === null) throw new UnpackError("a stream that doesn't start with a zstd frame of its kind");
-      if (window > MAX_WINDOW) throw new UnpackError(`a stream whose window is ${window} bytes`);
+      if (window > MAX_STREAM_WINDOW) throw new UnpackError(`a stream whose window is ${window} bytes`);
       this.#stream = new Unpack();
     }
     let out: Uint8Array;
@@ -65,7 +86,7 @@ export class Unpacker {
       throw new UnpackError(`a stream that doesn't unpack: ${e instanceof Error ? e.message : String(e)}`);
     }
     // A Packed never carries another.
-    if (isPacked(out)) throw new UnpackError('a Packed message inside another');
+    if (m.count === undefined && isPacked(out)) throw new UnpackError('a Packed message inside another');
     return out;
   }
 

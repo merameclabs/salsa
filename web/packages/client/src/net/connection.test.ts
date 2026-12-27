@@ -339,6 +339,24 @@ test("a resume carries display_seq, and Resumed's echo continues the stream", as
   }
 });
 
+test('display_seq counts a Packed as the messages it carries', async () => {
+  const h = await desktopHarness();
+  try {
+    h.connection.openDesktop('dev-rdp', 'passthrough');
+    await h.handshake();
+    h.main({ type: 'Opened', session_id: 's-1', channel: 16, viewer_id: 'v-1' });
+    for (const m of START) h.display(m);
+    assert.equal(h.connection.displaySeq, 4);
+    // One message, as ever; or as many as it says, none of which is read here.
+    h.display({ type: 'Packed', data: new Uint8Array([1, 2, 3]) });
+    assert.equal(h.connection.displaySeq, 5);
+    h.display({ type: 'Packed', data: new Uint8Array([1, 2, 3]), count: 40 });
+    assert.equal(h.connection.displaySeq, 45);
+  } finally {
+    h.restore();
+  }
+});
+
 test('display_seq restarts where a passthrough stream begins and counts on across a later Epoch', async () => {
   const h = await desktopHarness();
   const video = () =>

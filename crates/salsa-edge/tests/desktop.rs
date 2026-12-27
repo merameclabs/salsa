@@ -2162,7 +2162,7 @@ async fn rdp_openers_that_ask_get_codec_payloads_packed() {
     let unpacked: Vec<DisplayMessage> = packed
         .iter()
         .map(|m| {
-            let DisplayMessage::Packed { data } = m else {
+            let DisplayMessage::Packed { data, .. } = m else {
                 return m.clone();
             };
             let mut out = vec![0; 1 << 20];
@@ -2181,6 +2181,113 @@ async fn rdp_openers_that_ask_get_codec_payloads_packed() {
         .filter(|m| matches!(m, DisplayMessage::Packed { .. }))
         .count();
     assert_eq!(count, 1, "the ClearCodec payload, and it alone: {packed:?}");
+}
+
+/// An opener whose `Hello` said `packed_many` and that asks for `pack: zstd` gets a batch's
+/// codec payloads that stand one after another in one `Packed`, which says how many and
+/// unpacks to each one's length and bytes; a payload by itself still comes as a `Packed` of
+/// one, and what isn't packed goes as it is, in its place. (The test's process says
+/// `packed_many` for every client it makes from here: nextest runs it in a process of its
+/// own.)
+#[tokio::test]
+async fn rdp_openers_that_unpack_many_get_a_frame_s_payloads_in_one_packed() {
+    use salsa_proto::control::Pack;
+    use salsa_proto::display::CODEC_PLANAR;
+    use zstd::stream::raw::{Decoder, InBuffer, Operation as _, OutBuffer};
+
+    salsa_devkit::client::packed_many();
+    let tile = |x: u16, c: u8| {
+        let mut payload = vec![0x20];
+        payload.extend(std::iter::repeat_n(c, 3 * 64 * 64));
+        payload.push(0);
+        DisplayMessage::Codec(Codec {
+            surface: 1,
+            codec: CODEC_PLANAR,
+            x,
+            y: 0,
+            width: 64,
+            height: 64,
+            payload,
+        })
+    };
+    let frames = [
+        DisplayMessage::FrameBegin { frame: 2 },
+        tile(0, 1),
+        tile(64, 2),
+        tile(128, 3),
+        DisplayMessage::FrameEnd { frame: 2 },
+        DisplayMessage::FrameBegin { frame: 3 },
+        tile(0, 4),
+        DisplayMessage::FrameEnd { frame: 3 },
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (url, stop) = start_edge(d).await;
+    let mut a = Client::attach(&url, true, &Launch::Open("dev-rdp".into()))
+        .await
+        .unwrap();
+    let open = Open {
+        video: Some(salsa_proto::video::VideoCodecs::ALL),
+        target: "dev-rdp".into(),
+        egress: Some(Egress::Passthrough),
+        pack: Some(Pack::Zstd),
+        ..Open::default()
+    };
+    open_with(&mut a, d, open, false).await;
+    step(d, 1, &[FromAdapter::Display(display(&frames))]);
+    let mut got = Vec::new();
+    while got.last() != Some(&DisplayMessage::FrameEnd { frame: 3 }) {
+        match next(&mut a).await {
+            Ok(Heard::Display(m)) => got.push(m),
+            other => panic!("expected the display stream, got {other:?}"),
+        }
+    }
+    let _ = stop.send(());
+    let mut opening = epoch(1, EpochReason::Start).to_vec();
+    opening.extend(frame(1));
+    let mut unpacker = Decoder::new().unwrap();
+    let mut unpacked = Vec::new();
+    let mut counts = Vec::new();
+    for m in &got {
+        let DisplayMessage::Packed { data, count } = m else {
+            unpacked.push(m.clone());
+            continue;
+        };
+        let mut out = vec![0; 1 << 20];
+        let mut input = InBuffer::around(data);
+        let mut output = OutBuffer::around(&mut out[..]);
+        while input.pos() < data.len() {
+            unpacker.run(&mut input, &mut output).unwrap();
+        }
+        let n = output.pos();
+        counts.push(*count);
+        match count {
+            None => unpacked.push(DisplayMessage::decode(&out[..n]).unwrap()),
+            Some(count) => {
+                let mut at = 0;
+                for _ in 0..*count {
+                    let len = u32::from_le_bytes(out[at..at + 4].try_into().unwrap()) as usize;
+                    unpacked.push(DisplayMessage::decode(&out[at + 4..at + 4 + len]).unwrap());
+                    at += 4 + len;
+                }
+                assert_eq!(at, n, "nothing after the last message");
+            }
+        }
+    }
+    opening.extend(frames.clone());
+    assert_eq!(unpacked, opening, "{got:?}");
+    assert_eq!(
+        counts[counts.len() - 2..],
+        [Some(3), None],
+        "frame 2's three tiles in one, frame 3's by itself: {got:?}"
+    );
+    // In its place: between its frame's begin and end.
+    let at = got
+        .iter()
+        .position(|m| matches!(m, DisplayMessage::Packed { count: Some(3), .. }))
+        .unwrap();
+    assert_eq!(got[at - 1], DisplayMessage::FrameBegin { frame: 2 });
+    assert_eq!(got[at + 1], DisplayMessage::FrameEnd { frame: 2 });
 }
 
 // --- WebTransport (salsa-proto's README §3a) ---------------------------------------------------

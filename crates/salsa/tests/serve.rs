@@ -152,6 +152,7 @@ fn hello(versions: &[u64], ticket: &Issued) -> ControlMessage {
         video_received: false,
         exact: false,
         exact_zstd: false,
+        packed_many: false,
     })
 }
 
@@ -242,6 +243,7 @@ async fn swp_handshake_version_negotiation() {
         video_received: false,
         exact: false,
         exact_zstd: false,
+        packed_many: false,
     });
     client.send(&bad).await.unwrap();
     match client.recv().await.unwrap() {

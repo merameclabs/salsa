@@ -57,12 +57,16 @@ test("a new attachment's stream needs a new Unpacker: the old one refuses its he
   assert.deepEqual(new Unpacker().unpack(fresh), codec(new Uint8Array(100).fill(4)));
 });
 
-test('a stream whose window is over 1 MiB, or that is no zstd frame, is refused', async () => {
-  const wide = await packer(21);
+test('a stream whose window is over 2 MiB, or that is no zstd frame, is refused', async () => {
+  const wide = await packer(22);
   const packed = await wide(codec(new Uint8Array(100).fill(5)));
   const data = packed.subarray(3);
-  assert.equal(streamWindow(data), 2 * 1024 * 1024);
-  assert.throws(() => new Unpacker().unpack(packed), /window is 2097152 bytes/);
+  assert.equal(streamWindow(data), 4 * 1024 * 1024);
+  assert.throws(() => new Unpacker().unpack(packed), /window is 4194304 bytes/);
+  // 2 MiB is the most: the stream of a `Packed` of many has it.
+  const most = await (await packer(21))(codec(new Uint8Array(100).fill(5)));
+  assert.equal(streamWindow(most.subarray(3)), 2 * 1024 * 1024);
+  assert.deepEqual(new Unpacker().unpack(most), codec(new Uint8Array(100).fill(5)));
   const junk = encodeDisplay({ type: 'Packed', data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]) });
   assert.throws(() => new Unpacker().unpack(junk), /doesn't start with a zstd frame/);
   // A single-segment frame (a whole frame with its size, as zstd-raw's) isn't a stream.
@@ -120,4 +124,58 @@ test('a Packed that carries another Packed is refused', async () => {
   const pack = await packer();
   const outer = await pack(encodeDisplay({ type: 'Packed', data: Uint8Array.from({ length: 40 }, (_, i) => i) }));
   assert.throws(() => new Unpacker().unpack(outer), /inside another/);
+});
+
+test('a Packed of many unpacks to each message, and one that miscounts or nests is refused', async () => {
+  const pack = await packer(21);
+  const many = async (messages: Uint8Array[], count = messages.length): Promise<Uint8Array> => {
+    const all = new Uint8Array(messages.reduce((n, m) => n + 4 + m.length, 0));
+    let at = 0;
+    for (const m of messages) {
+      new DataView(all.buffer).setUint32(at, m.length, true);
+      all.set(m, at + 4);
+      at += 4 + m.length;
+    }
+    const packed = decodeDisplay(await pack(all));
+    assert.ok(packed.type === 'Packed');
+    return encodeDisplay({ type: 'Packed', data: packed.data, count });
+  };
+  const tiles = [1, 2, 3].map((n) => codec(Uint8Array.from({ length: 600 }, (_, i) => (i * n * 31) % 251)));
+  const unpacker = new Unpacker();
+  assert.deepEqual(unpacker.unpackAll(await many(tiles)), tiles);
+  // One by itself, in the same stream, with no count.
+  assert.deepEqual(unpacker.unpackAll(await pack(tiles[1]!)), [tiles[1]]);
+  assert.deepEqual(unpacker.unpackAll(await many([tiles[2]!])), [tiles[2]]);
+  // It says three and holds two; a length that runs past the end; a Packed inside.
+  assert.throws(() => new Unpacker().unpackAll(encodeDisplay({ type: 'Packed', data: new Uint8Array([1]), count: 0 })), /invalid_value/);
+  const fresh = async (make: (pack: (m: Uint8Array) => Promise<Uint8Array>) => Promise<Uint8Array>): Promise<Uint8Array> => make(await packer(21));
+  const miscounted = await fresh(async (pack) => {
+    const all = new Uint8Array(8 + tiles[0]!.length + tiles[1]!.length);
+    new DataView(all.buffer).setUint32(0, tiles[0]!.length, true);
+    all.set(tiles[0]!, 4);
+    new DataView(all.buffer).setUint32(4 + tiles[0]!.length, tiles[1]!.length, true);
+    all.set(tiles[1]!, 8 + tiles[0]!.length);
+    const packed = decodeDisplay(await pack(all));
+    assert.ok(packed.type === 'Packed');
+    return encodeDisplay({ type: 'Packed', data: packed.data, count: 3 });
+  });
+  assert.throws(() => new Unpacker().unpackAll(miscounted), /2 messages that says 3/);
+  const short = await fresh(async (pack) => {
+    const all = new Uint8Array(4 + 10);
+    new DataView(all.buffer).setUint32(0, 500, true);
+    const packed = decodeDisplay(await pack(all));
+    assert.ok(packed.type === 'Packed');
+    return encodeDisplay({ type: 'Packed', data: packed.data, count: 1 });
+  });
+  assert.throws(() => new Unpacker().unpackAll(short), /cut short/);
+  const nested = await fresh(async (pack) => {
+    const inner = encodeDisplay({ type: 'Packed', data: Uint8Array.from({ length: 40 }, (_, i) => i) });
+    const all = new Uint8Array(4 + inner.length);
+    new DataView(all.buffer).setUint32(0, inner.length, true);
+    all.set(inner, 4);
+    const packed = decodeDisplay(await pack(all));
+    assert.ok(packed.type === 'Packed');
+    return encodeDisplay({ type: 'Packed', data: packed.data, count: 1 });
+  });
+  assert.throws(() => new Unpacker().unpackAll(nested), /inside another/);
 });

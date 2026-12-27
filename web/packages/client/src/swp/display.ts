@@ -182,6 +182,9 @@ export interface EvictCache {
 export interface Packed {
   type: 'Packed';
   data: Uint8Array;
+  /** With it, `data` unpacks to that many messages (1–4096), none a `Packed`: each one's length,
+   * a u32 little-endian, then its bytes. Only to a client whose `Hello` said `packed_many`. */
+  count?: number;
 }
 
 export type DisplayMessage =
@@ -243,6 +246,7 @@ export function encodeDisplay(m: DisplayMessage): Uint8Array {
       break;
     case 'Packed':
       w.bytes(1, m.data);
+      if (m.count !== undefined) w.uint(2, m.count);
       break;
     case 'CodecPart':
       w.uint(1, m.codec).bytes(2, m.payload);
@@ -283,6 +287,9 @@ function pointsValue(raw: Uint8Array): number[] {
 }
 
 const cacheSlot = (raw: Uint8Array): number => inRange(uint(raw), 1, MAX_CACHE_SLOT);
+/** The most display messages one `Packed` carries. */
+export const MAX_PACKED = 4096;
+const packedCount = (raw: Uint8Array): number => inRange(uint(raw), 1, MAX_PACKED);
 
 function colorValue(raw: Uint8Array): Uint8Array {
   if (raw.length !== 3) throw new DecodeError('invalid_value');
@@ -410,8 +417,9 @@ export function decodeDisplay(bytesIn: Uint8Array): DisplayMessage {
       return { type: 'EvictCache', slot: required(f.get(1) as number | undefined) };
     }
     case DisplayMsgType.Packed: {
-      const f = collect(fields, { 1: nonEmptyBytes });
-      return { type: 'Packed', data: required(f.get(1) as Uint8Array | undefined) };
+      const f = collect(fields, { 1: nonEmptyBytes, 2: packedCount });
+      const count = f.get(2) as number | undefined;
+      return { type: 'Packed', data: required(f.get(1) as Uint8Array | undefined), ...(count === undefined ? {} : { count }) };
     }
     case DisplayMsgType.CodecPart: {
       const f = collect(fields, { 1: codecId, 2: nonEmptyBytes });
