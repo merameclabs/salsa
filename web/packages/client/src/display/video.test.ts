@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Still, StillReason, VideoConfig, VideoFrame } from '../swp/index.ts';
+import type { Screen, Still, StillReason, VideoConfig, VideoFrame } from '../swp/index.ts';
 import { COLOR_SPACE, VideoError, VideoRules, colorSpaceOf, drawGeometry, stillGeometry } from './video.ts';
 
 function config(width = 64, height = 48, picture_width = width, picture_height = height): VideoConfig {
@@ -197,6 +197,39 @@ test('a still may come first, and a still ends the video stream until the next V
   // Without a still, rule 1 holds as before.
   const r3 = new VideoRules();
   assert.equal(rule(() => r3.apply(frame(1, true))), 1);
+});
+
+test('a Screen is drawn ahead of the first VideoConfig, or between one of its size and its stream\'s first frame, and dropped anywhere else', () => {
+  const screen = (width = 64, height = 48): Screen => ({ type: 'Screen', width, height, tiles: [[0, 0, width, height, 1]], data: Uint8Array.of(7) });
+  const rules = new VideoRules();
+  rules.begin();
+  // Ahead of any VideoConfig it says its surface itself, and is no frame: one still can't
+  // come before a config.
+  assert.equal(rules.apply(screen(32, 48)).type, 'screen');
+  assert.equal(rule(() => rules.apply(frame(1, true))), 1);
+  rules.begin();
+  rules.apply(config());
+  // Of another surface than the stream's.
+  assert.equal(rules.apply(screen(32, 48)).type, 'drop');
+  const step = rules.apply(screen());
+  assert.equal(step.type, 'screen');
+  assert.deepEqual(step.type === 'screen' && step.screen, screen());
+  // The key frame is still the stream's first: a Screen is no frame of it.
+  assert.equal(rule(() => rules.apply(frame(1, false))), 2);
+  assert.equal(rules.apply(frame(1, true)).type, 'frame');
+  // Over the stream's own picture it would draw an older one.
+  assert.equal(rules.apply(screen()).type, 'drop');
+  // After a still, and on a closed stream: dropped until the next VideoConfig.
+  rules.apply(still());
+  assert.equal(rules.apply(screen()).type, 'drop');
+  rules.apply(config());
+  rules.close();
+  assert.equal(rules.apply(screen()).type, 'drop');
+  rules.apply(config());
+  assert.equal(rules.apply(screen()).type, 'screen');
+  // A stills attachment takes stills alone.
+  rules.begin(true);
+  assert.equal(rule(() => rules.apply(screen())), 6);
 });
 
 test('a stills attachment refuses video', () => {

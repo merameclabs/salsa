@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
 import { Link } from './link.ts';
+import { publicJwk } from './net/pop.ts';
 import type { ToWorker } from './net/protocol.ts';
 import type { TicketRequest, TicketSource } from './net/tickets.ts';
 
@@ -152,6 +153,27 @@ test("an open's ticket is asked of the host as the open begins, and the worker's
   fromWorker({ type: 'ticketRequest', id: 8, request });
   await turn();
   assert.equal(asked.length, 2);
+  link.dispose();
+});
+
+test('with the key\'s public half at hand, an open\'s ticket is asked for before launchAhead returns', async () => {
+  const asked: TicketRequest[] = [];
+  const { link, fromWorker } = heardLink(async (request) => {
+    asked.push(request);
+    return TICKET;
+  });
+  const pair = await popKeys();
+  const jwk = await publicJwk(pair.publicKey);
+  link.init(pair, 'auto');
+  link.launchAhead('db-1', pair, jwk);
+  // No turn of the thread between: the request is out while the caller's work goes on.
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0], { kind: 'open', target: 'db-1', jwk });
+  // And the worker's request for that open, with that key, takes its answer.
+  fromWorker({ type: 'ticketRequest', id: 3, request: asked[0]! });
+  await turn();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(messages.at(-1), { type: 'ticket', id: 3, ticket: TICKET, error: null });
   link.dispose();
 });
 

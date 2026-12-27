@@ -332,6 +332,10 @@ pub(crate) struct Link {
     pub(crate) video_received: bool,
     /// Its client draws a `VideoFrame`'s `coded` parts alone and takes `Exact` (`Hello.exact`).
     pub(crate) exact: bool,
+    /// Its client takes `Screen` (`Hello.screen`), and its link was a LAN's at its `Open`
+    /// ([`LAN_HANDSHAKE`]): a vnc desktop's opener is sent the desktop's first picture as the
+    /// target sent it, ahead of the stream's key frame ([`first`]).
+    pub(crate) screen: bool,
     /// The codecs its client decodes the gateway's video with (`video` on its `Open`, `Join` or
     /// `Resume`; [`VideoCodecs::LEGACY`] without it): a slot whose session's V is none of them
     /// is served rects or stills instead ([`viewable`]).
@@ -2375,6 +2379,8 @@ struct HubTask {
     desktop: bool,
     /// A desktop's V state.
     video: Video,
+    /// The session's first frame, for its opener ([`first`]).
+    first: first::FirstScreen,
     /// The session's last cursor message (channel 4), for V viewers that attach.
     cursor: Option<Vec<u8>>,
     /// A desktop session's clipboard gate: every text is decided here.
@@ -2633,6 +2639,7 @@ impl HubTask {
             audited,
             desktop,
             video: Video::default(),
+            first: first::FirstScreen::default(),
             cursor: None,
             clipboard,
             dlp_pending: None,
@@ -4609,6 +4616,8 @@ impl HubTask {
         }
         // The budget's bytes, and at an Epoch a returning primary's switch.
         self.before_route(&batch, read_at);
+        // The session's first frame, to its opener as it is.
+        self.first_screen(&batch).await;
         let primary = self.primary_id();
         if let Some(id) = &primary {
             self.route_primary(id, &batch, read_at).await;
@@ -5257,6 +5266,9 @@ pub(crate) mod rate;
 #[path = "hub_exact.rs"]
 pub(crate) mod exact;
 
+#[path = "hub_first.rs"]
+pub(crate) mod first;
+
 #[path = "hub_link.rs"]
 pub(crate) mod link;
 
@@ -5332,6 +5344,9 @@ mod degraded_tests;
 #[cfg(test)]
 #[path = "epochs_hub_tests.rs"]
 mod epochs_hub_tests;
+#[cfg(test)]
+#[path = "hub_first_tests.rs"]
+mod first_tests;
 #[cfg(test)]
 #[path = "hub_hand_over_tests.rs"]
 mod hand_over_tests;

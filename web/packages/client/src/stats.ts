@@ -33,6 +33,9 @@ export interface DesktopStats {
     reasons: { join: number; behind: number; stills: number; budget: number };
     last: { source: number; width: number; height: number; reason: StillReason } | null;
   };
+  /** The `Screen`s drawn (not in `frames`): a desktop's first picture as it is, ahead of its
+   * stream's key frame. */
+  screens: number;
   /** The page's lifecycle: `visible`, `hidden` or `away`. */
   visibility: PageState;
   /** `Lost` messages sent: a reclaimed decoder, or a lost WebGL context. */

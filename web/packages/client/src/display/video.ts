@@ -2,13 +2,17 @@
 // a V stream. Pure, with no WebCodecs, so it runs under `node --test`; the display worker
 // (worker.ts) decodes and draws what it allows.
 //
-// 1. An attachment's first video message is a `VideoConfig` or a `Still`.
+// 1. An attachment's first video message is a `VideoConfig`, a `Still` or a `Screen`.
 // 2. The first `VideoFrame` after each `VideoConfig` has `key` true.
 // 3. `VideoFrame.frame` is greater than the last one received.
 // 4. The decoder accepts the codec and decodes every frame: the worker's to check.
 // 5. After a `Still`, a `VideoFrame` comes only after a new `VideoConfig`: a still ends the video
 //    stream.
 // 6. A `stills` attachment gets no `VideoConfig` and no `VideoFrame`.
+//
+// A `Screen` (the desktop's first picture as it is) is drawn before the attachment's first
+// `VideoConfig`, or between a `VideoConfig` of its size and that stream's first frame, and
+// dropped anywhere else: it breaks no rule, and it is no frame of any stream.
 //
 // A closed stream (`close()`) drops channel 17's frames until the next `VideoConfig`: after the page
 // went away, after Chromium reclaimed the decoder, and from each display `Epoch` on. Over
@@ -17,7 +21,7 @@
 // while the stream is closed for the page's return (the server masks the wait for a key frame with
 // one), but not after an `Epoch`, whose path owns the canvas until a `VideoConfig`.
 
-import type { Exact, Still, VideoColor, VideoConfig, VideoMessage } from '../swp/index.ts';
+import type { Exact, Screen, Still, VideoColor, VideoConfig, VideoMessage } from '../swp/index.ts';
 
 /** The colour the gateway tags H.264 with: BT.709 primaries, sRGB transfer, BT.709 matrix, full
  * range. V's decoder is configured with it, and so is passthrough's (h264.ts): RDP's
@@ -118,6 +122,7 @@ export type VideoStep =
   | { type: 'config'; config: VideoConfig; geometry: DrawGeometry }
   | { type: 'frame'; frame: number; key: boolean; refine: boolean; data: Uint8Array; coded?: [number, number, number, number][] }
   | { type: 'exact'; exact: Exact }
+  | { type: 'screen'; screen: Screen }
   | { type: 'still'; still: Still; geometry: StillGeometry }
   | { type: 'drop' };
 
@@ -128,6 +133,8 @@ export class VideoRules {
   #lastFrame = 0;
   #closed: 'open' | 'away' | 'epoch' = 'open';
   #stills = false;
+  /** The stream's surface, from its `VideoConfig`. */
+  #surface: [number, number] = [0, 0];
 
   /** A new attachment: its first video message must be a `VideoConfig` or a `Still`. A `stills`
    * attachment takes stills alone. */
@@ -158,9 +165,18 @@ export class VideoRules {
       this.#closed = 'open';
       this.#state = 'config';
       this.#awaitsKey = true;
+      this.#surface = [m.width, m.height];
       return { type: 'config', config: m, geometry: drawGeometry(m) };
     }
     if (this.#closed !== 'open') return { type: 'drop' };
+    // The whole picture as it is, ahead of the stream's own: under the key frame that follows.
+    // Before any config it says the surface's size itself; after one, it is that config's
+    // surface or it has no place, as it has none after a frame or a still.
+    if (m.type === 'Screen') {
+      const ahead = this.#state === 'none';
+      const fits = this.#state === 'config' && this.#awaitsKey && m.width === this.#surface[0] && m.height === this.#surface[1];
+      return ahead || fits ? { type: 'screen', screen: m } : { type: 'drop' };
+    }
     // A part of the picture as it is, over the stream's: with no picture of the stream's under
     // it (before its key frame, or after a still), there is nothing to draw it over.
     if (m.type === 'Exact') {

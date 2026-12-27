@@ -79,8 +79,9 @@ export class Picture {
       void this.#configure(step.config.codec, step.geometry, step.config.color);
       return;
     }
-    // A live view's connection never says `Hello.exact`: none comes, and one that did is not drawn.
-    if (step.type === 'exact') return;
+    // A live view's connection never says `Hello.exact`, and it opens nothing (a `Screen` is an
+    // opener's): none comes, and one that did is not drawn.
+    if (step.type === 'exact' || step.type === 'screen') return;
     const decoder = this.#decoder;
     if (decoder === null || decoder.state !== 'configured') {
       this.#fail('a frame with no decoder configured');

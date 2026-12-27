@@ -1101,6 +1101,9 @@ struct Conn {
     video_received: bool,
     /// Its `Hello.exact`, likewise.
     exact: bool,
+    /// Its `Hello.screen`: an `Open`'s link has it where the connection is a LAN's
+    /// ([`Self::on_lan`]).
+    screen: bool,
     /// Its link is a LAN's by what its handshake showed: it came from this machine, or its
     /// `Challenge` that followed its `Hello` was answered within [`hub::LAN_HANDSHAKE`]. (A
     /// `Challenge` sent ahead of `Hello` is answered when the client has its ticket, which is
@@ -1153,6 +1156,7 @@ struct Offered {
     user_agent: Option<String>,
     video_received: bool,
     exact: bool,
+    screen: bool,
 }
 
 /// What the connection's ticket grants: its principal, and one attachment.
@@ -1281,6 +1285,7 @@ impl Pending {
             owner: false,
             video_received,
             exact,
+            screen: false,
             video,
         };
         (
@@ -1346,6 +1351,7 @@ impl Conn {
             asked_video: salsa_proto::video::VideoCodecs::LEGACY,
             video_received: false,
             exact: false,
+            screen: false,
             lan: false,
             challenged: None,
             last_received: Instant::now(),
@@ -2134,7 +2140,9 @@ impl Conn {
         .with_websocket(websocket)
         .with_audio(open.audio);
         let name = listed_name(self.state.db.clone(), &principal).await;
-        let (pending, link) = self.begin_attach(open.audio, name);
+        let (pending, mut link) = self.begin_attach(open.audio, name);
+        // The first picture as it is, to a page that takes it, where its bytes cost nothing.
+        link.screen = self.screen && self.on_lan();
         tracing::info!(target = %open.target, "opening a session");
         // A desktop session's adapter is issued no certificate; the plan names its recording's
         // target and owner. Its recording has no SSH user: an rdp target's user is RDP's.
@@ -2914,6 +2922,7 @@ impl Conn {
             ticket,
             video_received,
             exact,
+            screen,
         } = match decoded {
             Ok(ControlMessage::Hello(hello)) => hello,
             Ok(other) => {
@@ -3008,6 +3017,7 @@ impl Conn {
                 user_agent,
                 video_received,
                 exact,
+                screen,
             },
         };
         if sent {
@@ -3072,6 +3082,7 @@ impl Conn {
         );
         self.video_received = offered.video_received;
         self.exact = offered.exact;
+        self.screen = offered.screen;
         self.stage = Stage::Open(Grant {
             key: ticket.jwk.thumbprint(),
             principal: ticket.principal,

@@ -5,13 +5,15 @@ import type { VideoStream } from './protocol.ts';
 import type { Egress, StillReason } from '../swp/index.ts';
 import type { DesktopStats } from '../stats.ts';
 
-export type TalliedStats = Pick<DesktopStats, 'epoch' | 'frames' | 'egress' | 'video' | 'passthrough' | 'stills' | 'jpeg'>;
+export type TalliedStats = Pick<DesktopStats, 'epoch' | 'frames' | 'egress' | 'video' | 'passthrough' | 'stills' | 'jpeg' | 'screens'>;
 
 export class DisplayTally {
   epoch = 0;
   frames = 0;
   /** The JPEGs the rects path decoded (Tight's). */
   jpeg = 0;
+  /** The `Screen`s drawn: they aren't frames. */
+  screens = 0;
   /** How the attachment's picture comes, once it has presented. */
   egress: Egress | null = null;
   #video: DesktopStats['video'] = null;
@@ -86,6 +88,7 @@ export class DisplayTally {
       epoch: this.epoch,
       frames: this.frames,
       jpeg: this.jpeg,
+      screens: this.screens,
       egress: this.egress,
       video: this.#video === null ? null : { ...this.#video },
       passthrough: this.#passthrough === null ? null : { ...this.#passthrough },

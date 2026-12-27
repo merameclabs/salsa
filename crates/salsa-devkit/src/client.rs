@@ -1059,6 +1059,7 @@ impl Client {
             // `SALSA_DEV_EXACT` set: the tool takes `Exact` parts (`probe desktop` counts them,
             // and keeps them in the directory it names).
             exact: std::env::var_os("SALSA_DEV_EXACT").is_some(),
+            screen: false,
         }))
         .await
     }

@@ -604,6 +604,14 @@ impl Watcher {
                     "height": e.height, "bytes": len}),
                 );
             }
+            // Never asked for (`Hello.screen`): noted as it came.
+            Event::Video(VideoMessage::Screen(s), len) => {
+                self.carry(len).await;
+                self.log(
+                    json!({"type": "Screen", "width": s.width, "height": s.height,
+                    "tiles": s.tiles.len(), "bytes": len}),
+                );
+            }
             Event::Video(VideoMessage::Still(s), len) => {
                 self.carry(len).await;
                 self.stills += 1;

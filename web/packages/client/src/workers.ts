@@ -10,9 +10,17 @@
 // A worker that is ready runs nothing of its own: each one waits for its session's first message.
 // One whose script failed to load is dropped as it is taken, and the session starts its own, which
 // reports the failure as it always did.
+//
+// A session's key pair is made ahead too (`sessionKey`), with its public half read: WebCrypto
+// answers in a task of its own, which at a click waits for the click's work to end, and a
+// session whose key is at hand sets its net worker up and asks for its ticket in the turn its
+// `open()` is called in. One key is one session's, as ever: a key taken is replaced as the
+// workers are.
 
 import { type AssetUrls, assetUrls, compiledWasm } from './assets.ts';
 import { poolSize } from './display/pool.ts';
+import { generatePopKey, publicJwk } from './net/pop.ts';
+import type { PublicJwk } from './net/tickets.ts';
 import { scriptUrl } from './trusted-types.ts';
 
 /** A worker started ahead, and whether its script failed to load meanwhile. */
@@ -50,19 +58,63 @@ export const REFILL_AFTER_MS = 5000;
 const taken = new Set<string>();
 let fallback: ReturnType<typeof setTimeout> | null = null;
 
-/** Starts the next of each worker taken, once the page is idle. */
+/** Starts the next of each worker taken, once the page is idle, and makes the next key. */
 function refillTaken(): void {
   if (fallback !== null) clearTimeout(fallback);
   fallback = null;
   const keys = [...taken];
   taken.clear();
   for (const key of keys) refill(key);
+  if (keyKept && madeKey === null) whenIdle(makeKey);
 }
 
-/** @internal A session showed its first picture: the workers taken for it are replaced now, while
- * the page is idle, rather than during its open (or the next session's). */
+/** @internal A session's key pair and its public JWK. */
+export interface MadeKey {
+  readonly keys: CryptoKeyPair;
+  readonly jwk: PublicJwk;
+}
+
+/** The key made ahead, if one is; whether one is being made; and whether `prepareSessions()`
+ * keeps one. */
+let madeKey: MadeKey | null = null;
+let makingKey = false;
+let keyKept = false;
+
+function makeKey(): void {
+  if (madeKey !== null || makingKey) return;
+  makingKey = true;
+  // No WebCrypto here, or no key: the session makes its own, and says so if it can't.
+  void (async () => {
+    const keys = await generatePopKey();
+    madeKey = { keys, jwk: await publicJwk(keys.publicKey) };
+  })()
+    .catch(() => {})
+    .finally(() => (makingKey = false));
+}
+
+/** @internal Keeps a key pair made ahead from now on (`prepareSessions()`): the first once the
+ * page is idle. */
+export function keepKey(): void {
+  keyKept = true;
+  whenIdle(makeKey);
+}
+
+/**
+ * @internal The key pair made ahead for a session, with its public JWK, if `prepareSessions()`
+ * has one ready: the session's alone from here. The next is made once a session has shown its
+ * first picture (or `REFILL_AFTER_MS` on), when the page is idle.
+ */
+export function sessionKey(): MadeKey | null {
+  const made = madeKey;
+  madeKey = null;
+  if (made !== null) fallback ??= setTimeout(refillTaken, REFILL_AFTER_MS);
+  return made;
+}
+
+/** @internal A session showed its first picture: the workers and the key taken for it are
+ * replaced now, while the page is idle, rather than during its open (or the next session's). */
 export function pictureShown(): void {
-  if (taken.size > 0) refillTaken();
+  if (taken.size > 0 || (keyKept && madeKey === null)) refillTaken();
 }
 
 /** Starts the worker `key` names when the page is next idle, unless one is ready or due. */
@@ -153,6 +205,7 @@ export function prepareSessions(options: PrepareOptions = {}): void {
     }
     keepReady(url, name);
   }
+  keepKey();
   whenIdle(() => {
     if (kinds.includes('terminal')) compiledWasm(assets.ghosttyWasm).catch(() => {});
     if (kinds.includes('desktop')) compiledWasm(assets.codecsWasm).catch(() => {});

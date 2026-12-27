@@ -205,6 +205,8 @@ export class DesktopView {
   #keyMode: KeyMode = 'keysym';
   readonly #pointer: PointerSender;
   #surface: [number, number] | null = null;
+  /** The size the desktop last had, until its first surface is known (`sizeAhead`). */
+  #ahead: [number, number] | null = null;
   #cursor: CursorState | null = null;
   /** Whether the shape has inverting pixels (an XOR cursor's): the page draws it. */
   #inverts = false;
@@ -598,6 +600,14 @@ export class DesktopView {
     this.#sizeCanvas();
   }
 
+  /** The size the desktop about to be opened last had: the canvas's CSS box takes it until the
+   * session's first surface is known, so that the page has laid it out by the first picture. */
+  sizeAhead(width: number, height: number): void {
+    if (this.#surface !== null) return;
+    this.#ahead = [width, height];
+    this.#sizeCanvas();
+  }
+
   /** A frame went onto the canvas, which now shows the surface at its size. `refine` and `key`
    * are a V frame's flags. */
   present(frame: number, at: number, refine: boolean, key: boolean): void {
@@ -611,6 +621,14 @@ export class DesktopView {
   /** A still went onto the canvas; it isn't a present. */
   still(source: number, reason: StillReason, width: number, height: number): void {
     this.#tally.still(source, reason, width, height);
+    this.#presented = true;
+    this.#sizeCanvas();
+  }
+
+  /** A `Screen` went onto the canvas, which now shows the surface at its size; it isn't a
+   * present. */
+  screen(): void {
+    this.#tally.screens += 1;
     this.#presented = true;
     this.#sizeCanvas();
   }
@@ -633,7 +651,8 @@ export class DesktopView {
   /** The shown canvas's CSS box: the surface at the shown factor, and
    * the cursor and the remote pointer at it when it changes. */
   #sizeCanvas(): void {
-    const k = shownFactor(this.#k, this.#fit ? this.#box : null, this.#surface);
+    const surface = this.#surface ?? this.#ahead;
+    const k = shownFactor(this.#k, this.#fit ? this.#box : null, surface);
     if (k !== this.#shown) {
       this.#shown = k;
       this.#showCursor();
@@ -642,9 +661,9 @@ export class DesktopView {
       this.#drawRemote();
       this.#drawCursor();
     }
-    if (this.#surface === null) return;
-    const width = `${this.#surface[0] / k}px`;
-    const height = `${this.#surface[1] / k}px`;
+    if (surface === null) return;
+    const width = `${surface[0] / k}px`;
+    const height = `${surface[1] / k}px`;
     const style = this.#canvas.style;
     if (style.width !== width) style.width = width;
     if (style.height !== height) style.height = height;

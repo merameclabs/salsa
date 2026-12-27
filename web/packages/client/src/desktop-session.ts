@@ -36,6 +36,7 @@ import { sessionBusy } from './net/protocol.ts';
 import { realClock } from './pointer.ts';
 import { ResizeRequester } from './resize.ts';
 import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
+import { lastSurface, rememberSurface } from './surface-memory.ts';
 import { EGRESSES, type Egress, type KeyboardLayoutId, type VideoCodec } from './swp/index.ts';
 import { scriptUrl } from './trusted-types.ts';
 
@@ -133,6 +134,9 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   readonly #gl: HTMLCanvasElement;
   readonly #input: HTMLTextAreaElement;
   readonly #display: Worker | null = null;
+  /** The vnc target `open()` named, whose desktop's size is remembered for its next open; null
+   * for an rdp target's and a joined session's. */
+  #sized: string | null = null;
   readonly #codecs: Worker[] = [];
   readonly #audio: PageAudio;
   #audioPost: PostToWorker;
@@ -442,6 +446,16 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#audio.soundless = protocol === 'vnc';
     this.#audio.ensure();
     this.#view.show(true);
+    // A vnc desktop's size is its server's: the canvas takes the one it had last time now, so
+    // that the page has laid it out by the first picture (surface-memory.ts). An rdp desktop's
+    // is the one this page asks for, and its pictures come on a canvas of their own.
+    this.#sized = protocol === 'vnc' ? target : null;
+    const last = this.#sized === null ? null : lastSurface(target);
+    if (last !== null) {
+      const size: ToDisplay = { type: 'size', width: last[0], height: last[1] };
+      this.#display?.postMessage(size);
+      this.#view.sizeAhead(last[0], last[1]);
+    }
     // A container that measures 0 × 0 (hidden) asks for no size.
     const request = protocol === 'rdp' && !this.unmeasurable() ? this.measure() : null;
     this.openDesktop(target, protocol, request, attach).catch((e: unknown) =>
@@ -454,6 +468,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     if (typeof session !== 'string' || session === '') throw new TypeError('join() needs a session id');
     const attach = this.beginAttach();
     if (this.broken) return;
+    this.#sized = null;
     this.#view.show(true);
     this.joining();
     // A full primary's egress where the page can draw it: a watcher who takes over an agent's
@@ -1098,6 +1113,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
       case 'surface':
         view.surface(m.width, m.height, m.gl === true);
         this.#surfaceChanged(m.width, m.height);
+        // The size its next open's canvas starts at.
+        if (this.#sized !== null && m.gl !== true) rememberSurface(this.#sized, m.width, m.height);
         break;
       case 'present':
         view.present(m.frame, m.at, m.refine, m.key);
@@ -1116,6 +1133,12 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         break;
       case 'jpeg':
         view.jpeg();
+        break;
+      // The desktop's first picture as it is, on the canvas ahead of its stream's key frame.
+      case 'screen':
+        view.screen();
+        this.firstPicture();
+        this.#detailsChanged();
         break;
       case 'stillFailed':
         view.stillFailed();

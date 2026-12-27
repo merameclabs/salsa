@@ -48,7 +48,7 @@
 // too, off the page's thread, with the zstd decoder the display stream's tiles use.
 
 import { readCheckpoint } from '../player/checkpoint.ts';
-import { initSync } from './codecs/salsa_codecs.js';
+import { initSync, screen as screenPixels } from './codecs/salsa_codecs.js';
 import { Compositor, type Presenter } from './compositor.ts';
 import { Compositor2d } from './compositor2d.ts';
 import { decodeJpeg } from './jpeg.ts';
@@ -75,6 +75,7 @@ import {
   type DisplayMessage,
   type Egress,
   type Exact,
+  type Screen,
   type Still,
   type VideoColor,
   type VideoMessage,
@@ -520,12 +521,51 @@ function onExact(exact: Exact): void {
   );
 }
 
+/** A `Screen` that came before the WASM codecs did, until they come, a frame or a still is
+ * drawn, or the attachment ends. */
+let screenWaits: Screen | null = null;
+
+/** A `Screen`: the desktop's first picture as it is, put on the canvas ahead of its stream's key
+ * frame, which then draws over it, and ahead of the stream's `VideoConfig` where that hasn't
+ * come (the rules pass none after a frame). The WASM codecs make the surface of its tiles (a
+ * JavaScript decoder's first megabytes run as cold code, and took as long as the key frame's
+ * way round). A page that is hidden draws none, and tiles that aren't the surface's pixels are
+ * no picture. Neither breaks a rule: the key frame is the first picture then. */
+function onScreen(screen: Screen): void {
+  if (canvas === undefined || context === null || !presenting) return;
+  if (!codecs) {
+    // Ahead of the codecs (a page that loaded on its session compiles them meanwhile): drawn
+    // when they come, if the stream's first frame hasn't been by then.
+    screenWaits = screen;
+    return;
+  }
+  let pixels: Uint8Array;
+  try {
+    pixels = screenPixels(screen.width, screen.height, Uint32Array.from(screen.tiles.flat()), screen.data);
+  } catch {
+    return;
+  }
+  // The canvas takes the surface's size here, if it hasn't (the size the desktop had last time,
+  // or its config's): as the stream's first frame would give it. The page hears of it as at a
+  // config.
+  if (canvas.width !== screen.width || canvas.height !== screen.height) {
+    canvas.width = screen.width;
+    canvas.height = screen.height;
+  }
+  if (geometry === null) post({ type: 'surface', width: screen.width, height: screen.height });
+  context.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.length), screen.width, screen.height), 0, 0);
+  painted = true;
+  presentedOver('v');
+  post({ type: 'screen', at: now() });
+}
+
 function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
   if (canvas === undefined || context === null) {
     frame.close();
     return;
   }
   painted = true;
+  screenWaits = null;
   if (firstFrame) {
     // The new stream's first picture: only now may the canvas take its size, which clears it.
     firstFrame = false;
@@ -587,6 +627,7 @@ function drawStill(bitmap: ImageBitmap, still: Still, g: StillGeometry): void {
     return;
   }
   painted = true;
+  screenWaits = null;
   if (canvas.width !== g.width || canvas.height !== g.height) {
     canvas.width = g.width;
     canvas.height = g.height;
@@ -681,6 +722,10 @@ function onVideo(m: VideoMessage): void {
     onExact(step.exact);
     return;
   }
+  if (step.type === 'screen') {
+    onScreen(step.screen);
+    return;
+  }
   if (step.type === 'config') {
     // The slot went to V: its passthrough stream, if any, is over.
     displaySeq = 0;
@@ -715,6 +760,7 @@ function onNet(message: FromNet): void {
       // An attachment: every path starts again, unless it continues the display stream after a
       // resume, which keeps the passthrough state.
       attachment += 1;
+      screenWaits = null;
       unpacker.end();
       unpacker = new Unpacker();
       live = true;
@@ -732,6 +778,7 @@ function onNet(message: FromNet): void {
       // The attachment's end: the decoder goes, and the rest waits for the next one, which may
       // continue it.
       live = false;
+      screenWaits = null;
       closeDecoder();
       return;
     case 'video':
@@ -1056,6 +1103,13 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
       message.port.addEventListener('message', (m: MessageEvent<FromNet>) => onNet(m.data));
       message.port.start();
       break;
+    case 'size':
+      // A canvas that has shown nothing has nothing a new size would clear.
+      if (canvas !== undefined && !painted && (canvas.width !== message.width || canvas.height !== message.height)) {
+        canvas.width = message.width;
+        canvas.height = message.height;
+      }
+      break;
     case 'codecs':
       if (message.module !== null && !codecs) {
         try {
@@ -1070,6 +1124,11 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
         passthrough = new Passthrough(compositor, pool, liveHooks);
       }
       post({ type: 'codecs', wasm: codecs, pool: pool?.size ?? 0 });
+      if (codecs && screenWaits !== null) {
+        const screen = screenWaits;
+        screenWaits = null;
+        onScreen(screen);
+      }
       break;
     case 'replay':
       void replayDisplay(message.swpd, message.lastRgb).then((result) => post({ type: 'replay', id: message.id, result }));
