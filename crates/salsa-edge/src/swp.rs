@@ -1170,6 +1170,13 @@ fn lan_link(shown: bool, trip: Option<Duration>) -> bool {
     shown || trip.is_some_and(|trip| trip <= hub::LAN_HANDSHAKE)
 }
 
+/// Whether a link is near enough for a `full` rdp opener's passthrough ([`hub::far_link`]):
+/// `shown` a LAN's by the handshake, or a measured round trip of no more than
+/// [`hub::NEAR_TRIP`]. One nothing was measured on is not.
+fn near_link(shown: bool, trip: Option<Duration>) -> bool {
+    shown || trip.is_some_and(|trip| trip <= hub::NEAR_TRIP)
+}
+
 /// A connection's `Challenge` ahead of `Hello` ([`early_challenge`]).
 enum Challenged {
     /// To send as the connection's first message.
@@ -2117,12 +2124,12 @@ impl Conn {
             }
             _ => None,
         };
-        // A `full` rdp session over a link that is no LAN's: V in passthrough's place.
+        // A `full` rdp session over a link that isn't near: V in passthrough's place.
         let far = hub::far_link(
             target.kind == TargetKind::Rdp,
             egress,
             lean,
-            self.on_lan(),
+            near_link(self.lan, self.socket.trip()),
             hub::session_codec(self.asked_video).is_some(),
         );
         let egress = if far { Egress::V } else { egress };
@@ -3330,6 +3337,23 @@ mod tests {
         assert!(lan_link(false, Some(hub::LAN_HANDSHAKE)));
         assert!(!lan_link(false, Some(ms(20))));
         assert!(!lan_link(false, None), "nothing measured");
+    }
+
+    /// A link is near (a `full` rdp opener's passthrough) by a round trip within a frame's
+    /// interval: a LAN's, and a wired link to a city nearby; not a link across a continent, a
+    /// phone's, nor one nothing was measured on.
+    #[test]
+    fn a_near_link_is_a_round_trip_within_a_frame_interval() {
+        let ms = Duration::from_millis;
+        assert!(near_link(true, None), "this machine");
+        assert!(near_link(false, Some(ms(3))), "a LAN");
+        assert!(near_link(false, Some(ms(20))));
+        assert!(near_link(false, Some(hub::NEAR_TRIP)));
+        assert!(!near_link(false, Some(hub::NEAR_TRIP + ms(1))));
+        assert!(!near_link(false, Some(ms(40))));
+        assert!(!near_link(false, Some(ms(120))));
+        assert!(!near_link(false, None), "nothing measured");
+        assert!(hub::NEAR_TRIP > hub::LAN_HANDSHAKE);
     }
 
     #[test]

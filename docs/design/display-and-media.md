@@ -1199,8 +1199,8 @@ Firefox can't measure it.
 > over it. A `Screen` is 67 kB for that desktop where its key frame is 16 kB, so it goes only
 > where bytes cost nothing:
 > - **To** the opener of a person's vnc session, over V, whose page says it takes one
->   (`Hello.screen`) and whose link was a LAN's at its `Open` (`LAN_HANDSHAKE`, as passthrough's
->   rule above). On a link with a round trip to pay for, 51 kB more is a flight more, which
+>   (`Hello.screen`) and whose link was a LAN's at its `Open` (`LAN_HANDSHAKE`: a round trip of
+>   12 ms or less, measured as an rdp opener's near link is, below). On a link with a round trip to pay for, 51 kB more is a flight more, which
 >   costs what the encoder's time does or more; there the key frame is the first picture.
 > - **Of** the session's first epoch's first frame, when it is zstd-raw tiles alone on its one
 >   surface, their areas the surface's, in at most 256 KiB and 4,096 tiles (more would
@@ -1217,24 +1217,47 @@ Firefox can't measure it.
 >   and in `desktopStats().screens`, not in `frames`; no `Presented` or `VideoReceived` answers
 >   it.
 >
-> **Built: V from the open on a link that is no LAN's** (`salsa-edge`'s `hub.rs`, `far_link`).
-> Passthrough relays the host's stream as the host makes it. A link that can't carry it queues
-> it, and the deficit rule below takes 3 s to see that: measured beside Apache Guacamole on a
-> 5 Mbit/s link with 150 ms of round trip, the picture shown was 1.5 s old and froze for 2.4 s;
-> on 1 Mbit/s it was 5.6 s old. So a `full` rdp session's opener that asks for passthrough is
-> served V when its link is no LAN's, and returns to passthrough (the V → passthrough rules
-> below) only once its V link is one (`LAN_TRIP`, as a vnc opener's that asked for passthrough).
-> - **A LAN, at the open:** the connection came from the gateway's own machine, or a round
->   trip the gateway measured on it took 12 ms or less (`LAN_HANDSHAKE`): its TLS handshake's
->   on WSS (from the `ClientHello`'s arrival to the handshake's end, `accept_tls`), quinn's
->   smoothed round trip of its path on WebTransport, or its `Challenge` to its `Proof` where
->   the `Challenge` followed its `Hello`. (A client that asks for its `Challenge` ahead of
->   `Hello` sends `Hello`, `Proof` and `Open` in one flight, and answers the `Challenge` when
->   it has its ticket: no round trip of SWP's own is left to time.) A link nothing was measured
->   on (a WSS connection whose TLS another ended) is taken for no LAN.
+> **Built: V from the open on a link that isn't near** (`salsa-edge`'s `hub.rs`, `far_link`).
+> Passthrough relays the host's stream as the host makes it. Over a long round trip a link that
+> can't carry it queues it, and the deficit rule below takes 3 s to see that: measured beside
+> Apache Guacamole on a 5 Mbit/s link with 150 ms of round trip, the picture shown was 1.5 s old
+> and froze for 2.4 s; on 1 Mbit/s with 250 ms it was 5.6 s old. So a `full` rdp session's opener
+> that asks for passthrough is served V when its link isn't near, and returns to passthrough (the
+> V → passthrough rules below) only once its V link is a LAN's (`LAN_TRIP`, as a vnc opener's
+> that asked for passthrough).
+> - **A near link, at the open:** the connection came from the gateway's own machine, or a round
+>   trip the gateway measured on it took 33 ms or less (`NEAR_TRIP`, a frame's interval at 30
+>   frames a second): its TLS handshake's on WSS (from the `ClientHello`'s arrival to the
+>   handshake's end, `accept_tls`), quinn's smoothed round trip of its path on WebTransport. (A
+>   LAN's, for a vnc opener's `Screen` above, is the same measure within 12 ms,
+>   `LAN_HANDSHAKE`, or a `Challenge` answered within it where the `Challenge` followed its
+>   `Hello`. A client that asks for its `Challenge` ahead of `Hello` sends `Hello`, `Proof` and
+>   `Open` in one flight, and answers the `Challenge` when it has its ticket: no round trip of
+>   SWP's own is left to time.) A link nothing was measured on (a WSS connection whose TLS
+>   another ended) is taken for none.
+> - **Why a frame's interval:** the pacer acks the host's frames by the page's `Received`s
+>   (§3). With the round trip inside a frame's interval, each frame is answered for before the
+>   host's next is due, and the host is held to the link frame by frame; past it, frames are
+>   under way that nothing has answered for.
+> - **What the bound was 12 ms for, and why it moved:** V was the lighter choice on any link
+>   that wasn't a LAN's while passthrough cost what it did. Since the adapter drops a tile that
+>   draws what its rect shows and a batch's payloads go in one `Packed`, it isn't: on a link of
+>   20 ms and 50 Mbit/s, the same build serving an rdp desktop each way (xrdp, 1280 × 800; V
+>   first, passthrough second), text scrolling was 216 and 98 kbit/s down and 7.9 % and 4.8 % of
+>   a core for the gateway; a 480 × 360 video in a window 1,626 and 637 kbit/s, 26 % and 11 %,
+>   and 32 % and 23 % of a core for the browser; a window dragged 251 and 500 kbit/s, 19 % and
+>   11 %; the motion's picture 51 and 42 ms old, a key's picture 47 and 45 ms. A dragged window
+>   is the one workload whose bytes passthrough doubles (the host sends what it uncovers
+>   exact, where V sends it soft and sharpens it after), and they are within what Apache
+>   Guacamole sends for it (540).
+> - **A near link that is narrow** keeps what a near link has: on 20 ms and 2 Mbit/s the same
+>   motion was 25 frames a second and 38 ms old over passthrough, a key's picture 41 ms. Its
+>   first picture is the host's first frame, about 100 kB, which that link carries in 0.4 s
+>   (682 ms to the first picture, where 50 Mbit/s took 339). A host whose stream the link
+>   can't carry (a film across the whole screen) goes to V by the deficit rule.
 > - **Not:** a `lean` session (it has no `salsa frame` to make a video from), an opener whose
->   browser decodes none of the server's video, and a LAN, where the host's own codecs are
->   exact always and cost the gateway nothing.
+>   browser decodes none of the server's video, and a near link, where the host's own codecs
+>   are exact always and cost the gateway half of what its encoder does.
 > - **A tls target's held `Opened`** (§2, the sign-in a host's picture tells): no rung starts
 >   until the open goes on. A page takes no video of a session it hasn't heard opened, and over
 >   WSS it ended the connection on the first access unit.

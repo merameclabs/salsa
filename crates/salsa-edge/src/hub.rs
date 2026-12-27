@@ -1125,15 +1125,26 @@ pub(crate) fn open_served(
 /// signature) where that order is a round trip (`swp::Conn::on_lan`).
 pub(crate) const LAN_HANDSHAKE: Duration = Duration::from_millis(12);
 
+/// The longest round trip of a link that is near, as the edge measures one of a connection
+/// (`swp::near_link`, by what [`LAN_HANDSHAKE`] is measured by): a frame's interval at 30 frames
+/// a second. Within it, a frame's `Received` is back before the host's next frame is due, so the
+/// pacer that acks the host's frames ([`crate::primary`]) holds the host to the link frame by
+/// frame; past it, frames are under way that nothing has answered for, and a link that can't
+/// carry them shows only once they queue.
+pub(crate) const NEAR_TRIP: Duration = Duration::from_millis(33);
+
 /// Whether a `full` rdp session's opener that asked for passthrough is served V instead: its
-/// link is no LAN's (`lan`), and it decodes the server's video (`decodes`). Passthrough relays the
-/// host's stream as the host makes it: a link that can't carry that queues it, and the picture
-/// is seconds old before the hub sees the shortfall ([`crate::degraded`]). The gateway's video
-/// is paced to the link from its first access unit, is a fraction of the bytes on a link where
-/// bytes are short, and a still screen comes exact over it ([`exact`]). On a LAN the host's own
-/// codecs are exact always and cost the gateway nothing, so passthrough stays there.
-pub(crate) fn far_link(rdp: bool, egress: Egress, lean: bool, lan: bool, decodes: bool) -> bool {
-    rdp && egress == Egress::Passthrough && !lean && !lan && decodes
+/// link isn't near (`near`: a LAN's, or a round trip within [`NEAR_TRIP`]), and it decodes the
+/// server's video (`decodes`). Passthrough relays the host's stream as the host makes it: over a
+/// long round trip a link that can't carry that queues it, and the picture is seconds old before
+/// the hub sees the shortfall ([`crate::degraded`]). The gateway's video is paced to the link
+/// from its first access unit, is a fraction of the bytes on a link where bytes are short, and
+/// a still screen comes exact over it ([`exact`]). On a near link the host's own codecs are
+/// exact always, cost the gateway about half of what its encoder does, and were fewer
+/// bytes for text and for a video in a window (`docs/design/display-and-media.md` §7.3 has the
+/// measures); a near link that falls short of the host's stream goes to V by the deficit rule.
+pub(crate) fn far_link(rdp: bool, egress: Egress, lean: bool, near: bool, decodes: bool) -> bool {
+    rdp && egress == Egress::Passthrough && !lean && !near && decodes
 }
 
 /// Whether a person's open served `egress` may run lean: an rdp open served passthrough whose
@@ -1567,7 +1578,7 @@ pub(crate) struct Spawn {
     /// The egress the `Open` asked for: a vnc opener that asked for passthrough is served V,
     /// and returns to passthrough on a LAN (Tight's JPEG, [`hub_link`]).
     pub(crate) asked: Egress,
-    /// The opener's link was no LAN's at its open ([`far_link`]): a `full` rdp session's opener
+    /// The opener's link wasn't near at its open ([`far_link`]): a `full` rdp session's opener
     /// that asked for passthrough is served V, and returns to passthrough only once its V link
     /// is a LAN's.
     pub(crate) far: bool,
@@ -2124,7 +2135,8 @@ struct Slot {
     /// The egress its last `Open`, `Join` or `Resume` asked for, before what it was served: an
     /// opener that asked for passthrough and is on V returns to it at an `Epoch`.
     asked: Egress,
-    /// Its link was no LAN's at its open (`Spawn::far`): it returns only once its V link is one.
+    /// Its link wasn't near at its open (`Spawn::far`): it returns only once its V link is a
+    /// LAN's.
     far: bool,
     /// Its number in the session, from 1 in the order the hub made its slots:
     /// kept across resumes.
@@ -2509,18 +2521,47 @@ pub(crate) const POSITION_EVERY: Duration = Duration::from_millis(33);
 
 /// `CursorPosition`'s pace: the newest position goes at most once per
 /// [`POSITION_EVERY`], so the last one always arrives.
+///
+/// A viewer isn't told where its own input put the pointer ([`Pace::mover`]): its page draws the
+/// session's pointer only while it doesn't control the session, and each one it was sent while
+/// it dragged was a packet down and, on a link with no round trip to wait out, an acknowledgement
+/// of its own back up (a third of what the browser sent during a drag).
 #[derive(Debug, Default)]
 pub(crate) struct Pace {
     /// The pointer's newest position.
     last: Option<(u16, u16)>,
+    /// The viewer whose own input put it there; `None` when an agent's did.
+    by: Option<String>,
     /// The last position sent, and when.
     sent: Option<((u16, u16), Instant)>,
 }
 
 impl Pace {
-    /// The pointer is at `p`.
-    pub(crate) fn moved(&mut self, p: (u16, u16)) {
+    /// The pointer is at `p`, where viewer `by`'s own input put it (`None`: an agent's).
+    pub(crate) fn moved(&mut self, p: (u16, u16), by: Option<&str>) {
         self.last = Some(p);
+        if self.by.as_deref() != by {
+            // The one who moved it before was told none of its own positions: this one is due
+            // to it even where it is the last one sent (no pointer is at a coordinate over
+            // `MAX_CURSOR_COORD`).
+            if self.by.is_some()
+                && let Some((sent, _)) = &mut self.sent
+            {
+                *sent = (u16::MAX, u16::MAX);
+            }
+            self.by = by.map(str::to_owned);
+        }
+    }
+
+    /// The viewer whose own input put the pointer where it is: the one viewer that isn't sent
+    /// the position, until it stops controlling the session ([`HubTask::lease_changed`]).
+    pub(crate) fn mover(&self) -> Option<&str> {
+        self.by.as_deref()
+    }
+
+    /// The mover controls no longer, and is told the position as every viewer is.
+    pub(crate) fn told(&mut self) {
+        self.by = None;
     }
 
     /// When the newest position is due, if it hasn't gone.
@@ -3804,7 +3845,7 @@ impl HubTask {
                 {
                     asking.answered();
                 }
-                self.input(*message).await;
+                self.input(*message, None).await;
             }
             // A viewer's keys wait behind a paste the DLP webhook is deciding, or one waiting its
             // turn, and not behind a copy.
@@ -4155,12 +4196,13 @@ impl HubTask {
         self.session.stop();
     }
 
-    /// Input for the adapter; a desktop's pointer moves its position for the viewers.
-    async fn input(&mut self, message: ToAdapter) {
+    /// Input for the adapter, viewer `by`'s own or an agent's (`None`); a desktop's pointer moves
+    /// its position for the other viewers.
+    async fn input(&mut self, message: ToAdapter, by: Option<&str>) {
         if self.desktop
             && let ToAdapter::Pointer(p) = &message
         {
-            self.pace.moved((p.x, p.y));
+            self.pace.moved((p.x, p.y), by);
             self.exact_pressed(p.buttons != 0);
         }
         // A key or pointer event from any viewer: no idle moment for a forced Epoch.
@@ -4199,7 +4241,7 @@ impl HubTask {
             return;
         }
         let Some(w) = self.watched.as_mut() else {
-            self.input(message).await;
+            self.input(message, Some(&viewer_id)).await;
             return;
         };
         if !w.lease.holds(&viewer_id) || matches!(message, ToAdapter::Appearance(_)) {
@@ -4211,7 +4253,7 @@ impl HubTask {
             };
             w.lease.touch();
             w.lease.resize_job(job, salsa_ipc::TtySize { cols, rows });
-            self.input(message).await;
+            self.input(message, Some(&viewer_id)).await;
             return;
         }
         use crate::lease::Press;
@@ -4219,7 +4261,7 @@ impl HubTask {
         // The holder is active: their lease doesn't time out yet (watching in depth).
         w.lease.touch();
         if w.held_by.as_deref() != Some(viewer_id.as_str()) {
-            w.held_by = Some(viewer_id);
+            w.held_by = Some(viewer_id.clone());
             w.keys.clear();
             w.buttons = 0;
         }
@@ -4252,7 +4294,7 @@ impl HubTask {
             ToAdapter::Paste { .. } => w.lease.count(Press::Paste),
             _ => {}
         }
-        self.input(message).await;
+        self.input(message, Some(&viewer_id)).await;
     }
 
     /// The lease changed: a holder that lost it has its keys and scancodes released,
@@ -4371,6 +4413,16 @@ impl HubTask {
             )
             .await;
         }
+        // The one whose own input put the pointer where it is, and who controls no longer, draws
+        // the session's pointer from here: it is told where, as it wasn't while it moved it.
+        if let Some(id) = self.pace.mover().map(str::to_owned)
+            && lease.role_of(&id) != Role::Controller
+        {
+            self.pace.told();
+            if self.slots.get(&id).is_some_and(|s| s.conn.is_some()) {
+                self.send_position_to(&id).await;
+            }
+        }
         // A role changed: the list changed.
         self.announce_watchers(None);
         self.hand_over(view.holder.as_deref()).await;
@@ -4399,13 +4451,18 @@ impl HubTask {
         })
     }
 
-    /// Sends every attached viewer the pointer's newest position, now that it is due.
+    /// Sends every attached viewer but the one whose own input put it there the pointer's newest
+    /// position, now that it is due.
     async fn send_position(&mut self) {
         let Some((x, y)) = self.pace.take(Instant::now()) else {
             return;
         };
+        let mover = self.pace.mover().map(str::to_owned);
         let payload = salsa_proto::cursor::CursorMessage::CursorPosition { x, y }.encode();
         for id in self.attached_ids() {
+            if mover.as_deref() == Some(id.as_str()) {
+                continue;
+            }
             let rects_waiting = self
                 .slots
                 .get(&id)

@@ -482,6 +482,70 @@ async fn cursor_position_reaches_viewers_at_most_every_33_ms() {
     assert_eq!(positions(&events), [(99, 198)]);
 }
 
+/// A viewer isn't told where its own input put the pointer: its page draws the session's pointer
+/// only while it doesn't control, and each `CursorPosition` it was sent as it dragged was a packet
+/// down and an acknowledgement back up. Every other viewer is told, the one who moved it too of
+/// where an agent's input put it, and of where it left it once it controls no longer.
+#[tokio::test(start_paused = true)]
+async fn a_viewer_is_not_told_where_its_own_input_put_the_pointer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (agent, mut played) = state.agents.insert_watched_desk("dev", "desk");
+    let hub = played.hub.clone();
+    let (a, mut holder) = join(&hub, Egress::V).await;
+    let (_, mut watcher) = join(&hub, Egress::V).await;
+    agent.lease.take_over("dev", &a.viewer_id).await.unwrap();
+    settle(&hub).await;
+    holder.take();
+    watcher.take();
+
+    // The holder drags: the watcher follows the pointer, and the holder hears nothing of it.
+    for i in 1..=10u16 {
+        from(&hub, &a.viewer_id, pointer(10 * i, 5 * i, 1)).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let _ = played.inputs();
+    }
+    settle(&hub).await;
+    assert_eq!(positions(&holder.take()), []);
+    let seen = positions(&watcher.take());
+    assert_eq!(seen.len(), 10, "{seen:?}");
+    assert_eq!(seen.last(), Some(&(100, 50)));
+
+    // Where an agent's input puts it, everyone is told: the holder too, even of the place it
+    // had put it itself.
+    hub.input(pointer(100, 50, 1)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    settle(&hub).await;
+    assert_eq!(positions(&holder.take()), [(100, 50)]);
+    hub.input(pointer(7, 8, 0)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    settle(&hub).await;
+    assert_eq!(positions(&holder.take()), [(7, 8)]);
+    assert_eq!(positions(&watcher.take()), [(100, 50), (7, 8)]);
+
+    // The holder moves it again and hands back: it draws the session's pointer from here, and
+    // is told where it left it, after the Lease that says it controls no longer.
+    from(&hub, &a.viewer_id, pointer(300, 200, 0)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    settle(&hub).await;
+    assert_eq!(positions(&holder.take()), []);
+    assert_eq!(positions(&watcher.take()), [(300, 200)]);
+    agent.lease.op(Op::HandBack, "dev").await;
+    settle(&hub).await;
+    let events = holder.take();
+    assert_eq!(positions(&events), [(300, 200)]);
+    let lease_at = events.iter().position(|e| lease_of(e).is_some());
+    let told_at = events
+        .iter()
+        .position(|e| !positions(std::slice::from_ref(e)).is_empty());
+    assert!(lease_at.is_some() && lease_at < told_at, "{events:?}");
+    // Once, not at every change of the lease after it.
+    agent.lease.take_over("dev", &a.viewer_id).await.unwrap();
+    settle(&hub).await;
+    assert_eq!(positions(&holder.take()), []);
+    assert_eq!(positions(&watcher.take()), []);
+}
+
 /// The holder's connection drops (its tab closed or reloaded): it keeps its slot, and the lease,
 /// for `--session-linger` (60 s here), a `Resume` keeping both; then its slot goes, which
 /// releases the lease. An agent's desktop never lingers, so nothing else would end the take-over.
