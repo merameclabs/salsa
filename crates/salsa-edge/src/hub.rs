@@ -620,6 +620,13 @@ pub(crate) enum Cmd {
         frame: u64,
         at_us: u64,
     },
+    /// The viewer's `VideoLate{frame, ms}`: the native rung's slot's widens the rung's pace.
+    VideoLate {
+        viewer_id: String,
+        generation: u64,
+        frame: u64,
+        ms: u16,
+    },
     /// A dev endpoint's question; `None` if the session ends first.
     Query {
         query: Query,
@@ -2345,6 +2352,8 @@ struct Video {
     /// Whether the rate control's window held the native rung at the rungs' last update: the
     /// hub then looks again when the window ends by time.
     rate_held: bool,
+    /// The native rung's pace for a viewer that shows its pictures late (`VideoLate`).
+    late: video::Late,
 }
 
 /// A session's main channel: 16 for a desktop, 3 for a terminal.
@@ -3761,6 +3770,12 @@ impl HubTask {
                 frame,
                 at_us,
             } => self.video_received(&viewer_id, generation, frame, at_us),
+            Cmd::VideoLate {
+                viewer_id,
+                generation,
+                frame,
+                ms,
+            } => self.video_late(&viewer_id, generation, frame, ms),
             Cmd::Close {
                 viewer_id,
                 generation,

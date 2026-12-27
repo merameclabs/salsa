@@ -33,6 +33,7 @@
 //!   picture). It is answered at once with the kept still when that shows the screen as it is, or
 //!   is at most [`THUMB_FRESH`] old; else with the next still.
 
+use salsa_ipc::encode::pace;
 use salsa_proto::video::{Still as SwpStill, StillReason, VideoColor};
 
 use super::*;
@@ -98,6 +99,64 @@ pub(super) struct RungState {
     noted: u64,
     /// Its gateway latency, in ms: the last [`MAX_SAMPLES`].
     samples: VecDeque<f64>,
+}
+
+/// A `VideoLate` this soon after the last one counted is not counted: the pictures it speaks of
+/// were made before the pace that one set.
+pub(crate) const LATE_GAP: Duration = Duration::from_millis(150);
+
+/// The native rung's pace for a viewer that shows its pictures late: a decoder, or a page,
+/// that doesn't keep up with the stream says so (`VideoLate`, SWP §6e), and each one counted
+/// widens the least time between the rung's access units ([`salsa_ipc::encode::pace`]), which
+/// `salsa encode` narrows back by itself as time passes without one. Each access unit is still
+/// the newest picture: the pictures between are never made, where before they were made, sent
+/// and decoded in order, each older than the last when it was shown.
+#[derive(Default)]
+pub(super) struct Late {
+    /// The interval `salsa encode` was last told, and when.
+    set: Option<(Duration, Instant)>,
+    /// The `VideoLate`s counted, those not counted, and the last one's lateness.
+    counted: u64,
+    ignored: u64,
+    last_ms: u16,
+}
+
+impl Late {
+    /// The interval in force at `now`, if any.
+    fn in_force(&self, now: Instant) -> Option<Duration> {
+        let (set, at) = self.set?;
+        pace::after(set, now.saturating_duration_since(at))
+    }
+
+    /// A `VideoLate` of `ms` at `now`: the interval to tell `salsa encode`, in ms, unless it
+    /// came within [`LATE_GAP`] of the last one counted.
+    pub(super) fn late(&mut self, ms: u16, now: Instant) -> Option<u16> {
+        self.last_ms = ms;
+        if self.set.is_some_and(|(_, at)| now < at + LATE_GAP) {
+            self.ignored += 1;
+            return None;
+        }
+        self.counted += 1;
+        // In whole ms, as `salsa encode` hears it: both then reckon the same interval.
+        let interval = pace::wider(self.in_force(now)).as_millis() as u16;
+        self.set = Some((Duration::from_millis(interval.into()), now));
+        Some(interval)
+    }
+
+    /// The rung started again: its encoder has no pace.
+    fn forgotten(&mut self) {
+        self.set = None;
+    }
+
+    /// The dev stats' `video.rungs.native.late`.
+    fn json(&self, now: Instant) -> serde_json::Value {
+        serde_json::json!({
+            "counted": self.counted,
+            "ignored": self.ignored,
+            "last_ms": self.last_ms,
+            "interval_ms": self.in_force(now).map(|d| d.as_millis() as u64),
+        })
+    }
 }
 
 impl RungState {
@@ -363,6 +422,9 @@ impl HubTask {
                             if let Some(bps) = rate.report() {
                                 out.push(ToEncode::Rate { rung, bps });
                             }
+                        }
+                        if start && rung == Rung::Native {
+                            self.video.late.forgotten();
                         }
                         if start {
                             r.started = true;
@@ -969,6 +1031,35 @@ impl HubTask {
         }
     }
 
+    /// The viewer's `VideoLate{frame, ms}`: its decoder, or its page, shows the stream's
+    /// pictures late. The native rung's slot's, while its page is visible and the frame is one
+    /// the session has made, widens the rung's pace ([`Late`]), and `salsa encode` hears the
+    /// interval. Anyone else's is ignored: the watch rung is shared, and a hidden page shows
+    /// nothing.
+    pub(super) fn video_late(&mut self, id: &str, generation: u64, frame: u64, ms: u16) {
+        if !self.attached_as(id, generation) {
+            return;
+        }
+        let slot = &self.slots[id];
+        if self.rung_of(slot) != Some(Rung::Native)
+            || slot.visibility != Visibility::Visible
+            || frame > self.video.last_frame
+            || !self.video.rungs[Rung::Native.index()].started
+        {
+            return;
+        }
+        let Some(interval_ms) = self.video.late.late(ms, Instant::now()) else {
+            return;
+        };
+        tracing::debug!(frame, ms, interval_ms, "the native rung's viewer is late");
+        if let Some(display) = self.session.display.as_ref() {
+            display.encode(ToEncode::Pace {
+                rung: Rung::Native,
+                interval_ms,
+            });
+        }
+    }
+
     /// Routes one of `salsa encode`'s messages to the slots on its rung, after checking it.
     /// The error is a display failure's detail.
     pub(super) async fn route_video(&mut self, m: FromEncode) -> Result<(), String> {
@@ -1366,6 +1457,8 @@ impl HubTask {
                     }),
                     Rung::Watch => None,
                 },
+                // The native rung's pace for a viewer that shows its pictures late.
+                "late": (rung == Rung::Native).then(|| self.video.late.json(Instant::now())),
                 // The watch rung's bits a second over the last second: of the base layer, then
                 // with the middle one, then of every layer (null on the native rung).
                 "layers_bps": (rung == Rung::Watch)
