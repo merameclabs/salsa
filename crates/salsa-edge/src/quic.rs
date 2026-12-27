@@ -74,6 +74,16 @@ const REFUSAL_LINGER: Duration = Duration::from_millis(500);
 /// above quinn's. At 64 thousand a 5 Mbit/s lossy link's RDP desktop was later too.
 pub(crate) const INITIAL_WINDOW: u64 = 32_000;
 
+/// The round trip a connection is taken to have until it has measured one. The handshake's
+/// retransmission timer is three times it, and nothing but that timer sends the edge's first
+/// flight (its ServerHello and certificate) again when the link loses it: a browser that sends
+/// its Initial again gets an acknowledgement, not the flight. quinn's own 333 ms made that a
+/// second: through a link of 40 ms that loses 2 % of its packets each way, 2 of 150 WebTransport
+/// handshakes stood 1.2 s where the others took 0.08 to 0.2, and WSS had long won their races.
+/// At 100 ms (Chromium's own start) the flight goes again after 300 ms. On a path slower than
+/// that, one flight is sent twice.
+pub(crate) const INITIAL_RTT: Duration = Duration::from_millis(100);
+
 /// The QUIC transport's settings. What isn't set here is quinn's default.
 const MAX_IDLE: Duration = Duration::from_secs(10);
 const SEND_WINDOW: u64 = 262_144;
@@ -215,6 +225,7 @@ impl Pace {
 
 /// quinn's transport settings for every connection.
 /// - Cubic, which quinn paces, from [`INITIAL_WINDOW`].
+/// - A first round trip taken to be [`INITIAL_RTT`].
 /// - SWP's heartbeat decides liveness: the idle timeout is the net under it, and no keep-alive.
 /// - The send window bounds what queues behind a slow link before the hub hears of it.
 /// - The receive window is the most a client can make the edge buffer for one connection: the
@@ -227,6 +238,7 @@ fn transport() -> Arc<quinn::TransportConfig> {
     cubic.initial_window(INITIAL_WINDOW);
     transport
         .congestion_controller_factory(Arc::new(cubic))
+        .initial_rtt(INITIAL_RTT)
         .max_idle_timeout(Some(
             MAX_IDLE
                 .try_into()
@@ -587,7 +599,19 @@ async fn connection(incoming: quinn::Incoming, state: AppState, slot: Slot) {
         // later once the client's Finished has come: a browser sends its session request only
         // after it has read them. Nothing the client sends is read any sooner (the edge takes
         // no 0-RTT data), and the SETTINGS say nothing that needs the client proven.
-        let connecting = incoming.accept().map_err(|e| e.to_string())?;
+        //
+        // They are written once the ClientHello is whole, and not before: a browser's is two
+        // datagrams (its post-quantum key share is 1.2 kB), and a connection taken at the first
+        // of them knows no stream limit of its client's yet. A stream asked for then waits, and
+        // quinn wakes it only when the handshake is over, a round trip after the flight the
+        // SETTINGS should have gone with. That was every connection whose two datagrams the
+        // edge read apart: half of them through a link with 4 ms of jitter (3 round trips to a
+        // session, not 2).
+        let mut connecting = incoming.accept().map_err(|e| e.to_string())?;
+        connecting
+            .handshake_data()
+            .await
+            .map_err(|e| e.to_string())?;
         let conn = match connecting.into_0rtt() {
             Ok((conn, _handshake)) => conn,
             Err(connecting) => connecting.await.map_err(|e| e.to_string())?,
