@@ -76,6 +76,8 @@ jobs:
     timeout-minutes: 300
     permissions:
       contents: read
+    outputs:
+      saturated: ${{ steps.machine.outputs.saturated }}
     env:
       QUICK: ${{ github.event_name == 'pull_request' }}
     steps:
@@ -167,6 +169,20 @@ jobs:
 
       # The tables, from the results: the two blocks as files, which `publish` puts in place
       # without running anything of the repository's.
+      # A runner that had no CPU left for a tenth of the run measured its own scheduler
+      # (bench/report.py's `saturated`): the run's results and videos are kept as artifacts, and
+      # `publish` puts none of them in the repository. A hosted runner has few cores, shared.
+      - name: The machine kept up
+        id: machine
+        run: |
+          if python3 -I bench/report.py machine "$RUNNER_TEMP/results/latest.json"; then
+            echo "saturated=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "saturated=true" >>"$GITHUB_OUTPUT"
+            echo "::warning::the runner's CPU was the limit of this run: its results are in the artifacts and aren't published"
+            echo "**Not published:** the runner's CPU was the limit of this run (bench/report.py, \`saturated\`)." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Render the report
         run: |
           cp "$RUNNER_TEMP/results/latest.json" bench/results/latest.json
@@ -217,7 +233,7 @@ jobs:
 
   publish:
     needs: measure
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.measure.outputs.saturated != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

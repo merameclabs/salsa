@@ -404,6 +404,11 @@ spreads don't overlap. Otherwise the row is level. The check `bench.report` fail
 block in `docs/reports/bench.md` (or `README.md`'s, once it has one) isn't what
 `bench/results/latest.json` renders.
 
+**A run whose machine was its limit** is one rule too (`report.py`, `saturated`): 90 % or more of
+the CPU busy at the 90th percentile of the samples taken every 5 s. `report.py machine FILE` says
+which it was (exit 3 when it was the limit), the page of such a run says so, and the workflow
+keeps its results as artifacts and publishes none of them.
+
 ## The videos
 
 `bench/run video` records the same scene in each product, one after the other on the same link

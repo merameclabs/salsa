@@ -203,6 +203,19 @@ class Text(unittest.TestCase):
         self.assertIn("Run `2026-01-01T00:00:00Z` (quick):", report.run_line({**results(), "mode": "quick"}))
 
 
+class Machine(unittest.TestCase):
+    def test_a_machine_with_no_cpu_left_at_p90_was_the_runs_limit(self):
+        data = results()
+        self.assertFalse(report.saturated(data))
+        self.assertNotIn("The machine was the limit", report.render_page(data))
+        data["load"]["cpu_busy_p90_pct"] = 89.9
+        self.assertFalse(report.saturated(data))
+        data["load"]["cpu_busy_p90_pct"] = 90.0
+        self.assertTrue(report.saturated(data))
+        self.assertIn("**The machine was the limit of this run:** 90 % busy at p90", report.render_page(data))
+        self.assertFalse(report.saturated({}))
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -119,34 +119,34 @@ numbers are those of the run it names. Where Guacamole leads, the
 [full report](docs/reports/bench.md) lists every row.
 
 <!-- bench:begin -->
-Run `2026-12-27T01:15:02Z`: Salsa `salsa 0.2.0` at `e6fdec91d2dc`; Guacamole (docker mode: guacd guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f, guacamole guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40, nginx 1.30.6); chromium 158.0.8127.88 (chrome), headless; 2 cores, x86_64, Linux 7.0.0-1020-azure.
+Run `2026-12-26T22:29:31Z`: Salsa `salsa 0.2.0` at `9ec94baa2585`; Guacamole (docker mode: guacd guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f, guacamole guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40, nginx 1.30.6); chromium 158.0.8127.88 (chrome), headless; 2 cores, x86_64, Linux 7.0.0-1018-aws.
 
 Each cell is Salsa / Guacamole, the medians, the leader's in bold.
 
 | Indicator | Profile | SSH | VNC | RDP | Over all profiles |
 |---|---|---|---|---|---|
-| First picture, web client cached, ms | broadband | 587 / **465** | 464 / **412** | **865** / 2970 | Salsa 11, level 0, Guacamole 7 |
-| First picture, empty cache, ms | mobile | **3632** / 9012 | **3502** / 6475 | **3494** / 15053 | Salsa 4, level 1, Guacamole 1 |
-| Key to picture, ms | broadband | 36.6 / **34.5** | **45.4** / 62.9 | **48** / 62.7 | Salsa 17, level 0, Guacamole 1 |
-| Bandwidth down, idle, kbit/s | broadband | **0.767** / 3.59 | **0.995** / 1.93 | **0.823** / 1.92 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, typing, kbit/s | broadband | **27.1** / 32.5 | **33.2** / 42.2 | **33.4** / 35.3 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, scrolling text, kbit/s | broadband | **49.3** / 99.3 | **281** / 1201 | **256** / 905 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, a window dragged, kbit/s | broadband | – | **200** / 531 | **163** / 396 | Salsa 3, level 0, Guacamole 1 |
-| Bandwidth down, video in a window, kbit/s | broadband | – | **1527** / 8715 | **1382** / 8598 | Salsa 4, level 0, Guacamole 0 |
-| Motion: distinct frames shown, fps | broadband | – | 18 / **19** | **18** / 16.5 | Salsa 10, level 0, Guacamole 2 |
-| Motion: age of the frame shown, less the target's own delay, ms | broadband | – | 338 / **181** | 292 / 305 | Salsa 5, level 2, Guacamole 5 |
-| Settled picture against the target's, PSNR, dB | constrained | – | **60.7** / 28.2 | **60.7** / 51.8 | Salsa 4, level 0, Guacamole 0 |
-| Time to sharp (45 dB) after motion stops, ms | constrained | – | – | 1027 / **415** | Salsa 0, level 0, Guacamole 1 |
-| Back after a 5 s outage, ms | broadband | – | **1926** / 4718 | – | Salsa 1, level 0, Guacamole 0 |
-| Back after a 20 s outage, ms | broadband | **14290** / 18112 | **12997** / 17672 | – | Salsa 2, level 0, Guacamole 0 |
-| Server: memory, one session open, MB | lan | **94.5** / 265 | **160** / 250 | **128** / 261 | Salsa 3, level 0, Guacamole 0 |
-| Server CPU, video in a window, % of a core | broadband | – | **80.4** / 86.4 | **89.9** / 95.6 | Salsa 4, level 0, Guacamole 0 |
-| Browser CPU, video in a window, % of a core | broadband | – | 87.9 / **71.4** | 72.1 / **62.8** | Salsa 0, level 1, Guacamole 3 |
-| Web client's code as sent (JS, WASM, CSS), kB | lan | **298** / 1398 | **295** / 1398 | **274** / 1398 | Salsa 6, level 0, Guacamole 0 |
-| Server: start to first HTTPS 200, ms | lan | **46.1** / 6586 |  |  | Salsa 1, level 0, Guacamole 0 |
+| First picture, web client cached, ms | broadband | 291 / 294 | 304 / **274** | **498** / 2716 | Salsa 13, level 2, Guacamole 3 |
+| First picture, empty cache, ms | mobile | **3111** / 7084 | **3280** / 10174 | **3613** / 11306 | Salsa 4, level 2, Guacamole 0 |
+| Key to picture, ms | broadband | **32.6** / 37.7 | **44.1** / 57.9 | **44.7** / 58.1 | Salsa 16, level 2, Guacamole 0 |
+| Bandwidth down, idle, kbit/s | broadband | **0.826** / 3.61 | **0.902** / 1.91 | **0.85** / 1.95 | Salsa 6, level 0, Guacamole 0 |
+| Bandwidth down, typing, kbit/s | broadband | **28.3** / 31.6 | **34.3** / 42.7 | **33.3** / 35.2 | Salsa 6, level 0, Guacamole 0 |
+| Bandwidth down, scrolling text, kbit/s | broadband | **54.6** / 122 | **259** / 1613 | **193** / 928 | Salsa 6, level 0, Guacamole 0 |
+| Bandwidth down, a window dragged, kbit/s | broadband | – | **189** / 652 | **250** / 449 | Salsa 3, level 0, Guacamole 1 |
+| Bandwidth down, video in a window, kbit/s | broadband | – | **1916** / 14813 | **1600** / 12031 | Salsa 4, level 0, Guacamole 0 |
+| Motion: distinct frames shown, fps | broadband | – | 30 / 29.5 | 25 / 25 | Salsa 7, level 5, Guacamole 0 |
+| Motion: age of the frame shown, less the target's own delay, ms | broadband | – | **61** / 85 | **78** / 99 | Salsa 12, level 0, Guacamole 0 |
+| Settled picture against the target's, PSNR, dB | constrained | – | **60.7** / 56.6 | **60.7** / 52.7 | Salsa 4, level 0, Guacamole 0 |
+| Time to sharp (45 dB) after motion stops, ms | constrained | – | 1120 / **325** | **830** / 4236 | Salsa 1, level 0, Guacamole 1 |
+| Back after a 5 s outage, ms | broadband | – | **1960** / 3504 | – | Salsa 1, level 0, Guacamole 0 |
+| Back after a 20 s outage, ms | broadband | **13121** / 17868 | **13120** / 17543 | – | Salsa 2, level 0, Guacamole 0 |
+| Server: memory, one session open, MB | lan | **96.8** / 293 | **169** / 278 | **131** / 294 | Salsa 3, level 0, Guacamole 0 |
+| Server CPU, video in a window, % of a core | broadband | – | **49.8** / 79 | **58.4** / 67.5 | Salsa 4, level 0, Guacamole 0 |
+| Browser CPU, video in a window, % of a core | broadband | – | **60.1** / 65.3 | 51.6 / 51.3 | Salsa 3, level 1, Guacamole 0 |
+| Web client's code as sent (JS, WASM, CSS), kB | lan | **298** / 1398 | **274** / 1398 | **274** / 1398 | Salsa 6, level 0, Guacamole 0 |
+| Server: start to first HTTPS 200, ms | lan | **25.6** / 3493 |  |  | Salsa 1, level 0, Guacamole 0 |
 | Server: installed size, MB | lan | **221** / 924 |  |  | Salsa 1, level 0, Guacamole 0 |
 
-**Salsa leads 187, level 10, Guacamole leads 25, of 222 rows.** Every row, every profile, and each row where Guacamole leads: [docs/reports/bench.md](docs/reports/bench.md).
+**Salsa leads 193, level 20, Guacamole leads 10, of 223 rows.** Every row, every profile, and each row where Guacamole leads: [docs/reports/bench.md](docs/reports/bench.md).
 
 The same scene in both, recorded one after the other on the same link and shown side by side at its true speed, Salsa on the left (each picture links to the whole video; the other profiles are in the report):
 

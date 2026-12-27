@@ -389,6 +389,18 @@ def failures_table(data: dict) -> list[str]:
     return out
 
 
+# A machine that had no CPU left for a tenth of the run or more: its numbers are of its
+# scheduler, whichever product they favour.
+SATURATED_P90_PCT = 90.0
+
+
+def saturated(data: dict) -> bool:
+    """Whether the run's machine was the limit: every core busy, or nearly, at the 90th
+    percentile of the run's samples of it."""
+    p90 = data.get("load", {}).get("cpu_busy_p90_pct")
+    return isinstance(p90, (int, float)) and p90 >= SATURATED_P90_PCT
+
+
 def render_page(data: dict) -> str:
     """docs/reports/bench.md's block: everything."""
     rows = data["rows"]
@@ -423,6 +435,10 @@ def render_page(data: dict) -> str:
         f"{num(load.get('load1_max'))} at most, sampled every 5 s (n={load.get('n', 0)}). "
         f"The run took {num((data.get('elapsed_s') or 0) / 60)} min.",
     ]
+    if saturated(data):
+        out += ["", f"**The machine was the limit of this run:** {num(load.get('cpu_busy_p90_pct'))} % busy at p90 is "
+                f"{num(SATURATED_P90_PCT)} % or more, so its numbers say how the machine shared its cores, not how the "
+                "products differ. The bench workflow publishes no such run."]
     if data.get("notes"):
         out += ["", "## Notes from the run", "", *[f"- {n}" for n in data["notes"]]]
     return "\n".join(out)
@@ -493,7 +509,7 @@ def check(data: dict) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] not in ("render", "write", "check"):
+    if not argv or argv[0] not in ("render", "write", "check", "machine"):
         print(__doc__, file=sys.stderr)
         return 2
     path = Path(argv[1]) if len(argv) > 1 else RESULTS
@@ -501,6 +517,13 @@ def main(argv: list[str] | None = None) -> int:
         data = load(path)
         if argv[0] == "render":
             print(render_page(data))
+        elif argv[0] == "machine":
+            load_ = data.get("load", {})
+            said = f"{num(load_.get('cpu_busy_p90_pct'))} % of the machine's CPU busy at p90 ({data.get('machine', {}).get('cores', '?')} cores)"
+            if saturated(data):
+                print(f"report: {said}: the machine was the limit of this run ({num(SATURATED_P90_PCT)} % or more)", file=sys.stderr)
+                return 3
+            print(f"report: {said}: the machine kept up")
         elif argv[0] == "write":
             for name in write(data):
                 print(f"report: wrote {name}")
