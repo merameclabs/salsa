@@ -146,14 +146,15 @@ async fn live_views_are_held_while_a_person_holds_the_lease() {
             .any(|e| matches!(e, ConnEvent::Watchers(w) if w.count == 4)),
         "{l_events:?}"
     );
-    // The person's own watcher isn't held: the frames and the pointer's positions.
+    // The person's own watcher isn't held: the frames go on. (Where its own input put the
+    // pointer it isn't told: `a_viewer_is_not_told_where_its_own_input_put_the_pointer`.)
     let p_events = pc.take();
     let frames = v_of(&p_events);
     assert!(
         frames.contains(&V::Frame(3, false)) && frames.contains(&V::Frame(4, true)),
         "{frames:?}"
     );
-    assert!(positions(&p_events).contains(&(500, 300)), "{p_events:?}");
+    assert_eq!(positions(&p_events), [], "{p_events:?}");
 
     // The held slots are away for the rungs: with the person's watcher on stills and the live
     // views the V slots, the watch rung would have none.

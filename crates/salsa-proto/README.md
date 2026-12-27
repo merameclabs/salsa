@@ -692,9 +692,11 @@ server sends those as (0, 0, 0, 0). A client that can't invert shows the pixel c
 draws a shape with one over the desktop (design/display-and-media.md §9).
 
 `CursorPosition` is where the pointer is, in desktop pixels, after a pointer input that
-moved it, whoever drove it. The server sends it to every attached viewer at most once per 33 ms
-per session (the newest position, so the last one always arrives), and the last one to a viewer
-that attaches, after the last `CursorShape`. One kind of viewer is the exception: an agent's
+moved it, whoever drove it. The server sends it to every attached viewer but the one whose own
+input moved it there, at most once per 33 ms per session (the newest position, so the last one
+always arrives), and the last one to a viewer that attaches, after the last `CursorShape`. The
+viewer whose input moved it knows where its pointer is and draws no other while it controls:
+it is sent the position once it controls no longer (after the `Lease` that says so). One kind of viewer is the exception: an agent's
 live view gets no cursor message while a person holds the session's lease, and the last shape
 and position when the hold ends (§7a, "The hold"). A coordinate over 8191 is `invalid_value`. A client
 draws it only while it doesn't control the session.
