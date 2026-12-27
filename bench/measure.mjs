@@ -46,7 +46,15 @@ const blockRuns = ['input', 'workloads', 'motion', 'clarity'].some((part) => !sk
 /** What Salsa's app remembers of WebTransport here: the edges where it lost a race, which get
  * WSS alone for an hour (the app's `transport-memory.ts`). */
 const MEMORY_KEY = 'salsa.transport.webtransport-lost';
-const remembered = (page) => page.evaluate((key) => localStorage.getItem(key), MEMORY_KEY).catch(() => null);
+const remembered = (page) => page.evaluate((key) => {
+  // The app keeps an object of edges there, and `{}` once a race was won: only an edge in it is
+  // a loss remembered.
+  try {
+    return Object.keys(JSON.parse(localStorage.getItem(key) ?? '{}')).length > 0;
+  } catch {
+    return false;
+  }
+}, MEMORY_KEY).catch(() => false);
 
 /** A profile is another network: what the app learned of WebTransport on the last one (or
  * under an outage the rig made) isn't true of it, as a person's browser on that network would
