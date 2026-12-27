@@ -273,6 +273,8 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   readonly #paints: TerminalPaint[] = [];
   /** A diff was written into the emulator since the last animation frame: the next one draws it. */
   #diffUnpainted = false;
+  /** Every row is to be drawn in the next frame (`#repaint`). */
+  #repaintDue = false;
   /** What the program asked for, from the last `Modes`. */
   #modes: ModesState = { mouse: 0, focus: false, alt_scroll: false, releases: false };
   /** The look last sent to the worker. */
@@ -997,10 +999,15 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     if (frameStarts.length > 120) frameStarts.shift();
     // The drawing, and whether it drew anything: one read of the screen for both.
     const nonBlank = this.#oneRead(() => {
-      this.#draw?.();
+      const t = this.#term;
+      if (this.#repaintDue && t !== null) {
+        this.#repaintDue = false;
+        repaint(t);
+      } else {
+        this.#draw?.();
+      }
       if (!this.#diffUnpainted) return null;
       this.#diffUnpainted = false;
-      const t = this.#term;
       const wasm = t?.wasmTerm;
       return t !== null && wasm !== undefined && hasNonBlankCell(viewportCells(wasm), t.cols * t.rows);
     });
@@ -1331,7 +1338,41 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#recolor.set(this.#built, [...c, ...this.#theme.slice(3)]);
     renderer.setTheme({ ...ghosttyTheme(this.#theme), foreground: css(c[0]), background: css(c[1]), cursor: css(c[2]) });
     this.container.style.background = css(c[1]);
-    repaint(t);
+    this.#repaint(t);
+  }
+
+  /** Every row is drawn again: in the next frame, where the session's frames draw the terminal
+   * (they show nothing sooner), else now. */
+  #repaint(t: Terminal): void {
+    if (this.#draw === null || this.link === null) {
+      repaint(t);
+      return;
+    }
+    this.#repaintDue = true;
+    this.link.wake();
+  }
+
+  /** A diff's new size. ghostty-web's `resize` ends by drawing every row, of a screen the
+   * diff's own cells are still to be written to: where the session's frames draw the terminal,
+   * that picture is never shown, and the frame draws every row instead. (A session's first diff
+   * resized, repainted for its colours and was then drawn: three whole screens for one picture,
+   * 14 ms each on the reference machine, on the page's thread, ahead of its first picture.) */
+  #resize(t: Terminal, cols: number, rows: number): void {
+    const renderer = t.renderer;
+    if (this.#draw === null || this.link === null || renderer === undefined) {
+      t.resize(cols, rows);
+      return;
+    }
+    const own = Object.hasOwn(renderer, 'render');
+    const render = renderer.render;
+    renderer.render = () => {};
+    try {
+      t.resize(cols, rows);
+    } finally {
+      if (own) renderer.render = render;
+      else delete (renderer as { render?: unknown }).render;
+    }
+    this.#repaint(t);
   }
 
   /** The emulator threw on a diff: replace it with a new one at the diff's size, on a new
@@ -1361,7 +1402,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     const wasAlt = t.wasmTerm?.isAlternateScreen() ?? false;
     const still = d.still === true;
     // A new geometry epoch: resize, then the full diff repaints.
-    if (resized) t.resize(d.cols, d.rows);
+    if (resized) this.#resize(t, d.cols, d.rows);
     view.epoch = d.epoch;
     try {
       if (this.#failNextWrite) {
