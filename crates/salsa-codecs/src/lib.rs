@@ -69,6 +69,15 @@ impl Unpack {
     }
 }
 
+/// A `Screen`'s picture (README §6c): the `width` × `height` surface as RGBA, from its tiles
+/// (`tiles`: each one's x, y, width, height and its bytes of `data`, where their zstd frames
+/// follow one another). An error for a tile outside the surface, one that isn't exactly its
+/// rect's pixels, or data that isn't exactly the tiles'.
+#[wasm_bindgen]
+pub fn screen(width: u16, height: u16, tiles: &[u32], data: &[u8]) -> Result<Vec<u8>, JsError> {
+    unpack::screen(width.into(), height.into(), tiles, data).map_err(js)
+}
+
 /// A Progressive payload as `parts` payloads, part k keeping every block but only the tiles of
 /// the REGION blocks whose (x_idx + y_idx) % parts is k: each a u32 LE length, then the bytes.
 /// parts is 1–8.

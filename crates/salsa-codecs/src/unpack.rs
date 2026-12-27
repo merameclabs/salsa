@@ -503,34 +503,90 @@ impl Unpack {
             if self.ended {
                 return Err(bad("a zstd stream that goes on past its end"));
             }
-            let header = from.le(3)?;
-            let size = header >> 3;
-            if size > BLOCK_MAX {
-                return Err(bad("a zstd block over its size"));
-            }
-            match (header >> 1) & 3 {
-                0 => self.out.extend_from_slice(from.take(size)?),
-                1 => {
-                    let byte = from.byte()? as u8;
-                    self.out.resize(self.out.len() + size, byte);
-                }
-                2 => self.block(from.take(size)?)?,
-                _ => return Err(bad("a zstd block of no kind")),
-            }
+            self.next_block(&mut from)?;
             if self.out.len() - start > max {
                 return Err(bad("a Packed message over its size"));
-            }
-            if header & 1 == 1 {
-                self.ended = true;
-                if self.checksum {
-                    from.take(4)?;
-                }
             }
         }
         if self.out.len() == start {
             return Err(bad("a Packed message that isn't a whole message"));
         }
         Ok(self.out[start..].to_vec())
+    }
+
+    /// The frame's next block, of any kind, and after its last one the checksum, if it has one.
+    fn next_block(&mut self, from: &mut In<'_>) -> Res<()> {
+        let header = from.le(3)?;
+        let size = header >> 3;
+        if size > BLOCK_MAX {
+            return Err(bad("a zstd block over its size"));
+        }
+        match (header >> 1) & 3 {
+            0 => self.out.extend_from_slice(from.take(size)?),
+            1 => {
+                let byte = from.byte()? as u8;
+                self.out.resize(self.out.len() + size, byte);
+            }
+            2 => self.block(from.take(size)?)?,
+            _ => return Err(bad("a zstd block of no kind")),
+        }
+        if header & 1 == 1 {
+            self.ended = true;
+            if self.checksum {
+                from.take(4)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A whole frame's content, where `data` is exactly one frame that states its content's
+    /// size, `size`, and gives exactly that: a zstd-raw tile's pixels (README §6b), which the
+    /// adapter makes with no window descriptor (a single segment) or with one no larger than
+    /// the content (or [`MAX_WINDOW`]). Nothing larger than `size` is ever held.
+    pub fn frame(data: &[u8], size: usize) -> Res<Vec<u8>> {
+        // One word for every way a frame isn't its tile's: the page draws none of it.
+        let other = || bad("a tile that isn't a zstd frame of its pixels");
+        let mut frame = Self::new();
+        let mut from = In { data, pos: 0 };
+        let magic = from.le(4)?;
+        let descriptor = from.byte()?;
+        let single = descriptor & 0x20 != 0;
+        let window = if single { 0 } else { from.byte()? };
+        // The content's size, in 1, 2, 4 or 8 bytes (a single segment's alone in 1).
+        let stated = match (descriptor >> 6, single) {
+            (0, false) => return Err(other()),
+            (0, true) => from.byte()?,
+            (1, _) => from.le(2)? + 256,
+            (2, _) => from.le(4)?,
+            _ => from.le(4)? | from.le(4)?.saturating_mul(usize::MAX),
+        };
+        // A window descriptor's window, at most 1.875 MiB by its exponent; the reserved bit,
+        // a dictionary.
+        let base = 1usize << (10 + (window >> 3).min(11));
+        let window = if single {
+            size
+        } else {
+            base + base / 8 * (window & 7)
+        };
+        if magic != MAGIC
+            || descriptor & 0x0B != 0
+            || stated != size
+            || window > size.max(MAX_WINDOW)
+        {
+            return Err(other());
+        }
+        // A match reaches back no further than the content so far, whatever the window.
+        frame.window = window.max(1);
+        frame.checksum = descriptor & 4 != 0;
+        frame.offsets = [1, 4, 8];
+        frame.out.reserve_exact(size);
+        while !frame.ended && frame.out.len() <= size {
+            frame.next_block(&mut from)?;
+        }
+        if !frame.ended || from.pos != data.len() || frame.out.len() != size {
+            return Err(other());
+        }
+        Ok(frame.out)
     }
 
     /// The frame's header: a window descriptor, no dictionary.
@@ -768,3 +824,36 @@ impl Unpack {
         Ok(())
     }
 }
+
+/// A `Screen`'s picture (README §6c): the `width` × `height` surface, rows top to bottom, each
+/// pixel R, G, B, A, from its tiles. `tiles` is each one's x, y, width, height and how many of
+/// `data`'s bytes are its zstd frame, in `data`'s order. Every tile is inside the surface and
+/// gives exactly its rect's pixels, and `data` is exactly the tiles' frames, or it is an error:
+/// nothing is drawn of a picture that isn't whole. What no tile covers stays zero.
+pub fn screen(width: usize, height: usize, tiles: &[u32], data: &[u8]) -> Res<Vec<u8>> {
+    let other = || bad("a screen that isn't its tiles");
+    let (fives, rest) = tiles.as_chunks::<5>();
+    if !rest.is_empty() || width == 0 || height == 0 || width > SIDE_MAX || height > SIDE_MAX {
+        return Err(other());
+    }
+    let mut out = vec![0u8; width * height * 4];
+    let mut from = In { data, pos: 0 };
+    for tile in fives {
+        let [x, y, w, h, bytes] = tile.map(|v| v as usize);
+        if w == 0 || h == 0 || x + w > width || y + h > height {
+            return Err(other());
+        }
+        let pixels = Unpack::frame(from.take(bytes)?, w * h * 4)?;
+        for (row, line) in pixels.chunks_exact(w * 4).enumerate() {
+            let at = ((y + row) * width + x) * 4;
+            out[at..at + w * 4].copy_from_slice(line);
+        }
+    }
+    if from.pos != data.len() {
+        return Err(other());
+    }
+    Ok(out)
+}
+
+/// The largest side of a surface (README §6b).
+const SIDE_MAX: usize = 8192;

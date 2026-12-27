@@ -288,3 +288,122 @@ fn a_message_over_its_size_a_cut_block_and_a_frame_of_another_kind_are_refused()
         "a zstd stream that goes on past its end"
     );
 }
+
+/// The adapter's side of a zstd-raw tile (`salsa-adapter`'s `translate.rs`): one frame of the
+/// tile's pixels, with its content's size.
+fn tile_frame(pixels: &[u8], level: i32) -> Vec<u8> {
+    let mut zstd = zstd::bulk::Compressor::new(level).unwrap();
+    zstd.include_contentsize(true).unwrap();
+    zstd.compress(pixels).unwrap()
+}
+
+/// A whole frame gives back its content, of every kind and size from a pixel's to a tile's
+/// and past a block's, as the bulk compressor makes it (a single segment) and with a window
+/// descriptor and a checksum, as the streaming one does.
+#[test]
+fn a_whole_frame_comes_back_as_it_went_in() {
+    let mut random = Random(0x5eed);
+    for kind in KINDS {
+        for size in [4, 255, 256, 257, 4096, 65_535, 65_536, 262_144, 300_000] {
+            let content = message(kind, size, &mut random, &[]);
+            for level in [1, 3] {
+                let frame = tile_frame(&content, level);
+                assert!(
+                    Unpack::frame(&frame, size).is_ok_and(|out| out == content),
+                    "{kind}, {size} bytes, level {level}"
+                );
+            }
+            // With a window descriptor and a checksum.
+            let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), 3).unwrap();
+            encoder.set_pledged_src_size(Some(size as u64)).unwrap();
+            encoder.include_contentsize(true).unwrap();
+            encoder.include_checksum(true).unwrap();
+            encoder.write_all(&content).unwrap();
+            let frame = encoder.finish().unwrap();
+            assert!(
+                Unpack::frame(&frame, size).is_ok_and(|out| out == content),
+                "{kind}, {size} bytes, streamed"
+            );
+        }
+    }
+}
+
+/// A frame of another size than was asked for, one that doesn't say its size, one cut short or
+/// with bytes after it, and any spoiled byte: refused, or other bytes of the same length, and
+/// never a panic or more than the size asked for.
+#[test]
+fn a_frame_that_is_not_exactly_its_content_is_refused() {
+    let mut random = Random(7);
+    const SIZE: usize = 6000;
+    let content = message("tiles", SIZE, &mut random, &[]);
+    let frame = tile_frame(&content, 1);
+    assert!(Unpack::frame(&frame, SIZE).is_ok());
+    assert!(Unpack::frame(&frame, SIZE - 1).is_err());
+    assert!(Unpack::frame(&frame, SIZE + 1).is_err());
+    assert!(Unpack::frame(&frame[..frame.len() - 1], SIZE).is_err());
+    assert!(Unpack::frame(&[frame.clone(), vec![0]].concat(), SIZE).is_err());
+    assert!(Unpack::frame(&[], 0).is_err());
+    // A stream's frame states no size.
+    let unsized_frame = Packer::edge().pack(&content);
+    assert!(Unpack::frame(&unsized_frame, SIZE).is_err());
+    for at in 0..frame.len() {
+        for bit in [1u8, 0x80] {
+            let mut spoiled = frame.clone();
+            spoiled[at] ^= bit;
+            if let Ok(out) = Unpack::frame(&spoiled, SIZE) {
+                assert_eq!(out.len(), SIZE, "byte {at}");
+            }
+        }
+    }
+}
+
+/// A `Screen`'s tiles land where they say, each its rect's pixels, and what no tile covers
+/// stays zero; a tile outside the surface, one that isn't its rect's pixels, tiles that aren't
+/// fives and data that isn't exactly the tiles' are refused.
+#[test]
+fn a_screen_is_its_tiles_each_in_its_place() {
+    use salsa_codecs::unpack::screen;
+    let (width, height) = (6usize, 4usize);
+    let pixels = |w: usize, h: usize, v: u8| -> Vec<u8> {
+        (0..w * h * 4).map(|i| v.wrapping_add(i as u8)).collect()
+    };
+    // Left 4 × 4, and the right 2 × 2 of the top.
+    let (left, right) = (pixels(4, 4, 10), pixels(2, 2, 200));
+    let (a, b) = (tile_frame(&left, 1), tile_frame(&right, 1));
+    let tiles = [0, 0, 4, 4, a.len() as u32, 4, 0, 2, 2, b.len() as u32];
+    let data = [a.clone(), b.clone()].concat();
+    let out = screen(width, height, &tiles, &data).expect("whole");
+    assert_eq!(out.len(), width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let got = &out[(y * width + x) * 4..][..4];
+            let want: &[u8] = if x < 4 {
+                &left[(y * 4 + x) * 4..][..4]
+            } else if y < 2 {
+                &right[(y * 2 + x - 4) * 4..][..4]
+            } else {
+                &[0; 4]
+            };
+            assert_eq!(got, want, "({x}, {y})");
+        }
+    }
+    let with = |change: &dyn Fn(&mut Vec<u32>, &mut Vec<u8>)| {
+        let (mut tiles, mut data) = (tiles.to_vec(), data.clone());
+        change(&mut tiles, &mut data);
+        screen(width, height, &tiles, &data)
+    };
+    assert!(with(&|t, _| t[5] = 5).is_err(), "outside the surface");
+    assert!(
+        with(&|t, _| t[7] = 3).is_err(),
+        "another rect than its pixels'"
+    );
+    assert!(with(&|t, _| t[2] = 0).is_err(), "no width");
+    assert!(with(&|t, _| t.truncate(9)).is_err(), "not fives");
+    assert!(with(&|_, d| d.push(0)).is_err(), "bytes left over");
+    assert!(
+        with(&|_, d| d.truncate(d.len() - 1)).is_err(),
+        "bytes short"
+    );
+    assert!(screen(0, 4, &tiles, &data).is_err());
+    assert!(screen(8193, 4, &tiles, &data).is_err());
+}
