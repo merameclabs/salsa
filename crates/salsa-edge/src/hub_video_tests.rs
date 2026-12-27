@@ -3119,15 +3119,15 @@ async fn what_stopped_at_a_pace_is_asked_for_sooner_and_until_none_of_it_is_left
     assert!(!rest.contains(&bottom), "{rest:?}");
 }
 
-/// A `full` rdp session's opener that asked for passthrough is served V when its link is no
-/// LAN's and its browser decodes the server's video; a lean session, a LAN, a browser that
+/// A `full` rdp session's opener that asked for passthrough is served V when its link isn't
+/// near and its browser decodes the server's video; a lean session, a near link, a browser that
 /// decodes none of it, a vnc session and any other egress are as they were.
 #[test]
 fn a_far_rdp_opener_is_served_v_in_passthrough_s_place() {
     assert!(far_link(true, Egress::Passthrough, false, false, true));
     assert!(
         !far_link(true, Egress::Passthrough, false, true, true),
-        "a LAN"
+        "a near link"
     );
     assert!(
         !far_link(true, Egress::Passthrough, true, false, true),

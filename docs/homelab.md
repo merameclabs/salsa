@@ -618,12 +618,14 @@ composes the desktop itself.
 - **A capable browser** has WebGL2 and WebAssembly SIMD: current Chrome, Edge and Firefox
   on a desktop. WebCodecs' H.264 is needed only for a host's own H.264 (the Video
   profile, below), which a browser without it is never sent. The app opens an `rdp` target over passthrough there when the
-  browser is on the same LAN as Salsa (or the same machine), and the session's
-  details read `Egress: Passthrough`. Further away (a handshake round trip over 12 ms) a `full`
+  browser is near Salsa (the same machine, the same LAN, or a link whose round trip Salsa
+  measured at 33 ms or less as the connection was made), and the session's
+  details read `Egress: Passthrough`. Further away a `full`
   session opens over V instead, `Egress: V`: the gateway's video is paced to the link from its
   first picture and is fewer bytes, where the host's own stream would queue on a link that
   can't carry it; a still screen's text and windows are drawn exact over it. It moves to
-  passthrough if the link turns out a LAN's after all. `?egress=v` in the app's address (`/app/?egress=v`, read
+  passthrough if the link turns out a LAN's after all, and a passthrough session whose link
+  falls short of the host's stream moves to V. `?egress=v` in the app's address (`/app/?egress=v`, read
   when it loads) asks for V instead.
 - **Everyone else gets V** (see "Video (V)"): a viewer who joins, a primary that comes back past
   what the gateway kept for it (below), and a browser without WebGL2 or WebAssembly SIMD. A
