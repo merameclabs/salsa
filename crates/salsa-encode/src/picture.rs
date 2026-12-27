@@ -126,8 +126,20 @@ fn luma601(r: f32, g: f32, b: f32) -> f32 {
     0.299 * r + 0.587 * g + 0.114 * b
 }
 
+/// `v` rounded to the nearest whole number (a half away from zero) and clamped to a byte: what
+/// `v.round().clamp(0.0, 255.0) as u8` gives, for every `v`.
+///
+/// Without `round`: where the target has no instruction for it (x86-64 before SSE4.1, the
+/// x86-64 Salsa is built for) it is a call into libm for every sample, 21 of them in the
+/// compiled loop of a row's Y, and none so. (aarch64 has the instruction: there a 1280 × 800
+/// picture converts in 0.77 ns a pixel so, 0.72 with it.) Clamped first, `v` is in 0–255, where
+/// its whole part and what is left of it are exact, and rounding is the whole part and one more
+/// from a half up.
+#[inline(always)]
 fn clamp(v: f32) -> u8 {
-    v.round().clamp(0.0, 255.0) as u8
+    let v = v.clamp(0.0, 255.0);
+    let whole = v as i32;
+    (whole + i32::from(v - whole as f32 >= 0.5)) as u8
 }
 
 /// The picture area a surface rect touches, widened to whole f × f blocks and 2 × 2 chroma
@@ -615,6 +627,54 @@ mod tests {
                         assert_eq!(fast.u, slow.u, "{what}: Cb");
                         assert_eq!(fast.v, slow.v, "{what}: Cr");
                     }
+                }
+            }
+        }
+    }
+
+    /// The rounding without `round` is `round`'s, for every sample a conversion can make and
+    /// those it can't: each side of every half from under 0 to over 255, steps of a 1024th
+    /// between, and what is no number.
+    #[test]
+    fn rounding_without_round_is_round_s() {
+        let round = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+        for half in -8..=520 {
+            let at = half as f32 / 2.0;
+            let (mut under, mut over) = (at, at);
+            assert_eq!(clamp(at), round(at), "{at}");
+            for _ in 0..4 {
+                (under, over) = (under.next_down(), over.next_up());
+                assert_eq!(clamp(under), round(under), "{under:e}");
+                assert_eq!(clamp(over), round(over), "{over:e}");
+            }
+        }
+        for i in -4 * 1024..260 * 1024 {
+            let v = i as f32 / 1024.0;
+            assert_eq!(clamp(v), round(v), "{v}");
+        }
+        for v in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -0.0,
+            1e30,
+            -1e30,
+            f32::MIN_POSITIVE,
+        ] {
+            assert_eq!(clamp(v), round(v), "{v}");
+        }
+        // And BT.709's Y, Cb and Cr of colours across the cube, in the quarters a cell's mean
+        // of four pixels has.
+        let exact = |r: f32, g: f32, b: f32| {
+            let y = luma(r, g, b);
+            [y, (b - y) / 1.8556 + 128.0, (r - y) / 1.5748 + 128.0].map(round)
+        };
+        for r in (0..=1020).step_by(15) {
+            for g in (0..=1020).step_by(17) {
+                for b in (0..=1020).step_by(3) {
+                    let (r, g, b) = (r as f32 / 4.0, g as f32 / 4.0, b as f32 / 4.0);
+                    let (y, cb, cr) = bt709(r, g, b);
+                    assert_eq!([y, cb, cr], exact(r, g, b), "({r}, {g}, {b})");
                 }
             }
         }
