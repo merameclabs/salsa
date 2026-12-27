@@ -1056,6 +1056,13 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
       message.port.addEventListener('message', (m: MessageEvent<FromNet>) => onNet(m.data));
       message.port.start();
       break;
+    case 'size':
+      // A canvas that has shown nothing has nothing a new size would clear.
+      if (canvas !== undefined && !painted && (canvas.width !== message.width || canvas.height !== message.height)) {
+        canvas.width = message.width;
+        canvas.height = message.height;
+      }
+      break;
     case 'codecs':
       if (message.module !== null && !codecs) {
         try {

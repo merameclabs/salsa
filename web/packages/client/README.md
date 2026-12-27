@@ -213,6 +213,12 @@ after 60 s (its decoders closed; the gateway sends V on return), and presents at
 again. While its container measures 0 × 0, a terminal proposes no size and an rdp desktop asks
 for none, so a background tab never shrinks its session to nothing.
 
+**A vnc desktop's size** is remembered by its target's name, in the page's `localStorage`
+(`salsa.surfaces`: the last 32 targets' widths and heights, and nothing else of them): the next
+`open()` of that target gives its canvas that size at once, so that the page has laid it out by
+the first picture. Without storage, or with a size the desktop no longer has, the canvas takes
+its size when the session says it, as it always did.
+
 **Sound and keyboard** for a desktop come from the host, never from `localStorage`: the session asks
 for sound when the page can play it (a session opened or joined before the page knows, as one
 opened as its page loads, makes its context then; a click into the desktop starts a context the

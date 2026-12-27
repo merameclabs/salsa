@@ -90,6 +90,9 @@ export type ToDisplay =
    * pool worker. `compose` is `salsa.compose` in the page's storage (`gl` or `2d`),
    * which names the passthrough compositor whatever the browser's WebGL is (software-gl.ts). */
   | { type: 'init'; canvas: OffscreenCanvas; gl: OffscreenCanvas; port: MessagePort; pool: MessagePort[]; compose?: string | null }
+  /** The size the desktop about to be opened last had (surface-memory.ts): the 2D canvas takes
+   * it while it has shown nothing, so that the page lays it out before the first picture. */
+  | { type: 'size'; width: number; height: number }
   /** The WASM codecs, compiled by the page once (null when they don't compile): for the display
    * worker and, through it, the pool. */
   | { type: 'codecs'; module: WebAssembly.Module | null }

@@ -1076,6 +1076,21 @@ Firefox can't measure it.
 > alone. Measured on a LAN, a page's first picture was on its screen 35 to 40 ms after its
 > worker drew it, the canvas's first size among what that waited for.
 >
+> **Built: a vnc desktop's canvas at the size it had last time** (the client's
+> `surface-memory.ts`, `desktop-session.ts`, the display worker's `size`). A canvas that
+> changes size is laid out, painted and committed by the page's thread before anything drawn
+> on it shows: the browser's headless compositor took 50 to 70 ms from the size's change to the
+> first frame that showed a picture on it, however early that picture was drawn (one drawn
+> 12 ms after the `VideoConfig` showed no sooner than one drawn 25 ms after it). A vnc
+> desktop's size is its server's, which the page learns at the `VideoConfig`. So the page
+> remembers the size each target's desktop had (`salsa.surfaces` in its `localStorage`: the
+> last 32 targets, each a width and a height, written when a surface comes), and at `open()`
+> the 2D canvas and its CSS box take the remembered one, while the page's thread is making the
+> session's view anyway. A picture then shows two frames after it is drawn, as any later one
+> does. A desktop whose size changed since costs what having none did: the canvas takes the
+> true size at the `VideoConfig`, as before. An rdp desktop's size is the page's own request,
+> and a joined session's has no target to remember it by: neither is remembered.
+>
 > **Built: V from the open on a link that is no LAN's** (`salsa-edge`'s `hub.rs`, `far_link`).
 > Passthrough relays the host's stream as the host makes it. A link that can't carry it queues
 > it, and the deficit rule below takes 3 s to see that: measured beside Apache Guacamole on a
