@@ -298,6 +298,38 @@ describe('agent-marks-on-the-watch: Marks', () => {
   });
 });
 
+describe('Screen', () => {
+  const screen = {
+    type: 'Screen' as const,
+    width: 512,
+    height: 100,
+    tiles: [[0, 0, 256, 100, 2], [256, 0, 256, 100, 3]] as [number, number, number, number, number][],
+    data: fromHex('0102030405'),
+  };
+
+  test('it is its tiles inside the surface and their bytes', () => {
+    assert.deepEqual(decodeVideo(encodeVideo(screen)), screen);
+    const bad = (change: (s: typeof screen) => void): unknown => {
+      const s = { ...screen, tiles: screen.tiles.map((t) => [...t] as (typeof screen.tiles)[number]) };
+      change(s);
+      try {
+        decodeVideo(encodeVideo(s));
+      } catch (e) {
+        return e instanceof DecodeError ? e.code : e;
+      }
+      return null;
+    };
+    // A tile outside the surface, one with no side or no bytes, bytes that aren't the data's,
+    // and no tile at all.
+    assert.equal(bad((s) => (s.tiles[1]![0] = 257)), 'invalid_value');
+    assert.equal(bad((s) => (s.tiles[0]![3] = 101)), 'invalid_value');
+    assert.equal(bad((s) => (s.tiles[0]![2] = 0)), 'invalid_value');
+    assert.equal(bad((s) => (s.tiles[0]![4] = 0)), 'invalid_value');
+    assert.equal(bad((s) => (s.data = fromHex('010203040506'))), 'invalid_value');
+    assert.equal(bad((s) => (s.tiles = [])), 'invalid_value');
+  });
+});
+
 describe('Exact', () => {
   test('it says fresh in tag 6, and only when it is', () => {
     const exact = { type: 'Exact' as const, x: 8, y: 16, width: 4, height: 11, data: fromHex('8950') };

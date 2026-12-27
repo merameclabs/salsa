@@ -112,6 +112,9 @@ export interface Hello {
   /** The client draws a `VideoFrame`'s `coded` parts alone and takes `Exact` (README §6c): the
    * server may send a still screen's pixels as they are over the video. */
   exact?: boolean;
+  /** The client takes `Screen` (README §6c): the server may send a desktop's first picture as it
+   * is, ahead of its stream's key frame. */
+  screen?: boolean;
 }
 
 export interface Welcome {
@@ -411,6 +414,7 @@ export function encodeControl(m: ControlMessage): Uint8Array {
       if (m.ticket !== undefined) w.string(4, m.ticket);
       if (m.video_received === true) w.bool(5, true);
       if (m.exact === true) w.bool(6, true);
+      if (m.screen === true) w.bool(7, true);
       break;
     case 'Welcome':
       w.uint(1, m.version).string(2, m.connection_id).string(3, m.server_version).uint(4, m.heartbeat_ms);
@@ -716,7 +720,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
   const [msgType, fields] = readMessage(payload);
   switch (msgType) {
     case MsgType.Hello: {
-      const f = collect(fields, { 1: nonEmptyUints, 2: clientMode, 3: userAgent, 4: ticket, 5: bool, 6: bool });
+      const f = collect(fields, { 1: nonEmptyUints, 2: clientMode, 3: userAgent, 4: ticket, 5: bool, 6: bool, 7: bool });
       const hello: Hello = {
         type: 'Hello',
         versions: required(f.get(1) as number[] | undefined),
@@ -728,6 +732,7 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       if (t !== undefined) hello.ticket = t;
       if (f.get(5) === true) hello.video_received = true;
       if (f.get(6) === true) hello.exact = true;
+      if (f.get(7) === true) hello.screen = true;
       return hello;
     }
     case MsgType.Welcome: {

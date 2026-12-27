@@ -771,6 +771,8 @@ impl Seen {
                 self.stills += 1;
                 self.after_still = true;
             }
+            // This tool's `Hello` says no `screen`.
+            VideoMessage::Screen(_) => bail!("bad video stream: a Screen, never asked for"),
             VideoMessage::Exact(e) => {
                 // Over a stream's picture alone, to a tool that said it takes them.
                 if std::env::var_os("SALSA_DEV_EXACT").is_none()

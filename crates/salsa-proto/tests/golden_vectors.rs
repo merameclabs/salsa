@@ -294,6 +294,12 @@ fn video_json(m: &VideoMessage) -> Value {
             }
             v
         }
+        VideoMessage::Screen(s) => json!({
+            "width": s.width,
+            "height": s.height,
+            "tiles": s.tiles.iter().map(|t| json!([t.x, t.y, t.width, t.height, t.bytes])).collect::<Vec<_>>(),
+            "data": hex(&s.data),
+        }),
         VideoMessage::Exact(e) => {
             let mut v = json!({
                 "x": e.x,
@@ -404,6 +410,7 @@ fn control_json(m: &ControlMessage) -> Value {
             ticket,
             video_received,
             exact,
+            screen,
         }) => {
             let mut v = json!({"versions": versions, "client_mode": client_mode.as_str()});
             if let Some(ua) = user_agent {
@@ -417,6 +424,9 @@ fn control_json(m: &ControlMessage) -> Value {
             }
             if *exact {
                 v["exact"] = json!(true);
+            }
+            if *screen {
+                v["screen"] = json!(true);
             }
             v
         }

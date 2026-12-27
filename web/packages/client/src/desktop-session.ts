@@ -1134,6 +1134,12 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
       case 'jpeg':
         view.jpeg();
         break;
+      // The desktop's first picture as it is, on the canvas ahead of its stream's key frame.
+      case 'screen':
+        view.screen();
+        this.firstPicture();
+        this.#detailsChanged();
+        break;
       case 'stillFailed':
         view.stillFailed();
         break;

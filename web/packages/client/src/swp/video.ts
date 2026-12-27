@@ -5,9 +5,12 @@
 
 import { MAX_SIDE, surfaceSide } from './display.ts';
 import { DecodeError } from './errors.ts';
-import { MessageWriter, bool, collect, nonEmptyBytes, positive, readMessage, required, string, uint } from './message.ts';
+import { MessageWriter, bool, bytes, collect, nonEmptyBytes, positive, readMessage, required, string, uint, uints } from './message.ts';
 
-export const VideoMsgType = { VideoConfig: 1, VideoFrame: 2, Still: 3, Exact: 4 } as const;
+export const VideoMsgType = { VideoConfig: 1, VideoFrame: 2, Still: 3, Exact: 4, Screen: 5 } as const;
+
+/** The most tiles a `Screen` has. */
+export const MAX_SCREEN_TILES = 4096;
 
 /** The most rects a `VideoFrame.coded` names. */
 export const MAX_CODED = 64;
@@ -92,7 +95,22 @@ export interface Still {
   data: Uint8Array;
 }
 
-export type VideoMessage = VideoConfig | VideoFrame | Still | Exact;
+/** The desktop's whole picture as it is, ahead of its stream's first VideoFrame: the surface in
+ * tiles, each one zstd frame of its pixels (the display channel's zstd-raw). Sent after a
+ * VideoConfig to a client whose `Hello` said `screen`; the stream's key frame draws over it. */
+export interface Screen {
+  type: 'Screen';
+  /** The surface's size: its VideoConfig's. */
+  width: number;
+  height: number;
+  /** Each tile's x, y, width and height, inside the surface, and how many of `data`'s bytes are
+   * its: 1 to MAX_SCREEN_TILES of them. */
+  tiles: [number, number, number, number, number][];
+  /** The tiles' zstd frames one after another, in their order. */
+  data: Uint8Array;
+}
+
+export type VideoMessage = VideoConfig | VideoFrame | Still | Exact | Screen;
 
 export function encodeVideo(m: VideoMessage): Uint8Array {
   const w = new MessageWriter(VideoMsgType[m.type]);
@@ -114,6 +132,9 @@ export function encodeVideo(m: VideoMessage): Uint8Array {
     case 'Exact':
       w.uint(1, m.x).uint(2, m.y).uint(3, m.width).uint(4, m.height).bytes(5, m.data);
       if (m.fresh) w.bool(6, true);
+      break;
+    case 'Screen':
+      w.uint(1, m.width).uint(2, m.height).uints(3, m.tiles.flat()).bytes(4, m.data);
       break;
     case 'Still':
       w.uint(1, m.source)
@@ -285,7 +306,42 @@ export function decodeVideo(payload: Uint8Array): VideoMessage {
       }
       return still;
     }
+    case VideoMsgType.Screen: {
+      const f = collect(fields, { 1: surfaceSide, 2: surfaceSide, 3: screenTiles, 4: bytes });
+      const screen: Screen = {
+        type: 'Screen',
+        width: required(f.get(1) as number | undefined),
+        height: required(f.get(2) as number | undefined),
+        tiles: required(f.get(3) as Screen['tiles'] | undefined),
+        data: required(f.get(4) as Uint8Array | undefined),
+      };
+      // The cross-field rules, after missing_field: each tile inside the surface, and the data
+      // as long as they say.
+      let length = 0;
+      for (const [x, y, w, h, n] of screen.tiles) {
+        if (x + w > screen.width || y + h > screen.height) throw new DecodeError('invalid_value');
+        length += n;
+      }
+      if (length !== screen.data.length) throw new DecodeError('invalid_value');
+      return screen;
+    }
     default:
       throw new DecodeError('unknown_message_type');
   }
+}
+
+/** A `Screen`'s tiles: fives, 1 to MAX_SCREEN_TILES of them, each with sides and bytes. */
+function screenTiles(raw: Uint8Array): Screen['tiles'] {
+  const values = uints(raw);
+  const n = values.length / 5;
+  if (!Number.isInteger(n) || n < 1 || n > MAX_SCREEN_TILES) throw new DecodeError('invalid_value');
+  const tiles: Screen['tiles'] = [];
+  for (let i = 0; i < values.length; i += 5) {
+    const t = values.slice(i, i + 5) as Screen['tiles'][number];
+    if (t[0] > MAX_VIDEO_SIDE || t[1] > MAX_VIDEO_SIDE || t[2] < 1 || t[2] > MAX_VIDEO_SIDE || t[3] < 1 || t[3] > MAX_VIDEO_SIDE || t[4] < 1 || t[4] > 0xffffffff) {
+      throw new DecodeError('invalid_value');
+    }
+    tiles.push(t);
+  }
+  return tiles;
 }

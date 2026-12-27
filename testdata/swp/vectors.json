@@ -467,6 +467,12 @@
   {"name": "video-exact-no-height", "kind": "message", "channel": 17, "hex": "040102404002010003024500050889504e470d0a1a0a", "error": "missing_field"},
   {"name": "video-exact-zero-width", "kind": "message", "channel": 17, "hex": "040102404002010003010004024040050889504e470d0a1a0a", "error": "invalid_value"},
   {"name": "hello-exact", "kind": "message", "channel": 0, "hex": "0101010102076465736b746f70060101", "message": {"type": "Hello", "versions": [1], "client_mode": "desktop", "exact": true}},
- {"name": "video-config-vp8", "kind": "message", "channel": 17, "hex": "01010376703802025000030248700402480005024438", "error": "invalid_value"}
+ {"name": "video-config-vp8", "kind": "message", "channel": 17, "hex": "01010376703802025000030248700402480005024438", "error": "invalid_value"},
+  {"name": "video-screen", "kind": "message", "channel": 17, "hex": "050102420002024064030f00004100406402410000410040640304050102030405", "message": {"type": "Screen", "width": 512, "height": 100, "tiles": [[0, 0, 256, 100, 2], [256, 0, 256, 100, 3]], "data": "0102030405"}},
+  {"name": "video-screen-tile-outside", "kind": "message", "channel": 17, "hex": "050102420002024064030f00004100406402410100410040640304050102030405", "error": "invalid_value"},
+  {"name": "video-screen-bytes-not-the-data", "kind": "message", "channel": 17, "hex": "050102420002024064030f0000410040640241000041004064030406010203040506", "error": "invalid_value"},
+  {"name": "video-screen-tiles-not-fives", "kind": "message", "channel": 17, "hex": "0501024200020240640306000041004064040101", "error": "invalid_value"},
+  {"name": "video-screen-no-data", "kind": "message", "channel": 17, "hex": "050102420002024064030700004100406402", "error": "missing_field"},
+  {"name": "hello-screen", "kind": "message", "channel": 0, "hex": "0101010102076465736b746f70070101", "message": {"type": "Hello", "versions": [1], "client_mode": "desktop", "screen": true}}
  ]
 }

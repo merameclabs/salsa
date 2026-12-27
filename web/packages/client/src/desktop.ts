@@ -625,6 +625,14 @@ export class DesktopView {
     this.#sizeCanvas();
   }
 
+  /** A `Screen` went onto the canvas, which now shows the surface at its size; it isn't a
+   * present. */
+  screen(): void {
+    this.#tally.screens += 1;
+    this.#presented = true;
+    this.#sizeCanvas();
+  }
+
   /** A still that didn't decode, dropped. */
   stillFailed(): void {
     this.#tally.stillFailed();

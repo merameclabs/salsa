@@ -1091,6 +1091,38 @@ Firefox can't measure it.
 > true size at the `VideoConfig`, as before. An rdp desktop's size is the page's own request,
 > and a joined session's has no target to remember it by: neither is remembered.
 >
+> **Built: a vnc desktop's first picture as its target sent it** (`salsa-edge`'s
+> `hub_first.rs`, SWP's `Screen`, `salsa-codecs`' `screen`, the display worker). The opener's
+> first picture was its stream's key frame: of the first frame the adapter translated,
+> `salsa frame` composed it and wrote it to the picture memfd (5.5 ms for a 1280 × 800 desktop
+> on the reference machine), `salsa encode` took and converted it (4.4 ms) and encoded the key
+> frame (17.6 ms), and the page decoded and drew it (9 ms): 37 ms from the adapter's frame to
+> the page's draw, all of it processors' time, and several times that on a slow machine. The
+> hub now keeps the session's first frame as it passes to `salsa frame` (its zstd-raw tiles,
+> read for their places and never for their pixels), and once the frame is whole sends them
+> to the opener as one `Screen` on channel 17, after the stream's `VideoConfig`. The display
+> worker's WASM makes the surface of them (each tile one zstd frame, which states its size:
+> 5 to 7 ms for that desktop) and puts it on the canvas; the key frame follows and is drawn
+> over it. A `Screen` is 67 kB for that desktop where its key frame is 16 kB, so it goes only
+> where bytes cost nothing:
+> - **To** the opener of a person's vnc session, over V, whose page says it takes one
+>   (`Hello.screen`) and whose link was a LAN's at its `Open` (`LAN_HANDSHAKE`, as passthrough's
+>   rule above). On a link with a round trip to pay for, 51 kB more is a flight more, which
+>   costs what the encoder's time does or more; there the key frame is the first picture.
+> - **Of** the session's first epoch's first frame, when it is zstd-raw tiles alone on its one
+>   surface, their areas the surface's, in at most 256 KiB and 4,096 tiles (more would
+>   stand in the opener's queue past the backpressure mark when the key frame came). A frame with a copy,
+>   a JPEG or a payload in parts, one that covers less, or one after a second `Epoch`, is not
+>   sent: the key frame is the first picture, as before.
+> - **When:** after the `VideoConfig` went ahead to that attachment (so the page has the
+>   stream's geometry), and never once the key frame went. A frame that is whole before the
+>   encoder has said its stream waits for the `VideoConfig` and goes right after it.
+> - **The page** draws it only before the stream's first frame, on a page that is seen, with
+>   the WASM codecs loaded; anything else, and tiles that are not exactly the surface's
+>   pixels, draw nothing and break no rule. It counts as the session's first picture (`ready`)
+>   and in `desktopStats().screens`, not in `frames`; no `Presented` or `VideoReceived` answers
+>   it.
+>
 > **Built: V from the open on a link that is no LAN's** (`salsa-edge`'s `hub.rs`, `far_link`).
 > Passthrough relays the host's stream as the host makes it. A link that can't carry it queues
 > it, and the deficit rule below takes 3 s to see that: measured beside Apache Guacamole on a

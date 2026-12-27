@@ -165,6 +165,9 @@ export type FromDisplay =
   | { type: 'still'; source: number; reason: StillReason; at: number; width: number; height: number }
   /** A still that didn't decode as an image, dropped. */
   | { type: 'stillFailed' }
+  /** A `Screen` went onto the canvas: the desktop's first picture as it is, ahead of its
+   * stream's key frame. It isn't a present. */
+  | { type: 'screen'; at: number }
   /** A message broke a display or video rule: the page has the connection closed with 4000. */
   | { type: 'invalid'; reason: string }
   | { type: 'snapshot'; id: number; snapshot: Snapshot }

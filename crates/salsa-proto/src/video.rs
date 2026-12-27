@@ -15,6 +15,7 @@ pub mod msg_type {
     pub const VIDEO_FRAME: u64 = 2;
     pub const STILL: u64 = 3;
     pub const EXACT: u64 = 4;
+    pub const SCREEN: u64 = 5;
 }
 
 /// The largest `VideoConfig.width` and `height`, as a display surface's.
@@ -129,6 +130,66 @@ pub struct Exact {
     /// is, with no `VideoFrame` of it), not the stream's own picture made exact. A client counts
     /// its drawing as a picture presented, as it does a `VideoFrame` that is no refinement.
     pub fresh: bool,
+}
+
+/// The most tiles a [`Screen`] has.
+pub const MAX_SCREEN_TILES: usize = 4096;
+
+/// The desktop's whole picture as it is, pixel for pixel, ahead of its stream's first
+/// `VideoFrame`: the surface in tiles, each one zstd frame of its pixels (rows top to bottom,
+/// each R, G, B, A: the display channel's zstd-raw, README §6b). Sent after a `VideoConfig`, to
+/// a viewer whose `Hello` said `screen`, where the picture's bytes cost the link less than the
+/// wait for the key frame's encoding; the stream's key frame follows and draws over it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Screen {
+    /// Tags 1 and 2: the surface's size, each 1–[`MAX_VIDEO_SIDE`]: its `VideoConfig`'s.
+    pub width: u16,
+    pub height: u16,
+    /// Tag 3: the tiles, 1 to [`MAX_SCREEN_TILES`], each inside the surface with sides of at
+    /// least 1 and at least one byte of `data`.
+    pub tiles: Vec<ScreenTile>,
+    /// Tag 4: the tiles' zstd frames one after another, in the tiles' order: as many bytes as
+    /// the tiles say.
+    pub data: Vec<u8>,
+}
+
+/// One tile of a [`Screen`]: its rect of the surface, and how many of `data`'s bytes are its.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenTile {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+    pub bytes: u32,
+}
+
+impl Screen {
+    /// The cross-field rules: every tile inside the surface, and `data` as long as they say.
+    pub fn valid(&self) -> bool {
+        let inside = |t: &ScreenTile| {
+            t.width >= 1
+                && t.height >= 1
+                && t.bytes >= 1
+                && u32::from(t.x) + u32::from(t.width) <= u32::from(self.width)
+                && u32::from(t.y) + u32::from(t.height) <= u32::from(self.height)
+        };
+        let bytes: u64 = self.tiles.iter().map(|t| u64::from(t.bytes)).sum();
+        (1..=MAX_SCREEN_TILES).contains(&self.tiles.len())
+            && self.tiles.iter().all(inside)
+            && bytes == self.data.len() as u64
+    }
+}
+
+impl std::fmt::Debug for Screen {
+    // The data is pixels: its length is enough.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Screen")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("tiles", &self.tiles.len())
+            .field("data_len", &self.data.len())
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for Exact {
@@ -249,6 +310,7 @@ pub enum VideoMessage {
     VideoFrame(VideoFrame),
     Still(Still),
     Exact(Exact),
+    Screen(Screen),
 }
 
 impl VideoMessage {
@@ -258,6 +320,7 @@ impl VideoMessage {
             Self::VideoFrame(_) => msg_type::VIDEO_FRAME,
             Self::Still(_) => msg_type::STILL,
             Self::Exact(_) => msg_type::EXACT,
+            Self::Screen(_) => msg_type::SCREEN,
         }
     }
 
@@ -268,6 +331,7 @@ impl VideoMessage {
             Self::VideoFrame(_) => "VideoFrame",
             Self::Still(_) => "Still",
             Self::Exact(_) => "Exact",
+            Self::Screen(_) => "Screen",
         }
     }
 
@@ -309,6 +373,23 @@ impl VideoMessage {
                 if e.fresh {
                     w.bool(6, true);
                 }
+            }
+            Self::Screen(s) => {
+                let tiles: Vec<u64> = (s.tiles.iter())
+                    .flat_map(|t| {
+                        [
+                            t.x.into(),
+                            t.y.into(),
+                            t.width.into(),
+                            t.height.into(),
+                            t.bytes.into(),
+                        ]
+                    })
+                    .collect();
+                w.uint(1, s.width.into())
+                    .uint(2, s.height.into())
+                    .uints(3, &tiles)
+                    .bytes(4, &s.data);
             }
             Self::Still(s) => {
                 w.uint(1, s.source)
@@ -484,6 +565,50 @@ impl VideoMessage {
                     data: required(data)?,
                     fresh: fresh.unwrap_or(false),
                 }))
+            }
+            msg_type::SCREEN => {
+                let (mut width, mut height, mut tiles, mut data) = (None, None, None, None);
+                for field in fields {
+                    let (tag, raw) = field?;
+                    match tag {
+                        1 => put(&mut width, raw, side)?,
+                        2 => put(&mut height, raw, side)?,
+                        3 => put(&mut tiles, raw, |raw| {
+                            let values = message::uints(raw)?;
+                            let (fives, rest) = values.as_chunks::<5>();
+                            if !rest.is_empty() {
+                                return Err(DecodeError::InvalidValue);
+                            }
+                            let side = |v: u64| u16::try_from(v).ok();
+                            fives
+                                .iter()
+                                .map(|t| {
+                                    Some(ScreenTile {
+                                        x: side(t[0])?,
+                                        y: side(t[1])?,
+                                        width: side(t[2])?,
+                                        height: side(t[3])?,
+                                        bytes: u32::try_from(t[4]).ok()?,
+                                    })
+                                })
+                                .collect::<Option<Vec<_>>>()
+                                .ok_or(DecodeError::InvalidValue)
+                        })?,
+                        4 => put(&mut data, raw, message::bytes)?,
+                        _ => {}
+                    }
+                }
+                let screen = Screen {
+                    width: required(width)?,
+                    height: required(height)?,
+                    tiles: required(tiles)?,
+                    data: required(data)?,
+                };
+                // The cross-field rules, after missing_field.
+                if !screen.valid() {
+                    return Err(DecodeError::InvalidValue);
+                }
+                Ok(Self::Screen(screen))
             }
             _ => Err(DecodeError::UnknownMessageType),
         }
@@ -784,6 +909,61 @@ mod tests {
         assert_eq!(
             VideoMessage::decode(&fresh),
             Ok(VideoMessage::Exact(exact(true)))
+        );
+    }
+
+    #[test]
+    fn a_screen_is_its_tiles_inside_the_surface_and_their_bytes() {
+        let tile = |x, y, bytes| ScreenTile {
+            x,
+            y,
+            width: 256,
+            height: 100,
+            bytes,
+        };
+        let screen = Screen {
+            width: 512,
+            height: 100,
+            tiles: vec![tile(0, 0, 2), tile(256, 0, 3)],
+            data: vec![1, 2, 3, 4, 5],
+        };
+        let payload = VideoMessage::Screen(screen.clone()).encode();
+        assert_eq!(
+            VideoMessage::decode(&payload),
+            Ok(VideoMessage::Screen(screen.clone()))
+        );
+        assert!(format!("{screen:?}").contains("data_len: 5"));
+        let bad = |change: &dyn Fn(&mut Screen)| {
+            let mut s = screen.clone();
+            change(&mut s);
+            VideoMessage::decode(&VideoMessage::Screen(s).encode())
+        };
+        // A tile outside the surface, one with no side or no bytes, bytes that aren't the
+        // data's, and no tile at all.
+        assert_eq!(bad(&|s| s.tiles[1].x = 257), Err(DecodeError::InvalidValue));
+        assert_eq!(
+            bad(&|s| s.tiles[0].height = 101),
+            Err(DecodeError::InvalidValue)
+        );
+        assert_eq!(
+            bad(&|s| s.tiles[0].width = 0),
+            Err(DecodeError::InvalidValue)
+        );
+        assert_eq!(
+            bad(&|s| s.tiles[0].bytes = 0),
+            Err(DecodeError::InvalidValue)
+        );
+        assert_eq!(bad(&|s| s.data.push(6)), Err(DecodeError::InvalidValue));
+        assert_eq!(bad(&|s| s.tiles.clear()), Err(DecodeError::InvalidValue));
+        // Tiles that aren't fives.
+        let mut w = MessageWriter::new(msg_type::SCREEN);
+        w.uint(1, 512)
+            .uint(2, 100)
+            .uints(3, &[0, 0, 256, 100])
+            .bytes(4, &[1]);
+        assert_eq!(
+            VideoMessage::decode(&w.finish()),
+            Err(DecodeError::InvalidValue)
         );
     }
 

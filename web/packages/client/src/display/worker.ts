@@ -48,7 +48,7 @@
 // too, off the page's thread, with the zstd decoder the display stream's tiles use.
 
 import { readCheckpoint } from '../player/checkpoint.ts';
-import { initSync } from './codecs/salsa_codecs.js';
+import { initSync, screen as screenPixels } from './codecs/salsa_codecs.js';
 import { Compositor, type Presenter } from './compositor.ts';
 import { Compositor2d } from './compositor2d.ts';
 import { decodeJpeg } from './jpeg.ts';
@@ -75,6 +75,7 @@ import {
   type DisplayMessage,
   type Egress,
   type Exact,
+  type Screen,
   type Still,
   type VideoColor,
   type VideoMessage,
@@ -435,6 +436,7 @@ function closeDecoder(): void {
   exacts = [];
   for (const h of heldFrames) h.frame.close();
   heldFrames = [];
+  screenWaits = null;
   lastSubmitted = 0;
   lastDrawn = 0;
   wholeDue = true;
@@ -518,6 +520,40 @@ function onExact(exact: Exact): void {
       if (mine === generation) drawExacts();
     },
   );
+}
+
+/** A `Screen` that came before the WASM codecs did, until they come or its stream ends. */
+let screenWaits: Screen | null = null;
+
+/** A `Screen`: the desktop's first picture as it is, put on the canvas at its stream's size
+ * ahead of the key frame, which then draws over it. The WASM codecs make the surface of its
+ * tiles (a JavaScript decoder's first megabytes run as cold code, and took as long as the key
+ * frame's way round). A page that is hidden draws none, and tiles that aren't the surface's
+ * pixels are no picture. Neither breaks a rule: the key frame is the first picture then. */
+function onScreen(screen: Screen): void {
+  const g = geometry;
+  if (canvas === undefined || context === null || g === null || !firstFrame || !presenting) return;
+  if (!codecs) {
+    // Ahead of the codecs (a page that loaded on its session compiles them meanwhile): drawn
+    // when they come, if the stream's first frame hasn't been by then.
+    screenWaits = screen;
+    return;
+  }
+  let pixels: Uint8Array;
+  try {
+    pixels = screenPixels(screen.width, screen.height, Uint32Array.from(screen.tiles.flat()), screen.data);
+  } catch {
+    return;
+  }
+  // The canvas takes the stream's size here, if it hasn't: as its first frame would give it.
+  if (canvas.width !== g.width || canvas.height !== g.height) {
+    canvas.width = g.width;
+    canvas.height = g.height;
+  }
+  context.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.length), screen.width, screen.height), 0, 0);
+  painted = true;
+  presentedOver('v');
+  post({ type: 'screen', at: now() });
 }
 
 function drawFrame(frame: VideoFrame, info: FrameInfo, g: DrawGeometry): void {
@@ -679,6 +715,10 @@ function onVideo(m: VideoMessage): void {
   }
   if (step.type === 'exact') {
     onExact(step.exact);
+    return;
+  }
+  if (step.type === 'screen') {
+    onScreen(step.screen);
     return;
   }
   if (step.type === 'config') {
@@ -1077,6 +1117,11 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
         passthrough = new Passthrough(compositor, pool, liveHooks);
       }
       post({ type: 'codecs', wasm: codecs, pool: pool?.size ?? 0 });
+      if (codecs && screenWaits !== null) {
+        const screen = screenWaits;
+        screenWaits = null;
+        onScreen(screen);
+      }
       break;
     case 'replay':
       void replayDisplay(message.swpd, message.lastRgb).then((result) => post({ type: 'replay', id: message.id, result }));

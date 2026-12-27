@@ -1033,6 +1033,10 @@ impl HubTask {
                     }
                     self.send_desktop(&id, vec![(VIDEO, payload.clone())]).await;
                 }
+                // The first picture as it is, if it was whole before the stream's config came.
+                if rung == Rung::Native {
+                    self.send_first_screen().await;
+                }
             }
             FromEncode::Frame {
                 rung,
@@ -1097,6 +1101,8 @@ impl HubTask {
                 }
                 if rung == Rung::Native {
                     self.exact_frame(coded.as_deref(), refine, data.len(), source);
+                    // The stream's own picture is the first from here.
+                    self.first_screen_over();
                 }
                 let coded = coded.map(|rects| {
                     (rects.iter().map(|r| [r.x, r.y, r.width, r.height])).collect::<Vec<_>>()

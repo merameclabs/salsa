@@ -77,7 +77,7 @@ impl ClientMode {
     }
 }
 
-/// The client's first message. Tags 6–15 are reserved for later capability reports.
+/// The client's first message. Tags 8–15 are reserved for later capability reports.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Hello {
     /// Tag 1, required and non-empty: the SWP versions the client speaks.
@@ -97,6 +97,9 @@ pub struct Hello {
     /// parts alone and takes `Exact` (README §6c), so the server may send a still screen's
     /// pixels as they are over the video.
     pub exact: bool,
+    /// Tag 7, a bool, optional, false when absent: the client takes `Screen` (README §6c), so
+    /// the server may send a desktop's first picture as it is, ahead of its stream's key frame.
+    pub screen: bool,
 }
 
 /// Never prints the ticket.
@@ -109,6 +112,7 @@ impl std::fmt::Debug for Hello {
             .field("ticket", &self.ticket.as_ref().map(|_| "…"))
             .field("video_received", &self.video_received)
             .field("exact", &self.exact)
+            .field("screen", &self.screen)
             .finish()
     }
 }
@@ -825,6 +829,9 @@ impl ControlMessage {
                 if h.exact {
                     w.bool(6, true);
                 }
+                if h.screen {
+                    w.bool(7, true);
+                }
             }
             Self::Welcome(m) => {
                 w.uint(1, m.version)
@@ -1036,6 +1043,7 @@ impl ControlMessage {
                 let (mut versions, mut mode, mut ua, mut ticket) = (None, None, None, None);
                 let mut video_received = None;
                 let mut exact = None;
+                let mut screen = None;
                 for field in fields {
                     let (tag, raw) = field?;
                     match tag {
@@ -1066,6 +1074,7 @@ impl ControlMessage {
                         })?,
                         5 => put(&mut video_received, raw, message::bool)?,
                         6 => put(&mut exact, raw, message::bool)?,
+                        7 => put(&mut screen, raw, message::bool)?,
                         _ => {}
                     }
                 }
@@ -1076,6 +1085,7 @@ impl ControlMessage {
                     ticket,
                     video_received: video_received.unwrap_or(false),
                     exact: exact.unwrap_or(false),
+                    screen: screen.unwrap_or(false),
                 }))
             }
             msg_type::WELCOME => {

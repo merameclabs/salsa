@@ -749,6 +749,8 @@ export class SwpConnection {
           video_received: true,
           // The display worker draws `VideoFrame.coded` and `Exact` (display/worker.ts).
           exact: true,
+          // And a `Screen`, a desktop's first picture as it is.
+          screen: true,
         };
         // The edge's `Challenge` came ahead (the transport kept it, and handed it over as the
         // handlers were set): `Hello` waits the moment its `Proof` takes to sign, and goes with it.

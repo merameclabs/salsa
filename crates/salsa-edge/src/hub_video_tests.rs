@@ -156,7 +156,7 @@ pub(super) fn v_of(events: &[ConnEvent]) -> Vec<V> {
                 VideoMessage::VideoConfig(_) => V::Config,
                 VideoMessage::VideoFrame(f) => V::Frame(f.frame, f.key),
                 VideoMessage::Still(s) => V::Still(s.reason, s.source),
-                VideoMessage::Exact(_) => continue,
+                VideoMessage::Exact(_) | VideoMessage::Screen(_) => continue,
             });
         }
     }

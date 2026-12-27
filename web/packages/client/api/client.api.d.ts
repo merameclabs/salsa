@@ -1460,6 +1460,9 @@ export interface Hello {
     /** The client draws a `VideoFrame`'s `coded` parts alone and takes `Exact` (README §6c): the
      * server may send a still screen's pixels as they are over the video. */
     exact?: boolean;
+    /** The client takes `Screen` (README §6c): the server may send a desktop's first picture as it
+     * is, ahead of its stream's key frame. */
+    screen?: boolean;
 }
 export interface Welcome {
     type: 'Welcome';
@@ -1706,7 +1709,10 @@ export declare const VideoMsgType: {
     readonly VideoFrame: 2;
     readonly Still: 3;
     readonly Exact: 4;
+    readonly Screen: 5;
 };
+/** The most tiles a `Screen` has. */
+export declare const MAX_SCREEN_TILES = 4096;
 /** The most rects a `VideoFrame.coded` names. */
 export declare const MAX_CODED = 64;
 /** The largest `VideoConfig.width` and `height`, as a display surface's. */
@@ -1782,7 +1788,21 @@ export interface Still {
     /** A JPEG, non-empty. */
     data: Uint8Array;
 }
-export type VideoMessage = VideoConfig | VideoFrame | Still | Exact;
+/** The desktop's whole picture as it is, ahead of its stream's first VideoFrame: the surface in
+ * tiles, each one zstd frame of its pixels (the display channel's zstd-raw). Sent after a
+ * VideoConfig to a client whose `Hello` said `screen`; the stream's key frame draws over it. */
+export interface Screen {
+    type: 'Screen';
+    /** The surface's size: its VideoConfig's. */
+    width: number;
+    height: number;
+    /** Each tile's x, y, width and height, inside the surface, and how many of `data`'s bytes are
+     * its: 1 to MAX_SCREEN_TILES of them. */
+    tiles: [number, number, number, number, number][];
+    /** The tiles' zstd frames one after another, in their order. */
+    data: Uint8Array;
+}
+export type VideoMessage = VideoConfig | VideoFrame | Still | Exact | Screen;
 export declare function encodeVideo(m: VideoMessage): Uint8Array;
 /** The codecs the gateway's video may be, as a viewer names what it decodes (`video` on `Open`,
  * `Join` and `Resume`), in the server's order of choice. */
@@ -3221,6 +3241,12 @@ export type FromDisplay = {
 /** A still that didn't decode as an image, dropped. */
  | {
     type: 'stillFailed';
+}
+/** A `Screen` went onto the canvas: the desktop's first picture as it is, ahead of its
+ * stream's key frame. It isn't a present. */
+ | {
+    type: 'screen';
+    at: number;
 }
 /** A message broke a display or video rule: the page has the connection closed with 4000. */
  | {
