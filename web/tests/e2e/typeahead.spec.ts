@@ -24,6 +24,17 @@ async function rowOf(page: Page, prefix: string): Promise<number> {
   return lines.findLastIndex((l) => l.startsWith(prefix));
 }
 
+/** How many of the typeahead overlay's pixels are drawn on. */
+function overlayInk(page: Page): Promise<number> {
+  return page.getByTestId('typeahead-overlay').evaluate((c: HTMLCanvasElement) => {
+    if (c.width === 0 || c.height === 0) return 0;
+    const data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) n += 1;
+    return n;
+  });
+}
+
 test('typeahead shows predictions underlined before the echo', async ({ page }) => {
   await openAt(page, '?dev_latency_ms=100');
   await confirmFirst(page, 'e');
@@ -122,7 +133,13 @@ test('typeahead shows a near link\'s keys before their echo, not underlined', as
     expect(k.echo_ms, `key ${k.seq}`).toBeDefined();
     expect(k.shown_ms! - k.key_ms, `key ${k.seq}: drawn in the key's own task`).toBeLessThan(k.echo_ms! - k.key_ms);
     expect(k.echo_ms! - k.key_ms, `key ${k.seq}`).toBeGreaterThanOrEqual(20);
+    // The echo changed no pixel under the overlay: no frame was asked for it, and T3 has it on
+    // the screen as it came.
+    expect(k.echo_frame_ms, `key ${k.seq}`).toBe(k.echo_ms);
   }
+  // The frame that draws the terminal with the echoes, and the overlay without them, comes
+  // with nothing else to ask for it.
+  await expect.poll(() => overlayInk(page)).toBe(0);
 });
 
 test('typeahead never shows a no-echo password on a near link', async ({ page }) => {

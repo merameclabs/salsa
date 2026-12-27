@@ -103,6 +103,16 @@ timeout.
     key before it, and a key costs its echo and nothing else; the ack-only diff goes for the
     last key of a burst. The cost: a shown prediction that was wrong stays 200 ms longer than
     it would with an ack 50 ms after every key.
+  - **One frame a key:** predictions are drawn on an overlay, a canvas over the rows they are
+    on (one row at a prompt) and no larger: a second layer of the terminal's size cost the
+    browser four times the compositing for every frame. The echo of predictions the overlay
+    shows, in the default colours and not underlined, changes no pixel (the page knows it by
+    the diff's bytes: one run of those characters at their place, then the cursor's place in
+    a cell the overlay covers): it is written to the emulator and judged, and no frame is
+    asked for it. The terminal is drawn with it, and the overlay without, in the next frame
+    anything asks for (the next key's prediction, while a person types), or 250 to 500 ms
+    later. So a key typed on a predicted line costs the browser one frame, as it does with
+    no prediction, not a frame for the prediction and one for its echo.
   - underlined above 80 ms (until 50 ms);
   - disabled for agents and for viewers.
 - **Accessibility:** a screen-reader mode, which is a pass criterion for S4.
