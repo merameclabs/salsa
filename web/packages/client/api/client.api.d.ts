@@ -754,7 +754,7 @@ export declare class StillAcks {
     constructor(handOver: (acks: HeldAck[]) => void, now: () => number, timers?: Timers);
     /**
      * The round trip the page was just told (`srttMs`): whether it could show predictions is the
-     * page's own rule (typeahead.ts: on above an SRTT of 30 ms, off at 20 ms or below, and never
+     * page's own rule (typeahead.ts: on above an SRTT of 16 ms, off at 8 ms or below, and never
      * before a first sample), kept here too, so that the page needn't tell. Where the page shows
      * none for another reason (it isn't the session's controller), no ack comes at all. When
      * predictions could be shown again, what is held is handed over at once.

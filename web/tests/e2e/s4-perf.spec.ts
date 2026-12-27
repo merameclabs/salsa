@@ -45,7 +45,7 @@ async function round(page: Page): Promise<void> {
 
 /**
  * The same round with no injected latency, where keys go without a number (typeahead numbers none
- * below 20 ms of round trip) and nothing is predicted: each step waits for the echo on the screen,
+ * below 8 ms of round trip) and nothing is predicted: each step waits for the echo on the screen,
  * and T3 times each key's from it (echo-watch.ts).
  */
 async function echoRound(page: Page): Promise<void> {

@@ -94,6 +94,13 @@ matches. Preferences can hide Recent.
 A terminal opens with the server's shell; a desktop opens with its screen. Click into it and type
 as you would on that machine.
 
+On a link where a key's echo would be a frame late or more (a round trip to Salsa of about
+16 ms and up), a terminal shows the characters you type at the end of a line as you type them,
+before the server has echoed them, and underlines them when the link is slow (over about 80 ms)
+until the server confirms them. It starts only once the server has echoed something you typed
+since your last Enter, so nothing shows at a password prompt; if the server echoes something
+else, what the terminal showed is replaced by what the server sent.
+
 ## What a session offers
 
 ![A terminal on web-1, its Session menu open: Screen reader mode, Copy join link, Share to watch, Details and Close, and the escape chord](images/user-terminal.png)

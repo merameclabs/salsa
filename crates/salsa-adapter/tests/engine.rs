@@ -546,9 +546,10 @@ fn at_prompt(e: &mut Engine, sent: &Rc<RefCell<Sent>>, t0: Instant) -> Instant {
 fn term_echo_ack_after_echo_delay() {
     let (mut e, sent, lane) = engine_with_lane();
     let t1 = at_prompt(&mut e, &sent, Instant::now());
-    key(&mut e, &lane, 'a', Some(1), t1);
-    // The echo arrives 5 ms later and goes out at once, without an ack.
-    feed(&mut e, "a", t1 + 5 * MS);
+    // Enter: a key the browser doesn't predict, and holds its typeahead for.
+    key(&mut e, &lane, '\r', Some(1), t1);
+    // Its output arrives 5 ms later and goes out at once, without an ack.
+    feed(&mut e, "\r\nsalsa-test$ ", t1 + 5 * MS);
     e.send_due(t1 + 10 * MS);
     assert_eq!(acks(&sent, "c"), vec![None, None]);
     ack_all(&mut e, &sent, t1 + 11 * MS);
@@ -561,8 +562,8 @@ fn term_echo_ack_after_echo_delay() {
     ack_all(&mut e, &sent, t1 + 51 * MS);
     // Several inputs ack in order, each 50 ms after it was written.
     let t2 = t1 + 200 * MS;
-    key(&mut e, &lane, 'b', Some(2), t2);
-    key(&mut e, &lane, 'c', Some(3), t2 + 20 * MS);
+    key(&mut e, &lane, '\t', Some(2), t2);
+    key(&mut e, &lane, '\x03', Some(3), t2 + 20 * MS);
     feed(&mut e, "bc", t2 + 25 * MS);
     e.send_due(t2 + 30 * MS);
     ack_all(&mut e, &sent, t2 + 31 * MS);
@@ -577,15 +578,137 @@ fn term_echo_ack_after_echo_delay() {
     assert_eq!(e.next_due(), None);
 }
 
+/// A key the browser predicts (a printable one, Backspace) is acknowledged by the next diff that
+/// goes anyway, 50 ms or more after it was written: the next key's echo, while a line is typed.
+/// No diff goes for the ack alone until a quarter of a second after the key.
+#[test]
+fn term_echo_ack_of_a_predicted_key_rides_the_next_echo() {
+    let (mut e, sent, lane) = engine_with_lane();
+    let t1 = at_prompt(&mut e, &sent, Instant::now());
+    // A line typed at ten keys a second, each echoed 2 ms after it was written.
+    for (i, c) in "echo".chars().enumerate() {
+        let t = t1 + (i as u32) * 100 * MS;
+        key(&mut e, &lane, c, Some(i as u64 + 1), t);
+        feed(&mut e, &c.to_string(), t + 2 * MS);
+        e.send_due(t + 10 * MS);
+        ack_all(&mut e, &sent, t + 11 * MS);
+        // Nothing is due for the ack alone before the next key.
+        assert_eq!(e.next_due(), Some(t + 250 * MS));
+        e.send_due(t + 99 * MS);
+    }
+    // Four keys, four diffs: each echo carried the ack of the key before it.
+    assert_eq!(
+        acks(&sent, "c"),
+        vec![None, None, Some(1), Some(2), Some(3)]
+    );
+    // The last key's ack goes alone, a quarter of a second after the key.
+    let t4 = t1 + 300 * MS;
+    assert_eq!(e.next_due(), Some(t4 + 250 * MS));
+    e.send_due(t4 + 249 * MS);
+    assert_eq!(sent.borrow().diffs("c").len(), 5);
+    e.send_due(t4 + 250 * MS);
+    assert_eq!(acks(&sent, "c").last(), Some(&Some(4)));
+    assert_eq!(e.next_due(), None);
+}
+
+/// Backspace is held like a printable key; a key with Ctrl or Alt, a named key, composed text
+/// and a paste are acknowledged 50 ms after they were written, and take the held acks with them.
+#[test]
+fn term_echo_ack_is_held_only_for_keys_the_browser_predicts() {
+    let (mut e, sent, lane) = engine_with_lane();
+    let t1 = at_prompt(&mut e, &sent, Instant::now());
+    let mut seq = 0;
+    let mut t = t1;
+    let mut due_after = |e: &mut Engine, input: Input| {
+        seq += 1;
+        let input = match input {
+            Input::Key { key, .. } => Input::Key {
+                key,
+                seq: Some(seq),
+            },
+            Input::Paste { text, .. } => Input::Paste {
+                text,
+                seq: Some(seq),
+            },
+            other => other,
+        };
+        lane.push(input);
+        e.handle(EngineMsg::Input, t);
+        let due = e.next_due().expect("an ack is owed").duration_since(t);
+        // Sent when due, and acked: nothing is owed before the next input.
+        e.send_due(t + due);
+        assert_eq!(acks(&sent, "c").last(), Some(&Some(seq)));
+        ack_all(e, &sent, t + due + MS);
+        assert_eq!(e.next_due(), None);
+        t += 1000 * MS;
+        due
+    };
+    let key = |key: &str, mods: u8| Input::Key {
+        key: KeyEvent::press(key, "", mods),
+        seq: None,
+    };
+    let (held, prompt) = (250 * MS, 50 * MS);
+    assert_eq!(due_after(&mut e, key("a", 0)), held);
+    assert_eq!(due_after(&mut e, key("A", KeyEvent::SHIFT)), held);
+    assert_eq!(due_after(&mut e, key(" ", 0)), held);
+    assert_eq!(due_after(&mut e, key("é", 0)), held);
+    assert_eq!(due_after(&mut e, key("Backspace", 0)), held);
+    assert_eq!(due_after(&mut e, key("Enter", 0)), prompt);
+    assert_eq!(due_after(&mut e, key("Tab", 0)), prompt);
+    assert_eq!(due_after(&mut e, key("ArrowLeft", 0)), prompt);
+    assert_eq!(due_after(&mut e, key("c", KeyEvent::CTRL)), prompt);
+    assert_eq!(due_after(&mut e, key("b", KeyEvent::ALT)), prompt);
+    assert_eq!(due_after(&mut e, key("€", 0)), prompt);
+    let mut composed = KeyEvent::press("Process", "", 0);
+    composed.text = Some("に".into());
+    assert_eq!(
+        due_after(
+            &mut e,
+            Input::Key {
+                key: composed,
+                seq: None
+            }
+        ),
+        prompt
+    );
+    assert_eq!(
+        due_after(
+            &mut e,
+            Input::Paste {
+                text: "q".into(),
+                seq: None
+            }
+        ),
+        prompt
+    );
+}
+
+/// Enter after a held key: both are acknowledged 50 ms after Enter, in one diff.
+#[test]
+fn term_echo_ack_of_an_unpredicted_key_takes_the_held_ones() {
+    let (mut e, sent, lane) = engine_with_lane();
+    let t1 = at_prompt(&mut e, &sent, Instant::now());
+    // At a no-echo prompt, so that no echo carries anything.
+    key(&mut e, &lane, 'l', Some(1), t1);
+    key(&mut e, &lane, '\r', Some(2), t1 + 30 * MS);
+    assert_eq!(e.next_due(), Some(t1 + 80 * MS));
+    e.send_due(t1 + 79 * MS);
+    assert_eq!(sent.borrow().diffs("c").len(), 1);
+    e.send_due(t1 + 80 * MS);
+    assert_eq!(acks(&sent, "c"), vec![None, Some(2)]);
+    assert_eq!(e.next_due(), None);
+}
+
 #[test]
 fn term_echo_ack_sent_without_screen_change() {
     let (mut e, sent, lane) = engine_with_lane();
     let t1 = at_prompt(&mut e, &sent, Instant::now());
-    // At a no-echo prompt: the key changes nothing on the screen.
+    // At a no-echo prompt: the key changes nothing on the screen, and no diff carries its ack
+    // before it goes alone.
     key(&mut e, &lane, 'x', Some(1), t1);
-    e.send_due(t1 + 49 * MS);
+    e.send_due(t1 + 249 * MS);
     assert_eq!(sent.borrow().diffs("c").len(), 1);
-    e.send_due(t1 + 50 * MS);
+    e.send_due(t1 + 250 * MS);
     let diffs = sent.borrow().diffs("c");
     assert_eq!(diffs.len(), 2);
     assert_eq!(diffs[1].echo_ack, Some(1));
@@ -618,6 +741,8 @@ fn term_echo_ack_controller_only() {
         e.send_due(t + 50 * MS);
         ack_all(&mut e, &sent, t + 51 * MS);
     }
+    e.send_due(t1 + 400 * MS);
+    ack_all(&mut e, &sent, t1 + 401 * MS);
     let mut controller: Vec<u64> = acks(&sent, "c").into_iter().flatten().collect();
     controller.dedup();
     assert_eq!(controller, vec![1, 2]);
@@ -712,6 +837,10 @@ fn term_echo_ack_goes_to_a_watch_session_s_holder() {
             e.send_due(at + 50 * MS);
             ack(e, at + 51 * MS);
         }
+        // The last key's ack, which no echo carried.
+        let last = t + (text.chars().count() as u32 - 1) * 100 * MS + 250 * MS;
+        e.send_due(last);
+        ack(e, last + MS);
     };
     let held = |v: &str| {
         let mut got: Vec<u64> = acks(&sent, v).into_iter().flatten().collect();

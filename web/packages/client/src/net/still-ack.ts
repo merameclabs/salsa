@@ -1,7 +1,8 @@
-// An `echo_ack` that comes alone. Above a 20 ms round trip the controller numbers its keys, and
-// the server acknowledges each 50 ms after it wrote it: with the echo already shown, that ack
-// comes in a diff of its own that changes nothing, only placing the cursor where it is. While no
-// prediction is shown (typeahead's display is off: an SRTT of 30 ms or less), nothing waits on
+// An `echo_ack` that comes alone. Above an 8 ms round trip the controller numbers its keys, and
+// the server acknowledges each with the next diff, or when none goes in time (50 ms after a key
+// the page can't predict, 250 ms after one it can) in a diff of its own that changes nothing,
+// only placing the cursor where it is. While no
+// prediction is shown (typeahead's display is off: an SRTT of 16 ms or less), nothing waits on
 // that ack but bookkeeping, and bringing it to the page at once cost a message to the page's
 // thread, its handling there, and a message back for the diff's `Ack`: about 2 ms of a browser's
 // time for each key typed.
@@ -76,7 +77,7 @@ export class StillAcks {
 
   /**
    * The round trip the page was just told (`srttMs`): whether it could show predictions is the
-   * page's own rule (typeahead.ts: on above an SRTT of 30 ms, off at 20 ms or below, and never
+   * page's own rule (typeahead.ts: on above an SRTT of 16 ms, off at 8 ms or below, and never
    * before a first sample), kept here too, so that the page needn't tell. Where the page shows
    * none for another reason (it isn't the session's controller), no ack comes at all. When
    * predictions could be shown again, what is held is handed over at once.

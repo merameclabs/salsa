@@ -43,8 +43,11 @@
 //!   before the diff's screen was taken (Mosh's rule), so the browser can judge its typeahead
 //!   against that screen. The controller is due a diff when the next input's ack falls due,
 //!   even if nothing visible changed (the diff then holds only the cursor), within the usual
-//!   pacing. A diff that catches up through history carries the previous ack: its screen is
-//!   older. Limitation: a target whose round trip from the gateway is over about 40 ms echoes
+//!   pacing: [`ECHO_ACK_DELAY`] after an input the browser can't predict (Enter, a control
+//!   key, a paste), which holds its typeahead until then, and [`ECHO_ACK_HOLD`] after one it
+//!   can (a printable key or Backspace, [`predictable`]), whose ack rides the next diff that
+//!   goes anyway: the next key's echo, while a person types. A diff that catches up through
+//!   history carries the previous ack: its screen is older. Limitation: a target whose round trip from the gateway is over about 40 ms echoes
 //!   after the ack, so the browser's shown predictions are refuted and roll back briefly.
 //!
 //! The thread waits on the channel with a timeout (`recv_timeout`, a futex with a timeout), so
@@ -169,6 +172,29 @@ const QUERY_SAMPLES: usize = 4096;
 
 /// How long after the engine writes a numbered input its echo is judged (Mosh's 50 ms).
 pub const ECHO_ACK_DELAY: Duration = Duration::from_millis(50);
+
+/// How long the ack of an input the browser predicts ([`predictable`]) waits for a diff to ride
+/// before it goes in one of its own. The browser confirms such a key by its echo, and needs
+/// the ack only to give up a prediction that was never echoed; a diff that carries nothing
+/// else costs a wake-up of every process on its way, about 100 bytes of headers and an `Ack`
+/// back, for each key typed. A quarter of a second: longer than the time between two keys of
+/// a line being typed, so their acks ride each other's echoes, and a shown prediction that
+/// was wrong is taken back a fifth of a second later than it was at [`ECHO_ACK_DELAY`].
+pub const ECHO_ACK_HOLD: Duration = Duration::from_millis(250);
+
+/// Whether the browser's typeahead predicts `key` (`typeahead.ts`: one printable character, or
+/// Backspace, with no modifier but Shift), where the cursor's row allows. The browser decides;
+/// this only says how soon the key's ack is owed.
+fn predictable(key: &KeyEvent) -> bool {
+    if key.mods & (KeyEvent::ALT | KeyEvent::CTRL | KeyEvent::META) != 0 || key.text.is_some() {
+        return false;
+    }
+    let mut chars = key.key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => matches!(u32::from(c), 0x20..=0x7e | 0xa0..=0xac | 0xae..=0xff),
+        _ => key.key == "Backspace",
+    }
+}
 
 /// Input from the session's controller. A key or paste may carry its input number (SWP
 /// `Key.seq`, `Paste.seq`), which the controller's diffs acknowledge (`echo_ack`).
@@ -358,8 +384,9 @@ pub struct Engine {
     policy: PolicyState,
     /// The session's controller: the only viewer that gets `echo_ack`.
     controller: String,
-    /// Numbered inputs written and not yet acknowledged: `(seq, written_at)`, oldest first.
-    inputs: VecDeque<(u64, Instant)>,
+    /// Numbered inputs written and not yet acknowledged, oldest first: `(seq, written_at,
+    /// when its ack goes in a diff of its own if none has carried it)`.
+    inputs: VecDeque<(u64, Instant, Instant)>,
     /// The highest seq acknowledged so far (0: none): its record is dropped.
     ack_floor: u64,
     /// When input last wrote bytes to the PTY, or the controller's resize or new colours
@@ -643,7 +670,7 @@ impl Engine {
                 if let Input::Key { seq: Some(seq), .. } | Input::Paste { seq: Some(seq), .. } =
                     input
                 {
-                    self.inputs.push_back((seq, now));
+                    self.inputs.push_back((seq, now, now + ECHO_ACK_DELAY));
                 }
                 continue;
             }
@@ -670,7 +697,9 @@ impl Engine {
                 self.last_input = Some(now);
             }
             if let Some(seq) = seq {
-                self.inputs.push_back((seq, now));
+                let lazy = matches!(&input, Input::Key { key, .. } if predictable(key));
+                let wait = if lazy { ECHO_ACK_HOLD } else { ECHO_ACK_DELAY };
+                self.inputs.push_back((seq, now, now + wait));
             }
         }
     }
@@ -682,18 +711,21 @@ impl Engine {
         };
         self.inputs
             .iter()
-            .take_while(|(_, at)| *at <= cutoff)
-            .map(|(seq, _)| *seq)
+            .take_while(|(_, at, _)| *at <= cutoff)
+            .map(|(seq, _, _)| *seq)
             .fold(self.ack_floor, u64::max)
     }
 
-    /// When the controller is next owed an ack: once the oldest input it hasn't had
-    /// acknowledged is `ECHO_ACK_DELAY` old. (A resume forces a diff, which carries the ack.)
+    /// When the controller is next owed an ack in a diff of its own: [`ECHO_ACK_DELAY`] after
+    /// an input its browser can't predict was written, [`ECHO_ACK_HOLD`] after one it can,
+    /// whichever input's comes first. (A diff that goes sooner for anything else carries
+    /// whatever ack is `ECHO_ACK_DELAY` old by then, and a resume forces one.)
     fn ack_due(&self) -> Option<Instant> {
         self.inputs
             .iter()
-            .find(|(seq, _)| *seq > self.ack_sent)
-            .map(|(_, at)| *at + ECHO_ACK_DELAY)
+            .filter(|(seq, _, _)| *seq > self.ack_sent)
+            .map(|(_, _, due)| *due)
+            .min()
     }
 
     /// Feeds one piece of PTY output that arrived at `at`.
@@ -977,7 +1009,7 @@ impl Engine {
         } else {
             self.ack_sent = ack;
             self.ack_floor = ack;
-            while self.inputs.front().is_some_and(|(seq, _)| *seq <= ack) {
+            while self.inputs.front().is_some_and(|(seq, _, _)| *seq <= ack) {
                 self.inputs.pop_front();
             }
             Some(ack)

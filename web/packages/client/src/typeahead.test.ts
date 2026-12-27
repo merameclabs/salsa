@@ -115,20 +115,90 @@ test('shows predictions only after one from their epoch is confirmed', () => {
   const { t, s } = setup();
   type(t, s, 'e', 1);
   assert.equal(t.shown().length, 0, 'tentative until confirmed');
-  // The echo arrives; the ack covering it confirms the prediction.
+  // A diff that isn't its echo leaves it tentative.
+  t.diff(diff(), s, 5);
+  assert.equal(t.predictions.length, 1, 'not judged before its echo or its ack');
+  assert.equal(t.shown().length, 0);
+  // The echo arrives, and confirms the prediction: the cell was blank when it was made.
   s.echo('e');
-  t.diff(diff(), s, 10);
-  assert.equal(t.predictions.length, 1, 'not judged before its ack');
-  t.diff(diff(1), s, 60);
+  assert.deepEqual(t.diff(diff(), s, 10), [1]);
   assert.equal(t.predictions.length, 0);
   assert.equal(t.confirmedEpoch, t.epoch);
   assert.equal(t.stats.confirmed, 1);
+  // The ack that comes later, alone, has nothing left to judge.
+  t.diff(diff(1), s, 60);
+  assert.deepEqual([t.stats.confirmed, t.stats.dropped, t.stats.mispredicted], [1, 0, 0]);
   // The rest of the word is shown at once, underlined at 100 ms.
   type(t, s, 'cho', 2);
   assert.equal(t.shown().length, 3);
   assert.equal(t.underline, true);
   t.markDrawn();
   assert.equal(t.stats.shown, 3);
+});
+
+test('a line typed at a steady pace is confirmed by its echoes, whose acks are a key behind', () => {
+  const { t, s } = setup();
+  // Each key's echo comes in a diff that acknowledges the key before it, as the gateway sends
+  // them while a person types.
+  let now = 0;
+  for (const [i, ch] of [...'echo hi'].entries()) {
+    const p = t.key(press(ch), i + 1, s, now);
+    assert.notEqual(p, null, ch);
+    assert.equal(t.isShown(p!), i > 0, `'${ch}' is shown at once after the first echo`);
+    s.echo(ch);
+    t.diff(diff(i === 0 ? undefined : i), s, now + 25);
+    // A space shows nothing its cell didn't: it waits for its ack, in the next key's echo.
+    assert.equal(t.predictions.length, ch === ' ' ? 1 : 0, `'${ch}' is confirmed by its echo`);
+    now += 100;
+  }
+  assert.deepEqual([t.stats.confirmed, t.stats.dropped, t.stats.mispredicted], [7, 0, 0]);
+});
+
+test('an echo confirms only what it shows: a blank, or another character, waits for the ack', () => {
+  const { t, s } = setup();
+  type(t, s, 'a', 1);
+  s.echo('a');
+  t.diff(diff(1), s, 60);
+  // Backspace predicts a blank where the screen still has the 'a': no diff's screen can tell
+  // its echo from a screen that never had it, so only its ack judges it.
+  t.key(press('Backspace'), 2, s, 70);
+  t.diff(diff(1), s, 80);
+  assert.equal(t.predictions.length, 1, 'the blank waits for its ack');
+  s.backspace();
+  t.diff(diff(1), s, 90);
+  assert.equal(t.predictions.length, 1, 'even once the cell is blank');
+  t.diff(diff(2), s, 130);
+  assert.deepEqual([t.predictions.length, t.stats.confirmed], [0, 2]);
+  // Typed, erased and typed again before the first echo is back: the cell shows the first
+  // key's echo, which is not the last key's. Its ack judges it.
+  const again = setup();
+  type(again.t, again.s, 'a', 1);
+  again.s.echo('a');
+  again.t.diff(diff(1), again.s, 60);
+  type(again.t, again.s, 'b', 2);
+  again.t.key(press('Backspace'), 3, again.s, 70);
+  type(again.t, again.s, 'b', 4, 80);
+  assert.deepEqual(again.t.predictions.map((p) => [p.col, p.text, p.seq]), [[3, 'b', 4]]);
+  again.s.echo('b');
+  again.t.diff(diff(1), again.s, 90);
+  assert.equal(again.t.predictions.length, 1, "the first b's echo confirms nothing");
+  again.s.backspace();
+  again.t.diff(diff(2), again.s, 100);
+  again.s.echo('b');
+  again.t.diff(diff(3), again.s, 110);
+  assert.equal(again.t.predictions.length, 1, 'nor does its own, before its ack');
+  again.t.diff(diff(4), again.s, 160);
+  assert.deepEqual([again.t.predictions.length, again.t.stats.mispredicted], [0, 0]);
+  // At a prompt that echoes a star for each key, nothing is confirmed by an echo, and the ack
+  // refutes the tentative prediction quietly.
+  const star = setup();
+  type(star.t, star.s, 'p', 1);
+  star.s.echo('*');
+  assert.deepEqual(star.t.diff(diff(), star.s, 10), []);
+  assert.equal(star.t.predictions.length, 1);
+  assert.equal(star.t.shown().length, 0);
+  star.t.diff(diff(1), star.s, 260);
+  assert.deepEqual([star.t.predictions.length, star.t.confirmedEpoch, star.t.stats.mispredicted], [0, 0, 0]);
 });
 
 test('a wrong shown prediction rolls back and starts a new epoch', () => {
@@ -215,20 +285,22 @@ test('scrolls, full diffs and reconnects drop predictions', () => {
   assert.equal(t.waiting, false);
 });
 
-test('srtt triggers display above 30 ms and underline above 80 ms, with hysteresis', () => {
+test('srtt triggers display above 16 ms and underline above 80 ms, with hysteresis', () => {
   const t = new Typeahead();
   t.setController(true);
   assert.deepEqual([t.enabled, t.underline], [false, false], 'no SRTT yet');
   const steps: [number, boolean, boolean][] = [
-    [30, false, false],
-    [31, true, false],
+    [16, false, false],
+    [17, true, false],
+    [9, true, false],
+    [8, false, false],
+    [12, false, false],
     [21, true, false],
-    [20, false, false],
     [81, true, true],
     [51, true, true],
     [50, true, false],
     [80, true, false],
-    [10, false, false],
+    [5, false, false],
   ];
   for (const [ms, enabled, underline] of steps) {
     t.setSrtt(ms);
@@ -269,7 +341,9 @@ test('the controller numbers its input only while predictions could be shown soo
   assert.equal(t.numbers(), true, 'before the first SRTT');
   t.setSrtt(2);
   assert.equal(t.numbers(), false, 'a short round trip: no echo acks to pay for');
-  t.setSrtt(21);
+  t.setSrtt(8);
+  assert.equal(t.numbers(), false, 'at the display\'s lower trigger');
+  t.setSrtt(9);
   assert.equal(t.numbers(), true, 'above the display\'s lower trigger');
   // A numbered input still to be judged keeps the numbers going after the SRTT falls.
   const s = new Screen();

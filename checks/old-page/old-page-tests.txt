@@ -302,7 +302,7 @@ typeahead.spec.ts moved
   typeahead predictions give way to the confirmed echo
   typeahead rolls back a misprediction
   typeahead never shows a no-echo password
-  typeahead stays off below 30 ms and for viewers
+  typeahead stays off on a short round trip and for viewers
 watch.spec.ts moved
   a person watches an agent's desktop, takes over and hands it back
   a person watches an agent's terminal job, takes over and hands it back

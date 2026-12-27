@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import type { GhosttyCell } from 'ghostty-web';
 
-import { EMULATOR_INIT, Recolor, SCROLLBACK_LINES, cellRgb, newGhostty, oneViewportRead, scrollbackBytes, wasmConfig, writesNoCell } from './emulator.ts';
+import { EMULATOR_INIT, Recolor, SCROLLBACK_LINES, cellRgb, newGhostty, oneScreenCopy, oneViewportRead, scrollbackBytes, wasmConfig, writesNoCell } from './emulator.ts';
 import { DEFAULT_THEME } from './theme.ts';
 
 const WASM = new URL(import.meta.resolve('ghostty-web/ghostty-vt.wasm'));
@@ -124,6 +124,65 @@ test('a diff that only places the cursor writes no cell; any other does', () => 
   assert.equal(writesNoCell(bytes('\x1b[2K\x1b[1;1H\x1b[?25h\x1b[1 q')), false, 'a cleared line');
   assert.equal(writesNoCell(bytes('\x1b]2;title\x1b\\\x1b[1;1H\x1b[?25h\x1b[1 q')), false, 'a title');
   assert.equal(writesNoCell(new Uint8Array()), true);
+});
+
+test('the screen is copied once between two changes of it', () => {
+  let reads = 0;
+  let updates = 0;
+  const log: string[] = [];
+  const wasm = {
+    update(): number {
+      updates += 1;
+      return 0;
+    },
+    getViewport(): GhosttyCell[] {
+      reads += 1;
+      return [{ codepoint: 64 + reads } as GhosttyCell];
+    },
+    write(data: string | Uint8Array): void {
+      log.push(`write ${String(data)}`);
+    },
+    resize(cols: number, rows: number): void {
+      log.push(`resize ${cols}x${rows}`);
+    },
+  };
+  oneScreenCopy(wasm);
+  // Every read of an unchanged screen is the first one's copy, made after an update.
+  assert.deepEqual([wasm.getViewport()[0]!.codepoint, wasm.getViewport()[0]!.codepoint, wasm.getViewport()[0]!.codepoint], [65, 65, 65]);
+  assert.deepEqual([reads, updates], [1, 1]);
+  // A write is a change, and still writes; the next read copies anew, however many writes came.
+  wasm.write('a');
+  wasm.write('b');
+  assert.deepEqual([wasm.getViewport()[0]!.codepoint, wasm.getViewport()[0]!.codepoint], [66, 66]);
+  // So is a resize.
+  wasm.resize(100, 30);
+  assert.equal(wasm.getViewport()[0]!.codepoint, 67);
+  assert.deepEqual([reads, updates], [3, 3]);
+  assert.deepEqual(log, ['write a', 'write b', 'resize 100x30']);
+  // A change with no read after it costs no copy.
+  wasm.write('c');
+  wasm.write('d');
+  assert.equal(reads, 3);
+  // An emulator without one of the methods that change a screen is not ghostty-web's.
+  assert.throws(() => oneScreenCopy({ ...wasm, resize: undefined } as unknown as typeof wasm), /resize is gone/);
+});
+
+test('a real emulator read through one copy shows each write', async () => {
+  const ghostty = await newGhostty(await WebAssembly.compile(readFileSync(WASM)));
+  const wasm = ghostty.createTerminal(10, 2, wasmConfig(DEFAULT_THEME, 100));
+  oneScreenCopy(wasm);
+  const row = (): string => wasm.getViewport().slice(0, 10).map((c) => (c.codepoint === 0 ? ' ' : String.fromCodePoint(c.codepoint))).join('').trimEnd();
+  assert.equal(row(), '');
+  wasm.write('ab');
+  assert.equal(row(), 'ab');
+  assert.equal(wasm.getViewport(), wasm.getViewport(), 'the same copy');
+  wasm.write('c');
+  assert.equal(row(), 'abc');
+  wasm.resize(12, 3);
+  wasm.write('d');
+  assert.equal(wasm.getViewport().length >= 36, true);
+  assert.equal(wasm.getViewport().slice(0, 12).map((c) => (c.codepoint === 0 ? ' ' : String.fromCodePoint(c.codepoint))).join('').trimEnd(), 'abcd');
+  wasm.free();
 });
 
 test("a frame's work reads the screen once, however often it asks; outside it every call reads", () => {

@@ -24,6 +24,17 @@ async function rowOf(page: Page, prefix: string): Promise<number> {
   return lines.findLastIndex((l) => l.startsWith(prefix));
 }
 
+/** How many of the typeahead overlay's pixels are drawn on. */
+function overlayInk(page: Page): Promise<number> {
+  return page.getByTestId('typeahead-overlay').evaluate((c: HTMLCanvasElement) => {
+    if (c.width === 0 || c.height === 0) return 0;
+    const data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) n += 1;
+    return n;
+  });
+}
+
 test('typeahead shows predictions underlined before the echo', async ({ page }) => {
   await openAt(page, '?dev_latency_ms=100');
   await confirmFirst(page, 'e');
@@ -102,7 +113,61 @@ test('typeahead never shows a no-echo password', async ({ page }) => {
   expect(t.stats.mispredicted).toBe(0);
 });
 
-test('typeahead stays off below 30 ms and for viewers', async ({ page, browser }) => {
+test('typeahead shows a near link\'s keys before their echo, not underlined', async ({ page }) => {
+  // 20 ms: under Mosh's trigger for a native terminal, and over a frame of a page's.
+  await openAt(page, '?dev_latency_ms=20', 16);
+  await confirmFirst(page, 'e');
+  const before = (await typeahead(page)).stats;
+  await page.keyboard.type('cho', { delay: 100 });
+  // Each was drawn in its keydown handler (the echo is back before the page can be asked).
+  await expect.poll(async () => (await typeahead(page)).stats.confirmed).toBe(before.confirmed + 3);
+  const t = await typeahead(page);
+  expect(t.enabled).toBe(true);
+  expect(t.underline).toBe(false);
+  expect(t.stats.shown).toBe(before.shown + 3);
+  expect(t.stats.mispredicted).toBe(0);
+  expect((await screenText(page)).split('\n')).toContain(`${PROMPT} echo`);
+  const keys = (await t3Keys(page)).slice(-3);
+  for (const k of keys) {
+    expect(k.shown_ms, `key ${k.seq}`).toBeDefined();
+    expect(k.echo_ms, `key ${k.seq}`).toBeDefined();
+    expect(k.shown_ms! - k.key_ms, `key ${k.seq}: drawn in the key's own task`).toBeLessThan(k.echo_ms! - k.key_ms);
+    expect(k.echo_ms! - k.key_ms, `key ${k.seq}`).toBeGreaterThanOrEqual(20);
+    // The echo changed no pixel under the overlay: no frame was asked for it, and T3 has it on
+    // the screen as it came.
+    expect(k.echo_frame_ms, `key ${k.seq}`).toBe(k.echo_ms);
+  }
+  // The frame that draws the terminal with the echoes, and the overlay without them, comes
+  // with nothing else to ask for it.
+  await expect.poll(() => overlayInk(page)).toBe(0);
+});
+
+test('typeahead never shows a no-echo password on a near link', async ({ page }) => {
+  await openAt(page, '?dev_latency_ms=20', 16);
+  // The epoch before the prompt is a confirmed one: what is typed after it must not be shown.
+  await confirmFirst(page, 'x');
+  await page.keyboard.press('Control+U');
+  await typeLine(page, `read -rs -p 'Password: ' pw; echo "got \${#pw}"`);
+  await expect.poll(() => screenText(page)).toMatch(/^Password: ?$/m);
+  await notWaiting(page);
+  const shownBefore = (await typeahead(page)).stats.shown;
+  for (const ch of 'hunter2') {
+    await page.keyboard.type(ch);
+    const t = await typeahead(page);
+    expect(t.predictions.filter((p) => p.shown)).toEqual([]);
+    expect(t.stats.shown).toBe(shownBefore);
+    await page.waitForTimeout(30);
+  }
+  // The held ack gives the unechoed predictions up, unseen.
+  await expect.poll(async () => (await typeahead(page)).predictions.length).toBe(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => screenText(page)).toMatch(/got 7$/m);
+  const t = await typeahead(page);
+  expect(t.stats.shown).toBe(shownBefore);
+  expect(t.stats.mispredicted).toBe(0);
+});
+
+test('typeahead stays off on a short round trip and for viewers', async ({ page, browser }) => {
   await openAt(page, '', 0);
   await expect.poll(async () => (await typeahead(page)).srtt_ms).not.toBeNull();
   await notWaiting(page);

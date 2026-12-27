@@ -13,7 +13,7 @@
 // colours. If the emulator throws on a diff, the session replaces it and resyncs from a full diff.
 //
 // While it controls a session it numbers the keys and pastes it sends (`seq`) when typeahead asks
-// (above 20 ms of round trip), and runs typeahead (typeahead.ts): above 30 ms, a predicted
+// (above 8 ms of round trip), and runs typeahead (typeahead.ts): above 16 ms, a predicted
 // character is drawn on an overlay (overlay.ts) in the keydown handler itself, underlined until
 // the gateway confirms it. Screen-reader mode (screen-reader.ts) mirrors the rows and announces new output, where the host
 // gives it its elements (Salsa's page does).
@@ -40,6 +40,7 @@ import {
   installShadowSelection,
   installWasmConfig,
   newGhostty,
+  oneScreenCopy,
   oneViewportRead,
   ownRenderLoop,
   repaint,
@@ -56,7 +57,7 @@ import { FitAddon, type GhosttyCell, Terminal } from './ghostty.ts';
 import type { AppearanceState, DiffUpdate, FromWorker, KeyInput, ModesState, MouseInput, NetState, SessionState } from './net/protocol.ts';
 import type { HeldAck } from './net/still-ack.ts';
 import { isEscapeChord } from './compose.ts';
-import { Overlay } from './overlay.ts';
+import { Overlay, echoShown } from './overlay.ts';
 import { type ReaderSource, ScreenReader } from './screen-reader.ts';
 import { cellText, scrollbackLine, viewportCells, visibleLines } from './screen-text.ts';
 import { SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
@@ -165,6 +166,10 @@ function hasNonBlankCell(cells: ArrayLike<GhosttyCell>, count: number): boolean 
   return false;
 }
 
+/** The longest an echo that the overlay already shows stays undrawn (`echoShown`), with no
+ * other frame to draw it in. */
+const ECHO_HELD_MS = 250;
+
 /** The emulator's screen, read lazily, for typeahead. */
 function screenView(t: Terminal): ScreenView | null {
   const wasm = t.wasmTerm;
@@ -261,6 +266,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   readonly #recolor = new Recolor();
   readonly #typeahead = new Typeahead();
   readonly #overlay = new Overlay();
+  /** When a diff was written that the overlay already showed, and nothing has been drawn since:
+   * the terminal's canvas is behind its emulator, under an overlay that shows the same. The
+   * next frame, or the overlay's next drawing (which asks for one), brings both up to date. */
+  #echoHeld: number | undefined;
+  #echoTimer: ReturnType<typeof setTimeout> | undefined;
   /** The keys and pastes this session sent, numbered from 1 while it controls it. */
   #inputSeq = 0;
   readonly #t3Keys: T3Key[] = [];
@@ -581,7 +591,10 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     installShadowSelection(t);
     installEdgeSelection(t);
     this.#draw = due === undefined ? null : ownRenderLoop(t, due);
-    if (t.wasmTerm !== undefined) this.#oneRead = oneViewportRead(t.wasmTerm);
+    if (t.wasmTerm !== undefined) {
+      oneScreenCopy(t.wasmTerm);
+      this.#oneRead = oneViewportRead(t.wasmTerm);
+    }
     due?.();
     // ghostty-web makes the box editable, for an IME's sake, and a focused editable box has the
     // browser's own caret: never shown (the terminal draws its cursor), and never blinking, which
@@ -704,8 +717,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
 
   /** @internal The smoothed round trip, for typeahead. */
   rtt(ms: number): void {
-    this.#typeahead.setSrtt(ms);
-    this.#drawOverlay();
+    const t = this.#typeahead;
+    const was = [t.enabled, t.underline];
+    t.setSrtt(ms);
+    // Drawn again only when what is shown, or how, changed: a sample comes every second.
+    if (was[0] !== t.enabled || was[1] !== t.underline) this.#drawOverlay();
   }
 
   /** Acks the worker held while no prediction could be shown (net/still-ack.ts): each judged against
@@ -861,6 +877,9 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     clearTimeout(this.#resizeTimer);
     clearTimeout(this.#expiryTimer);
     this.#expiryTimer = undefined;
+    clearTimeout(this.#echoTimer);
+    this.#echoTimer = undefined;
+    this.#echoHeld = undefined;
     this.#term?.dispose();
     this.#term = null;
     this.#draw = null;
@@ -925,6 +944,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   #drawOverlay(): void {
     const typeahead = this.#typeahead;
     const shown = typeahead.shown();
+    // An echo the overlay was left to show is drawn in the frame that shows the overlay without it.
+    if (this.#echoHeld !== undefined) {
+      this.#echoHeld = undefined;
+      this.link?.wake();
+    }
     // Nothing to draw or to clear (most diffs): skip the layout reads.
     if (shown.length === 0 && !this.#overlay.drawn) return;
     const t = this.#term;
@@ -956,6 +980,11 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   /** A key this session sent as `seq`: predicts it, and draws the prediction before returning. */
   #predictKey(e: KeyboardEvent, seq: number): void {
     this.#echoWatch.reset();
+    // One read of the screen for the prediction and its drawing.
+    this.#oneRead(() => this.#predict(e, seq));
+  }
+
+  #predict(e: KeyboardEvent, seq: number): void {
     const t = this.#term;
     const screen = t === null ? null : screenView(t);
     if (screen === null) return;
@@ -997,6 +1026,12 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     const frameStarts = this.#frameStarts;
     frameStarts.push(now);
     if (frameStarts.length > 120) frameStarts.shift();
+    // An echo the overlay was left to show: this frame draws the terminal with it, and the
+    // overlay without.
+    if (this.#echoHeld !== undefined) {
+      this.#echoHeld = undefined;
+      this.#drawOverlay();
+    }
     // The drawing, and whether it drew anything: one read of the screen for both.
     const nonBlank = this.#oneRead(() => {
       const t = this.#term;
@@ -1028,6 +1063,21 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
       if (typeahead.predictions.length !== outstanding) this.#drawOverlay();
       this.#expireLater();
     }
+  }
+
+  /** An echo was written that the overlay shows already: the terminal and the overlay are drawn
+   * for it in the next frame anything asks for (the next key's prediction, while a person
+   * types), or in one asked for here once it has waited `ECHO_HELD_MS` (and under twice that:
+   * one timer at a time). */
+  #holdEcho(now: number): void {
+    this.#echoHeld = now;
+    this.#echoTimer ??= setTimeout(() => {
+      this.#echoTimer = undefined;
+      const since = this.#echoHeld;
+      if (since === undefined) return;
+      if (performance.now() - since >= ECHO_HELD_MS - 1) this.link?.wake();
+      else this.#holdEcho(since);
+    }, ECHO_HELD_MS);
   }
 
   /** Asks for a frame in a while, if a prediction is outstanding then: the frame expires it, or
@@ -1401,6 +1451,12 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     const newEpoch = d.epoch !== view.epoch || resized;
     const wasAlt = t.wasmTerm?.isAlternateScreen() ?? false;
     const still = d.still === true;
+    // The echo of predictions the overlay shows changes no pixel: no frame is asked for it.
+    const colors = this.#colors;
+    const shown =
+      !still && this.link !== null && !resized && !d.full && d.colors === undefined && d.gap === undefined && t.getViewportY() === 0 &&
+      echoShown(d.data, this.#overlay.shown, { fg: css(colors[0]), bg: css(colors[1]) });
+    const judged = this.#typeahead.stats.mispredicted + this.#typeahead.stats.dropped;
     // A new geometry epoch: resize, then the full diff repaints.
     if (resized) this.#resize(t, d.cols, d.rows);
     view.epoch = d.epoch;
@@ -1419,7 +1475,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
         if (place !== 0) t.scrollToLine(place);
         this.#diffUnpainted = true;
         this.#steady?.(CURSOR_STEADY_MS);
-        this.link?.wake();
+        if (!shown) this.link?.wake();
       }
     } catch (e) {
       return this.#recover(d, e);
@@ -1430,7 +1486,18 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     let lineFeeds = 0;
     for (let i = 0; i < d.data.length; i++) if (d.data[i] === 0x0a) lineFeeds += 1;
     view.scrolled += lineFeeds;
-    this.#judgePredictions(t, d, lineFeeds > 0, newEpoch, wasAlt, still);
+    // Held only if judging it took no prediction back: the overlay then shows what it did.
+    const typeahead = this.#typeahead;
+    let held = false;
+    const hold = (): boolean =>
+      (held =
+        shown &&
+        typeahead.stats.mispredicted + typeahead.stats.dropped === judged &&
+        typeahead.shown().every((p) => this.#overlay.shown?.cells.some((c) => c.col === p.col && c.row === p.row && c.text === p.text)));
+    // One read of the screen for the judging and the overlay's drawing.
+    this.#oneRead(() => this.#judgePredictions(t, d, lineFeeds > 0, newEpoch, wasAlt, still, undefined, hold));
+    // Not held after all: the frame the write didn't ask for.
+    if (shown && !held) this.link?.wake();
     if (this.#watching()) this.#keepCursorInView(t);
     this.#reader?.changed();
     view.diffs += 1;
@@ -1445,7 +1512,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   }
 
   /** Tells typeahead about an applied diff, and whether it scrolled, then redraws the overlay. */
-  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean, still: boolean, at?: number): void {
+  #judgePredictions(t: Terminal, d: DiffUpdate, scrolled: boolean, newEpoch: boolean, wasAlt: boolean, still: boolean, at?: number, hold?: () => boolean): void {
     const screen = screenView(t);
     if (screen === null) return;
     // When the diff came: now, or for an ack the worker held, when the worker got it.
@@ -1463,11 +1530,13 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
         if (!this.#awaitingFrame.includes(key)) this.#awaitingFrame.push(key);
       }
     }
-    this.#drawOverlay();
+    const held = hold?.() === true;
+    if (held) this.#holdEcho(now);
+    else this.#drawOverlay();
     // No frame comes for what draws nothing: the frame that showed these keys' echo is past, so
     // T3 has them as shown when the ack came. (A prediction still to be shown has asked for its
-    // own frame, which clears the list.)
-    if (still) for (const k of this.#awaitingFrame) if (k.echo_ms !== undefined) k.echo_frame_ms ??= now;
+    // own frame, which clears the list.) An echo the overlay shows was on the screen before it came.
+    if (still || held) for (const k of this.#awaitingFrame) if (k.echo_ms !== undefined) k.echo_frame_ms ??= now;
   }
 
   /** A watcher's terminal box scrolls (it keeps the job's size): after a diff, the cursor's row

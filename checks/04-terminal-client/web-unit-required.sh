@@ -11,7 +11,7 @@ exec bash "$REPO_ROOT/checks/00-walking-skeleton/require-web-tests.sh" \
   "typeahead.test.ts: a wrong tentative prediction is dropped quietly" \
   "typeahead.test.ts: makes no prediction until an unpredicted key is acknowledged" \
   "typeahead.test.ts: scrolls, full diffs and reconnects drop predictions" \
-  "typeahead.test.ts: srtt triggers display above 30 ms and underline above 80 ms, with hysteresis" \
+  "typeahead.test.ts: srtt triggers display above 16 ms and underline above 80 ms, with hysteresis" \
   "typeahead.test.ts: expired predictions are dropped" \
   "screen-reader.test.ts: announces only what changed on a row" \
   "screen-reader.test.ts: does not announce echoed typing" \
