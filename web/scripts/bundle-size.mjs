@@ -484,11 +484,21 @@ export async function analyse({ web = WEB, root = ROOT } = {}) {
     return entries.get(name);
   };
   for (const which of ['client', 'elements']) for (const [, file] of ENTRIES[which]) bundled(which, file);
-  const built = await build({
-    configFile: path.join(web, 'vite.app.config.ts'),
-    logLevel: 'silent',
-    build: { write: false },
-  });
+  // From `web`, where `npm run build` runs: since Vite 8.4 the bundler's hash of a chunk's name
+  // reads its modules' paths from the working directory, so the same sources built from the
+  // checkout's root are the same bytes under other names, which the build on the disk hasn't.
+  const from = process.cwd();
+  process.chdir(web);
+  let built;
+  try {
+    built = await build({
+      configFile: path.join(web, 'vite.app.config.ts'),
+      logLevel: 'silent',
+      build: { write: false },
+    });
+  } finally {
+    process.chdir(from);
+  }
   const outputs = outputsOf(built);
   const chunks = new Map(outputs.filter((o) => o.type === 'chunk').map((c) => [c.fileName, c]));
   const html = outputs.find((o) => o.type === 'asset' && o.fileName === 'index.html');

@@ -22,7 +22,7 @@
     "@types/node": "24.19.2",
     "axe-core": "4.14.1",
     "typescript": "7.0.2",
-    "vite": "8.3.5"
+    "vite": "8.4.6"
   },
   "dependencies": {
     "@salsa/api": "0.23.0",

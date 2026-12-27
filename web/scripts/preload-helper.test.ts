@@ -7,9 +7,10 @@ import { HELPER_ID, preloadHelper, smallPreloadHelper } from './preload-helper.t
 
 type Link = { rel: string; href: string; crossOrigin: string | null; onload: (() => void) | null; onerror: (() => void) | null; remove(): void };
 type Preload = (load: () => Promise<string>, deps?: string[]) => Promise<string>;
+type Thunk = (load: () => Promise<(() => string) | undefined>, deps?: string[]) => Promise<string | undefined>;
 
 /** The helper's module, evaluated with a page at https://salsa.test/app/ that already links `linked`. */
-function page(linked: string[] = []): { preload: Preload; head: Link[] } {
+function page(linked: string[] = []): { preload: Preload; thunk: Thunk; head: Link[] } {
   const head: Link[] = [];
   const link = (href: string): Link => {
     const l: Link = { rel: '', href, crossOrigin: null, onload: null, onerror: null, remove: () => void head.splice(head.indexOf(l), 1) };
@@ -27,9 +28,9 @@ function page(linked: string[] = []): { preload: Preload; head: Link[] } {
     },
   };
   const location = { href: 'https://salsa.test/app/targets' };
-  const code = preloadHelper('/app/').replace('export const __vitePreload =', 'return');
-  const preload = new Function('document', 'location', code)(document, location) as Preload;
-  return { preload, head };
+  const code = preloadHelper('/app/').replaceAll('export const ', 'const ') + 'return { preload: __vitePreload, thunk: __vitePreloadThunk };';
+  const { preload, thunk } = new Function('document', 'location', code)(document, location) as { preload: Preload; thunk: Thunk };
+  return { preload, thunk, head };
 }
 
 test('the chunks a lazy view imports are linked as module preloads, each once, before it loads', async () => {
@@ -50,6 +51,22 @@ test('the chunks a lazy view imports are linked as module preloads, each once, b
   assert.equal(head.length, 3);
   // No deps at all.
   assert.equal(await preload(async () => 'x'), 'x');
+});
+
+test("an import() whose use is written in place has it run once the chunk and its files are in", async () => {
+  const { thunk, head } = page();
+  const order: string[] = [];
+  const used = await thunk(async () => {
+    order.push(`load with ${head.length} links`);
+    return () => {
+      order.push('use');
+      return 'used';
+    };
+  }, ['assets/views-2.js']);
+  assert.equal(used, 'used');
+  assert.deepEqual(order, ['load with 1 links', 'use']);
+  // A load that answers nothing to run is only loaded.
+  assert.equal(await thunk(async () => undefined), undefined);
 });
 
 test("a stylesheet is waited for before the chunk runs, and one that fails fails the import()", async () => {
