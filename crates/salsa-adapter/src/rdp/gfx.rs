@@ -24,11 +24,16 @@
 //!   rewritten for low-latency decoding in the right colours. Slices aren't decoded.
 //! - **The cache is mirrored,** slot by slot, as sizes only: no pixel. It changes exactly when
 //!   `salsa frame`'s cache will.
-//! - **Repaints that change nothing are dropped:** per surface, the codec, rect and payload
-//!   SHA-256 of the last `Codec` forwarded. Uncompressed and Planar keep no state between
-//!   payloads, so an equal one draws the same pixels again. The other codecs keep state, or
-//!   carry a frame index, and are never dropped; anything else that draws on the surface makes it
-//!   forget.
+//! - **Repaints that change nothing are dropped:** per surface, the pixels that Uncompressed
+//!   and Planar payloads drew and nothing has drawn over since ([`Shown`]). Those codecs keep
+//!   no state between payloads, so one that decodes to what its rect shows draws the same
+//!   pixels again. The other codecs keep state, or carry a frame index, and are never dropped;
+//!   anything else that draws on the surface makes it forget what the surface shows. (It was
+//!   the last `Codec` alone, by its payload's hash. xrdp draws a moved window as 64 × 64
+//!   tiles of the box around where it was and where it is, 150 a frame, laid from the box's
+//!   own corner, so no tile is at the rect it was at the frame before; and three in four of
+//!   them, the terminal's black and the wallpaper beside it, are pixels the screen has: 12 of
+//!   the 17 Mbit/s a drag's stream was before it was packed.)
 //! - **A drawing command outside a GFX frame** gets an SWP frame of its own, with no ack owed.
 //! - **Acks** wait in order, one per GFX frame: a forwarded frame for `salsa frame`'s
 //!   `FramesDone` and the recorder, a dropped one for the frames before it.
@@ -80,7 +85,6 @@ use salsa_proto::display::{
     CODEC_PROGRESSIVE, CODEC_REMOTEFX, CODEC_UNCOMPRESSED, Codec, DisplayMessage, EpochReason,
     MAX_COORD, MAX_JOINED, MAX_POINT_VALUES, MAX_RECT_VALUES, MAX_SIDE, codec_name, codec_parts,
 };
-use sha2::{Digest, Sha256};
 
 use crate::recorder::lock;
 
@@ -491,12 +495,108 @@ pub enum Out {
 struct Surface {
     width: u16,
     height: u16,
-    /// The codec, rect and payload SHA-256 of the last `Codec` forwarded on it.
-    last: Option<(u64, [u16; 4], [u8; 32])>,
+    /// What Uncompressed and Planar payloads drew on it and nothing has drawn over since.
+    shown: Shown,
     /// Its H.264 stream has started (rule 8): its first view, an IDR with its SPS and
     /// PPS, was forwarded. A new surface (after its `CreateSurface`, and so after every `Epoch`)
     /// starts without.
     h264: bool,
+}
+
+/// What a surface shows where stateless payloads (Uncompressed, Planar) drew it and nothing
+/// else has drawn since: its pixels there, R, G and B with a fourth byte that is 255 where the
+/// pixel is known and 0 where it isn't. Made at the surface's first such payload.
+///
+/// Forgetting everything (anything else drew on the surface) is one step: each 64 × 64 cell
+/// has the count of forgets at which it was last written, and is unknown, whatever its bytes
+/// say, while that isn't the surface's count.
+#[derive(Debug, Default)]
+struct Shown {
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+    /// Each cell's count of forgets when it was last written, row by row.
+    cells: Vec<u32>,
+    forgets: u32,
+}
+
+impl Shown {
+    /// A cell's side.
+    const CELL: usize = 64;
+
+    /// Something else drew on the surface: nothing is known of what it shows.
+    fn forget(&mut self) {
+        if self.pixels.is_empty() {
+            return;
+        }
+        match self.forgets.checked_add(1) {
+            Some(n) => self.forgets = n,
+            // (Every cell's count is some older one's: start again.)
+            None => *self = Self::default(),
+        }
+    }
+
+    /// The cells a rect touches: their columns and rows.
+    fn cells_of(&self, rect: [u16; 4]) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let [x, y, w, h] = rect.map(usize::from);
+        (
+            x / Self::CELL..(x + w).div_ceil(Self::CELL),
+            y / Self::CELL..(y + h).div_ceil(Self::CELL),
+        )
+    }
+
+    /// A payload that decodes to `tile` (R, G, B and 255, rows top to bottom) is to draw
+    /// `rect` of a surface of `size`: whether that is what the surface shows there already. If
+    /// not, it is what the rect shows from now on.
+    fn again(&mut self, size: (u16, u16), rect: [u16; 4], tile: &[u8]) -> bool {
+        let [x, y, w, h] = rect.map(usize::from);
+        if tile.len() != w * h * 4 {
+            self.forget();
+            return false;
+        }
+        if self.pixels.is_empty() {
+            (self.width, self.height) = (usize::from(size.0), usize::from(size.1));
+            self.pixels = vec![0; self.width * self.height * 4];
+            let across = self.width.div_ceil(Self::CELL);
+            // (No cell is written yet: none has the count.)
+            self.cells = vec![u32::MAX; across * self.height.div_ceil(Self::CELL)];
+            self.forgets = 0;
+        }
+        let across = self.width.div_ceil(Self::CELL);
+        let (columns, rows) = self.cells_of(rect);
+        let cells = |rows: &std::ops::Range<usize>, columns: &std::ops::Range<usize>| {
+            let (rows, columns) = (rows.clone(), columns.clone());
+            rows.flat_map(move |cy| columns.clone().map(move |cx| cy * across + cx))
+        };
+        let row = |j: usize| ((y + j) * self.width + x) * 4..((y + j) * self.width + x + w) * 4;
+        let known = cells(&rows, &columns).all(|c| self.cells[c] == self.forgets);
+        if known && (0..h).all(|j| self.pixels[row(j)] == tile[j * w * 4..(j + 1) * w * 4]) {
+            return true;
+        }
+        // A cell written for the first time since the last forget: its other pixels are
+        // unknown from now on by their own fourth byte.
+        for (cy, cx) in rows
+            .clone()
+            .flat_map(|cy| columns.clone().map(move |cx| (cy, cx)))
+        {
+            let cell = cy * across + cx;
+            if self.cells[cell] == self.forgets {
+                continue;
+            }
+            self.cells[cell] = self.forgets;
+            let right = ((cx + 1) * Self::CELL).min(self.width);
+            for line in cy * Self::CELL..((cy + 1) * Self::CELL).min(self.height) {
+                self.pixels
+                    [(line * self.width + cx * Self::CELL) * 4..(line * self.width + right) * 4]
+                    .fill(0);
+            }
+        }
+        for j in 0..h {
+            let at = row(j);
+            self.pixels[at].copy_from_slice(&tile[j * w * 4..(j + 1) * w * 4]);
+        }
+        false
+    }
 }
 
 /// The GFX frame open, if any.
@@ -715,6 +815,11 @@ pub struct Translator {
     remotefx_advertised: bool,
     remotefx: ironrdp_graphics::rfx::MessageDecoder,
     framed_only: bool,
+    /// A payload's planes and its pixels, kept from payload to payload ([`Shown::again`]),
+    /// and the decoder of the Planar kinds that aren't run-length planes of R, G and B.
+    planes: Vec<u8>,
+    tile: Vec<u8>,
+    planar: ironrdp_graphics::rdp6::BitmapStreamDecoder,
     /// What QoE frame acks' `timestamp`s count from.
     epoch: Instant,
     /// An ARC reconnect the edge's `NewEpoch` asked for ([`Self::reconnected`]): the new
@@ -774,6 +879,9 @@ impl Translator {
             remotefx_advertised: true,
             remotefx: ironrdp_graphics::rfx::MessageDecoder::new(),
             framed_only: false,
+            planes: Vec::new(),
+            tile: Vec::new(),
+            planar: ironrdp_graphics::rdp6::BitmapStreamDecoder::default(),
             epoch: Instant::now(),
             reconnect_asked: false,
             not_idr: false,
@@ -1282,7 +1390,7 @@ impl Translator {
             Surface {
                 width: w,
                 height: h,
-                last: None,
+                shown: Shown::default(),
                 h264: false,
             },
         );
@@ -1358,17 +1466,55 @@ impl Translator {
                 out.push(Out::FramedOnly);
             }
         }
-        if matches!(codec, CODEC_UNCOMPRESSED | CODEC_PLANAR) {
-            let digest: [u8; 32] = Sha256::digest(&w.bitmap_data).into();
-            if surface.last == Some((codec, rect, digest)) {
+        let decoded = match codec {
+            // B, G, R and a byte that isn't looked at.
+            CODEC_UNCOMPRESSED => {
+                self.tile.clear();
+                self.tile.extend(
+                    (w.bitmap_data.as_chunks::<4>().0.iter()).flat_map(|p| [p[2], p[1], p[0], 255]),
+                );
+                true
+            }
+            // As `salsa frame` decodes it: run-length planes straight to pixels, and any other
+            // kind with IronRDP's decoder. (One that doesn't decode is the model's to refuse.)
+            CODEC_PLANAR => {
+                let (width, height) = (usize::from(width), usize::from(height));
+                salsa_frame::planar::rle(
+                    &w.bitmap_data,
+                    width,
+                    height,
+                    &mut self.planes,
+                    &mut self.tile,
+                ) || {
+                    self.planes.clear();
+                    let decoded = self.planar.decode_bitmap_stream_to_rgb24(
+                        &w.bitmap_data,
+                        &mut self.planes,
+                        width,
+                        height,
+                    );
+                    self.tile.clear();
+                    self.tile.extend(
+                        (self.planes.as_chunks::<3>().0.iter())
+                            .flat_map(|p| [p[0], p[1], p[2], 255]),
+                    );
+                    decoded.is_ok() && self.planes.len() == width * height * 3
+                }
+            }
+            _ => false,
+        };
+        if decoded {
+            if surface
+                .shown
+                .again((surface.width, surface.height), rect, &self.tile)
+            {
                 // The same pixels again: neither recorded nor forwarded.
                 return Ok(());
             }
-            surface.last = Some((codec, rect, digest));
         } else {
             // ClearCodec keeps state and Alpha isn't looked into: never dropped, and what the
-            // surface shows is no longer what its last repaint drew.
-            surface.last = None;
+            // surface shows is no longer what its repaints drew.
+            surface.shown.forget();
         }
         if codec == CODEC_CLEARCODEC && std::mem::take(&mut self.clear_reset) {
             w.bitmap_data[0] |= FLAG_CACHE_RESET;
@@ -1444,7 +1590,7 @@ impl Translator {
         };
         payload_fits("WireToSurface1", &rebuilt)?;
         surface.h264 = true;
-        surface.last = None;
+        surface.shown.forget();
         let h264 = &mut self.counts.h264;
         h264.views += views.len() as u64;
         h264.idr += views.iter().filter(|v| v.idr).count() as u64;
@@ -1474,7 +1620,7 @@ impl Translator {
         payload_fits("WireToSurface2", &w.bitmap_data)?;
         // Never dropped as a repaint: each stream carries a frame index, and leaving one out
         // would leave its tiles out of step.
-        surface.last = None;
+        surface.shown.forget();
         let (width, height) = (surface.width, surface.height);
         self.forward_codec(
             id,
@@ -1496,7 +1642,7 @@ impl Translator {
             rects.extend(rect_within("SolidFill", r, id, surface)?);
         }
         if !rects.is_empty() {
-            surface.last = None;
+            surface.shown.forget();
         }
         self.count("solid_fill");
         // fillPixel is B, G, R and a fourth byte, which is dropped: the output is opaque.
@@ -1533,7 +1679,7 @@ impl Translator {
             destination,
         )?;
         if !points.is_empty() {
-            destination.last = None;
+            destination.shown.forget();
         }
         self.count("surface_to_surface");
         // Within one surface each point reads the surface as the points before it left it, as
@@ -1612,7 +1758,7 @@ impl Translator {
             surface,
         )?;
         if !points.is_empty() {
-            surface.last = None;
+            surface.shown.forget();
         }
         self.count("cache_to_surface");
         let messages =

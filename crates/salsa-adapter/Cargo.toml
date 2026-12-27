@@ -76,6 +76,11 @@ x509-cert = "0.3"
 zeroize.workspace = true
 zstd.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+# Planar's run-length planes decoded to pixels, for the GFX relay's dropped repaints (a tile
+# that draws what its rect shows), inside this process's sandbox: salsa frame's decoder, 3 µs a
+# tile where IronRDP's is 13. And the relay's fuzz smoke test checks what it emits against
+# salsa frame's model.
+salsa-frame.workspace = true
 
 [dev-dependencies]
 # The AVC relay's tests build their H.264 at test time with OpenH264's encoder.
@@ -84,8 +89,6 @@ openh264 = { version = "=0.9.9", default-features = false, features = ["source"]
 rcgen.workspace = true
 # Not salsa-dev, which depends on this crate (salsa-devkit's lib.rs says why).
 salsa-devkit.workspace = true
-# The GFX relay's fuzz smoke test checks what it emits against salsa frame's model.
-salsa-frame.workspace = true
 # The kill's test logs in to a real OpenSSH with a certificate.
 salsa-keys.workspace = true
 tempfile.workspace = true

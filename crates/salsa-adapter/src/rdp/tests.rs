@@ -622,6 +622,28 @@ fn planar(w: u16, h: u16, rgb: [u8; 3]) -> Vec<u8> {
     out
 }
 
+/// A Planar payload of one colour as run-length planes with no alpha, as a desktop's tiles
+/// come: each plane's first line a value and a run of it, the lines under it runs of no
+/// change. `w` 4 to 16.
+fn planar_rle(w: u16, h: u16, rgb: [u8; 3]) -> Vec<u8> {
+    assert!((4..=16).contains(&w));
+    let mut out = vec![0x30];
+    for c in rgb {
+        out.extend([0x10 | (w as u8 - 1), c]);
+        out.extend(
+            std::iter::repeat_n(w as u8 % 16, usize::from(h) - 1).flat_map(|run| {
+                // (A run of 16 is two of 8: a nibble holds 15.)
+                if run == 0 {
+                    vec![0x08, 0x08]
+                } else {
+                    vec![run]
+                }
+            }),
+        );
+    }
+    out
+}
+
 fn wire(id: u16, codec: Codec1Type, r: ExclusiveRectangle, data: Vec<u8>) -> GfxPdu {
     GfxPdu::WireToSurface1(WireToSurface1Pdu {
         surface_id: id,
@@ -2035,6 +2057,185 @@ fn gfx_drops_repaints_that_change_nothing() {
     ));
     assert!(!frame(&mut client, vec![draw(&a, 0)]));
     assert_eq!(client.t.counts.dropped, dropped + 1);
+}
+
+/// A tile that draws the pixels its rect shows is dropped, wherever it stands in its frame,
+/// whatever was drawn elsewhere since and wherever the tiles that drew those pixels lay: a
+/// moved window's frame is the tiles of the box around it, most of them pixels the screen
+/// has. A payload over part of a tile makes that tile drawn again; a frame of nothing but such
+/// repaints forwards nothing.
+#[test]
+fn gfx_drops_each_tile_that_is_drawn_again_as_it_was() {
+    let mut client = Client::new();
+    client.pdus(opening()).unwrap();
+    client.take();
+    let tile = |x: u16, y: u16, c: u8| {
+        wire(
+            0,
+            Codec1Type::Planar,
+            rect(x, y, x + 4, y + 4),
+            planar(4, 4, [c, c, c]),
+        )
+    };
+    let n = std::cell::Cell::new(0u32);
+    // The places of the `Codec`s a frame of `pdus` forwards.
+    let frame = |client: &mut Client, pdus: Vec<GfxPdu>| -> Vec<(u16, u16)> {
+        n.set(n.get() + 1);
+        let mut all = vec![start(n.get())];
+        all.extend(pdus);
+        all.push(end(n.get()));
+        client.pdus(all).unwrap();
+        (display(client.take()).iter())
+            .filter_map(|m| match m {
+                DisplayMessage::Codec(c) => Some((c.x, c.y)),
+                _ => None,
+            })
+            .collect()
+    };
+    let first = vec![tile(0, 0, 1), tile(4, 0, 2), tile(8, 0, 3), tile(0, 4, 4)];
+    assert_eq!(
+        frame(&mut client, first.clone()),
+        [(0, 0), (4, 0), (8, 0), (0, 4)]
+    );
+    // The same frame again forwards nothing; with one tile changed, that tile.
+    assert_eq!(frame(&mut client, first.clone()), []);
+    assert_eq!(client.t.counts.dropped, 1, "a frame of repaints alone");
+    let moved = vec![tile(0, 0, 1), tile(4, 0, 9), tile(8, 0, 3), tile(0, 4, 4)];
+    assert_eq!(frame(&mut client, moved.clone()), [(4, 0)]);
+    assert_eq!(frame(&mut client, moved), []);
+    // Back to what it was: the tile is drawn, the others are as they were.
+    assert_eq!(frame(&mut client, first.clone()), [(4, 0)]);
+    // A payload over parts of two tiles: both are forgotten, and it is remembered itself.
+    let over = || {
+        wire(
+            0,
+            Codec1Type::Planar,
+            rect(2, 0, 6, 4),
+            planar(4, 4, [7, 7, 7]),
+        )
+    };
+    assert_eq!(frame(&mut client, vec![over()]), [(2, 0)]);
+    assert_eq!(frame(&mut client, vec![over()]), []);
+    assert_eq!(
+        frame(&mut client, first.clone()),
+        [(0, 0), (4, 0)],
+        "the two it drew over, not the two it left"
+    );
+    assert_eq!(
+        frame(&mut client, vec![over()]),
+        [(2, 0)],
+        "and it was drawn over in turn"
+    );
+    // The same pixels by the other stateless codec are the same pixels: B, G, R and a byte.
+    let raw = |b: u8| {
+        wire(
+            0,
+            Codec1Type::Uncompressed,
+            rect(8, 0, 12, 4),
+            [b, 3, 3, 0].repeat(4 * 4),
+        )
+    };
+    assert_eq!(frame(&mut client, vec![raw(3)]), []);
+    assert_eq!(frame(&mut client, vec![raw(5)]), [(8, 0)]);
+    assert_eq!(frame(&mut client, vec![raw(5)]), []);
+    assert_eq!(frame(&mut client, vec![tile(8, 0, 3)]), [(8, 0)]);
+    // And by the planes' run lengths, as a desktop's tiles come.
+    let runs = |c: u8| {
+        wire(
+            0,
+            Codec1Type::Planar,
+            rect(8, 0, 12, 4),
+            planar_rle(4, 4, [c, c, c]),
+        )
+    };
+    assert_eq!(frame(&mut client, vec![runs(3)]), []);
+    assert_eq!(frame(&mut client, vec![runs(8)]), [(8, 0)]);
+    assert_eq!(frame(&mut client, vec![tile(8, 0, 8)]), []);
+    // A tile laid from another corner, as xrdp lays a moved window's box: the same pixels
+    // at other rects.
+    let all = |client: &mut Client, c: u8| {
+        let big = wire(
+            0,
+            Codec1Type::Planar,
+            rect(0, 0, 12, 8),
+            planar(12, 8, [c, c, c]),
+        );
+        frame(client, vec![big])
+    };
+    assert_eq!(all(&mut client, 6), [(0, 0)]);
+    let shifted = vec![tile(1, 1, 6), tile(5, 1, 6), tile(7, 3, 6)];
+    assert_eq!(frame(&mut client, shifted), []);
+    assert_eq!(
+        frame(&mut client, vec![tile(9, 5, 6)]),
+        [(9, 5)],
+        "past the big one's edge"
+    );
+}
+
+/// Whatever tiles are drawn and in whatever order, what the translator forwards draws the
+/// picture that every tile would have drawn: 400 frames of one to six tiles from a few
+/// payloads at a few places, some over one another, held to `salsa frame`'s model.
+#[test]
+fn gfx_dropped_tiles_leave_the_picture_every_tile_would_draw() {
+    let mut client = Client::new();
+    let mut model = salsa_frame::model::Model::default();
+    client.pdus(opening()).unwrap();
+    model_takes(&mut model, &display(client.take()), "the opening");
+    let (width, _) = {
+        let p = model.picture().unwrap();
+        (usize::from(p.width), usize::from(p.height))
+    };
+    // What every tile would have drawn, of the 40 × 40 corner the tiles are in.
+    let mut want = vec![[0u8; 3]; 40 * 40];
+    let mut seed = 0x2545_f491u32;
+    let mut next = |most: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % most
+    };
+    let (mut drawn, mut forwarded) = (0usize, 0usize);
+    for n in 1..=400u32 {
+        let mut pdus = vec![start(n)];
+        for _ in 0..1 + next(6) {
+            // On a grid of 8, or off it by 4 (over its neighbours), 8 or 12 a side.
+            let (x, y) = ((next(8) * 4) as u16, (next(8) * 4) as u16);
+            let (w, h) = (8 + (next(2) * 4) as u16, 8);
+            let c = next(3) as u8 * 100 + 20;
+            for j in y..(y + h).min(40) {
+                for i in x..(x + w).min(40) {
+                    want[usize::from(j) * 40 + usize::from(i)] = [c, c / 2, 255 - c];
+                }
+            }
+            // As planes as they are, or as their run lengths: the same pixels either way.
+            let payload = match next(2) {
+                0 => planar(w, h, [c, c / 2, 255 - c]),
+                _ => planar_rle(w, h, [c, c / 2, 255 - c]),
+            };
+            pdus.push(wire(
+                0,
+                Codec1Type::Planar,
+                rect(x, y, x + w, y + h),
+                payload,
+            ));
+            drawn += 1;
+        }
+        pdus.push(end(n));
+        client.pdus(pdus).unwrap();
+        let messages = display(client.take());
+        forwarded += (messages.iter())
+            .filter(|m| matches!(m, DisplayMessage::Codec(_)))
+            .count();
+        model_takes(&mut model, &messages, "a frame");
+        let picture = model.picture().unwrap();
+        for (at, px) in want.iter().enumerate() {
+            let i = ((at / 40) * width + at % 40) * 4;
+            assert_eq!(picture.pixels[i..i + 3], *px, "frame {n}, pixel {at}");
+        }
+    }
+    assert!(forwarded < drawn, "{forwarded} of {drawn} tiles forwarded");
+    assert!(
+        forwarded * 4 > drawn,
+        "{forwarded} of {drawn} tiles forwarded"
+    );
 }
 
 /// The display messages of `outs`.
