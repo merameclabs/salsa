@@ -2067,6 +2067,7 @@ export declare const FeedbackMsgType: {
     readonly AudioDelay: 5;
     readonly VideoReceived: 6;
     readonly FollowAlong: 7;
+    readonly VideoLate: 8;
 };
 /** `AudioDelay.ms`'s largest value. */
 export declare const MAX_AUDIO_DELAY_MS = 2000;
@@ -2119,7 +2120,17 @@ export interface FollowAlong {
     type: 'FollowAlong';
     on: boolean;
 }
-export type FeedbackMessage = Presented | Received | Visibility | Lost | AudioDelay | VideoReceived | FollowAlong;
+/** `VideoLate.ms`'s largest value. */
+export declare const MAX_VIDEO_LATE_MS = 10000;
+/** The V access unit that `VideoFrame.frame` names was shown `ms` (1–10,000) after it arrived,
+ * and so has every one for a while: the decoder, or the page, doesn't keep up with the stream,
+ * and the server makes fewer pictures a second for it. */
+export interface VideoLate {
+    type: 'VideoLate';
+    frame: number;
+    ms: number;
+}
+export type FeedbackMessage = Presented | Received | Visibility | Lost | AudioDelay | VideoReceived | FollowAlong | VideoLate;
 export declare function encodeFeedback(m: FeedbackMessage): Uint8Array;
 export declare function decodeFeedback(payload: Uint8Array): FeedbackMessage;
 
@@ -2991,18 +3002,28 @@ export type FromNet =
  * display worker warms the codecs meanwhile (`warm.ts`). */
  | {
     type: 'warm';
-} | {
+}
+/** `at`: when it arrived, in ms of `performance.timeOrigin + performance.now()`, a clock the
+ * two workers share. */
+ | {
     type: 'video';
     payload: Uint8Array;
+    at: number;
 } | {
     type: 'end';
 };
 /** The display worker → the net worker, over the same port: the attachment's frame `frame` was
- * presented. `attachment` counts the `begin`s each side has seen, so a present of an
- * attachment that has ended is never reported for the next. */
+ * presented; or its V frame `frame` was shown `ms` after it arrived, as those before it for a
+ * while (video.ts, `Lateness`). `attachment` counts the `begin`s each side has seen, so a present
+ * of an attachment that has ended is never reported for the next. */
 export type ToNet = {
     type: 'presented';
     frame: number;
+    attachment: number;
+} | {
+    type: 'late';
+    frame: number;
+    ms: number;
     attachment: number;
 };
 /** The display worker → a Progressive pool worker. */
