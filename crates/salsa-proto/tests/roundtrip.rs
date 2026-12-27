@@ -76,6 +76,8 @@ fn control_message() -> impl Strategy<Value = ControlMessage> {
                         video_received,
                         exact: false,
                         screen: false,
+                        exact_zstd: false,
+                        packed_many: false,
                     })
                 }
             ),
@@ -1110,8 +1112,11 @@ fn display_message() -> impl Strategy<Value = DisplayMessage> {
         (1..=varint::MAX).prop_map(|frame| DisplayMessage::FrameEnd { frame }),
         rdp_display_message(),
         rdp_fill_or_cache_message(),
-        proptest::collection::vec(any::<u8>(), 1..64)
-            .prop_map(|data| DisplayMessage::Packed { data }),
+        (
+            proptest::collection::vec(any::<u8>(), 1..64),
+            proptest::option::of(1..=salsa_proto::display::MAX_PACKED)
+        )
+            .prop_map(|(data, count)| DisplayMessage::Packed { data, count }),
     ]
 }
 
@@ -1546,9 +1551,16 @@ proptest! {
     /// don't decode.
     #[test]
     fn swp_packed_roundtrip(data in proptest::collection::vec(any::<u8>(), 1..256), session_id in text(40)) {
-        let m = DisplayMessage::Packed { data };
+        let m = DisplayMessage::Packed { data: data.clone(), count: None };
         prop_assert_eq!(decode_message(DISPLAY, &m.encode()), Ok(Message::Display(m)));
-        let empty = DisplayMessage::Packed { data: vec![] };
+        // With a count it carries that many messages; none and too many don't decode.
+        let many = DisplayMessage::Packed { data: data.clone(), count: Some(7) };
+        prop_assert_eq!(decode_message(DISPLAY, &many.encode()), Ok(Message::Display(many)));
+        for count in [0, salsa_proto::display::MAX_PACKED + 1] {
+            let bad = DisplayMessage::Packed { data: data.clone(), count: Some(count) };
+            prop_assert_eq!(decode_message(DISPLAY, &bad.encode()), Err(DecodeError::InvalidValue));
+        }
+        let empty = DisplayMessage::Packed { data: vec![], count: None };
         prop_assert_eq!(decode_message(DISPLAY, &empty.encode()), Err(DecodeError::InvalidValue));
         let missing = salsa_proto::message::MessageWriter::new(14).finish();
         prop_assert_eq!(decode_message(DISPLAY, &missing), Err(DecodeError::MissingField));

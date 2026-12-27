@@ -368,6 +368,9 @@ impl std::fmt::Debug for CodecPart {
 /// one recording record and the 1 MiB display message a client reassembles.
 pub const MAX_PART: usize = 1_048_512;
 
+/// The most display messages one `Packed` carries (its `count`).
+pub const MAX_PACKED: u32 = 4096;
+
 /// The most bytes a `Codec`'s payload holds once its `CodecPart`s are joined to it: 16 MiB.
 pub const MAX_JOINED: usize = 16 * 1024 * 1024;
 
@@ -529,8 +532,13 @@ pub enum DisplayMessage {
     /// attachment's zstd stream, which decompress to exactly one display message. Sent only to an
     /// attachment that asked for it (`Open.pack`, `Join.pack`, `Resume.pack`); never recorded, and
     /// never in a model's input.
+    ///
+    /// With tag 2 `count`, 1–[`MAX_PACKED`], it is that many display messages, none of them a
+    /// `Packed`: `data` decompresses to each one's length, a u32 little-endian, and then its
+    /// bytes, one after another. Only to a client whose `Hello` said `packed_many`.
     Packed {
         data: Vec<u8>,
+        count: Option<u32>,
     },
     /// The first bytes of the next `Codec`'s payload ([`CodecPart`]).
     CodecPart(CodecPart),
@@ -658,8 +666,11 @@ impl DisplayMessage {
             Self::EvictCache { slot } => {
                 w.uint(1, (*slot).into());
             }
-            Self::Packed { data } => {
+            Self::Packed { data, count } => {
                 w.bytes(1, data);
+                if let Some(count) = count {
+                    w.uint(2, (*count).into());
+                }
             }
             Self::CodecPart(part) => {
                 w.uint(1, part.codec).bytes(2, &part.payload);
@@ -884,20 +895,28 @@ impl DisplayMessage {
                 })
             }
             msg_type::PACKED => {
-                let mut data = None;
+                let (mut data, mut count) = (None, None);
                 for field in fields {
                     let (tag, raw) = field?;
-                    if tag == 1 {
-                        put(&mut data, raw, |raw| {
+                    match tag {
+                        1 => put(&mut data, raw, |raw| {
                             if raw.is_empty() {
                                 return Err(DecodeError::InvalidValue);
                             }
                             message::bytes(raw)
-                        })?;
+                        })?,
+                        2 => put(&mut count, raw, |raw| {
+                            u32::try_from(message::uint(raw)?)
+                                .ok()
+                                .filter(|n| (1..=MAX_PACKED).contains(n))
+                                .ok_or(DecodeError::InvalidValue)
+                        })?,
+                        _ => {}
                     }
                 }
                 Ok(Self::Packed {
                     data: required(data)?,
+                    count,
                 })
             }
             msg_type::CODEC_PART => {

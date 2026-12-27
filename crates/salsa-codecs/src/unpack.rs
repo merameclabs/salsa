@@ -20,8 +20,9 @@ const MAGIC: usize = 0xFD2F_B528;
 /// The most a block holds, and the most it gives.
 const BLOCK_MAX: usize = 1 << 17;
 
-/// The largest window a stream may state: 1 MiB (the edge's is 256 KiB).
-pub const MAX_WINDOW: usize = 1 << 20;
+/// The largest window a stream may state: 2 MiB (the edge's is 256 KiB, and 2 MiB for a client
+/// that unpacks many messages from one `Packed`).
+pub const MAX_WINDOW: usize = 1 << 21;
 
 /// The longest Huffman code, in bits.
 const HUFF_LOG_MAX: u32 = 11;
@@ -600,7 +601,7 @@ impl Unpack {
             return Err(bad("a zstd frame of another kind"));
         }
         let window = from.byte()?;
-        if window >> 3 > 10 {
+        if window >> 3 > 11 {
             return Err(bad("a zstd window over its size"));
         }
         let base = 1usize << (10 + (window >> 3));

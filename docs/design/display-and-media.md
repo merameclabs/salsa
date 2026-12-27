@@ -76,6 +76,27 @@ validates each command before forwarding it.
 > repeat), ClearCodec to 11–30 %. Packed, Windows Server 2025's drag fixture is 48 % of what the
 > browser got before, and under what Windows sent.
 >
+> **A dragged window's stream** (xrdp, the benchmark's RDP desktop on a LAN) was 2.4 Mbit/s so,
+> four times what a gateway that sends images sent. Captured where the edge packs it, five
+> seconds of the drag were 17,400 Planar tiles in 113 frames, 17 Mbit/s before packing: xrdp
+> draws the 64 × 64 tiles of the box around where the window was and where it is, laid from
+> the box's own corner, 150 a frame. Three things, each measured on that capture:
+> - **Three tiles in four draw pixels the screen has** (12 of the 17 Mbit/s): the terminal's
+>   black, the wallpaper beside it. The adapter drops a tile that decodes to what its rect
+>   shows (`gfx.rs`, `Shown`: the pixels that Planar and Uncompressed payloads drew and nothing
+>   has drawn over since, a decode of 3 µs a tile and a comparison). No payload's hash finds
+>   them: the box moves, so no tile is at the rect it was at the frame before. What is dropped
+>   reaches neither the recording, nor `salsa frame`, nor the page. The tiles left pack to
+>   799 kbit/s.
+> - **A `Packed` for each tile was a fifth of that:** the message's own bytes and a block of
+>   the zstd stream, 20 of every 110. A client that says it unpacks them (`Hello.packed_many`)
+>   gets a batch's payloads that stand together in one `Packed` (its `count`; each message
+>   after its length): 660 kbit/s.
+> - **A window that comes back to where it was a second ago draws what it drew there,** and
+>   256 KiB of stream is half a second of those tiles. Such a client's stream has a 2 MiB
+>   window: 394 kbit/s, and less of the edge's time than before (0.7 ms of zstd a second from
+>   5.9; the page's decoder keeps 2 MiB where it kept 256 KiB).
+>
 > **The browser's side of it** is in the codecs' WebAssembly and the two workers. xrdp draws a
 > screen as 64 × 64 Planar tiles: 260 `Packed` messages for 1280 × 800, 94 kB that unpack to
 > 296 kB, and the first frame of every open. The display worker took 22–28 ms from that frame's
@@ -723,8 +744,9 @@ input away from encoder state.
 > - **What the hub does:** it keeps what the native rung's viewer doesn't show exactly (what
 >   was coded since it last did; everything after a key frame), and asks `salsa frame` for
 >   those parts of its picture (`ToFrame::Exact`) as soon as they have been left alone for
->   700 ms (250 ms where an access unit coded 256 × 256 pixels or more: a window uncovered, a
->   page turned, a key frame), whatever the rest of the screen does: a cursor's blink is no
+>   700 ms (250 ms where an access unit coded 256 × 256 pixels or more in all, whatever the
+>   sizes of its rects: a window uncovered, a page turned, a key frame), whatever the rest of
+>   the screen does: a cursor's blink is no
 >   exact part of its own, and the text beside a blinking cursor comes exact all the same. (A refinement's access
 >   units don't count: the screen didn't change.) `salsa frame` answers with PNGs of the rows
 >   of 64 × 64 tiles they touch, leaving out a tile of more than 1,024 colours: a
@@ -732,6 +754,25 @@ input away from encoder state.
 >   part that touches what an access unit coded since the ask is not sent, and stays stale.
 >   A part of at most 256 colours is a PNG with a palette, at 1, 2, 4 or 8 bits a pixel, which
 >   text is: a 512 × 64 part of small type is 7 kB so, and was 11 kB as RGB.
+> - **As zstd frames, to a client that draws them** (`Hello.exact_zstd`, `Exact.zstd`; the page
+>   does): a part is then a rectangle of tiles' pixels as one zstd frame, what the display
+>   stream's `zstd-raw` payload is, up to 2 MiB of them. The parts of an answer are the fewest
+>   rectangles of tiles that hold what is asked for: each the one that holds the most of it
+>   yet, of plain tiles, at least half of them asked for (the box around a ragged ask, where
+>   the box is mostly it; a tile that is still changing is asked for by none and may be in
+>   one). A part of more than twice what the ask's budget has left is not sent but asked for
+>   again, until the ask is sure the screen has stopped (a pace says so, or half a second
+>   has passed with no picture of it): what is asked for by mistake, a video's frame of few
+>   colours in a gap of its pictures on a link that queues, was one part of 60 kB in front
+>   of the video on a 1 Mbit/s link, and the gap that made was taken for its end again. A page's lines
+>   are the same glyphs again lines apart: a PNG's deflate looks back 32 kB, a few rows of one
+>   run of tiles, and zstd over the whole part (its window is 1 MiB). What a 480 × 360 window
+>   uncovered on a page of small coloured type, with the ring of blocks its video coded around
+>   it, was 239 kB as PNGs of runs of tiles, two seconds of a 1 Mbit/s link; it is 70 kB as
+>   one PNG and 20 kB as one zstd frame (that page's lines repeat every eight; where none
+>   does, about what the PNG is). And no tile the viewer has exact already is in an answer
+>   (`ToFrame::Exact`'s `have`): what is stale is rects as the access units named them, one
+>   over another, and a part sent for one covered much of the next.
 > - **What changed last comes first, and sooner after a pace:** what the last access units
 >   coded is asked for by itself, before the rest of what is stale, and so is what the budget
 >   left of it, until none is left; and whatever else moves or plays meanwhile (but a drag),
@@ -740,7 +781,14 @@ input away from encoder state.
 >   after twice the time between its last two changes and 30 ms, 100 ms at least, where the
 >   link shows no queue: it is asked for then, not a quarter of a second on, and it is no
 >   moving screen from then. On a link that queues a video's pictures come as the link lets
->   them, and the quarter of a second stands.
+>   them, and the quarter of a second stands. For a second after such a stop its parts take
+>   the link whole, whatever the video's last half second weighed, and the ask's budget is
+>   half a second of the link, not a tenth. A video's
+>   access units name its window and the blocks around it a little differently each time: a
+>   wide change over what a wide change coded a moment ago is that place coded again, so the
+>   whole of it has been left alone when its last picture has. And what little is stale besides what changed
+>   last (no more than three times it, as the tiles they touch: the ring a video's access
+>   units coded around its window) is asked for with it, not a quarter of a second after.
 > - **What is drawn again as it was is no change:** `salsa frame` trims each frame's damage to
 >   the 64 × 64 tiles whose hash changed (it hashes them anyway), a rect for each run of them.
 >   A window that closes makes the desktop under it draw itself again, most of it as it was:

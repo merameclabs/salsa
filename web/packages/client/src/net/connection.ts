@@ -747,10 +747,14 @@ export class SwpConnection {
           ticket: issued.ticket,
           // Each VideoFrame's VideoReceived (#videoReceived): the server may wait for them.
           video_received: true,
-          // The display worker draws `VideoFrame.coded` and `Exact` (display/worker.ts).
+          // The display worker draws `VideoFrame.coded` and `Exact` (display/worker.ts), a
+          // zstd frame's too.
           exact: true,
           // And a `Screen`, a desktop's first picture as it is.
           screen: true,
+          exact_zstd: true,
+          // And unpacks a `Packed` of many messages (display/unpack.ts).
+          packed_many: true,
         };
         // The edge's `Challenge` came ahead (the transport kept it, and handed it over as the
         // handlers were set): `Hello` waits the moment its `Proof` takes to sign, and goes with it.
@@ -1483,7 +1487,9 @@ export class SwpConnection {
       this.#restarts = false;
       this.#displaySeq = 0;
     }
-    this.#displaySeq += 1;
+    // (A `Packed` of many is as many messages as it says: none of them is one read here.)
+    const packed = type === DisplayMsgType.Packed ? decodeDisplay(payload) : null;
+    this.#displaySeq += packed?.type === 'Packed' ? (packed.count ?? 1) : 1;
     if (type === DisplayMsgType.Epoch) {
       this.#layout = false;
       return;

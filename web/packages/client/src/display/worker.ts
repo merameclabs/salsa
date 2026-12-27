@@ -60,6 +60,7 @@ import { chooseCompositor, composeParam, rendererOf } from './software-gl.ts';
 import { unpackParts } from './tiles.ts';
 import { UnpackError, Unpacker, isPacked } from './unpack.ts';
 import { warmUp } from './warm.ts';
+import { decompressExact } from './zstd.ts';
 import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
 import {
   colorSpaceOf,
@@ -500,12 +501,20 @@ function drawExacts(): void {
   for (const h of held) draw(h.frame, h.expected);
 }
 
-/** An `Exact` part: its PNG is decoded, and it is drawn in its turn (`drawExacts`). */
+/** An `Exact` part: its PNG is decoded, or its zstd frame unpacked to exactly its pixels, and it
+ * is drawn in its turn (`drawExacts`). */
 function onExact(exact: Exact): void {
   const entry: (typeof exacts)[number] = { after: lastSubmitted, exact, bitmap: null, failed: false };
   exacts.push(entry);
   const mine = generation;
-  createImageBitmap(new Blob([exact.data as Uint8Array<ArrayBuffer>], { type: 'image/png' })).then(
+  const { width, height, data } = exact;
+  // (A frame that isn't exactly the part's pixels is a part that failed, as a PNG that doesn't
+  // decode is.)
+  const pixels = exact.zstd ? decompressExact(data, width * height * 4) : undefined;
+  (pixels === null
+    ? Promise.reject()
+    : createImageBitmap(pixels ? new ImageData(new Uint8ClampedArray(pixels.buffer as ArrayBuffer), width, height) : new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
+  ).then(
     (bitmap) => {
       if (mine !== generation) {
         bitmap.close();
@@ -810,9 +819,10 @@ function onNet(message: FromNet): void {
 function onMessage(payload: Uint8Array): void {
   if (broken) return;
   // Unpacked as it comes, whatever happens to it next, so that the stream stays whole.
+  let payloads = [payload];
   if (isPacked(payload)) {
     try {
-      payload = unpacker.unpack(payload);
+      payloads = unpacker.unpackAll(payload);
     } catch (e) {
       if (e instanceof UnpackError) invalid(e.message);
       else if (e instanceof DecodeError) invalid(`a message that doesn't decode: ${e.code}`);
@@ -821,7 +831,7 @@ function onMessage(payload: Uint8Array): void {
     }
   }
   if (replay !== null || playing) return;
-  onDisplay(payload);
+  for (const one of payloads) onDisplay(one);
 }
 
 /** One display-channel payload, live or replayed. */

@@ -160,7 +160,7 @@ impl Ops {
             }
             DisplayMessage::EvictCache { slot } => writeln!(out, "evict {slot}")?,
             // A translated stream is never packed: packing is a viewer's, at the edge.
-            DisplayMessage::Packed { data } => writeln!(out, "packed {}", data.len())?,
+            DisplayMessage::Packed { data, .. } => writeln!(out, "packed {}", data.len())?,
             // The epoch, the layout, the places and the frames draw nothing on a surface, and a
             // part was joined into its `Codec` above.
             DisplayMessage::CodecPart(_)

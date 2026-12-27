@@ -336,6 +336,8 @@ pub(crate) struct Link {
     /// ([`LAN_HANDSHAKE`]): a vnc desktop's opener is sent the desktop's first picture as the
     /// target sent it, ahead of the stream's key frame ([`first`]).
     pub(crate) screen: bool,
+    /// And draws an `Exact` that is a zstd frame of its pixels (`Hello.exact_zstd`).
+    pub(crate) exact_zstd: bool,
     /// The codecs its client decodes the gateway's video with (`video` on its `Open`, `Join` or
     /// `Resume`; [`VideoCodecs::LEGACY`] without it): a slot whose session's V is none of them
     /// is served rects or stills instead ([`viewable`]).

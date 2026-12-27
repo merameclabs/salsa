@@ -216,6 +216,15 @@ pub fn set_rcvbuf(bytes: u32) -> Result<()> {
 /// does.
 static VIDEO_RECEIVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the clients made from now on say `Hello.packed_many`: they unpack a `Packed` of
+/// several display messages. For the process, as [`VIDEO_RECEIVED`] is.
+static PACKED_MANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets [`PACKED_MANY`].
+pub fn packed_many() {
+    PACKED_MANY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Sets [`VIDEO_RECEIVED`].
 pub fn set_video_received() {
     VIDEO_RECEIVED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1060,6 +1069,9 @@ impl Client {
             // and keeps them in the directory it names).
             exact: std::env::var_os("SALSA_DEV_EXACT").is_some(),
             screen: false,
+            // (It decodes a part's PNG alone.)
+            exact_zstd: false,
+            packed_many: PACKED_MANY.load(std::sync::atomic::Ordering::Relaxed),
         }))
         .await
     }

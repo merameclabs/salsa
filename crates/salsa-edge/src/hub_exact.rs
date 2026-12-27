@@ -18,6 +18,13 @@
 //!   left once that much time has passed, so that a slow link carries a screen in parts and an
 //!   access unit never waits long behind one. Not while the video itself takes the link (a
 //!   quarter of the parts' rate or more over the last half second: something plays).
+//! - **In what form:** PNGs of runs of tiles; or, for a viewer whose client draws them
+//!   (`Hello.exact_zstd`), zstd frames of rectangles of tiles (`salsa_frame::exact`), a third
+//!   of the bytes or less for a page of type. And no tile the viewer has exact already is in
+//!   an answer ([`ToFrame::Exact`]'s `have`).
+//! - **A screen that changed at a pace and has just stopped** ([`HubTask::exact_stopped`]):
+//!   its parts take the link whole, and the ask's budget is [`STOPPED_BUDGET_TIME`] of the
+//!   link. What little is stale besides what changed last goes with it ([`ALONG`]).
 //! - **The link's rate** for the parts is the most of one and a half times the rate control's
 //!   target and nine tenths of what the link was seen to deliver while it queued
 //!   ([`rate::RateControl::delivered`]). The target alone is far under a slow link's rate once
@@ -55,6 +62,17 @@ use super::*;
 
 /// An ask's budget: this long of the link's rate, within [`MIN_BUDGET`] and [`MAX_BUDGET`].
 const BUDGET_TIME: Duration = Duration::from_millis(100);
+/// And this long for an ask of what a screen that changed at a pace and has just stopped left
+/// ([`HubTask::exact_stopped`]): nothing is behind those parts but the rest of them, and each
+/// ask's answer was a part and a wait (a window a video closed over came in six asks over
+/// 1.2 s of a 1 Mbit/s link, 72 kB that are 20 kB as one part).
+const STOPPED_BUDGET_TIME: Duration = Duration::from_millis(500);
+/// What is stale besides what changed last is asked for with it when all of it is no more
+/// than this many times what changed last, as the tiles they touch: the ring of blocks a
+/// video's access units coded around its window, not a page still on its way. (By itself it
+/// was a second ask a quarter of a second after the first one's parts, for what one part
+/// holds.)
+const ALONG: u64 = 3;
 /// The exact parts' share of the rate control's target, in halves: 3, one and a half times it.
 /// The target is what the video is held to while the screen moves, with room under the link's
 /// rate for the delays it reads; a still screen's video sends nothing, so the parts take the
@@ -93,6 +111,9 @@ const STOPPED_LEAST: Duration = Duration::from_millis(100);
 const STOPPED_MARGIN: Duration = Duration::from_millis(30);
 /// While the screen moves or the video takes the link, the hub looks again this often.
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
+/// And this long after an answer that sent nothing and left a part too large for an ask that
+/// wasn't sure the screen had stopped ([`ToFrame::Exact`]'s `sure`).
+const UNSURE_AGAIN: Duration = Duration::from_millis(100);
 /// 256 × 256 pixels.
 const BIG: u32 = 256 * 256;
 /// The screen moves ([`MOVING_BPS`]) by its access units of this long.
@@ -131,10 +152,14 @@ const PRESSED_WINDOW: Duration = Duration::from_secs(1);
 /// More stale rects than this are the whole picture.
 const MAX_STALE: usize = 256;
 
-/// How long what an access unit coded in `rect` is left alone before it is asked for: `big`
-/// for [`BIG`] pixels or more ([`ExactState::still_big`]).
-fn still(rect: Rect, big: Duration) -> Duration {
-    match u32::from(rect.width) * u32::from(rect.height) >= BIG {
+/// How long what an access unit coded (`fresh`: where, when, and whether the access unit coded
+/// [`BIG`] pixels or more in all) is left alone before it is asked for: `big` for such an
+/// access unit's ([`ExactState::still_big`]), whatever the rect's own size. A window uncovered
+/// is coded as rects of every size (the runs of blocks its edges cut), and each of them is the
+/// window's end, not a caret's blink: held to its own size, the small ones waited 700 ms and
+/// were holes in what was asked for meanwhile.
+fn still(fresh: &(Rect, Instant, bool), big: Duration) -> Duration {
+    match fresh.2 {
         true => big,
         false => STILL_FOR,
     }
@@ -191,20 +216,26 @@ pub(crate) struct ExactState {
     stale: Stale,
     /// `salsa encode` said the rung is settled, and no access unit of it came since.
     settled: bool,
-    /// The ask in flight: its id, and what access units coded since it was sent.
+    /// The ask in flight: its id, and what access units coded since it was sent; and what it
+    /// was told to avoid.
     asked: Option<(u64, Stale)>,
+    asked_avoid: Vec<Rect>,
     /// No ask before this: the last answer's bytes at the link's rate.
     next: Option<Instant>,
     /// The native rung's last access unit.
     last_frame: Option<Instant>,
-    /// What access units coded within the last [`STILL_FOR`], and when each last was; and when
-    /// one last coded the whole picture.
-    fresh: Vec<(Rect, Instant)>,
+    /// What access units coded within the last [`STILL_FOR`], when each last was and whether
+    /// that access unit coded [`BIG`] pixels or more; and when one last coded the whole picture.
+    fresh: Vec<(Rect, Instant, bool)>,
     fresh_all: Option<Instant>,
     /// What `salsa encode` was last told of the viewer ([`ToEncode::Exact`]).
     told: Option<bool>,
     /// The parts sent since the encoder was last told to refine ([`ToEncode::Sharpen`]).
     sent: Vec<Rect>,
+    /// The parts sent that no access unit, a refinement's either, has coded over since: what
+    /// the viewer shows exact, [`MAX_STALE`] of them at most. An ask names them
+    /// ([`ToFrame::Exact`]'s `have`).
+    have: Vec<Rect>,
     /// The first access unit with new content since then: the encoder holds its refinement.
     held_since: Option<Instant>,
     /// (when, bytes) of the native rung's access units of the last [`BUSY_WINDOW`].
@@ -224,6 +255,9 @@ pub(crate) struct ExactState {
     drew: Option<Instant>,
     /// The ask in flight is of what changed last alone: its parts take the link whole.
     asked_first: bool,
+    /// The ask in flight is for zstd frames, not PNGs: its viewer's client draws them
+    /// (`Hello.exact_zstd`).
+    asked_zstd: bool,
     /// The ask in flight was made while the screen moved elsewhere or the video took the link.
     shared: bool,
     /// When the screen last changed by [`MOVING_AREA`] or more, of the last [`MOVING_WINDOW`]:
@@ -313,16 +347,36 @@ impl HubTask {
                 None => e.sent.clear(),
             }
         }
+        // Whatever it is, the viewer draws it over what it had exact there.
+        match coded {
+            Some(rects) => {
+                let coded = Stale::Rects(rects.to_vec());
+                e.have.retain(|r| !coded.touches(*r));
+            }
+            None => e.have.clear(),
+        }
         let big = e.still_big();
-        e.fresh.retain(|f| f.1 + still(f.0, big) > now);
+        e.fresh.retain(|f| f.1 + still(f, big) > now);
+        let wide = area.is_none_or(|a: u32| a >= BIG);
         match coded {
             // A refinement sharpens what is still: it is no change of the screen's.
             _ if refine => {}
             Some(rects) if e.fresh.len() + rects.len() <= MAX_STALE => {
+                // A wide change over what a wide change coded a moment ago is that place
+                // coded again, whatever rects each named it by: a video's access units name
+                // its window and the blocks around it a little differently each time, and
+                // those of the one before its last were left alone a frame sooner than its
+                // last one's, and asked for without them.
+                if wide {
+                    let coded = Stale::Rects(rects.to_vec());
+                    for f in e.fresh.iter_mut().filter(|f| f.2 && coded.touches(f.0)) {
+                        f.1 = now;
+                    }
+                }
                 for r in rects.iter().filter(|r| !older.touches(**r)) {
                     match e.fresh.iter_mut().find(|f| f.0 == *r) {
-                        Some(f) => f.1 = now,
-                        None => e.fresh.push((*r, now)),
+                        Some(f) => (f.1, f.2) = (now, wide),
+                        None => e.fresh.push((*r, now, wide)),
                     }
                 }
             }
@@ -341,6 +395,7 @@ impl HubTask {
         (e.stale, e.settled, e.asked) = (Stale::All, false, None);
         (e.rest, e.first) = (None, Vec::new());
         e.first_left.clear();
+        e.have.clear();
         e.fresh.clear();
         e.fresh_all = None;
         // A new stream's encoder knows nothing of the viewer.
@@ -384,6 +439,7 @@ impl HubTask {
                 height: rect.height,
                 data,
                 fresh: true,
+                zstd: false,
             };
             messages.push((VIDEO, VideoMessage::Exact(swp).encode()));
         }
@@ -423,6 +479,12 @@ impl HubTask {
         (exact && ready && unscaled && self.agent.is_none()).then(|| id.clone())
     }
 
+    /// Whether the viewer's client draws an `Exact` that is a zstd frame (`Hello.exact_zstd`).
+    fn exact_zstd(&self, viewer: &str) -> bool {
+        let link = self.slots.get(viewer).and_then(|s| s.conn.as_ref());
+        link.is_some_and(|(_, link)| link.exact_zstd)
+    }
+
     /// The rate of the access units with new content of the last [`BUSY_WINDOW`], in bits a
     /// second.
     fn exact_content_bps(&self, now: Instant) -> u64 {
@@ -460,6 +522,7 @@ impl HubTask {
             note(&mut e.drawn, now);
             let since = e.drew.replace(now).map(|at| now.duration_since(at));
             e.pace = since.filter(|gap| *gap < MOVING_WINDOW && !queued);
+            tracing::debug!(tiles, queued, pace = ?e.pace, "exact: drew");
         }
     }
 
@@ -496,6 +559,20 @@ impl HubTask {
         goes(&e.drawn) || goes(&e.moves)
     }
 
+    /// The screen had been changing at a pace and stopped, within the last [`CHANGED_LATELY`]:
+    /// its last change, as `salsa frame` composed it, is older than a big change is left alone
+    /// ([`ExactState::still_big`], which the pace made short). What its video weighed until
+    /// then is over: the parts of what it left take the link whole, and wait for no half
+    /// second without access units. (Not without a pace: on a link that queues a quarter of
+    /// a second with no picture is as often the link's as the video's end. Taken for its end,
+    /// a video's first frame was 60 kB of parts in front of it on a 1 Mbit/s link, the gap
+    /// those made was taken for its end again, and its real end waited behind them all.)
+    fn exact_stopped(&self, now: Instant) -> bool {
+        let e = &self.video.exact;
+        let since = e.drew.filter(|_| e.pace.is_some());
+        since.is_some_and(|at| now >= at + e.still_big() && now < at + CHANGED_LATELY)
+    }
+
     /// What changed last and has been left alone, of what is stale: asked for first, whatever
     /// the rest of the screen does (but a drag). What an earlier such ask's budget left, then
     /// what access units coded last.
@@ -508,7 +585,7 @@ impl HubTask {
         let changing = |r: &Rect| {
             e.fresh
                 .iter()
-                .any(|f| f.0 == *r && f.1 + still(f.0, big) > now)
+                .any(|f| f.0 == *r && f.1 + still(f, big) > now)
         };
         let whole = e.fresh_all.is_some_and(|t| t + big > now);
         (e.first_left.iter().chain(e.first.iter()).copied())
@@ -551,13 +628,12 @@ impl HubTask {
         if let Some(at) = e.fresh_all.map(|t| t + big).filter(|at| *at > now) {
             return Err(at);
         }
-        let changing =
-            |r: &Rect| (e.fresh.iter()).find(|f| f.0 == *r && f.1 + still(f.0, big) > now);
+        let changing = |r: &Rect| (e.fresh.iter()).find(|f| f.0 == *r && f.1 + still(f, big) > now);
         match &e.stale {
             Stale::All => Ok(()),
             Stale::Rects(rects) => {
                 let first = (rects.iter().filter_map(changing))
-                    .map(|f| f.1 + still(f.0, big))
+                    .map(|f| f.1 + still(f, big))
                     .min();
                 match first {
                     Some(first) if rects.iter().all(|r| changing(r).is_some()) => Err(first),
@@ -638,6 +714,7 @@ impl HubTask {
             (e.stale, e.asked) = (Stale::All, None);
             (e.rest, e.first) = (None, Vec::new());
             e.first_left.clear();
+            e.have.clear();
             return;
         }
         if self.video.exact.asked.is_some() || self.video.rate_held {
@@ -656,35 +733,60 @@ impl HubTask {
         }
         // What changed last and stopped is asked for whatever else moves or plays.
         let newest = self.exact_newest(now);
-        let shared = self.exact_busy(now) || self.exact_moving(now);
+        // (A screen that changed at a pace and has just stopped isn't one that moves or plays,
+        // whatever its last half second's access units weigh.)
+        let shared = self.exact_dragging(now)
+            || (!self.exact_stopped(now) && (self.exact_busy(now) || self.exact_moving(now)));
         if e.next.is_some_and(|t| now < t) || (shared && newest.is_empty()) {
             return;
         }
         let Some(display) = self.session.display.as_ref() else {
             return;
         };
-        let budget = (u64::from(self.exact_rate()) * BUDGET_TIME.as_millis() as u64 / 8000)
+        let stopped = self.exact_stopped(now) && !newest.is_empty();
+        let time = if stopped {
+            STOPPED_BUDGET_TIME
+        } else {
+            BUDGET_TIME
+        };
+        let budget = (u64::from(self.exact_rate()) * time.as_millis() as u64 / 8000)
             .clamp(u64::from(MIN_BUDGET), u64::from(MAX_BUDGET)) as u32;
+        let zstd = (self.exact_viewer()).is_some_and(|id| self.exact_zstd(&id));
         let e = &mut self.video.exact;
         e.ids += 1;
         e.asks += 1;
         e.next = None;
         // What is still changing is avoided, and stays stale: it is as if coded since the ask.
         let big = e.still_big();
-        e.fresh.retain(|f| f.1 + still(f.0, big) > now);
+        e.fresh.retain(|f| f.1 + still(f, big) > now);
         let avoid: Vec<Rect> = e.fresh.iter().map(|f| f.0).collect();
         e.direct_since.clear();
-        let mut since = Stale::none();
-        since.add(Some(&avoid));
-        e.asked = Some((e.ids, since));
+        e.asked = Some((e.ids, Stale::none()));
+        e.asked_avoid = avoid.clone();
         // What changed last comes first, by itself, when more than it is stale: a window that
         // closed over a page still on its way is what the person looks at.
         // (What is still changing waits its turn.)
         e.first.retain(|r| avoid.contains(r));
         e.first_left.clear();
         e.shared = shared;
+        // (As the 64 × 64 tiles the rects touch: they lie one over another.)
+        let area = |rects: &[Rect]| -> u64 {
+            let mut tiles = std::collections::HashSet::new();
+            for r in rects.iter().filter(|r| r.width > 0 && r.height > 0) {
+                let (x1, y1) = (
+                    (u32::from(r.x) + u32::from(r.width) - 1) / 64,
+                    (u32::from(r.y) + u32::from(r.height) - 1) / 64,
+                );
+                for ty in u32::from(r.y) / 64..=y1 {
+                    tiles.extend((u32::from(r.x) / 64..=x1).map(|tx| (tx, ty)));
+                }
+            }
+            tiles.len() as u64
+        };
         let more = match &e.stale {
             Stale::All => true,
+            // (The little that is stale besides goes along.)
+            Stale::Rects(rects) if area(rects) <= ALONG * area(&newest) => false,
             Stale::Rects(rects) => rects.iter().any(|r| !newest.contains(r)),
         };
         e.asked_first = !newest.is_empty();
@@ -714,11 +816,31 @@ impl HubTask {
             first = e.asked_first,
             "exact: asked"
         );
+        e.asked_zstd = zstd;
+        // What the viewer has exact already is in no part again: what is stale is rects as
+        // the access units named them, one over another, and a part sent for one covers much
+        // of the next.
+        let have = e.have.clone();
+        // Whether the screen is known to have stopped: its last change of [`MOVING_AREA`] or
+        // more, as `salsa frame` composed it, is older than a big change is left alone after
+        // a pace, and than twice that without one (on a link that queues, a quarter of a
+        // second with no picture is as often the link's as the video's end). Only then does a
+        // part of far more than the budget go.
+        let sure = e.drew.is_none_or(|at| {
+            now >= at
+                + match e.pace {
+                    Some(_) => big,
+                    None => 2 * STILL_BIG,
+                }
+        });
         display.frame(ToFrame::Exact {
             id: e.ids,
             rects,
             avoid,
+            have,
             budget,
+            zstd,
+            sure,
         });
     }
 
@@ -755,6 +877,9 @@ impl HubTask {
             None => {}
         }
         let viewer = self.exact_viewer();
+        // (A viewer that came since the ask may draw PNGs alone: the parts are asked for again.)
+        let zstd = self.video.exact.asked_zstd;
+        let viewer = viewer.filter(|id| !zstd || self.exact_zstd(id));
         let mut sent = 0u64;
         let mut messages = Vec::new();
         for (rect, data) in parts {
@@ -765,6 +890,7 @@ impl HubTask {
                 height: rect.height,
                 data,
                 fresh: false,
+                zstd,
             };
             if viewer.is_none() || since.touches(rect) || swp.data.is_empty() {
                 stale.add(Some(&[rect]));
@@ -780,10 +906,29 @@ impl HubTask {
             }
             sent += swp.data.len() as u64;
             self.video.exact.sent.push(rect);
+            let have = &mut self.video.exact.have;
+            have.retain(|r| *r != rect);
+            have.push(rect);
+            let over = have.len().saturating_sub(MAX_STALE);
+            have.drain(..over);
             messages.push((VIDEO, VideoMessage::Exact(swp).encode()));
         }
         let rate = u64::from(self.exact_rate()).max(1);
         let e = &mut self.video.exact;
+        // What the ask avoided stays stale, but where a part that was sent took it in (a
+        // rectangle of tiles' may: the viewer has it as the screen had it then).
+        let within = |inner: &Rect, outer: &Rect| {
+            inner.x >= outer.x
+                && inner.y >= outer.y
+                && u32::from(inner.x) + u32::from(inner.width)
+                    <= u32::from(outer.x) + u32::from(outer.width)
+                && u32::from(inner.y) + u32::from(inner.height)
+                    <= u32::from(outer.y) + u32::from(outer.height)
+        };
+        let avoided: Vec<Rect> = (std::mem::take(&mut e.asked_avoid).into_iter())
+            .filter(|a| !e.have.iter().any(|part| within(a, part)))
+            .collect();
+        stale.add(Some(&avoided));
         e.stale = stale;
         e.parts += messages.len() as u64;
         e.bytes += sent;
@@ -802,7 +947,13 @@ impl HubTask {
         } else {
             1
         };
-        e.next = Some(Instant::now() + Duration::from_millis(share * sent * 8000 / rate));
+        // (Nothing sent of what was left: a part too large for an ask that wasn't sure the
+        // screen had stopped. It is asked for again a little later, when it may be.)
+        let wait = match sent == 0 && !left.is_empty() {
+            true => UNSURE_AGAIN,
+            false => Duration::from_millis(share * sent * 8000 / rate),
+        };
+        e.next = Some(Instant::now() + wait);
         tracing::debug!(
             id,
             parts = messages.len(),

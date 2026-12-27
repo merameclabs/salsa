@@ -252,7 +252,13 @@ fn display_json(m: &DisplayMessage) -> Value {
             points,
         } => json!({"slot": slot, "surface": surface, "points": points}),
         DisplayMessage::EvictCache { slot } => json!({"slot": slot}),
-        DisplayMessage::Packed { data } => json!({"data": hex(data)}),
+        DisplayMessage::Packed { data, count } => {
+            let mut v = json!({"data": hex(data)});
+            if let Some(count) = count {
+                v["count"] = json!(count);
+            }
+            v
+        }
         DisplayMessage::CodecPart(part) => {
             json!({"codec": part.codec, "payload": hex(&part.payload)})
         }
@@ -311,6 +317,9 @@ fn video_json(m: &VideoMessage) -> Value {
             // When it says so.
             if e.fresh {
                 v["fresh"] = json!(true);
+            }
+            if e.zstd {
+                v["zstd"] = json!(true);
             }
             v
         }
@@ -411,6 +420,8 @@ fn control_json(m: &ControlMessage) -> Value {
             video_received,
             exact,
             screen,
+            exact_zstd,
+            packed_many,
         }) => {
             let mut v = json!({"versions": versions, "client_mode": client_mode.as_str()});
             if let Some(ua) = user_agent {
@@ -427,6 +438,12 @@ fn control_json(m: &ControlMessage) -> Value {
             }
             if *screen {
                 v["screen"] = json!(true);
+            }
+            if *exact_zstd {
+                v["exact_zstd"] = json!(true);
+            }
+            if *packed_many {
+                v["packed_many"] = json!(true);
             }
             v
         }

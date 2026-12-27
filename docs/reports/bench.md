@@ -56,9 +56,13 @@ Guacamole leads, the page says so, in a list of its own.
   then removed, and the page's picture of the session (a PNG screenshot of its box, the real
   pixels) is compared with the target's own framebuffer, taken at the same moment at the end of
   the wait: PSNR, SSIM and the share of pixels that are exactly the same. **Time to sharp:** the
-  time from the video's removal until the page's picture is within 45 dB PSNR of the target's
-  framebuffer and stays so. A try that never gets there within the wait (6 s; 15 s on a link of
-  2 Mbit/s or less) has no time: the table of tries says how close it came.
+  time from the video's removal (when its window was told to go: the target's screen is without
+  it within 25 ms) until the page's picture is within 45 dB PSNR of the target's framebuffer,
+  taken with it, and stays so to the end of the wait (6 s; 15 s on a link of 2 Mbit/s or less).
+  A try that never gets there has no time: the table of tries says how close it came. The
+  video must have shown in the page before its removal is timed, and the page is watched for
+  the whole wait: a product that is seconds behind on a slow link shows the video's last
+  seconds after the removal, and is sharp only after them.
 - **Back after an outage:** with a desktop's session open and the video playing, every packet is
   dropped both ways for 5 s, then for 20 s: the time from the link's return to a frame made
   after it. Nothing touches the page meanwhile. The table further down says whether it was the
@@ -98,6 +102,11 @@ Guacamole leads, the page says so, in a list of its own.
   Salsa's page is the larger, since its session is a box inside its app. Typing is measured with
   no screencast, since nothing reads its pictures. The video's browser CPU includes it, for both.
 - **A session that failed under its work has no number for it,** and is listed.
+- **The times to sharp of a run made before the measure was repaired count from 3.1 s after
+  the video's removal,** against a single picture of the target's screen, and end at the
+  third sharp picture: [bench/README.md](../../bench/README.md), "The measures", says what was
+  wrong and what the same build read afterwards. Such a run's 320 to 340 ms is a page that was
+  sharp at some time in the first 3.4 s; the run's commit says which it is.
 - **A frame's age is less the target's own delay** in showing it, which is measured before each
   watch (by dumping the target's screen) to within a frame's time or so.
 - **Salsa's terminal and desktops draw with WebGL,** which this headless browser does in

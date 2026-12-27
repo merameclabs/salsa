@@ -100,6 +100,15 @@ pub struct Hello {
     /// Tag 7, a bool, optional, false when absent: the client takes `Screen` (README §6c), so
     /// the server may send a desktop's first picture as it is, ahead of its stream's key frame.
     pub screen: bool,
+    /// Tag 8, a bool, optional, false when absent: the client unpacks a `Packed` that carries
+    /// several display messages (its `count`), from a stream whose window is up to 2 MiB
+    /// (README §6b). The server may then pack a batch's payloads together for an attachment
+    /// that asked for `pack`.
+    pub packed_many: bool,
+    /// Tag 9, a bool, optional, false when absent: the client draws an `Exact` whose `zstd` is
+    /// set (README §6c), so the server may send it a part of the picture as one zstd frame of
+    /// its pixels. It says nothing without `exact`.
+    pub exact_zstd: bool,
 }
 
 /// Never prints the ticket.
@@ -113,6 +122,8 @@ impl std::fmt::Debug for Hello {
             .field("video_received", &self.video_received)
             .field("exact", &self.exact)
             .field("screen", &self.screen)
+            .field("exact_zstd", &self.exact_zstd)
+            .field("packed_many", &self.packed_many)
             .finish()
     }
 }
@@ -832,6 +843,12 @@ impl ControlMessage {
                 if h.screen {
                     w.bool(7, true);
                 }
+                if h.packed_many {
+                    w.bool(8, true);
+                }
+                if h.exact_zstd {
+                    w.bool(9, true);
+                }
             }
             Self::Welcome(m) => {
                 w.uint(1, m.version)
@@ -1042,7 +1059,7 @@ impl ControlMessage {
             msg_type::HELLO => {
                 let (mut versions, mut mode, mut ua, mut ticket) = (None, None, None, None);
                 let mut video_received = None;
-                let mut exact = None;
+                let (mut exact, mut exact_zstd, mut packed_many) = (None, None, None);
                 let mut screen = None;
                 for field in fields {
                     let (tag, raw) = field?;
@@ -1075,6 +1092,8 @@ impl ControlMessage {
                         5 => put(&mut video_received, raw, message::bool)?,
                         6 => put(&mut exact, raw, message::bool)?,
                         7 => put(&mut screen, raw, message::bool)?,
+                        8 => put(&mut packed_many, raw, message::bool)?,
+                        9 => put(&mut exact_zstd, raw, message::bool)?,
                         _ => {}
                     }
                 }
@@ -1086,6 +1105,8 @@ impl ControlMessage {
                     video_received: video_received.unwrap_or(false),
                     exact: exact.unwrap_or(false),
                     screen: screen.unwrap_or(false),
+                    exact_zstd: exact_zstd.unwrap_or(false),
+                    packed_many: packed_many.unwrap_or(false),
                 }))
             }
             msg_type::WELCOME => {

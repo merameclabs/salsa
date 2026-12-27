@@ -374,6 +374,8 @@
   {"name": "aac-frame-short-config", "kind": "message", "channel": 7, "hex": "020101070203214cd3030112", "error": "invalid_value"},
   {"name": "aac-frame-missing-config", "kind": "message", "channel": 7, "hex": "020101070203214cd3", "error": "missing_field"},
   {"name": "packed", "kind": "message", "channel": 16, "hex": "0e010628b52ffd0400", "message": {"type": "Packed", "data": "28b52ffd0400"}},
+  {"name": "packed-many", "kind": "message", "channel": 16, "hex": "0e010628b52ffd0400020103", "message": {"type": "Packed", "data": "28b52ffd0400", "count": 3}},
+  {"name": "packed-many-none", "kind": "message", "channel": 16, "hex": "0e010628b52ffd0400020100", "error": "invalid_value"},
   {"name": "packed-empty-data", "kind": "message", "channel": 16, "hex": "0e0100", "error": "invalid_value"},
   {"name": "packed-missing-data", "kind": "message", "channel": 16, "hex": "0e", "error": "missing_field"},
   {"name": "codec-part", "kind": "message", "channel": 16, "hex": "0f01010302022030", "message": {"type": "CodecPart", "codec": 3, "payload": "2030"}},
@@ -463,6 +465,7 @@
   {"name": "video-frame-coded-cut", "kind": "message", "channel": 17, "hex": "0201010702010003010104020a0b060700100020004000", "error": "invalid_value"},
   {"name": "video-frame-coded-no-width", "kind": "message", "channel": 17, "hex": "0201010702010003010104020a0b06080010002000000010", "error": "invalid_value"},
   {"name": "video-exact", "kind": "message", "channel": 17, "hex": "04010240400201000302450004024040050889504e470d0a1a0a", "message": {"type": "Exact", "x": 64, "y": 0, "width": 1280, "height": 64, "data": "89504e470d0a1a0a"}},
+  {"name": "video-exact-zstd", "kind": "message", "channel": 17, "hex": "04010240400201000302450004024040050428b52ffd070101", "message": {"type": "Exact", "x": 64, "y": 0, "width": 1280, "height": 64, "data": "28b52ffd", "zstd": true}},
   {"name": "video-exact-no-data", "kind": "message", "channel": 17, "hex": "040102404002010003024500040240400500", "error": "invalid_value"},
   {"name": "video-exact-no-height", "kind": "message", "channel": 17, "hex": "040102404002010003024500050889504e470d0a1a0a", "error": "missing_field"},
   {"name": "video-exact-zero-width", "kind": "message", "channel": 17, "hex": "040102404002010003010004024040050889504e470d0a1a0a", "error": "invalid_value"},
@@ -473,6 +476,8 @@
   {"name": "video-screen-bytes-not-the-data", "kind": "message", "channel": 17, "hex": "050102420002024064030f0000410040640241000041004064030406010203040506", "error": "invalid_value"},
   {"name": "video-screen-tiles-not-fives", "kind": "message", "channel": 17, "hex": "0501024200020240640306000041004064040101", "error": "invalid_value"},
   {"name": "video-screen-no-data", "kind": "message", "channel": 17, "hex": "050102420002024064030700004100406402", "error": "missing_field"},
-  {"name": "hello-screen", "kind": "message", "channel": 0, "hex": "0101010102076465736b746f70070101", "message": {"type": "Hello", "versions": [1], "client_mode": "desktop", "screen": true}}
+  {"name": "hello-screen", "kind": "message", "channel": 0, "hex": "0101010102076465736b746f70070101", "message": {"type": "Hello", "versions": [1], "client_mode": "desktop", "screen": true}},
+  {"name": "hello-exact-zstd", "kind": "message", "channel": 0, "hex": "0101010102076465736b746f70060101090101", "message": {"type": "Hello", "versions": [1], "client_mode": "desktop", "exact": true, "exact_zstd": true}},
+  {"name": "hello-packed-many", "kind": "message", "channel": 0, "hex": "0101010102076465736b746f70080101", "message": {"type": "Hello", "versions": [1], "client_mode": "desktop", "packed_many": true}}
  ]
 }

@@ -247,7 +247,7 @@ fn a_message_over_its_size_a_cut_block_and_a_frame_of_another_kind_are_refused()
         assert!(unpack.unpack(&whole[..cut], MAX_MESSAGE).is_err(), "{cut}");
     }
 
-    // A window over 1 MiB, a single-segment frame (a whole frame with its size), a dictionary's
+    // A window over the most (2 MiB), a single-segment frame (a whole frame with its size), a dictionary's
     // frame, and what isn't zstd.
     let largest = MAX_WINDOW.ilog2();
     let wide = Packer::new(3, largest + 1).pack(&[2; 100]);

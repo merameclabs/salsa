@@ -334,49 +334,90 @@ impl Socket {
         // A WebSocket's bulk messages, queued after the batch's frames on 0–15.
         let mut bulk = Vec::new();
         let last_display = messages.iter().rposition(|(c, _)| *c == DISPLAY);
-        for (i, (channel, payload)) in messages.iter().enumerate() {
-            // A packed message is counted as its payload: the queue, the pacer and the link's
-            // rate all count what the hub sent.
+        // What goes on the wire, in the batch's order: each message as it is or packed; and,
+        // for a client that unpacks many from one `Packed`, the display payloads that stand
+        // one after another packed together ([`Packer::pack_many`]).
+        struct Item<'a> {
+            channel: u64,
+            body: std::borrow::Cow<'a, [u8]>,
+            /// A packed message is counted as its payloads: the queue, the pacer and the
+            /// link's rate all count what the hub sent.
+            len: u64,
+            /// It holds the batch's last display message: the batch's gateway time goes with it.
+            last: bool,
+        }
+        let pack_error = |e: std::io::Error| {
+            tracing::error!(error = %e, "packing a display message");
+        };
+        let mut items: Vec<Item<'_>> = Vec::with_capacity(messages.len());
+        let mut i = 0;
+        while i < messages.len() {
+            let (channel, payload) = &messages[i];
+            let packs = |m: &(u64, Vec<u8>)| m.0 == DISPLAY && Packer::packs(&m.1);
+            if packer.as_deref().is_some_and(Packer::takes_many) && packs(&messages[i]) {
+                // The run of such payloads from here, within what one `Packed` holds.
+                let (mut end, mut bytes) = (i, 0);
+                while end < messages.len()
+                    && packs(&messages[end])
+                    && bytes + messages[end].1.len() + 4 <= crate::pack::MANY_BYTES
+                    && end - i < salsa_proto::display::MAX_PACKED as usize
+                {
+                    bytes += messages[end].1.len() + 4;
+                    end += 1;
+                }
+                if end - i >= 2 {
+                    let run: Vec<&[u8]> = messages[i..end].iter().map(|m| &m.1[..]).collect();
+                    let p = packer.as_deref_mut().expect("checked");
+                    items.push(Item {
+                        channel: *channel,
+                        body: p.pack_many(&run).map_err(pack_error)?.into(),
+                        len: run.iter().map(|m| m.len() as u64).sum(),
+                        last: last_display.is_some_and(|last| (i..end).contains(&last)),
+                    });
+                    i = end;
+                    continue;
+                }
+            }
             let packed = match packer.as_deref_mut() {
-                Some(p) if *channel == DISPLAY => p.pack(payload).map_err(|e| {
-                    tracing::error!(error = %e, "packing a display message");
-                })?,
+                Some(p) if *channel == DISPLAY => p.pack(payload).map_err(pack_error)?,
                 _ => None,
             };
-            let body = packed.as_deref().unwrap_or(payload);
-            // The batch's gateway time goes with its last display message.
-            let its_timed = |timed: &mut Option<hub::Timed>| {
-                if Some(i) == last_display {
-                    timed.take()
-                } else {
-                    None
-                }
-            };
+            items.push(Item {
+                channel: *channel,
+                body: packed.map_or(payload[..].into(), Into::into),
+                len: payload.len() as u64,
+                last: Some(i) == last_display,
+            });
+            i += 1;
+        }
+        for Item {
+            channel,
+            body,
+            len,
+            last,
+        } in items
+        {
+            let its_timed = |timed: &mut Option<hub::Timed>| timed.take().filter(|_| last);
             match self {
-                Self::Ws(_) if *channel >= FIRST_DYNAMIC => {
+                Self::Ws(_) if channel >= FIRST_DYNAMIC => {
                     bulk.push(crate::wss::Item::Bulk {
-                        channel: *channel,
-                        body: packed.unwrap_or_else(|| payload.clone()),
-                        len: payload.len() as u64,
+                        channel,
+                        body: body.into_owned(),
+                        len,
                         timed: its_timed(&mut timed),
                     });
                 }
-                Self::Streams(streams) if *channel >= FIRST_DYNAMIC => {
-                    if *channel == VIDEO {
+                Self::Streams(streams) if channel >= FIRST_DYNAMIC => {
+                    if channel == VIDEO {
                         streams.frames_behind();
                     }
                     let mut bulk = Vec::new();
-                    encode_message(*channel, body, &mut bulk);
-                    streams.send_bulk(
-                        *channel,
-                        bulk,
-                        payload.len() as u64,
-                        its_timed(&mut timed),
-                    )?;
+                    encode_message(channel, &body, &mut bulk);
+                    streams.send_bulk(channel, bulk, len, its_timed(&mut timed))?;
                 }
                 _ => {
-                    sent += payload.len() as u64;
-                    encode_message(*channel, body, &mut wire);
+                    sent += len;
+                    encode_message(channel, &body, &mut wire);
                 }
             }
         }
@@ -1099,11 +1140,14 @@ struct Conn {
     asked_video: salsa_proto::video::VideoCodecs,
     /// Its `Hello.video_received`: each attachment's link has it.
     video_received: bool,
-    /// Its `Hello.exact`, likewise.
+    /// Its `Hello.exact`, likewise; and its `exact_zstd`.
     exact: bool,
     /// Its `Hello.screen`: an `Open`'s link has it where the connection is a LAN's
     /// ([`Self::on_lan`]).
     screen: bool,
+    exact_zstd: bool,
+    /// Its `Hello.packed_many`: an attachment's [`Packer`] packs a batch's payloads together.
+    packed_many: bool,
     /// Its link is a LAN's by what its handshake showed: it came from this machine, or its
     /// `Challenge` that followed its `Hello` was answered within [`hub::LAN_HANDSHAKE`]. (A
     /// `Challenge` sent ahead of `Hello` is answered when the client has its ticket, which is
@@ -1157,6 +1201,8 @@ struct Offered {
     video_received: bool,
     exact: bool,
     screen: bool,
+    exact_zstd: bool,
+    packed_many: bool,
 }
 
 /// What the connection's ticket grants: its principal, and one attachment.
@@ -1267,7 +1313,7 @@ impl Pending {
         audio: Option<salsa_proto::control::AudioCodec>,
         name: String,
         video_received: bool,
-        exact: bool,
+        (exact, exact_zstd): (bool, bool),
         video: salsa_proto::video::VideoCodecs,
     ) -> (Self, Link) {
         let (tx, events) = mpsc::unbounded_channel();
@@ -1286,6 +1332,7 @@ impl Pending {
             video_received,
             exact,
             screen: false,
+            exact_zstd,
             video,
         };
         (
@@ -1352,6 +1399,8 @@ impl Conn {
             video_received: false,
             exact: false,
             screen: false,
+            exact_zstd: false,
+            packed_many: false,
             lan: false,
             challenged: None,
             last_received: Instant::now(),
@@ -1912,7 +1961,7 @@ impl Conn {
             audio,
             name,
             self.video_received,
-            self.exact,
+            (self.exact, self.exact_zstd),
             self.asked_video,
         );
         pending.pack = self.asked_pack;
@@ -2603,10 +2652,12 @@ impl Conn {
                 // passthrough batch's gateway time ends there. An
                 // attachment that asked for `pack` gets its codec payloads packed, here, where
                 // they are sent in order.
+                let many = self.packed_many;
                 let packer = match self.attached.as_mut() {
                     Some(a) if a.pack => {
                         if a.packer.is_none() {
-                            a.packer = Some(Packer::new().map_err(|e| {
+                            let new = if many { Packer::many() } else { Packer::new() };
+                            a.packer = Some(new.map_err(|e| {
                                 tracing::error!(error = %e, "a packer");
                                 End::Gone
                             })?);
@@ -2923,6 +2974,8 @@ impl Conn {
             video_received,
             exact,
             screen,
+            exact_zstd,
+            packed_many,
         } = match decoded {
             Ok(ControlMessage::Hello(hello)) => hello,
             Ok(other) => {
@@ -3018,6 +3071,8 @@ impl Conn {
                 video_received,
                 exact,
                 screen,
+                exact_zstd,
+                packed_many,
             },
         };
         if sent {
@@ -3083,6 +3138,8 @@ impl Conn {
         self.video_received = offered.video_received;
         self.exact = offered.exact;
         self.screen = offered.screen;
+        self.exact_zstd = offered.exact && offered.exact_zstd;
+        self.packed_many = offered.packed_many;
         self.stage = Stage::Open(Grant {
             key: ticket.jwk.thumbprint(),
             principal: ticket.principal,

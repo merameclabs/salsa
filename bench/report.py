@@ -361,7 +361,9 @@ def sharp_table(data: dict) -> list[str]:
             out.append(f"| {profile} | {PROTOCOLS.get(protocol, protocol)} | {PRODUCTS.get(product, product)} | – | "
                        f"the session failed in each of {len(mine)}: see the sessions that failed |")
             continue
-        each = ", ".join(f"{num(t['sharp_ms'])} ms" if t["sharp_ms"] is not None else f"never ({num(t['reached_db'])} dB after {t['window_s']} s)"
+        each = ", ".join(f"{num(t['sharp_ms'])} ms" if t["sharp_ms"] is not None
+                         else "the motion never showed" if t.get("shown") is False
+                         else f"never ({num(t['reached_db'])} dB after {t['window_s']} s)"
                          for t in mine)
         out.append(f"| {profile} | {PROTOCOLS.get(protocol, protocol)} | {PRODUCTS.get(product, product)} | "
                    f"{sum(t['sharp_ms'] is not None for t in mine)} of {len(mine)} | {each}"

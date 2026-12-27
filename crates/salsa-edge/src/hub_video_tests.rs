@@ -3146,3 +3146,416 @@ fn a_far_rdp_opener_is_served_v_in_passthrough_s_place() {
     }
     assert!(LAN_HANDSHAKE >= 2 * super::link::LAN_TRIP);
 }
+
+/// A viewer whose client draws an `Exact` that is a zstd frame (`Hello.exact_zstd`) is asked
+/// for its parts in that form and sent them saying so; one that draws PNGs alone is asked for
+/// PNGs, as before.
+#[tokio::test(start_paused = true)]
+async fn a_viewer_that_draws_zstd_frames_is_sent_its_exact_parts_as_them() {
+    use salsa_ipc::picture::Rect;
+    for zstd in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dev_state(dir.path()).await;
+        let (mut opener, link) = Conn::new();
+        let link = Link {
+            exact: true,
+            exact_zstd: zstd,
+            ..link
+        };
+        let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+        rung_key(&played, Rung::Native, 1).await;
+        settle(&played.hub).await;
+        opener.take();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        settle(&played.hub).await;
+        let mut asks = Vec::new();
+        while let Ok(m) = played.frame.as_mut().unwrap().try_recv() {
+            if let ToFrame::Exact { id, zstd, .. } = m {
+                asks.push((id, zstd));
+            }
+        }
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        assert_eq!(asks[0].1, zstd, "the form asked for");
+        let part = Rect {
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 32,
+        };
+        (played.events)
+            .send(Event::Frame(FromFrame::Exact {
+                id: asks[0].0,
+                source: 1,
+                parts: vec![(part, vec![0x28, 0xb5, 0x2f, 0xfd])],
+                left: Vec::new(),
+            }))
+            .await
+            .unwrap();
+        settle(&played.hub).await;
+        let mut forms = Vec::new();
+        for e in opener.take() {
+            let ConnEvent::Desktop(messages, _) = e else {
+                continue;
+            };
+            for (channel, m) in messages {
+                if let (true, Ok(VideoMessage::Exact(e))) =
+                    (channel == VIDEO, VideoMessage::decode(&m))
+                {
+                    forms.push(((e.x, e.y, e.width, e.height), e.zstd));
+                }
+            }
+        }
+        assert_eq!(forms, [((0, 0, 64, 32), zstd)]);
+    }
+}
+
+/// The `Exact` asks the hub sent `salsa frame` since the last call, whole.
+fn exact_asks_whole(played: &mut PlayedHub) -> Vec<ToFrame> {
+    let mut out = Vec::new();
+    if let Some(rx) = played.frame.as_mut() {
+        while let Ok(m) = rx.try_recv() {
+            if matches!(m, ToFrame::Exact { .. }) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
+
+/// An access unit of a wide change (256 × 256 pixels or more in all) is left alone a quarter
+/// of a second whatever the sizes of its rects: a window uncovered is coded as rects of every
+/// size, and its small ones are its end as its large one is, not a caret's blink. And what the
+/// viewer was sent is named in the asks after it (`have`), so that no part holds it again.
+#[tokio::test(start_paused = true)]
+async fn a_wide_change_s_small_rects_wait_no_longer_than_its_large_ones() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let au = |played: &PlayedHub, n: u64, coded: Vec<Rect>| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Encode(FromEncode::Frame {
+                    rung: Rung::Native,
+                    frame: n,
+                    source: n,
+                    key: false,
+                    layer: 0,
+                    droppable: false,
+                    refine: false,
+                    data: vec![0, 0, 0, 1, 0x41, 0x88],
+                    coded: Some(coded),
+                }))
+                .await
+                .unwrap();
+        }
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    // The whole picture, answered whole: nothing is stale.
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 1,
+            parts: vec![(rect(0, 0, 1024, 768), vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    assert!(exact_asks(&mut played).is_empty());
+    // A window is uncovered: its place, and the run of blocks its edge cut.
+    let (place, edge) = (rect(256, 256, 512, 256), rect(256, 512, 64, 16));
+    au(&played, 2, vec![place, edge]).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_millis(200)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "200 ms: left alone");
+    tokio::time::advance(Duration::from_millis(100)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks_whole(&mut played);
+    let [
+        ToFrame::Exact {
+            id,
+            rects,
+            avoid,
+            have,
+            ..
+        },
+    ] = &asks[..]
+    else {
+        panic!("one ask: {asks:?}");
+    };
+    assert_eq!(rects.as_deref(), Some(&[place, edge][..]), "both at once");
+    assert!(avoid.is_empty(), "{avoid:?}");
+    // (The whole picture's part was sent, and the access unit coded over these two since.)
+    assert!(have.iter().all(|h| *h != place && *h != edge), "{have:?}");
+    // Its answer is the place alone; the edge is left, and asked for next, with what the
+    // viewer has now named.
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: *id,
+            source: 2,
+            parts: vec![(place, vec![0x89, b'P'])],
+            left: vec![edge],
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_millis(50)).await;
+    settle(&played.hub).await;
+    assert_eq!(exact_of(&opener.take()), [(256, 256, 512, 256)]);
+    let asks = exact_asks_whole(&mut played);
+    let [ToFrame::Exact { rects, have, .. }] = &asks[..] else {
+        panic!("one ask: {asks:?}");
+    };
+    assert_eq!(rects.as_deref(), Some(&[edge][..]));
+    assert!(have.contains(&place), "{have:?}");
+
+    // A caret's blink by itself is still left alone 700 ms.
+    let caret = rect(100, 100, 8, 16);
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: match &asks[0] {
+                ToFrame::Exact { id, .. } => *id,
+                _ => unreachable!(),
+            },
+            source: 2,
+            parts: vec![(edge, vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    au(&played, 3, vec![caret]).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_millis(400)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks(&mut played).is_empty(), "400 ms: a small change");
+    tokio::time::advance(Duration::from_millis(400)).await;
+    settle(&played.hub).await;
+    assert_eq!(exact_asks(&mut played).len(), 1);
+}
+
+/// What little is stale besides what changed last is asked for with it: the ring of blocks a
+/// video's access units coded around its window is no page still on its way.
+#[tokio::test(start_paused = true)]
+async fn what_little_is_stale_besides_what_changed_last_goes_along() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 1,
+            parts: vec![(rect(0, 0, 1024, 768), vec![0x89, b'P'])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    // A video plays: a picture every 33 ms, each coded as its window and one of nine strips
+    // beside it in turn (the blocks its edges cut). Nine rects in all are stale at its end,
+    // and the eight coded last are what changed last.
+    let window = rect(256, 256, 512, 256);
+    let strip = |i: u16| rect(192, 256 + 16 * i, 64, 16);
+    for frame in 2..20u64 {
+        tokio::time::advance(Duration::from_millis(33)).await;
+        (played.events)
+            .send(Event::Frame(FromFrame::Done {
+                frame,
+                width: 1024,
+                height: 768,
+                changed: vec![0xFF; 6],
+                refining: 0,
+                blank: false,
+            }))
+            .await
+            .unwrap();
+        (played.events)
+            .send(Event::Encode(FromEncode::Frame {
+                rung: Rung::Native,
+                frame,
+                source: frame,
+                key: false,
+                layer: 0,
+                droppable: false,
+                refine: false,
+                data: vec![0, 0, 0, 1, 0x41, 0x88],
+                coded: Some(vec![window, strip(frame as u16 % 9)]),
+            }))
+            .await
+            .unwrap();
+        settle(&played.hub).await;
+    }
+    assert!(exact_asks(&mut played).is_empty(), "it plays");
+    // It stops: 120 ms on, everything stale is asked for at once (ten rects, two of them no
+    // longer among the eight coded last).
+    tokio::time::advance(Duration::from_millis(120)).await;
+    settle(&played.hub).await;
+    let asks = exact_asks(&mut played);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let rects = asks[0].1.clone().expect("rects");
+    assert_eq!(rects.len(), 10, "{rects:?}");
+    assert!(rects.contains(&window) && (0..9).all(|i| rects.contains(&strip(i))));
+}
+
+/// An ask is sure the screen has stopped (a part of far more than the budget may go) once its
+/// last wide change, as `salsa frame` composed it, is half a second old where no pace says it
+/// stopped: a quarter of a second with no picture is as often a queueing link's as a video's
+/// end. An answer that sent nothing and left a part for that is asked for again a tenth of a
+/// second on. With no such change at all, an ask is sure.
+#[tokio::test(start_paused = true)]
+async fn an_ask_is_sure_once_the_screen_is_known_to_have_stopped() {
+    use salsa_ipc::picture::Rect;
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut opener, link) = Conn::new();
+    let link = Link {
+        exact: true,
+        exact_zstd: true,
+        ..link
+    };
+    let (mut played, _) = vnc_desktop(state.audit.clone(), Egress::V, link).await;
+    rung_key(&played, Rung::Native, 1).await;
+    settle(&played.hub).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle(&played.hub).await;
+    // The whole picture of a screen that never moved: sure.
+    let sure_of = |asks: &[ToFrame]| -> Vec<(u64, bool)> {
+        (asks.iter())
+            .map(|m| match m {
+                ToFrame::Exact { id, sure, .. } => (*id, *sure),
+                _ => unreachable!(),
+            })
+            .collect()
+    };
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(asks[0].1, "nothing moved");
+    (played.events)
+        .send(Event::Frame(FromFrame::Exact {
+            id: asks[0].0,
+            source: 1,
+            parts: vec![(rect(0, 0, 1024, 768), vec![0x28, 0xb5, 0x2f, 0xfd])],
+            left: Vec::new(),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    opener.take();
+    // A window is uncovered: one picture composed, at no pace, and its access unit.
+    let window = rect(256, 256, 512, 256);
+    (played.events)
+        .send(Event::Frame(FromFrame::Done {
+            frame: 2,
+            width: 1024,
+            height: 768,
+            changed: vec![0xFF; 6],
+            refining: 0,
+            blank: false,
+        }))
+        .await
+        .unwrap();
+    (played.events)
+        .send(Event::Encode(FromEncode::Frame {
+            rung: Rung::Native,
+            frame: 2,
+            source: 2,
+            key: false,
+            layer: 0,
+            droppable: false,
+            refine: false,
+            data: vec![0, 0, 0, 1, 0x41, 0x88],
+            coded: Some(vec![window]),
+        }))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    // 300 ms on it is asked for, and the ask isn't sure; its part was too large, and is left.
+    let unanswered = |played: &PlayedHub, id: u64| {
+        let events = played.events.clone();
+        async move {
+            events
+                .send(Event::Frame(FromFrame::Exact {
+                    id,
+                    source: 2,
+                    parts: Vec::new(),
+                    left: vec![window],
+                }))
+                .await
+                .unwrap();
+        }
+    };
+    tokio::time::advance(Duration::from_millis(300)).await;
+    settle(&played.hub).await;
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(!asks[0].1, "300 ms after a change at no pace");
+    unanswered(&played, asks[0].0).await;
+    settle(&played.hub).await;
+    // Not at once again: a tenth of a second on, and still not sure.
+    tokio::time::advance(Duration::from_millis(50)).await;
+    settle(&played.hub).await;
+    assert!(exact_asks_whole(&mut played).is_empty(), "50 ms on");
+    tokio::time::advance(Duration::from_millis(60)).await;
+    settle(&played.hub).await;
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(!asks[0].1, "410 ms after it");
+    unanswered(&played, asks[0].0).await;
+    settle(&played.hub).await;
+    // Half a second after the change: sure.
+    tokio::time::advance(Duration::from_millis(110)).await;
+    settle(&played.hub).await;
+    let asks = sure_of(&exact_asks_whole(&mut played));
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(asks[0].1, "520 ms after it");
+    assert!(
+        exact_of(&opener.take()).is_empty(),
+        "nothing was sent meanwhile"
+    );
+}

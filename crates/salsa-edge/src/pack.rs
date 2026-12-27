@@ -14,6 +14,15 @@
 //! The stream lives as long as the attachment: the edge's for its `Opened`, `Joined` or
 //! `Resumed`, the browser's from its `begin`. Both see every channel-16 message of the attachment
 //! in order (WebSocket messages and the display stream keep their order), so they agree.
+//!
+//! **Many in one** ([`Packer::many`], for a client whose `Hello` said `packed_many`): the
+//! payloads of a batch that stand one after another go into one `Packed`, each after its
+//! length, and the stream's window is 2 MiB. xrdp draws a frame as 64 × 64 tiles, a PDU each: a
+//! window dragged is 900 tiles a second that changed anything, and a `Packed` each was 20 bytes
+//! of every 110 (the message's own, and a block of the stream with its headers); and a window
+//! that comes back to where it was a second ago draws the tiles it drew there, which a
+//! 256 KiB window, half a second of that stream, has forgotten. The same five seconds of a
+//! drag: 799 kbit/s a message each and 256 KiB, 394 so.
 
 use std::io::Write as _;
 
@@ -32,6 +41,12 @@ const LEVEL: i32 = 3;
 /// not at each message as the JavaScript one before it did: a larger window would no longer cost
 /// it time, only memory, up to the 1 MiB it accepts.)
 pub(crate) const WINDOW_LOG: u32 = 18;
+/// And the window of a stream whose `Packed`s carry many messages: 2 MiB, the most such a
+/// client's decoder takes.
+pub(crate) const MANY_WINDOW_LOG: u32 = 21;
+/// The most bytes of payloads in one `Packed` of many, their lengths too: a quarter of the
+/// 1 MiB a client unpacks one to. A payload that is more by itself goes by itself.
+pub(crate) const MANY_BYTES: usize = 256 * 1024;
 
 /// The fewest bytes the stream's first `Packed` carries: 18, a frame header's most. A page built
 /// before the browser unpacked in its codecs' WebAssembly reads a frame's header only once it
@@ -44,11 +59,13 @@ pub(crate) struct Packer {
     encoder: zstd::stream::write::Encoder<'static, Vec<u8>>,
     /// A `Packed` has been sent: the stream's frame has begun.
     started: bool,
+    /// Its client unpacks a `Packed` of many messages (`Hello.packed_many`).
+    many: bool,
 }
 
-fn encoder() -> std::io::Result<zstd::stream::write::Encoder<'static, Vec<u8>>> {
+fn encoder(many: bool) -> std::io::Result<zstd::stream::write::Encoder<'static, Vec<u8>>> {
     let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), LEVEL)?;
-    encoder.window_log(WINDOW_LOG)?;
+    encoder.window_log(if many { MANY_WINDOW_LOG } else { WINDOW_LOG })?;
     encoder.include_checksum(false)?;
     Ok(encoder)
 }
@@ -56,9 +73,46 @@ fn encoder() -> std::io::Result<zstd::stream::write::Encoder<'static, Vec<u8>>> 
 impl Packer {
     pub(crate) fn new() -> std::io::Result<Self> {
         Ok(Self {
-            encoder: encoder()?,
+            encoder: encoder(false)?,
             started: false,
+            many: false,
         })
+    }
+
+    /// A stream for a client that unpacks many messages from one `Packed`.
+    pub(crate) fn many() -> std::io::Result<Self> {
+        Ok(Self {
+            encoder: encoder(true)?,
+            started: false,
+            many: true,
+        })
+    }
+
+    /// Whether [`Self::pack_many`] is this stream's way.
+    pub(crate) fn takes_many(&self) -> bool {
+        self.many
+    }
+
+    /// Whether `payload` is one this packs ([`packs`]).
+    pub(crate) fn packs(payload: &[u8]) -> bool {
+        packs(payload)
+    }
+
+    /// The `Packed` that carries `payloads`, two or more display messages that [`Self::packs`]
+    /// and are no more than [`MANY_BYTES`] together: each one's length, a u32 little-endian,
+    /// and its bytes, as the next bytes of the stream. As [`Self::pack`], what is packed is in
+    /// the stream for good.
+    pub(crate) fn pack_many(&mut self, payloads: &[&[u8]]) -> std::io::Result<Vec<u8>> {
+        for payload in payloads {
+            self.encoder
+                .write_all(&(payload.len() as u32).to_le_bytes())?;
+            self.encoder.write_all(payload)?;
+        }
+        self.encoder.flush()?;
+        let data = std::mem::take(self.encoder.get_mut());
+        self.started = true;
+        let count = Some(payloads.len() as u32);
+        Ok(DisplayMessage::Packed { data, count }.encode())
     }
 
     /// The `Packed` message that carries `payload`, a display message, if it is one to pack;
@@ -74,11 +128,11 @@ impl Packer {
         let data = std::mem::take(self.encoder.get_mut());
         if !self.started && data.len() < FIRST_DATA {
             // Too short to start the stream: sent as it is, and the stream starts again.
-            self.encoder = encoder()?;
+            self.encoder = encoder(self.many)?;
             return Ok(None);
         }
         self.started = true;
-        Ok(Some(DisplayMessage::Packed { data }.encode()))
+        Ok(Some(DisplayMessage::Packed { data, count: None }.encode()))
     }
 }
 

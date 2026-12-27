@@ -61,10 +61,6 @@ pub const MAX_STEPS: u8 = 4;
 pub const STEP_OVER: f64 = 1.5;
 /// The least QP the CBR picks: finer costs a slow link more than it shows.
 pub const MIN_QP: u8 = 18;
-/// The QP a scene of text is coded at where the link pays for it ([`Cbr::scene_qp`]): the
-/// step over the finest that a drag's moving picture is coded at, where text decodes within
-/// 48 dB.
-pub const SCENE_QP: u8 = 24;
 /// A picture that shows less than this many QPs over the least isn't sharpened in bands: a step
 /// that short the encoder codes little of.
 pub const BAND_STEP: u8 = 4;
@@ -331,25 +327,6 @@ impl Cbr {
         }
     }
 
-    /// The QP of a content access unit that is a scene of text by itself (a window closed over
-    /// a page, a page turned: [`crate::stream`] says which): what a key frame's target pays
-    /// for ([`KEY_HOLD`] of the link, less the queue), where that is [`SCENE_QP`] or finer; else
-    /// [`SCENE_QP`] if twice that target pays for it, and what twice pays for if not. A content
-    /// access unit's own target is an interval of the link, which on 1 Mbit/s coded such a
-    /// scene at a QP whose text nobody reads (a third of a megapixel of small type in 7 kB),
-    /// to be made good a part at a time over the two seconds after. At [`SCENE_QP`] text
-    /// decodes within 48 dB of the screen.
-    pub fn scene_qp(&self, pixels: f64, now: Instant, bps: u32, fps: f32, floor: u8) -> u8 {
-        let least = self.least(floor);
-        let k_pixels = self.k[Kind::Content.index()] * pixels.max(MIN_PIXELS);
-        let target = self.target(Kind::Key, now, bps, fps);
-        let qp = qp_for(k_pixels, target, least);
-        if qp <= SCENE_QP {
-            return qp;
-        }
-        qp_for(k_pixels, 2.0 * target, least).max(SCENE_QP)
-    }
-
     /// Whether a refinement of `pixels` would sharpen the picture within the link of `bps`:
     /// what it shows is over the least QP, and the model puts its least step under it within
     /// [`STEP_OVER`] times [`REFINE_HOLD`] of the link.
@@ -464,48 +441,6 @@ mod tests {
     use super::*;
 
     const BPS: u32 = 300_000;
-
-    /// A scene of text is coded finer than a content access unit's interval pays for: at what
-    /// a quarter of a second of the link pays for where that is QP 24 or finer, at QP 24 where
-    /// half a second does, at what half a second pays for on a link too slow for that; never
-    /// under the least QP, and coarser while the link's queue is full.
-    #[test]
-    fn a_scene_of_text_is_coded_to_be_read_where_the_link_pays_for_it() {
-        let t0 = Instant::now();
-        let cbr = Cbr::new(Model::AV1);
-        let scene = |pixels: f64, bps: u32| cbr.scene_qp(pixels, t0, bps, 30.0, 0);
-        let content = |pixels: f64, bps: u32| cbr.qp(Kind::Content, pixels, t0, bps, 30.0, 0);
-        let pixels = 430_000.0;
-        // Finer as the link is faster, never coarser than a content access unit's own QP.
-        let qps: Vec<u8> = [100_000, 300_000, 1_000_000, 4_000_000, 16_000_000]
-            .map(|bps| scene(pixels, bps))
-            .to_vec();
-        assert!(qps.windows(2).all(|w| w[0] >= w[1]), "{qps:?}");
-        for bps in [100_000, 300_000, 1_000_000, 4_000_000] {
-            assert!(scene(pixels, bps) <= content(pixels, bps), "{bps} bit/s");
-        }
-        assert!(qps[4] >= cbr.least(0) && qps[4] <= SCENE_QP, "{qps:?}");
-        // A small scene on a slow link is finer than QP 24; a whole screen on a very slow one
-        // is coarser, and what twice a key frame's target pays for.
-        assert!(scene(20_000.0, 1_000_000) < SCENE_QP);
-        let slow = scene(4_000_000.0, 100_000);
-        assert!(
-            slow > SCENE_QP && slow <= content(4_000_000.0, 100_000),
-            "{slow}"
-        );
-        // On 1 Mbit/s a third of a megapixel is coded finer than its interval pays for.
-        assert!(scene(pixels, 1_000_000) < content(pixels, 1_000_000));
-        // Where a quarter of a second doesn't pay for QP 24 and half a second does, it is 24.
-        let between = (1..400)
-            .map(|i| scene(pixels, i * 50_000))
-            .filter(|qp| *qp == SCENE_QP)
-            .count();
-        assert!(between > 0, "some link's scene is at QP 24 exactly");
-        // A full queue leaves less of the target.
-        let mut queued = Cbr::new(Model::AV1);
-        queued.sent(Kind::Content, pixels, 30, 60_000, t0, 1_000_000, 30.0);
-        assert!(queued.scene_qp(pixels, t0, 1_000_000, 30.0, 0) >= scene(pixels, 1_000_000));
-    }
 
     /// 300 kbit/s at 30 a second: 1,250 bytes an interval. What was sent drains at the link's
     /// rate, and what the link could have carried and wasn't sent is a credit of an interval at

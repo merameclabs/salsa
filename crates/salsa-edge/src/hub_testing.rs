@@ -570,6 +570,7 @@ impl Conn {
             video_received: false,
             exact: false,
             screen: false,
+            exact_zstd: false,
             video: salsa_proto::video::VideoCodecs::ALL,
         };
         (

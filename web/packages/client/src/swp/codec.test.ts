@@ -341,6 +341,17 @@ describe('Exact', () => {
     assert.ok(fresh.length > plain.length);
     assert.deepEqual(fresh.subarray(0, plain.length), plain);
   });
+
+  test('it says zstd in tag 7, and only when it is', () => {
+    const exact = { type: 'Exact' as const, x: 8, y: 16, width: 4, height: 11, data: fromHex('28b52ffd'), fresh: true as const };
+    const png = encodeVideo(exact);
+    const zstd = encodeVideo({ ...exact, zstd: true });
+    assert.deepEqual(decodeVideo(png), exact);
+    assert.deepEqual(decodeVideo(zstd), { ...exact, zstd: true });
+    // A PNG's is the message it always was.
+    assert.ok(zstd.length > png.length);
+    assert.deepEqual(zstd.subarray(0, png.length), png);
+  });
 });
 
 describe('Still and Watchers', () => {
