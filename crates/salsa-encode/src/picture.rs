@@ -538,7 +538,6 @@ impl openh264::formats::YUVSource for I420 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nix::fcntl::FcntlArg;
 
     /// The conversion a pixel at a time, by its coordinates: what [`I420::convert_from`] must
     /// give, byte for byte.
