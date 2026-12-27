@@ -1183,6 +1183,15 @@ Firefox can't measure it.
 > true size at the `VideoConfig`, as before. An rdp desktop's size is the page's own request,
 > and a joined session's has no target to remember it by: neither is remembered.
 >
+> **Built: a passthrough desktop's canvas at the size its open asks for** (`desktop-session.ts`'s
+> `postOpen`, the view's `sizeAhead`, the display worker's `size` with `gl`). An rdp desktop's
+> pictures come on the WebGL canvas, which was shown and sized at the first layout: with the
+> first picture, since the open is held until the host has drawn. The page showed a frame or
+> more of an empty box, and the picture 45 to 55 ms after it was drawn. The size is the page's
+> own request, so the WebGL canvas is shown at it as the `Open` is posted, a host's sign-in
+> ahead of the picture. A host that gives another size, or an egress that draws on the 2D
+> canvas, costs what it did.
+>
 > **Built: a vnc desktop's first picture as its target sent it** (`salsa-edge`'s
 > `hub_first.rs`, SWP's `Screen`, `salsa-codecs`' `screen`, the display worker). The opener's
 > first picture was its stream's key frame: of the first frame the adapter translated,

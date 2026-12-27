@@ -98,7 +98,7 @@ import { type FilesAsk, FilesDialog, Transfers } from './files.tsx';
 import { type Demonstrated, TeachDialog, TeachStrip } from './teach.tsx';
 import { AskDialog } from './ask.tsx';
 import { pageEgress, pageTransport, withPageLatency } from './page-params.ts';
-import { type RememberingTickets, pageStorage, rememberingTickets } from './transport-memory.ts';
+import { type RememberingTickets, pageReaches, pageStorage, rememberingTickets } from './transport-memory.ts';
 import { watchersText } from './watchers.ts';
 
 /** What the tab list shows of a panel's session. */
@@ -458,7 +458,7 @@ function Session({
     // refused has none to keep, and its tab goes.
     const refused = (request: TicketRequest) => (request.kind === 'resume' ? onSignedOut() : onRefused(tab.key));
     const tickets = withPageLatency(ticketSource(api, sessionClient.value!.TicketError, refused, whenSignedIn, tab.unlisted === true));
-    if (pageTransport === 'auto') memory.current = rememberingTickets(tickets, pageStorage());
+    if (pageTransport === 'auto') memory.current = rememberingTickets(tickets, pageStorage(), Date.now, pageReaches());
     el.tickets = memory.current?.tickets ?? tickets;
     if (kind === 'terminal') (el as SalsaTerminalElement).files = appFiles(t('files.failed'));
     el.transport = pageTransport;

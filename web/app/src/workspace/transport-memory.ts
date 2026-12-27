@@ -7,6 +7,14 @@
 // offers it again, so the race runs once an hour on such a network, and a network that lets UDP
 // through again finds WebTransport within the hour. A race WebTransport wins forgets the edge.
 //
+// A race is also lost where UDP gets through: one lost packet of WebTransport's handshake is
+// enough (on a link that loses 2 % of its packets each way, about one open in six), and the hour
+// of WSS alone that followed was the worse transport for exactly such a link, with no race to
+// cover a lost SYN (opens of 1.5 to 3.3 s where a raced one takes 0.3). So a loss is checked: the
+// page dials the edge's WebTransport once more, by itself, with the ticket's hashes (`reaches`),
+// and one that connects within `PROBE_MS` forgets the loss it has just written. It sends nothing
+// and is closed as it connects. Where UDP is dropped it never connects, and the loss stands.
+//
 // A session's connection is made while its launch and ticket are asked, so that its handshakes
 // overlap them rather than follow them (the library's `dialAhead`), wherever the app knows how
 // the ticket's connection will be made:
@@ -38,6 +46,47 @@ export const HASHES_KEY = 'salsa.transport.webtransport-hashes';
 export const HASHES_EDGES = 8;
 /** How long a loss is remembered. */
 export const REMEMBER_MS = 60 * 60 * 1000;
+
+/** How long the check of a lost race has to connect (Chromium gives a handshake that gets no
+ * answer four seconds). */
+export const PROBE_MS = 3000;
+
+/** Whether WebTransport reaches `url` (`https://HOST/swp`) pinned to `hashes`, by connecting. */
+export type Reaches = (url: string, hashes: readonly string[]) => Promise<boolean>;
+
+/** The page's own check, or null where there is no `WebTransport` to try, or it is WebKit's
+ * (which the client never races: transport.ts). */
+export function pageReaches(): Reaches | null {
+  const ctor = (globalThis as { WebTransport?: new (url: string, options: object) => { ready: Promise<unknown>; closed: Promise<unknown>; close(): void } }).WebTransport;
+  const agent = globalThis.navigator?.userAgent ?? '';
+  if (ctor === undefined || (/AppleWebKit\//.test(agent) && !/(Chrome|Chromium)\//.test(agent))) return null;
+  return (url, hashes) =>
+    new Promise((resolve) => {
+      let session: { ready: Promise<unknown>; closed: Promise<unknown>; close(): void };
+      try {
+        session = new ctor(url, {
+          requireUnreliable: true,
+          allowPooling: false,
+          serverCertificateHashes: hashes.map((hash) => ({ algorithm: 'sha-256', value: Uint8Array.from(hash.match(/../g) ?? [], (byte) => parseInt(byte, 16)) })),
+        });
+      } catch {
+        resolve(false);
+        return;
+      }
+      const end = (reached: boolean) => {
+        clearTimeout(timer);
+        resolve(reached);
+        try {
+          session.close();
+        } catch {
+          // Already closed.
+        }
+      };
+      const timer = setTimeout(() => end(false), PROBE_MS);
+      session.closed.catch(() => {});
+      session.ready.then(() => end(true), () => end(false));
+    });
+}
 
 /** The part of `Storage` this uses. */
 export type MemoryStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -121,15 +170,18 @@ export interface RememberingTickets {
  * nothing. Each ticket's certificate hashes are remembered for its edge (`HASHES_KEY`), as the
  * edge offered them. Its `dialAhead` (the library's `TicketSource`'s) is the page's own
  * `wss://HOST/swp`, as the session starts: over WSS alone when the page's edge is remembered lost,
- * with the hashes remembered for it otherwise (`dialAheadOf`).
+ * with the hashes remembered for it otherwise (`dialAheadOf`). A loss is checked with `reaches`
+ * (null: never): WebTransport that connects to the edge after all forgets it.
  */
 export function rememberingTickets(
   tickets: TicketSource,
   storage: MemoryStorage | null,
   now: () => number = Date.now,
+  reaches: Reaches | null = null,
 ): RememberingTickets {
-  // The edge whose WebTransport the newest ticket offered, until its connection says how it went.
-  let raced: string | null = null;
+  // The edge whose WebTransport the newest ticket offered, and the hashes it offered, until its
+  // connection says how it went.
+  let raced: { edge: string; hashes: readonly string[] } | null = null;
   return {
     tickets: Object.assign(async (request: TicketRequest, signal: AbortSignal) => {
       const ticket = await tickets(request, signal);
@@ -144,23 +196,35 @@ export function rememberingTickets(
       keepHashes(storage, edge, ticket.webtransport?.certificate_hashes ?? []);
       if (!ticket.webtransport?.certificate_hashes.length) return ticket;
       if (read(storage, now()).lost[edge] !== undefined) return { ...ticket, webtransport: null };
-      raced = edge;
+      raced = { edge, hashes: ticket.webtransport.certificate_hashes };
       return ticket;
     }, { dialAhead: dialAheadOf(storage, now()) }),
     status: (status, transport) => {
       if (raced === null || transport === null || status !== 'open') return;
-      const edge = raced;
+      const { edge, hashes } = raced;
       raced = null;
-      const { text, lost } = read(storage, now());
-      if (transport === 'webtransport') delete lost[edge];
-      else lost[edge] = now();
+      const at = now();
       // Written when it changed, the losses an hour old dropped.
-      const json = JSON.stringify(lost);
-      try {
-        if (json !== text) storage?.setItem(MEMORY_KEY, json);
-      } catch {
-        // Storage full or refused: nothing is remembered.
+      const learn = (change: (lost: Record<string, number>) => void) => {
+        const { text, lost } = read(storage, now());
+        change(lost);
+        const json = JSON.stringify(lost);
+        try {
+          if (json !== text) storage?.setItem(MEMORY_KEY, json);
+        } catch {
+          // Storage full or refused: nothing is remembered.
+        }
+      };
+      if (transport === 'webtransport') {
+        learn((lost) => delete lost[edge]);
+        return;
       }
+      learn((lost) => (lost[edge] = at));
+      // Lost to a dropped packet, or to a network that drops them all? One that connects now
+      // forgets this loss (a newer one, another session's, is that session's to check).
+      void reaches?.(`https://${edge}/swp`, hashes).then((reached) => {
+        if (reached) learn((lost) => lost[edge] === at && delete lost[edge]);
+      });
     },
   };
 }

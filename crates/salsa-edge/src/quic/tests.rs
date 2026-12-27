@@ -1210,3 +1210,172 @@ async fn a_flood_from_one_address_leaves_a_signed_in_session_responsive() {
         );
     }
 }
+
+/// The edge's first flight, lost on the way, goes again three times [`INITIAL_RTT`] on: the
+/// one timer that sends it again (a client's repeated Initial is only acknowledged). quinn's own
+/// first round trip (333 ms) made it a second.
+#[test]
+fn a_lost_first_flight_is_sent_again_within_three_first_round_trips() {
+    use quinn_proto::{ClientConfig, DatagramEvent, Endpoint, EndpointConfig};
+
+    let keys = QuicKeys::derive(&[7; SECRET_LEN]);
+    let served = Current::make(salsa_control::store::now(), &keys).unwrap();
+    let mut server = Endpoint::new(
+        Arc::new(EndpointConfig::default()),
+        Some(Arc::new(served.config)),
+        true,
+        None,
+    );
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .unwrap()
+    .with_root_certificates(rustls::RootCertStore::empty())
+    .with_no_client_auth();
+    tls.alpn_protocols = vec![web_transport_quinn::ALPN.as_bytes().to_vec()];
+    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap();
+    let mut client = Endpoint::new(Arc::new(EndpointConfig::default()), None, true, None);
+    let start = std::time::Instant::now();
+    let server_addr = "127.0.0.1:4433".parse().unwrap();
+    let client_addr = "127.0.0.1:4434".parse().unwrap();
+    let (_, mut dialing) = client
+        .connect(
+            start,
+            ClientConfig::new(Arc::new(crypto)),
+            server_addr,
+            CERT_NAME,
+        )
+        .unwrap();
+    // The client's Initial reaches the edge, which accepts it and sends its flight.
+    let mut initial = Vec::new();
+    let sent = dialing
+        .poll_transmit(start, 1, &mut initial)
+        .expect("an Initial");
+    initial.truncate(sent.size);
+    let mut out = Vec::new();
+    let Some(DatagramEvent::NewConnection(incoming)) = server.handle(
+        start,
+        client_addr,
+        None,
+        None,
+        initial.as_slice().into(),
+        &mut out,
+    ) else {
+        panic!("the Initial makes a connection");
+    };
+    let (_, mut accepted) = server.accept(incoming, start, &mut out, None).unwrap();
+    let mut flight = Vec::new();
+    let mut sent = 0;
+    while sent < 16 && accepted.poll_transmit(start, 1, &mut flight).is_some() {
+        flight.clear();
+        sent += 1;
+    }
+    assert!(
+        (1..16).contains(&sent),
+        "the edge sent its first flight: {sent} datagrams"
+    );
+    // Nothing of it arrives, and nothing comes back: the flight's timer is the next to ring.
+    let again = accepted.poll_timeout().expect("a timer") - start;
+    assert!(
+        again <= 3 * INITIAL_RTT + Duration::from_millis(5) && again >= INITIAL_RTT,
+        "the first flight would go again after {again:?}"
+    );
+    accepted.handle_timeout(start + again);
+    flight.clear();
+    assert!(
+        accepted
+            .poll_transmit(start + again, 1, &mut flight)
+            .is_some(),
+        "and it does"
+    );
+}
+
+/// A ClientHello of two datagrams that the edge reads apart, as a browser's often are (its
+/// post-quantum key share fills one by itself): the edge's HTTP/3 SETTINGS still go with its
+/// handshake flight. Here nothing of the client's after those two datagrams reaches the edge,
+/// so its handshake never ends there: SETTINGS that waited for that never come.
+#[tokio::test]
+async fn settings_go_with_the_flight_when_the_client_hello_comes_in_two_datagrams() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, url) = dev_edge(dir.path(), now()).await;
+    let edge: std::net::SocketAddr = url
+        .trim_start_matches("wss://")
+        .trim_end_matches("/swp")
+        .parse()
+        .unwrap();
+    let der = state.webtransport.as_ref().unwrap().der();
+
+    // Between the client and the edge: the client's first datagram at once, its second 50 ms
+    // later, and no other; everything of the edge's.
+    let relay = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let relay_addr = relay.local_addr().unwrap();
+    let relay = Arc::new(relay);
+    tokio::spawn({
+        let relay = relay.clone();
+        async move {
+            let mut client = None;
+            let mut from_client = 0;
+            let mut buf = vec![0; 65536];
+            loop {
+                let Ok((n, from)) = relay.recv_from(&mut buf).await else {
+                    return;
+                };
+                if from == edge {
+                    if let Some(client) = client {
+                        let _ = relay.send_to(&buf[..n], client).await;
+                    }
+                    continue;
+                }
+                client = Some(from);
+                from_client += 1;
+                match from_client {
+                    1 => {
+                        let _ = relay.send_to(&buf[..n], edge).await;
+                    }
+                    2 => {
+                        let (relay, datagram) = (relay.clone(), buf[..n].to_vec());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            let _ = relay.send_to(&datagram, edge).await;
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from(der)).unwrap();
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    // Protocols the edge doesn't speak, to make the ClientHello longer than one datagram.
+    tls.alpn_protocols = (0..8)
+        .map(|i| format!("{i}{}", "x".repeat(200)).into_bytes())
+        .chain([web_transport_quinn::ALPN.as_bytes().to_vec()])
+        .collect();
+    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap();
+    let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    client.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
+    let conn = tokio::time::timeout(
+        Duration::from_secs(10),
+        client.connect(relay_addr, CERT_NAME).unwrap(),
+    )
+    .await
+    .expect("the handshake ends at the client")
+    .expect("the handshake");
+    // The edge's control stream: its type (0), then its SETTINGS frame (type 4).
+    let mut control = tokio::time::timeout(Duration::from_secs(10), conn.accept_uni())
+        .await
+        .expect("the edge's SETTINGS came with its flight, before the client's Finished")
+        .unwrap();
+    let mut head = [0; 2];
+    control.read_exact(&mut head).await.unwrap();
+    assert_eq!(head, [0, 4]);
+}

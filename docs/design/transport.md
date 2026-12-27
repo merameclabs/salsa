@@ -54,6 +54,14 @@ CVE policy can still force-cycle old ones (`security.md` §11).
   while the connection sends; one that sent no more than its heartbeat in two looks running is
   left alone until it is handed a bulk or frame stream's bytes, and looked at every 2 s for its
   round trip.
+- The first round trip is taken to be 100 ms until one is measured (quinn's own is 333 ms): the
+  handshake's retransmission timer is three times it, and only that timer sends the edge's first
+  flight again when the link loses it (a browser's repeated Initial is acknowledged, no more). At
+  quinn's own, such a handshake stood a second (`crates/salsa-edge/src/quic.rs`, `INITIAL_RTT`).
+- The edge's HTTP/3 SETTINGS go with its handshake flight (0.5-RTT), written once the
+  ClientHello is whole: a browser's ClientHello is two datagrams, and a stream opened on a
+  connection that has read only the first waits until the handshake is over, a round trip later
+  (`quic.rs`, `connection`). A session is ready two round trips after its first packet.
 - Small datagram buffers.
 - Stateless-reset and token keys are derived from a node secret, so they survive edge restarts.
 - A 1 s application heartbeat.
@@ -86,6 +94,14 @@ compared in S3. quinn's BBR is experimental BBRv1.
   from this browser (it failed, or WSS was ready first), and meanwhile offers that edge's sessions
   no WebTransport, so WSS connects at once: on a network that drops UDP, the race's 250 ms are paid
   once an hour, not by every connection. A race WebTransport wins forgets the edge.
+- **A lost race is checked.** One lost packet of WebTransport's handshake loses a race too, where
+  UDP gets through: on a link that loses 2 % of its packets each way, about one open in six. An
+  hour of WSS alone is then the worse transport for that very link, with no race to cover a lost
+  SYN (a second, and three for two). So as the app remembers a loss, the page dials the edge's
+  WebTransport once more by itself, pinned to the ticket's hashes, and one that connects within
+  3 s forgets the loss just written. It sends nothing and is closed as it connects. Where UDP is
+  dropped it never connects and the loss stands. WebKit, which the client never races, is never
+  checked (`web/app/src/workspace/transport-memory.ts`).
 - **Connected ahead of the ticket:** a session's connection is made while its launch and ticket
   are asked, where the app knows how the ticket's connection will be made: WSS alone to an edge
   whose WebTransport is remembered lost, else the race, with WebTransport pinned to the
