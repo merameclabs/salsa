@@ -101,7 +101,7 @@ Guacamole leads, the page says so, in a list of its own.
 ## The run
 
 <!-- bench:begin -->
-Run `2026-12-26T16:29:03Z`: Salsa `salsa 0.2.0` at `cb8aaebf667e`; Guacamole (nix mode: guacamole-client 1.6.0, guacamole-server 1.6.0-unstable-2026-08-16, guacd-freerdp 3.30.0, java 21.0.12.1+1, nginx 1.30.6, tomcat 9.0.120, guacd Guacamole proxy daemon (guacd) version 1.6.1); chromium 156.0.8078.4, headless; 7 cores, aarch64, Linux 7.0.0-38-generic.
+Run `2026-12-26T22:29:31Z`: Salsa `salsa 0.2.0` at `9ec94baa2585`; Guacamole (docker mode: guacd guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f, guacamole guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40, nginx 1.30.6); chromium 158.0.8127.88 (chrome), headless; 2 cores, x86_64, Linux 7.0.0-1018-aws.
 
 ## In short
 
@@ -109,28 +109,28 @@ Each cell is Salsa / Guacamole, the medians, the leader's in bold. The last colu
 
 | Indicator | Profile | SSH | VNC | RDP | Over all profiles |
 |---|---|---|---|---|---|
-| First picture, web client cached, ms | broadband | **160** / 256 | **156** / 203 | **330** / 381 | Salsa 15, level 2, Guacamole 1 |
-| First picture, empty cache, ms | mobile | **2922** / 7893 | **3216** / 9505 | **3155** / 8116 | Salsa 6, level 0, Guacamole 0 |
-| Key to picture, ms | broadband | 36.6 / 35.3 | **45.1** / 60.5 | **48.1** / 62.2 | Salsa 15, level 3, Guacamole 0 |
-| Bandwidth down, idle, kbit/s | broadband | **0.805** / 3.56 | **0.875** / 1.86 | **0.917** / 1.96 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, typing, kbit/s | broadband | **26.1** / 33.6 | **33.3** / 42.5 | **33.3** / 35.2 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, scrolling text, kbit/s | broadband | **54.3** / 195 | **247** / 1791 | **195** / 915 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, a window dragged, kbit/s | broadband | – | **189** / 896 | **269** / 545 | Salsa 3, level 0, Guacamole 1 |
-| Bandwidth down, video in a window, kbit/s | broadband | – | **1946** / 15247 | **1636** / 12022 | Salsa 4, level 0, Guacamole 0 |
-| Motion: distinct frames shown, fps | broadband | – | 30 / 30 | 25 / 25 | Salsa 6, level 6, Guacamole 0 |
-| Motion: age of the frame shown, less the target's own delay, ms | broadband | – | **34** / 42 | **42** / 67 | Salsa 12, level 0, Guacamole 0 |
-| Settled picture against the target's, PSNR, dB | constrained | – | **60.7** / 49 | **60.7** / 52.7 | Salsa 4, level 0, Guacamole 0 |
-| Time to sharp (45 dB) after motion stops, ms | constrained | – | **333** / 7147 | 1149 / **329** | Salsa 1, level 0, Guacamole 1 |
-| Back after a 5 s outage, ms | broadband | – | **779** / 3368 | – | Salsa 1, level 0, Guacamole 0 |
-| Back after a 20 s outage, ms | broadband | **13607** / 18004 | **12792** / 17506 | – | Salsa 2, level 0, Guacamole 0 |
-| Server: memory, one session open, MB | lan | **74.6** / 276 | **128** / 323 | **91.8** / 473 | Salsa 3, level 0, Guacamole 0 |
-| Server CPU, video in a window, % of a core | broadband | – | **24** / 37 | **29.8** / 37.3 | Salsa 4, level 0, Guacamole 0 |
-| Browser CPU, video in a window, % of a core | broadband | – | **32.3** / 41.1 | **27.5** / 35.5 | Salsa 4, level 0, Guacamole 0 |
+| First picture, web client cached, ms | broadband | 291 / 294 | 304 / **274** | **498** / 2716 | Salsa 13, level 2, Guacamole 3 |
+| First picture, empty cache, ms | mobile | **3111** / 7084 | **3280** / 10174 | **3613** / 11306 | Salsa 4, level 2, Guacamole 0 |
+| Key to picture, ms | broadband | **32.6** / 37.7 | **44.1** / 57.9 | **44.7** / 58.1 | Salsa 16, level 2, Guacamole 0 |
+| Bandwidth down, idle, kbit/s | broadband | **0.826** / 3.61 | **0.902** / 1.91 | **0.85** / 1.95 | Salsa 6, level 0, Guacamole 0 |
+| Bandwidth down, typing, kbit/s | broadband | **28.3** / 31.6 | **34.3** / 42.7 | **33.3** / 35.2 | Salsa 6, level 0, Guacamole 0 |
+| Bandwidth down, scrolling text, kbit/s | broadband | **54.6** / 122 | **259** / 1613 | **193** / 928 | Salsa 6, level 0, Guacamole 0 |
+| Bandwidth down, a window dragged, kbit/s | broadband | – | **189** / 652 | **250** / 449 | Salsa 3, level 0, Guacamole 1 |
+| Bandwidth down, video in a window, kbit/s | broadband | – | **1916** / 14813 | **1600** / 12031 | Salsa 4, level 0, Guacamole 0 |
+| Motion: distinct frames shown, fps | broadband | – | 30 / 29.5 | 25 / 25 | Salsa 7, level 5, Guacamole 0 |
+| Motion: age of the frame shown, less the target's own delay, ms | broadband | – | **61** / 85 | **78** / 99 | Salsa 12, level 0, Guacamole 0 |
+| Settled picture against the target's, PSNR, dB | constrained | – | **60.7** / 56.6 | **60.7** / 52.7 | Salsa 4, level 0, Guacamole 0 |
+| Time to sharp (45 dB) after motion stops, ms | constrained | – | 1120 / **325** | **830** / 4236 | Salsa 1, level 0, Guacamole 1 |
+| Back after a 5 s outage, ms | broadband | – | **1960** / 3504 | – | Salsa 1, level 0, Guacamole 0 |
+| Back after a 20 s outage, ms | broadband | **13121** / 17868 | **13120** / 17543 | – | Salsa 2, level 0, Guacamole 0 |
+| Server: memory, one session open, MB | lan | **96.8** / 293 | **169** / 278 | **131** / 294 | Salsa 3, level 0, Guacamole 0 |
+| Server CPU, video in a window, % of a core | broadband | – | **49.8** / 79 | **58.4** / 67.5 | Salsa 4, level 0, Guacamole 0 |
+| Browser CPU, video in a window, % of a core | broadband | – | **60.1** / 65.3 | 51.6 / 51.3 | Salsa 3, level 1, Guacamole 0 |
 | Web client's code as sent (JS, WASM, CSS), kB | lan | **298** / 1398 | **274** / 1398 | **274** / 1398 | Salsa 6, level 0, Guacamole 0 |
-| Server: start to first HTTPS 200, ms | lan | **34.9** / 1185 |  |  | Salsa 1, level 0, Guacamole 0 |
-| Server: installed size, MB | lan | **228** / 1726 |  |  | Salsa 1, level 0, Guacamole 0 |
+| Server: start to first HTTPS 200, ms | lan | **25.6** / 3493 |  |  | Salsa 1, level 0, Guacamole 0 |
+| Server: installed size, MB | lan | **221** / 924 |  |  | Salsa 1, level 0, Guacamole 0 |
 
-**Salsa leads 188, level 20, Guacamole leads 15, of 223 rows.**
+**Salsa leads 193, level 20, Guacamole leads 10, of 223 rows.**
 
 ## Side by side
 
@@ -174,21 +174,16 @@ The same scene in both products, recorded one after the other on the same link a
 
 ## Where Guacamole leads
 
-- First picture, web client cached, VNC, `lan`: Guacamole 98.6 against Salsa 105 ms
-- Bandwidth down, a window dragged, RDP, `lan`: Guacamole 550 against Salsa 2429 kbit/s
-- Bandwidth up, a window dragged, RDP, `lan`: Guacamole 55.5 against Salsa 96.1 kbit/s
-- Time to sharp (45 dB) after motion stops, RDP, `constrained`: Guacamole 329 against Salsa 1149 ms
-- Server CPU, idle session, RDP, `lan`: Guacamole 0.454 against Salsa 0.497 % of a core
-- Server CPU, idle session, VNC, `broadband`: Guacamole 0.428 against Salsa 0.567 % of a core
-- Server CPU, idle session, RDP, `broadband`: Guacamole 0.422 against Salsa 0.536 % of a core
-- Server CPU, scrolling text, RDP, `broadband`: Guacamole 6.99 against Salsa 8.72 % of a core
-- Server CPU, a window dragged, VNC, `lan`: Guacamole 13.8 against Salsa 15.8 % of a core
-- Server CPU, a window dragged, RDP, `lan`: Guacamole 18.6 against Salsa 24.8 % of a core
-- Server CPU, a window dragged, VNC, `broadband`: Guacamole 13.5 against Salsa 15.6 % of a core
-- Server CPU, a window dragged, RDP, `broadband`: Guacamole 18.4 against Salsa 28.5 % of a core
-- Browser CPU, typing, SSH, `lan`: Guacamole 21.8 against Salsa 22.7 % of a core
-- Browser CPU, typing, RDP, `lan`: Guacamole 21.1 against Salsa 22.6 % of a core
-- Browser CPU, typing, SSH, `broadband`: Guacamole 21 against Salsa 23.9 % of a core
+- First picture, web client cached, VNC, `lan`: Guacamole 236 against Salsa 276 ms
+- First picture, web client cached, VNC, `broadband`: Guacamole 274 against Salsa 304 ms
+- First picture, web client cached, VNC, `lossy-wifi`: Guacamole 402 against Salsa 431 ms
+- Bandwidth down, a window dragged, RDP, `lan`: Guacamole 449 against Salsa 2404 kbit/s
+- Bandwidth up, a window dragged, RDP, `lan`: Guacamole 54.9 against Salsa 121 kbit/s
+- Time to sharp (45 dB) after motion stops, VNC, `constrained`: Guacamole 325 against Salsa 1120 ms
+- Server CPU, idle session, RDP, `broadband`: Guacamole 0.193 against Salsa 0.208 % of a core
+- Server CPU, a window dragged, RDP, `lan`: Guacamole 31.2 against Salsa 33 % of a core
+- Server CPU, a window dragged, RDP, `broadband`: Guacamole 32.6 against Salsa 50.6 % of a core
+- Browser CPU, typing, RDP, `lan`: Guacamole 18.2 against Salsa 19.6 % of a core
 
 ## Every row
 
@@ -198,65 +193,65 @@ The median, then (p10–p90, n). A row with one sample has no spread.
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 114 (106–133, n=5) | 193 (189–30241, n=5) | Salsa |
-| lan | VNC | 105 (103–114, n=5) | 98.6 (75.4–110, n=5) | Guacamole |
-| lan | RDP | 274 (268–288, n=5) | 272 (268–284, n=5) | level |
-| broadband | SSH | 160 (153–186, n=5) | 256 (251–261, n=5) | Salsa |
-| broadband | VNC | 156 (153–161, n=5) | 203 (190–209, n=5) | Salsa |
-| broadband | RDP | 330 (317–339, n=5) | 381 (370–382, n=5) | Salsa |
-| transcontinental | SSH | 474 (464–487, n=5) | 684 (680–701, n=5) | Salsa |
-| transcontinental | VNC | 464 (453–467, n=5) | 788 (787–803, n=5) | Salsa |
-| transcontinental | RDP | 641 (632–648, n=5) | 1015 (1001–1019, n=5) | Salsa |
-| lossy-wifi | SSH | 250 (231–369, n=5) | 402 (361–661, n=5) | Salsa |
-| lossy-wifi | VNC | 346 (212–523, n=5) | 336 (302–614, n=5) | level |
-| lossy-wifi | RDP | 421 (381–493, n=5) | 523 (520–820, n=5) | Salsa |
-| mobile | SSH | 622 (581–1221, n=5) | 877 (827–896, n=5) | Salsa |
-| mobile | VNC | 632 (561–1183, n=5) | 1126 (1096–1201, n=5) | Salsa |
-| mobile | RDP | 801 (771–1084, n=5) | 1288 (1191–1350, n=5) | Salsa |
-| constrained | SSH | 856 (844–869, n=5) | 1228 (1218–1238, n=5) | Salsa |
-| constrained | VNC | 1516 (1502–1526, n=5) | 1881 (1858–1886, n=5) | Salsa |
-| constrained | RDP | 1350 (1345–1364, n=5) | 1815 (1791–1826, n=5) | Salsa |
+| lan | SSH | 274 (259–296, n=5) | 292 (271–30386, n=5) | Salsa |
+| lan | VNC | 276 (266–288, n=5) | 236 (212–282, n=5) | Guacamole |
+| lan | RDP | 462 (440–37036, n=5) | 2626 (2618–2636, n=5) | Salsa |
+| broadband | SSH | 291 (276–309, n=5) | 294 (278–317, n=5) | level |
+| broadband | VNC | 304 (269–327, n=5) | 274 (269–282, n=5) | Guacamole |
+| broadband | RDP | 498 (480–517, n=5) | 2716 (2706–2750, n=5) | Salsa |
+| transcontinental | SSH | 544 (536–559, n=5) | 694 (691–706, n=5) | Salsa |
+| transcontinental | VNC | 582 (544–696, n=5) | 795 (788–796, n=5) | Salsa |
+| transcontinental | RDP | 786 (756–797, n=5) | 3297 (3293–3309, n=5) | Salsa |
+| lossy-wifi | SSH | 357 (336–467, n=5) | 364 (358–681, n=5) | level |
+| lossy-wifi | VNC | 431 (390–799, n=5) | 402 (392–694, n=5) | Guacamole |
+| lossy-wifi | RDP | 598 (563–850, n=5) | 2921 (2827–3119, n=5) | Salsa |
+| mobile | SSH | 689 (670–997, n=5) | 886 (862–891, n=5) | Salsa |
+| mobile | VNC | 755 (706–915, n=5) | 1120 (1072–1283, n=5) | Salsa |
+| mobile | RDP | 911 (870–1036, n=5) | 3530 (3468–4356, n=5) | Salsa |
+| constrained | SSH | 934 (928–1177, n=5) | 1211 (1206–1220, n=5) | Salsa |
+| constrained | VNC | 1325 (1319–1329, n=5) | 1853 (1842–1872, n=5) | Salsa |
+| constrained | RDP | 1512 (1476–1769, n=5) | 4092 (4086–4100, n=5) | Salsa |
 
 **First picture, empty cache** (ms), lower is better (`first_picture.cold`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 180 (145–183, n=3) | 248 (242–271, n=3) | Salsa |
-| lan | VNC | 146 (144–148, n=3) | 162 (155–165, n=3) | Salsa |
-| lan | RDP | 299 (299–312, n=3) | 352 (340–353, n=3) | Salsa |
-| mobile | SSH | 2922 (2619–3224, n=2) | 7893 (5205–10581, n=2) | Salsa |
-| mobile | VNC | 3216 (3163–3269, n=2) | 9505 (6829–12181, n=2) | Salsa |
-| mobile | RDP | 3155 (3116–3195, n=2) | 8116 (5777–10455, n=2) | Salsa |
+| lan | SSH | 703 (655–770, n=3) | 684 (603–705, n=3) | level |
+| lan | VNC | 601 (518–684, n=3) | 590 (557–608, n=3) | level |
+| lan | RDP | 803 (779–839, n=3) | 3037 (3001–3043, n=3) | Salsa |
+| mobile | SSH | 3111 (2529–3694, n=2) | 7084 (4915–9253, n=2) | Salsa |
+| mobile | VNC | 3280 (3030–3530, n=2) | 10174 (8715–11632, n=2) | Salsa |
+| mobile | RDP | 3613 (3543–3683, n=2) | 11306 (8603–14009, n=2) | Salsa |
 
 **Bytes to a first picture, empty cache** (kB), lower is better (`cold.transfer_kb`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 361 (361–365, n=3) | 2196 (2195–2196, n=3) | Salsa |
-| lan | VNC | 371 (371–372, n=3) | 2186 (2186–2187, n=3) | Salsa |
-| lan | RDP | 370 (370–475, n=3) | 2201 (2201–2201, n=3) | Salsa |
-| mobile | SSH | 381 (368–393, n=2) | 2085 (1875–2295, n=2) | Salsa |
-| mobile | VNC | 404 (397–410, n=2) | 2039 (1999–2079, n=2) | Salsa |
-| mobile | RDP | 412 (405–419, n=2) | 2259 (2207–2310, n=2) | Salsa |
+| lan | SSH | 360 (359–362, n=3) | 2183 (2182–2185, n=3) | Salsa |
+| lan | VNC | 369 (364–382, n=3) | 2185 (2185–2224, n=3) | Salsa |
+| lan | RDP | 476 (473–476, n=3) | 2216 (2199–2216, n=3) | Salsa |
+| mobile | SSH | 374 (372–375, n=2) | 1863 (1767–1959, n=2) | Salsa |
+| mobile | VNC | 399 (397–401, n=2) | 1968 (1749–2187, n=2) | Salsa |
+| mobile | RDP | 406 (405–406, n=2) | 2177 (2063–2292, n=2) | Salsa |
 
 **Requests to a first picture, empty cache**, lower is better (`cold.requests`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 17 (17–17, n=3) | 34 (34–34, n=3) | Salsa |
-| lan | VNC | 23 (23–23, n=3) | 34 (34–34, n=3) | Salsa |
-| lan | RDP | 23 (23–23, n=3) | 34 (34–34, n=3) | Salsa |
-| mobile | SSH | 17 (17–17, n=2) | 31 (30–32, n=2) | Salsa |
-| mobile | VNC | 23 (23–23, n=2) | 29 (28–30, n=2) | Salsa |
-| mobile | RDP | 22.5 (22–23, n=2) | 32 (30–34, n=2) | Salsa |
+| lan | SSH | 18 (18–18, n=3) | 35 (35–35, n=3) | Salsa |
+| lan | VNC | 21 (21–21, n=3) | 35 (35–35, n=3) | Salsa |
+| lan | RDP | 21 (21–21, n=3) | 35 (35–35, n=3) | Salsa |
+| mobile | SSH | 17.5 (17–18, n=2) | 31 (31–31, n=2) | Salsa |
+| mobile | VNC | 21 (21–21, n=2) | 30.5 (30–31, n=2) | Salsa |
+| mobile | RDP | 21 (21–21, n=2) | 33 (31–35, n=2) | Salsa |
 
 **Web client's code as sent (JS, WASM, CSS)** (kB), lower is better (`client.code_transfer_kb`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 298 (298–298, n=3) | 1398 (1398–1398, n=3) | Salsa |
-| lan | VNC | 274 (274–274, n=3) | 1398 (1398–1398, n=3) | Salsa |
-| lan | RDP | 274 (274–274, n=3) | 1398 (1398–1398, n=3) | Salsa |
+| lan | SSH | 298 (298–319, n=3) | 1398 (1398–1398, n=3) | Salsa |
+| lan | VNC | 274 (274–275, n=3) | 1398 (1398–1398, n=3) | Salsa |
+| lan | RDP | 274 (274–294, n=3) | 1398 (1398–1398, n=3) | Salsa |
 | mobile | SSH | 298 (298–298, n=2) | 1398 (1398–1398, n=2) | Salsa |
 | mobile | VNC | 274 (274–274, n=2) | 1398 (1398–1398, n=2) | Salsa |
 | mobile | RDP | 274 (274–274, n=2) | 1398 (1398–1398, n=2) | Salsa |
@@ -266,353 +261,353 @@ The median, then (p10–p90, n). A row with one sample has no spread.
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
 | lan | SSH | 1167 (1167–1167, n=3) | 1393 (1393–1393, n=3) | Salsa |
-| lan | VNC | 1087 (1087–1087, n=3) | 1393 (1393–1393, n=3) | Salsa |
-| lan | RDP | 1087 (1087–1087, n=3) | 1393 (1393–1393, n=3) | Salsa |
+| lan | VNC | 1075 (1075–1075, n=3) | 1393 (1393–1393, n=3) | Salsa |
+| lan | RDP | 1075 (1075–1075, n=3) | 1393 (1393–1393, n=3) | Salsa |
 | mobile | SSH | 1167 (1167–1167, n=2) | 1393 (1393–1393, n=2) | Salsa |
-| mobile | VNC | 1087 (1087–1087, n=2) | 1393 (1393–1393, n=2) | Salsa |
-| mobile | RDP | 1087 (1087–1087, n=2) | 1393 (1393–1393, n=2) | Salsa |
+| mobile | VNC | 1075 (1075–1075, n=2) | 1393 (1393–1393, n=2) | Salsa |
+| mobile | RDP | 1075 (1075–1075, n=2) | 1393 (1393–1393, n=2) | Salsa |
 
 **Key to picture** (ms), lower is better (`input.latency`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 16.2 (8.88–23, n=20) | 18.2 (15.2–31.7, n=20) | Salsa |
-| lan | VNC | 29.6 (21.4–38.8, n=20) | 40.2 (32.1–49.6, n=20) | Salsa |
-| lan | RDP | 26.6 (17.7–30.8, n=20) | 39.1 (29.7–51.5, n=20) | Salsa |
-| broadband | SSH | 36.6 (31.4–44.4, n=20) | 35.3 (29.2–43.5, n=20) | level |
-| broadband | VNC | 45.1 (39.2–53.3, n=20) | 60.5 (52.3–72.2, n=20) | Salsa |
-| broadband | RDP | 48.1 (38.9–55.9, n=20) | 62.2 (49.2–72.6, n=20) | Salsa |
-| transcontinental | SSH | 14.3 (5.05–19.2, n=20) | 138 (133–149, n=20) | Salsa |
-| transcontinental | VNC | 148 (144–157, n=10) | 164 (159–168, n=10) | Salsa |
-| transcontinental | RDP | 155 (150–160, n=10) | 164 (159–179, n=10) | Salsa |
-| lossy-wifi | SSH | 9.34 (4.26–16.1, n=20) | 61.5 (50–115, n=20) | Salsa |
-| lossy-wifi | VNC | 69.9 (62.7–78.7, n=10) | 83.1 (81–85.4, n=10) | Salsa |
-| lossy-wifi | RDP | 76.1 (69.1–123, n=10) | 84.7 (79.3–94.3, n=10) | Salsa |
-| mobile | SSH | 10.9 (6.07–18.4, n=20) | 180 (147–198, n=20) | Salsa |
-| mobile | VNC | 189 (156–202, n=10) | 193 (180–211, n=10) | level |
-| mobile | RDP | 176 (157–189, n=10) | 195 (180–221, n=10) | Salsa |
-| constrained | SSH | 10.2 (4.71–19.9, n=20) | 269 (261–280, n=20) | Salsa |
-| constrained | VNC | 284 (278–292, n=10) | 298 (286–304, n=10) | level |
-| constrained | RDP | 285 (279–286, n=10) | 299 (291–304, n=10) | Salsa |
+| lan | SSH | 17.9 (7.07–24.5, n=20) | 19.7 (11.3–34.9, n=20) | Salsa |
+| lan | VNC | 24.5 (20.3–28.1, n=20) | 43.4 (31.7–55, n=20) | Salsa |
+| lan | RDP | 24.3 (16.3–30.3, n=20) | 37.7 (29.3–42.4, n=20) | Salsa |
+| broadband | SSH | 32.6 (28.4–44.2, n=20) | 37.7 (27.1–53.4, n=20) | Salsa |
+| broadband | VNC | 44.1 (35.9–50.7, n=20) | 57.9 (49.8–65.6, n=20) | Salsa |
+| broadband | RDP | 44.7 (37.7–50.9, n=20) | 58.1 (52.1–67, n=20) | Salsa |
+| transcontinental | SSH | 14.7 (7.49–24, n=20) | 135 (130–142, n=20) | Salsa |
+| transcontinental | VNC | 146 (140–151, n=10) | 155 (150–163, n=10) | Salsa |
+| transcontinental | RDP | 147 (141–151, n=10) | 157 (152–163, n=10) | Salsa |
+| lossy-wifi | SSH | 14.9 (6.6–19.9, n=20) | 54.1 (48.6–63, n=20) | Salsa |
+| lossy-wifi | VNC | 60 (57.1–65, n=10) | 81.4 (67.4–96.4, n=10) | Salsa |
+| lossy-wifi | RDP | 62.8 (58.1–74.7, n=10) | 76.1 (71.5–83.1, n=10) | Salsa |
+| mobile | SSH | 9.46 (6.38–18, n=20) | 177 (153–192, n=20) | Salsa |
+| mobile | VNC | 178 (170–345, n=10) | 183 (166–204, n=10) | level |
+| mobile | RDP | 175 (165–197, n=10) | 193 (170–210, n=10) | Salsa |
+| constrained | SSH | 13.4 (7.93–18.9, n=20) | 264 (256–272, n=20) | Salsa |
+| constrained | VNC | 276 (269–279, n=10) | 290 (282–300, n=10) | Salsa |
+| constrained | RDP | 274 (266–280, n=10) | 282 (278–289, n=10) | level |
 
 **Bandwidth down, idle** (kbit/s), lower is better (`bandwidth.idle.down`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 0.805 (0.668–0.813, n=6) | 3.69 (3.57–3.71, n=6) | Salsa |
-| lan | VNC | 0.875 (0.623–1.07, n=6) | 1.98 (1.79–2.04, n=6) | Salsa |
-| lan | RDP | 0.918 (0.692–1.14, n=6) | 1.96 (1.85–1.99, n=6) | Salsa |
-| broadband | SSH | 0.805 (0.668–0.813, n=6) | 3.56 (3.35–3.69, n=6) | Salsa |
-| broadband | VNC | 0.875 (0.623–1.13, n=6) | 1.86 (1.68–1.99, n=6) | Salsa |
-| broadband | RDP | 0.917 (0.639–1.18, n=6) | 1.96 (1.9–2.06, n=6) | Salsa |
+| lan | SSH | 0.805 (0.616–0.813, n=6) | 3.61 (3.49–3.68, n=6) | Salsa |
+| lan | VNC | 1.02 (0.624–1.13, n=6) | 1.87 (1.74–1.87, n=6) | Salsa |
+| lan | RDP | 0.918 (0.692–1.2, n=6) | 1.85 (1.73–1.97, n=6) | Salsa |
+| broadband | SSH | 0.826 (0.669–0.944, n=6) | 3.61 (3.49–3.73, n=6) | Salsa |
+| broadband | VNC | 0.902 (0.624–1.13, n=6) | 1.91 (1.78–1.97, n=6) | Salsa |
+| broadband | RDP | 0.85 (0.692–1.37, n=6) | 1.95 (1.79–1.97, n=6) | Salsa |
 
 **Bandwidth up, idle** (kbit/s), lower is better (`bandwidth.idle.up`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 1.36 (1.28–1.42, n=6) | 4.29 (4.24–4.32, n=6) | Salsa |
-| lan | VNC | 1.43 (1.23–1.58, n=6) | 3 (2.87–3.03, n=6) | Salsa |
-| lan | RDP | 1.46 (1.28–1.63, n=6) | 2.98 (2.89–3.02, n=6) | Salsa |
-| broadband | SSH | 1.41 (1.28–1.42, n=6) | 4.26 (4.22–4.32, n=6) | Salsa |
-| broadband | VNC | 1.43 (1.23–1.63, n=6) | 2.95 (2.8–3.02, n=6) | Salsa |
-| broadband | RDP | 1.46 (1.23–1.67, n=6) | 3.01 (2.98–3.05, n=6) | Salsa |
+| lan | SSH | 1.36 (1.22–1.37, n=6) | 4.26 (4.16–4.3, n=6) | Salsa |
+| lan | VNC | 1.49 (1.23–1.63, n=6) | 2.94 (2.88–2.94, n=6) | Salsa |
+| lan | RDP | 1.46 (1.28–1.63, n=6) | 2.93 (2.85–3.01, n=6) | Salsa |
+| broadband | SSH | 1.43 (1.28–1.56, n=6) | 4.29 (4.16–4.35, n=6) | Salsa |
+| broadband | VNC | 1.46 (1.23–1.63, n=6) | 2.93 (2.85–3.01, n=6) | Salsa |
+| broadband | RDP | 1.39 (1.28–1.63, n=6) | 2.98 (2.86–3.01, n=6) | Salsa |
 
 **Bandwidth down, typing** (kbit/s), lower is better (`bandwidth.typing.down`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 14.8 (14.5–15.4, n=3) | 35.4 (35.1–35.6, n=3) | Salsa |
-| lan | VNC | 33.2 (33.2–33.4, n=3) | 42.5 (42.3–43.1, n=3) | Salsa |
-| lan | RDP | 28.3 (27.7–28.4, n=3) | 35.4 (35.1–36, n=3) | Salsa |
-| broadband | SSH | 26.1 (25.5–26.8, n=3) | 33.6 (32.8–34.8, n=3) | Salsa |
-| broadband | VNC | 33.3 (33.2–33.6, n=3) | 42.5 (41.9–42.6, n=3) | Salsa |
-| broadband | RDP | 33.3 (33.2–33.7, n=3) | 35.2 (34.1–35.4, n=3) | Salsa |
+| lan | SSH | 15 (15–15, n=3) | 29.9 (29–30.9, n=3) | Salsa |
+| lan | VNC | 33.2 (33.2–33.2, n=3) | 42.4 (41.7–42.6, n=3) | Salsa |
+| lan | RDP | 27.9 (27.3–28.6, n=3) | 35.8 (35.4–35.8, n=3) | Salsa |
+| broadband | SSH | 28.3 (27.4–28.9, n=3) | 31.6 (30.8–31.9, n=3) | Salsa |
+| broadband | VNC | 34.3 (34.1–34.6, n=3) | 42.7 (42.3–42.8, n=3) | Salsa |
+| broadband | RDP | 33.3 (33.2–33.9, n=3) | 35.2 (34.9–36, n=3) | Salsa |
 
 **Bandwidth up, typing** (kbit/s), lower is better (`bandwidth.typing.up`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 16 (15.7–16.6, n=3) | 26.5 (26.4–26.6, n=3) | Salsa |
-| lan | VNC | 20.6 (20.5–20.8, n=3) | 26.8 (26.5–27, n=3) | Salsa |
-| lan | RDP | 23.3 (23.2–23.4, n=3) | 26.9 (26.6–27.3, n=3) | Salsa |
-| broadband | SSH | 22.5 (22.2–22.7, n=3) | 26.9 (26.7–26.9, n=3) | Salsa |
-| broadband | VNC | 20.6 (20.6–21.4, n=3) | 26.7 (26.7–27.6, n=3) | Salsa |
-| broadband | RDP | 20.6 (20.6–20.6, n=3) | 26.5 (26.3–26.7, n=3) | Salsa |
+| lan | SSH | 15.8 (15.7–16, n=3) | 27 (26.7–27.1, n=3) | Salsa |
+| lan | VNC | 20.6 (20.6–20.6, n=3) | 26.8 (26.7–26.9, n=3) | Salsa |
+| lan | RDP | 22.3 (21.9–22.5, n=3) | 26.7 (26.5–26.9, n=3) | Salsa |
+| broadband | SSH | 23.2 (22.4–23.4, n=3) | 26.8 (26.4–28, n=3) | Salsa |
+| broadband | VNC | 21.4 (21.2–21.5, n=3) | 27.2 (26.7–27.3, n=3) | Salsa |
+| broadband | RDP | 20.9 (19.7–20.9, n=3) | 26.6 (26.2–27, n=3) | Salsa |
 
 **Bandwidth down, scrolling text** (kbit/s), lower is better (`bandwidth.scroll.down`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 54.2 (54.1–54.4, n=3) | 182 (182–182, n=3) | Salsa |
-| lan | VNC | 256 (252–276, n=3) | 1784 (1776–1784, n=3) | Salsa |
-| lan | RDP | 140 (138–221, n=3) | 915 (909–919, n=3) | Salsa |
-| broadband | SSH | 54.3 (54.3–54.4, n=3) | 195 (194–195, n=3) | Salsa |
-| broadband | VNC | 247 (213–268, n=3) | 1791 (1790–1791, n=3) | Salsa |
-| broadband | RDP | 195 (181–211, n=3) | 915 (913–922, n=3) | Salsa |
+| lan | SSH | 54 (54–54.4, n=3) | 120 (112–121, n=3) | Salsa |
+| lan | VNC | 257 (255–264, n=3) | 1628 (1621–1630, n=3) | Salsa |
+| lan | RDP | 139 (138–141, n=3) | 930 (926–932, n=3) | Salsa |
+| broadband | SSH | 54.6 (54.3–54.8, n=3) | 122 (122–125, n=3) | Salsa |
+| broadband | VNC | 259 (249–271, n=3) | 1613 (1605–1613, n=3) | Salsa |
+| broadband | RDP | 193 (189–204, n=3) | 928 (926–928, n=3) | Salsa |
 
 **Bandwidth up, scrolling text** (kbit/s), lower is better (`bandwidth.scroll.up`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 15.2 (15.2–15.3, n=3) | 42.5 (42.5–43.1, n=3) | Salsa |
-| lan | VNC | 12.6 (12.1–12.7, n=3) | 63.8 (63.3–64.9, n=3) | Salsa |
-| lan | RDP | 23.3 (23.1–23.3, n=3) | 35.9 (35.6–36.4, n=3) | Salsa |
-| broadband | SSH | 15.1 (15–15.2, n=3) | 42.3 (42.2–43.9, n=3) | Salsa |
-| broadband | VNC | 12.5 (12.1–12.7, n=3) | 63.6 (63.6–63.9, n=3) | Salsa |
-| broadband | RDP | 12.4 (12.4–12.5, n=3) | 35.3 (35.1–36.5, n=3) | Salsa |
+| lan | SSH | 15.7 (15.5–15.8, n=3) | 40.4 (40.3–41.3, n=3) | Salsa |
+| lan | VNC | 12.4 (12.3–12.8, n=3) | 58.5 (58.3–58.8, n=3) | Salsa |
+| lan | RDP | 25.6 (24.1–26.5, n=3) | 35.6 (35.5–36, n=3) | Salsa |
+| broadband | SSH | 15.5 (15.3–15.6, n=3) | 41.7 (40.8–41.8, n=3) | Salsa |
+| broadband | VNC | 12.4 (12.2–12.7, n=3) | 57.7 (57.5–58.1, n=3) | Salsa |
+| broadband | RDP | 12.6 (12.5–12.7, n=3) | 36.1 (35.6–36.2, n=3) | Salsa |
 
 **Bandwidth down, a window dragged** (kbit/s), lower is better (`bandwidth.drag.down`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 189 (188–190, n=3) | 901 (900–915, n=3) | Salsa |
-| lan | RDP | 2429 (2388–2429, n=3) | 550 (543–552, n=3) | Guacamole |
-| broadband | VNC | 189 (188–192, n=3) | 896 (894–903, n=3) | Salsa |
-| broadband | RDP | 269 (267–269, n=3) | 545 (531–549, n=3) | Salsa |
+| lan | VNC | 188 (181–190, n=3) | 659 (655–660, n=3) | Salsa |
+| lan | RDP | 2404 (2328–2468, n=3) | 449 (442–467, n=3) | Guacamole |
+| broadband | VNC | 189 (189–194, n=3) | 652 (651–652, n=3) | Salsa |
+| broadband | RDP | 250 (241–264, n=3) | 449 (442–455, n=3) | Salsa |
 
 **Bandwidth up, a window dragged** (kbit/s), lower is better (`bandwidth.drag.up`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 61.9 (61.6–62, n=3) | 68 (66.8–68.6, n=3) | Salsa |
-| lan | RDP | 96.1 (95.5–96.8, n=3) | 55.5 (55–56.4, n=3) | Guacamole |
-| broadband | VNC | 58 (57.9–59.3, n=3) | 67 (66.2–67.6, n=3) | Salsa |
-| broadband | RDP | 53.1 (52.9–53.5, n=3) | 55.4 (54.9–55.5, n=3) | Salsa |
+| lan | VNC | 62.4 (62.1–62.9, n=3) | 67.3 (67.3–68, n=3) | Salsa |
+| lan | RDP | 121 (119–127, n=3) | 54.9 (54.5–55.9, n=3) | Guacamole |
+| broadband | VNC | 56.6 (56.5–57.1, n=3) | 67 (66.7–67.3, n=3) | Salsa |
+| broadband | RDP | 52 (51.9–52.3, n=3) | 54.3 (53.6–54.4, n=3) | Salsa |
 
 **Bandwidth down, video in a window** (kbit/s), lower is better (`bandwidth.video.down`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 2026 (2006–2053, n=3) | 15207 (15200–15222, n=3) | Salsa |
-| lan | RDP | 1847 (1834–1862, n=3) | 12013 (12009–12019, n=3) | Salsa |
-| broadband | VNC | 1946 (1936–1978, n=3) | 15247 (15244–15265, n=3) | Salsa |
-| broadband | RDP | 1636 (1604–1726, n=3) | 12022 (12010–12028, n=3) | Salsa |
+| lan | VNC | 1946 (1924–2029, n=3) | 15048 (14802–15147, n=3) | Salsa |
+| lan | RDP | 1888 (1877–1897, n=3) | 12066 (12036–12080, n=3) | Salsa |
+| broadband | VNC | 1916 (1904–1987, n=3) | 14813 (14666–15016, n=3) | Salsa |
+| broadband | RDP | 1600 (1500–1612, n=3) | 12031 (11948–12038, n=3) | Salsa |
 
 **Bandwidth up, video in a window** (kbit/s), lower is better (`bandwidth.video.up`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 25 (24.6–25, n=3) | 142 (139–144, n=3) | Salsa |
-| lan | RDP | 43.7 (42.6–44, n=3) | 113 (110–118, n=3) | Salsa |
-| broadband | VNC | 24.2 (23.4–24.8, n=3) | 169 (167–170, n=3) | Salsa |
-| broadband | RDP | 20.6 (20.1–20.6, n=3) | 163 (160–163, n=3) | Salsa |
+| lan | VNC | 24.9 (24.7–25.1, n=3) | 168 (164–172, n=3) | Salsa |
+| lan | RDP | 62.1 (61.9–62.3, n=3) | 142 (141–144, n=3) | Salsa |
+| broadband | VNC | 24.7 (24.7–24.9, n=3) | 152 (151–157, n=3) | Salsa |
+| broadband | RDP | 20.8 (20.1–20.8, n=3) | 113 (112–113, n=3) | Salsa |
 
 **Motion: distinct frames shown** (fps), higher is better (`smooth.fps`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 30 (30–30, n=9) | 30 (29.5–30.5, n=9) | level |
-| lan | RDP | 25 (24.5–25, n=9) | 25 (24.5–25, n=9) | level |
-| broadband | VNC | 30 (30–30, n=9) | 30 (30–30, n=9) | level |
-| broadband | RDP | 25 (24.5–25, n=9) | 25 (24.5–25, n=9) | level |
-| transcontinental | VNC | 30 (30–30, n=3) | 30 (30–30, n=3) | level |
-| transcontinental | RDP | 25 (25–25, n=3) | 24.5 (24.5–25.5, n=3) | level |
-| lossy-wifi | VNC | 29 (28–29, n=3) | 8 (6.5–9.5, n=3) | Salsa |
-| lossy-wifi | RDP | 24.5 (23.5–24.5, n=3) | 9.5 (9–11, n=3) | Salsa |
-| mobile | VNC | 14.5 (14–15, n=3) | 4 (3.5–4.5, n=3) | Salsa |
-| mobile | RDP | 21 (20–25, n=3) | 5 (4.5–5.5, n=3) | Salsa |
-| constrained | VNC | 29.5 (27.5–29.5, n=3) | 4 (2.5–4.5, n=3) | Salsa |
-| constrained | RDP | 25 (24–25, n=3) | 2 (1.5–2, n=3) | Salsa |
+| lan | VNC | 30 (30–30, n=9) | 29.5 (29–30, n=9) | level |
+| lan | RDP | 25 (25–25, n=9) | 25 (25–25, n=9) | level |
+| broadband | VNC | 30 (30–30, n=9) | 29.5 (29–30, n=9) | level |
+| broadband | RDP | 25 (25–25, n=9) | 25 (24.5–25, n=9) | level |
+| transcontinental | VNC | 30 (29.5–30.5, n=3) | 27 (26.5–27, n=3) | Salsa |
+| transcontinental | RDP | 25 (25–25, n=3) | 25 (24.5–25.5, n=3) | level |
+| lossy-wifi | VNC | 27 (27–27.5, n=3) | 8.5 (7.5–9, n=3) | Salsa |
+| lossy-wifi | RDP | 22.5 (22–24.5, n=3) | 8 (7–10, n=3) | Salsa |
+| mobile | VNC | 23 (22–25.5, n=3) | 5 (4.5–5, n=3) | Salsa |
+| mobile | RDP | 21.5 (20–24.5, n=3) | 4.5 (4.5–4.5, n=3) | Salsa |
+| constrained | VNC | 28.5 (26–30, n=3) | 3.5 (2.5–5, n=3) | Salsa |
+| constrained | RDP | 25 (23–25, n=3) | 2.5 (2–4.5, n=3) | Salsa |
 
 **Motion: longest freeze** (ms), lower is better (`smooth.freeze_ms`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 33.3 (33.3–33.3, n=9) | 50 (50–50, n=9) | Salsa |
+| lan | VNC | 50 (33.3–50, n=9) | 50 (50–66.7, n=9) | Salsa |
 | lan | RDP | 50 (50–50, n=9) | 66.7 (50–66.7, n=9) | Salsa |
-| broadband | VNC | 33.3 (33.3–33.3, n=9) | 50 (50–50, n=9) | Salsa |
-| broadband | RDP | 50 (50–83.3, n=9) | 50 (50–66.7, n=9) | level |
-| transcontinental | VNC | 33.3 (33.3–33.3, n=3) | 50 (50–50, n=3) | Salsa |
-| transcontinental | RDP | 50 (50–50, n=3) | 50 (50–50, n=3) | level |
-| lossy-wifi | VNC | 117 (117–117, n=3) | 250 (200–350, n=3) | Salsa |
-| lossy-wifi | RDP | 100 (50–133, n=3) | 167 (133–217, n=3) | Salsa |
-| mobile | VNC | 100 (100–150, n=3) | 400 (333–583, n=3) | Salsa |
-| mobile | RDP | 233 (66.7–267, n=3) | 400 (300–467, n=3) | Salsa |
-| constrained | VNC | 83.3 (66.7–150, n=3) | 483 (300–817, n=3) | Salsa |
-| constrained | RDP | 117 (83.3–133, n=3) | 667 (650–700, n=3) | Salsa |
+| broadband | VNC | 50 (33.3–66.7, n=9) | 50 (50–66.7, n=9) | level |
+| broadband | RDP | 50 (50–66.7, n=9) | 66.7 (50–66.7, n=9) | Salsa |
+| transcontinental | VNC | 50 (33.3–50, n=3) | 66.7 (66.7–66.7, n=3) | Salsa |
+| transcontinental | RDP | 66.7 (50–66.7, n=3) | 66.7 (66.7–66.7, n=3) | level |
+| lossy-wifi | VNC | 117 (100–117, n=3) | 233 (183–233, n=3) | Salsa |
+| lossy-wifi | RDP | 100 (100–167, n=3) | 300 (200–300, n=3) | Salsa |
+| mobile | VNC | 267 (83.3–283, n=3) | 350 (267–433, n=3) | Salsa |
+| mobile | RDP | 250 (83.3–267, n=3) | 367 (300–400, n=3) | Salsa |
+| constrained | VNC | 133 (100–150, n=3) | 417 (350–750, n=3) | Salsa |
+| constrained | RDP | 117 (83.3–133, n=3) | 517 (483–733, n=3) | Salsa |
 
 **Motion: age of the frame shown, less the target's own delay** (ms), lower is better (`smooth.lag_ms`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 33 (12–34, n=9) | 40 (34–41, n=9) | Salsa |
-| lan | RDP | 35 (33–36, n=9) | 52 (47–57, n=9) | Salsa |
-| broadband | VNC | 34 (32–42, n=9) | 42 (41–52, n=9) | Salsa |
-| broadband | RDP | 42 (41–49, n=9) | 67 (65–73, n=9) | Salsa |
-| transcontinental | VNC | 96 (96–96, n=3) | 114 (113–114, n=3) | Salsa |
-| transcontinental | RDP | 89 (89–89, n=3) | 124 (124–140, n=3) | Salsa |
-| lossy-wifi | VNC | 52 (52–52, n=3) | 214 (181–280, n=3) | Salsa |
-| lossy-wifi | RDP | 55 (55–71, n=3) | 161 (161–243, n=3) | Salsa |
-| mobile | VNC | 119 (103–119, n=3) | 526 (443–1342, n=3) | Salsa |
-| mobile | RDP | 127 (127–128, n=3) | 784 (401–1051, n=3) | Salsa |
-| constrained | VNC | 163 (163–179, n=3) | 1044 (1010–1877, n=3) | Salsa |
-| constrained | RDP | 185 (169–185, n=3) | 5542 (3542–7559, n=3) | Salsa |
+| lan | VNC | 47 (45–56, n=9) | 80 (79–86, n=9) | Salsa |
+| lan | RDP | 30 (27–53, n=9) | 79 (78–81, n=9) | Salsa |
+| broadband | VNC | 61 (59–70, n=9) | 85 (82–99, n=9) | Salsa |
+| broadband | RDP | 78 (76–87, n=9) | 99 (92–101, n=9) | Salsa |
+| transcontinental | VNC | 112 (112–112, n=3) | 158 (151–158, n=3) | Salsa |
+| transcontinental | RDP | 124 (124–124, n=3) | 170 (156–170, n=3) | Salsa |
+| lossy-wifi | VNC | 59 (59–60, n=3) | 177 (160–244, n=3) | Salsa |
+| lossy-wifi | RDP | 90 (89–90, n=3) | 273 (173–273, n=3) | Salsa |
+| mobile | VNC | 126 (110–127, n=3) | 770 (754–954, n=3) | Salsa |
+| mobile | RDP | 147 (147–161, n=3) | 526 (510–1011, n=3) | Salsa |
+| constrained | VNC | 188 (172–204, n=3) | 762 (646–2362, n=3) | Salsa |
+| constrained | RDP | 204 (204–204, n=3) | 5067 (3268–5734, n=3) | Salsa |
 
 **Settled picture against the target's, PSNR** (dB), higher is better (`clarity.psnr_db`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 60.7 (60.7–60.7, n=3) | 26.9 (26.9–26.9, n=3) | Salsa |
+| lan | VNC | 60.7 (60.7–60.7, n=3) | 27 (27–27.1, n=3) | Salsa |
 | lan | RDP | 60.7 (60.7–60.7, n=3) | 26.8 (26.8–26.8, n=3) | Salsa |
-| constrained | VNC | 60.7 (60.7–60.7, n=3) | 49 (31.3–56.8, n=3) | Salsa |
-| constrained | RDP | 60.7 (60.7–60.7, n=3) | 52.7 (52.7–52.7, n=3) | Salsa |
+| constrained | VNC | 60.7 (60.7–60.7, n=3) | 56.6 (50.1–56.6, n=3) | Salsa |
+| constrained | RDP | 60.7 (60.7–60.7, n=3) | 52.7 (32–52.7, n=3) | Salsa |
 
 **Settled picture against the target's, SSIM**, higher is better (`clarity.ssim`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 1 (1–1, n=3) | 0.976 (0.976–0.976, n=3) | Salsa |
-| lan | RDP | 1 (1–1, n=3) | 0.976 (0.976–0.976, n=3) | Salsa |
-| constrained | VNC | 1 (1–1, n=3) | 0.999 (0.983–1, n=3) | level |
-| constrained | RDP | 1 (1–1, n=3) | 1 (1–1, n=3) | level |
+| lan | VNC | 1 (1–1, n=3) | 0.976 (0.975–0.976, n=3) | Salsa |
+| lan | RDP | 1 (1–1, n=3) | 0.976 (0.975–0.976, n=3) | Salsa |
+| constrained | VNC | 1 (1–1, n=3) | 1 (1–1, n=3) | level |
+| constrained | RDP | 1 (1–1, n=3) | 1 (0.985–1, n=3) | level |
 
 **Settled picture: pixels exactly the target's** (%), higher is better (`clarity.exact_pct`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 100 (100–100, n=3) | 48.7 (48.5–48.8, n=3) | Salsa |
-| lan | RDP | 100 (100–100, n=3) | 46.1 (46.1–46.1, n=3) | Salsa |
-| constrained | VNC | 100 (100–100, n=3) | 99.8 (85.6–100, n=3) | Salsa |
-| constrained | RDP | 100 (100–100, n=3) | 94.7 (94.7–94.7, n=3) | Salsa |
+| lan | VNC | 100 (100–100, n=3) | 48.6 (48.1–48.6, n=3) | Salsa |
+| lan | RDP | 100 (100–100, n=3) | 46 (45.8–46.1, n=3) | Salsa |
+| constrained | VNC | 100 (100–100, n=3) | 100 (99.7–100, n=3) | Salsa |
+| constrained | RDP | 100 (100–100, n=3) | 94.7 (83–94.7, n=3) | Salsa |
 
 **Time to sharp (45 dB) after motion stops** (ms), lower is better (`clarity.sharp_ms`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 336 (328–339, n=3) | – | – |
-| lan | RDP | 327 (313–335, n=3) | – | – |
-| constrained | VNC | 333 (325–338, n=3) | 7147 (328–13967, n=2) | Salsa |
-| constrained | RDP | 1149 (732–2743, n=3) | 329 (324–6995, n=3) | Guacamole |
+| lan | VNC | 333 (327–358, n=3) | – | – |
+| lan | RDP | 334 (333–337, n=3) | – | – |
+| constrained | VNC | 1120 (884–1470, n=3) | 325 (319–13497, n=3) | Guacamole |
+| constrained | RDP | 830 (816–881, n=3) | 4236 (320–8152, n=2) | Salsa |
 
 **Back after a 5 s outage** (ms), lower is better (`resilience.recover_5s`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| broadband | VNC | 779 (772–1838, n=3) | 3368 (3200–3814, n=3) | Salsa |
+| broadband | VNC | 1960 (592–3943, n=3) | 3504 (3351–3688, n=3) | Salsa |
 
 **Back after a 20 s outage** (ms), lower is better (`resilience.recover_20s`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| broadband | VNC | 12792 (12745–13210, n=3) | 17506 (17241–17683, n=3) | Salsa |
-| broadband | SSH | 13607 | 18004 | Salsa |
+| broadband | VNC | 13120 (12952–13181, n=3) | 17543 (17313–17811, n=3) | Salsa |
+| broadband | SSH | 13121 | 17868 | Salsa |
 
 **Server: start to first HTTPS 200** (ms), lower is better (`server.start_ms`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | – | 34.9 (33.8–35.4, n=3) | 1185 (1177–1188, n=3) | Salsa |
+| lan | – | 25.6 (22.1–25.9, n=3) | 3493 (3459–3631, n=3) | Salsa |
 
 **Server: installed size** (MB), lower is better (`server.install_mb`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | – | 228 | 1726 | Salsa |
+| lan | – | 221 | 924 | Salsa |
 
 **Server: memory, idle** (MB), lower is better (`server.mem_idle_mb`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | – | 40.8 | 217 | Salsa |
+| lan | – | 53 | 242 | Salsa |
 
 **Server: memory, one session open** (MB), lower is better (`server.mem_session_mb`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 74.6 | 276 | Salsa |
-| lan | VNC | 128 | 323 | Salsa |
-| lan | RDP | 91.8 | 473 | Salsa |
+| lan | SSH | 96.8 | 293 | Salsa |
+| lan | VNC | 169 | 278 | Salsa |
+| lan | RDP | 131 | 294 | Salsa |
 
 **Server CPU, idle session** (% of a core), lower is better (`server.cpu.idle`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 0.423 (0.375–0.475, n=6) | 0.893 (0.701–0.975, n=6) | Salsa |
-| lan | VNC | 0.49 (0.433–0.549, n=6) | 0.599 (0.442–0.703, n=6) | Salsa |
-| lan | RDP | 0.497 (0.417–0.539, n=6) | 0.454 (0.441–0.465, n=6) | Guacamole |
-| broadband | SSH | 0.482 (0.458–0.503, n=6) | 0.524 (0.282–0.537, n=6) | Salsa |
-| broadband | VNC | 0.567 (0.507–0.654, n=6) | 0.428 (0.377–0.612, n=6) | Guacamole |
-| broadband | RDP | 0.536 (0.475–0.551, n=6) | 0.422 (0.399–0.462, n=6) | Guacamole |
+| lan | SSH | 0.184 (0.175–0.189, n=6) | 0.346 (0.302–0.423, n=6) | Salsa |
+| lan | VNC | 0.182 (0.149–0.241, n=6) | 0.203 (0.18–0.234, n=6) | Salsa |
+| lan | RDP | 0.198 (0.166–0.204, n=6) | 0.194 (0.172–0.213, n=6) | level |
+| broadband | SSH | 0.195 (0.178–0.2, n=6) | 0.252 (0.238–0.263, n=6) | Salsa |
+| broadband | VNC | 0.167 (0.149–0.175, n=6) | 0.184 (0.144–0.192, n=6) | Salsa |
+| broadband | RDP | 0.208 (0.19–0.22, n=6) | 0.193 (0.175–0.21, n=6) | Guacamole |
 
 **Server CPU, typing** (% of a core), lower is better (`server.cpu.typing`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 1.56 (1.56–1.57, n=3) | 3.61 (3.01–3.99, n=3) | Salsa |
-| lan | VNC | 1.84 (1.79–1.92, n=3) | 2.95 (2.22–3.02, n=3) | Salsa |
-| lan | RDP | 2.09 (2–2.1, n=3) | 2.5 (2.44–2.62, n=3) | Salsa |
-| broadband | SSH | 1.62 (1.51–1.67, n=3) | 1.78 (1.49–1.79, n=3) | Salsa |
-| broadband | VNC | 1.77 (1.73–1.85, n=3) | 1.95 (1.9–2, n=3) | Salsa |
-| broadband | RDP | 1.74 (1.72–1.83, n=3) | 2.07 (2.04–2.11, n=3) | Salsa |
+| lan | SSH | 0.99 (0.88–1.01, n=3) | 2.97 (1.82–3.03, n=3) | Salsa |
+| lan | VNC | 1.18 (1.16–1.26, n=3) | 2.6 (1.98–2.97, n=3) | Salsa |
+| lan | RDP | 1.59 (1.51–1.61, n=3) | 2.25 (2.23–2.59, n=3) | Salsa |
+| broadband | SSH | 1.21 (1.02–1.22, n=3) | 1.44 (1.1–1.89, n=3) | Salsa |
+| broadband | VNC | 1.27 (1.27–1.36, n=3) | 2.19 (2–2.29, n=3) | Salsa |
+| broadband | RDP | 1.73 (1.51–1.75, n=3) | 2.58 (2.32–2.78, n=3) | Salsa |
 
 **Server CPU, scrolling text** (% of a core), lower is better (`server.cpu.scroll`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 1.43 (1.4–1.45, n=3) | 6.32 (6–7.25, n=3) | Salsa |
-| lan | VNC | 9.82 (9.78–9.87, n=3) | 10 (9.85–10.6, n=3) | level |
-| lan | RDP | 4.36 (4.35–4.73, n=3) | 6.8 (6.75–7.04, n=3) | Salsa |
-| broadband | SSH | 1.44 (1.42–1.48, n=3) | 5.9 (5.69–6.27, n=3) | Salsa |
-| broadband | VNC | 9.92 (9.54–10.3, n=3) | 9.85 (9.82–9.97, n=3) | level |
-| broadband | RDP | 8.72 (8.7–8.77, n=3) | 6.99 (6.74–7.09, n=3) | Guacamole |
+| lan | SSH | 2.25 (2.1–2.26, n=3) | 25.6 (24.8–26.2, n=3) | Salsa |
+| lan | VNC | 10.9 (10.8–11.3, n=3) | 20.7 (19.6–20.7, n=3) | Salsa |
+| lan | RDP | 5.21 (5.06–5.49, n=3) | 11.6 (11.6–12, n=3) | Salsa |
+| broadband | SSH | 2.31 (1.97–2.44, n=3) | 23.3 (23.1–24.6, n=3) | Salsa |
+| broadband | VNC | 11.2 (11.1–12.8, n=3) | 19.7 (19.5–20, n=3) | Salsa |
+| broadband | RDP | 11.6 (10.5–11.9, n=3) | 12.7 (11.8–12.9, n=3) | Salsa |
 
 **Server CPU, a window dragged** (% of a core), lower is better (`server.cpu.drag`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 15.8 (15.4–16, n=3) | 13.8 (13.6–14.1, n=3) | Guacamole |
-| lan | RDP | 24.8 (24.4–24.9, n=3) | 18.6 (18.6–19.6, n=3) | Guacamole |
-| broadband | VNC | 15.6 (15.6–16, n=3) | 13.5 (13.4–13.9, n=3) | Guacamole |
-| broadband | RDP | 28.5 (28.4–28.5, n=3) | 18.4 (18.4–18.7, n=3) | Guacamole |
+| lan | VNC | 26.3 (26.2–27.1, n=3) | 31.6 (30.7–33.5, n=3) | Salsa |
+| lan | RDP | 33 (32.6–34, n=3) | 31.2 (30–31.3, n=3) | Guacamole |
+| broadband | VNC | 29 (28–29.6, n=3) | 34.6 (33.9–34.6, n=3) | Salsa |
+| broadband | RDP | 50.6 (47.3–50.6, n=3) | 32.6 (31.4–32.8, n=3) | Guacamole |
 
 **Server CPU, video in a window** (% of a core), lower is better (`server.cpu.video`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 24.6 (24.4–24.6, n=3) | 38 (37.7–39, n=3) | Salsa |
-| lan | RDP | 18.3 (18.1–18.4, n=3) | 39.8 (38.9–39.8, n=3) | Salsa |
-| broadband | VNC | 24 (23.6–24.2, n=3) | 37 (35.9–37.4, n=3) | Salsa |
-| broadband | RDP | 29.8 (29.5–29.8, n=3) | 37.3 (37.2–37.4, n=3) | Salsa |
+| lan | VNC | 43.6 (43.6–47.2, n=3) | 80.5 (80.2–80.6, n=3) | Salsa |
+| lan | RDP | 23.2 (23.2–23.7, n=3) | 66.6 (66.5–68.5, n=3) | Salsa |
+| broadband | VNC | 49.8 (49.1–50, n=3) | 79 (78.3–79.4, n=3) | Salsa |
+| broadband | RDP | 58.4 (57.8–58.8, n=3) | 67.5 (67.2–68.9, n=3) | Salsa |
 
 **Browser CPU, typing** (% of a core), lower is better (`browser.cpu.typing`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 22.7 (22.4–23.2, n=3) | 21.8 (20.3–21.8, n=3) | Guacamole |
-| lan | VNC | 21.2 (20.8–21.9, n=3) | 20.8 (20.5–22.8, n=3) | level |
-| lan | RDP | 22.6 (21–23, n=3) | 21.1 (21.1–21.9, n=3) | Guacamole |
-| broadband | SSH | 23.9 (23.6–24.6, n=3) | 21 (17.5–23.1, n=3) | Guacamole |
-| broadband | VNC | 22.8 (21–23, n=3) | 22.3 (21.7–22.6, n=3) | level |
-| broadband | RDP | 21.7 (21.7–22, n=3) | 21.5 (21.1–23, n=3) | level |
+| lan | SSH | 19.6 (18.6–20.7, n=3) | 19.9 (19.6–20.2, n=3) | level |
+| lan | VNC | 17.1 (16–18.1, n=3) | 18.8 (18.5–19.2, n=3) | Salsa |
+| lan | RDP | 19.6 (18.6–20, n=3) | 18.2 (18.2–19.7, n=3) | Guacamole |
+| broadband | SSH | 21 (18.8–21.2, n=3) | 21.4 (17.6–22.5, n=3) | level |
+| broadband | VNC | 18.2 (17.8–18.3, n=3) | 19.7 (17.2–20, n=3) | Salsa |
+| broadband | RDP | 19.8 (18.7–20.2, n=3) | 19.9 (17.9–21, n=3) | level |
 
 **Browser CPU, video in a window** (% of a core), lower is better (`browser.cpu.video`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 32.7 (32.1–32.9, n=3) | 39.6 (39.6–40, n=3) | Salsa |
-| lan | RDP | 25 (24.8–25.1, n=3) | 35 (34.2–35, n=3) | Salsa |
-| broadband | VNC | 32.3 (32–32.5, n=3) | 41.1 (40.8–41.4, n=3) | Salsa |
-| broadband | RDP | 27.5 (27.4–27.6, n=3) | 35.5 (35.2–35.7, n=3) | Salsa |
+| lan | VNC | 52.8 (51.8–54.4, n=3) | 62.2 (61.6–62.8, n=3) | Salsa |
+| lan | RDP | 37.1 (36.8–38, n=3) | 48 (47.8–50.6, n=3) | Salsa |
+| broadband | VNC | 60.1 (59.8–61.1, n=3) | 65.3 (64.8–65.5, n=3) | Salsa |
+| broadband | RDP | 51.6 (51.3–52, n=3) | 51.3 (49.7–53.3, n=3) | level |
 
 **Page's JS heap, typing** (MB), lower is better (`browser.heap_mb.typing`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | SSH | 5.89 (5.65–6, n=3) | 8.55 (7.94–8.56, n=3) | Salsa |
-| lan | VNC | 4.67 (4.65–4.7, n=3) | 8 (7.92–8.41, n=3) | Salsa |
-| lan | RDP | 4.71 (4.71–4.79, n=3) | 8.16 (8.14–8.59, n=3) | Salsa |
-| broadband | SSH | 6 (5.57–6.15, n=3) | 11.9 (7.94–11.9, n=3) | Salsa |
-| broadband | VNC | 4.71 (4.67–4.75, n=3) | 8.17 (7.89–8.17, n=3) | Salsa |
-| broadband | RDP | 4.71 (4.71–4.77, n=3) | 8.3 (7.98–8.51, n=3) | Salsa |
+| lan | SSH | 6.2 (6.18–6.53, n=3) | 8.14 (8.08–8.27, n=3) | Salsa |
+| lan | VNC | 4.97 (4.97–5.04, n=3) | 8.36 (8.13–8.4, n=3) | Salsa |
+| lan | RDP | 5.03 (5.01–5.08, n=3) | 8.24 (8.12–8.96, n=3) | Salsa |
+| broadband | SSH | 6.21 (6.2–6.29, n=3) | 8.24 (8.09–11.8, n=3) | Salsa |
+| broadband | VNC | 4.98 (4.96–5.03, n=3) | 8.52 (8.32–8.67, n=3) | Salsa |
+| broadband | RDP | 5.06 (5.04–5.07, n=3) | 8.24 (8.12–8.99, n=3) | Salsa |
 
 **Page's JS heap, video in a window** (MB), lower is better (`browser.heap_mb.video`).
 
 | Profile | Protocol | Salsa | Guacamole | Leads |
 |---|---|---|---|---|
-| lan | VNC | 5.27 (5.24–5.29, n=3) | 8.34 (8.24–9.61, n=3) | Salsa |
-| lan | RDP | 5.98 (5.56–5.98, n=3) | 10.3 (9.61–10.5, n=3) | Salsa |
-| broadband | VNC | 5.37 (5.28–5.78, n=3) | 9.1 (8.12–9.13, n=3) | Salsa |
-| broadband | RDP | 5.25 (5.24–5.31, n=3) | 10 (8.18–10.3, n=3) | Salsa |
+| lan | VNC | 5.6 (5.59–5.65, n=3) | 8.78 (8.35–9.14, n=3) | Salsa |
+| lan | RDP | 5.83 (5.81–5.87, n=3) | 9.4 (8.77–10.1, n=3) | Salsa |
+| broadband | VNC | 5.6 (5.59–5.68, n=3) | 8.43 (8.41–8.91, n=3) | Salsa |
+| broadband | RDP | 5.6 (5.58–6.09, n=3) | 9.34 (9.27–10, n=3) | Salsa |
 
 ## Time to sharp, try by try
 
@@ -620,14 +615,14 @@ Sharp is 45 dB PSNR or better against the target's own framebuffer, and staying 
 
 | Profile | Protocol | Product | Sharp within the wait | Each try |
 |---|---|---|---|---|
-| lan | VNC | Salsa | 3 of 3 | 328 ms, 339 ms, 336 ms |
-| lan | VNC | Guacamole | 0 of 3 | never (26.9 dB after 6 s), never (26.9 dB after 6 s), never (26.9 dB after 6 s) |
+| lan | VNC | Salsa | 3 of 3 | 358 ms, 327 ms, 333 ms |
+| lan | VNC | Guacamole | 0 of 3 | never (27 dB after 6 s), never (27 dB after 6 s), never (27.1 dB after 6 s) |
 | lan | RDP | Guacamole | 0 of 3 | never (26.8 dB after 6 s), never (26.8 dB after 6 s), never (26.8 dB after 6 s) |
-| lan | RDP | Salsa | 3 of 3 | 327 ms, 335 ms, 313 ms |
-| constrained | VNC | Salsa | 3 of 3 | 338 ms, 333 ms, 325 ms |
-| constrained | VNC | Guacamole | 2 of 3 | never (31.3 dB after 15 s), 328 ms, 13967 ms |
-| constrained | RDP | Guacamole | 3 of 3 | 324 ms, 6995 ms, 329 ms |
-| constrained | RDP | Salsa | 3 of 3 | 2743 ms, 732 ms, 1149 ms |
+| lan | RDP | Salsa | 3 of 3 | 337 ms, 333 ms, 334 ms |
+| constrained | VNC | Salsa | 3 of 3 | 1470 ms, 1120 ms, 884 ms |
+| constrained | VNC | Guacamole | 3 of 3 | 325 ms, 13497 ms, 319 ms |
+| constrained | RDP | Guacamole | 2 of 3 | 320 ms, never (32 dB after 15 s), 8152 ms |
+| constrained | RDP | Salsa | 3 of 3 | 881 ms, 830 ms, 816 ms |
 
 ## Sessions that failed
 
@@ -646,12 +641,12 @@ None: every session lived through its work.
 | transcontinental | SSH | webtransport (won the race), –, – (5) |
 | transcontinental | VNC | webtransport (won the race), v, av01.0.05M.08 (5) |
 | transcontinental | RDP | webtransport (won the race), v, av01.0.05M.08 (5) |
-| lossy-wifi | SSH | webtransport (won the race), –, – (5) |
-| lossy-wifi | VNC | webtransport (won the race), v, av01.0.05M.08 (5) |
-| lossy-wifi | RDP | webtransport (won the race), v, av01.0.05M.08 (5) |
-| mobile | SSH | webtransport (won the race), –, – (4); wss (the app remembered a lost race: WSS alone), –, – (1) |
-| mobile | VNC | webtransport (won the race), v, av01.0.05M.08 (4); wss (the app remembered a lost race: WSS alone), v, av01.0.05M.08 (1) |
-| mobile | RDP | webtransport (won the race), v, av01.0.05M.08 (4); wss (the app remembered a lost race: WSS alone), v, av01.0.05M.08 (1) |
+| lossy-wifi | SSH | webtransport (won the race), –, – (4); wss (the app remembered a lost race: WSS alone), –, – (1) |
+| lossy-wifi | VNC | webtransport (won the race), v, av01.0.05M.08 (1); wss (the app remembered a lost race: WSS alone), v, av01.0.05M.08 (4) |
+| lossy-wifi | RDP | wss (the app remembered a lost race: WSS alone), v, av01.0.05M.08 (5) |
+| mobile | SSH | webtransport (won the race), –, – (5) |
+| mobile | VNC | webtransport (won the race), v, av01.0.05M.08 (5) |
+| mobile | RDP | webtransport (won the race), v, av01.0.05M.08 (5) |
 | constrained | SSH | webtransport (won the race), –, – (5) |
 | constrained | VNC | webtransport (won the race), v, av01.0.05M.08 (5) |
 | constrained | RDP | webtransport (won the race), v, av01.0.05M.08 (5) |
@@ -660,35 +655,40 @@ None: every session lived through its work.
 
 | Protocol | Outage | Product | Back after | Same session | Person had to act |
 |---|---|---|---|---|---|
-| VNC | 5 s | Salsa | 1838 ms | yes | no |
-| VNC | 5 s | Salsa | 772 ms | yes | no |
-| VNC | 5 s | Salsa | 779 ms | yes | no |
-| VNC | 20 s | Salsa | 13210 ms | yes | no |
-| VNC | 20 s | Salsa | 12792 ms | yes | no |
-| VNC | 20 s | Salsa | 12745 ms | yes | no |
-| VNC | 5 s | Guacamole | 3200 ms | yes | no |
-| VNC | 5 s | Guacamole | 3368 ms | yes | no |
-| VNC | 5 s | Guacamole | 3814 ms | yes | no |
-| VNC | 20 s | Guacamole | 17241 ms | no | no |
-| VNC | 20 s | Guacamole | 17506 ms | no | no |
-| VNC | 20 s | Guacamole | 17683 ms | no | no |
-| SSH | 20 s | Guacamole | 18004 ms | no | no |
-| SSH | 20 s | Salsa | 13607 ms | yes | no |
+| VNC | 5 s | Salsa | 1960 ms | yes | no |
+| VNC | 5 s | Salsa | 592 ms | yes | no |
+| VNC | 5 s | Salsa | 3943 ms | yes | no |
+| VNC | 20 s | Salsa | 12952 ms | yes | no |
+| VNC | 20 s | Salsa | 13181 ms | yes | no |
+| VNC | 20 s | Salsa | 13120 ms | yes | no |
+| VNC | 5 s | Guacamole | 3351 ms | yes | no |
+| VNC | 5 s | Guacamole | 3504 ms | yes | no |
+| VNC | 5 s | Guacamole | 3688 ms | yes | no |
+| VNC | 20 s | Guacamole | 17313 ms | no | no |
+| VNC | 20 s | Guacamole | 17543 ms | no | no |
+| VNC | 20 s | Guacamole | 17811 ms | no | no |
+| SSH | 20 s | Guacamole | 17868 ms | no | no |
+| SSH | 20 s | Salsa | 13121 ms | yes | no |
 
 ## The link, as measured
 
 | Profile | Round trip | Down | Up | Echoes lost | Held |
 |---|---|---|---|---|---|
-| `lan` | 0.27 ms | – | – | 0 % | yes |
-| `broadband` | 20.5 ms | 50002 kbit/s | 20002 kbit/s | 0 % | yes |
-| `transcontinental` | 121 ms | 20002 kbit/s | 10004 kbit/s | 0 % | yes |
-| `lossy-wifi` | 40.9 ms | 20002 kbit/s | 9998 kbit/s | 2.83 % | yes |
-| `mobile` | 164 ms | 4999 kbit/s | 1000 kbit/s | 1.33 % | yes |
-| `constrained` | 251 ms | 1000 kbit/s | 513 kbit/s | 0 % | yes |
+| `lan` | 0.08 ms | – | – | 0 % | yes |
+| `broadband` | 20.1 ms | 49996 kbit/s | 19996 kbit/s | 0 % | yes |
+| `transcontinental` | 120 ms | 19996 kbit/s | 10004 kbit/s | 0 % | yes |
+| `lossy-wifi` | 40.1 ms | 20002 kbit/s | 10004 kbit/s | 2.83 % | yes |
+| `mobile` | 164 ms | 5005 kbit/s | 1000 kbit/s | 1.33 % | yes |
+| `constrained` | 250 ms | 1000 kbit/s | 513 kbit/s | 0 % | yes |
 
-The motion scene's own display delay, measured before each watch and taken off the frames' age: 42 ms at the median (26–62, n=40).
+The motion scene's own display delay, measured before each watch and taken off the frames' age: 29 ms at the median (14–47, n=40).
 
 ## The machine while it ran
 
-6.5 % of its CPU busy on average (12.2 % at p90, the run's own browser and both products included); the 1-minute load 0.48 on average, 1.31 at most, sampled every 5 s (n=984). The run took 82.2 min.
+28.7 % of its CPU busy on average (64.4 % at p90, the run's own browser and both products included); the 1-minute load 1.22 on average, 3.5 at most, sampled every 5 s (n=1091). The run took 91.1 min.
+
+## Notes from the run
+
+- salsa: some processes' PSS couldn't be read; their RSS was counted
+- guacamole: some processes' PSS couldn't be read; their RSS was counted
 <!-- bench:end -->
