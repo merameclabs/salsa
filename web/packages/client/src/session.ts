@@ -22,7 +22,7 @@ import { type FromWorker, type NetState, type PromptState, type Proxmox, type Re
 import { generatePopKey } from './net/pop.ts';
 import type { TicketSource } from './net/tickets.ts';
 import { type TransportMode, transportMode } from './net/transport.ts';
-import { pictureShown } from './workers.ts';
+import { type MadeKey, pictureShown, sessionKey } from './workers.ts';
 import { scriptUrl } from './trusted-types.ts';
 import { type WatchersDetail, watchersDetail } from './watchers.ts';
 
@@ -284,6 +284,8 @@ export abstract class SalsaSession<Size> extends EventTarget {
   protected readonly driven: boolean;
   #ownLink = false;
   #keys: Promise<CryptoKeyPair> | null = null;
+  /** The key pair, when it was made ahead of the session, with its public JWK. */
+  #made: MadeKey | null = null;
   #transport: TransportMode;
   #net: NetState | null = null;
   #state: SessionState | null = null;
@@ -577,6 +579,8 @@ export abstract class SalsaSession<Size> extends EventTarget {
       const link = this.link;
       // A session another drives has no key of its own: its worker asks as ever.
       if (this.#keys === null) link.post({ type: 'launchAhead', target });
+      // A key made ahead: the ticket is asked for here and now.
+      else if (this.#made !== null) link.launchAhead(target, this.#made.keys, this.#made.jwk);
       else void this.#keys.then((keys) => link.launchAhead(target, keys), () => {});
     }
     this.#refresh();
@@ -630,11 +634,20 @@ export abstract class SalsaSession<Size> extends EventTarget {
     return this.#localError !== null || this.link === null;
   }
 
-  /** @internal The session's own key pair, made once; the worker is set up with it. */
+  /** @internal The session's own key pair, made once (or taken, where the page made one ahead:
+   * workers.ts); the worker is set up with it, at once when the key is at hand. */
   #ensureInit(): void {
     if (this.driven || this.link === null || this.link.inited) return;
-    this.#keys ??= generatePopKey();
     const link = this.link;
+    if (this.#keys === null) {
+      this.#made = sessionKey();
+      if (this.#made !== null) {
+        this.#keys = Promise.resolve(this.#made.keys);
+        link.init(this.#made.keys, this.#transport);
+        return;
+      }
+    }
+    this.#keys ??= generatePopKey();
     void this.#keys.then(
       (keys) => link.init(keys, this.#transport),
       (e: unknown) => {

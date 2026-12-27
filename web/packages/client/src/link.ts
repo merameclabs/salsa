@@ -105,23 +105,24 @@ export class Link {
    * left some 15 ms after the click's work began where it now leaves within it, and its answer
    * is here when the thread is next free. The worker's request for the same open takes that
    * answer; anything else it asks for first, a `close`, or `LAUNCH_AHEAD_MS` gives it up.
+   * With the key's public `jwk` at hand (a key made ahead: workers.ts), the source is asked
+   * before this returns; without it, once WebCrypto has read it, which is a task of its own.
    */
-  launchAhead(target: string, keys: CryptoKeyPair): void {
+  launchAhead(target: string, keys: CryptoKeyPair, jwk?: PublicJwk): void {
     this.post({ type: 'launchAhead', target });
     const ahead = ++this.#aheads;
-    void publicJwk(keys.publicKey).then(
-      (jwk) => {
-        if (this.#ended || ahead !== this.#aheads) return;
-        this.#dropEarly();
-        const abort = new AbortController();
-        const early = { target, jwk, answer: this.#answer({ kind: 'open', target, jwk }, abort.signal), abort, timer: setTimeout(() => this.#dropEarly(early), LAUNCH_AHEAD_MS) };
-        // Its failure is the request's to hear, when it takes it.
-        early.answer.catch(() => {});
-        this.#early = early;
-      },
-      // No key to show: the worker's own request says so.
-      () => {},
-    );
+    const ask = (jwk: PublicJwk): void => {
+      if (this.#ended || ahead !== this.#aheads) return;
+      this.#dropEarly();
+      const abort = new AbortController();
+      const early = { target, jwk, answer: this.#answer({ kind: 'open', target, jwk }, abort.signal), abort, timer: setTimeout(() => this.#dropEarly(early), LAUNCH_AHEAD_MS) };
+      // Its failure is the request's to hear, when it takes it.
+      early.answer.catch(() => {});
+      this.#early = early;
+    };
+    if (jwk !== undefined) ask(jwk);
+    // No key to show: the worker's own request says so.
+    else void publicJwk(keys.publicKey).then(ask, () => {});
   }
 
   /** Gives up the ticket asked ahead (`early`, or whichever there is). */

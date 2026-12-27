@@ -57,11 +57,13 @@ ticket (a `ticket` of at most 4,096 bytes, a `wss:` `url`, an `edge`, and `webtr
 
 An `open(target)` has the source asked at once, before its `Open` is ready: the `Open` waits a
 few tens of milliseconds for what the page can draw (a desktop's canvases and decoders, a
-terminal's font), and the ticket's round trips overlap that wait. The source is called in
-`open()`'s own turn of the page's thread (after its key is read, with no task between), not when
-the session's worker gets to ask for the ticket: a click that opens a session keeps the page's
-thread for tens of milliseconds making its view, and the request for the ticket leaves during
-that work, not after it. A failure of the source is the session's error
+terminal's font), and the ticket's round trips overlap that wait. The source is called from the
+page's thread as the open begins, not when the session's worker gets to ask for the ticket: a
+click that opens a session keeps the page's thread for tens of milliseconds making its view, and
+the request for the ticket leaves during that work, not after it. On a page that called
+`prepareSessions()` it is called before `open()` returns: the session's key pair was made ahead,
+with its public half read. Without one it is called once WebCrypto has made and read the key,
+each a task of its own, which a busy thread gets to when its work is done. A failure of the source is the session's error
 once the `Open` is ready. A `close()` before the ticket comes aborts the request (its `signal`),
 as it always did.
 
@@ -117,7 +119,9 @@ A browser takes tens of milliseconds to start each worker, and a session starts 
 to its first picture (a terminal one, a desktop three or more). A page likely to open a session
 can call `prepareSessions({ assets, kinds })` (`kinds`: `'terminal'`, `'desktop'`, default both)
 once: while the page is idle, it starts those workers and compiles the WebAssembly, and from then
-on it keeps one of each ready, which the next session made with the same `assets` takes. It costs
+on it keeps one of each ready, which the next session made with the same `assets` takes. It makes
+the next session's key pair too (a session's alone, as ever, and never stored), so that the
+session asks for its ticket in the turn its `open()` is called in. It costs
 the page those idle workers' memory, a few MB each. Salsa's app calls it once its home is idle.
 
 A session opens the kind of target it is for: a `TerminalSession` on a desktop target, or a

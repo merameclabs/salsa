@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
-import { REFILL_AFTER_MS, keepReady, pictureShown, sessionWorker } from './workers.ts';
+import { REFILL_AFTER_MS, keepKey, keepReady, pictureShown, sessionKey, sessionWorker } from './workers.ts';
 
 /** Every fake worker started, in order. */
 let started: FakeWorker[] = [];
@@ -134,4 +134,44 @@ test("a session's first picture starts the next of each worker taken, once the p
   pictureShown();
   later();
   assert.equal(started.length, 4);
+});
+
+/** WebCrypto's answers are tasks of their own: a moment in which a key would have been made. */
+async function moment(): Promise<void> {
+  await new Promise((resolve) => saved.setTimeout(resolve, 30));
+}
+
+/** The key made ahead, once WebCrypto has made and read it (it is taken). */
+async function keyMade(): Promise<NonNullable<ReturnType<typeof sessionKey>>> {
+  for (let tries = 0; tries < 1000; tries++) {
+    const key = sessionKey();
+    if (key !== null) return key;
+    await new Promise((resolve) => saved.setTimeout(resolve, 5));
+  }
+  throw new Error('no key was made ahead');
+}
+
+test('a key pair made ahead is one session\'s, with its public half read, and the next is made after a first picture', async () => {
+  // None before the page keeps one, and none before it is idle.
+  assert.equal(sessionKey(), null);
+  keepKey();
+  await moment();
+  assert.equal(sessionKey(), null);
+  runIdle();
+  const first = await keyMade();
+  assert.equal(first.keys.privateKey.extractable, false);
+  assert.deepEqual(Object.keys(first.jwk).sort(), ['crv', 'kty', 'x', 'y']);
+  // Taken: the next session's is another key, made once this one has shown its picture (or the
+  // time is up), when the page is idle; not during the open.
+  assert.equal(sessionKey(), null);
+  await moment();
+  assert.equal(sessionKey(), null);
+  pictureShown();
+  await moment();
+  assert.equal(sessionKey(), null, 'not before the page is idle');
+  runIdle();
+  const second = await keyMade();
+  assert.notEqual(second.jwk.x, first.jwk.x);
+  later();
+  assert.ok((await keyMade()) !== null, 'with no picture, after REFILL_AFTER_MS');
 });

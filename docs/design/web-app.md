@@ -128,8 +128,9 @@ the app's specs, the switch amends this section and the entry's budget (`app_ent
  . Home loads the person's chunk anyway. The workspace
   stays a chunk of its own, since it imports the client, which home's first paint doesn't need;
   once the page is idle, the shell loads it anyway, and the workspace calls the client's
-  `prepareSessions()`, which starts a terminal's and a desktop's workers ahead and compiles their
-  WebAssembly, so that an open from home waits for none of it.
+  `prepareSessions()`, which starts a terminal's and a desktop's workers ahead, compiles their
+  WebAssembly and makes the next session's key pair, so that an open from home waits for none
+  of it.
   `when.ts` is in
   the design system's chunk, which the entry and nearly every view import. The shell gives each its root and heading, so the
   focus on navigation finds the heading while the body loads. The design system (`ds/`) is one
