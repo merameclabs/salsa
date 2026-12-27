@@ -589,21 +589,28 @@ export class DesktopView {
     const first = this.#surface === null;
     this.#surface = [width, height];
     if (!first) return;
-    if (gl && !this.#presented) {
-      // A layout's pictures come on the WebGL canvas, which is the one shown from its first
-      // present (`egress`): shown now, with nothing on either yet, that present waits for no
-      // change of the page's.
-      this.#onGl = true;
-      this.#gl.hidden = false;
-      this.#canvas2d.hidden = true;
-    }
+    // A layout's pictures come on the WebGL canvas, which is the one shown from its first
+    // present (`egress`): shown now, with nothing on either yet, that present waits for no
+    // change of the page's. (And the 2D one again, where the WebGL one was shown ahead for a
+    // layout that didn't come: `sizeAhead`.)
+    if (!this.#presented) this.#showGl(gl);
     this.#sizeCanvas();
   }
 
-  /** The size the desktop about to be opened last had: the canvas's CSS box takes it until the
-   * session's first surface is known, so that the page has laid it out by the first picture. */
-  sizeAhead(width: number, height: number): void {
-    if (this.#surface !== null) return;
+  #showGl(gl: boolean): void {
+    if (this.#onGl === gl) return;
+    this.#onGl = gl;
+    this.#gl.hidden = !gl;
+    this.#canvas2d.hidden = gl;
+  }
+
+  /** The size the desktop about to be opened last had, or (`gl`) the one its passthrough open
+   * asks its host for: the canvas's CSS box takes it until the session's first surface is
+   * known, so that the page has laid it out by the first picture. With `gl` that canvas is the
+   * WebGL one, shown now. */
+  sizeAhead(width: number, height: number, gl = false): void {
+    if (this.#surface !== null || this.#presented) return;
+    this.#showGl(gl);
     this.#ahead = [width, height];
     this.#sizeCanvas();
   }

@@ -134,6 +134,9 @@ let firstFrame = false;
 /** Whether the 2D canvas has shown a picture: until it has, a stream's size is the canvas's as
  * soon as it is known, so that the first picture's commit carries no resize with it. */
 let painted = false;
+/** The passthrough canvas, and whether a layout has come for it: its size is the layout's then. */
+let glCanvas: OffscreenCanvas | undefined;
+let glPainted = false;
 /** What `probeAcceleration` found for a codec and size: the same on every stream of the page. */
 const accelerations = new Map<string, 'prefer-hardware' | 'no-preference'>();
 /** Video messages waiting for the decoder's configuration, in order. */
@@ -858,7 +861,10 @@ function onDisplay(payload: Uint8Array): void {
     const presented = display(m);
     if (m.type === 'CreateSurface' && route === 'rects') post({ type: 'surface', width: m.width, height: m.height });
     // (A layout's pictures come on the WebGL canvas: the page shows it ahead of the first.)
-    if (m.type === 'Layout') post({ type: 'surface', width: m.width, height: m.height, gl: true });
+    if (m.type === 'Layout') {
+      glPainted = true;
+      post({ type: 'surface', width: m.width, height: m.height, gl: true });
+    }
     if (presented !== null && replay === null) present(presented);
   } catch (e) {
     if (e instanceof AwaitGl) {
@@ -1106,6 +1112,7 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
       canvas = message.canvas;
       context = canvas.getContext('2d', { alpha: false });
       // The passthrough canvas's context: made once per page (WebGL contexts are scarce).
+      glCanvas = message.gl;
       compositor = makeCompositor(message.gl, message.compose);
       pool = new Pool(message.pool);
       post({ type: 'gl', webgl2: compositor !== null, renderer: compositor?.renderer ?? null });
@@ -1113,13 +1120,15 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
       message.port.addEventListener('message', (m: MessageEvent<FromNet>) => onNet(m.data));
       message.port.start();
       break;
-    case 'size':
+    case 'size': {
       // A canvas that has shown nothing has nothing a new size would clear.
-      if (canvas !== undefined && !painted && (canvas.width !== message.width || canvas.height !== message.height)) {
-        canvas.width = message.width;
-        canvas.height = message.height;
+      const sized = message.gl === true ? (glPainted ? undefined : glCanvas) : painted ? undefined : canvas;
+      if (sized !== undefined && (sized.width !== message.width || sized.height !== message.height)) {
+        sized.width = message.width;
+        sized.height = message.height;
       }
       break;
+    }
     case 'codecs':
       if (message.module !== null && !codecs) {
         try {

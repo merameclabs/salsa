@@ -898,6 +898,14 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     await this.#askAudio();
     await this.#askVideo();
     if (attach !== undefined && !this.current(attach)) return;
+    // A passthrough desktop of the size this page asks for comes on the WebGL canvas at that
+    // size, unless its host gives another: the canvas is shown and takes the size now, a
+    // host's sign-in ahead of the first picture, which then waits for no layout of the page's.
+    if (asked === 'passthrough' && request !== null) {
+      const ahead: ToDisplay = { type: 'size', width: request.width, height: request.height, gl: true };
+      this.#display?.postMessage(ahead);
+      this.#view.sizeAhead(request.width, request.height, true);
+    }
     this.link?.post({ type: 'openDesktop', target, egress: asked, ...size, ...keyboard, ...(protocol === 'rdp' ? { audio: true } : {}) });
   }
 
