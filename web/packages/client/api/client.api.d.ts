@@ -3127,11 +3127,13 @@ export type ToDisplay =
     compose?: string | null;
 }
 /** The size the desktop about to be opened last had (surface-memory.ts): the 2D canvas takes
- * it while it has shown nothing, so that the page lays it out before the first picture. */
+ * it while it has shown nothing, so that the page lays it out before the first picture. With
+ * `gl`, the size a passthrough open asks its host for, which the passthrough canvas takes. */
  | {
     type: 'size';
     width: number;
     height: number;
+    gl?: boolean;
 }
 /** The WASM codecs, compiled by the page once (null when they don't compile): for the display
  * worker and, through it, the pool. */
