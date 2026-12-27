@@ -543,6 +543,13 @@ pub(crate) fn ipc_writer(ipc: InheritedIpc, out: std::sync::mpsc::Receiver<FromA
 /// frame, and the bytes from which it doesn't wait.
 const HOLD: Duration = Duration::from_millis(4);
 const HOLD_BYTES: usize = 64 * 1024;
+/// While it waits for more of a frame, the writer looks at its queue this often, and is not
+/// woken by what is put on it: a thread that waits on the queue is woken by each message, a
+/// system call for the session's thread that sent it and a turn of this one, 3,700 times a
+/// second for a host that sends a tile a PDU (the writer's thread took 1.4 % of a core while a
+/// window was dragged, and takes 0.9 %). So a frame's end goes within this of when it came,
+/// not at once.
+const NAP: Duration = Duration::from_millis(1);
 
 /// Whether a display batch ends in the middle of a frame's drawing: its last message is on the
 /// display channel and draws (a `Codec` or its part, a fill, a copy, a cache's) or begins a
@@ -568,8 +575,8 @@ fn drawing(batch: &[ipc::DisplayOut]) -> bool {
 /// [`ipc::MAX_DISPLAY_BATCH`] bytes; and the message taken from the queue that didn't go with
 /// it, if one was. What is queued already is gathered at once. And while the batch ends in the
 /// middle of a frame's drawing ([`drawing`]) and is under [`HOLD_BYTES`], more is waited for,
-/// `hold` from the first at most: a frame's end, a pointer's shape and every message of another
-/// kind go at once.
+/// `hold` from the first at most, the queue looked at every [`NAP`]: a frame's end, a pointer's
+/// shape and every message of another kind go within a nap of when they came.
 ///
 /// An RDP host that sends a frame as a tile a PDU (xrdp: 160 tiles a frame of a dragged window,
 /// 3,700 a second, about 270 µs apart) had each tile cross to the edge, and from it to `salsa
@@ -589,12 +596,13 @@ fn gather(
     loop {
         let queued = match out.try_recv() {
             Ok(queued) => queued,
-            Err(_) if bytes < HOLD_BYTES && drawing(&batch) => {
+            Err(std::sync::mpsc::TryRecvError::Empty) if bytes < HOLD_BYTES && drawing(&batch) => {
                 let left = until.saturating_duration_since(Instant::now());
-                match out.recv_timeout(left) {
-                    Ok(queued) => queued,
-                    Err(_) => break,
+                if left.is_zero() {
+                    break;
                 }
+                std::thread::sleep(left.min(NAP));
+                continue;
             }
             Err(_) => break,
         };
@@ -1866,6 +1874,40 @@ mod gather_tests {
             channel: salsa_proto::channel::DISPLAY,
             message: vec![ty, 1, 2],
         }])
+    }
+
+    /// What comes while the writer sleeps between its looks at the queue goes with the batch:
+    /// a frame's tiles that come faster than it looks, 100 µs apart, and its end, are one batch
+    /// in their order, gone soon after the end came and long before the moment is over.
+    #[test]
+    fn a_frame_s_tiles_that_come_between_looks_go_together() {
+        use salsa_proto::display::msg_type as ty;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sender = std::thread::spawn(move || {
+            for i in 0..100u8 {
+                std::thread::sleep(Duration::from_micros(100));
+                tx.send(FromAdapter::Display(vec![ipc::DisplayOut {
+                    channel: salsa_proto::channel::DISPLAY,
+                    message: vec![ty::CODEC as u8, i],
+                }]))
+                .unwrap();
+            }
+            tx.send(message(ty::FRAME_END as u8)).unwrap();
+        });
+        let started = Instant::now();
+        let (frame, after) = gather(message(ty::FRAME_BEGIN as u8), &rx, Duration::from_secs(30));
+        let took = started.elapsed();
+        sender.join().unwrap();
+        assert!(after.is_none());
+        let FromAdapter::Display(batch) = frame else {
+            panic!("no Display");
+        };
+        assert_eq!(batch.len(), 102);
+        for (i, m) in batch[1..101].iter().enumerate() {
+            assert_eq!(m.message, [ty::CODEC as u8, i as u8]);
+        }
+        assert_eq!(batch[101].message[0], ty::FRAME_END as u8);
+        assert!(took < Duration::from_secs(20), "gone at its end: {took:?}");
     }
 
     /// A batch that ends in the middle of a frame's drawing waits a moment for more of the
