@@ -9,7 +9,7 @@ source "$REPO_ROOT/tools/checks/gatelib.sh"
 # self-test's verdict (test_link.py); every configuration file and script `bench/run up` writes,
 # each product's connections from settings.toml, Guacamole's files the same in both modes, the
 # measures' plan and the motion scene's frames (test_configs.py); the results' statistics, the
-# rule that says who leads, and the tables (test_report.py).
+# rule that says who leads, and the tables (test_report.py); a scene's stop (test_run.py).
 check unit --timeout 60 -- python3 -I -m unittest discover -s "$REPO_ROOT/bench" -p 'test_*.py'
 # The reading of pictures, on pictures the test draws (frames.test.mjs), and the browser's
 # arguments (rig.test.mjs, which loads Playwright from web/node_modules and starts no browser).

@@ -198,6 +198,11 @@ class Text(unittest.TestCase):
                                        "failures": [{"profile": "lan", "protocol": "vnc", "product": "salsa", "during": "time to sharp", "why": "x"}]}}
         self.assertIn("| lan | VNC | Salsa | – | the session failed in each of 1: see the sessions that failed |", report.render_page(failed))
         self.assertIn("None: every session lived through its work.", report.render_page({**data, "outcomes": {}}))
+        # A try whose motion never showed in the page says so: it was no try of sharpness.
+        unseen = {**data, "outcomes": {"sharp": [
+            {"profile": "lan", "protocol": "vnc", "product": "salsa", "sharp_ms": None, "reached_db": 52.2, "window_s": 6, "shown": False},
+            {"profile": "lan", "protocol": "vnc", "product": "salsa", "sharp_ms": 480, "reached_db": 52.2, "window_s": 6, "shown": True}]}}
+        self.assertIn("| lan | VNC | Salsa | 1 of 2 | the motion never showed, 480 ms |", report.render_page(unseen))
 
     def test_a_quick_run_says_so(self):
         self.assertIn("Run `2026-01-01T00:00:00Z` (quick):", report.run_line({**results(), "mode": "quick"}))

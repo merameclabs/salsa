@@ -127,7 +127,7 @@ test('an empty or one-colour region is no real picture; a prompt or a desktop is
 });
 
 // --- The motion scene and the pictures' comparison ----------------------------------------------------
-import { CODE, codeAge, compare, motionStats, psnr, readCode, sharpAt } from './frames.mjs';
+import { CODE, codeAge, compare, motionStats, psnr, readCode, sharpAt, sharpFrom } from './frames.mjs';
 
 /** A picture with motion.py's strip for `ms` at (x0, y0), at `scale`. */
 function strip(ms, x0 = 10, y0 = 6, scale = 1, noise = 0) {
@@ -220,4 +220,21 @@ test('sharp is when the picture reached its settled quality and stayed', () => {
   assert.equal(sharpAt(series, 50), 350);
   assert.equal(sharpAt([{ t: 100, psnr: 99 }, { t: 200, psnr: 99 }], 150), 0);
   assert.equal(sharpAt([], 0), null);
+});
+
+test('sharp from is the first picture from which every one is at the mark, the last too', () => {
+  const at = (...db) => db.map((psnr, i) => ({ t: 100 * (i + 1), psnr }));
+  // Sharp from the third on.
+  assert.equal(sharpFrom(at(14, 30, 46, 52, 52), 50, 45), 250);
+  // Sharp at once.
+  assert.equal(sharpFrom(at(52, 52), 50, 45), 50);
+  assert.equal(sharpFrom(at(52), 150, 45), 0);
+  // Sharp, then the motion's last seconds (a page behind), then sharp: from the last of it.
+  assert.equal(sharpFrom(at(52, 52, 52, 14, 13, 28, 47, 47), 0, 45), 700);
+  // The mark itself counts; just under it doesn't.
+  assert.equal(sharpFrom(at(44.99, 45), 0, 45), 200);
+  // Never, and sharp that didn't stay.
+  assert.equal(sharpFrom(at(20, 31, 31), 0, 45), null);
+  assert.equal(sharpFrom(at(20, 52, 52, 31), 0, 45), null);
+  assert.equal(sharpFrom([], 0, 45), null);
 });

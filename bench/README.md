@@ -42,7 +42,7 @@ with unprivileged user namespaces, and no root.
 | `measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--indicators PARTS] [--products salsa] [--out FILE]` | Takes the measures (below) and writes one results file: `STATE/measure/TIME/results.json` unless `--out` names it. Prints each part's time as it goes. `--indicators` keeps only the named parts of the run (`servers`, `link`, `first`, `cold`, `input`, `workloads`, `motion`, `clarity`, `outages`): `measure --quick --indicators first --protocols rdp --profiles mobile` is one indicator on one protocol and profile, in a minute or two |
 | `video [--profiles a,b] [--protocols vnc] [--more] [--out DIR]` | Records the same scene in each product on each profile and makes each pair one side-by-side video (below) |
 | `report [RESULTS] [--readme]` | Prints a results file as the docs page's tables. `--readme` rewrites the block between `<!-- bench:begin -->` and `<!-- bench:end -->` in `docs/reports/bench.md` and in `README.md`, from `bench/results/latest.json` (or the file named) |
-| `scene vnc\|rdp type\|scroll\|text\|video` | Puts a scene on a desktop: a terminal with a shell, with text scrolling at a line every 20 ms, or with a screen of small type; or the motion scene, a 480 × 360 video whose frames carry their time (`motion.py`) |
+| `scene vnc\|rdp type\|scroll\|text\|video\|video-over\|video-stop` | Puts a scene on a desktop: a terminal with a shell, with text scrolling at a line every 20 ms, or with a screen of small type; or the motion scene, a 480 × 360 video whose frames carry their time (`motion.py`), in the terminal's place, over what is there (`video-over`: the terminal stays the active window under it), or gone again (`video-stop`) |
 | `exec [--browser] [--root] -- CMD…` | Runs a command in the products' namespace, or the browser's: `bench/run exec -- curl -k https://10.77.0.1:18443/healthz` |
 
 The state directory is `.bench/state` at the repository's top unless `--state` names another.
@@ -361,6 +361,45 @@ round trip in both products, and an
 SSH session's outage is its desktop's (the same transport), so it is run once, for whether the
 same shell is there afterwards.
 
+- **Time to sharp is counted from the motion's real end, against the target's screen at each
+  moment** (`measure.mjs`, `sharpness`; `run`, `stop_group` and `terminal_active`). Three
+  things were wrong with it, for both products alike, and made it a lottery (Guacamole's tries
+  on `constrained` read 324 ms, 6995 ms and never; Salsa's 732 to 2743 ms):
+  - *The removal was stamped 3.1 s late.* `bench/run` starts a scene as its own child and
+    never waited for it, so a scene that had ended stayed a zombie, which `killpg(pgid, 0)`
+    goes on finding: every stop waited 2 s, sent SIGKILL and waited 1 s more. The time
+    `scene` gave for the video's end was 3.07 to 3.11 s after its window had gone (a page's
+    picture taken just before the stop was 3,066 to 3,113 ms older than the stamp, six tries).
+    A time to sharp of 320 ms was a page sharp at some time in the 3.4 s after the removal,
+    and that number was the measure's floor: its fixed 250 ms sleep and one screenshot. The
+    child is now waited for, and the stamp is when the window was told to go. (Every change of
+    scene is 3 s quicker for it, too.)
+  - *The target's own screen went on changing.* The video's window takes the focus as it
+    opens, and Xfce's dock, which hides under the active window, comes out; when the window
+    goes the terminal is active again and the dock slides away half a second later. Captured
+    every 20 ms from the window's end, both desktops' screens showed the dock until 520 ms
+    after it and stood still only from 650 ms on, 25.3 dB apart: with a true stamp the
+    reference, taken once at 250 ms, would have been a picture the target leaves. The terminal
+    is now made the active window again once the video shows (the video's window stays above
+    it), so the dock never comes out, and the screen is its final picture within 50 ms of the
+    window's end; and each of the page's pictures is compared with the target's framebuffer
+    taken with it, not with one reference.
+  - *Nothing said the video had shown in the page, and the page wasn't watched to the end.*
+    The loop ended at three sharp pictures in a row. A product that is seconds behind on a slow
+    link shows the text as it was before the video, then the video's last seconds, then the
+    text again: in one try of three, Guacamole's RDP session on `constrained` was still showing
+    the video 6.4 s after its window had gone. The video must now have shown in the page (a
+    frame of it made after the scene began) before the 3 s of it are counted; a try where it
+    never does has no time, and a note. And the page is watched to the end of the wait, every
+    40 ms until it has been sharp three times running and every second after that: the time is
+    that of the first picture from which every one is sharp (`frames.mjs`, `sharpFrom`).
+
+  The 45 dB and the waits are as they were. On the same build, three tries each, the repaired
+  measure read: `lan` VNC, Salsa 786, 836 and 832 ms, Guacamole never (27 dB); `lan` RDP, Salsa
+  177, 49 and 45 ms, Guacamole never; `constrained` VNC, Salsa 3943, 4120 and 3967 ms,
+  Guacamole 1097, 1569 and 1280 ms; `constrained` RDP, Salsa 3108, 3324 and 3126 ms, Guacamole
+  1813, 1453 and 14099 ms. The settled picture is the one at the end of the wait, as the docs
+  always said; before, it was the one after the third sharp picture.
 - **CPU is each thread's run time,** not `/proc/PID/stat`'s ticks: `bench/run`'s `snapshot`
   reads `/proc/PID/task/TID/schedstat` (nanoseconds the scheduler gave the thread) for every
   thread of a tree, and `configs.cpu_between` sums what each grew by between two snapshots. A
@@ -459,7 +498,7 @@ warm-up: a sign that the rig works, not a measure.
   side. `motion.py`: the motion scene's frames. `compose.py`: the videos' timing and ffmpeg's
   arguments.
 - `report.py`: the results as tables, and the check. `results/latest.json`: the run the docs show.
-- `test_configs.py`, `test_link.py`, `test_report.py`, `test_compose.py` (the check `bench.unit`) and
+- `test_configs.py`, `test_link.py`, `test_report.py`, `test_compose.py`, `test_run.py` (the check `bench.unit`) and
   `frames.test.mjs`, `rig.test.mjs` (`bench.frames`): the tests of everything that needs no
   namespace, server or browser. `checks/bench/gate.sh` runs them, and `bench.report`; `just gate
   --only bench.unit` runs one.

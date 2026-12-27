@@ -788,25 +788,44 @@ def cmd_smoke(args) -> int:
     return 0 if summary.get("ok") else 1
 
 
-def stop_group(pid_file: Path) -> None:
-    """Stops the process group a scene's pid file names, and waits until it is gone."""
+def stop_group(pid_file: Path) -> float | None:
+    """Stops the process group a scene's pid file names, and waits until it is gone. Returns
+    when it was told to stop (ms), or None when there was none.
+
+    The group's leader is this process's child when this process started the scene, and a
+    child that has ended is there, a zombie, until it is waited for: `killpg(pgid, 0)` goes on
+    finding it. So the leader is waited for here. (It wasn't, and inside a measure, where one
+    process starts and stops every scene, a scene that had ended within 30 ms was waited for
+    for 2 s, killed, and waited for for 1 s more: every change of scene took 3 s, and the time
+    `scene` gave for the motion's end was 3.07 to 3.11 s after its window had gone.)"""
     try:
         pgid = int(pid_file.read_text())
     except (OSError, ValueError):
-        return
+        return None
+    told = None
     for sig, wait in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 1.0)):
+        at = time.time() * 1000
         try:
             os.killpg(pgid, sig)
         except (ProcessLookupError, PermissionError):
             break
+        told = told or at
         end = time.monotonic() + wait
         while time.monotonic() < end:
+            try:
+                os.waitpid(pgid, os.WNOHANG)
+            except ChildProcessError:
+                pass  # another process's scene (`bench/run scene`), or waited for already
             try:
                 os.killpg(pgid, 0)
             except (ProcessLookupError, PermissionError):
                 break
-            time.sleep(0.03)
+            time.sleep(0.005)
+        else:
+            continue
+        break
     pid_file.unlink(missing_ok=True)
+    return told
 
 
 SCENES = ("type", "scroll", "text", "video", "video-over", "video-stop")
@@ -833,7 +852,7 @@ def scene(st: dict, desktop: str, mode: str) -> dict:
         if p.poll() is not None:
             raise Failed(f"the {name} scene exited: {(d / (name + '.log')).read_text(errors='replace')[-600:]}")
 
-    stop_group(d / "motion.pid")
+    stopped = stop_group(d / "motion.pid")
     if mode in ("type", "scroll", "text", "video"):
         stop_group(d / "terminal.pid")
     if mode in ("type", "scroll", "text"):
@@ -844,7 +863,47 @@ def scene(st: dict, desktop: str, mode: str) -> dict:
         run("terminal", [which(argv[0]), *argv[1:]])
     elif mode in ("video", "video-over"):
         run("motion", [which("bash"), "-c", configs.motion_sh(sys.executable, which("ffplay"), str(HERE / "motion.py"))])
-    return {"t": time.time() * 1000}
+        if mode == "video-over":
+            terminal_active(st, desktop)
+    # The motion's end is when its window was told to go: the screen is without it within
+    # 25 ms of that (captured every 20 ms, on both desktops).
+    return {"t": stopped if mode == "video-stop" and stopped else time.time() * 1000}
+
+
+def terminal_active(st: dict, desktop: str) -> None:
+    """Makes the desktop's terminal the active window again, under the motion scene's window
+    (which stays above it), once that window shows.
+
+    The motion scene's window takes the focus as it opens, and Xfce's dock, which hides while
+    the active window is over its place, comes out; when the window goes, the terminal is
+    active again and the dock slides away half a second later. Captured every 20 ms from the
+    window's end, both desktops' screens were the dock's picture until 520 ms after it, 25.3 dB
+    from the one they stood still at from 650 ms on: time to sharp was then the time to that
+    second change, whatever the first took. With the terminal active the dock stays away, and
+    the screen is its final picture within 50 ms of the window's end."""
+    import motion
+    display = st["layout"]["displays"][desktop]
+    env = child_env(st, {"DISPLAY": f":{display}"})
+    net = Net(st)
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        p = subprocess.run(net.server([which("xwd"), "-root", "-silent", "-display", f":{display}"]), stdin=subprocess.DEVNULL,
+                           capture_output=True, env=env)
+        if p.returncode == 0:
+            width, _, rgb = configs.parse_xwd(p.stdout)
+            if motion.read_code(rgb, width, configs.MOTION["x"], configs.MOTION["y"]) is not None:
+                break
+        time.sleep(0.05)
+    else:
+        raise Failed(f"the motion scene never showed on :{display}")
+    xdotool = which("xdotool")
+    ids = subprocess.run(net.server([xdotool, "search", "--onlyvisible", "--class", "xfce4-terminal"]), stdin=subprocess.DEVNULL,
+                         capture_output=True, env=env, text=True).stdout.split()
+    if not ids:
+        raise Failed(f"no terminal window on :{display}")
+    p = subprocess.run(net.server([xdotool, "windowactivate", ids[-1]]), stdin=subprocess.DEVNULL, capture_output=True, env=env, text=True)
+    if p.returncode != 0:
+        raise Failed(f"xdotool windowactivate on :{display}: {p.stderr[-300:]}")
 
 
 def cmd_scene(args) -> int:
@@ -1107,8 +1166,13 @@ def drop_link(st: dict, on: bool, profile: str) -> dict:
 def xshot(st: dict, desktop: str, tmp: Path) -> dict:
     """A desktop's own framebuffer, now, as RGB bytes in a file."""
     display = st["layout"]["displays"][desktop]
-    p = subprocess.run(Net(st).server([which("xwd"), "-root", "-silent", "-display", f":{display}"]), stdin=subprocess.DEVNULL,
-                       capture_output=True, env=child_env(st))
+    # A dump taken as a window goes ends at an X error (the motion scene's, at its stop: one
+    # dump in two that began within 20 ms of it); the next one is of the screen without it.
+    for _ in range(3):
+        p = subprocess.run(Net(st).server([which("xwd"), "-root", "-silent", "-display", f":{display}"]), stdin=subprocess.DEVNULL,
+                           capture_output=True, env=child_env(st))
+        if p.returncode == 0:
+            break
     if p.returncode != 0:
         raise Failed(f"xwd on :{display}: {p.stderr.decode(errors='replace')[-300:]}")
     width, height, rgb = configs.parse_xwd(p.stdout)

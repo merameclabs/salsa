@@ -294,3 +294,14 @@ export function sharpAt(series, t0, margin = 0.5) {
   while (i > 0 && series[i - 1].psnr >= settled - margin) i--;
   return Math.max(0, series[i].t - t0);
 }
+
+/**
+ * The time from `t0` until a picture was at `db` or over and stayed so: the first of `series`
+ * ({t, psnr}, in time order) from which every one, the last too, is. Null when the last isn't
+ * (it never was, or didn't stay), or there is none.
+ */
+export function sharpFrom(series, t0, db) {
+  let i = series.length;
+  while (i > 0 && series[i - 1].psnr >= db) i--;
+  return i < series.length ? Math.max(0, series[i].t - t0) : null;
+}

@@ -10,7 +10,7 @@
 
 import fs from 'node:fs';
 import { control } from './control.mjs';
-import { changed, codeAge, compare, firstPicture, keyLatency, motionStats, pictureStats, psnr, readCode, realPicture, samples, sharpAt } from './frames.mjs';
+import { changed, codeAge, compare, firstPicture, keyLatency, motionStats, pictureStats, psnr, readCode, realPicture, samples, sharpFrom } from './frames.mjs';
 import {
   PRODUCTS, capabilities, close, decode, decodePng, key, launch, linkCounters, newContext, oneToOne, open, quiet, regionOf,
   Screencast, failure, settle, settleOnPicture, shot, signIn, sleep,
@@ -451,43 +451,58 @@ const SHARP_DB = 45;
 
 /**
  * A screen of small type. Motion is shown over it, then removed: the text is uncovered and
- * stays. `clarity.sharp_ms` is the time from then until the page's picture is within SHARP_DB of
- * the target's own framebuffer and stays so; when it never is within the window, there is no
- * time, and the outcome says how close it came. The picture at the window's end against the
- * target's, taken at the same moment, is the settled picture's PSNR, SSIM and exact pixels.
+ * stays. `clarity.sharp_ms` is the time from the removal until the page's picture is within
+ * SHARP_DB of the target's own framebuffer and stays so to the end of the wait; when it never
+ * is, there is no time, and the outcome says how close it came. The picture at the wait's end
+ * against the target's, taken at the same moment, is the settled picture's PSNR, SSIM and exact
+ * pixels.
+ *
+ * - The removal's time is `scene`'s: when the motion's window was told to go (bench/run,
+ *   `stop_group`).
+ * - Each of the page's pictures is held to the target's framebuffer taken with it, so nothing
+ *   is assumed of when the target's own screen stands still.
+ * - The motion must have shown in the page before its removal is timed: a page that was still
+ *   to show it (a product seconds behind on a slow link) shows the text as it was before, and
+ *   would be sharp at once. Such a try has no time, and a note.
+ * - The page is watched to the end of the wait, every second once it has been sharp three
+ *   times running: a product that is behind shows the motion's last seconds after the removal,
+ *   and is sharp only after them.
  */
 async function sharpness(s, profile) {
   const desktop = DESKTOP[s.protocol];
   await textScene(s, profile);
+  const began = Date.now();
   await control('scene', { desktop, mode: 'video-over' });
+  const shown = await live(s, began, 20000, true);
+  if (shown === null) out.notes.push(`${s.product} ${s.protocol} on ${profile}: the motion never showed in the page before it was removed: that try has no time to sharp`);
   await sleep(3000);
   const stopped = await control('scene', { desktop, mode: 'video-stop' });
-  await sleep(250);
-  const want = await target(desktop);
   const series = [];
   const wait = slowLink(profile) ? plan.sharp_wait.slow : plan.sharp_wait.fast;
-  const end = Date.now() + wait * 1000;
+  const end = stopped.t + wait * 1000;
   let good = 0;
-  while (Date.now() < end && good < 3) {
-    const x = await shot(s);
-    const db = psnr(decodePng(x.png), want);
-    series.push({ t: x.t, psnr: db });
+  let last = null;
+  let now = null;
+  for (;;) {
+    [last, now] = await Promise.all([shot(s), target(desktop)]);
+    const db = psnr(decodePng(last.png), now);
+    series.push({ t: last.t, psnr: db });
     good = db >= SHARP_DB ? good + 1 : 0;
-    await sleep(120);
+    if (Date.now() >= end) break;
+    await sleep(Math.max(0, Math.min(good >= 3 ? 1000 : 40, end - Date.now())));
   }
-  const [now, last] = await Promise.all([target(desktop), shot(s)]);
   const c = compare(decodePng(last.png), now);
-  series.push({ t: last.t, psnr: c.psnr_db });
-  if (process.env.SALSA_BENCH_DEBUG) fs.writeFileSync(`${cfg.out_dir}/clarity-${profile}-${s.protocol}-${s.product}.png`, last.png);
-  let first = series.length;
-  while (first > 0 && series[first - 1].psnr >= SHARP_DB) first--;
-  const ms = first < series.length ? Math.max(0, series[first].t - stopped.t) : null;
+  if (process.env.SALSA_BENCH_DEBUG) {
+    fs.writeFileSync(`${cfg.out_dir}/clarity-${profile}-${s.protocol}-${s.product}.png`, last.png);
+    log(`  ${s.product} ${s.protocol} sharp: ${series.map((x) => `${Math.round(x.t - stopped.t)}:${x.psnr.toFixed(1)}`).join(' ')}`);
+  }
+  const ms = shown === null ? null : sharpFrom(series, stopped.t, SHARP_DB);
   sample('clarity.sharp_ms', s.protocol, profile, s.product, ms);
   sample('clarity.psnr_db', s.protocol, profile, s.product, c.psnr_db);
   sample('clarity.ssim', s.protocol, profile, s.product, c.ssim);
   sample('clarity.exact_pct', s.protocol, profile, s.product, c.exact_pct);
   out.outcomes.sharp.push({ profile, protocol: s.protocol, product: s.product, sharp_ms: ms === null ? null : Math.round(ms), reached_db: +c.psnr_db.toFixed(1),
-    best_db: +Math.max(...series.map((x) => x.psnr)).toFixed(1), window_s: wait });
+    best_db: +Math.max(...series.map((x) => x.psnr)).toFixed(1), window_s: wait, shown: shown !== null });
 }
 
 /** One product's session of one protocol on one profile, and the work done in it, a step at a
