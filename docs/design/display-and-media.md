@@ -837,6 +837,20 @@ input away from encoder state.
 > that codes more keep the picture's threads; libaom takes the change from one picture to the
 > next with no key frame.
 >
+> **What a picture costs beside its coding** (measured on the benchmark's drag, a picture of
+> 38 rects and 40,000 pixels thirty times a second):
+> - `salsa encode` reads the rows its damage crosses from the memfd once, whole (a read's own
+>   cost is that of copying a few kB, and a row of 1280 pixels is 5 kB): read a rect at a time,
+>   the rows two rects share were read twice. And it rounds each sample without `round`, which x86-64
+>   before SSE4.1 has no instruction for: a call into libm for every sample there.
+> - `salsa frame` hashes the tiles the damage touches with four hashers side by side (0.6 µs a
+>   tile, 2.3 µs with one), and writes the rows the damage crosses into the memfd whole: 560
+>   rows, 2.9 MB and 0.36 ms a picture, the largest thing it does for one.
+> - The adapter's writer and its recorder take what came in a moment together (1 ms and 2 ms)
+>   while a frame is being drawn, and aren't woken by each message: an RDP host that sends a
+>   tile a PDU sends 3,700 a second. The two threads took 2.2 % of a core between them while a
+>   window was dragged, and take 1.2 %.
+>
 > - **Decode:** 0.7–2.2 ms a frame in Chromium's software decoder. Chromium and Firefox decode
 >   AV1, VP9 and VP8; Playwright's Firefox build has no H.264. Safari decodes AV1 only where the
 >   device has a hardware AV1 decoder.
