@@ -190,7 +190,7 @@ a stream of its own, so a desktop's display and video can't hold up the rest.
 |---|---|
 | 0 | control |
 | 1 | input (a desktop's pointer and keys, §6b) |
-| 2 | feedback (the client's `Presented`, `Received`, `Visibility` and `Lost`; §6e) |
+| 2 | feedback (the client's `Presented`, `Received`, `Visibility`, `Lost`, `VideoReceived` and `VideoLate`; §6e) |
 | 3 | terminal |
 | 4 | cursor (the pointer's shape, §6b) |
 | 5 | stills (reserved, unused: see below) |
@@ -1111,6 +1111,7 @@ What the client tells the server about its own rendering. Client → server only
 | 5 | `AudioDelay` | 1 `ms`: uint, required, 0–2,000; over 2,000 is `invalid_value` |
 | 6 | `VideoReceived` | 1 `frame`: uint, ≥ 1, required · 2 `at_us`: uint, required |
 | 7 | `FollowAlong` | 1 `on`: bool, required |
+| 8 | `VideoLate` | 1 `frame`: uint, ≥ 1, required · 2 `ms`: uint, required, 1–10,000; outside them `invalid_value` |
 
 - **`Presented{frame}`** says the client has presented the display frame that `FrameEnd.frame`
   names (§6b). A passthrough client sends one after each `FrameEnd` it presents, in order. It may
@@ -1200,6 +1201,25 @@ What the client tells the server about its own rendering. Client → server only
   flight. Any other slot's, one of a frame the server hasn't sent that slot, and a repeat are
   ignored, silently: it is feedback, and a client that sends none is paced by its queue alone
   (§7a).
+- **`VideoLate{frame, ms}`** says the client showed the V access unit that `VideoFrame.frame`
+  names `ms` after it arrived whole, and has shown every one that late for a while: its decoder,
+  or its page, doesn't keep up with the stream (software decoding on a machine with few or busy
+  cores). A frame is late when it is shown 50 ms or more after it arrived, on the client's own
+  clock; a V client sends a `VideoLate` once every frame it has shown for 200 ms was late, for
+  the frame it shows then, and again each 200 ms while that lasts. It sends none while its
+  pictures are shown as they come, none for a page that isn't `visible`, and none for a moment's
+  stall (what queued meanwhile is shown at once after it, and the frames after that on time).
+  The server acts on the native rung's slot's alone, while its page is `visible`: each one widens
+  the least time between that rung's access units by a quarter, from the interval in force or
+  from a 30 a second stream's (33.3 ms → 41 → 51 → …, to 100 ms at most), and one that comes
+  within 150 ms of the last one counted isn't counted. Each access unit is still the newest
+  picture; the pictures between are never made, where they would be made, sent and decoded in
+  order, each older than the last when it is shown. The interval narrows back by a tenth each
+  second with no `VideoLate`, and at 33.3 ms it is gone: the rung makes every picture the
+  desktop draws again. Any other slot's (the watch rung is shared), one of a frame the session
+  hasn't made, and one from a client the server doesn't know the message of (it is an unknown
+  type there, and ignored) change nothing: it is feedback, and a client that sends none is
+  served as before.
 - **`FollowAlong{on}`**: this watcher of an agent's desktop wants the agent
   slowed to a pace a person can follow, or no longer does. A client sends it at each change, and
   again right after each `Resumed` while it is on: a slot's is off at each attach, and goes off
@@ -1635,7 +1655,7 @@ Over WebTransport these codes ride the session's close (§3a).
 - **Rungs**. A desktop session's V viewers get one of two video streams, both from its
   one `salsa encode`. **`native`:** the opener's own, while its slot's egress is `v` (a person's
   session only; an agent's has none): the picture fitted into 3840 × 2160, one layer, every
-  picture while a person's input came within 250 ms, else at most 15 access units a second. Nobody else's join, resume or slow link touches it. Its bitrate follows its slot's link: the rate control of §6e's `VideoReceived` lowers it under the link's rate, up to the bitrate for its picture, and the server makes no access unit while the slot's queue is long (64 KiB at the server), or while more is in flight than the link has carried over its least round trip and two frame intervals since its delays last grew (for a client whose `Hello.video_received` says it answers, from its attachment's first access unit too: 16 KiB until the link has shown its rate). **`watch`:** shared by every other V
+  picture while a person's input came within 250 ms, else at most 15 access units a second. Nobody else's join, resume or slow link touches it. Its bitrate follows its slot's link: the rate control of §6e's `VideoReceived` lowers it under the link's rate, up to the bitrate for its picture, and the server makes no access unit while the slot's queue is long (64 KiB at the server), or while more is in flight than the link has carried over its least round trip and two frame intervals since its delays last grew (for a client whose `Hello.video_received` says it answers, from its attachment's first access unit too: 16 KiB until the link has shown its rate). Its pictures a second follow its slot's decoder: §6e's `VideoLate` makes them fewer while the client shows them late, each still the newest. **`watch`:** shared by every other V
   slot (joiners, and an agent's watchers): fitted into 1920 × 1080, at most 30 access units a
   second, with three temporal layers (L1T3; two on a GPU's NVENC), whose top layer (no access
   unit refers to it: every other one) a slow watcher loses first, then the middle one (a

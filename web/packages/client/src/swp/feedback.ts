@@ -12,6 +12,7 @@ export const FeedbackMsgType = {
   AudioDelay: 5,
   VideoReceived: 6,
   FollowAlong: 7,
+  VideoLate: 8,
 } as const;
 
 /** `AudioDelay.ms`'s largest value. */
@@ -75,7 +76,19 @@ export interface FollowAlong {
   on: boolean;
 }
 
-export type FeedbackMessage = Presented | Received | Visibility | Lost | AudioDelay | VideoReceived | FollowAlong;
+/** `VideoLate.ms`'s largest value. */
+export const MAX_VIDEO_LATE_MS = 10_000;
+
+/** The V access unit that `VideoFrame.frame` names was shown `ms` (1–10,000) after it arrived,
+ * and so has every one for a while: the decoder, or the page, doesn't keep up with the stream,
+ * and the server makes fewer pictures a second for it. */
+export interface VideoLate {
+  type: 'VideoLate';
+  frame: number;
+  ms: number;
+}
+
+export type FeedbackMessage = Presented | Received | Visibility | Lost | AudioDelay | VideoReceived | FollowAlong | VideoLate;
 
 export function encodeFeedback(m: FeedbackMessage): Uint8Array {
   const w = new MessageWriter(FeedbackMsgType[m.type]);
@@ -101,6 +114,10 @@ export function encodeFeedback(m: FeedbackMessage): Uint8Array {
       break;
     case 'FollowAlong':
       w.bool(1, m.on);
+      break;
+    case 'VideoLate':
+      w.uint(1, m.frame);
+      w.uint(2, m.ms);
       break;
   }
   return w.finish();
@@ -149,6 +166,10 @@ export function decodeFeedback(payload: Uint8Array): FeedbackMessage {
     case FeedbackMsgType.FollowAlong: {
       const f = collect(fields, { 1: bool });
       return { type: 'FollowAlong', on: required(f.get(1) as boolean | undefined) };
+    }
+    case FeedbackMsgType.VideoLate: {
+      const f = collect(fields, { 1: positive, 2: (raw: Uint8Array) => inRange(uint(raw), 1, MAX_VIDEO_LATE_MS) });
+      return { type: 'VideoLate', frame: required(f.get(1) as number | undefined), ms: required(f.get(2) as number | undefined) };
     }
     default:
       throw new DecodeError('unknown_message_type');
