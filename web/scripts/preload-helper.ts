@@ -12,6 +12,10 @@
 // entry's own chunks and stylesheet, in index.html); a stylesheet is waited for before the chunk
 // runs, by every `import()` that needs it while it loads, so a lazy view never draws unstyled. One
 // that fails to load fails the `import()`, and is linked again when the `import()` is tried again.
+//
+// Since Vite 8.4 an `import().then(use)` whose `use` is written in place is wrapped in a second
+// export, `__vitePreloadThunk`: the load answers a function of what `use` does, which the helper
+// calls once the chunk and its files are in. Vite's own is the one line this one has too.
 
 import type { Plugin } from 'vite';
 
@@ -43,6 +47,7 @@ export const __vitePreload = (load, deps) =>
     if (!seen.has(href)) seen.set(href, link(href, dep.endsWith('.css')));
     return seen.get(href);
   })).then(load);
+export const __vitePreloadThunk = (load, deps) => __vitePreload(load, deps).then((run) => run?.());
 `;
 }
 
