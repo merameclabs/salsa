@@ -5,6 +5,49 @@ Salsa stands on each. PLAN's appendix "Salsa vs Guacamole" compares the two arch
 table compares what a person sees and does, and ends with the
 [first-hour gaps](#first-hour-gaps): what a person who comes from Guacamole misses first.
 
+## At a glance
+
+Every feature of Guacamole 1.6 this page lists, counted by where Salsa stands on it. Each count
+links to its section, and the check that holds this page to the tests counts them again
+(`checks/docs/parity.py --write` rewrites the table).
+
+<!-- glance:begin -->
+| Where in Guacamole | Its features | Salsa has | Planned | Not planned | Share Salsa has |
+|---|--:|--:|--:|--:|---|
+| [Signing in](#signing-in) | 19 | 10 | 1 | 8 | `█████░░░░░` 53 % |
+| [Home](#home) | 6 | 4 | 0 | 2 | `███████░░░` 67 % |
+| [Opening a connection](#opening-a-connection) | 7 | 7 | 0 | 0 | `██████████` 100 % |
+| [The menu inside a session (Ctrl+Alt+Shift)](#the-menu-inside-a-session-ctrlaltshift) | 14 | 11 | 1 | 2 | `████████░░` 79 % |
+| [Connections and connection groups](#connections-and-connection-groups) | 14 | 9 | 0 | 5 | `██████░░░░` 64 % |
+| [SSH](#ssh) | 16 | 10 | 0 | 6 | `██████░░░░` 62 % |
+| [VNC](#vnc) | 15 | 9 | 1 | 5 | `██████░░░░` 60 % |
+| [RDP](#rdp) | 22 | 11 | 2 | 9 | `█████░░░░░` 50 % |
+| [Telnet and Kubernetes](#telnet-and-kubernetes) | 2 | 0 | 0 | 2 | `░░░░░░░░░░` 0 % |
+| [Users, user groups and permissions](#users-user-groups-and-permissions) | 14 | 10 | 2 | 2 | `███████░░░` 71 % |
+| [Sharing profiles](#sharing-profiles) | 4 | 1 | 1 | 2 | `██░░░░░░░░` 25 % |
+| [Active sessions](#active-sessions) | 4 | 4 | 0 | 0 | `██████████` 100 % |
+| [History](#history) | 4 | 4 | 0 | 0 | `██████████` 100 % |
+| [Recordings and their playback](#recordings-and-their-playback) | 10 | 8 | 2 | 0 | `████████░░` 80 % |
+| [Preferences and languages](#preferences-and-languages) | 8 | 5 | 0 | 3 | `██████░░░░` 62 % |
+| **All of it** | **159** | **103** | **10** | **46** | `██████░░░░` 65 % |
+<!-- glance:end -->
+
+- **Salsa has** is not always "the same": where Salsa does it differently (a passkey where
+  Guacamole has a password to expire, a recording of every session where Guacamole records the
+  connections given a path), the row says how.
+- **Not planned** is mostly one of four things, and each row says which: passwords and their
+  policies (Salsa keeps none), settings a target doesn't need in Salsa, phones and tablets, and
+  what [PLAN.md](PLAN.md) puts after the first release (RD Gateway, RDP's drive, printer and
+  microphone, RemoteApp, Kubernetes, SAML).
+- **What Salsa has that Guacamole doesn't** is not in this table, which follows Guacamole's own
+  screens: AI agents as users with a policy, confirmations and a kill switch, AV1 video over
+  WebTransport, a terminal whose state is synced, recordings that are encrypted and hash-chained,
+  SSH certificates made for each session, and one binary to run.
+  [The README](../README.md#salsa-and-guacamole-feature-by-feature) sets the two side by side, and
+  [the benchmark](reports/bench.md) measures them.
+
+## How to read the rows
+
 **Where Guacamole's side comes from.** Guacamole's side was taken from a running Apache Guacamole
 1.6.0 in November 2026 (Apache's own `guacamole/guacamole:1.6.0` and `guacamole/guacd:1.6.0`
 images, beside Salsa, on the same SSH, VNC and RDP targets), not from memory:

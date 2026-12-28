@@ -142,5 +142,45 @@ class ParityTest(unittest.TestCase):
         self.assertIn("(docs/guacamole-parity.md)", readme)
 
 
+class Glance(unittest.TestCase):
+    """The table's "At a glance" block is its rows, counted."""
+
+    TEXT = ("# T\n\n<!-- glance:begin -->\n<!-- glance:end -->\n\n## Signing in\n\n| Feature | Answer | Salsa |\n|---|---|---|\n"
+            "| A | has | `rust:a_real_test` |\n| B | not planned | Salsa keeps no passwords at all. |\n\n"
+            "## Connections\n\n### SSH (and its keys)\n\n| Feature | Answer | Salsa |\n|---|---|---|\n"
+            "| C | has | `rust:a_real_test` |\n| D | has | `rust:a_real_test` |\n| E | item | `item:#7` |\n")
+
+    def test_each_section_is_counted_by_answer(self):
+        self.assertEqual(parity.sections(self.TEXT),
+                         [("Signing in", {"has": 1, "item": 0, "not planned": 1}), ("SSH (and its keys)", {"has": 2, "item": 1, "not planned": 0})])
+        self.assertEqual(parity.render_glance(self.TEXT).splitlines()[2:], [
+            "| [Signing in](#signing-in) | 2 | 1 | 0 | 1 | `█████░░░░░` 50 % |",
+            "| [SSH (and its keys)](#ssh-and-its-keys) | 3 | 2 | 1 | 0 | `███████░░░` 67 % |",
+            "| **All of it** | **5** | **3** | **1** | **1** | `██████░░░░` 60 % |"])
+
+    def test_a_block_that_isnt_the_rows_count_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            world = FakeWorld(Path(tmp))
+            # Empty, it isn't the count; written, it is, and its own rows are no features.
+            faults, _, counts = parity.check(self.TEXT, world)
+            self.assertEqual(len(faults), 1)
+            self.assertIn("At a glance", faults[0])
+            written = parity.with_glance(self.TEXT)
+            self.assertEqual(parity.check(written, world)[0], [])
+            self.assertEqual(parity.check(written, world)[2], counts)
+            # A row that changes its answer without the block following it fails.
+            moved = written.replace("| E | item | `item:#7` |", "| E | has | `rust:a_real_test` |")
+            self.assertEqual(len(parity.check(moved, world)[0]), 1)
+            # One mark alone is a fault; a table with no block is as it was.
+            self.assertIn("once each", parity.check(written.replace(parity.GLANCE_END, ""), world)[0][-1])
+            plain = self.TEXT.replace(parity.GLANCE_BEGIN + "\n" + parity.GLANCE_END + "\n", "")
+            self.assertEqual(parity.check(plain, world)[0], [])
+
+    def test_the_real_table_has_its_block(self):
+        text = (parity.ROOT / "docs/guacamole-parity.md").read_text()
+        self.assertIn(parity.GLANCE_BEGIN, text)
+        self.assertIsNone(parity.glance_fault(text))
+
+
 if __name__ == "__main__":
     unittest.main()
