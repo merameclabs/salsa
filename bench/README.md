@@ -20,7 +20,7 @@ nix develop .#bench -c bench/run link --verify   # what each profile really deli
 nix develop .#bench -c bench/run measure --quick # two profiles, fewer of everything: about 10 min
 nix develop .#bench -c bench/run measure --out bench/results/latest.json   # the whole matrix
 nix develop .#bench -c bench/run report --readme # the docs' tables, from bench/results/latest.json
-nix develop .#bench -c bench/run video --out DIR # the side-by-side videos, one pair a profile
+nix develop .#bench -c bench/run video --out DIR # the side-by-side clips: motion, typing, opening
 nix develop .#bench -c bench/run down            # stops all of it
 ```
 
@@ -40,9 +40,9 @@ with unprivileged user namespaces, and no root.
 | `bytes` | The link's byte and packet counters now, each way |
 | `smoke [--profile NAME] [--only PRODUCT:PROTOCOL] [--browser-channel NAME \| --browser-executable PATH]` | Opens SSH, VNC and RDP in each product in a headless browser behind the link, and prints a JSON summary; exit 1 unless every session passed |
 | `measure [--quick] [--profiles a,b] [--protocols ssh,vnc,rdp] [--indicators PARTS] [--products salsa] [--out FILE]` | Takes the measures (below) and writes one results file: `STATE/measure/TIME/results.json` unless `--out` names it. Prints each part's time as it goes. `--indicators` keeps only the named parts of the run (`servers`, `link`, `first`, `cold`, `input`, `workloads`, `motion`, `clarity`, `outages`): `measure --quick --indicators first --protocols rdp --profiles mobile` is one indicator on one protocol and profile, in a minute or two |
-| `video [--profiles a,b] [--protocols vnc] [--more] [--out DIR]` | Records the same scene in each product on each profile and makes each pair one side-by-side video (below) |
+| `video [--profiles a,b] [--protocols vnc] [--clips motion,typing,open] [--more] [--out DIR]` | Records short clips of the same thing in each product and makes each pair one side-by-side video (below) |
 | `report [RESULTS] [--readme]` | Prints a results file as the docs page's tables. `--readme` rewrites the block between `<!-- bench:begin -->` and `<!-- bench:end -->` in `docs/reports/bench.md` and in `README.md`, from `bench/results/latest.json` (or the file named) |
-| `scene vnc\|rdp type\|scroll\|text\|video\|video-over\|video-stop` | Puts a scene on a desktop: a terminal with a shell, with text scrolling at a line every 20 ms, or with a screen of small type; or the motion scene, a 480 × 360 video whose frames carry their time (`motion.py`), in the terminal's place, over what is there (`video-over`: the terminal stays the active window under it), or gone again (`video-stop`) |
+| `scene vnc\|rdp type\|scroll\|text\|video\|video-over\|video-stop` | Puts a scene on a desktop: a terminal with a shell, with text scrolling at a line every 20 ms, or with a screen of small type; or the motion scene, a 480 × 360 video whose frames carry their time, for a program and for a person (`motion.py`), in the terminal's place, over what is there (`video-over`: the terminal stays the active window under it), or gone again (`video-stop`) |
 | `exec [--browser] [--root] -- CMD…` | Runs a command in the products' namespace, or the browser's: `bench/run exec -- curl -k https://10.77.0.1:18443/healthz` |
 
 The state directory is `.bench/state` at the repository's top unless `--state` names another.
@@ -450,26 +450,43 @@ keeps its results as artifacts and publishes none of them.
 
 ## The videos
 
-`bench/run video` records the same scene in each product, one after the other on the same link
-(put on afresh for each, with the same seed), and `compose.py` makes each pair one video with
-ffmpeg: Salsa on the left, Guacamole on the right, each cut to its session's box (so Salsa's app
-around the session isn't shown, and neither is anything of Guacamole's), a header with both
-products' versions and the profile, and a clock that is at zero at the click.
+`bench/run video` records short clips of both products doing the same thing, one after the other
+on the same link (put on afresh for each, with the same seed), and `compose.py` makes each pair
+one video with ffmpeg: Salsa on the left, Guacamole on the right, each cut to the same part of
+its session's box, a header with both products' versions and the link, and under each product a
+line that is read from that product's own pictures in that clip.
 
-- **The scene is a clock, not a script that waits** (`video.mjs`, `SCENE`): the connection is
-  clicked in the product's home page, and each act comes at its second after the click whether
-  or not the product has caught up. On a desktop: a line typed at 6 s, text scrolling at 9.5 s,
-  a window dragged at 14 s, the motion scene from 17.5 s to 22.5 s, then stillness to 25.5 s.
-  In an SSH terminal: the line at 4 s, the scrolling at 7.5 s, the end at 13 s.
+Each clip shows one thing, so that what differs is what the eye is on:
+
+| Clip | What it shows | The line under each product |
+|---|---|---|
+| `motion` | A desktop with the motion scene in a window: `motion.py`'s moving bands, a stopwatch in big digits that counts from the scene's start, and a block that crosses the window every second and a half. Shown at one remote pixel to a video pixel, 12 s | The scene's frames the page showed in the last second, and how old the frame on the page is: each frame's time code (`frames.mjs`, `readCode`) against the picture's time. The header has the stopwatch as it stands on the desktop itself |
+| `typing` | An SSH terminal's first rows, with a line typed at a key every 110 ms | The median time from a key to the picture that shows it, so far (`frames.mjs`, `typedLatencies`) |
+| `open` | The connection clicked in the product's home page, the whole session box, 5 s | A stopwatch from the click, which stops at the first picture (`frames.mjs`, `firstPicture`) |
+
+- **The clips say their own numbers, not the tables'.** A line under a product is that one
+  recording's reading, taken as the measures take theirs; the tables' numbers are medians of
+  many. The age of a motion frame here has the target's own display delay in it (the measures
+  take it off), the same for both products.
+- **The motion scene is the measures' own**: the same window, the same bands, 30 frames a second.
+  Two halves that show different stopwatches show two products that are differently far behind,
+  and the one that is behind is the one whose stopwatch is behind the header's.
+- **A clip is a clock, not a script that waits** (`video.mjs`, `CLIPS`): each key and each scene
+  comes at its time whether or not the product has caught up. The two recordings are aligned at
+  the clip's zero: the click, the first key, or the stopwatch's start.
 - **The timing is the page's own.** Every picture DevTools' screencast gave is kept with its
   time and shown until the next one: a stall is as long in the video as it was in the page.
   Nothing is sped up and nothing is dropped.
-- **Three files a profile:** `vnc-PROFILE.webm` (VP9, 1280 × 456, 30 frames a second),
-  `vnc-PROFILE.webp` (an animation 900 pixels wide and under 4 MB, for a page to show inline) and
-  `vnc-PROFILE-sheet.png` (both products at the same few instants). No H.264 anywhere.
-  `media.json` lists them, with what carried Salsa's session.
-- **Which:** the VNC desktop on every profile; with `--more`, SSH and RDP too on `lan`, `mobile`
-  and `constrained`.
+- **Three files a clip:** `CLIP-PROTOCOL-PROFILE.webm` (VP9, 1280 wide, 30 frames a second),
+  `….webp` (an animation 900 pixels wide and under 4 MB, for a page to show inline: 20 frames a
+  second where that fits, so that a smooth picture and a halting one are told apart) and
+  `…-sheet.png` (both products at the same few instants). No H.264 anywhere. `media.json` lists
+  them, with what each clip's lines came to (`said`) and what carried Salsa's session.
+- **Which** (`compose.py`, `PLAN` and `MORE`): the motion clip on a VNC desktop on every profile,
+  the typing clip on the three profiles with a long round trip, and an RDP desktop opened on
+  `broadband` and `mobile`; with `--more`, the motion clip on an RDP desktop on the three slowest
+  links, typing on `lan`, and VNC and SSH opened too. `--profiles`, `--protocols` and `--clips`
+  keep only the clips named.
 
 The docs show them from the branch `bench-media`, which the workflow
 (`.github/workflows/bench.yml`) writes: `report.py`'s `MEDIA`.
@@ -502,8 +519,8 @@ warm-up: a sign that the rig works, not a measure.
   `settings.toml`: the like-for-like choices. `link.py`, `profiles.toml`: the profiles and their
   tc commands. `linkprobe.py`: the link's self-test.
 - `rig.mjs`, `frames.mjs`, `smoke.mjs`, `measure.mjs`, `video.mjs`, `control.mjs`: the browser's
-  side. `motion.py`: the motion scene's frames. `compose.py`: the videos' timing and ffmpeg's
-  arguments.
+  side. `motion.py`: the motion scene's frames. `compose.py`: the videos' plan, their timing, what each
+  clip's pictures say, and ffmpeg's arguments.
 - `report.py`: the results as tables, and the check. `results/latest.json`: the run the docs show.
 - `test_configs.py`, `test_link.py`, `test_report.py`, `test_compose.py`, `test_run.py` (the check `bench.unit`) and
   `frames.test.mjs`, `rig.test.mjs` (`bench.frames`): the tests of everything that needs no

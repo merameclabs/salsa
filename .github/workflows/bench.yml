@@ -158,7 +158,8 @@ jobs:
           BROWSER: ${{ steps.browser.outputs.args }}
         run: |
           which=(--more)
-          [[ $QUICK == true ]] && which=(--profiles lan)
+          # A pull request's try: one clip of each kind.
+          [[ $QUICK == true ]] && which=(--profiles mobile)
           # shellcheck disable=SC2086
           nix develop .#bench -c bench/run video "${which[@]}" $BROWSER --out "$RUNNER_TEMP/media"
           ls -l "$RUNNER_TEMP/media"

@@ -175,12 +175,14 @@ def scene_text(lines: int = 43, width: int = 168) -> str:
     return "\n".join(out) + "\n"
 
 
-def motion_sh(python: str, ffplay: str, script: str) -> str:
+def motion_sh(python: str, ffplay: str, script: str, zero_ms: float | None = None) -> str:
     """The motion scene: motion.py's frames into ffplay, shown as they come, in a window with no
-    border at MOTION's place, above the others."""
+    border at MOTION's place, above the others. Its stopwatch counts from `zero_ms` (a wall
+    clock's time), or from its first frame."""
     q = shlex.quote
     m = MOTION
-    return (f"{q(python)} -I {q(script)} | SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy {q(ffplay)} -loglevel error "
+    zero = "" if zero_ms is None else f" --zero {zero_ms:.0f}"
+    return (f"{q(python)} -I {q(script)}{zero} | SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy {q(ffplay)} -loglevel error "
             f"-f rawvideo -pixel_format rgb24 -video_size {m['width']}x{m['height']} -framerate 30 "
             "-fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -sync ext -an "
             f"-noborder -alwaysontop -left {m['x']} -top {m['y']} -window_title bench-motion -i -")

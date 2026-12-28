@@ -152,6 +152,21 @@ class Text(unittest.TestCase):
         self.assertIn("| lan | – | – | – | Salsa 0, level 0, Guacamole 0 |", body["Settled picture against the target's, PSNR, dB"])
         self.assertNotIn("Bandwidth down, idle, kbit/s", body)
 
+    def test_a_value_in_the_unit_a_person_reads(self):
+        for x, unit, want in ((378, "ms", "378 ms"), (2678, "ms", "2.7 s"), (9.77, "ms", "9.8 ms"), (20, "ms", "20 ms"),
+                              (15240, "kbit/s", "15 Mbit/s"), (2019, "kbit/s", "2 Mbit/s"), (299, "kB", "299 kB"), (1398, "kB", "1.4 MB"),
+                              (26, "fps", "26 fps"), (5.0, "fps", "5 fps"), (31.9, "% of a core", "32 %"), (0, "ms", "0 ms"),
+                              (12345, "MB", "12,345 MB")):
+            self.assertEqual(report.value_words(x, unit), want)
+
+    def test_how_far_apart_in_the_leaders_favour(self):
+        self.assertEqual(report.times_words(row("lower", [10], [171])), "17× faster")
+        self.assertEqual(report.times_words(row("lower", [2019], [15240], "kbit/s")), "7.5× less")
+        self.assertEqual(report.times_words(row("higher", [26], [5], "fps")), "5.2× more")
+        self.assertEqual(report.times_words(row("lower", [30], [10])), "Guacamole, 3× faster")
+        self.assertEqual(report.times_words(row("lower", [100], [101])), "level")
+        self.assertEqual(report.times_words(row("lower", [0], [5])), "–")
+
     def test_every_row_where_guacamole_leads_is_listed(self):
         self.assertEqual(report.guacamole_leads(report.build_rows(SAMPLES)),
                          ["- First picture, web client cached, RDP, `broadband`: Guacamole 310 against Salsa 1650 ms"])
@@ -180,18 +195,31 @@ class Text(unittest.TestCase):
             self.assertIn(text, page)
         readme = report.render_readme(data)
         self.assertIn("**Salsa leads 3, level 1, Guacamole leads 1, of 5 rows.**", readme)
-        self.assertIn("[docs/reports/bench.md](docs/reports/bench.md)", readme)
+        self.assertIn("[the full report](docs/reports/bench.md)", readme)
         self.assertNotIn("## Every row", readme)
-        # README shows the three profiles' videos it names, of those the run has: here lan alone.
-        self.assertIn("[![Salsa and Guacamole side by side on a VNC desktop, lan profile]"
-                      "(https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webp)]"
-                      "(https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webm)", readme)
-        self.assertNotIn("vnc-mobile", readme)
+        # README's table says each row in words, each value in the unit a person reads, the
+        # leader's in bold, and how far apart they are: also where Guacamole leads.
+        self.assertIn("| | Salsa | Guacamole | |", readme)
+        self.assertIn("| A click to an RDP desktop's first picture, on broadband | 1.6 s | **310 ms** | Guacamole, 5.3× faster |", readme)
+        self.assertIn("| Installed size | **180 MB** | 900 MB | 5× less |", readme)
+        # A row the run doesn't have isn't in it.
+        self.assertNotIn("1 Mbit/s link |", readme)
+        # README shows the three clips it names: the first above the table, the animation
+        # linking to the whole video, no still pictures; and the run in small print, last.
+        self.assertTrue(readme.startswith("**A video playing in a window of a VNC desktop, over a phone's hotspot"))
+        self.assertIn("(https://github.com/merameclabs/salsa/raw/bench-media/motion-vnc-mobile.webp)]"
+                      "(https://github.com/merameclabs/salsa/raw/bench-media/motion-vnc-mobile.webm)", readme)
+        self.assertLess(readme.index("motion-vnc-mobile.webp"), readme.index("| | Salsa | Guacamole | |"))
+        for stem in ("typing-ssh-mobile", "open-rdp-broadband"):
+            self.assertLess(readme.index("| Installed size |"), readme.index(f"bench-media/{stem}.webp"))
         self.assertNotIn("sheet.png", readme)
-        # The page has every profile's, each with its still pictures.
-        for profile in ("broadband", "lan"):
-            self.assertIn(f"bench-media/vnc-{profile}.webm)", page)
-            self.assertIn(f"bench-media/vnc-{profile}-sheet.png)", page)
+        self.assertTrue(readme.endswith("Linux 6.8.</sub>"))
+        # The page has every clip of the videos' plan that is on a profile of the run, each
+        # with its still pictures.
+        for stem in ("motion-vnc-broadband", "motion-vnc-lan", "open-rdp-broadband", "typing-ssh-lan"):
+            self.assertIn(f"bench-media/{stem}.webm)", page)
+            self.assertIn(f"bench-media/{stem}-sheet.png)", page)
+        self.assertNotIn("motion-vnc-mobile", page)
         self.assertIn("Nowhere in this run.", report.render_page(results(SAMPLES[:2])))
         # Tries a session failed under say nothing of sharpness.
         failed = {**data, "outcomes": {"sharp": [{"profile": "lan", "protocol": "vnc", "product": "salsa", "sharp_ms": None, "reached_db": 7.6, "window_s": 6}],
@@ -244,11 +272,11 @@ class Files(unittest.TestCase):
         text = report.PAGE.read_text()
         self.assertTrue(text.startswith("# The benchmark\n\nbefore\n\n<!-- bench:begin -->\nRun `2026"))
         self.assertTrue(text.endswith("<!-- bench:end -->\n\nafter\n"))
-        self.assertIn("| Indicator | Profile | SSH | VNC | RDP |", report.README.read_text())
+        self.assertIn("| Installed size | **180 MB** | 900 MB | 5× less |", report.README.read_text())
         self.assertTrue(report.README.read_text().endswith("<!-- bench:end -->\n\nmore\n"))
         self.assertEqual(report.main(["check", str(self.results)]), 0)
         # A number edited by hand fails.
-        report.README.write_text(report.README.read_text().replace("**44** / 64", "**4** / 64"))
+        report.README.write_text(report.README.read_text().replace("**180 MB**", "**18 MB**"))
         self.assertEqual(report.check(data), ["README.md: its block isn't what the results render (bench/run report --readme)"])
         self.assertEqual(report.main(["check", str(self.results)]), 1)
 

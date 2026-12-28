@@ -29,8 +29,20 @@ PRODUCTS = {"salsa": "Salsa", "guacamole": "Guacamole"}
 PROTOCOLS = {"ssh": "SSH", "vnc": "VNC", "rdp": "RDP", "all": "–"}
 # Where the videos are: a branch the benchmark's workflow writes, which holds nothing else.
 MEDIA = "https://github.com/merameclabs/salsa/raw/bench-media"
-# The profiles whose videos README.md shows.
-README_VIDEOS = ("lan", "mobile", "constrained")
+# The clips README.md shows, (clip, protocol, profile), the first above its table; and each
+# clip's words. The docs page shows every clip of the videos' plan (compose.py).
+README_VIDEOS = (("motion", "vnc", "mobile"), ("typing", "ssh", "mobile"), ("open", "rdp", "broadband"))
+CLIP_WORDS = {
+    "motion": "A video playing in a window of a {protocol} desktop",
+    "typing": "A line typed in an {protocol} terminal",
+    "open": "An {protocol} connection opened from the home page",
+}
+# The profiles as a person would name them.
+PROFILE_WORDS = {
+    "lan": "a LAN", "broadband": "home broadband (50 Mbit/s, 20 ms)", "transcontinental": "across a continent (120 ms)",
+    "lossy-wifi": "lossy Wi-Fi (2 % loss)", "mobile": "a phone's hotspot (5 Mbit/s, 150 ms, 1 % loss)",
+    "constrained": "a 1 Mbit/s link (250 ms)",
+}
 # A lead needs the medians more than this far apart, or spreads that don't overlap.
 LEVEL_WITHIN = 0.05
 # The spreads of fewer samples than this say nothing.
@@ -86,6 +98,27 @@ SUMMARY = [
     "clarity.psnr_db", "clarity.sharp_ms", "resilience.recover_5s", "resilience.recover_20s", "server.mem_session_mb",
     "server.cpu.video", "browser.cpu.video", "client.code_transfer_kb", "server.start_ms", "server.install_mb",
 ]
+
+
+# README.md's table: what a person would notice, each a row of the results (its indicator,
+# protocol and profile), in words. A row the run doesn't have is left out.
+HEADLINES = [
+    ("Frames a second of a video, over a phone's hotspot", "smooth.fps", "vnc", "mobile"),
+    ("Frames a second of a video, on a 1 Mbit/s link", "smooth.fps", "vnc", "constrained"),
+    ("How far behind the desktop that video is shown, on a 1 Mbit/s link", "smooth.lag_ms", "vnc", "constrained"),
+    ("Bandwidth that video takes on broadband", "bandwidth.video.down", "vnc", "broadband"),
+    ("A key typed in SSH to its letter on screen, over a phone's hotspot", "input.latency", "ssh", "mobile"),
+    ("A click to an RDP desktop's first picture, on broadband", "first_picture.warm", "rdp", "broadband"),
+    ("The same on a first visit, nothing cached, over a phone's hotspot", "first_picture.cold", "rdp", "mobile"),
+    ("Back after the network drops for 5 s", "resilience.recover_5s", "vnc", "broadband"),
+    ("Server CPU while that video plays", "server.cpu.video", "vnc", "broadband"),
+    ("Server memory with one SSH session open", "server.mem_session_mb", "ssh", "lan"),
+    ("Server start to its first answer", "server.start_ms", "all", "lan"),
+    ("Web client download (JS, WASM, CSS)", "client.code_transfer_kb", "ssh", "lan"),
+    ("Installed size", "server.install_mb", "all", "lan"),
+]
+# A unit a thousand of which is the next.
+LARGER = {"ms": "s", "kbit/s": "Mbit/s", "kB": "MB"}
 
 
 class Failed(Exception):
@@ -243,32 +276,92 @@ def run_line(data: dict) -> str:
             f"{m.get('cores', '?')} cores, {m.get('arch', '?')}, Linux {m.get('kernel', '?')}.")
 
 
-def video_lines(profiles: list[str], sheet: bool) -> list[str]:
-    """The VNC desktop's side-by-side video on each profile: the animation, which links to the
-    whole video; with `sheet`, the still pictures under it."""
+def clip_words(clip: str, protocol: str, profile: str) -> str:
+    """A clip in a sentence's worth of words: what is done, and over which link."""
+    return f"{CLIP_WORDS[clip].format(protocol=PROTOCOLS[protocol])}, over {PROFILE_WORDS.get(profile, profile)}"
+
+
+def video_lines(clips: list[tuple[str, str, str]], sheet: bool) -> list[str]:
+    """Each clip's side-by-side video: its words, then the animation, which links to the whole
+    video; with `sheet`, the still pictures under it."""
     out: list[str] = []
-    for profile in profiles:
-        stem = f"{MEDIA}/vnc-{profile}"
-        out += [f"**`{profile}`**", "",
-                f"[![Salsa and Guacamole side by side on a VNC desktop, {profile} profile]({stem}.webp)]({stem}.webm)", ""]
+    for clip, protocol, profile in clips:
+        stem = f"{MEDIA}/{clip}-{protocol}-{profile}"
+        words = clip_words(clip, protocol, profile)
+        out += [f"**{words}** (`{profile}`)", "",
+                f"[![{words}: Salsa on the left, Guacamole on the right]({stem}.webp)]({stem}.webm)", ""]
         if sheet:
-            out += [f"![The same at a few instants, {profile} profile]({stem}-sheet.png)", ""]
+            out += [f"![The same at a few instants]({stem}-sheet.png)", ""]
+    return out
+
+
+def page_clips(data: dict) -> list[tuple[str, str, str]]:
+    """Every clip of the videos' plan that is on a profile of the run."""
+    # Run with `python3 -I`, this file's directory isn't on the path.
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import compose
+    return compose.takes(list(data.get("profiles", {})) or list(PROFILE_WORDS), more=True)
+
+
+def value_words(x: float, unit: str) -> str:
+    """A value in the unit a person reads at a glance: `0.38 s`, not `378 ms`, from a thousand
+    up (`20 ms` stays); two significant digits, three from a hundred up, and no `.0`."""
+    if unit in LARGER and abs(x) >= 1000:
+        x, unit = x / 1000, LARGER[unit]
+    if x == 0:
+        text = "0"
+    elif abs(x) >= 100:
+        text = f"{x:,.0f}"
+    else:
+        text = f"{x:.{max(0, 1 - int(math.floor(math.log10(abs(x)))))}f}"
+        text = text.rstrip("0").rstrip(".") if "." in text else text
+    return f"{text} %" if unit == "% of a core" else f"{text} {unit}".strip()
+
+
+def times_words(row: dict) -> str:
+    """How far apart a row's two medians are, in the leader's favour: `7.1× faster`."""
+    who = lead(row)
+    a, b = row["salsa"]["median"], row["guacamole"]["median"]
+    if who == "level" or min(a, b) <= 0:
+        return "level" if who == "level" else "–"
+    ratio = max(a, b) / min(a, b)
+    text = f"{ratio:.1f}".rstrip("0").rstrip(".") if ratio < 10 else f"{ratio:.0f}"
+    word = "more" if row["better"] == "higher" else ("faster" if row["unit"] == "ms" else "less")
+    return f"{text}× {word}" if who == "salsa" else f"Guacamole, {text}× {word}"
+
+
+def headline_table(rows: list[dict]) -> list[str]:
+    """README.md's table: HEADLINES' rows of the run, each product's median in words, the
+    leader's in bold, and how far apart they are."""
+    by = {(r["id"], r["protocol"], r["profile"]): r for r in rows}
+    out = ["| | Salsa | Guacamole | |", "|---|--:|--:|---|"]
+    for words, row_id, protocol, profile in HEADLINES:
+        r = by.get((row_id, protocol, profile))
+        if r is None or lead(r) is None:
+            continue
+        a, b = value_words(r["salsa"]["median"], r["unit"]), value_words(r["guacamole"]["median"], r["unit"])
+        who = lead(r)
+        a = f"**{a}**" if who == "salsa" else a
+        b = f"**{b}**" if who == "guacamole" else b
+        out.append(f"| {words} | {a} | {b} | {times_words(r)} |")
     return out
 
 
 def render_readme(data: dict) -> str:
-    """README.md's block: the run, the summary, the score, where the rest is, and three videos."""
+    """README.md's block: one video, the table of what a person would notice, the score and
+    where the rest is, two more videos, and the run in small print."""
     rows = data["rows"]
-    shown = [p for p in README_VIDEOS if p in data.get("profiles", {})] or list(README_VIDEOS)
+    first, *more = README_VIDEOS
     return "\n".join([
-        run_line(data), "",
-        "Each cell is Salsa / Guacamole, the medians, the leader's in bold.", "",
-        *summary_table(rows), "",
-        score_line(rows) + " Every row, every profile, and each row where Guacamole leads: "
-        "[docs/reports/bench.md](docs/reports/bench.md).", "",
-        "The same scene in both, recorded one after the other on the same link and shown side by side at its true "
-        "speed, Salsa on the left (each picture links to the whole video; the other profiles are in the report):", "",
-        *video_lines(shown, False),
+        *video_lines([first], False),
+        "Both products, recorded one after the other on the same shaped link and shown at true speed. The line "
+        "under each is read from its own pictures; the picture links to the whole video.", "",
+        *headline_table(rows), "",
+        "Each number is the median of the run below. " + score_line(rows) + " Every row on every link, and each row "
+        "where Guacamole leads, is in [the full report](docs/reports/bench.md).", "",
+        *video_lines(more, False),
+        f"<sub>{run_line(data)}</sub>",
     ]).rstrip("\n")
 
 
@@ -415,10 +508,11 @@ def render_page(data: dict) -> str:
         "who leads over every profile and protocol the indicator was measured on.", "",
         *summary_table(rows), "", score_line(rows), "",
         "## Side by side", "",
-        "The same scene in both products, recorded one after the other on the same link and put side by side at its "
-        "true speed, Salsa on the left: the connection opened from the home page, a line typed, text scrolling, a "
-        "window dragged, a video played, and stillness. Each animation links to the whole video.", "",
-        *video_lines(list(data.get("profiles", {})) or list(README_VIDEOS), True),
+        "Short clips of both products doing the same thing, recorded one after the other on the same link and put "
+        "side by side at their true speed, Salsa on the left. The line under each product is read from its own "
+        "pictures in that clip (bench/README.md, \"The videos\"), so it is that recording's number, not the "
+        "tables' median. Each animation links to the whole video.", "",
+        *video_lines(page_clips(data), True),
         "## Where Guacamole leads", "",
         *(leads or ["Nowhere in this run."]), "",
         "## Every row", "",

@@ -4,35 +4,206 @@
 
 # Salsa
 
-**Remote computers in the browser, for people and AI agents.**
+**Remote desktops and terminals in the browser that feel local, for people and AI agents.**
 
-A gateway for RDP, SSH and VNC: one binary, with its web client inside.
+A modern alternative to Apache Guacamole: RDP, SSH and VNC from one binary, with its web client inside.
 
 [![CI](https://github.com/merameclabs/salsa/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/merameclabs/salsa/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/docs-merameclabs.github.io%2Fsalsa-blue)](https://merameclabs.github.io/salsa/)
-[![Docker image](https://img.shields.io/docker/v/merameclabs/salsa?sort=semver&label=docker)](https://hub.docker.com/r/merameclabs/salsa)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/merameclabs/salsa/badge)](https://scorecard.dev/viewer/?uri=github.com/merameclabs/salsa)
 [![License: BSL 1.1](https://img.shields.io/badge/license-BSL%201.1-blue)](LICENSE)
 
-[Quick start](#quick-start) · [Documentation](https://merameclabs.github.io/salsa/) · [Features](#features) · [Salsa against Guacamole](docs/guacamole-parity.md) · [Status](#status)
-
-<img src="docs/guides/images/user-agent.png" alt="A desktop session in Salsa with the agent panel beside it: the agent's steps, and a click it wants to make held for the person's Confirm or Decline" width="820">
+[Salsa and Guacamole, measured](#salsa-and-guacamole-measured) · [Feature by feature](#salsa-and-guacamole-feature-by-feature) · [Quick start](#quick-start) · [Features](#features) · [Documentation](#documentation)
 
 </div>
 
-## What is Salsa?
+## Why Salsa
 
-Salsa is a browser-native remote-access gateway for RDP, SSH and VNC, built for both humans and
-AI agents. A person signs in and opens a terminal or a desktop in a browser tab, with nothing to
-install on the computer they sit at. An agent works the same computers, over MCP, the REST API or
-a task typed in the app, under a policy that holds what matters for a person's confirmation, and
-that person can watch it live, take over at any moment, and hand back.
+If you run Apache Guacamole today, Salsa does the same job (a gateway that puts RDP, SSH and VNC
+sessions in a browser tab, with nothing to install where the person sits) and is built differently
+where it shows:
 
-It is intended as a modern alternative to Apache Guacamole: [the parity table](docs/guacamole-parity.md)
-compares the two feature by feature, as a person meets them, and every row that says Salsa has
-something names the test that shows it. [`VISION.md`](VISION.md) says what Salsa is for.
+- **It keeps up on a bad link.** Desktops travel as AV1 video over WebTransport (QUIC) instead of
+  a queue of image updates over a WebSocket, so a slow link drops quality, not seconds. A terminal
+  shows a key as it is typed, before the echo has made the round trip.
+  [The numbers and the videos are below](#salsa-and-guacamole-measured).
+- **AI agents are users too.** An agent works the same computers over MCP, the REST API or a task
+  typed in the app, under a policy that holds what matters for a person's Confirm. That person
+  watches it live, takes over at any moment, and hands back.
+- **Every session is recorded, and credentials never leave the gateway.** Recordings are
+  encrypted and hash-chained, people sign in with OIDC or a passkey, each SSH session gets a
+  certificate of its own, and every process is sandboxed.
+- **One binary.** No servlet container, no separate proxy daemon and no database to set up first: the
+  server, the web client and the CLI are one file, or one container.
+- **Moving is one command.** `salsa import guacamole` brings a Guacamole installation's
+  connections, users and groups.
+
+## Salsa and Guacamole, measured
+
+Salsa beside [Apache Guacamole](https://guacamole.apache.org/) 1.6.0 (Apache's own images) on the
+same SSH, VNC and RDP targets, in the same browser, behind a network link shaped with real packets.
+One product's session is open at a time, and the two take turns at going first.
+
+<!-- bench:begin -->
+**A video playing in a window of a VNC desktop, over a phone's hotspot (5 Mbit/s, 150 ms, 1 % loss)** (`mobile`)
+
+[![A video playing in a window of a VNC desktop, over a phone's hotspot (5 Mbit/s, 150 ms, 1 % loss): Salsa on the left, Guacamole on the right](https://github.com/merameclabs/salsa/raw/bench-media/motion-vnc-mobile.webp)](https://github.com/merameclabs/salsa/raw/bench-media/motion-vnc-mobile.webm)
+
+Both products, recorded one after the other on the same shaped link and shown at true speed. The line under each is read from its own pictures; the picture links to the whole video.
+
+| | Salsa | Guacamole | |
+|---|--:|--:|---|
+| Frames a second of a video, over a phone's hotspot | **26 fps** | 5 fps | 5.2× more |
+| Frames a second of a video, on a 1 Mbit/s link | **29 fps** | 2 fps | 14× more |
+| How far behind the desktop that video is shown, on a 1 Mbit/s link | **171 ms** | 6.3 s | 37× faster |
+| Bandwidth that video takes on broadband | **2 Mbit/s** | 15 Mbit/s | 7.5× less |
+| A key typed in SSH to its letter on screen, over a phone's hotspot | **10 ms** | 171 ms | 17× faster |
+| A click to an RDP desktop's first picture, on broadband | **378 ms** | 2.7 s | 7.1× faster |
+| The same on a first visit, nothing cached, over a phone's hotspot | **3.7 s** | 11 s | 2.9× faster |
+| Back after the network drops for 5 s | **706 ms** | 3.6 s | 5× faster |
+| Server CPU while that video plays | **32 %** | 66 % | 2.1× less |
+| Server memory with one SSH session open | **92 MB** | 310 MB | 3.4× less |
+| Server start to its first answer | **20 ms** | 2.6 s | 132× faster |
+| Web client download (JS, WASM, CSS) | **299 kB** | 1.4 MB | 4.7× less |
+| Installed size | **221 MB** | 924 MB | 4.2× less |
+
+Each number is the median of the run below. **Salsa leads 205, level 16, Guacamole leads 2, of 223 rows.** Every row on every link, and each row where Guacamole leads, is in [the full report](docs/reports/bench.md).
+
+**A line typed in an SSH terminal, over a phone's hotspot (5 Mbit/s, 150 ms, 1 % loss)** (`mobile`)
+
+[![A line typed in an SSH terminal, over a phone's hotspot (5 Mbit/s, 150 ms, 1 % loss): Salsa on the left, Guacamole on the right](https://github.com/merameclabs/salsa/raw/bench-media/typing-ssh-mobile.webp)](https://github.com/merameclabs/salsa/raw/bench-media/typing-ssh-mobile.webm)
+
+**An RDP connection opened from the home page, over home broadband (50 Mbit/s, 20 ms)** (`broadband`)
+
+[![An RDP connection opened from the home page, over home broadband (50 Mbit/s, 20 ms): Salsa on the left, Guacamole on the right](https://github.com/merameclabs/salsa/raw/bench-media/open-rdp-broadband.webp)](https://github.com/merameclabs/salsa/raw/bench-media/open-rdp-broadband.webm)
+
+<sub>Run `2026-12-27T22:48:19Z`: Salsa `salsa 0.2.0` at `3f7ade860eb3`; Guacamole (docker mode: guacd guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f, guacamole guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40, nginx 1.30.6); chromium 158.0.8127.88 (chrome), headless; 4 cores, x86_64, Linux 7.0.0-1020-azure.</sub>
+<!-- bench:end -->
+
+**Measure it yourself.** [`bench/`](bench/README.md) is the whole tool, and a workflow runs it
+again on GitHub's runners when Salsa changes and rewrites this section, so the numbers are those
+of the run it names and nothing here is typed by hand:
+
+```sh
+nix develop -c just release                # Salsa, from this checkout
+nix develop .#bench -c bench/run up        # both products, the targets and the shaped link
+nix develop .#bench -c bench/run measure   # every number above, and the rest of the report
+nix develop .#bench -c bench/run video     # the side-by-side clips
+```
+
+## Salsa and Guacamole, feature by feature
+
+| | Salsa | Apache Guacamole 1.6 |
+|---|---|---|
+| **Protocols** | SSH, VNC, RDP | SSH, VNC, RDP, Telnet, Kubernetes |
+| **How a desktop reaches the browser** | AV1 video decoded with WebCodecs, or exact pixels on request; an RDP host's own codecs passed through | Image updates (PNG, JPEG, WebP) drawn on a canvas |
+| **Transport** | WebTransport (QUIC), WSS where UDP doesn't get through | WebSocket, HTTP where that doesn't |
+| **Terminal** | Its state is synced to the browser, which draws it and shows keys ahead of their echo | Drawn on the server and sent as a picture |
+| **AI agents** | MCP server, REST API, Python and TypeScript SDKs, tasks typed in the app | None |
+| **Oversight of an agent** | A policy for each action, confirmations, live watching, take over and hand back, a kill switch | Not applicable |
+| **Recording** | Every session, encrypted and hash-chained | The connections an admin gives a recording path |
+| **Sign-in** | OIDC and passkeys; no passwords kept | Its own passwords, LDAP, SAML, CAS, OIDC, TOTP, Duo and more |
+| **Credentials for targets** | A certificate for each SSH session; a vault that never reaches the browser | Connection parameters; an external vault through an extension |
+| **What runs** | One binary, or one container | A proxy daemon (guacd), a Java web application and its servlet container, usually a database |
+| **In another application** | Web components, a React example, an iframe | A JavaScript library |
+| **Languages** | English | 15 |
+| **License** | Business Source License 1.1 (Apache 2.0 after four years) | Apache 2.0 |
+
+**Where Guacamole is ahead today.** Salsa is young. It has no Telnet or Kubernetes connections, no
+LDAP or SAML of its own (an OIDC provider fronts them), no RD Gateway, RemoteApp, or drive, printer
+and microphone redirection for RDP, no on-screen keyboard or touch mouse for phones and tablets,
+and one language. Guacamole has years of production behind it, and Salsa has not.
+
+[The parity table](docs/guacamole-parity.md) goes through Guacamole 1.6's web application screen by
+screen and says of each feature whether Salsa has it, plans it or doesn't, and why;
+[its first table](docs/guacamole-parity.md#at-a-glance) counts them. Every row that says Salsa has
+something names the test that shows it.
+[Moving from Guacamole](docs/guides/admin.md#moving-from-guacamole) is the importer's guide.
+
+## Quick start
+
+> [!NOTE]
+> The first public image and release are on their way. Until `docker pull merameclabs/salsa`
+> answers, run Salsa from a checkout: [Development](#development) has the two commands.
+
+On a Linux machine with [Docker Engine](https://docs.docker.com/engine/install/), arm64 or amd64
+(with AVX2: Intel Haswell, AMD Excavator or newer):
+
+```sh
+docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
+docker run -d --name salsa --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --security-opt seccomp=salsa-seccomp.json \
+  -p 127.0.0.1:8443:8443 -p 127.0.0.1:8443:8443/udp \
+  -v salsa:/var/lib/salsa merameclabs/salsa
+timeout 10 docker logs -f salsa 2>&1 | grep -m 1 'first run: open'
+```
+
+The first line writes the image's seccomp profile, which keeps all of Salsa's sandbox in the
+container; the second starts Salsa on `http://localhost:8443`, with its state in the volume
+`salsa`, a read-only root, no capability and no new privileges; the last waits for the first-run
+link, which Salsa writes within a second, and prints it.
+
+There is no certificate to trust: Salsa serves plain HTTP to this machine alone, and browsers let
+passkeys work on `http://localhost`. With the browser on another computer, reach Salsa through
+SSH from there, `HOST` being this machine's address, and open the links there as they are:
+
+```sh
+ssh -N -L 8443:127.0.0.1:8443 HOST
+```
+
+1. **Make the first admin.** Open the first-run link, type your email and name, and click Make the
+   admin with a passkey.
+2. **Add a first connection.** Connections, then Add a connection. For this machine's own SSH
+   server: Name `this-machine`, Host `172.17.0.1` (this machine, as the container reaches it on
+   Docker's default network), Port `22`, your User on this machine, the Host key pin (the `SHA256:…`
+   that `ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -` prints here), and Roles `admin`.
+   Beside Password secret, click New secret, type your password on this machine as its Value, and
+   Save it. Then Save the target. (For another machine: its address, and the pin `ssh-keyscan -t
+   ed25519 HOST | ssh-keygen -lf -` prints.)
+3. **Open it.** Targets, then `this-machine`: its terminal, in the browser.
+
+To remove it all: `docker rm -f salsa`, then `docker volume rm salsa`. [Salsa in a
+container](docs/guides/operator.md#salsa-in-a-container) has the rest: another port, a server for
+others with a name and a certificate, Docker Compose, updating, and several containers as one
+instance.
+
+### Without Docker: the release binary
+
+On a Linux machine, aarch64 or x86_64 with AVX2, with glibc 2.39 or newer (Ubuntu 24.04, Debian 13,
+Fedora 40 and later), and curl, tar and sha256sum:
+
+```sh
+curl -fsSL https://github.com/merameclabs/salsa/releases/latest/download/quick-start.sh | sh
+```
+
+It installs Salsa in `~/.salsa` (asking for sudo once on Ubuntu, for AppArmor), starts it on
+`http://localhost:8443` until Ctrl-C, and prints the first-run link and what to type in step 2:
+Host `127.0.0.1`, your user and the pin. Then the steps above are the same, and so is the tunnel
+from another computer (the command prints `HOST` with your user).
+
+<details>
+<summary>Updating, sharing the machine, and removing it</summary>
+
+Run it again to update and start Salsa, once it has stopped (a run while it runs leaves it alone,
+and says so): what it made is kept. On Ubuntu, the AppArmor profile lets whatever is at
+`~/.salsa/bin/salsa` use user namespaces, which Ubuntu otherwise keeps from programs you run: on a
+machine you share, install Salsa as [the operator's guide](docs/guides/operator.md#the-release-binary)
+says.
+
+To remove it all: stop it, `rm -rf ~/.salsa`, and on Ubuntu `sudo apparmor_parser -R
+/etc/apparmor.d/salsa-quick-start` and `sudo rm` that file.
+
+A browser test follows this command and these steps as they are written here, so they can't go
+stale.
+
+</details>
 
 ## Features
+
+<div align="center">
+<img src="docs/guides/images/user-agent.png" alt="A desktop session in Salsa with the agent panel beside it: the agent's steps, and a click it wants to make held for the person's Confirm or Decline" width="820">
+</div>
 
 ### Remote machines in the browser
 
@@ -110,134 +281,6 @@ something names the test that shows it. [`VISION.md`](VISION.md) says what Salsa
 - **Coming from Guacamole?** `salsa import guacamole` brings its connections, users and groups:
   [Moving from Guacamole](docs/guides/admin.md#moving-from-guacamole).
 
-## Salsa and Guacamole, measured
-
-Salsa beside [Apache Guacamole](https://guacamole.apache.org/) 1.6.0 on the same SSH, VNC and RDP
-targets, in the same browser, behind a network link shaped with real packets
-([`bench/`](bench/README.md)). A workflow measures both again and rewrites this section, so the
-numbers are those of the run it names. Where Guacamole leads, the
-[full report](docs/reports/bench.md) lists every row.
-
-<!-- bench:begin -->
-Run `2026-12-27T22:48:19Z`: Salsa `salsa 0.2.0` at `3f7ade860eb3`; Guacamole (docker mode: guacd guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f, guacamole guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40, nginx 1.30.6); chromium 158.0.8127.88 (chrome), headless; 4 cores, x86_64, Linux 7.0.0-1020-azure.
-
-Each cell is Salsa / Guacamole, the medians, the leader's in bold.
-
-| Indicator | Profile | SSH | VNC | RDP | Over all profiles |
-|---|---|---|---|---|---|
-| First picture, web client cached, ms | broadband | **198** / 294 | **186** / 225 | **378** / 2678 | Salsa 17, level 1, Guacamole 0 |
-| First picture, empty cache, ms | mobile | **3623** / 6556 | **3034** / 9203 | **3694** / 10672 | Salsa 5, level 0, Guacamole 1 |
-| Key to picture, ms | broadband | **9.77** / 35.6 | **40** / 56.7 | **39.3** / 55.2 | Salsa 17, level 1, Guacamole 0 |
-| Bandwidth down, idle, kbit/s | broadband | **0.805** / 3.61 | **0.944** / 1.88 | **1.08** / 1.93 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, typing, kbit/s | broadband | **15.3** / 32.7 | **35.4** / 42.4 | **28.1** / 35.3 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, scrolling text, kbit/s | broadband | **53.9** / 125 | **275** / 1621 | **94** / 931 | Salsa 6, level 0, Guacamole 0 |
-| Bandwidth down, a window dragged, kbit/s | broadband | – | **176** / 660 | 444 / 452 | Salsa 3, level 1, Guacamole 0 |
-| Bandwidth down, video in a window, kbit/s | broadband | – | **2019** / 15240 | **648** / 12011 | Salsa 4, level 0, Guacamole 0 |
-| Motion: distinct frames shown, fps | broadband | – | 30 / 30 | 25 / 25 | Salsa 6, level 6, Guacamole 0 |
-| Motion: age of the frame shown, less the target's own delay, ms | broadband | – | **49** / 66 | **37** / 75 | Salsa 12, level 0, Guacamole 0 |
-| Settled picture against the target's, PSNR, dB | constrained | – | **60.7** / 56.8 | **60.7** / 52.7 | Salsa 4, level 0, Guacamole 0 |
-| Time to sharp (45 dB) after motion stops, ms | constrained | – | 1296 / **1087** | **1784** / 2534 | Salsa 1, level 0, Guacamole 1 |
-| Back after a 5 s outage, ms | broadband | – | **706** / 3556 | – | Salsa 1, level 0, Guacamole 0 |
-| Back after a 20 s outage, ms | broadband | **13650** / 17593 | **12766** / 17384 | – | Salsa 2, level 0, Guacamole 0 |
-| Server: memory, one session open, MB | lan | **92.4** / 310 | **159** / 297 | **129** / 312 | Salsa 3, level 0, Guacamole 0 |
-| Server CPU, video in a window, % of a core | broadband | – | **32** / 66.1 | **16.4** / 60.4 | Salsa 4, level 0, Guacamole 0 |
-| Browser CPU, video in a window, % of a core | broadband | – | **43.5** / 61.2 | **34** / 46.8 | Salsa 4, level 0, Guacamole 0 |
-| Web client's code as sent (JS, WASM, CSS), kB | lan | **299** / 1398 | **276** / 1398 | **277** / 1398 | Salsa 6, level 0, Guacamole 0 |
-| Server: start to first HTTPS 200, ms | lan | **20** / 2643 |  |  | Salsa 1, level 0, Guacamole 0 |
-| Server: installed size, MB | lan | **221** / 924 |  |  | Salsa 1, level 0, Guacamole 0 |
-
-**Salsa leads 205, level 16, Guacamole leads 2, of 223 rows.** Every row, every profile, and each row where Guacamole leads: [docs/reports/bench.md](docs/reports/bench.md).
-
-The same scene in both, recorded one after the other on the same link and shown side by side at its true speed, Salsa on the left (each picture links to the whole video; the other profiles are in the report):
-
-**`lan`**
-
-[![Salsa and Guacamole side by side on a VNC desktop, lan profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-lan.webm)
-
-**`mobile`**
-
-[![Salsa and Guacamole side by side on a VNC desktop, mobile profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-mobile.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-mobile.webm)
-
-**`constrained`**
-
-[![Salsa and Guacamole side by side on a VNC desktop, constrained profile](https://github.com/merameclabs/salsa/raw/bench-media/vnc-constrained.webp)](https://github.com/merameclabs/salsa/raw/bench-media/vnc-constrained.webm)
-<!-- bench:end -->
-
-## Quick start
-
-On a Linux machine with [Docker Engine](https://docs.docker.com/engine/install/), arm64 or amd64
-(with AVX2: Intel Haswell, AMD Excavator or newer):
-
-```sh
-docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
-docker run -d --name salsa --restart unless-stopped \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --security-opt seccomp=salsa-seccomp.json \
-  -p 127.0.0.1:8443:8443 -p 127.0.0.1:8443:8443/udp \
-  -v salsa:/var/lib/salsa merameclabs/salsa
-timeout 10 docker logs -f salsa 2>&1 | grep -m 1 'first run: open'
-```
-
-The first line writes the image's seccomp profile, which keeps all of Salsa's sandbox in the
-container; the second starts Salsa on `http://localhost:8443`, with its state in the volume
-`salsa`, a read-only root, no capability and no new privileges; the last waits for the first-run
-link, which Salsa writes within a second, and prints it.
-
-There is no certificate to trust: Salsa serves plain HTTP to this machine alone, and browsers let
-passkeys work on `http://localhost`. With the browser on another computer, reach Salsa through
-SSH from there, `HOST` being this machine's address, and open the links there as they are:
-
-```sh
-ssh -N -L 8443:127.0.0.1:8443 HOST
-```
-
-1. **Make the first admin.** Open the first-run link, type your email and name, and click Make the
-   admin with a passkey.
-2. **Add a first connection.** Connections, then Add a connection. For this machine's own SSH
-   server: Name `this-machine`, Host `172.17.0.1` (this machine, as the container reaches it on
-   Docker's default network), Port `22`, your User on this machine, the Host key pin (the `SHA256:…`
-   that `ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -` prints here), and Roles `admin`.
-   Beside Password secret, click New secret, type your password on this machine as its Value, and
-   Save it. Then Save the target. (For another machine: its address, and the pin `ssh-keyscan -t
-   ed25519 HOST | ssh-keygen -lf -` prints.)
-3. **Open it.** Targets, then `this-machine`: its terminal, in the browser.
-
-To remove it all: `docker rm -f salsa`, then `docker volume rm salsa`. [Salsa in a
-container](docs/guides/operator.md#salsa-in-a-container) has the rest: another port, a server for
-others with a name and a certificate, Docker Compose, updating, and several containers as one
-instance.
-
-### Without Docker: the release binary
-
-On a Linux machine, aarch64 or x86_64 with AVX2, with glibc 2.39 or newer (Ubuntu 24.04, Debian 13,
-Fedora 40 and later), and curl, tar and sha256sum:
-
-```sh
-curl -fsSL https://github.com/merameclabs/salsa/releases/latest/download/quick-start.sh | sh
-```
-
-It installs Salsa in `~/.salsa` (asking for sudo once on Ubuntu, for AppArmor), starts it on
-`http://localhost:8443` until Ctrl-C, and prints the first-run link and what to type in step 2:
-Host `127.0.0.1`, your user and the pin. Then the steps above are the same, and so is the tunnel
-from another computer (the command prints `HOST` with your user).
-
-<details>
-<summary>Updating, sharing the machine, and removing it</summary>
-
-Run it again to update and start Salsa, once it has stopped (a run while it runs leaves it alone,
-and says so): what it made is kept. On Ubuntu, the AppArmor profile lets whatever is at
-`~/.salsa/bin/salsa` use user namespaces, which Ubuntu otherwise keeps from programs you run: on a
-machine you share, install Salsa as [the operator's guide](docs/guides/operator.md#the-release-binary)
-says.
-
-To remove it all: stop it, `rm -rf ~/.salsa`, and on Ubuntu `sudo apparmor_parser -R
-/etc/apparmor.d/salsa-quick-start` and `sudo rm` that file.
-
-A browser test follows this command and these steps as they are written here, so they can't go
-stale.
-
-</details>
-
 ## Documentation
 
 The documentation site is <https://merameclabs.github.io/salsa/>. The guides, by who reads them:
@@ -260,14 +303,15 @@ goes through [`VISION.md`](VISION.md)'s major functionality item by item.
 Salsa is young, pre-1.0, and built breadth first. Every item of [`VISION.md`](VISION.md)'s major
 functionality works end to end, thin but real.
 
-- **Releases** are development builds, numbered `0.2.0-dev.N`. Until 1.0 the REST API, the
-  configuration file and the stored state can change between them, and no upgrade path is
-  promised: read a release's notes before you move to it.
+- **Releases** will be development builds, numbered `0.2.0-dev.N`; the first is not out yet.
+  Until 1.0 the REST API, the configuration file and the stored state can change between them, and
+  no upgrade path is promised: read a release's notes before you move to it.
 - **Platforms:** the server runs on Linux, arm64 or amd64 (with AVX2), as a container or as a
   binary for glibc 2.39 or newer. The app runs in a current Chrome, Edge or Firefox, or Safari 26;
   [the browser matrix](docs/reports/browser-matrix.md) says what has been tried in which browser.
-- [The parity table](docs/guacamole-parity.md) says, row by row, what Salsa has, what is planned,
-  and what is not planned.
+- **Against Guacamole:** [the benchmark](docs/reports/bench.md) has every number, the ones Salsa
+  loses too, and [the parity table](docs/guacamole-parity.md) says, row by row, what Salsa has,
+  what is planned, and what is not planned.
 - [The quick start's report](docs/reports/quick-start.md) times the quick start on a fresh
   machine: the first-run link 1 s after the command started, and a command run in a terminal 77 s
   after it.

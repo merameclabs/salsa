@@ -119,6 +119,55 @@ export function keyLatency(frames, t0, region, decode) {
   return null;
 }
 
+// --- A line typed without a pause (video.mjs) --------------------------------------------------------
+
+/**
+ * How far right the typed line reaches in a picture: the rightmost column of `region` at which
+ * `img` differs from `before` (the picture before the first key), or null when nothing does.
+ * Every pixel of the region's rows is read: a glyph's last stroke can be one column.
+ */
+export function typedEdge(img, before, region) {
+  const x0 = Math.max(0, Math.floor(region.x));
+  const y0 = Math.max(0, Math.floor(region.y));
+  const x1 = Math.min(img.width, Math.floor(region.x + region.width));
+  const y1 = Math.min(img.height, Math.floor(region.y + region.height));
+  for (let x = x1 - 1; x >= x0; x--) {
+    for (let y = y0; y < y1; y++) if (!same(img, before, (y * img.width + x) * 4)) return x;
+  }
+  return null;
+}
+
+/**
+ * How long each key of a line typed without a pause took to show: `edges` are {t, x} in time
+ * order (`typedEdge` of each frame, recorded until the whole line showed), `keys` the times the
+ * keys were sent. A terminal's characters are one width, so the line is as many characters
+ * short of whole as its edge is cell widths left of the furthest it ever reached; the cell's
+ * width is the median step of the edge. Counting back from the whole line, a cursor of any
+ * shape counts the same, and one that is gone once the typing has stopped (it blinks, or the
+ * product hides it) is not missed. A key's time is that of the first frame that shows it and
+ * every key before it, less the key's own; null for a key no frame shows.
+ */
+export function typedLatencies(edges, keys) {
+  const seen = edges.filter((e) => e.x !== null);
+  if (seen.length === 0) return keys.map(() => null);
+  const steps = [];
+  let reach = seen[0].x;
+  for (const e of seen) {
+    if (e.x > reach + 2) steps.push(e.x - reach);
+    reach = Math.max(reach, e.x);
+  }
+  const end = reach;
+  steps.sort((a, b) => a - b);
+  const cell = steps.length ? steps[steps.length >> 1] : end + 1;
+  let shown = 0;
+  const first = keys.map(() => null);
+  for (const e of seen) {
+    const n = Math.min(keys.length, Math.max(0, keys.length - Math.round((end - e.x) / cell)));
+    for (; shown < n; shown++) first[shown] = e.t;
+  }
+  return keys.map((t, i) => (first[i] === null ? null : Math.max(0, first[i] - t)));
+}
+
 /**
  * What a region shows, for telling a real picture from an empty one: `content`, the share of its
  * points that aren't its background (its commonest colour), and `colours`, how many colours it

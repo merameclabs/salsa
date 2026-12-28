@@ -368,6 +368,30 @@ class Motion(unittest.TestCase):
         self.assertIsNone(motion.read_code(bytes([255]) * (600 * 60 * 3), 600, 60, 5))
         self.assertEqual(len(motion.body(motion.texture(), 7)), 480 * 320 * 3)
 
+    def test_the_motion_scene_says_its_time_to_a_person_too(self):
+        import motion
+        self.assertEqual([motion.stopwatch_text(ms) for ms in (-5, 0, 9, 10, 7430, 99999, 100000)],
+                         ["00.00", "00.00", "00.00", "00.01", "07.43", "99.99", "00.00"])
+        glyphs = {c: motion.glyph(c) for c in "0123456789."}
+        # Every digit is its own picture, DIGIT's size; an 8 lights more than a 1.
+        self.assertEqual(len({b"".join(glyphs[c]) for c in "0123456789"}), 10)
+        lit = lambda c: b"".join(glyphs[c]).count(bytes(motion.LIGHT))  # noqa: E731
+        self.assertGreater(lit("8"), lit("0"))
+        self.assertGreater(lit("0"), lit("1"))
+        rows = motion.panel_rows(glyphs, "07.43")
+        self.assertEqual((len(rows), {len(r) for r in rows}), (motion.PANEL["height"], {motion.PANEL["width"] * 3}))
+        # The block is as far across its track as the time is through the period.
+        width, block = motion.WIDTH, motion.SWEEP["block"]
+        at = lambda ms: motion.sweep_row(ms).index(bytes(motion.LIGHT)) // 3  # noqa: E731
+        self.assertEqual((at(0), at(750), at(1500), at(2250)), (0, (width - block) // 2, 0, (width - block) // 2))
+        self.assertEqual(len(motion.sweep_row(1499)), width * 3)
+        # With them the picture is the same size, the strip's blocks are where they were, and
+        # two moments a hundredth apart are two pictures.
+        a, b = (motion.body(motion.texture(), 7, glyphs, ms) for ms in (7430, 7440))
+        self.assertEqual(len(a), 480 * 320 * 3)
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(a, motion.body(motion.texture(), 7))
+
     def test_a_frames_age_wraps_with_the_code(self):
         import motion
         self.assertEqual(motion.age(1000, 900), 100)
@@ -386,6 +410,8 @@ class Motion(unittest.TestCase):
         sh = configs.motion_sh("/bin/python3", "/bin/ffplay", "/repo/bench/motion.py")
         for part in ("/bin/python3 -I /repo/bench/motion.py | ", "-video_size 480x360", "-framerate 30", "-left 400 -top 220", "-noborder"):
             self.assertIn(part, sh)
+        # The scene's stopwatch is given its zero when whoever starts the scene knows it.
+        self.assertIn("/repo/bench/motion.py --zero 1700000000123 | ", configs.motion_sh("/bin/python3", "/bin/ffplay", "/repo/bench/motion.py", 1700000000123.4))
 
 
 class Namespaces(unittest.TestCase):

@@ -16,8 +16,8 @@ beside this file says what it is; this is the tool.
                       [--products salsa] [--out FILE]
         measures both products and writes one results file; --quick is two profiles and fewer of
         everything; --indicators, one part of the run alone
-    bench/run video [--profiles a,b] [--protocols vnc] [--more] [--out DIR]
-        records the same scene in each product on each profile and makes them one video, side by side
+    bench/run video [--profiles a,b] [--protocols vnc] [--clips motion,typing,open] [--more] [--out DIR]
+        records short clips of the same thing in each product and makes each pair one video, side by side
     bench/run report [RESULTS] [--readme]   a results file as tables; --readme rewrites the docs' blocks from it
     bench/run scene vnc|rdp type|scroll|text|video   a desktop's scene, started afresh
     bench/run exec [--browser] [--root] -- CMD…   runs CMD in the products' (or the browser's) namespace
@@ -862,9 +862,12 @@ def scene(st: dict, desktop: str, mode: str) -> dict:
         argv = configs.terminal_argv(mode, st["settings"]["screen"], str(text))
         run("terminal", [which(argv[0]), *argv[1:]])
     elif mode in ("video", "video-over"):
-        run("motion", [which("bash"), "-c", configs.motion_sh(sys.executable, which("ffplay"), str(HERE / "motion.py"))])
+        # The scene's stopwatch counts from here: whoever asked for the scene knows its zero.
+        zero = time.time() * 1000
+        run("motion", [which("bash"), "-c", configs.motion_sh(sys.executable, which("ffplay"), str(HERE / "motion.py"), zero)])
         if mode == "video-over":
             terminal_active(st, desktop)
+        return {"t": time.time() * 1000, "zero": zero}
     # The motion's end is when its window was told to go: the screen is without it within
     # 25 ms of that (captured every 20 ms, on both desktops).
     return {"t": stopped if mode == "video-stop" and stopped else time.time() * 1000}
@@ -1422,41 +1425,47 @@ def compose_videos(work: Path, out_dir: Path, keep_frames: bool) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     index = {"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "salsa": meta["salsa"], "guacamole": meta["guacamole"],
              "browser": recorded.get("browser", {}), "videos": []}
-    by = {(t["profile"], t["protocol"], t["product"]): t for t in recorded.get("takes", [])}
-    for profile, protocol in takes:
-        pair = [by.get((profile, protocol, product)) for product in ("salsa", "guacamole")]
+    by = {(t["clip"], t["protocol"], t["profile"], t["product"]): t for t in recorded.get("takes", [])}
+    for clip, protocol, profile in takes:
+        pair = [by.get((clip, protocol, profile, product)) for product in ("salsa", "guacamole")]
         if None in pair:
-            log(f"{protocol} on {profile}: not recorded for both; no video")
+            log(f"{clip}, {protocol} on {profile}: not recorded for both; no video")
             continue
         lead, seconds = pair[0]["lead_ms"] / 1000, (pair[0]["lead_ms"] + pair[0]["end_ms"]) / 1000
         lists = []
         for take in pair:
-            entries = compose.frame_list(take["frames"], take["t0"] - take["lead_ms"], take["t0"] + take["end_ms"])
+            # Each recording from its own zero: the two are side by side at the same moment of
+            # the clip, whenever each was made.
+            entries = compose.frame_list(take["frames"], take["zero"] - take["lead_ms"], take["zero"] + take["end_ms"])
             path = Path(take["dir"]) / "list.txt"
             write(path, compose.concat_text(entries))
             lists.append(str(path))
+        stem = f"{clip}-{protocol}-{profile}"
         texts = {}
-        for key, text in compose.header_texts(protocol, profiles[profile].as_dict(), *meta["names"]).items():
-            texts[key] = str(work / f"{protocol}-{profile}-{key}.txt")
+        for key, text in compose.header_texts(clip, protocol, profiles[profile].as_dict(), *meta["names"]).items():
+            texts[key] = str(work / f"{stem}-{key}.txt")
             write(Path(texts[key]), text)
-        files = compose.media_names(protocol, profile)
+        files = compose.media_names(clip, protocol, profile)
         video = out_dir / files["video"]
-        run_ok([ffmpeg, *compose.video_args((lists[0], lists[1]), (pair[0]["crop"], pair[1]["crop"]), texts, lead, seconds, str(video))])
+        run_ok([ffmpeg, *compose.video_args((lists[0], lists[1]), (pair[0]["crop"], pair[1]["crop"]), texts,
+                                            (compose.captions(pair[0]), compose.captions(pair[1])), lead, seconds, str(video),
+                                            clock=clip == "motion")])
         inline = out_dir / files["inline"]
         for fps, quality in compose.INLINE_TRIES:
             run_ok([ffmpeg, *compose.inline_args(str(video), fps, quality, str(inline))])
             if inline.stat().st_size <= compose.INLINE_BYTES:
                 break
-        kind = "desktop" if protocol in ("vnc", "rdp") else "terminal"
-        run_ok([ffmpeg, *compose.sheet_args(str(video), [t for t in compose.SHEET[kind] if t + lead < seconds], lead, str(out_dir / files["sheet"]))])
-        entry = {"profile": profile, "protocol": protocol, "seconds": seconds, **files,
+        run_ok([ffmpeg, *compose.sheet_args(str(video), [t for t in compose.SHEET[clip] if t + lead < seconds], lead, str(out_dir / files["sheet"]))])
+        entry = {"clip": clip, "profile": profile, "protocol": protocol, "seconds": seconds, **files,
                  "bytes": {k: (out_dir / v).stat().st_size for k, v in files.items()},
                  "inline_fps": fps, "pictures": {t["product"]: len(t["frames"]) for t in pair},
+                 "said": {t["product"]: compose.said(t) for t in pair},
                  "salsa": {"transport": pair[0]["transport"], "egress": pair[0]["egress"],
                            "codecs": meta.get("codecs", {}).get(pair[0].get("session") or "", [])},
                  "failed": {t["product"]: t["failed"] for t in pair if t.get("failed")}}
         index["videos"].append(entry)
-        log(f"{protocol} on {profile}: {files['video']} {entry['bytes']['video'] / 1e6:.1f} MB, {files['inline']} {entry['bytes']['inline'] / 1e6:.1f} MB"
+        log(f"{clip}, {protocol} on {profile}: {files['video']} {entry['bytes']['video'] / 1e6:.1f} MB, {files['inline']} "
+            f"{entry['bytes']['inline'] / 1e6:.1f} MB at {fps} fps; {json.dumps(entry['said'])}"
             f"{', ' + str(entry['failed']) if entry['failed'] else ''}")
     write(out_dir / "media.json", json.dumps(index, indent=1) + "\n")
     if not keep_frames:
@@ -1466,6 +1475,7 @@ def compose_videos(work: Path, out_dir: Path, keep_frames: bool) -> int:
 
 
 def cmd_video(args) -> int:
+    import compose
     if args.compose:
         # A recording made before, composed again: no bench is needed for it.
         work = Path(args.compose).resolve()
@@ -1476,21 +1486,21 @@ def cmd_video(args) -> int:
     names = args.profiles.split(",") if args.profiles else list(profiles)
     for name in names:
         get_profile(name)
-    protocols = args.protocols.split(",") if args.protocols else ["vnc"]
-    if any(p not in configs.PROTOCOLS for p in protocols):
+    protocols = args.protocols.split(",") if args.protocols else None
+    if any(p not in configs.PROTOCOLS for p in protocols or []):
         raise Failed(f"--protocols: {', '.join(configs.PROTOCOLS)}")
-    # A desktop on every profile named; with --more, the other two protocols on three of them.
-    takes = [(profile, protocol) for protocol in protocols for profile in names]
-    if args.more:
-        takes += [(profile, protocol) for protocol in configs.PROTOCOLS if protocol not in protocols
-                  for profile in ("lan", "mobile", "constrained") if profile in names]
+    clips = args.clips.split(",") if args.clips else None
+    if any(c not in compose.CLIPS for c in clips or []):
+        raise Failed(f"--clips: {', '.join(compose.CLIPS)}")
+    takes = compose.takes(names, protocols, clips, args.more)
+    if not takes:
+        raise Failed("no clip of the plan (compose.py, PLAN and MORE) is on those profiles, protocols and clips")
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     work = Path(lay["state"]) / "video" / stamp
     work.mkdir(parents=True)
     out_dir = Path(args.out).resolve() if args.out else work / "media"
     cfg = rig_config(st, args, work)
-    cfg.update(takes=takes, out=str(work / "takes.json"),
-               terminal=dict(zip(("x", "y"), (int(v) for v in configs.TERMINAL_GEOMETRY.split("+")[1:]))))
+    cfg.update(takes=takes, out=str(work / "takes.json"), motion=configs.MOTION)
     write(work / "config.json", json.dumps(cfg, indent=1), 0o600)
     env = browser_env(st)
     node = subprocess.Popen(Net(st).browser([which("node"), str(HERE / "video.mjs"), str(work / "config.json")], env=env),
@@ -1582,7 +1592,8 @@ def main() -> int:
     p = add("video", cmd_video)
     p.add_argument("--profiles", default=None, help="the profiles to record on, with commas [all]")
     p.add_argument("--protocols", default=None, help="what to record on every profile named [vnc]")
-    p.add_argument("--more", action="store_true", help="also the other protocols, on lan, mobile and constrained")
+    p.add_argument("--clips", default=None, help="only these clips of the plan: motion, typing, open")
+    p.add_argument("--more", action="store_true", help="the plan's other clips too (compose.py, MORE)")
     p.add_argument("--out", default=None, help="where the videos go [STATE/video/TIME/media]")
     p.add_argument("--keep-frames", action="store_true", help="keep each recording's pictures")
     p.add_argument("--compose", default=None, metavar="DIR", help="compose again a recording kept with --keep-frames (STATE/video/TIME); records nothing")

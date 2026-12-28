@@ -2,7 +2,7 @@
 // `node --test bench/frames.test.mjs` (the check bench.frames).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changed, content, dominant, firstPicture, keyLatency, pictureStats, realPicture, samples } from './frames.mjs';
+import { changed, content, dominant, firstPicture, keyLatency, pictureStats, realPicture, samples, typedEdge, typedLatencies } from './frames.mjs';
 
 const W = 64;
 const H = 40;
@@ -237,4 +237,29 @@ test('sharp from is the first picture from which every one is at the mark, the l
   assert.equal(sharpFrom(at(20, 31, 31), 0, 45), null);
   assert.equal(sharpFrom(at(20, 52, 52, 31), 0, 45), null);
   assert.equal(sharpFrom([], 0, 45), null);
+});
+
+test('a line typed without a pause: each key is timed to the frame that first shows it', () => {
+  // Characters 4 wide, the first at x = 8; the cursor is a block one cell past the last.
+  const line = (n) => picture(BLACK, [[8, 10, 4 * n, 6, WHITE], [8 + 4 * n, 10, 4, 6, GREY]]);
+  const before = line(0);
+  assert.equal(typedEdge(before, before, REGION), null);
+  assert.equal(typedEdge(line(1), before, REGION), 15);
+  assert.equal(typedEdge(line(3), before, REGION), 23);
+  // Five keys, 100 ms apart from t = 1000. The page shows one 30 ms after its key, then
+  // nothing until the third and fourth come together, then the last.
+  const keys = [1000, 1100, 1200, 1300, 1400];
+  const shown = [[900, 0], [1030, 1], [1130, 2], [1330, 4], [1350, 4], [1440, 5]];
+  const edges = shown.map(([t, n]) => ({ t, x: typedEdge(line(n), before, REGION) }));
+  assert.deepEqual(typedLatencies(edges, keys), [30, 30, 130, 30, 40]);
+  // A cursor that isn't drawn changes nothing: the count is back from the settled line.
+  const bare = (n) => picture(BLACK, [[8, 10, 4 * n, 6, WHITE]]);
+  const plain = shown.map(([t, n]) => ({ t, x: typedEdge(bare(n), bare(0), REGION) }));
+  assert.deepEqual(typedLatencies(plain, keys), [30, 30, 130, 30, 40]);
+  // Nor does a cursor that is gone in the last pictures: the count is back from the furthest
+  // the line reached.
+  const gone = [...edges, { t: 2000, x: typedEdge(bare(5), before, REGION) }];
+  assert.deepEqual(typedLatencies(gone, keys), [30, 30, 130, 30, 40]);
+  // A page that never showed anything has no times.
+  assert.deepEqual(typedLatencies([{ t: 1, x: null }], [0]), [null]);
 });
