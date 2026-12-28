@@ -121,7 +121,7 @@ needs it:
   2% of room or more to under it, with the bytes it uses. The change makes the room, or records
   who will: a line `#ISSUE makes-room: KEY` in `web/bundle-room.txt` answers for that budget. A
   budget that was NEAR on main already isn't the change's, and passes.
-- **`53.bundle.once`** (gate 53's `checks/bundle-once.sh`) fails the change that puts a module of
+- **`53.bundle.once`** (`checks/53-the-app-shell-design-system/bundle-once.sh`) fails the change that puts a module of
   over 0.5 kB in two of the app's chunks, naming it and the chunks. A module that has to stay in
   two is named in the script, with the reason.
 - `checks/bundle-room/` holds both tools' tests. The limits are in gate 53's `metric bundle`

@@ -36,8 +36,5 @@ __pycache__/
 /site/.vitepress/cache/
 /site/.vitepress/.temp/
 
-# A private lab's tooling, kept out of the repository.
-/tools/lab/
-
 # The benchmark's state (bench/)
 /.bench/

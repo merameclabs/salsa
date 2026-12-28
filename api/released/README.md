@@ -21,7 +21,8 @@ It prints every difference, and what the version has to be. Then one of:
   - the packages': `version` in `web/packages/client/package.json` and
     `web/packages/elements/package.json`, the same in both; `@salsa/elements`' dependency on
     `@salsa/client`; `web/package.json`'s two dependencies, then `npm --prefix web install
-    --package-lock-only --ignore-scripts --offline`; `VERSION` in phase 52's `checks/packages.py`;
+    --package-lock-only --ignore-scripts --offline`; `VERSION` in
+    `checks/52-embeddable-viewer-the-client-library/packages.py`;
     and the reports' first lines, `npm --prefix web run api`;
   - the API's: `info.version` in `api/openapi.json`, then `just sdk-gen`, which writes it as
     `@salsa/api`'s too (its `package.json`, `web/package.json`'s dependency and the lock's two
