@@ -55,6 +55,11 @@ async fn node(dir: &std::path::Path, i: usize) -> AppState {
 
 /// [`node`], with `toml` added to its config.
 async fn node_with(dir: &std::path::Path, i: usize, toml: &str) -> AppState {
+    node_serving(dir, i, toml, false).await
+}
+
+/// [`node_with`]; `quic`: its tickets offer WebTransport.
+async fn node_serving(dir: &std::path::Path, i: usize, toml: &str, quic: bool) -> AppState {
     let store = dir.join("1/state").join(salsa_control::store::DB_FILE);
     let root = dir.join(i.to_string());
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -73,6 +78,9 @@ async fn node_with(dir: &std::path::Path, i: usize, toml: &str) -> AppState {
     let keys = crate::keys::in_process_at(&root.join("keys-dir")).await;
     let mut state = crate::test_state_with(config, supervisor, keys).await;
     state.relay = Arc::new(Relay::new(Some(Arc::new(Nodes(state.db.clone())))).unwrap());
+    if quic {
+        state.webtransport = Some(webtransport(&state));
+    }
     let edge = Edge::with_state(state.clone(), listener, None)
         .await
         .unwrap();
@@ -689,6 +697,65 @@ async fn a_ticket_to_an_agent_s_session_elsewhere_offers_no_webtransport() {
             .await
             .is_object()
     );
+}
+
+/// A page's launch that joins or resumes a session another node holds is carried to that node,
+/// as pages send it: with the page's key, redeemed in the same request. Its ticket offers no
+/// WebTransport unless that node has its own URL: on the instance's it could reach any node.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_launch_with_the_page_s_key_is_carried_to_the_session_s_node() {
+    use salsa_control::audit::Event;
+    let session = "s-0123456789abcdef01234567";
+    let jwk = || {
+        use salsa_control::oauth::client::ClientKey;
+        let key = ClientKey::from_pkcs8(&ClientKey::generate_pkcs8()).unwrap();
+        key.jwk().to_value()
+    };
+    for own in ["", "[node]\nurl = \"https://n1.salsa.example:8443\"\n"] {
+        let dir = tempfile::tempdir().unwrap();
+        let n1 = node_serving(dir.path(), 1, own, true).await;
+        let n2 = node_serving(dir.path(), 2, "", true).await;
+        let _hub = crate::hub::Hub::register_live(&n1.sessions, session, "dev", "hello", 1, vec![]);
+        n1.db
+            .run(move |s| {
+                s.audit_append(
+                    "dev",
+                    session,
+                    &Event::SessionOpened {
+                        kind: "terminal",
+                        target: "hello".into(),
+                        ssh_user: String::new(),
+                        handle: None,
+                        user: None,
+                    },
+                    1,
+                )
+            })
+            .await
+            .unwrap();
+        for body in [
+            serde_json::json!({"join": session}),
+            serde_json::json!({"join": session, "jwk": jwk()}),
+            serde_json::json!({"resume": session, "viewer": "v-1", "jwk": jwk()}),
+        ] {
+            let keyed = body.get("jwk").is_some();
+            for n in [&n1, &n2] {
+                let (_, before) = n.relay.carried();
+                let (status, answer) =
+                    dev_call(n, "POST", "/api/v1/launches", Some(body.clone())).await;
+                assert!(status.is_success(), "{body}: {status} {answer}");
+                let (_, after) = n.relay.carried();
+                let from_afar = n.identity.name == "n2";
+                assert_eq!(after - before, u64::from(from_afar), "{body}");
+                let ticket = &answer["ticket"];
+                assert_eq!(ticket.is_object(), keyed, "{answer}");
+                if keyed {
+                    let offered = ticket["webtransport"].is_object();
+                    assert_eq!(offered, !from_afar || !own.is_empty(), "{ticket}");
+                }
+            }
+        }
+    }
 }
 
 /// A ticket to a session on a node with its own URL names that URL, with the

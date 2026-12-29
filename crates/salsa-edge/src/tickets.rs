@@ -29,10 +29,17 @@ mod tests;
 pub const MAX_BODY: usize = 4096;
 
 /// A launch body's attachment: exactly one of its three forms, each value 1–128 bytes. A join's
-/// `unlisted` (invisible monitoring) isn't part of it: [`may_watch_unlisted`] decides it.
+/// `unlisted` (invisible monitoring) isn't part of it: [`may_watch_unlisted`] decides it. Nor is
+/// the page's `jwk`, which says who redeems the launch: a body with either names the same session,
+/// and the relay reads it here to find that session's node.
 pub(crate) fn attachment(fields: &Map<String, Value>) -> Option<Attachment> {
     let name = |member: &str| name_in(fields, member);
-    match fields.len() - usize::from(fields.contains_key("unlisted")) {
+    let beside = ["unlisted", "jwk"];
+    match fields
+        .keys()
+        .filter(|k| !beside.contains(&k.as_str()))
+        .count()
+    {
         1 if fields.contains_key("target") => Some(Attachment::Open {
             target: name("target")?,
         }),

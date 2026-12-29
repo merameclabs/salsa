@@ -1333,6 +1333,12 @@ async fn launch_create(
         let authority = crate::mcp::apps::authority(state, headers);
         let url = format!("{}://{authority}/swp", state.ws_scheme());
         crate::tickets::route(state, &launch.attachment, &mut ticket, true, Some(url)).await;
+        // A launch another node carried here, for this node's session: its page goes back to the
+        // instance's address, where WebTransport may reach any node, so it connects over WSS,
+        // which the relay carries. This node's own URL is reached directly, and keeps it.
+        if crate::relay::relayed(headers) && ticket["fallback_url"].is_null() {
+            ticket["webtransport"] = Value::Null;
+        }
         answer["ticket"] = ticket;
     }
     Ok(answer)
