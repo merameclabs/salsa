@@ -40,6 +40,31 @@ test("every message's placeholders are filled, and plurals follow Intl.PluralRul
   assert.ok(has('error.store_away') && !t('error.store_away').includes('store_away'));
 });
 
+// The app's build hands most numbered messages their params by position, and names their
+// placeholders by their places (web/scripts/catalogue-split.ts): `t()` fills either.
+test('t() fills placeholders named by their places from one param alone, or a list', () => {
+  const catalogue = en as unknown as Record<string, string | { one: string; other: string }>;
+  const key = (n: number) => n as unknown as MessageKey;
+  const by = (params: unknown) => params as Parameters<typeof t>[1];
+  catalogue[9001] = 'Removed {0}.';
+  catalogue[9002] = 'Moved {1} to {0}.';
+  catalogue[9003] = { one: '{0} job of {1}', other: '{0} jobs of {1}' };
+  catalogue[9004] = { one: '{0} job', other: '{0} jobs' };
+  try {
+    assert.equal(t(key(9001), by('web-1')), 'Removed web-1.');
+    assert.equal(t(key(9001), by(0)), 'Removed 0.');
+    assert.equal(t(key(9002), by(['prod', 'web-1'])), 'Moved web-1 to prod.');
+    assert.equal(t(key(9003), by([1, 'ada'])), '1 job of ada');
+    assert.equal(t(key(9003), by([3, 'ada'])), '3 jobs of ada');
+    assert.equal(t(key(9004), by(1)), '1 job');
+    assert.equal(t(key(9004), by(0)), '0 jobs');
+    assert.throws(() => t(key(9002), by(['prod'])), /needs the param 1/);
+    assert.throws(() => t(key(9003), by(['ada', 2])), /is a plural: it needs a count/);
+  } finally {
+    for (const n of [9001, 9002, 9003, 9004]) delete catalogue[n];
+  }
+});
+
 // The admin's pages that set connections up (Connections, its form and
 // its New secret dialog, Roles) call them connections throughout; a person's pages call the same
 // thing a target. The Targets page is named by its name.

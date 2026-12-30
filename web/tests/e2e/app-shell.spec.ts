@@ -237,3 +237,19 @@ test('the app shows its loading and error states, and retries @app', async ({ pa
   await page.getByTestId('salsa-targets-retry').click();
   await expect(page.getByTestId('salsa-target-dev-ssh')).toBeVisible();
 });
+
+test('a page open while Salsa was updated says so where a view is gone, and Retry loads the new page @app', async ({ page }) => {
+  await page.goto(appUrl(''));
+  await expect(page.getByTestId('app-home')).toBeVisible();
+  // The next version's server: it answers, and has none of this page's chunks.
+  await page.route('**/app/assets/*', (route) => route.fulfill({ status: 404, body: 'not found' }));
+  await page.getByTestId('app-nav-users').click();
+  const error = page.getByTestId('app-error');
+  await expect(error).toContainText('Salsa may have been updated since you opened it');
+  await page.unroute('**/app/assets/*');
+  const loaded = page.waitForEvent('load');
+  await page.getByTestId('app-error-retry').click();
+  await loaded;
+  await expect(page.locator('main h1')).toHaveText('Users');
+  await expect(error).toHaveCount(0);
+});

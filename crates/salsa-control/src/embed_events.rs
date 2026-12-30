@@ -8,7 +8,8 @@
 //!   never finds a lower one later. A store's first is one above the `base` its first writer
 //!   gives (the edge's clock, in microseconds): above every `seq` a server gave before its events
 //!   were the store's, as each of its starts' were above the one before.
-//! - **Kept:** each owner's newest [`KEEP`]. The mark `dropped:OWNER` is the newest of the owner's
+//! - **Kept:** each owner's newest [`KEEP`], and of those the newest that are [`KEEP_BYTES`]
+//!   together: an answer has all of them at once, so their size is what a read holds in memory. The mark `dropped:OWNER` is the newest of the owner's
 //!   dropped for room.
 //! - **Open sessions:** `embed_sessions` has the `session.started` of each of an owner's sessions
 //!   that hasn't ended, by the session, with the node that holds it.
@@ -28,6 +29,9 @@ use crate::store::Store;
 
 /// How many of an owner's events are kept.
 pub const KEEP: usize = 256;
+
+/// How many bytes of an owner's events are kept, their bodies together (the newest one always).
+pub const KEEP_BYTES: usize = 1 << 20;
 
 /// What an event does to its owner's open sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +104,10 @@ pub(crate) fn forget_node_in(tx: &Connection, node: &str) -> Result<usize> {
     Ok(forgotten)
 }
 
+/// An owner's events after a `seq`, each with its own `seq` and its sealed body, and whether some
+/// after it are gone.
+pub type Since = (Vec<(i64, Vec<u8>)>, bool);
+
 impl Store {
     /// This connection's node starts (`base`: the edge's clock in microseconds): its open sessions
     /// are forgotten, and a restart of it, or the store's first start, is the mark `started`.
@@ -126,7 +134,7 @@ impl Store {
     }
 
     /// Writes `events`, in order, each with the next `seq` (the first one above `base` when the
-    /// store has given none), keeping each owner's newest [`KEEP`]: their `seq`s.
+    /// store has given none), keeping each owner's newest ([`KEEP`], [`KEEP_BYTES`]): their `seq`s.
     pub fn embed_events_append(&mut self, events: &[NewEvent<'_>], base: i64) -> Result<Vec<i64>> {
         if events.is_empty() {
             return Ok(Vec::new());
@@ -170,9 +178,12 @@ impl Store {
             // The newest of the owner's that isn't kept, if any.
             let gone: Option<i64> = tx
                 .query_row(
-                    "SELECT seq FROM embed_events WHERE owner = ?1 ORDER BY seq DESC \
-                     LIMIT 1 OFFSET ?2",
-                    params![owner, i64::try_from(KEEP)?],
+                    "SELECT seq FROM (SELECT seq, \
+                     ROW_NUMBER() OVER (ORDER BY seq DESC) AS n, \
+                     SUM(LENGTH(body)) OVER (ORDER BY seq DESC) AS bytes \
+                     FROM embed_events WHERE owner = ?1) AS kept \
+                     WHERE n > ?2 OR (n > 1 AND bytes > ?3) ORDER BY seq DESC LIMIT 1",
+                    params![owner, i64::try_from(KEEP)?, i64::try_from(KEEP_BYTES)?],
                     |r| r.get(0),
                 )
                 .optional()?;
@@ -191,6 +202,36 @@ impl Store {
     /// The newest `seq` given: what a node that waits for another's events looks at.
     pub fn embed_events_last(&self) -> Result<Option<i64>> {
         mark(&self.conn, "last")
+    }
+
+    /// The last `seq` that the webhook `id` was sent, or passed over: `None` before its first.
+    pub fn webhook_cursor(&self, id: &str) -> Result<Option<i64>> {
+        mark(&self.conn, &format!("webhook:{id}"))
+    }
+
+    /// Moves the webhook `id`'s cursor on to `seq`: never back.
+    pub fn webhook_sent(&self, id: &str, seq: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO embed_marks (name, seq) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE \
+             SET seq = excluded.seq WHERE excluded.seq > embed_marks.seq",
+            params![format!("webhook:{id}"), seq],
+        )?;
+        Ok(())
+    }
+
+    /// `owner`'s events after `seq` that are still kept, oldest first, and whether some were
+    /// dropped for room: a webhook's, whose receiver may be away over a restart, which loses it
+    /// none of them (as it loses a follower none that it says it `missed`).
+    pub fn embed_events_since(&self, owner: &str, seq: i64) -> Result<Since> {
+        let events = self
+            .conn
+            .prepare(
+                "SELECT seq, body FROM embed_events WHERE owner = ?1 AND seq > ?2 ORDER BY seq",
+            )?
+            .query_map(params![owner, seq], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<crate::db::Result<Vec<_>>>()?;
+        let dropped = mark(&self.conn, &format!("dropped:{owner}"))?.unwrap_or_default();
+        Ok((events, dropped > seq))
     }
 
     /// `owner`'s events after `after` (all those kept, with none or 0), read as of one moment:
@@ -346,6 +387,43 @@ mod tests {
         // An after from before the store gave its first seq (a server whose events were in its
         // memory) is missed too.
         assert!(one.embed_events_read(A, Some(BASE - 7)).unwrap().missed);
+    }
+
+    /// However large an owner's events are, those kept are at most KEEP_BYTES together, which is
+    /// what a read holds; what was dropped for it is missed, and another owner's stay.
+    #[test]
+    fn an_owners_events_are_bounded_by_their_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut one = node(dir.path(), "n1");
+        one.embed_events_start(BASE).unwrap();
+        one.embed_events_append(&[event(B, "theirs")], BASE)
+            .unwrap();
+        let large = "x".repeat(KEEP_BYTES / 10);
+        let mut first = None;
+        for _ in 0..KEEP / 8 {
+            let seqs = one
+                .embed_events_append(&[event(A, &large), event(A, &large)], BASE)
+                .unwrap();
+            first.get_or_insert(seqs[0]);
+        }
+        let held = |read: &Read| read.events.iter().map(|(_, b)| b.len()).sum::<usize>();
+        let read = one.embed_events_read(A, first).unwrap();
+        assert!(read.missed, "what was dropped is said");
+        assert_eq!(read.events.len(), 10);
+        assert!(held(&read) <= KEEP_BYTES, "{}", held(&read));
+        assert_eq!(read.events.last().unwrap().0, read.after, "the newest stay");
+        let last = read.events[0].0;
+        assert!(!one.embed_events_read(A, Some(last)).unwrap().missed);
+        // One larger than that alone is kept while it is the newest.
+        let huge = "y".repeat(KEEP_BYTES + 1);
+        one.embed_events_append(&[event(A, &huge)], BASE).unwrap();
+        assert_eq!(one.embed_events_read(A, None).unwrap().events.len(), 1);
+        one.embed_events_append(&[event(A, "small")], BASE).unwrap();
+        assert_eq!(
+            bodies(&one.embed_events_read(A, None).unwrap().events),
+            ["small"]
+        );
+        assert_eq!(one.embed_events_read(B, None).unwrap().events.len(), 1);
     }
 
     /// Each owner's newest KEEP are kept; an after below the newest dropped is missed.

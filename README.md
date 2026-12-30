@@ -156,12 +156,25 @@ ssh -N -L 8443:127.0.0.1:8443 HOST
    admin with a passkey.
 2. **Add a first connection.** Connections, then Add a connection. For this machine's own SSH
    server: Name `this-machine`, Host `172.17.0.1` (this machine, as the container reaches it on
-   Docker's default network), Port `22`, your User on this machine, the Host key pin (the `SHA256:…`
-   that `ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -` prints here), and Roles `admin`.
+   Docker's default network), your User on this machine, and the Host key pin (the `SHA256:…`
+   that `ssh-keyscan -t ed25519 localhost | ssh-keygen -lf -` prints here).
    Beside Password secret, click New secret, type your password on this machine as its Value, and
    Save it. Then Save the target. (For another machine: its address, and the pin `ssh-keyscan -t
    ed25519 HOST | ssh-keygen -lf -` prints.)
 3. **Open it.** Targets, then `this-machine`: its terminal, in the browser.
+4. **Set up an LLM provider.** Agents, then LLM providers, then Set up a provider: choose the API
+   (Anthropic, OpenAI or Gemini), paste your API key, and click Set up. Salsa asks the model for a
+   short answer, and says whether it came.
+5. **Give an agent a task.** On Targets, under What should an agent do?, choose `this-machine`, type
+   a task (`Which Linux is this, and how full is its disk?`), and click Start. Open the run
+   to watch it work, answer it, or stop it.
+6. **Or use an agent of your own,** which needs no provider. For Claude Code, `claude mcp add
+   --transport http salsa http://localhost:8443/mcp`, then `/mcp` in it, salsa, and Authenticate;
+   then ask it `How full is the disk of this-machine?`. [Other
+   clients](docs/guides/agents.md#connecting-another-mcp-client) take one step more.
+
+Then a desktop: how to connect [a Windows computer](docs/guides/admin.md#a-windows-computer) and [a
+Linux desktop](docs/guides/admin.md#a-linux-desktop), for you and for agents.
 
 To remove it all: `docker rm -f salsa`, then `docker volume rm salsa`. [Salsa in a
 container](docs/guides/operator.md#salsa-in-a-container) has the rest: another port, a server for
@@ -185,8 +198,13 @@ from another computer (the command prints `HOST` with your user).
 <details>
 <summary>Updating, sharing the machine, and removing it</summary>
 
+To reach it from your other computers and your phone, run it again with a name for it: [From the quick
+start to your other
+computers](docs/guides/operator.md#from-the-quick-start-to-your-other-computers).
+
 Run it again to update and start Salsa, once it has stopped (a run while it runs leaves it alone,
-and says so): what it made is kept. On Ubuntu, the AppArmor profile lets whatever is at
+and says so): what it made is kept. With `SALSA_BACK=on` before `sh`, it goes back to the version the
+last update replaced. On Ubuntu, the AppArmor profile lets whatever is at
 `~/.salsa/bin/salsa` use user namespaces, which Ubuntu otherwise keeps from programs you run: on a
 machine you share, install Salsa as [the operator's guide](docs/guides/operator.md#the-release-binary)
 says.

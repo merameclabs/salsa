@@ -9,6 +9,13 @@ export function when(iso: string): string {
 
 const HOUR = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
+const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
+
+/** The time of day of `iso`, to the second. */
+export function time(iso: string): string {
+  return TIME.format(new Date(iso));
+}
+
 /** `when(iso)` in two parts, its day and its hour ("Nov 29, 2026, " and "2:41 PM"), so that a
  * narrow cell may break it between them and nowhere else; one part where the hour isn't its end. */
 export function whenParts(iso: string): readonly string[] {

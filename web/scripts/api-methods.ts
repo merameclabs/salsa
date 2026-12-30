@@ -18,8 +18,20 @@
 // of app_js_kb and of the entry, gzipped). A method the
 // line can't say fails the build.
 
+//
+// Last, a method's name. A minifier keeps a property's name, and each method's was said where the
+// table defines it and at each of its calls (`api.adminTargetGroupMove(…)`): 0.7 kB of app_js_kb,
+// gzipped. So the build names a method by a letter or two (`shortNames`), in the table and at its
+// calls, when the name is nothing else anywhere in what the build bundles of Salsa's own sources:
+// every place that says it is a call's `x.NAME` (`nameUses`). A name that is anything else there
+// keeps it: a word of a string or of a type, a variable, a key of an object, a property of
+// another class. So does a method the app tells by its name as it runs (app/src/api-by-name.ts,
+// the plugin's `named`). A bundle in which a short method's own name is still a word fails the
+// build: something says it that the build didn't read.
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { Plugin } from 'vite';
+import { parseSync, type Plugin } from 'vite';
 
 /**
  * api.ts without the `Api` methods named in `names`: each one's line of documentation, its
@@ -166,8 +178,9 @@ const CLASS_HEAD = 'export class Api {\n  readonly #transport: Transport;\n\n  c
  * for each, which the class makes its methods from as it loads (`MAKE`): each method's name and
  * signature and the `call(…)` that ends it were most of what was left of the class, gzipped. Throws
  * on a member it can't write as a line: a generator that writes them differently must be looked at.
+ * A method of `short` is named by its short name there.
  */
-export function apiAsTable(code: string): string {
+export function apiAsTable(code: string, short: ReadonlyMap<string, string> = new Map()): string {
   const start = code.indexOf(CLASS_HEAD);
   if (start === -1 || !code.endsWith('}\n')) throw new Error("@salsa/api's api.ts doesn't end with its Api class as the app's build reads it (web/scripts/api-methods.ts)");
   const lines: string[] = [];
@@ -176,11 +189,104 @@ export function apiAsTable(code: string): string {
     METHOD.lastIndex = at;
     const m = METHOD.exec(code);
     if (m === null) break;
-    lines.push(lineOf(m[1]!, paramsOf(m[2]!), m[3]!));
+    const line = lineOf(m[1]!, paramsOf(m[2]!), m[3]!);
+    lines.push(short.has(m[1]!) ? short.get(m[1]!)! + line.slice(m[1]!.length) : line);
     at = METHOD.lastIndex;
   }
   if (code.slice(at) !== '}\n') throw new Error(`@salsa/api's Api has a member the app's build can't read: ${JSON.stringify(code.slice(at, at + 80))} (web/scripts/api-methods.ts)`);
   return `${code.slice(0, start)}const METHODS = ${JSON.stringify(lines.join('|'))};\n\n${CLASS_HEAD}${MAKE}}\n`;
+}
+
+/** The names of the methods of api.ts's `Api`, in its order. */
+export function apiMethodNames(code: string): string[] {
+  const start = code.indexOf(CLASS_HEAD);
+  if (start === -1) throw new Error("@salsa/api's api.ts has no Api class as the app's build reads it (web/scripts/api-methods.ts)");
+  return [...code.slice(start + CLASS_HEAD.length).matchAll(/\n {2}(?:\/\*\*[^\n]*\*\/\n {2})?(\w+)\(/g)].map((m) => m[1]!);
+}
+
+interface Node {
+  readonly type: string;
+  readonly start: number;
+  readonly end: number;
+  readonly [key: string]: unknown;
+}
+
+const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && typeof (v as { type?: unknown }).type === 'string';
+
+/**
+ * Where the module `code` (TypeScript or TSX, `file`) says one of `names`: `calls`, each
+ * property read `x.NAME` (the name's place in the code), and `other`, the names it says any
+ * other way: an identifier of any kind (a variable, a key, a member of a class, a parameter, a
+ * name in a type), or a word of a string, a template or a regular expression.
+ */
+export function nameUses(file: string, code: string, names: ReadonlySet<string>): { calls: Array<{ name: string; start: number; end: number }>; other: Set<string> } {
+  const parsed = parseSync(file, code);
+  if (parsed.errors.length > 0) throw new Error(`${file}: ${parsed.errors[0]!.message} (web/scripts/api-methods.ts)`);
+  const calls: Array<{ name: string; start: number; end: number }> = [];
+  const other = new Set<string>();
+  const words = (text: string) => {
+    for (const m of text.matchAll(/[A-Za-z_$][\w$]*/g)) if (names.has(m[0])) other.add(m[0]);
+  };
+  const visit = (node: Node) => {
+    const property = node['property'];
+    if (node.type === 'MemberExpression' && node['computed'] !== true && isNode(property) && property.type === 'Identifier' && names.has(property['name'] as string)) {
+      calls.push({ name: property['name'] as string, start: property.start, end: property.end });
+      if (isNode(node['object'])) visit(node['object']);
+      return;
+    }
+    if (typeof node['name'] === 'string') words(node['name']);
+    if (node.type === 'Literal') words(code.slice(node.start, node.end));
+    if (node.type === 'TemplateElement') words(code.slice(node.start, node.end));
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) for (const v of value) isNode(v) && visit(v);
+      else if (isNode(value)) visit(value);
+    }
+  };
+  visit(parsed.program as unknown as Node);
+  return { calls, other };
+}
+
+const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/**
+ * The short name of each of `names` (the methods, in the class's order) that the build may name
+ * short: one that `calls` counts a call of, `other` doesn't hold and `named` doesn't keep. The
+ * most called get a letter, the rest two; none is a name of `names` itself.
+ */
+export function shortNames(names: readonly string[], calls: ReadonlyMap<string, number>, other: ReadonlySet<string>, named: (name: string) => boolean): Map<string, string> {
+  const short = names.filter((n) => (calls.get(n) ?? 0) > 0 && !other.has(n) && !named(n));
+  const taken = new Set(names);
+  const free = [...LETTERS, ...[...LETTERS].flatMap((a) => [...LETTERS].map((b) => a + b))].filter((n) => !taken.has(n));
+  const byCalls = short.map((n, at) => ({ n, at })).sort((a, b) => calls.get(b.n)! - calls.get(a.n)! || a.at - b.at);
+  if (byCalls.length > free.length) throw new Error("@salsa/api's Api has more methods than the app's build has short names (web/scripts/api-methods.ts)");
+  return new Map(byCalls.map(({ n }, i) => [n, free[i]!]));
+}
+
+/** `code` with each of `uses` (`nameUses`' calls) whose name `short` has named by its short name. */
+export function withShortCalls(code: string, uses: ReadonlyArray<{ name: string; start: number; end: number }>, short: ReadonlyMap<string, string>): string {
+  let out = code;
+  for (const { name, start, end } of [...uses].sort((a, b) => b.start - a.start)) {
+    const to = short.get(name);
+    if (to !== undefined) out = out.slice(0, start) + to + out.slice(end);
+  }
+  return out;
+}
+
+function sources(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir).sort()) {
+    const file = path.join(dir, name);
+    if (statSync(file).isDirectory()) sources(file, out);
+    else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) && !name.endsWith('.d.ts')) out.push(file);
+  }
+  return out;
+}
+
+/** What the build names short: the directories of Salsa's own sources that it bundles (every
+ * module of theirs is read, and a bundled module of any other directory mustn't say a short
+ * method's name), and the methods that keep their names whatever says them. */
+export interface ShortOptions {
+  readonly sources: readonly string[];
+  readonly named: (name: string) => boolean;
 }
 
 /** Whether the module `code` (@salsa/api's index.ts, its transport) reads a call's operation: the
@@ -191,27 +297,61 @@ export function readsOperation(code: string): boolean {
 
 /** The Vite plugin: applies `apiWithoutMethods`, `apiWithoutOperationIds` and `apiAsTable` to @salsa/api's
  * generated module. A build that never loaded that module fails, as the schemas' plugin does
- * (schema-descriptions.ts), and so does one whose transport (index.ts) reads the operation. */
-export function apiMethodsLeftOut(names: readonly string[]): Plugin {
+ * (schema-descriptions.ts), and so does one whose transport (index.ts) reads the operation.
+ * With `short`, the methods are named short where they may be (`shortNames`), in the table and at
+ * each call in the sources' modules; a chunk that still says a short method's own name fails the
+ * build. */
+export function apiMethodsLeftOut(names: readonly string[], short?: ShortOptions): Plugin {
   let applied = false;
+  let renamed = new Map<string, string>();
+  const dir = `${path.sep}packages${path.sep}api${path.sep}src${path.sep}`;
+  const generated = (file: string) => file.endsWith(`${dir}api.ts`);
   return {
     name: 'salsa-api-methods-left-out',
     enforce: 'pre',
     buildStart() {
       applied = false;
+      renamed = new Map();
+      if (short === undefined) return;
+      const files = short.sources.flatMap((d) => sources(d));
+      const api = files.find(generated);
+      if (api === undefined) this.error("the sources the build names the API's methods short in hold no packages/api/src/api.ts (web/scripts/api-methods.ts)");
+      const methods = apiMethodNames(apiWithoutMethods(readFileSync(api, 'utf8'), names));
+      const all = new Set(methods);
+      const calls = new Map<string, number>();
+      const other = new Set<string>();
+      for (const file of files) {
+        if (generated(file)) continue;
+        const uses = nameUses(file, readFileSync(file, 'utf8'), all);
+        for (const { name } of uses.calls) calls.set(name, (calls.get(name) ?? 0) + 1);
+        for (const name of uses.other) other.add(name);
+      }
+      renamed = shortNames(methods, calls, other, short.named);
     },
     transform(code, id) {
       const file = id.split('?')[0]!;
-      const dir = `${path.sep}packages${path.sep}api${path.sep}src${path.sep}`;
       if (file.endsWith(`${dir}index.ts`) && readsOperation(code)) {
         this.error("@salsa/api's transport (index.ts) reads a call's operation, which the app's build leaves out (web/scripts/api-methods.ts)");
       }
-      if (!file.endsWith(`${dir}api.ts`)) return null;
-      applied = true;
-      return { code: apiAsTable(apiWithoutOperationIds(apiWithoutMethods(code, names))), map: null };
+      if (generated(file)) {
+        applied = true;
+        return { code: apiAsTable(apiWithoutOperationIds(apiWithoutMethods(code, names)), renamed), map: null };
+      }
+      if (renamed.size === 0 || short === undefined || !/\.tsx?$/.test(file) || !short.sources.some((d) => file.startsWith(d + path.sep))) return null;
+      const all = new Set(renamed.keys());
+      // Not a module that says none of them (most): it isn't parsed.
+      if (![...all].some((name) => code.includes(name))) return null;
+      const uses = nameUses(file, code, all);
+      if (uses.other.size > 0) this.error(`${file} says ${[...uses.other].join(', ')}, which the build names short, and not as a call: it changed during the build (web/scripts/api-methods.ts)`);
+      return uses.calls.length === 0 ? null : { code: withShortCalls(code, uses.calls, renamed), map: null };
     },
-    generateBundle() {
+    generateBundle(_options, bundle) {
       if (!applied) this.error("the build loaded no packages/api/src/api.ts: where is @salsa/api's Api now? (web/scripts/api-methods.ts)");
+      for (const chunk of Object.values(bundle ?? {})) {
+        if (chunk.type !== 'chunk') continue;
+        const said = [...renamed.keys()].filter((name) => new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(chunk.code));
+        if (said.length > 0) this.error(`${chunk.fileName} says ${said.join(', ')}: the build named the method short, and something it bundles says the name still (web/scripts/api-methods.ts)`);
+      }
     },
   };
 }

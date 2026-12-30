@@ -23,11 +23,11 @@ const resources = new Map();
 const opened = [];
 
 /** One JSON-RPC request to the server, through this host's /mcp. */
-async function rpc(method, params = {}) {
+async function rpc(method, params = {}, more = {}) {
   const response = await fetch('/mcp', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params: { ...params, _meta: META } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params: { ...params, _meta: { ...META, ...more } } }),
   });
   const text = await response.text();
   let message;
@@ -86,7 +86,10 @@ async function call(name, args) {
   document.getElementById('calls').prepend(li);
   let result;
   try {
-    result = await rpc('tools/call', { name, arguments: args });
+    // The tests read each call's JSON. A tool with a view is called as any host calls it: its view
+    // has to get what it reads unasked.
+    const linked = typeof tools.get(name)?._meta?.ui?.resourceUri === 'string';
+    result = await rpc('tools/call', { name, arguments: args }, linked ? {} : { 'salsa/structuredContent': true });
   } catch (e) {
     line.textContent = `error ${e.code ?? ''}: ${e.message}`;
     remove.addEventListener('click', () => li.remove());

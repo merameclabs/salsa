@@ -74,15 +74,24 @@ test('an admin sets up a provider, and a person gives an agent a task beside a d
   await expect(page.getByTestId('app-agents-nav-providers')).toHaveAttribute('aria-current', 'page');
   await page.getByTestId('app-providers-add').click();
   const dialog = page.getByTestId('app-providers-edit-dialog');
-  await expect(dialog.getByTestId('app-providers-edit-name')).toBeFocused();
+  // What only the admin has comes first; the rest starts as Anthropic's.
+  await expect(dialog.getByTestId('app-providers-edit-key')).toBeFocused();
+  await expect(dialog.getByTestId('app-providers-edit-name')).toHaveValue('claude');
   await dialog.getByTestId('app-providers-edit-name').fill(name);
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
   await expect(dialog.getByTestId('app-providers-edit-key')).toHaveAttribute('type', 'password');
   await dialog.getByTestId('app-providers-save').click();
   await expect(dialog.getByRole('alert')).toHaveText('A new provider needs its API key.');
-  await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
+  // A wrong key is said as the provider is set up, in its vendor's words; the right one answers.
+  await dialog.getByTestId('app-providers-edit-key').fill('sk-ant-e2e-wrong');
   await dialog.getByTestId('app-providers-save').click();
   await expect(page.getByTestId('app-providers-status')).toHaveText(`Set up ${name}.`);
+  const tested = page.getByTestId('app-providers-tested');
+  await expect(tested).toHaveText(`The provider ${name} answered 401 (authentication_error: invalid x-api-key).`);
+  await page.getByTestId(`app-providers-change-${name}`).click();
+  await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
+  await dialog.getByTestId('app-providers-save').click();
+  await expect(tested).toHaveText(`${name} answers.`);
   await expect(page.getByTestId(`app-providers-key-${name}`)).toContainText('Set');
   await expect(page.getByTestId(`app-providers-change-${name}`)).toBeFocused();
   expect(await page.content()).not.toContain(vendor.key);

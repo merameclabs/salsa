@@ -101,7 +101,7 @@ use tokio::time::{Instant, sleep_until};
 use tracing::Instrument;
 
 use crate::clipboard::{Gate, Verdict};
-use crate::primary::{Primary, Visibility};
+use crate::primary::{Primary, QUEUED_MIN, Visibility};
 use crate::session::{Event, Session};
 
 // salsa-ipc can't name salsa-rec: its copy of the largest audit record is pinned here, where both
@@ -320,6 +320,10 @@ pub(crate) struct Link {
     /// A live view's, from `/swp/live`: its slot is always a viewer, and is
     /// held while a person holds the session's lease.
     pub(crate) live: bool,
+    /// An embed view's with control ([`crate::embed`]): the embedder's user. Its slot is a
+    /// watcher's, whose take-over the audit log names that user for, and is no proof that a person
+    /// watches. Only a `Join`'s counts: its slot keeps it across resumes.
+    pub(crate) embed: Option<Arc<str>>,
     /// An admin's unlisted watch (invisible monitoring): a join whose slot the participant list
     /// leaves out for everyone else. Only a `Join`'s counts: its slot keeps it across resumes.
     pub(crate) unlisted: bool,
@@ -408,6 +412,22 @@ impl Transport {
         }
     }
 
+    /// Whether the link holds bytes of a passthrough primary's now, as the transport sees it: a
+    /// page that is slow to answer looks like a short link to its hub, and only the transport can
+    /// tell them apart. `interval` is the primary's.
+    ///
+    /// - **WSS:** `None`: a socket's unacknowledged bytes would tell, and safe code can't read
+    ///   them.
+    /// - **WebTransport:** quinn's smoothed RTT is over its least by half an interval (at least
+    ///   [`QUEUED_MIN`]), or it had a congestion event within [`rate::PATH_EVENT`]: the page's
+    ///   network process acknowledges what comes, however busy the page is.
+    pub(crate) fn holds(&self, interval: Duration, now: Instant) -> Option<bool> {
+        match self {
+            Self::Wss { .. } => None,
+            Self::WebTransport { path, .. } => path.holds((interval / 2).max(QUEUED_MIN), now),
+        }
+    }
+
     /// A WebTransport connection's frame streams (README §3a), which carry a watcher's droppable
     /// access units: `None` over WSS, which has none.
     pub(crate) fn frame_streams(&self) -> Option<&crate::swp::FrameStreams> {
@@ -418,12 +438,13 @@ impl Transport {
     }
 }
 
-/// An attached watcher's slot: the watched tty job (`None` on a desktop), and whether
-/// it is a live view.
+/// An attached watcher's slot: the watched tty job (`None` on a desktop), whether
+/// it is a live view, and an embed view's user.
 #[derive(Debug, Clone)]
 pub(crate) struct Watcher {
     pub(crate) job: Option<String>,
     pub(crate) live: bool,
+    pub(crate) embed: Option<Arc<str>>,
 }
 
 /// A connection's attachment to a viewer slot.
@@ -1613,7 +1634,8 @@ pub(crate) struct Spawn {
 /// pin; and a `target_unsupported`'s word for why, `legacy` or `drawing`
 /// ([`salsa_ipc::unsupported_why`]), which the page says instead of what a sign-in needs; and a
 /// `target_unreachable`'s `waiting` ([`salsa_ipc::unreachable_why`]): a computer an enrolment
-/// key enrolled waits for an admin to admit it, which the page says instead of a dial's causes;
+/// key enrolled waits for an admin to admit it, or `offline`: a computer's Salsa client isn't
+/// connected, which the page says instead of a dial's causes;
 /// and an RDS broker's redirect that wasn't followed, its word for why
 /// ([`salsa_ipc::redirect_why`]), which the page says instead of what the code says of the target
 /// itself; and a Proxmox console that didn't open, its word for why ([`salsa_ipc::proxmox_why`]):
@@ -1663,6 +1685,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
     let mut open = open_message(spawn.opening, spawn.password, &controller, false, None);
     reconnect_by_arc(&mut open, spawn.epochs);
     let lean = rdp && spawn.lean;
+    let db = spawn.recording.index.as_ref().map(|i| i.db.clone());
     let audit_track = desktop && !lean && spawn.recording.policy.audit_track;
     let checkpoints = desktop && !lean && spawn.recording.policy.checkpoints;
     // A person's terminal, and full desktop, outlive their edge, unless the target is an agent's
@@ -1689,6 +1712,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
     let (tx, rx) = mpsc::channel(HUB_QUEUE);
     let audited = Audited {
         audit: spawn.audit,
+        db,
         target: target_name,
         ssh_user,
     };
@@ -1814,8 +1838,9 @@ pub(crate) async fn open_agent(spawn: AgentSpawn) -> Result<(String, Hub, AgentL
         Opening::Terminal { .. } => return Err("an agent's hub opens desktops only".into()),
     };
     let target_name = spawn.certs.target.clone();
-    // An rdp desktop's acks are paced by the floor while no one watches, unless every
-    // frame is to be recorded.
+    // Its host's frames are paced by the floor while no one watches, unless every frame is to
+    // be recorded: an rdp desktop's by its acks, a vnc one's by its requests.
+    let db = spawn.recording.index.as_ref().map(|i| i.db.clone());
     let paced = spawn.recording.policy.agent_rate == crate::config::AgentRate::Paced;
     let audit_track = spawn.recording.policy.audit_track;
     let checkpoints = spawn.recording.policy.checkpoints;
@@ -1831,6 +1856,7 @@ pub(crate) async fn open_agent(spawn: AgentSpawn) -> Result<(String, Hub, AgentL
     let handle = Hub::new(tx, spawn.owner, rdp, false);
     let audited = Audited {
         audit: spawn.audit,
+        db,
         target: target_name,
         ssh_user: String::new(),
     };
@@ -1843,12 +1869,12 @@ pub(crate) async fn open_agent(spawn: AgentSpawn) -> Result<(String, Hub, AgentL
     let (events_tx, events) = mpsc::unbounded_channel();
     let (composed_tx, composed) = watch::channel(None);
     let screen = Arc::new(crate::settle::Screen::default());
-    if rdp {
-        hub.floor = Some(crate::hub_floor::Floor::new(
-            paced,
-            screen.full_rate.subscribe(),
-        ));
-    }
+    hub.floor = Some(if rdp {
+        crate::hub_floor::Floor::new(paced, screen.full_rate.subscribe())
+    } else {
+        crate::hub_floor::Floor::on_requests(paced, &screen.full_rate)
+    });
+    hub.alive = (!rdp).then(|| screen.alive.questions());
     hub.agent = Some(AgentSide {
         events: events_tx,
         composed: composed_tx,
@@ -1922,6 +1948,7 @@ pub(crate) async fn open_watch(spawn: WatchSpawn) -> Result<Hub, String> {
     let played = testing::PLAYED_WATCH.with(|p| p.borrow_mut().as_mut().map(|f| f(&open)));
     #[cfg(not(test))]
     let played: Option<Session> = None;
+    let db = None;
     let session = match played {
         Some(session) => session,
         None => match Session::spawn(&spawn.supervisor, spawn.certs, open, Some(spawn.recording))
@@ -1940,6 +1967,7 @@ pub(crate) async fn open_watch(spawn: WatchSpawn) -> Result<Hub, String> {
     handle.recording = Some(Arc::from(session.id.as_str()));
     let audited = Audited {
         audit: spawn.audit,
+        db,
         target: target_name,
         ssh_user,
     };
@@ -1990,8 +2018,7 @@ fn reconnect_by_arc(open: &mut ToAdapter, epochs: crate::epochs::RdpEpochs) {
 }
 
 /// The adapter's first message for `opening`, with `controller` as its controller's viewer id,
-/// and a watch session's job. An agent's rdp session is always Text, and
-/// always connects with US.
+/// and a watch session's job. An agent's rdp session is always Text.
 pub(crate) fn open_message(
     opening: Opening,
     password: Option<NamedSecret>,
@@ -2059,7 +2086,7 @@ pub(crate) fn open_message(
             clipboard,
             agent,
             profile: if agent { GfxProfile::Text } else { profile },
-            keyboard: if agent { None } else { keyboard },
+            keyboard,
             // An agent's desktop keeps the size its observations use.
             scale: if agent { None } else { scale },
             session_hosts,
@@ -2173,6 +2200,8 @@ struct Slot {
     stills: u64,
     /// A live view's slot.
     live: bool,
+    /// An embed view's with control, from its `Join`'s link: the embedder's user.
+    embed: Option<Arc<str>>,
     /// A live view's slot while a person holds the lease: it gets nothing
     /// on channels 4, 16 and 17, and is away for the rungs and the frame budget.
     held: bool,
@@ -2213,6 +2242,7 @@ impl Slot {
     ) -> Self {
         let live = conn.1.live;
         let unlisted = conn.1.unlisted;
+        let embed = conn.1.embed.clone();
         let mut slot = Self {
             role,
             key,
@@ -2238,6 +2268,7 @@ impl Slot {
             link: None,
             stills: 0,
             live,
+            embed,
             held: false,
             lease_sent: None,
             unlisted,
@@ -2376,6 +2407,8 @@ fn main_channel(desktop: bool) -> u64 {
 /// What a terminal session's audit entries say of it (its owner is the hub's).
 struct Audited {
     audit: Arc<crate::audit::Audit>,
+    /// Where the target's Windows session is kept ([`FromAdapter::Desk`]); `None` in some tests.
+    db: Option<crate::db::Db>,
     target: String,
     ssh_user: String,
 }
@@ -2447,8 +2480,10 @@ struct HubTask {
     /// been sent.
     frame_done: u64,
     acked: u64,
-    /// An agent's rdp desktop's ack floor; `None` for other sessions.
+    /// An agent's desktop's floor; `None` for other sessions.
     floor: Option<crate::hub_floor::Floor>,
+    /// Whether an agent's vnc desktop still answers; `None` for other sessions.
+    alive: Option<crate::hub_alive::Questions>,
     /// The passthrough frames' gateway times.
     passthrough_times: Arc<GatewayTimes>,
     /// The session's `Epoch`s and the forced ones' budget.
@@ -2716,6 +2751,7 @@ impl HubTask {
             checkpoints: false,
             acked: 0,
             floor: None,
+            alive: None,
             passthrough_times: Arc::default(),
             epochs: crate::epochs::Epochs::new(Instant::now(), crate::epochs::RdpEpochs::Off),
             demand: crate::degraded::Demand::default(),
@@ -2843,6 +2879,8 @@ impl HubTask {
                 // (the floor's acks below).
                 _ = sleep_until(floor_due.unwrap_or_else(Instant::now)), if floor_due.is_some() => {}
                 () = crate::hub_floor::changed(&mut self.floor) => {}
+                // A look that asks whether a vnc desktop still answers.
+                () = crate::hub_alive::asked(&mut self.alive) => {}
                 // A lean session's display, asked for its promotion, and its demotion.
                 answer = promote_hub::answered(self.promote.answer_mut()) => {
                     self.display_answered(answer).await;
@@ -2867,6 +2905,15 @@ impl HubTask {
             // act's acks before its drain; a watcher's attach).
             if self.floor.is_some() && self.frame_done > self.acked {
                 self.pace_acks().await;
+            }
+            // And a vnc desktop's requests.
+            self.tell_floor().await;
+            if let Some(seq) = self
+                .alive
+                .as_mut()
+                .and_then(crate::hub_alive::Questions::to_ask)
+            {
+                self.session.send(ToAdapter::Alive { seq }).await;
             }
             // D6: salsa frame a second behind a passthrough primary detaches (hub_restart).
             self.detach_behind().await;
@@ -3042,6 +3089,7 @@ impl HubTask {
                 self.restart_composed();
                 self.pace_acks().await;
                 self.stills_tick().await;
+                let paced = self.floor_on();
                 if let Some(agent) = &self.agent {
                     let now = Instant::now();
                     // Every Done reaches the screen record, in order, before
@@ -3055,6 +3103,13 @@ impl HubTask {
                         },
                         now,
                     );
+                    if let Some(floor) = &mut self.floor
+                        && paced
+                        && agent.screen.look_closer(now)
+                    {
+                        // The loop's next turn asks for its frames.
+                        floor.look();
+                    }
                     agent.composed.send_replace(Some((frame, now)));
                 }
                 return None;
@@ -3170,6 +3225,20 @@ impl HubTask {
                 }
                 return None;
             }
+            // Which Windows session it is in, whose layout an agent's shortcuts go by.
+            Event::Message(FromAdapter::Desk { logon, keyboard }) => {
+                if let Some(db) = self.audited.db.clone() {
+                    let target = self.audited.target.clone();
+                    tokio::spawn(async move {
+                        let id = keyboard.id();
+                        if let Err(e) = db.run(move |s| s.record_rdp_desk(&target, logon, id)).await
+                        {
+                            tracing::warn!(error = %format!("{e:#}"), "keeping the Windows session's layout failed");
+                        }
+                    });
+                }
+                return None;
+            }
             // Legacy RDP hosts: just before `Opened`. A lean session runs no `salsa frame`, which
             // alone draws such a host's bitmaps: it ends, saying why.
             Event::Message(FromAdapter::Legacy) => {
@@ -3229,6 +3298,19 @@ impl HubTask {
             }
             Event::Message(FromAdapter::Diff(d)) => {
                 self.route(d).await;
+                return None;
+            }
+            // The vnc adapter has asked its server again since the floor lifted.
+            Event::Message(FromAdapter::CaughtUp { seq, frame }) => {
+                if let Some(floor) = &mut self.floor {
+                    floor.caught_up(seq, frame);
+                }
+                return None;
+            }
+            Event::Message(FromAdapter::Alive { seq }) => {
+                if let Some(alive) = &self.alive {
+                    alive.answered(seq);
+                }
                 return None;
             }
             // The adapter's answer to a forced Epoch's NewEpoch.
@@ -3370,6 +3452,7 @@ impl HubTask {
                 }
                 closed_with(match code {
                     FailCode::TargetClosed => CloseReason::TargetClosed,
+                    FailCode::SignedInElsewhere => CloseReason::SignedInElsewhere,
                     FailCode::RecordingFailed => CloseReason::RecordingFailed,
                     _ => CloseReason::Error,
                 })
@@ -3894,6 +3977,7 @@ impl HubTask {
                 let _ = reply.send(self.slots.values().any(|s| {
                     s.conn.is_some()
                         && !s.live
+                        && s.embed.is_none()
                         && !s.unlisted
                         && s.visibility == Visibility::Visible
                 }));
@@ -3904,6 +3988,7 @@ impl HubTask {
                     (Some(slot), Some(w)) => Some(Watcher {
                         job: w.job.clone(),
                         live: slot.live,
+                        embed: slot.embed.clone(),
                     }),
                     _ => None,
                 };
@@ -4895,7 +4980,8 @@ impl HubTask {
         }
     }
 
-    /// Tells the adapter that a viewer's queue crossed the threshold.
+    /// Tells the adapter that a viewer's queue crossed the threshold, or is no longer its concern
+    /// (0: a passthrough primary went to V).
     async fn adapter_backpressure(&mut self, viewer_id: String, queued: u64) {
         self.session
             .send(ToAdapter::ViewerBackpressure {
@@ -5112,7 +5198,7 @@ impl HubTask {
         let promotion = self.promotion_json();
         let restart = self.restart_json();
         let pacing = self.pacing().as_str();
-        // An agent's rdp desktop's ack floor; null for other sessions.
+        // An agent's desktop's floor; null for other sessions.
         let floor = self
             .floor
             .as_ref()

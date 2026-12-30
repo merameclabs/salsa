@@ -14,12 +14,11 @@
 //   didn't answer as an SSH (or RDP) server.
 
 import type { HostIdentity } from '@salsa/api';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, isCode, messageOf, signedOut } from '../api.ts';
+import { api, isCode, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { t } from '../messages/index.ts';
-import { User } from '../views/user.ts';
 
 export type FetchKind = 'ssh' | 'rdp';
 
@@ -52,7 +51,6 @@ function portOf(port: string): number | null {
 }
 
 export function HostFetch({ kind, host, port, pinned, onPin }: HostFetchProps) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [shown, setShown] = useState<State>({ state: 'idle' });
   const [justPinned, setJustPinned] = useState(false);
   // The latest fetch's number: an answer to any other is of an address the form no longer holds,
@@ -87,10 +85,6 @@ export function HostFetch({ kind, host, port, pinned, onPin }: HostFetchProps) {
         if (ticket === latest.current) setShown({ state: 'fetched', identity });
       },
       (e: unknown) => {
-        if (signedOut(e)) {
-          onSignedOut();
-          return;
-        }
         if (ticket !== latest.current) return;
         const message = isCode(e, 403, 'target_denied')
           ? t('admin.fetch.denied', { detail: e.detail })
@@ -148,7 +142,16 @@ export function HostFetch({ kind, host, port, pinned, onPin }: HostFetchProps) {
               </>
             )}
           </dl>
-          <p class="admin-secret-note">{t('admin.fetch.check')}</p>
+          {kind === 'ssh' ? (
+            <p class="admin-secret-note">{t('admin.fetch.check')}</p>
+          ) : (
+            <>
+              <p class="admin-secret-note">{t('admin.fetch.check.rdp')}</p>
+              <p>
+                <code data-testid="admin-fetch-command">{t('admin.fetch.check.rdp.command')}</code>
+              </p>
+            </>
+          )}
           {isPinned ? (
             <p role="status" data-testid={`admin-fetch-${kind}-status`}>
               {t(justPinned ? 'admin.fetch.pinned' : 'admin.fetch.already')}

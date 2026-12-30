@@ -9,7 +9,7 @@ import { t } from '../messages/index.ts';
 import { href } from '../routes.ts';
 import { when } from '../when.ts';
 import { leaseRequestView } from '../workspace/lease.ts';
-import { approverText, bindsKey, decidable, decidedText, decideLabel, detailText, graceLabel, graceLeft, graceText, kindText, leaseText, rememberable, requestText, rowLease, safetyLines, screenFigure, seeLabel, statusKey, suspendedText, watches, whatText } from './model.ts';
+import { approverText, bindsKey, decidable, decidedText, decideLabel, detailText, fewOf, graceLabel, graceLeft, graceText, heldAll, kindText, leaseText, rememberable, requestText, rowLease, safetyLines, screenFigure, seeLabel, statusKey, suspendedText, watches, whatText } from './model.ts';
 import { NO_COUNTS, type Waiting, appTitle, badgeText, graceOfRun, gracesOf, pendingRequests, risen, waitingCount, waitingWords } from './waiting.ts';
 
 const base: Approval = {
@@ -35,10 +35,34 @@ const base: Approval = {
   decided_at: null,
   screen: null,
   safety_checks: null,
+  writes: null,
   hold: 'confirm',
   user: 'ann@example.test',
   may_decide: true,
 };
+
+test('an approval of an older server, which has no `writes`, says the rest of it', () => {
+  const { writes: _, ...older } = { ...base, action: 'file.write' as const, command: null, path: '/etc/x' };
+  assert.equal(detailText(older as Approval), '/etc/x');
+  assert.equal(heldAll(older as Approval), '/etc/x');
+});
+
+test('a held call says what it writes, and its row all that it is', () => {
+  const writes = { bytes: 6, text: 'yes\nno', replaces: null, every: false };
+  assert.equal(detailText({ ...base, action: 'shell.write', command: null, writes }), 'yes\nno');
+  assert.equal(detailText({ ...base, action: 'file.write', command: null, path: '/etc/x', writes }), '/etc/x\nyes\nno');
+  assert.equal(detailText({ ...base, action: 'file.write', command: null, path: '/x', writes: { ...writes, replaces: 'old', every: true } }), '/x\nyes\nno\nin place of every:\nold');
+  assert.match(detailText({ ...base, action: 'file.write', command: null, path: '/x', writes: { ...writes, text: null } }) ?? '', /^\/x\n6 bytes that aren’t text/);
+  assert.equal(heldAll({ ...base, action: 'observe', command: null }), null);
+  assert.equal(
+    heldAll({ ...base, action: 'pointer', command: 'click 1,2 left x1', window: 'Pay\u202eroll', safety_checks: [{ id: 's', code: 'risky', message: 'It pays' }] }),
+    'click 1,2 left x1\nIn the window: Pay[U+202e]roll\nThe model flagged this action:\nrisky: It pays',
+  );
+  // Short, it is whole; long in lines or in characters, its first ones.
+  assert.equal(fewOf('a\nb\nc\nd'), 'a\nb\nc\nd');
+  assert.equal(fewOf('a\nb\nc\nd\nnot'), 'a\nb\nc\nd');
+  assert.equal(fewOf('x'.repeat(301)), 'x'.repeat(300));
+});
 
 test('a confirmation says what, and the detail of what runs', () => {
   assert.equal(whatText(base), 'nightly (connector) · shell.run · prod-ssh');

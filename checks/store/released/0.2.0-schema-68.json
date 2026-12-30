@@ -1,0 +1,777 @@
+{
+ "api": {
+  "/admin/client-keys": {
+   "items": [
+    {
+     "admit": false,
+     "cap": 100,
+     "enrolled": 0,
+     "expires_at": "2027-01-05T18:32:23Z",
+     "folder": "fleet",
+     "id": "ek-707146fe184c",
+     "made_at": "2026-12-29T18:32:23Z",
+     "made_by": "cli:1000",
+     "offers": "desktop",
+     "per_minute": 60,
+     "revoked_at": null,
+     "shell_user": null,
+     "state": "live",
+     "who": "cli:1000"
+    }
+   ],
+   "next_cursor": null
+  },
+  "/admin/policy": {
+   "built_in": false,
+   "etag": "\"6e8c302203ad17882df637370a8a3bed\"",
+   "ids": [
+    "allow",
+    "confirm-prod",
+    "confirm-prod-input",
+    "confirm-message",
+    "confirm-secret-type"
+   ],
+   "schema": "// Salsa's policy schema: what a decision knows.\nnamespace Salsa {\n  // The agent. The entity's id is its principal id: dev, sp-\u2026, mc-\u2026/for:u-\u2026, ct-\u2026/for:u-\u2026, or\n  // a run's ru-\u2026/for:u-\u2026 (Agents in the app).\n  entity Agent = {\n    // \"dev\", \"service\", \"client\", \"connector\" or \"run\".\n    kind: String,\n    // The service principal's name, the client's client_id, the connector token's name, the\n    // run's provider, or \"dev\".\n    name: String,\n    // The email of the user it acts for; \"\" for dev and service principals.\n    user: String,\n    // A hosted client's actor assurance: \"cimd\", \"registered\" or \"loopback\"; \"\" otherwise.\n    assurance: String,\n  };\n\n  // The target. The entity's id is its name.\n  entity Target = {\n    // \"ssh\", \"vnc\" or \"rdp\".\n    kind: String,\n    // Its tags (salsa target add --tag), sorted.\n    tags: Set<String>,\n    // The folder it is in (salsa target add --group), its path, such as \"floor-3/east\"; \"\" for\n    // none.\n    group: String,\n    // That folder and each folder above it (\"floor-3/east\", \"floor-3\"), so that a policy names a\n    // folder with everything below it: resource.groups.contains(\"floor-3\").\n    groups: Set<String>,\n  };\n\n  // The call. Members that don't apply to the action are \"\" (or false).\n  type Call = {\n    // shell.run and secret.sudo: the command, as shell_run's cmd. pointer and keyboard: the act's\n    // summary, its actions in screen pixels, such as \"click 960,540 left x1; type \\\"ls\\\\n\\\"\".\n    // person.message: the message, \"to EMAIL: TEXT\". annotate: the marks in screen pixels, such\n    // as \"circle 100,200 80x40 \\\"Sign in\\\"; note 190,210 \\\"Click here\\\"\" (\"clear\" first when it\n    // clears the agent's marks). guide.ask: the person's question.\n    command: String,\n    // file.read and file.write: the absolute path.\n    path: String,\n    // secret.sudo: the vault secret sudo_secret_ref names; secret.type: the one an act's\n    // type_secret types; or \"\".\n    secret_ref: String,\n    // shell.write: the signal it sends, such as \"INT\", or \"\" when it writes input.\n    signal: String,\n    // shell.run: whether the job runs on a terminal.\n    tty: Bool,\n    // pointer and keyboard: the title of the window the act is in as it is decided, such as\n    // \"CHG0001 \u00b7 Change desk - Chromium\": the window at its first point when it starts with the\n    // pointer (the one a click clicks in), else the window with the focus. Where the server can\n    // read it (a desktop whose X display [x_displays] names, on this machine or on the machine an\n    // SSH target reaches); \"\" otherwise, and for a title it can't read as text, so a hold by title\n    // holds \"\" too when it must never miss. Where an act's window may have changed part-way (after\n    // a click, a key or a wait), the rest of the act is decided again as an act in the window\n    // then, and stops there unless it is allowed.\n    window: String,\n    // secret.type: the field type_secret types into, in screen pixels (x and y its top left\n    // corner), such as {x: 400, y: 300, width: 240, height: 32}; all 0 for every other action.\n    region: { x: Long, y: Long, width: Long, height: Long },\n    // secret.type: the name of the target's field template (the admin API's\n    // admin_field_template_put) whose field holds the region and whose tiles the screen shows as\n    // it is decided, such as \"login-otp\"; \"\" when none does, and for every other action. The act\n    // types only if they still do at its turn. A policy may allow secret.type without a hold where\n    // one matched, never elsewhere: Salsa types a secret no permit holds only under a template.\n    template: String,\n  };\n\n  // observe sees a desktop's screen; pointer and keyboard are an act's classes: keyboard\n  // when it presses a key or types, else pointer. person.message is a run's message to a person\n  // in their chat, from the session on its target: its command is the message,\n  // \"to EMAIL: TEXT\", with its link on a line of its own. secret.type is an act that types a vault\n  // secret into a desktop's field (type_secret, its only action): its command is the act's summary,\n  // which names the secret and never holds its value. annotate draws the agent's marks (a point, a\n  // box, a circle, a note) over a desktop for the person who watches it, never in its pixels.\n  // guide.ask is a person's Ask about their own desktop's screen: an agent that sees only the\n  // pictures they send, and answers in words and marks; its command is the question.\n  action \"session.open\", \"shell.run\", \"secret.sudo\", \"shell.write\", \"file.read\", \"file.write\", \"observe\", \"pointer\", \"keyboard\", \"person.message\", \"secret.type\", \"annotate\", \"guide.ask\"\n    appliesTo { principal: [Agent], resource: [Target], context: Call };\n}\n",
+   "set_at": "2026-12-29T18:32:23Z",
+   "set_by": "cli:1000",
+   "set_by_who": "cli:1000",
+   "sha256": "55f427d41eae579b64215865b362b992e71ba455df2bd990ac280bb220009a4f",
+   "text": "// Salsa's built-in policy. `salsa policy set FILE` replaces it, and `salsa policy schema`\n// prints what a decision knows.\n\n// Agents may do what their rights allow...\n@id(\"allow\")\npermit (principal, action, resource);\n\n// ...but running commands, sudo, writing files and using a desktop's pointer or keyboard on a target\n// tagged prod need the confirmation of the user the agent acts for. Seeing a desktop doesn't.\n@id(\"confirm-prod\")\n@hold(\"confirm\")\npermit (\n  principal,\n  action in [Salsa::Action::\"shell.run\", Salsa::Action::\"secret.sudo\", Salsa::Action::\"file.write\", Salsa::Action::\"pointer\", Salsa::Action::\"keyboard\"],\n  resource\n)\nwhen { resource.tags.contains(\"prod\") };\n\n// So does typing into a job there. A signal, which can only stop a job, doesn't.\n@id(\"confirm-prod-input\")\n@hold(\"confirm\")\npermit (principal, action == Salsa::Action::\"shell.write\", resource)\nwhen { resource.tags.contains(\"prod\") && context.signal == \"\" };\n\n// A message to a person (a run's message_person) is sent once the user the agent acts for\n// confirms it, on any target.\n@id(\"confirm-message\")\n@hold(\"confirm\")\npermit (principal, action == Salsa::Action::\"person.message\", resource);\n\n// Typing a vault secret into a desktop (an act's type_secret: secret.type) needs the confirmation of\n// the user the agent acts for, on any target: they see the field it types into, and it types only\n// if that part of the screen is still as they saw it. A secret.type that no permit holds is typed\n// only into a field template of the target that matched (context.template, \"\" for none): a field\n// a person confirmed once and an admin registered. To let one go without a person, give this\n// permit `unless { context.template == \"NAME\" }`.\n@id(\"confirm-secret-type\")\n@hold(\"confirm\")\npermit (principal, action == Salsa::Action::\"secret.type\", resource);\n\n// A desktop act (pointer, keyboard) also names the window it is in: context.window, the title of\n// the window at its first point when it starts with the pointer (the one a click clicks in), else\n// of the window with the focus, where the server can read it (a desktop whose X display\n// [x_displays] names: on its own machine, or on the machine an SSH target reaches), else \"\". A\n// policy can hold one page of one application, by key or by click, rather than every act on a\n// desktop tagged prod:\n//\n//   @id(\"confirm-submit\")\n//   @hold(\"confirm\")\n//   permit (principal, action in [Salsa::Action::\"pointer\", Salsa::Action::\"keyboard\"], resource)\n//   when { context.window like \"Submit CHG* for approval*\" };\n\n// kept by hand\n",
+   "version": 1
+  },
+  "/admin/principals": {
+   "items": [
+    {
+     "created_at": "2026-12-29T18:32:23Z",
+     "etag": "\"149f4387b7b03df952de3f2700dc18b1\"",
+     "id": "sp-fdc2ba7787a109558ec8fc5b",
+     "jkt": "r9T0Ks6QS_rKHKQKktvzgqdaLhX65Q7YshujN3lOpKE",
+     "killed": null,
+     "name": "ci-bot",
+     "settings": {
+      "jwk": {
+       "crv": "P-256",
+       "kty": "EC",
+       "x": "b4mQiI69PMu1Yw8hR-hoYC4SW2y-CjgupaAXCeRzWTE",
+       "y": "8wlVWOK0jnvtp4wZ2b4XfQDo5GWclqVcvgNQ2hIC-PU"
+      },
+      "roles": [
+       "ops"
+      ]
+     }
+    }
+   ],
+   "next_cursor": null
+  },
+  "/admin/roles": {
+   "items": [
+    {
+     "admin": false,
+     "email_count": 1,
+     "emails": [
+      "bob@example.com"
+     ],
+     "kind": null,
+     "principal_count": 0,
+     "principals": [],
+     "role": "lab",
+     "target_count": 0,
+     "targets": []
+    },
+    {
+     "admin": false,
+     "email_count": 2,
+     "emails": [
+      "alice@example.com",
+      "bob@example.com"
+     ],
+     "kind": null,
+     "principal_count": 1,
+     "principals": [
+      "ci-bot"
+     ],
+     "role": "ops",
+     "target_count": 3,
+     "targets": [
+      "office",
+      "screen",
+      "web"
+     ]
+    }
+   ],
+   "next_cursor": null
+  },
+  "/admin/secrets": {
+   "items": [
+    {
+     "etag": "\"1c375eee0a76f42e8324528286c39c17\"",
+     "name": "office-pw",
+     "targets": [
+      "office"
+     ],
+     "updated_at": "2026-12-29T18:32:23Z"
+    },
+    {
+     "etag": "\"5b85fc72953cc14091609d657bddd3a1\"",
+     "name": "screen-pw",
+     "targets": [
+      "screen"
+     ],
+     "updated_at": "2026-12-29T18:32:23Z"
+    }
+   ],
+   "next_cursor": null
+  },
+  "/admin/targets": {
+   "items": [
+    {
+     "client": {
+      "build": null,
+      "code_expires_at": "2026-12-29T19:32:23Z",
+      "connected": false,
+      "enrolled_at": null,
+      "hostname": null,
+      "key": null,
+      "version": null,
+      "waiting": false
+     },
+     "etag": "\"feccc55a99fa94cc8a36e9b6f92fbb4e\"",
+     "group": null,
+     "principal": null,
+     "settings": {
+      "address": {
+       "type": "client"
+      },
+      "cert_ca": null,
+      "cert_sha256": null,
+      "clipboard": {
+       "formats": "text-html-image",
+       "max_bytes": 1048576,
+       "max_image_bytes": 8388608,
+       "mode": "both"
+      },
+      "kind": "vnc",
+      "name": "laptop",
+      "password_ref": null,
+      "roles": [],
+      "tags": [],
+      "user": null
+     },
+     "source": "cli",
+     "updated_at": "2026-12-29T18:32:23Z"
+    },
+    {
+     "client": null,
+     "etag": "\"db886d4411bc33052442a52269ad330f\"",
+     "group": null,
+     "principal": null,
+     "settings": {
+      "address": {
+       "host": "office.example.com",
+       "port": 3389,
+       "type": "tcp"
+      },
+      "audio": "on",
+      "cert_sha256": "abababababababababababababababababababababababababababababababab",
+      "class": "full",
+      "clipboard": {
+       "formats": "text-html-image",
+       "max_bytes": 1048576,
+       "max_image_bytes": 8388608,
+       "mode": "both"
+      },
+      "kind": "rdp",
+      "login": {
+       "auth": {
+        "type": "ntlm"
+       },
+       "credentials": {
+        "password_ref": "office-pw",
+        "type": "vault",
+        "user": "alice"
+       },
+       "logon": "delegate"
+      },
+      "name": "office",
+      "roles": [
+       "ops"
+      ],
+      "session_hosts": [],
+      "tags": []
+     },
+     "source": "cli",
+     "updated_at": "2026-12-29T18:32:23Z"
+    },
+    {
+     "client": null,
+     "etag": "\"ffdb267ecea07ecac0ea769c350d79ae\"",
+     "group": null,
+     "principal": null,
+     "settings": {
+      "address": {
+       "host": "screen.example.com",
+       "port": 5900,
+       "type": "tcp"
+      },
+      "cert_ca": null,
+      "cert_sha256": null,
+      "clipboard": {
+       "formats": "text-html-image",
+       "max_bytes": 1048576,
+       "max_image_bytes": 8388608,
+       "mode": "both"
+      },
+      "kind": "vnc",
+      "name": "screen",
+      "password_ref": "screen-pw",
+      "roles": [
+       "ops"
+      ],
+      "tags": [],
+      "user": null
+     },
+     "source": "cli",
+     "updated_at": "2026-12-29T18:32:23Z"
+    },
+    {
+     "client": null,
+     "etag": "\"6b592f1387051aa456855d79cc7fad45\"",
+     "group": "lab/linux",
+     "principal": "web/alice",
+     "settings": {
+      "address": {
+       "host": "127.0.0.1",
+       "port": 22136,
+       "type": "tcp"
+      },
+      "files": "both",
+      "host_trust": {
+       "sha256": "SHA256:Tx5Ym5N/WJj+oIslBqiFHUVYP87DgaeoRZjvutbtvLY",
+       "type": "pin"
+      },
+      "kind": "ssh",
+      "max_sessions": 10,
+      "name": "web",
+      "osc52": "deny",
+      "osc8_schemes": [
+       "http",
+       "https"
+      ],
+      "password_ref": null,
+      "roles": [
+       "ops"
+      ],
+      "sudo_path": "/usr/bin/sudo",
+      "tags": [
+       "staging"
+      ],
+      "user": "alice"
+     },
+     "source": "cli",
+     "updated_at": "2026-12-29T18:32:23Z"
+    }
+   ],
+   "next_cursor": null
+  },
+  "/admin/users": {
+   "items": [],
+   "next_cursor": null
+  },
+  "/me/preferences": {
+   "etag": "\"8f61374032439fc8018c3515fdaef261\"",
+   "preferences": {
+    "cmd_as_ctrl": "auto",
+    "escape_chord": "Ctrl+Alt+Shift+Enter",
+    "input_takes_over": true,
+    "keyboard_layout": "auto",
+    "muted": true,
+    "notify": [
+     "confirm",
+     "reply",
+     "request",
+     "failed",
+     "ended"
+    ],
+    "palette_key": true,
+    "recent_targets": true,
+    "screen_reader": false
+   },
+   "updated_at": "2026-12-29T18:32:23Z"
+  },
+  "/recordings": {
+   "items": [
+    {
+     "bytes": 1486,
+     "duration_ms": 36,
+     "id": "s-e37b85ab91422607ee1f38fa",
+     "kind": "agent",
+     "principal": "ru-9022f993e27e86c89adf92ae/for:dev",
+     "started_at": "2026-12-29T18:32:24Z",
+     "state": "complete",
+     "target": "web",
+     "verification": null,
+     "who": "Agent run for dev"
+    },
+    {
+     "bytes": 3368,
+     "duration_ms": 47,
+     "id": "s-d9f5fbff156d7cf64afd8bc6",
+     "kind": "agent",
+     "principal": "ru-9022f993e27e86c89adf92ae/for:dev",
+     "started_at": "2026-12-29T18:32:24Z",
+     "state": "complete",
+     "target": "web",
+     "verification": null,
+     "who": "Agent run for dev"
+    },
+    {
+     "bytes": 2773,
+     "duration_ms": 75,
+     "id": "s-7bf013c157bd9223489b954d",
+     "kind": "agent",
+     "principal": "ru-62adac445dfd463e785b2ada/for:dev",
+     "started_at": "2026-12-29T18:32:24Z",
+     "state": "complete",
+     "target": "web",
+     "verification": null,
+     "who": "Agent run for dev"
+    }
+   ],
+   "next_cursor": null
+  },
+  "/recordings/s-7bf013c157bd9223489b954d": {
+   "bytes": 2773,
+   "duration_ms": 75,
+   "id": "s-7bf013c157bd9223489b954d",
+   "kind": "agent",
+   "principal": "ru-62adac445dfd463e785b2ada/for:dev",
+   "started_at": "2026-12-29T18:32:24Z",
+   "state": "complete",
+   "target": "web",
+   "verification": {
+    "anchor": 1,
+    "anchored_segments": 1,
+    "error": null,
+    "ok": true,
+    "segments": 1
+   },
+   "who": "Agent run for dev"
+  },
+  "/recordings/s-d9f5fbff156d7cf64afd8bc6": {
+   "bytes": 3368,
+   "duration_ms": 47,
+   "id": "s-d9f5fbff156d7cf64afd8bc6",
+   "kind": "agent",
+   "principal": "ru-9022f993e27e86c89adf92ae/for:dev",
+   "started_at": "2026-12-29T18:32:24Z",
+   "state": "complete",
+   "target": "web",
+   "verification": {
+    "anchor": 1,
+    "anchored_segments": 1,
+    "error": null,
+    "ok": true,
+    "segments": 1
+   },
+   "who": "Agent run for dev"
+  },
+  "/recordings/s-e37b85ab91422607ee1f38fa": {
+   "bytes": 1486,
+   "duration_ms": 36,
+   "id": "s-e37b85ab91422607ee1f38fa",
+   "kind": "agent",
+   "principal": "ru-9022f993e27e86c89adf92ae/for:dev",
+   "started_at": "2026-12-29T18:32:24Z",
+   "state": "complete",
+   "target": "web",
+   "verification": {
+    "anchor": 1,
+    "anchored_segments": 1,
+    "error": null,
+    "ok": true,
+    "segments": 1
+   },
+   "who": "Agent run for dev"
+  },
+  "/runs": {
+   "items": [
+    {
+     "answer": null,
+     "budget": 2000000,
+     "created_at": "2026-12-29T18:32:24Z",
+     "ended_at": null,
+     "ended_reason": null,
+     "id": "ru-9022f993e27e86c89adf92ae",
+     "kind": "terminal",
+     "model": "claude-opus-5-5",
+     "provider": "fake-809d99bc",
+     "session": null,
+     "sessions": [
+      {
+       "handle": "sh-e659959d6133f3fe20bf491e",
+       "kind": "terminal",
+       "recording": "s-e37b85ab91422607ee1f38fa",
+       "target": "web"
+      }
+     ],
+     "since": "2026-12-29T18:32:24.391Z",
+     "skill": null,
+     "state": "sleeping",
+     "step": {
+      "at": "2026-12-29T18:32:24.350Z",
+      "text": "open web"
+     },
+     "summary": null,
+     "target": "web",
+     "targets": [
+      "web"
+     ],
+     "task": "Wait for the file",
+     "tokens": 1560,
+     "wait": {
+      "check_every": 600,
+      "checks": 1,
+      "next_check": "2026-12-29T18:42:24Z",
+      "turn_waited_s": null,
+      "until": "2027-01-05T18:32:24Z",
+      "what": "the file"
+     },
+     "waiting": null
+    },
+    {
+     "answer": null,
+     "budget": 2000000,
+     "created_at": "2026-12-29T18:32:24Z",
+     "ended_at": "2026-12-29T18:32:24Z",
+     "ended_reason": null,
+     "id": "ru-62adac445dfd463e785b2ada",
+     "kind": "terminal",
+     "model": "claude-opus-5-5",
+     "provider": "fake-3d84cc9c",
+     "session": "sh-06469f1c275305e1c0698beb",
+     "sessions": [
+      {
+       "handle": "sh-06469f1c275305e1c0698beb",
+       "kind": "terminal",
+       "recording": "s-7bf013c157bd9223489b954d",
+       "target": "web"
+      }
+     ],
+     "since": null,
+     "skill": null,
+     "state": "done",
+     "step": {
+      "at": "2026-12-29T18:32:24.151Z",
+      "text": "run echo hello"
+     },
+     "summary": "It is fine.",
+     "target": "web",
+     "targets": [
+      "web"
+     ],
+     "task": "Say what runs here",
+     "tokens": 3120,
+     "wait": null,
+     "waiting": null
+    }
+   ],
+   "next_cursor": null
+  },
+  "/runs/ru-62adac445dfd463e785b2ada/events": {
+   "after": 9,
+   "events": [
+    {
+     "at": "2026-12-29T18:32:24.097Z",
+     "detail": {
+      "model": "claude-opus-5-5",
+      "provider": "fake-3d84cc9c",
+      "target": "web",
+      "targets": [
+       "web"
+      ]
+     },
+     "kind": "started",
+     "seq": 0,
+     "text": "Say what runs here"
+    },
+    {
+     "at": "2026-12-29T18:32:24.103Z",
+     "detail": {
+      "tool": "session_open"
+     },
+     "kind": "action",
+     "seq": 1,
+     "text": "open web"
+    },
+    {
+     "at": "2026-12-29T18:32:24.145Z",
+     "detail": {
+      "desktop": false,
+      "handle": "sh-06469f1c275305e1c0698beb",
+      "recording": "s-7bf013c157bd9223489b954d",
+      "target": "web"
+     },
+     "kind": "session",
+     "seq": 2,
+     "text": ""
+    },
+    {
+     "at": "2026-12-29T18:32:24.151Z",
+     "detail": {},
+     "kind": "model",
+     "seq": 3,
+     "text": "I look."
+    },
+    {
+     "at": "2026-12-29T18:32:24.151Z",
+     "detail": {
+      "budget": 2000000,
+      "cached": 0,
+      "tokens": 1560
+     },
+     "kind": "usage",
+     "seq": 4,
+     "text": ""
+    },
+    {
+     "at": "2026-12-29T18:32:24.151Z",
+     "detail": {
+      "tool": "shell_run"
+     },
+     "kind": "action",
+     "seq": 5,
+     "text": "run echo hello"
+    },
+    {
+     "at": "2026-12-29T18:32:24.179Z",
+     "detail": {
+      "ok": true,
+      "tool": "shell_run"
+     },
+     "kind": "result",
+     "seq": 6,
+     "text": "exit 0\nhello"
+    },
+    {
+     "at": "2026-12-29T18:32:24.181Z",
+     "detail": {},
+     "kind": "model",
+     "seq": 7,
+     "text": "It is fine."
+    },
+    {
+     "at": "2026-12-29T18:32:24.181Z",
+     "detail": {
+      "budget": 2000000,
+      "cached": 0,
+      "tokens": 3120
+     },
+     "kind": "usage",
+     "seq": 8,
+     "text": ""
+    },
+    {
+     "at": "2026-12-29T18:32:24.187Z",
+     "detail": {
+      "state": "done"
+     },
+     "kind": "ended",
+     "seq": 9,
+     "text": "It is fine."
+    }
+   ],
+   "run": {
+    "answer": null,
+    "budget": 2000000,
+    "created_at": "2026-12-29T18:32:24Z",
+    "ended_at": "2026-12-29T18:32:24Z",
+    "ended_reason": null,
+    "id": "ru-62adac445dfd463e785b2ada",
+    "kind": "terminal",
+    "model": "claude-opus-5-5",
+    "provider": "fake-3d84cc9c",
+    "session": "sh-06469f1c275305e1c0698beb",
+    "sessions": [
+     {
+      "handle": "sh-06469f1c275305e1c0698beb",
+      "kind": "terminal",
+      "recording": "s-7bf013c157bd9223489b954d",
+      "target": "web"
+     }
+    ],
+    "since": null,
+    "skill": null,
+    "state": "done",
+    "step": {
+     "at": "2026-12-29T18:32:24.151Z",
+     "text": "run echo hello"
+    },
+    "summary": "It is fine.",
+    "target": "web",
+    "targets": [
+     "web"
+    ],
+    "task": "Say what runs here",
+    "tokens": 3120,
+    "wait": null,
+    "waiting": null
+   }
+  },
+  "/runs/ru-9022f993e27e86c89adf92ae/events": {
+   "after": 5,
+   "events": [
+    {
+     "at": "2026-12-29T18:32:24.345Z",
+     "detail": {
+      "model": "claude-opus-5-5",
+      "provider": "fake-809d99bc",
+      "target": "web",
+      "targets": [
+       "web"
+      ]
+     },
+     "kind": "started",
+     "seq": 0,
+     "text": "Wait for the file"
+    },
+    {
+     "at": "2026-12-29T18:32:24.350Z",
+     "detail": {
+      "tool": "session_open"
+     },
+     "kind": "action",
+     "seq": 1,
+     "text": "open web"
+    },
+    {
+     "at": "2026-12-29T18:32:24.380Z",
+     "detail": {
+      "desktop": false,
+      "handle": "sh-e659959d6133f3fe20bf491e",
+      "recording": "s-e37b85ab91422607ee1f38fa",
+      "target": "web"
+     },
+     "kind": "session",
+     "seq": 2,
+     "text": ""
+    },
+    {
+     "at": "2026-12-29T18:32:24.382Z",
+     "detail": {
+      "budget": 2000000,
+      "cached": 0,
+      "tokens": 1560
+     },
+     "kind": "usage",
+     "seq": 3,
+     "text": ""
+    },
+    {
+     "at": "2026-12-29T18:32:24.391Z",
+     "detail": {
+      "check_every": 600,
+      "command": "test -e /nonexistent",
+      "until": "2027-01-05T18:32:24Z"
+     },
+     "kind": "sleeping",
+     "seq": 4,
+     "text": "the file"
+    },
+    {
+     "at": "2026-12-29T18:32:28.924Z",
+     "detail": {},
+     "kind": "resumed",
+     "seq": 5,
+     "text": ""
+    }
+   ],
+   "run": {
+    "answer": null,
+    "budget": 2000000,
+    "created_at": "2026-12-29T18:32:24Z",
+    "ended_at": null,
+    "ended_reason": null,
+    "id": "ru-9022f993e27e86c89adf92ae",
+    "kind": "terminal",
+    "model": "claude-opus-5-5",
+    "provider": "fake-809d99bc",
+    "session": null,
+    "sessions": [
+     {
+      "handle": "sh-e659959d6133f3fe20bf491e",
+      "kind": "terminal",
+      "recording": "s-e37b85ab91422607ee1f38fa",
+      "target": "web"
+     }
+    ],
+    "since": "2026-12-29T18:32:24.391Z",
+    "skill": null,
+    "state": "sleeping",
+    "step": {
+     "at": "2026-12-29T18:32:24.350Z",
+     "text": "open web"
+    },
+    "summary": null,
+    "target": "web",
+    "targets": [
+     "web"
+    ],
+    "task": "Wait for the file",
+    "tokens": 1560,
+    "wait": {
+     "check_every": 600,
+     "checks": 1,
+     "next_check": "2026-12-29T18:42:24Z",
+     "turn_waited_s": null,
+     "until": "2027-01-05T18:32:24Z",
+     "what": "the file"
+    },
+    "waiting": null
+   }
+  },
+  "/skills": {
+   "items": [
+    {
+     "created_at": "2026-12-29T18:32:23Z",
+     "description": "Restart the web server",
+     "editable": true,
+     "etag": "\"d7cd1d7e21f00c025307a76317fc900c\"",
+     "inputs": [
+      "service"
+     ],
+     "instructions": "Restart {{service}}.",
+     "name": "restart-web",
+     "owner": "dev",
+     "owner_name": null,
+     "roles": [
+      "ops"
+     ],
+     "targets": [
+      "web"
+     ],
+     "updated_at": "2026-12-29T18:32:23Z",
+     "version": 2
+    }
+   ]
+  },
+  "salsa user list": {
+   "grants": [
+    {
+     "email": "alice@example.com",
+     "role": "ops"
+    },
+    {
+     "email": "bob@example.com",
+     "role": "lab"
+    },
+    {
+     "email": "bob@example.com",
+     "role": "ops"
+    }
+   ],
+   "users": []
+  }
+ },
+ "instance_file": "# Salsa's instance file: as good as the instance's keys. Give it to each node with salsa serve --instance-file, and keep it as you keep a node's keys/.\nsif_IQJNGL2Axf6ErpRy-kj3UrdN2JprQ--6SVI3htoT4GvHA_WwHy_Hn8z665BDCC_inDsWOSWhZ4Xk5B3W\n",
+ "schema": 68
+}

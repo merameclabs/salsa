@@ -2,11 +2,11 @@
 // and AA rules and its best-practice rules find nothing on the inbox with a held desktop act (its
 // screen, marker and the agent's words) and an agent's live session, on a confirmation's own page
 // pending and declined, and on the page of one that isn't there, in either theme, on the --dev
-// server. As in app-a11y.spec.ts, axe's context bypasses the CSP.
+// server; and each of their controls has a test id. As in app-a11y.spec.ts, axe's context bypasses the CSP.
 
 import { expect, test } from '@playwright/test';
 
-import { type Theme, appUrl, axeViolations, themed } from './app-helpers.ts';
+import { type Theme, appUrl, axeViolations, themed, withoutTestId } from './app-helpers.ts';
 import { card, heldOf } from './app-inbox-helpers.ts';
 import { devMcp } from './app-runs-helpers.ts';
 import { type Desktop, desktopFor, env } from './desktop-helpers.ts';
@@ -24,6 +24,7 @@ test('no axe violation on the inbox or a confirmation, in either theme @app', as
   const found: string[] = [];
   const check = async (what: string, theme: Theme, page: import('@playwright/test').Page) => {
     for (const v of await axeViolations(page)) found.push(`${theme} ${what}: ${v}`);
+    for (const c of await withoutTestId(page)) found.push(`${theme} ${what}: no test id: ${c}`);
   };
   const desk = await desktopFor(env('SALSA_E2E_STATE'), [], ['--tag', 'prod']);
   desktops.push(desk);

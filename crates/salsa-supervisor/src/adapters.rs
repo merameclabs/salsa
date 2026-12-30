@@ -209,14 +209,18 @@ pub struct Adapters {
     certificates: Option<Certificates>,
 }
 
-/// The renewal of the edge's self-signed certificate while it serves (an admin's operations
-/// page): the edge's sandbox can't write `<state>/tls/`, and the supervisor can.
+/// The renewal of the edge's certificate while it serves (an admin's operations page): the edge's
+/// sandbox can't write `<state>/tls/` nor read `[tls]`'s files again, and the supervisor can.
 #[derive(Debug, Clone)]
 pub struct Certificates {
     pub state_dir: PathBuf,
-    /// Renews the certificate whose SHA-256 is the second argument, in the state directory the
-    /// first names, unless the files already hold another; then reads the files.
-    pub renew: fn(&std::path::Path, &str) -> Result<salsa_ipc::control::CertificateFiles, String>,
+    /// `salsa serve`'s config file, whose `[tls]` says whether the certificate is Salsa's own.
+    pub config: Option<PathBuf>,
+    /// The public URL's host, which one of `[tls]`'s must be for.
+    pub host: Option<String>,
+    /// Renews the certificate whose SHA-256 is the second argument, unless the files already hold
+    /// another; then reads the files.
+    pub renew: fn(&Self, &str) -> Result<salsa_ipc::control::CertificateFiles, String>,
 }
 
 /// The GPU broker's restarts: the start, the wait before the next
@@ -283,7 +287,7 @@ impl Adapters {
             .certificates
             .as_ref()
             .ok_or("this supervisor renews no certificate")?;
-        (certificates.renew)(&certificates.state_dir, sha256)
+        (certificates.renew)(certificates, sha256)
     }
 
     pub(crate) fn with_dialer(mut self, dialer: Arc<IpcSocket>) -> Self {

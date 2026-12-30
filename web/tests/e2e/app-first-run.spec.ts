@@ -48,7 +48,7 @@ test('a new server is set up from the browser: the first admin with a passkey, w
   expect(page.url()).not.toContain(server.code);
 
   // The admin, signed in at home: Connections and Users, and the checklist's three items open (no
-  // identity provider, no target, nobody with a role but the admin).
+  // target, no LLM provider, nobody with a role but the admin).
   await fillForm(page, null, 'root@example.test', 'Root');
   await expect(page).toHaveURL(`${server.url}/app/`);
   await expect(page.getByTestId('app-user-menu')).toHaveText('root@example.test');
@@ -57,13 +57,14 @@ test('a new server is set up from the browser: the first admin with a passkey, w
   const checklist = page.getByTestId('app-checklist');
   await expect(checklist).toBeVisible();
   await expect(page.getByRole('region', { name: 'Set up this server' })).toBeVisible();
-  for (const item of ['idp', 'target', 'people']) {
+  for (const item of ['target', 'provider', 'people']) {
     await expect(page.getByTestId(`app-checklist-${item}`)).toHaveAttribute('data-done', 'false');
   }
   // Its progress, in words and as a bar of the checklist's name.
   await expect(page.getByTestId('app-checklist-progress')).toHaveText('0 of 3 done');
   await expect(page.getByRole('progressbar', { name: 'Set up this server' })).toHaveAttribute('value', '0');
   await expect(page.getByTestId('app-checklist-target-link')).toHaveAttribute('href', '/app/admin/targets/new');
+  await expect(page.getByTestId('app-checklist-provider-link')).toHaveAttribute('href', '/app/admin/providers');
   await expect(page.getByTestId('app-checklist-people-link')).toHaveAttribute('href', '/app/admin/users');
   const me = await meOf(page);
   expect(me).toMatchObject({ kind: 'user', email: 'root@example.test', method: 'passkey', admin: true });

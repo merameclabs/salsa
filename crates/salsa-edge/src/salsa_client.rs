@@ -20,7 +20,8 @@
 //!   link that ends because this node stops is closed with [`CLOSE_MOVED`], and the client links
 //!   again at once, to whichever node answers. Links open [`LINK_AT_ONCE`] at a time (a restart's
 //!   thousands queue for their turn, and the store stays free for people's requests); one that
-//!   waited [`LINK_WAIT`] is refused 503.
+//!   waited [`LINK_WAIT`] is refused 503. It says which certificate the server has now
+//!   ([`crate::tls`]), which a client that pinned the one before follows.
 //! - **`GET /client/stream/{id}`**, a WebSocket, with the same token: the stream the link asked
 //!   for, its bytes in binary messages: RFB, from the computer's own VNC server, or SSH from its
 //!   sshd for an ssh target reached through the client target. Its id is
@@ -131,6 +132,8 @@ pub(crate) struct Clients {
     linking: Linking,
     /// The builds offered to this node's links.
     pub(crate) updates: crate::client_updates::Updates,
+    /// The message that names the certificate this node serves ([`crate::tls::name_to_clients`]).
+    pub(crate) certificate: tokio::sync::watch::Sender<Option<serde_json::Value>>,
 }
 
 /// The links being opened, at most [`LINK_AT_ONCE`].
@@ -530,7 +533,10 @@ fn is_moved(text: &str) -> bool {
 pub(crate) const LINK_NODE_SILENT: &str = "which didn't answer";
 
 fn not_connected(target: &str) -> String {
-    format!("the Salsa client of {target} isn't connected: start it on its computer")
+    salsa_ipc::unreachable(
+        salsa_ipc::UNREACHABLE_OFFLINE,
+        &format!("the Salsa client of {target} isn't connected: start it on its computer"),
+    )
 }
 
 fn didnt_open(target: &str) -> String {
@@ -908,6 +914,9 @@ async fn run_link<Tx, Rx>(
     let mut rollout = clients.updates.watch();
     rollout.mark_changed();
     let mut offered = None;
+    // The certificate it is to trust: as it opens, then as one replaces another.
+    let mut certificate = clients.certificate.subscribe();
+    certificate.mark_changed();
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut heard = Instant::now();
     let me = state.identity.name.clone();
@@ -926,6 +935,14 @@ async fn run_link<Tx, Rx>(
                         break Ended::Closed;
                     }
                     offered = offer;
+                }
+            }
+            Ok(()) = certificate.changed() => {
+                let named = certificate.borrow_and_update().clone();
+                if let Some(named) = named
+                    && tx.send(Message::Text(named.to_string().into())).await.is_err()
+                {
+                    break Ended::Closed;
                 }
             }
             Some((id, stream)) = opens.recv() => {

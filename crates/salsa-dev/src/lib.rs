@@ -15,6 +15,7 @@ pub use salsa_devkit::{
 pub mod bench;
 pub mod delay;
 pub mod desktop;
+pub mod drawing;
 pub mod flood;
 pub mod fuzz;
 pub mod idp;

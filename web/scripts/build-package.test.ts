@@ -16,6 +16,7 @@ import {
   OPTIONS_LEFT_OUT,
   WASM_CONFIG_LEFT_OUT,
   UNUSED_METHODS,
+  UNUSED_PAIRS,
   withEnumReadsInlined,
   withoutEmbeddedWasm,
   withoutEnumNames,
@@ -52,7 +53,7 @@ test("the installed ghostty-web has one of each, and is bundled with no dynamic 
   assert.equal(/\bloadFromPath\b|\bstatic async load\(|\bo\.KP_ENTER\b/.test(out), false);
   const codes = /^const [\w$]+ = \/(\^\(\?:Key\[A-Z\]\|.*\$)\/;$/m.exec(out)?.[1];
   assert.ok(codes !== undefined && new RegExp(codes).test('Backquote') && !new RegExp(codes).test('ShiftLeft'), 'the map of key codes, as a pattern of the codes');
-  for (const name of UNUSED_METHODS) assert.equal(new RegExp(`^\\s*(?:(?:get|set|static|async) )*${name}\\(`, 'm').test(out), false, name);
+  for (const name of [...UNUSED_METHODS, ...UNUSED_PAIRS]) assert.equal(new RegExp(`^\\s*(?:(?:get|set|static|async) )*${name}\\(`, 'm').test(out), false, name);
 });
 
 test("ghostty-web's enums become objects of their members, with no names by value, and run the same", () => {
@@ -129,6 +130,13 @@ test("the methods nothing calls go, and one written anywhere else in the code is
   assert.throws(() => withoutMethods(code, ['used']), /names used 2 times: something may call it/);
   assert.throws(() => withoutMethods(code, ['nothing']), /defines 0 methods named nothing, not 1/);
   assert.throws(() => withoutMethods(code + '\nclass B { unused() {} }', ['unused']), /defines 2 methods named unused/);
+  // Two of one name, one calling the other: both go, unless something else names them.
+  const pair = 'class M { all() { return 4; } }\nclass T { all() { return new M().all(); } keep() { return 5; } }';
+  const alone = withoutMethods(pair, ['all'], 2);
+  assert.equal(alone.includes('all'), false);
+  assert.equal(new Function(`${alone}; return new T().keep();`)(), 5);
+  assert.throws(() => withoutMethods(pair + '\nnew T().all();', ['all'], 2), /names all 4 times: something may call it/);
+  assert.throws(() => withoutMethods(pair, ['keep'], 2), /defines 1 methods named keep, not 2/);
 });
 
 test("Salsa's own code reads none of the enums ghostty-web exports by index, which loses their names", () => {
@@ -150,7 +158,7 @@ test("Salsa's own code reads none of the enums ghostty-web exports by index, whi
 
 test("Salsa's own code and tests name none of the ghostty-web methods its builds leave out", () => {
   // The tests too: an end-to-end test reaches into the page's terminal (test-hook.ts, `scrollToTop`).
-  const named = new RegExp(`(?<![\\w$])(?:${[...UNUSED_METHODS, ...ENCODER_METHODS, ...LEFT_OUT_METHODS].join('|')})(?![\\w$])`);
+  const named = new RegExp(`(?<![\\w$])(?:${[...UNUSED_METHODS, ...UNUSED_PAIRS, ...ENCODER_METHODS, ...LEFT_OUT_METHODS].join('|')})(?![\\w$])`);
   const sources = ['app/src', 'packages/client/src', 'packages/elements/src', 'tests', 'examples'].flatMap((dir) =>
     readdirSync(path.join(import.meta.dirname, '..', dir), { recursive: true, encoding: 'utf8' })
       .filter((name) => /\.(tsx?|m?js)$/.test(name) && !name.split(path.sep).includes('node_modules') && !name.split(path.sep).includes('dist'))

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { MAX_STEPS, Recorder, type Tapped, draftSteps, inputFaults, typedBy } from './demonstration.ts';
+import { MAX_STEPS, Recorder, type Tapped, draftSteps, fieldsOf, inputFaults, typedBy } from './demonstration.ts';
 
 const press = (x: number, y: number, buttons = 1): Tapped => ({ kind: 'pointer', x, y, buttons });
 const release = (x: number, y: number): Tapped => ({ kind: 'pointer', x, y, buttons: 0 });
@@ -167,7 +167,7 @@ test('the draft request carries each step with its screen and its input, and fau
   r.steps[0]!.screen = 'A';
   r.steps[2]!.screen = 'C';
   const inputs = new Map([[2, ' service ']]);
-  assert.deepEqual(draftSteps(r.steps, inputs, 'END'), [
+  assert.deepEqual(draftSteps(r.steps, inputs, new Set(), 'END'), [
     { action: 'click', x: 5, y: 5, screen: 'A' },
     { action: 'type', text: 'nginx', input: 'service', screen: 'C' },
     { action: 'key', keys: 'Return', screen: 'C' },
@@ -180,9 +180,55 @@ test('the draft request carries each step with its screen and its input, and fau
       new Map([
         [1, 'word'],
         [3, 'word'],
-        [5, 'Bad'],
+        [5, '42'],
       ]),
     ),
     { bad: [5], twice: [3] },
   );
+});
+
+test("a secret's step goes without its text, typing that goes on without its screen, and a step's place with its screen's size", () => {
+  const { r, feed } = recorder();
+  feed(press(500, 400), release(500, 400), ...keys('alice'), down(0xff09), ...keys('hunter2'), down(0xff0d), ...keys('next'));
+  r.steps.forEach((s, i) => {
+    s.screen = `S${i}`;
+    s.scale = [0.5, 0.25];
+  });
+  const sent = draftSteps(r.steps, new Map([[2, 'User name'], [4, 'password']]), new Set([4]), 'END');
+  assert.deepEqual(sent, [
+    { action: 'click', x: 250, y: 100, screen: 'S0' },
+    { action: 'type', text: 'alice', input: 'user_name', screen: 'S1' },
+    { action: 'key', keys: 'Tab' },
+    { action: 'type', secret: true },
+    { action: 'key', keys: 'Return', screen: 'S4' },
+    { action: 'type', text: 'next', screen: 'S5' },
+  ]);
+  assert.ok(!JSON.stringify(sent).includes('hunter2'));
+});
+
+test('a form filled in with the keyboard alone is shown as the key that sends it found it', () => {
+  const r = new Recorder(() => 0);
+  const tap = (keysym: number) => {
+    const step = r.take({ kind: 'key', keysym, down: true });
+    if (step !== null) step.screen = `S${step.id}`;
+  };
+  for (const c of 'a') tap(c.charCodeAt(0));
+  tap(0xff09);
+  tap(0x62);
+  tap(0xffbf); // F2
+  tap(0x63);
+  const sent = draftSteps(r.steps, new Map(), new Set(), 'END');
+  assert.deepEqual(sent.map((s) => ('keys' in s ? s.keys : 'type')), ['type', 'Tab', 'type', 'F2', 'type']);
+  assert.deepEqual(sent.map((s) => s.screen), ['S1', undefined, undefined, 'S4', 'S5']);
+});
+
+test("a field's typing is one over the keys that edit it, and ends with what leaves the field", () => {
+  const { r, feed } = recorder();
+  feed(...keys('alice'), down(0xff09), ...keys('ab'), down(0xff51), ...keys('cd'), down(0xffff), ...keys('e'), down(0xff0d), ...keys('x'), press(1, 1), release(1, 1), ...keys('y'));
+  const texts = fieldsOf(r.steps).map((field) => field.map((s) => (s.act.action === 'type' ? s.act.text : '')));
+  assert.deepEqual(texts, [['alice'], ['ab', 'cd', 'e'], ['x'], ['y']]);
+  // A chord that goes somewhere else ends it: the address bar, the page before.
+  const other = recorder();
+  other.feed(...keys('ab'), down(0xffe3), down(0x6c), up(0xffe3), ...keys('cd'), down(0xffe9), down(0xff51), up(0xffe9), ...keys('ef'));
+  assert.equal(fieldsOf(other.r.steps).length, 3);
 });

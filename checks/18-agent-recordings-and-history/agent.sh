@@ -13,8 +13,9 @@
 #   masked, from offset 0 to its size, for a 3 MB job that outran its stream too. Each has
 #   job_ended with that size and its exit code.
 # - The secret is nowhere: not in the JSONL, the cast, the spool's bytes, or the server's log.
-# - The cast is a transcript: its header, each call's and reply's lines, a reply cut with
-#   `… (M more bytes)`, job headers and job_ended lines.
+# - The cast is a transcript that a person reads: its header, each call by what it did (a
+#   command, a file) and what came of it, a long file cut with `… (M more bytes)`, each job's end,
+#   and none of the JSON the calls were sent in.
 # - `salsa recording verify` says complete and anchored within 10 s. `salsa recording list` and
 #   `recording_list` list it as agent, live while open, and the dev recording endpoint answers for
 #   the session.

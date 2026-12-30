@@ -1,19 +1,26 @@
 //! The client as a Windows service: the thin wrapper
 //! over Win32 that runs [`crate::service`]'s rules, through safe crates (the workspace forbids
 //! unsafe code): `windows-service` talks to the service manager, `win-custody` starts the helper
-//! as LocalSystem in the console's session and carries its output over a named pipe, and `winsafe`
-//! follows the input desktop ([`crate::windows`]). Three processes:
+//! as LocalSystem in the console's session and makes the named pipes, and `winsafe`
+//! follows the input desktop ([`crate::windows`]). Four processes:
 //!
-//! - **`service`**, run by the service manager as LocalSystem in session 0: it starts the helper
-//!   in the console's session, and starts it again when the console moves or the helper exits
-//!   ([`crate::service::Watch`]). It keeps the log (`client.log` beside the enrolment), and sends
-//!   the secure attention sequence when the helper asks.
+//! - **`service`**, run by the service manager as LocalSystem in session 0: it starts the client
+//!   beside it and the helper in the console's session, and each again when it exits, or the
+//!   console moves ([`crate::service::Watch`]). It keeps the log (`client.log` beside the
+//!   enrolment), and sends the secure attention sequence when the helper asks.
+//! - **`link`**, the client as `run` is, in session 0, where no sign-in or sign-out ends it: its
+//!   sessions go on while the console moves. It reads the screen and types through the helper
+//!   ([`crate::remote`]), over a pipe it makes.
 //! - **`session`**, the helper the service starts on `winsta0\winlogon` with its own token moved to
-//!   the console's session. A child in another session inherits no handles, so it starts the
-//!   client itself, in a job that ends with it, and passes its output to the service over the
+//!   the console's session. A child in another session inherits no handles, so it starts
+//!   `console` itself, in a job that ends with it, and passes its output to the service over the
 //!   pipe [`PIPE`], which only LocalSystem may open.
-//! - **`console`**, the client as `run` is, but for following the input desktop and asking the
-//!   service for Ctrl+Alt+Del ([`crate::windows::following`]).
+//! - **`console`**, which serves the console's screen and input to `link`, following the input
+//!   desktop and asking the service for Ctrl+Alt+Del ([`crate::windows::following`]).
+//!
+//! The pipe between `link` and `console` has a name of its own for each `link`, which nobody can
+//! guess and take first, and only LocalSystem may open it: the screen and what is typed cross it.
+//! `console` ends with its connection rather than open that name again, which is free by then.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write as _};
@@ -39,6 +46,7 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 
+use crate::remote::{self, Pipe};
 use crate::service::{self, Next, Watch};
 
 /// The pipe the helper's output comes to the service on.
@@ -375,33 +383,105 @@ fn serve(config: &Path, log: &Log) -> Result<()> {
 struct Helper(Process);
 
 impl Helper {
-    /// Ends it, and with it the client it started (their job ends with it).
+    /// Ends it, and with it the `console` it started (their job ends with it).
     fn end(self) {
         let _ = self.0.terminate(0);
         let _ = self.0.wait(Some(Duration::from_secs(5)));
     }
 }
 
-/// Keeps a helper in the console's session until the service is stopped, or the helper says the
-/// computer was removed ([`Next::Remove`]) or replaced ([`Next::Stop`]).
+/// The client the service runs in its own session.
+struct Client {
+    process: Process,
+    /// Ends the client with the service, however that ends.
+    _job: Job,
+    /// The pipe it reads the console's screen over, which its helper is told.
+    screen: String,
+}
+
+/// Starts `salsa-client link`, whose output goes to the log.
+fn start_client(config: &Path, log: &Log) -> Result<Client> {
+    use ring::rand::SecureRandom as _;
+    let mut random = [0u8; 16];
+    ring::rand::SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| anyhow::anyhow!("the system gave no random bytes"))?;
+    let screen = format!(r"\\.\pipe\SalsaClient-{:032x}", u128::from_be_bytes(random));
+    let (process, job, reader) = start_part("link", config, &screen)?;
+    let log = log.clone();
+    std::thread::Builder::new()
+        .name("salsa-client-log".into())
+        .spawn(move || {
+            for line in BufReader::new(reader).lines().map_while(Result::ok) {
+                log.line(&line);
+            }
+        })
+        .context("reading the client's output")?;
+    Ok(Client {
+        process,
+        _job: job,
+        screen,
+    })
+}
+
+/// Starts this program again as `part`, in a job that ends with this process, with its output on
+/// the pipe returned.
+fn start_part(
+    part: &str,
+    config: &Path,
+    screen: &str,
+) -> Result<(Process, Job, std::io::PipeReader)> {
+    let program = std::env::current_exe().context("finding this program")?;
+    let job = Job::create(&JobLimits::new().kill_on_close(true)).context("making a job")?;
+    let (reader, writer) = std::io::pipe().context("making a pipe")?;
+    let mut launch = Launch::new(program);
+    launch
+        .args([
+            OsStr::new(part),
+            OsStr::new("--config"),
+            config.as_os_str(),
+            OsStr::new("--screen"),
+            OsStr::new(screen),
+        ])
+        .stdout(&writer)
+        .stderr(&writer);
+    // The writers here go as this returns: the child's own copy alone holds the pipe open.
+    let child = launch
+        .spawn_in_job(&job)
+        .with_context(|| format!("starting {part}"))?;
+    Ok((child, job, reader))
+}
+
+/// Keeps the client running, and a helper in the console's session, until the service is stopped,
+/// or the client says the computer was removed ([`Next::Remove`]) or replaced ([`Next::Stop`]).
 fn supervise(config: &Path, log: &Log, stop: &mpsc::Receiver<()>) -> Next {
-    let mut watch = Watch::default();
+    let (mut client_watch, mut watch) = (Watch::default(), Watch::default());
+    let mut client: Option<Client> = None;
     let mut helper: Option<Helper> = None;
+    let end = |helper: &mut Option<Helper>| {
+        if let Some(helper) = helper.take() {
+            helper.end();
+        }
+    };
     loop {
         match stop.recv_timeout(service::LOOK) {
             Err(RecvTimeoutError::Timeout) => {}
             Ok(()) | Err(RecvTimeoutError::Disconnected) => {
-                if let Some(helper) = helper.take() {
-                    helper.end();
-                }
+                end(&mut helper);
                 return Next::Stop;
             }
         }
         let now = Instant::now();
-        if let Some(code) = helper.as_ref().and_then(|h| h.0.exit_code().ok().flatten()) {
-            helper = None;
+        if let Some(code) = client
+            .as_ref()
+            .and_then(|c| c.process.exit_code().ok().flatten())
+        {
+            client = None;
+            // It serves that client alone.
+            end(&mut helper);
+            watch.ended();
             log.line(&format!("salsa-client: the client exited ({code})"));
-            match watch.exited(code, now) {
+            match client_watch.exited(code, now) {
                 Next::Remove => {
                     log.line(
                         "salsa-client: this computer was removed from Salsa: the service \
@@ -419,26 +499,45 @@ fn supervise(config: &Path, log: &Log, stop: &mpsc::Receiver<()>) -> Next {
                 _ => {}
             }
         }
+        if let Next::Start(_) = client_watch.next(now, Some(0)) {
+            match start_client(config, log) {
+                Ok(started) => {
+                    client = Some(started);
+                    client_watch.started(0, now);
+                }
+                Err(e) => {
+                    log.line(&format!("salsa-client: starting the client: {e:#}"));
+                    client_watch.start_failed(now);
+                }
+            }
+        }
+        let Some(client) = &client else { continue };
+        if let Some(code) = helper.as_ref().and_then(|h| h.0.exit_code().ok().flatten()) {
+            helper = None;
+            log.line(&format!(
+                "salsa-client: the console's helper exited ({code})"
+            ));
+            // Whatever its code: the client alone knows of a removal.
+            watch.exited(1, now);
+        }
         match watch.next(now, win_custody::active_console_session_id()) {
-            Next::Start(session) => match start_helper(config, session) {
+            Next::Start(session) => match start_helper(config, session, &client.screen) {
                 Ok(started) => {
                     log.line(&format!(
-                        "salsa-client: the client started in the console's session {session}"
+                        "salsa-client: serving the console's session {session}"
                     ));
                     helper = Some(started);
                     watch.started(session, now);
                 }
                 Err(e) => {
                     log.line(&format!(
-                        "salsa-client: starting the client in session {session}: {e}"
+                        "salsa-client: starting the helper in session {session}: {e}"
                     ));
                     watch.start_failed(now);
                 }
             },
             Next::End => {
-                if let Some(helper) = helper.take() {
-                    helper.end();
-                }
+                end(&mut helper);
                 log.line("salsa-client: the console moved to another session");
                 watch.ended();
             }
@@ -448,7 +547,7 @@ fn supervise(config: &Path, log: &Log, stop: &mpsc::Receiver<()>) -> Next {
 }
 
 /// `salsa-client session` as LocalSystem in `session`, on Winlogon's desktop.
-fn start_helper(config: &Path, session: u32) -> std::io::Result<Helper> {
+fn start_helper(config: &Path, session: u32, screen: &str) -> std::io::Result<Helper> {
     let program = std::env::current_exe()?;
     let mut token = PrimaryToken::duplicate_current_process()?;
     token.set_session_id(session)?;
@@ -458,6 +557,8 @@ fn start_helper(config: &Path, session: u32) -> std::io::Result<Helper> {
             OsStr::new("session"),
             OsStr::new("--config"),
             config.as_os_str(),
+            OsStr::new("--screen"),
+            OsStr::new(screen),
         ])
         .as_user(&token)
         .desktop(r"winsta0\winlogon");
@@ -560,9 +661,9 @@ fn send_sas(log: &Log) {
     }
 }
 
-/// `salsa-client session`: the helper in the console's session. It starts the client
-/// (`console`) in a job that ends with it, and passes each line it prints to the service.
-pub fn session(config: &Path) -> ExitCode {
+/// `salsa-client session`: the helper in the console's session. It starts `console` in a job that
+/// ends with it, and passes each line it prints to the service.
+pub fn session(config: &Path, screen: &str) -> ExitCode {
     let pipe = PipeClient::open(
         PIPE,
         PipeAccess::Write,
@@ -578,7 +679,7 @@ pub fn session(config: &Path) -> ExitCode {
             );
         }
     };
-    match run_console(config, &say) {
+    match run_console(config, screen, &say) {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Err(e) => {
             say(&format!("salsa-client: the helper: {e:#}"));
@@ -587,34 +688,136 @@ pub fn session(config: &Path) -> ExitCode {
     }
 }
 
-fn run_console(config: &Path, say: &dyn Fn(&str)) -> Result<u32> {
-    let program = std::env::current_exe().context("finding this program")?;
-    let job = Job::create(&JobLimits::new().kill_on_close(true)).context("making a job")?;
-    let (reader, writer) = std::io::pipe().context("making a pipe")?;
-    let child = {
-        let mut launch = Launch::new(program);
-        launch
-            .args([
-                OsStr::new("console"),
-                OsStr::new("--config"),
-                config.as_os_str(),
-            ])
-            .stdout(&writer)
-            .stderr(&writer);
-        launch.spawn_in_job(&job).context("starting the client")?
-    };
-    // Its own copy alone holds the pipe open now.
-    drop(writer);
+fn run_console(config: &Path, screen: &str, say: &dyn Fn(&str)) -> Result<u32> {
+    let (child, _job, reader) = start_part("console", config, screen)?;
     for line in BufReader::new(reader).lines() {
         match line {
             Ok(line) => say(&line),
             Err(_) => break,
         }
     }
-    child.wait(None).context("waiting for the client")?;
+    child.wait(None).context("waiting for the console's part")?;
     let code = child
         .exit_code()
-        .context("the client's exit code")?
+        .context("the console part's exit code")?
         .unwrap_or(1);
     Ok(code)
+}
+
+/// How long either end waits for the other in the middle of a message.
+const PIPE_WAIT: Duration = Duration::from_secs(5);
+
+/// The client's end of the pipe to the console, disconnected as it is dropped.
+struct ToConsole(Arc<PipeServer>);
+
+impl Drop for ToConsole {
+    fn drop(&mut self) {
+        let _ = self.0.disconnect();
+    }
+}
+
+impl Pipe for ToConsole {
+    fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
+        fill(buf, |buf| self.0.read(buf, &PipeWait::within(PIPE_WAIT)))
+    }
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.0
+            .write_all(buf, &PipeWait::within(PIPE_WAIT))
+            .map_err(failed)
+    }
+}
+
+/// The console's end, which waits for a request as long as it takes.
+struct ToClient(PipeClient);
+
+impl Pipe for ToClient {
+    fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
+        let long = Duration::from_secs(24 * 3600);
+        fill(buf, |buf| {
+            loop {
+                match self.0.read(buf, &PipeWait::within(long)) {
+                    Err(PipeError::TimedOut) => {}
+                    read => return read,
+                }
+            }
+        })
+    }
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.0
+            .write_all(buf, &PipeWait::within(PIPE_WAIT))
+            .map_err(failed)
+    }
+}
+
+fn failed(e: PipeError) -> std::io::Error {
+    std::io::Error::other(e.to_string())
+}
+
+fn fill(
+    buf: &mut [u8],
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, PipeError>,
+) -> std::io::Result<()> {
+    let mut at = 0;
+    while at < buf.len() {
+        match read(&mut buf[at..]).map_err(failed)? {
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            n => at += n,
+        }
+    }
+    Ok(())
+}
+
+/// The console, as the service's client reaches it.
+static HELPER: OnceLock<remote::Helper> = OnceLock::new();
+
+/// The console's helper, in the service's client alone.
+pub fn helper() -> Option<&'static remote::Helper> {
+    HELPER.get()
+}
+
+/// `salsa-client link`: from now on this computer's screen is the one its helper serves over the
+/// pipe `screen`, which this makes.
+pub fn reach_console(screen: &str) -> Result<()> {
+    /// Room for a few rows of a large screen.
+    const BUFFER: u32 = 1024 * 1024;
+    let server = SecurityDescriptor::from_sddl(PIPE_SDDL)
+        .and_then(|descriptor| {
+            PipeServer::create_with_buffers(
+                screen,
+                PipeDirection::Duplex,
+                &descriptor,
+                4096,
+                BUFFER,
+            )
+        })
+        .with_context(|| format!("making {screen}"))?;
+    let server = Arc::new(server);
+    let _ = HELPER.set(remote::Helper::new(move |wait| {
+        server.connect(&PipeWait::within(wait)).map_err(failed)?;
+        Ok(Box::new(ToConsole(server.clone())))
+    }));
+    Ok(())
+}
+
+/// `salsa-client console`: serves the console's screen and input to the client over the pipe
+/// `screen`, until that ends.
+pub fn console(screen: &str) -> ExitCode {
+    crate::windows::dpi_aware();
+    crate::windows::following();
+    let opened = PipeClient::open(
+        screen,
+        PipeAccess::ReadWrite,
+        Instant::now() + Duration::from_secs(10),
+        Duration::from_millis(50),
+    );
+    match opened {
+        Ok(pipe) => {
+            let e = remote::serve(&mut ToClient(pipe), || {
+                crate::windows::OwnScreen::new().map(|s| Box::new(s) as _)
+            });
+            eprintln!("salsa-client: the client's pipe ended: {e}");
+        }
+        Err(e) => eprintln!("salsa-client: reaching the client: {e}"),
+    }
+    ExitCode::FAILURE
 }

@@ -6,18 +6,22 @@ import {
   closeSession,
   desktopDrawn,
   desktopElement,
+  desktopPoint,
   desktopResize,
   desktopStats,
   devStats,
   displayShown,
   fullScreened,
   openDesktop,
+  pixelsEqualXwd,
+  pointersSent,
+  presents,
   reopen,
   shownCanvas,
   withPreferences,
   zoomTo,
 } from './desktop-app-helpers.ts';
-import { type Desktop, desktopFor, env, fileHolds, rdpDesktopFor, requestFor, screenSize, typeKeys } from './desktop-helpers.ts';
+import { type Desktop, desktopFor, env, fileHolds, pointerAt, rdpDesktopFor, requestFor, screenSize, typeKeys } from './desktop-helpers.ts';
 
 // The desktop follows the window. A vnc desktop does too (its
 // tests are the last two here). The page that opened an rdp session asks
@@ -230,4 +234,45 @@ test("a vnc session's Resizes are its own, after an rdp one on the same page sen
   } finally {
     await vnc.done();
   }
+});
+
+test('a click while a new size waits for its first picture lands on what is seen under it, or nowhere', async ({ page }) => {
+  desktop = await desktopFor(env('SALSA_E2E_STATE'));
+  const v = desktop.vnc;
+  await openDesktop(page, desktop.target, 'rects');
+  const click = async (x: number, y: number) => {
+    const at = await desktopPoint(page, x, y);
+    await page.mouse.click(at.x, at.y);
+  };
+  // Every place is beside the xterm, which draws anew as the pointer comes or goes.
+  await click(700, 500);
+  await expect.poll(() => pointerAt(v)).toEqual({ x: 700, y: 500 });
+  await pixelsEqualXwd(page, v);
+  // The host's desktop became larger: the picture shown is still the one before, in its box.
+  const shown = (await presents(page)).length;
+  const before = await desktopPoint(page, 850, 600);
+  await hookOf(page).desktopSurface(1312, 1212);
+  expect(await desktopPoint(page, 850, 600)).toEqual(before);
+  await click(850, 600);
+  await expect.poll(() => pointerAt(v)).toEqual({ x: 850, y: 600 });
+  // Smaller: a place it still has is clicked, one it no longer has isn't.
+  await hookOf(page).desktopSurface(640, 480);
+  await click(620, 450);
+  await expect.poll(() => pointerAt(v)).toEqual({ x: 620, y: 450 });
+  // What the page sent is counted once the last click's release is in: the desktop has the pointer
+  // before the page has heard that all three were sent. Each click is a motion, a press, a release.
+  const buttons = async () => (await pointersSent(page)).map((p) => p.buttons);
+  const three = [0, 1, 0, 0, 1, 0, 0, 1, 0];
+  await expect.poll(buttons).toEqual(three);
+  const gone = await desktopPoint(page, 850, 600);
+  await page.mouse.move(gone.x, gone.y);
+  await page.mouse.down();
+  expect(pointerAt(v)).toEqual({ x: 620, y: 450 });
+  // Of that click only the release goes, which always does. They go in order, so the next click's
+  // being in says that nothing else went.
+  await page.mouse.up();
+  await click(620, 450);
+  await expect.poll(buttons).toEqual([...three, 0, 0, 1, 0]);
+  // No new picture came in between, which would have ended the wait.
+  expect((await presents(page)).length).toBe(shown);
 });

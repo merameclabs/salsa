@@ -1,6 +1,6 @@
 // The README's quick start with the release binary, followed as written: the one
 // command under its heading of its own (the section starts with the container image, which
-// container.guide holds to the operator's guide), then the section's three steps, in a browser that
+// container.guide holds to the operator's guide), then the section's five steps, in a browser that
 // refuses certificate errors and was told to trust nothing: Salsa is on plain http://localhost, a
 // secure context, so the passkey needs no certificate. It reads the command and the tunnel for
 // another computer from README.md, so the README can't change without this following it, and fails
@@ -18,6 +18,8 @@
 // - Step 3's machine is `salsa-dev testenv authsshd` (bash, a password account named as the user
 //   running the test) on 127.0.0.1, rather than the machine's own sshd, whose password no test has:
 //   its port, pin and password are typed where the command printed port 22's.
+// - Step 4's provider is a fake one on this machine (checks/app/vendor.py), at the base URL typed in
+//   place of Anthropic's, whose agent runs one command and ends.
 // - While it runs, the command is run again (the same HOME, then another port, then another HOME on
 //   the same port): each stops before it touches anything, and the session goes on. After the
 //   command's stop, the command it printed to start Salsa again starts it, and the command, run
@@ -41,7 +43,8 @@ import { type Browser, chromium, expect, test } from '@playwright/test';
 
 import { field, fill, newSecret, save } from './app-admin-helpers.ts';
 import { heldPort, onHeldPort } from './app-held-port.ts';
-import { screenText, typeLine } from './app-helpers.ts';
+import { chooseTarget, screenText, typeLine } from './app-helpers.ts';
+import { type Vendor, startVendor } from './app-runs-helpers.ts';
 import { env } from './desktop-helpers.ts';
 import { addVirtualAuthenticator } from './helpers.ts';
 import { PICKS, RELEASES, bundle, freePort, portTaken, serveFiles, stopGroup } from './quick-start-helpers.ts';
@@ -103,10 +106,13 @@ let files: Server | null = null;
 let quickStart: ChildProcess | null = null;
 let sshd: ChildProcess | null = null;
 let browser: Browser | null = null;
+let vendor: Vendor | null = null;
 
 test.afterEach(async () => {
   await browser?.close();
   browser = null;
+  vendor?.stop();
+  vendor = null;
   // The command stops salsa serve on TERM, and says so.
   await stopGroup(quickStart);
   quickStart = null;
@@ -116,7 +122,7 @@ test.afterEach(async () => {
   files = null;
 });
 
-test("the README's quick start, followed as written: one command, the first admin on http://localhost, a first connection, its terminal @app @quick-start", async () => {
+test("the README's quick start, followed as written: one command, the first admin on http://localhost, a first connection, its terminal, an agent's first task @app @quick-start", async () => {
   test.setTimeout(240_000);
   const { tunnel, command } = readme();
   const elsewhere = test.info().outputPath('another computer');
@@ -178,7 +184,7 @@ test("the README's quick start, followed as written: one command, the first admi
       createInterface({ input: child.stderr! }).on('line', (line) => lines.push(line));
       createInterface({ input: child.stdout! }).on('line', (line) => {
         lines.push(line);
-        if (line.startsWith('3. Open it: Targets, then this-machine')) resolve(true);
+        if (line.startsWith('5. Give an agent a task: Targets')) resolve(true);
       });
     });
     if (printed) break;
@@ -243,10 +249,11 @@ test("the README's quick start, followed as written: one command, the first admi
   await fill(page, 'name', 'this-machine');
   await expect(field(page, 'kind-ssh')).toBeChecked();
   await fill(page, 'address.host', '127.0.0.1');
+  await expect(field(page, 'address.port')).toHaveValue('22');
   await fill(page, 'address.port', String(target.port));
   await fill(page, 'user', user);
   await fill(page, 'host_trust.sha256', target.host_key_sha256);
-  await fill(page, 'roles', 'admin');
+  await expect(field(page, 'roles')).toHaveValue('admin');
   await newSecret(page, 'password_ref', password);
   await save(page, 'this-machine');
 
@@ -279,6 +286,30 @@ test("the README's quick start, followed as written: one command, the first admi
     type: 'quick-start',
     description: `link ${linkMs} ms, first picture ${pictureMs} ms`,
   });
+
+  // 4. An LLM provider: its key is all it asks for (and here, where the fake one is).
+  vendor = await startVendor(['shell', "printf 'salsa-%s\\n' task", 'say', 'It printed salsa-task.', 'done']);
+  await page.getByTestId('app-nav-agents').click();
+  await page.getByTestId('app-agents-nav-providers').click();
+  await page.getByTestId('app-providers-add').click();
+  const dialog = page.getByTestId('app-providers-edit-dialog');
+  await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
+  await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
+  await dialog.getByTestId('app-providers-save').click();
+  await expect(page.getByTestId('app-providers-tested')).toHaveText('claude answers.');
+
+  // 5. An agent's first task, from home, to its result.
+  await page.getByTestId('app-nav-targets').click();
+  const task = page.getByRole('region', { name: 'What should an agent do?' });
+  await chooseTarget(task, 'app-runs-new-target', 'this-machine');
+  await task.getByTestId('app-runs-new-task').fill('Which Linux is this, and how full is its disk?');
+  await task.getByTestId('app-runs-new-start').click();
+  await task.getByTestId('app-runs-new-status').getByRole('link').click();
+  await expect(page.getByTestId('salsa-agent-steps').getByTestId('salsa-agent-step-ended')).toHaveText('Ended: It printed salsa-task.', { timeout: 30_000 });
+  // Back to the terminal the next steps type in.
+  await page.getByTestId('app-nav-targets').click();
+  await page.getByTestId('salsa-target-this-machine').click();
+  await expect(page.getByTestId('app-session-status')).toHaveText('Open');
 
   // The command again, while it runs: it says so, and touches nothing of the running one's.
   const salsaHome = path.join(home, '.salsa');
@@ -327,6 +358,8 @@ test("the README's quick start, followed as written: one command, the first admi
 
   // The command it printed to start Salsa again (its paths have a space in them) starts it.
   const stopped = said.join('\n');
+  // Its last line gives an agent of the person's own the way in, at this Salsa's address.
+  expect(stopped).toContain(`\n     claude mcp add --transport http salsa http://localhost:${port}/mcp\n`);
   const restart = /Salsa stopped\. Run the quick start again, or this, to start it again:\n {2}(.+)$/m.exec(stopped)?.[1];
   expect(restart, `the command to start it again, in:\n${stopped}`).toBeDefined();
   quickStart = spawn('sh', ['-c', restart!], {

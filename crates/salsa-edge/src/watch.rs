@@ -316,7 +316,7 @@ async fn watch_session(
             spool: crate::recording::spool_dir(&state.config.state_dir),
             policy: state.config.targets.recording.clone(),
             embed_user: None,
-            index: Some(crate::recording::Index::of(state)),
+            index: Some(crate::recording::index_of(state)),
         },
         audit: state.audit.clone(),
         lease: agent.lease.clone(),

@@ -24,12 +24,12 @@ import { api, messageOf } from '../api.ts';
 import { NO_AUDIT_FILTER } from '../audit.ts';
 import { Dialog } from '../ds/dialog.tsx';
 import { Icon } from '../ds/icon.tsx';
-import { type Shapes, bot, circleUser, logOut, monitor, play, plug, plus, squareTerminal, sunMoon, users } from '../ds/icons.ts';
+import { type Path, bot, circleUser, logOut, monitor, play, plug, plus, squareTerminal, sunMoon, users } from '../ds/icons.ts';
 import { want } from '../intent.ts';
-import { t } from '../messages/index.ts';
+import { type MessageKey, t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
 import { NO_FILTER } from '../recordings.ts';
-import { href } from '../routes.ts';
+import { href, stepsHref } from '../routes.ts';
 import { resolve, setTheme, storedTheme } from '../theme.ts';
 import type { Place } from '../views/nav.tsx';
 import { ranked, score, sessionCode, targetTerm } from './match.ts';
@@ -50,7 +50,7 @@ export interface PaletteProps {
 interface Result {
   /** Its key among the results. */
   readonly id: string;
-  readonly icon: Shapes;
+  readonly icon: Path;
   readonly text: string;
   readonly kind: string;
   /** Its kind's place in the list among equal matches: targets, runs, places, actions. */
@@ -74,7 +74,7 @@ const AGENT_PAGES = [
   ['admin-tokens', 'agents.nav.tokens'],
   ['admin-policy', 'agents.nav.policy'],
   ['admin-settings', 'agents.nav.settings'],
-] as const;
+] as const satisfies readonly (readonly [string, MessageKey])[];
 
 export function Palette({ open, places, admin, dev, person, onClose, onSignOut }: PaletteProps) {
   const field = useRef<HTMLInputElement>(null);
@@ -129,7 +129,7 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
   }, [term]);
 
   const all: Result[] = [];
-  const add = (id: string, icon: Shapes, text: string, kind: string, order: number, act: () => void) => {
+  const add = (id: string, icon: Path, text: string, kind: string, order: number, act: () => void) => {
     const s = score(text, typed);
     if (s !== null) all.push({ id, icon, text, kind, order, score: s, act });
   };
@@ -144,7 +144,7 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
     for (const run of runs ?? []) {
       if (listed === RUNS || score(run.task, typed) === null) continue;
       listed += 1;
-      add(`run ${run.id}`, play, run.task, t('palette.kind.run', { target: run.target }), 1, () => to(href({ view: 'session', target: run.target, focus: 'agent', run: run.id })));
+      add(`run ${run.id}`, play, run.task, t('palette.kind.run', { target: run.target }), 1, () => to(stepsHref(run)));
     }
   }
   // A session's code (an RDP target's client name): its recordings and its audit log, where the
@@ -257,7 +257,7 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
         onKeyDown={onKeyDown}
       />
       {results.length > 0 && (
-        <ul ref={list} id="app-palette-list" class="palette-list" role="listbox" aria-label={t('palette.results')} data-testid="app-palette-list">
+        <ul ref={list} id="app-palette-list" class="palette-list" role="listbox" aria-label={t('palette.results')}>
           {results.map((result, i) => (
             <li
               key={result.id}

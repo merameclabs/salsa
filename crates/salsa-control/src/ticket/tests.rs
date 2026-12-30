@@ -159,6 +159,7 @@ fn ticket_claims_are_checked() {
             jti: minted.jti.clone(),
             expires_at: T0 + 60,
             embed: None,
+            embed_control: false,
             edge: login.edge().to_owned(),
             login: None,
             unlisted: false,
@@ -465,7 +466,7 @@ fn an_embed_ticket_carries_its_principal_user_and_key() {
 
     // An open: the common claims, `target`, and `embed` last, with exactly `user`.
     let minted = login
-        .mint_embed(&portal, &open("dev-ssh"), &jwk, user)
+        .mint_embed(&portal, &open("dev-ssh"), &jwk, user, false)
         .unwrap();
     assert_eq!(minted.jkt, jwk.thumbprint());
     let claims = claims_unverified(&minted.ticket);
@@ -490,6 +491,7 @@ fn an_embed_ticket_carries_its_principal_user_and_key() {
             jti: minted.jti.clone(),
             expires_at: T0 + TICKET_TTL_S,
             embed: Some(user.into()),
+            embed_control: false,
             edge: login.edge().to_owned(),
             login: None,
             unlisted: false,
@@ -508,12 +510,16 @@ fn an_embed_ticket_carries_its_principal_user_and_key() {
         viewer: "v-1".into(),
     };
     let minted = dev
-        .mint_embed(&Principal::Dev, &resume, &jwk, "demo@plain.example")
+        .mint_embed(&Principal::Dev, &resume, &jwk, "demo@plain.example", false)
         .unwrap();
     let ticket = dev.accept(Some(&minted.ticket)).unwrap();
     assert_eq!(
         (ticket.principal, ticket.attachment, ticket.embed),
-        (Principal::Dev, resume, Some("demo@plain.example".into()))
+        (
+            Principal::Dev,
+            resume.clone(),
+            Some("demo@plain.example".into())
+        )
     );
 
     // A ticket without the claim has none.
@@ -525,7 +531,7 @@ fn an_embed_ticket_carries_its_principal_user_and_key() {
         session: "sh-1".into(),
     };
     for (tickets, p) in [(&login, &portal), (&dev, &Principal::Dev)] {
-        let minted = tickets.mint_embed(p, &view, &jwk, user).unwrap();
+        let minted = tickets.mint_embed(p, &view, &jwk, user, false).unwrap();
         let claims = claims_unverified(&minted.ticket);
         assert_eq!(claims["act"], "view");
         assert_eq!(claims["sid"], "sh-1");
@@ -536,11 +542,37 @@ fn an_embed_ticket_carries_its_principal_user_and_key() {
         );
     }
 
+    // With control of what it views, which the claim says beside the user: a view, or its resume.
+    for attachment in [&view, &resume] {
+        let minted = login
+            .mint_embed(&portal, attachment, &jwk, user, true)
+            .unwrap();
+        let claims = claims_unverified(&minted.ticket);
+        assert_eq!(
+            claims["embed"],
+            serde_json::json!({"user": user, "control": true})
+        );
+        let ticket = login.accept(Some(&minted.ticket)).unwrap();
+        assert_eq!(
+            (ticket.embed.as_deref(), ticket.embed_control),
+            (Some(user), true)
+        );
+    }
+    assert!(
+        login
+            .mint_embed(&portal, &open("dev-ssh"), &jwk, user, true)
+            .is_none()
+    );
+
     // Nothing to mint for a join, or a user out of form.
     let join = Attachment::Join {
         session: "s-1".into(),
     };
-    assert!(login.mint_embed(&portal, &join, &jwk, user).is_none());
+    assert!(
+        login
+            .mint_embed(&portal, &join, &jwk, user, false)
+            .is_none()
+    );
     for bad in [
         "",
         "a\u{0}b",
@@ -551,14 +583,14 @@ fn an_embed_ticket_carries_its_principal_user_and_key() {
     ] {
         assert!(
             login
-                .mint_embed(&portal, &open("dev-ssh"), &jwk, bad)
+                .mint_embed(&portal, &open("dev-ssh"), &jwk, bad, false)
                 .is_none(),
             "{bad:?}"
         );
     }
     assert!(
         login
-            .mint_embed(&portal, &open("dev-ssh"), &jwk, &"é".repeat(64))
+            .mint_embed(&portal, &open("dev-ssh"), &jwk, &"é".repeat(64), false)
             .is_some(),
         "128 bytes of UTF-8 is the most"
     );
@@ -581,7 +613,7 @@ fn an_embed_claim_is_refused_on_join_and_view_tickets() {
     };
     let good = claims_unverified(
         &login
-            .mint_embed(&portal, &open("dev-ssh"), &jwk, "ana")
+            .mint_embed(&portal, &open("dev-ssh"), &jwk, "ana", false)
             .unwrap()
             .ticket,
     );
@@ -637,6 +669,8 @@ fn an_embed_claim_is_refused_on_join_and_view_tickets() {
         serde_json::json!({}),
         serde_json::json!({ "user": 7 }),
         serde_json::json!({ "user": "ana", "role": "drive" }),
+        serde_json::json!({ "user": "ana", "control": false }),
+        serde_json::json!({ "user": "ana", "control": true }),
         serde_json::json!({ "name": "ana" }),
         serde_json::json!({ "user": "" }),
         serde_json::json!({ "user": "a\nb" }),

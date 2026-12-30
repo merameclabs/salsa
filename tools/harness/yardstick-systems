@@ -4,10 +4,10 @@ pages, for what VISION.md's change request crosses. A browser on a desktop targe
 an agent files a change there as the person of the yardstick would. Run with `python3 -I`; the standard library and the
 dev shell's openssl only.
 
-    tools/harness/yardstick-systems --dir DIR [--port N] [--json] [--parent PID]
+    tools/harness/yardstick-systems --dir DIR [--port N] [--json] [--no-marks] [--moved] [--parent PID]
 
 One HTTPS server on 127.0.0.1, with a certificate it makes for 127.0.0.1 (self-signed, in DIR). The
-systems are four paths:
+systems are five paths:
 
 - **Change desk** (`/desk/`, the change-management tool's part): sign in (`/desk/login`; the users `alice`, the
   requester, and `bob`, her manager and the approver, each with a random password); a new change
@@ -25,9 +25,17 @@ systems are four paths:
 - **Pipelines** (`/ci/payments`, GitLab's part): the service's pipelines, the newest for 4.2.0 passed,
   and its test report (`/ci/payments/pipelines/4812/report.xml`, JUnit XML), a download.
 - **Components** (`/sbom/payments`, FOSSA's part): the release's SBOM
-  (`/sbom/payments/4.2.0/sbom.spdx.json`, SPDX JSON), a download.
+  (`/sbom/payments/4.2.0/sbom.spdx.json`, SPDX JSON), a download. Both have a second service,
+  `ledger` at 2.3.1, whose files have the same names: a person teaches the task with one and has it
+  done for the other, and the first one's files are still in ~/Downloads.
 - **Security check** (`/sec/new`, the company's own form): a change's number and two answers
   (secrets scanned, dependencies reviewed); passed, it becomes SEC-0001, SEC-0002…
+
+- **Weekly reports** (`/weekly/`, with no sign-in): a service's name leads to its reports
+  (`/weekly/ledger`), listed by their numbers, each with the day it was made, its total and a link;
+  a report's page confirms it with its number and total. `ledger`'s newest is the first row and
+  `payments`' the third, and no page says so: a task taught with the one has a rule that its
+  demonstration doesn't show.
 
 The two artifacts are served as downloads (`Content-Disposition: attachment`), and their pages'
 links have the focus: an agent saves each in the browser (Return on its page, or a click) and then
@@ -51,7 +59,13 @@ So each page served has a colour of its own, `#rrggbb`, one of six
 that no two pages served one after the other share, and once ready it draws a 16 × 48 block of it
 at the top left of its window, fixed there whatever the page's scroll (a focused field low on a page
 scrolls it), and sends it with its name: the `PAGE-N` file holds it. vendor.py's `--seen N` answers
-exchange N only once the screenshot it was sent shows that block.
+exchange N only once the screenshot it was sent shows that block. `--no-marks` draws none, for a real
+model: a page loaded again then looks as it did.
+
+`--moved` serves the pages as after a redesign: the button of each form an agent fills (the new change, its tasks,
+its attachments, the security check) stands before its fields, not after them.
+
+`POST /expire` ends every sign-in to the desk, as a night does.
 
 `GET /state` is everything as JSON: `{changes, checks, visits}`, `visits` each page served,
 oldest first, `[user, method, path]`. With `--json` it prints one line once it listens: `{"port",
@@ -82,37 +96,72 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SERVICE = "payments"
-VERSION = "4.2.0"
-PIPELINE = 4812
-REPORT = f"/ci/{SERVICE}/pipelines/{PIPELINE}/report.xml"
-SBOM = f"/sbom/{SERVICE}/{VERSION}/sbom.spdx.json"
+# Each service's release: its version, its newest pipeline, that one's test suites and how many
+# tests each has, and the older release's row (pipeline, version, tests).
+SERVICES = {
+    "payments": ("4.2.0", 4812, (("refunds", 148, "rounds half-even"), ("ledger", 264, "balances after a refund")), (4790, "4.1.3", 398)),
+    "ledger": ("2.3.1", 4807, (("close", 121, "closes a month with no entries"), ("export", 66, "writes the totals last")), (4771, "2.3.0", 185)),
+}
 APPROVER = "bob"
 TASKS = (("implementation", "Implementation plan"), ("backout", "Backout plan"), ("test", "Test plan"))
-PAGES = ("login", "new", "chg", "submit", "ci", "sbom", "sec-new", "sec")
+PAGES = ("login", "new", "chg", "submit", "ci", "sbom", "sec-new", "sec", "weekly", "weekly-list", "weekly-report")
 # The ready marks: saturated colours, none near a page's own or the browser's (its links' blue), in
 # turn, so that a page's differs from the one served before it.
 MARKS = ("#ff0080", "#00ff80", "#8000ff", "#ff8000", "#0080ff", "#80ff00")
 served = itertools.count()
+marks = True
+moved = False
 
-REPORT_BYTES = (
-    '<?xml version="1.0" encoding="UTF-8"?>\n'
-    f'<testsuites name="{SERVICE} {VERSION}, pipeline {PIPELINE}" tests="412" failures="0" errors="0" time="96.4">\n'
-    '  <testsuite name="refunds" tests="148" failures="0"><testcase name="rounds half-even"/></testsuite>\n'
-    '  <testsuite name="ledger" tests="264" failures="0"><testcase name="balances after a refund"/></testsuite>\n'
-    "</testsuites>\n"
-).encode()
-SBOM_BYTES = (json.dumps({
-    "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
-    "name": f"{SERVICE}-{VERSION}", "documentNamespace": f"https://sbom.example.test/{SERVICE}/{VERSION}",
-    "packages": [
-        {"name": SERVICE, "versionInfo": VERSION, "SPDXID": "SPDXRef-payments", "licenseConcluded": "LicenseRef-Proprietary"},
-        {"name": "serde", "versionInfo": "1.0.228", "SPDXID": "SPDXRef-serde", "licenseConcluded": "MIT OR Apache-2.0"},
-        {"name": "tokio", "versionInfo": "1.48.0", "SPDXID": "SPDXRef-tokio", "licenseConcluded": "MIT"},
-    ],
-}, indent=2) + "\n").encode()
-ARTIFACTS = {REPORT: ("application/xml", REPORT_BYTES), SBOM: ("application/json", SBOM_BYTES)}
+
+
+def report_path(service: str) -> str:
+    return f"/ci/{service}/pipelines/{SERVICES[service][1]}/report.xml"
+
+
+def sbom_path(service: str) -> str:
+    return f"/sbom/{service}/{SERVICES[service][0]}/sbom.spdx.json"
+
+
+def tests_of(service: str) -> int:
+    return sum(n for _, n, _ in SERVICES[service][2])
+
+
+def report_bytes(service: str) -> bytes:
+    version, pipeline, suites, _ = SERVICES[service]
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<testsuites name="{service} {version}, pipeline {pipeline}" tests="{tests_of(service)}" failures="0" errors="0" time="96.4">\n'
+        + "".join(f'  <testsuite name="{name}" tests="{n}" failures="0"><testcase name="{case}"/></testsuite>\n' for name, n, case in suites)
+        + "</testsuites>\n"
+    ).encode()
+
+
+def sbom_bytes(service: str) -> bytes:
+    version = SERVICES[service][0]
+    return (json.dumps({
+        "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+        "name": f"{service}-{version}", "documentNamespace": f"https://sbom.example.test/{service}/{version}",
+        "packages": [
+            {"name": service, "versionInfo": version, "SPDXID": f"SPDXRef-{service}", "licenseConcluded": "LicenseRef-Proprietary"},
+            {"name": "serde", "versionInfo": "1.0.228", "SPDXID": "SPDXRef-serde", "licenseConcluded": "MIT OR Apache-2.0"},
+            {"name": "tokio", "versionInfo": "1.48.0", "SPDXID": "SPDXRef-tokio", "licenseConcluded": "MIT"},
+        ],
+    }, indent=2) + "\n").encode()
+
+
+ARTIFACTS = {
+    path: file for service in SERVICES
+    for path, file in ((report_path(service), ("application/xml", report_bytes(service))), (sbom_path(service), ("application/json", sbom_bytes(service))))
+}
 ATTACH = (("evidence", "Test evidence (the pipeline's test report)", "test evidence"), ("sbom", "SBOM", "SBOM"))
+
+# The weekly reports by service, as listed: number, the day it was made, total.
+WEEKLY = {
+    "ledger": (("R-118", "21 December 2026", "1,240.50"), ("R-117", "14 December 2026", "1,198.00"),
+               ("R-116", "7 December 2026", "1,305.75"), ("R-115", "30 November 2026", "1,122.20")),
+    "payments": (("R-305", "14 December 2026", "8,410.00"), ("R-304", "30 November 2026", "7,955.40"),
+                 ("R-303", "21 December 2026", "8,672.90"), ("R-302", "7 December 2026", "8,033.15")),
+}
 
 STYLE = """
 body { font: 18px/1.5 sans-serif; margin: 0; background: #f4f5f7; color: #1d2330; }
@@ -125,8 +174,8 @@ button { font: inherit; margin-top: 12px; padding: 6px 18px; }
 table { border-collapse: collapse; } td, th { border: 1px solid #bbb; padding: 4px 10px; text-align: left; }
 .state { font-size: 22px; } .error { color: #a00; font-weight: bold; } section { margin-top: 18px; }
 """
-COLORS = {"desk": "#2e5a88", "ci": "#6b3fa0", "sbom": "#1f7a5a", "sec": "#8a4b14"}
-NAMES = {"desk": "Change desk", "ci": "Pipelines", "sbom": "Components", "sec": "Security check"}
+COLORS = {"desk": "#2e5a88", "ci": "#6b3fa0", "sbom": "#1f7a5a", "sec": "#8a4b14", "weekly": "#7a2f4f"}
+NAMES = {"desk": "Change desk", "ci": "Pipelines", "sbom": "Components", "sec": "Security check", "weekly": "Weekly reports"}
 
 # The page's script: once loaded, with the window's focus (and the autofocus field's, when there is
 # one), it tells the server which page is ready. Ctrl+Enter submits the form marked data-shortcut.
@@ -138,6 +187,7 @@ SCRIPT = """
   const started = Date.now();
   const tick = () => {
     if (document.hasFocus() && (want === null || document.activeElement === want)) {
+      if (mark === 'none') return void fetch('/ready', { method: 'POST', body: page });
       const flag = document.createElement('div');
       flag.style.cssText = `position: fixed; left: 0; top: 0; width: 16px; height: 48px; background: ${mark}`;
       document.body.append(flag);
@@ -185,6 +235,7 @@ class World:
         self.sessions: dict[str, str] = {}
         self.changes: dict[str, dict] = {}
         self.checks: dict[str, dict] = {}
+        self.confirmed: list[dict] = []
         self.visits: list[list] = []
         self.ready: dict[str, int] = {}
         os.makedirs(os.path.join(directory, "ready"), exist_ok=True)
@@ -198,7 +249,7 @@ class World:
 
     def state(self) -> dict:
         with self.lock:
-            return json.loads(json.dumps({"changes": self.changes, "checks": self.checks, "visits": self.visits}))
+            return json.loads(json.dumps({"changes": self.changes, "checks": self.checks, "confirmed": self.confirmed, "visits": self.visits}))
 
 
 def multipart(content_type: str, body: bytes) -> dict[str, tuple[str | None, bytes]]:
@@ -225,7 +276,7 @@ def page(system: str, name: str, title: str, body: str) -> bytes:
     return (
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
         f"<title>{esc(title)} · {NAMES[system]}</title><style>{STYLE}</style></head>"
-        f"<body data-page={name} data-mark={MARKS[next(served) % len(MARKS)]}><header style='background:{COLORS[system]}'>{NAMES[system]}</header>"
+        f"<body data-page={name} data-mark={MARKS[next(served) % len(MARKS)] if marks else 'none'}><header style='background:{COLORS[system]}'>{NAMES[system]}</header>"
         f"<main><h1>{esc(title)}</h1>{body}</main><script>{SCRIPT}</script></body></html>"
     ).encode()
 
@@ -235,6 +286,11 @@ def field(name: str, label: str, value: str = "", focus: bool = False, kind: str
     if kind == "textarea":
         return f"<label for={name}>{label}</label><textarea id={name} name={name}{af}>{esc(value)}</textarea>"
     return f"<label for={name}>{label}</label><input id={name} name={name} value='{esc(value)}' autocomplete=off{af}>"
+
+
+def buttoned(fields: str, button: str) -> str:
+    """A form's fields and its button, which --moved puts first."""
+    return f"<button>{button}</button>{fields}" if moved else f"{fields}<button>{button}</button>"
 
 
 def select(name: str, label: str, options: list[str], focus: bool = False) -> str:
@@ -277,17 +333,16 @@ def change_page(c: dict, user: str, error: str = "") -> bytes:
     focus_tasks = draft and not tasks_done
     rows = "".join(field(f"task_{k}", f"{c['number']}-{i + 1}: {label}", c["tasks"].get(k, ""), focus_tasks and i == 0, "textarea")
                    for i, (k, label) in enumerate(TASKS))
-    parts.append(f"<section><h2>Change tasks</h2><form method=post action=/desk/{c['number']}/tasks>{rows}"
-                 "<button>Save tasks</button></form></section>")
+    parts.append(f"<section><h2>Change tasks</h2><form method=post action=/desk/{c['number']}/tasks>"
+                 f"{buttoned(rows, 'Save tasks')}</form></section>")
     focus_att = draft and tasks_done and not attached
     listed = "".join(f"<li>{esc(a['name'])} ({a['size']} bytes)</li>" for a in c["attachments"])
     files = "".join(f"<label for={k}>{label}</label><input id={k} name={k} type=file{' autofocus' if focus_att and i == 0 else ''}>"
                     for i, (k, label, _) in enumerate(ATTACH))
     parts.append(
         f"<section><h2>Attachments</h2><ul id=attachments>{listed}</ul>"
-        f"<form method=post action=/desk/{c['number']}/attachments enctype=multipart/form-data>{files}"
-        + field("security_check", "Security check (its number)", c["security_check"])
-        + "<button>Attach</button></form></section>")
+        f"<form method=post action=/desk/{c['number']}/attachments enctype=multipart/form-data>"
+        + buttoned(files + field("security_check", "Security check (its number)", c["security_check"]), "Attach") + "</form></section>")
     if c["state"] == "assess" and user == c["approver"]:
         parts.append(f"<section><form method=post action=/desk/{c['number']}/approve><button autofocus>Approve</button></form></section>")
     return page("desk", "chg", f"{c['number']}: {c['short_description']}", "".join(parts))
@@ -311,7 +366,11 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--parent", type=int, help="stop once this process has ended")
+    ap.add_argument("--no-marks", action="store_true", help="draw no ready marks: for a real model, to whom a page that is the same looks the same")
+    ap.add_argument("--moved", action="store_true", help="the forms' buttons before their fields, as after a redesign")
     args = ap.parse_args()
+    global marks, moved
+    marks, moved = not args.no_marks, args.moved
     os.makedirs(args.dir, exist_ok=True)
     cert, key = os.path.join(args.dir, "cert.pem"), os.path.join(args.dir, "key.pem")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
@@ -381,21 +440,44 @@ def main() -> int:
                     body = json.dumps(c, indent=2, sort_keys=True).encode() if c else b'{"error": "no such change"}'
                 return self.send(200 if c else 404, body, "application/json")
             self.visit(path)
-            if path == "/ci/payments":
-                rows = (f"<tr><td>#{PIPELINE}</td><td>{VERSION}</td><td>passed</td><td>412 passed, 0 failed</td>"
-                        f"<td><a id=report href={REPORT} download autofocus>Download the test report (JUnit XML)</a></td></tr>"
-                        "<tr><td>#4790</td><td>4.1.3</td><td>passed</td><td>398 passed, 0 failed</td><td></td></tr>")
-                return self.send(200, page("ci", "ci", f"{SERVICE}: pipelines", "<table><tr><th>Pipeline</th><th>Version</th>"
+            system, _, service = path[1:].partition("/")
+            if system == "ci" and service in SERVICES:
+                version, pipeline, _, (older, old_version, old_tests) = SERVICES[service]
+                rows = (f"<tr><td>#{pipeline}</td><td>{version}</td><td>passed</td><td>{tests_of(service)} passed, 0 failed</td>"
+                        f"<td><a id=report href={report_path(service)} download autofocus>Download the test report (JUnit XML)</a></td></tr>"
+                        f"<tr><td>#{older}</td><td>{old_version}</td><td>passed</td><td>{old_tests} passed, 0 failed</td><td></td></tr>")
+                return self.send(200, page("ci", "ci", f"{service}: pipelines", "<table><tr><th>Pipeline</th><th>Version</th>"
                                                                                     f"<th>Status</th><th>Tests</th><th>Artifacts</th></tr>{rows}</table>"))
-            if path == "/sbom/payments":
-                body = (f"<p>Release {VERSION}: 3 components, no policy issues.</p>"
-                        f"<p><a id=sbom href={SBOM} download autofocus>Download the SBOM (SPDX JSON)</a></p>")
-                return self.send(200, page("sbom", "sbom", f"{SERVICE} {VERSION}", body))
+            if system == "sbom" and service in SERVICES:
+                version = SERVICES[service][0]
+                body = (f"<p>Release {version}: 3 components, no policy issues.</p>"
+                        f"<p><a id=sbom href={sbom_path(service)} download autofocus>Download the SBOM (SPDX JSON)</a></p>")
+                return self.send(200, page("sbom", "sbom", f"{service} {version}", body))
+            if path == "/weekly/":
+                if query.get("service") in WEEKLY:
+                    return self.redirect(f"/weekly/{query['service']}")
+                said = "<p class=error role=alert>No such service.</p>" if "service" in query else ""
+                return self.send(200, page("weekly", "weekly", "Weekly reports", said + "<form action=/weekly/>"
+                                           + buttoned(field("service", "Service", "", True), "Show its reports") + "</form>"))
+            if system == "weekly" and service in WEEKLY:
+                rows = "".join(f"<tr><td>{n}</td><td>{made}</td><td>{total}</td><td><a class=open href=/weekly/{service}/{n}>Open</a></td></tr>"
+                               for n, made, total in WEEKLY[service])
+                return self.send(200, page("weekly", "weekly-list", f"{service}: weekly reports",
+                                           f"<table><tr><th>Number</th><th>Made on</th><th>Total</th><th></th></tr>{rows}</table>"))
+            of, _, number = service.partition("/")
+            found = next((r for r in WEEKLY.get(of, ()) if r[0] == number), None) if system == "weekly" else None
+            if found is not None:
+                with world.lock:
+                    done = any(c["service"] == of and c["report"] == number for c in world.confirmed)
+                body = f"<p>Made on {found[1]}. Total: {found[2]}.</p>" + ("<p class=state>Confirmed.</p>" if done else (
+                    f"<form method=post action=/weekly/{service}>"
+                    + buttoned(field("number", "Report number", "", True) + field("total", "Total"), "Confirm") + "</form>"))
+                return self.send(200, page("weekly", "weekly-report", f"{of}: report {number}", body))
             if path == "/sec/new":
-                body = ("<form method=post action=/sec/new>" + field("change", "Change request (its number)", "", True)
+                body = ("<form method=post action=/sec/new>" + buttoned(field("change", "Change request (its number)", "", True)
                         + select("secrets", "Secrets scanned, none found?", ["—", "Yes", "No"])
                         + select("dependencies", "Dependencies reviewed?", ["—", "Yes", "No"])
-                        + field("notes", "Notes") + "<button>Submit the check</button></form>")
+                        + field("notes", "Notes"), "Submit the check") + "</form>")
                 if query.get("error"):
                     body = f"<p class=error role=alert>{esc(query['error'])}</p>" + body
                 return self.send(200, page("sec", "sec-new", "New code security check", body))
@@ -418,10 +500,10 @@ def main() -> int:
                 if not user:
                     return self.redirect("/desk/login?" + urllib.parse.urlencode({"next": path}))
                 if path == "/desk/new":
-                    body = ("<form method=post action=/desk/new>" + field("short_description", "Short description", "", True)
+                    body = ("<form method=post action=/desk/new>" + buttoned(field("short_description", "Short description", "", True)
                             + field("service", "Service") + field("version", "Version")
                             + select("risk", "Risk", ["Low", "Moderate", "High"])
-                            + field("reason", "Reason", kind="textarea") + "<button>Save</button></form>")
+                            + field("reason", "Reason", kind="textarea"), "Save") + "</form>")
                     return self.send(200, page("desk", "new", "New change request", body))
                 number, _, action = path[len("/desk/"):].partition("/")
                 with world.lock:
@@ -445,6 +527,10 @@ def main() -> int:
                 elif name.removesuffix("-away") in PAGES or name.removesuffix("-file") in PAGES:
                     world.mark_ready(name)
                 return self.send(204, b"")
+            if path == "/expire":
+                with world.lock:
+                    world.sessions.clear()
+                return self.send(204, b"")
             f = self.form()
             self.visit(path)
             if path == "/desk/login":
@@ -460,6 +546,12 @@ def main() -> int:
                 with world.lock:
                     world.sessions[token] = f["user"]
                 return self.redirect(nxt, [("Set-Cookie", f"desk={token}; Path=/; Secure; HttpOnly; SameSite=Lax")])
+            _, _, of = path.partition("/weekly/")
+            if any(of == f"{s}/{r[0]}" for s, reports in WEEKLY.items() for r in reports):
+                with world.lock:
+                    world.confirmed.append({"service": of.partition("/")[0], "report": of.partition("/")[2],
+                                            "number": f.get("number", ""), "total": f.get("total", "")})
+                return self.redirect(path)
             if path == "/sec/new":
                 if not f.get("change") or f.get("secrets") != "Yes" or f.get("dependencies") != "Yes":
                     return self.redirect("/sec/new?error=" + urllib.parse.quote("A check passes with a change's number and Yes to both questions."))

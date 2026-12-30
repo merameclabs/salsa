@@ -40,6 +40,7 @@ test("a target_unreachable's message says that its computer waits for an admin, 
   const said = "The target can't be reached";
   assert.equal(messageFor('target_unreachable'), said);
   assert.equal(messageFor('target_unreachable', 'waiting'), `${said}: it waits for an administrator to admit it`);
+  assert.equal(messageFor('target_unreachable', 'offline'), `${said}: its Salsa client isn't connected`);
   assert.equal(messageFor('target_unreachable', 'toString'), said);
   assert.equal(messageFor('target_unreachable', 'legacy'), said);
 });

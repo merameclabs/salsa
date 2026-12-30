@@ -11,19 +11,17 @@
 //   removed.
 
 import type { Approval } from '@salsa/api';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, signedOut } from '../api.ts';
+import { api, fieldErrors, isCode, messageOf } from '../api.ts';
 import { Field } from '../ds/field.tsx';
 import { Form, type FormError } from '../ds/form.tsx';
 import { t } from '../messages/index.ts';
 import { href } from '../routes.ts';
-import { User } from '../views/user.ts';
 
 const NAME = 'app-confirm-template-name';
 
 export function RememberField({ approval: a }: { readonly approval: Approval }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<{ readonly list: readonly FormError[]; readonly at?: string; readonly seq: number }>({ list: [], seq: 0 });
@@ -51,8 +49,7 @@ export function RememberField({ approval: a }: { readonly approval: Approval }) 
       },
       (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) onSignedOut();
-        else if (isCode(e, 412)) fail(t('confirm.template.exists', { name: wanted, target: a.target }));
+        if (isCode(e, 412)) fail(t('confirm.template.exists', { name: wanted, target: a.target }));
         else fail(fieldErrors(e)[0]?.detail ?? messageOf(e));
       },
     );

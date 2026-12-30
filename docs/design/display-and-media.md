@@ -370,6 +370,20 @@ Multitransport (UDP) and bulk compression on the target leg.
 > under `fail_closed`. The floor acks one frame every 500 ms ([`agent-surface.md`](agent-surface.md)
 > §6 says when it lifts); on FreeRDP's shadow server, under a 20 Hz animation, the host then draws
 > about 3 frames a second against about 20 at full rate (`desktop.ack-floor.rdp`).
+>
+> **On VNC** there are no acks, but a server draws only what it is asked for, so the floor is on the
+> requests: the hub says when it begins and lifts (`ToAdapter::Paced`), and while it holds, the adapter's
+> next incremental request waits until 500 ms after the last update. A still screen's request is with
+> its server all the while, so the first change comes at once. When the floor lifts, a request that waited
+> goes at once, with a non-incremental one for a single pixel behind it: a server owes that one an answer
+> though nothing changed, and its update carries whatever did. A request sent less than 300 ms before
+> gets that pixel behind it too, since its answer may be on its way. The adapter then says `CaughtUp`, and a
+> call waits for the frame it names, at most 300 ms, before it looks: an act before its drain, an
+> observe before its settle or its picture, a plain `observe` too. So a call's picture is the one full
+> rate would have shown it, for one round trip to the server, and only when the server drew
+> something in the last half second. An act waits 100 ms more when what came then lies outside the
+> places that animate: it begins on a quiet screen, and how old that change is can't be known
+> (`desktop.ack-floor.vnc`).
 
 **Overload and failure:**
 - **Ring overflow:** `salsa-frame` detaches. V viewers freeze behind a banner, and agents receive
@@ -540,6 +554,18 @@ decoder configuration is the same for both.
 **Gateway inflate:** the gateway inflates zlib (Tight's four streams and ZRLE). A passthrough
 primary on a LAN gets self-contained rects. Every other viewer gets V.
 
+**Whether a desktop still answers** (`crates/salsa-session/src/hub_alive.rs`): a VNC server owes no
+answer while nothing changes, so an agent's desktop whose X server or VNC server has stopped looks
+like a calm one for as long as its connection holds. Each of an agent's looks asks: the edge sends
+`ToAdapter::Alive`, the adapter requests one pixel, not incremental, which a server must answer, and
+the next update of any kind is the answer (`FromAdapter::Alive`). One question waits at a time. A look
+within 10 s of the last answer goes on at once; a later one waits up to 3 s, and is taken after the
+answer. Without one the observation says for how long (`silent_ms`) and shows the last picture; a
+sleeping run's check asks on until 10 s and then counts as failed. An RDP host has nothing that it must
+answer and that proves its picture (frame acks, Suppress Output and Refresh Rect promise none;
+autodetect is the host's own question, and proves the connection), so nothing is asked there and
+nothing is said.
+
 > **Built** (Tight's JPEG; `crates/salsa-adapter/src/vnc/tight.rs`, `crates/salsa-edge/src/hub_link.rs`,
 > `web/packages/client/src/display/jpeg.ts`):
 > - **The rects** are zstd-raw, and Tight's JPEG as the server made it: SWP's `jpeg` codec (13),
@@ -598,6 +624,9 @@ bandwidth-delay product. ContinuousUpdates/Fence is used where supported (TigerV
 - QEMU Extended Key Event is used only **after QEMU confirms** the pseudo-encoding;
 - the LED-state pseudo-encoding (−261) keeps lock keys in sync;
 - ExtendedDesktopSize is used for resize;
+- under Shift, a server that names LibVNCServer (its ServerIdentity rect; x11vnc is built on it) is
+  sent a Tab as ISO_Left_Tab, since it lifts Shift for a Tab; every other server gets the shifted Tab
+  that RFC 6143 (7.5.4) asks for. A shortcut's letter goes as its capital to every server;
 - x11vnc needs `-add_keysyms` for Unicode typing, which the readiness check covers.
 
 **Agents:** lossless encodings only.
@@ -1409,9 +1438,9 @@ Firefox can't measure it.
 
 > **A `full` primary to V on a weak link, and back.** The deficit
 > after ack shaping is the share of the last 3 s its link held the acks: a frame the transport took
-> overdue (its `Received` later than `min_rtt` and two frame intervals), or the link over its window,
-> while the host has a frame the pacer hasn't let go; a decode backlog isn't the link's. Shaping
-> holds the host until each frame arrives, so a link far short of the host's stream is clear for a
+> overdue (its `Received` later than `min_rtt` and two frame intervals), or the link over its window
+> (below), while the host has a frame the pacer hasn't let go; a decode backlog isn't the link's.
+> Shaping holds the host until each frame arrives, so a link far short of the host's stream is clear for a
 > moment at each `Received`: a deficit that must last 3 s without a break never does. Short for 80%
 > of 3 s, while the primary is attached, visible and pacing, it goes to V as a lapsed one does (its
 > buffer dropped, the native rung from a still and a key frame). Its link is then healthy while V's
@@ -1424,6 +1453,51 @@ Firefox can't measure it.
 > `video.degraded` (`count`, `last_ms` in `video.epochs`' times, `demand_kbps`, and while on V for
 > its link `since_ms`, `healthy_ms` and `health`).
 > Not built yet: the fast-forward return within the replay bound.
+>
+> **A page that answers late isn't a short link, where the transport can say so.** The window is
+> the delivery rate × `min_rtt`, and on a loopback, or after a tiny frame that found the link empty,
+> that is less than one message (6 to 350 bytes in recorded runs): any frame on its way then reads as
+> a link over its window. On a busy machine a frame is on its way most of the time, so a viewer that
+> got all 50 frames a second read as short for 93% of 3 s. The two transports differ here
+> (`Transport::holds`):
+> - **WebTransport:** a link over its window is short only while QUIC shows something held on it:
+>   quinn's smoothed RTT is over its least by half a frame interval (at least 8 ms), or it had a
+>   congestion event within 1 s. The browser's network process acknowledges packets however busy
+>   the page is, and the edge has QUIC in its own process, so it can read this.
+> - **WSS:** the transport says nothing. TCP is in the kernel, whose word (the bytes the other end
+>   hasn't acknowledged) takes a call that safe Rust doesn't have, and Salsa's code has no `unsafe`.
+>   What safe code can see of the socket doesn't tell the two apart: the bytes it hasn't sent were 0
+>   to 2% of the time above zero on links that carried 9 to 37 of a host's 50 frames a second, where
+>   the host waits for its acks; and a ping is answered where `Received` is, by the page's net worker.
+>
+> On both, a frame of the last 2 s that crossed at twice what the link delivers, from the hub's
+> reading it to its `Received`, shows that the link carries the stream (`Primary::carries`), and the
+> window doesn't count. A page's lateness makes that time longer, never shorter, so a short link has
+> no such frame. In a simulation of 288 short links and pages up to 0, 30 and 56 ms late it missed
+> the same 0, 2 and 1 of them as the verdict without it.
+>
+> A frame overdue counts on both, whoever holds it: V serves a page that far behind better. Passed
+> over: the verdict without the window, which missed 179 of 288 simulated short links, some at 10 of
+> the host's 50 frames a second; and room for a frame or two in it, which either isn't enough on a
+> busy machine or misses short links too.
+>
+> Live, TigerVNC's JPEG of a video (50 updates a second, about 10 Mbit/s) to the probe for up to
+> 20 s, over netem links, with the probe's process stopped part of the time, or on 2 CPUs with busy
+> processes; the machine's load 3 to 10 on 7 CPUs. The most the link was short of any 3 s (at 80% it
+> goes to V):
+>
+> | | WebTransport | WSS |
+> |---|---|---|
+> | Links of 1, 3, 7, 9 and 12 Mbit/s, and of 5 with 10 ms each way | V within 5 s | V within 3 s |
+> | A link of 20 Mbit/s | 69% | 72% |
+> | A page that keeps up, idle | 0% | 0% |
+> | The same on 2 CPUs with 4 busy processes, and with 10 | 0% | 0% |
+> | Stopped 50 ms of every 100 | 0% | 6% |
+> | Stopped 300 ms of every 600 | 42% | 41% |
+>
+> The log line of such a move says what the link was short by (`overdue_ms`, `untaken_ms`,
+> `window_ms`), with the round trips and the window: `window_ms` alone, with a window of a few bytes,
+> is a page that kept up.
 
 > **A lease hand-over is V → passthrough.** On an agent's
 > rdp desktop, the person who holds the lease is its full primary, as a person's opener is: over V
@@ -1632,7 +1706,9 @@ without WebCodecs, and join masking. They replace a separate thumbnail encoder.
 > each, for a cursor no closer to the pointer. A viewer's page, which draws no cursor of its own,
 > shows the default arrow for a shape CSS can't show.
 
-**Resize:** via DISP (§2.4).
+**Resize:** via DISP (§2.4). From a new size to its first picture the page still shows the picture before,
+in its box, and a click goes to the pixel seen under it; one aimed at a place a smaller desktop no
+longer has isn't sent.
 
 **Multi-monitor:**
 - Phase 2: one spanning canvas.

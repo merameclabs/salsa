@@ -761,8 +761,16 @@ def main() -> int:
                 body["target"] = targets[0]
             else:
                 body["targets"] = targets
-            status, doc = api(url, "POST", "/runs", body, None, who)
-            if status != 201:
+            # A start whose answer is lost is sent once more, with its key: it is one run.
+            body["start_key"] = f"agent-run-{secrets.token_hex(16)}"
+            try:
+                status, doc = api(url, "POST", "/runs", body, None, who)
+            except Failed:
+                status, doc = api(url, "POST", "/runs", body, None, who)
+            if status == 400 and any(e.get("name") == "/start_key" for e in doc.get("errors") or []):
+                del body["start_key"]  # a server from before keys, which started nothing
+                status, doc = api(url, "POST", "/runs", body, None, who)
+            if status not in (200, 201):
                 raise Failed(f"starting the run{f' as {who}' if who else ''}: {status} {json.dumps(doc)[:600]}")
             run = str(doc["id"])
             app = f"{url}/app/targets/{urllib.parse.quote(targets[0], safe='')}" if len(targets) == 1 else f"{url}/app/runs"

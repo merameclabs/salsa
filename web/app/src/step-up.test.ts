@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import { ApiError } from '@salsa/api';
 
+import { toldByName } from './api-by-name.ts';
 import { type StepUpFor, askStepUp, onStepUp, onStepUpDeclined, stepUpRequired, withStepUp } from './step-up.ts';
 
 const refusal = () => new ApiError(403, 'step_up_required', 'confirm it’s you', false, null);
@@ -131,4 +132,50 @@ test('an ask says what it is for, and a decline is told to who follows them', as
   }
   // Without the dialog, no one is asked, and no one told.
   assert.equal(await askStepUp('watch'), false);
+});
+
+test('`failed` hears each failure its caller is given, and no refusal the step-up answered', async () => {
+  const heard: unknown[] = [];
+  const off = onStepUp(() => Promise.resolve(true));
+  try {
+    let refused = false;
+    const gone = new ApiError(401, 'unauthenticated', 'sign in', false, null);
+    const api = withStepUp(
+      {
+        put(): Promise<string> {
+          if (refused) return Promise.resolve('put');
+          refused = true;
+          return Promise.reject(refusal());
+        },
+        me: (): Promise<never> => Promise.reject(gone),
+      },
+      (e) => heard.push(e),
+    );
+    assert.equal(await api.put(), 'put');
+    assert.deepEqual(heard, []);
+    await assert.rejects(api.me(), (e: unknown) => e === gone);
+    assert.deepEqual(heard, [gone]);
+  } finally {
+    off();
+  }
+});
+
+// The app's build names the API's methods short, but those api-by-name.ts holds
+// (web/scripts/api-methods.ts): a short name says nothing, and its refused call is a change.
+test("a method the build named short asks for a change; the launch and the recordings' keep their names", async () => {
+  assert.ok(toldByName('launchCreate') && toldByName('recordingList') && toldByName('recordingCast'));
+  assert.ok(!toldByName('adminPolicyPut') && !toldByName('a') && !toldByName('re') && !toldByName('bh'));
+  const asked: StepUpFor[] = [];
+  const off = onStepUp((what) => {
+    asked.push(what);
+    return Promise.resolve(false);
+  });
+  try {
+    const refused = () => Promise.reject(refusal());
+    const api = withStepUp({ a: refused, re: refused, bh: refused });
+    for (const call of [api.a, api.re, api.bh]) await assert.rejects(call(), (e: unknown) => stepUpRequired(e));
+    assert.deepEqual(asked, ['change', 'change', 'change']);
+  } finally {
+    off();
+  }
 });

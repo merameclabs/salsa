@@ -1,4 +1,5 @@
-// What the quick start's specs share (app-quick-start.spec.ts, app-quick-start-http.spec.ts): the
+// What the quick start's specs share (app-quick-start.spec.ts,
+// app-quick-start-http.spec.ts, app-quick-start-open.spec.ts): the
 // command's files, made by tools/quick-start/bundle.sh of the binary under test and served on
 // 127.0.0.1 in place of the GitHub release, and stopping what a run started.
 
@@ -16,9 +17,11 @@ const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 /** Where the README's command downloads from. */
 export const RELEASES = 'https://github.com/merameclabs/salsa/releases/latest/download';
 
-/** The command's three files in `dir`, for `url`, of the binary under test. */
-export function bundle(dir: string, url: string): void {
-  execFileSync('bash', [path.join(ROOT, 'tools/quick-start/bundle.sh'), '--bin', env('SALSA_E2E_BIN'), '--out', dir, '--url', url], {
+/** The command's three files in `dir`, for `url`, of the binary under test, with the Salsa client's
+ * builds in `clients`, if given. */
+export function bundle(dir: string, url: string, clients?: string): void {
+  const args = [path.join(ROOT, 'tools/quick-start/bundle.sh'), '--bin', env('SALSA_E2E_BIN'), '--out', dir, '--url', url];
+  execFileSync('bash', clients === undefined ? args : [...args, '--clients', clients], {
     stdio: ['ignore', 'ignore', 'inherit'],
   });
 }

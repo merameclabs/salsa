@@ -17,7 +17,7 @@
 import { type Preferences, PreferencesSchema, type UserPreferences } from '@salsa/api';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, signedOut } from '../api.ts';
+import { api, fieldErrors, isCode, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Field } from '../ds/field.tsx';
 import { Form, type FormError } from '../ds/form.tsx';
@@ -57,7 +57,7 @@ const FIELDS: Readonly<Record<string, string>> = {
 const MODIFIERS = new Set(['Control', 'Alt', 'Shift', 'Meta', 'AltGraph', 'OS']);
 
 export function PreferencesView() {
-  const { user, signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const { loaded: apply } = useContext(Prefs);
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [values, setValues] = useState<Preferences>(DEFAULTS);
@@ -92,8 +92,7 @@ export function PreferencesView() {
       },
       (e: unknown) => {
         if (!live) return;
-        if (signedOut(e)) onSignedOut();
-        else setLoaded({ state: 'error', message: messageOf(e) });
+        setLoaded({ state: 'error', message: messageOf(e) });
       },
     );
     return () => {
@@ -167,10 +166,6 @@ export function PreferencesView() {
       },
       (e: unknown) => {
         setSaving(false);
-        if (signedOut(e)) {
-          onSignedOut();
-          return;
-        }
         if (isCode(e, 412)) {
           setStale(true);
           return;

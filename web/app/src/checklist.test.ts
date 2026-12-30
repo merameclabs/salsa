@@ -12,18 +12,18 @@ function role(name: string, admin: boolean, emails: string[], targets: string[])
 }
 
 test("the checklist marks each item done from the server's answers", () => {
-  // A new server: no identity provider, no target, and only the first admin's role.
-  const fresh = itemsDone({ methods: { oidc: false }, targets: { items: [] }, roles: { items: [role('admin', true, ['root@example.test'], [])] } });
-  assert.deepEqual(fresh, { idp: false, target: false, people: false });
+  // A new server: no target, no LLM provider, and only the first admin's role.
+  const fresh = itemsDone({ targets: { items: [] }, providers: { items: [] }, roles: { items: [role('admin', true, ['root@example.test'], [])] } });
+  assert.deepEqual(fresh, { target: false, provider: false, people: false });
   assert.equal(open(fresh), true);
 
-  // The demo's: Dex and targets; ops admits targets but nobody holds it yet.
+  // A target and no provider; ops admits targets but nobody holds it yet.
   const demo = itemsDone({
-    methods: { oidc: true },
     targets: { items: [{}] },
+    providers: { items: [] },
     roles: { items: [role('admin', true, ['root@example.test'], []), role('ops', false, [], ['dev-ssh'])] },
   });
-  assert.deepEqual(demo, { idp: true, target: true, people: false });
+  assert.deepEqual(demo, { target: true, provider: false, people: false });
 
   // An admin role with a target doesn't count, nor a role with an email and no target, nor one a
   // principal alone holds.
@@ -32,16 +32,16 @@ test("the checklist marks each item done from the server's answers", () => {
     [role('ops', false, ['alice@example.test'], [])],
     [{ role: 'ci', admin: false, kind: null, emails: [], email_count: 0, principals: ['ci-bot'], principal_count: 1, targets: ['dev-ssh'], target_count: 1 }],
   ]) {
-    assert.equal(itemsDone({ methods: { oidc: true }, targets: { items: [{}] }, roles: { items: roles } }).people, false);
+    assert.equal(itemsDone({ targets: { items: [{}] }, providers: { items: [{}] }, roles: { items: roles } }).people, false);
   }
 
   // alice given ops: every item done, and the checklist no longer shows.
   const done = itemsDone({
-    methods: { oidc: true },
     targets: { items: [{}] },
+    providers: { items: [{}] },
     roles: { items: [role('admin', true, ['root@example.test'], []), role('ops', false, ['alice@example.test'], ['dev-ssh'])] },
   });
-  assert.deepEqual(done, { idp: true, target: true, people: true });
+  assert.deepEqual(done, { target: true, provider: true, people: true });
   assert.equal(open(done), false);
 
   // Only for an admin who signed in, on a browser that didn't hide it.

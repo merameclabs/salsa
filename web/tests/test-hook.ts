@@ -140,6 +140,7 @@ interface DesktopInsides {
     presents: readonly object[];
     keysSent: readonly object[];
     point(x: number, y: number): { x: number; y: number };
+    surface(width: number, height: number): void;
     canvasDevice(): [number, number] | null;
     readonly factorShown: number;
     mode: string;
@@ -166,9 +167,7 @@ interface DesktopInsides {
   detectedLayout: string | null;
   mode: object;
   toDisplay(message: object): void;
-  snapshot(): Promise<unknown>;
-  rgb(): Promise<unknown>;
-  replayDisplay(swpd: string, options?: object): Promise<unknown>;
+  askDisplay(ask: (id: number) => object, transfer?: Transferable[]): Promise<unknown>;
 }
 
 interface SessionInsides {
@@ -463,8 +462,8 @@ function makeHook(el: Element_): Hook {
     },
     loseGl: () => desktop().toDisplay({ type: 'loseGl' }),
     reclaimDecoder: () => desktop().toDisplay({ type: 'reclaimDecoder' }),
-    desktopSnapshot: () => desktop().snapshot(),
-    desktopRgb: () => desktop().rgb(),
+    desktopSnapshot: () => desktop().askDisplay((id) => ({ type: 'snapshot', id })),
+    desktopRgb: () => desktop().askDisplay((id) => ({ type: 'rgb', id })),
     desktopStats: () => {
       const d = desktop();
       return {
@@ -483,6 +482,8 @@ function makeHook(el: Element_): Hook {
     },
     dropAudioDatagrams: (n: number) => s()?.link?.post({ type: 'dropAudioDatagrams', n }),
     desktopPoint: (x: number, y: number) => desktop().view.point(x, y),
+    // A new epoch's surface, as the display worker tells it, before any picture of it.
+    desktopSurface: (width: number, height: number) => desktop().view.surface(width, height),
     desktopRequested: () => {
       const r = desktop().requestedDesktop;
       return r === null ? null : [...r];
@@ -531,7 +532,12 @@ function makeHook(el: Element_): Hook {
     // A cursor shape as channel 4's CursorShape gives it, RGBA as an array of numbers.
     setDesktopCursor: (shape: { width: number; height: number; hot_x: number; hot_y: number; pixels: number[] }) =>
       desktop().view.cursor({ ...shape, pixels: Uint8Array.from(shape.pixels) }),
-    replayDisplay: (swpd: string, options?: object) => desktop().replayDisplay(swpd, options),
+    // A `.swpd` file replayed on the display worker, which sends nothing; `lastRgb` also returns the
+    // last composite's RGB.
+    replayDisplay: (file: string, options?: { readonly lastRgb?: boolean }) => {
+      const swpd = Uint8Array.from(atob(file), (c) => c.charCodeAt(0));
+      return desktop().askDisplay((id) => ({ type: 'replay', id, swpd, lastRgb: options?.lastRgb === true }), [swpd.buffer]);
+    },
   });
 }
 
@@ -566,8 +572,8 @@ function makePlayerHook(el: SalsaPlayerElement): Hook {
       const view = insides()?.records?.view() ?? null;
       return view === null ? null : { ...view, state: el.state === 'idle' ? 'loading' : el.state };
     },
-    desktopSnapshot: () => desktop().snapshot(),
-    desktopRgb: () => desktop().rgb(),
+    desktopSnapshot: () => desktop().askDisplay((id) => ({ type: 'snapshot', id })),
+    desktopRgb: () => desktop().askDisplay((id) => ({ type: 'rgb', id })),
     desktopStats: () => {
       const d = desktop();
       return {

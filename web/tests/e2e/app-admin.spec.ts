@@ -200,7 +200,7 @@ test("a desktop's password under 8 bytes is given in the form's New secret, whic
   await page.getByTestId('app-admin-secret-value').fill(password);
   await page.getByTestId('app-admin-secret-save').click();
   await expect(errors).toContainText(`A value under 8 bytes needs ${name} saved as a VNC or RDP connection first, and it wasn’t saved:`);
-  await expect(errors).toContainText('Port: /address/port');
+  await expect(errors).toContainText('Host: is empty');
   await page.getByTestId('app-admin-secret-cancel').click();
   await expect(dialog).toBeHidden();
   await expectTitle(page, 'New connection · Salsa');
@@ -445,7 +445,7 @@ test("a target is duplicated with its secret's binding shown, and deleted from t
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(`Delete ${copy}?`);
   await expect(dialog).toContainText('Sessions open on it end within seconds, and no new one can open.');
-  await expect(dialog.getByTestId('app-admin-delete-secrets')).toContainText('Its secrets are unbound from it, so that a new connection of its name gets none of them:');
+  await expect(dialog.getByTestId('app-admin-delete-secrets')).toContainText('Its secrets are unbound from it:');
   await expect(dialog.getByTestId('app-admin-delete-secret')).toHaveText([`${own} is deleted: it is bound to this connection alone.`, `${secret} stays bound to ${source}.`]);
   await expect(page.getByTestId('app-admin-delete-cancel')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -484,7 +484,7 @@ test("the server's validation errors are named at their fields and in the summar
   await expect(summary.locator('h2')).toHaveText('There is 1 problem');
   const port = field(page, 'address.port');
   await expect(port).toHaveAttribute('aria-invalid', 'true');
-  await expect(port).toHaveAccessibleDescription(/\/address\/port is 70000; it must be from 1 to 65535/);
+  await expect(port).toHaveAccessibleDescription(/ RDP\. is 70000; it must be from 1 to 65535/);
   const link = summary.getByRole('link');
   await expect(link).toHaveAttribute('href', '#admin-field-address.port');
   await expect(link).toContainText('Port');

@@ -258,7 +258,7 @@ def refresh(srv, a, keep=False):
 
 
 def meta():
-    return {"io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientCapabilities": {},
+    return {"io.modelcontextprotocol/protocolVersion": V, "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": {},
             "io.modelcontextprotocol/clientInfo": {"name": "salsa-gate-19", "version": "19"}}
 
 

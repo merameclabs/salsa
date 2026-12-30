@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Gate 11: the store's version 2, black-box.
-# - A version 1 database (with a target and its role, a user, a grant and a login session) is
-#   upgraded by the CLI's read-write open: version 2, with passkeys, users.passkey_handle and both
-#   indexes; every row kept; the file still 0600; and the CLIs list the old rows.
+# - A version 1 database (with a target and its role, a user, a grant and a login session) is read by
+#   the CLIs' lists, which show the old rows and leave its file as it was, byte for byte. A CLI that
+#   writes upgrades it: version 2, with passkeys, users.passkey_handle and both indexes; every row
+#   kept; the file still 0600; and the CLIs list the old rows.
 # - Another version 1 database is upgraded by salsa serve at startup.
+# - Each upgrade first keeps a backup of the store as it was (STATE/before-update/, 0600), says
+#   where, and `salsa store restore` puts it back at version 1 with its rows. When the backup can't be
+#   kept, neither a CLI nor salsa serve upgrades it, and they say so.
 # - A database newer than the build's is refused, naming its version.
 # - The versions after 2 sit on top of it: an upgrade ends at the build's version, with every table
 #   the migrations make (the later ones empty) and the later columns' defaults on the old rows.
@@ -125,8 +129,59 @@ want("the mode", oct(stat.S_IMODE(os.stat(path).st_mode)), oct(0o600))
 PY
 }
 
-# The CLI's open upgrades a version 1 database, and reads the old rows.
+# A CLI's list reads a version 1 database's rows, and leaves it alone.
 make_v1 "$STATE"
+v1=$(sha256sum <"$STATE/salsa.db")
+as_it_was() {
+  [[ $(sha256sum <"$STATE/salsa.db") == "$v1" && $(ls -A "$STATE") == salsa.db ]] ||
+    fail "salsa $1 changed a version 1 store: $(ls -lA "$STATE")"
+}
+tcli old-list target list --json
+want_rc old-list 0
+jq -e '.targets | length == 1 and .[0].name == "old-ssh"' "$W/old-list.out" >/dev/null ||
+  fail "salsa target list of a version 1 store: $(head -c 400 "$W/old-list.out")"
+as_it_was "target list"
+for list in "user list" "principal list" "recording list" "provider list" "node list" "agent killed" "policy show"; do
+  # shellcheck disable=SC2086  # two words
+  tcli old-read $list
+  want_rc old-read 0
+  as_it_was "$list"
+done
+
+# kept STATE: the backup an upgrade of STATE's store kept, restored: version 1 again, its rows there.
+kept() {
+  local tar=$1/before-update/schema-1.tar
+  [[ $(ls -A "$1/before-update") == schema-1.tar && $(stat -c %a "$tar") == 600 ]] ||
+    fail "the upgrade kept $(ls -lA "$1/before-update" 2>&1)"
+  "$SALSA_BIN" store restore "$tar" --state-dir "$1-back" >"$W/restore.out" 2>&1 || fail "$(cat "$W/restore.out")"
+  python3 -I -c 'import sqlite3, sys
+c = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+got = [c.execute(q).fetchone()[0] for q in ("PRAGMA user_version", "SELECT name FROM targets", "SELECT email FROM users")]
+got == [1, "old-ssh", "old@example.test"] or sys.exit(f"the backup restored holds {got}")' "$1-back/salsa.db" ||
+    fail "the backup kept isn't the store as it was"
+}
+
+# With no backup of it kept (here a file is in its directory's place), neither a command that writes
+# nor salsa serve upgrades it.
+touch "$STATE/before-update"
+tcli unkept target remove not-there
+want_rc unkept 1
+rc=0
+timeout 20 "$SALSA_BIN" serve --listen 127.0.0.1:0 --public-url http://localhost:1 --state-dir "$STATE" \
+  >"$W/unkept-serve.out" 2>"$W/unkept-serve.err" </dev/null || rc=$?
+[[ $rc == 1 ]] || fail "salsa serve with no backup kept exited $rc: $(cat "$W/unkept-serve.err")"
+for err in unkept unkept-serve; do
+  grep -qF "the store is as it was, at schema version 1" "$W/$err.err" || fail "$err said $(cat "$W/$err.err")"
+done
+[[ $(sha256sum <"$STATE/salsa.db") == "$v1" ]] || fail "a store with no backup kept was changed"
+rm "$STATE/before-update"
+
+# One that writes upgrades it (here a removal that finds nothing to remove), and keeps it as it was.
+tcli upgrade target remove not-there
+want_rc upgrade 1
+grep -qF "the store moves from schema version 1 to $STORE_VERSION" "$W/upgrade.err" &&
+  grep -qF "$STATE/before-update/schema-1.tar" "$W/upgrade.err" || fail "the upgrade said $(cat "$W/upgrade.err")"
+kept "$STATE"
 tcli list target list --json
 want_rc list 0
 jq -e '.targets | length == 1 and .[0].name == "old-ssh" and .[0].roles == ["ops"]' "$W/list.out" >/dev/null ||
@@ -156,4 +211,5 @@ PUBLIC=https://localhost:$PORT
 serve_at "127.0.0.1:$PORT" "$W/login.toml"
 salsa_stop || fail "salsa serve didn't stop cleanly"
 is_v2 "$STATE/salsa.db"
+kept "$STATE"
 echo ok

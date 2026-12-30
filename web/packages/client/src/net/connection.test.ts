@@ -884,6 +884,7 @@ test("a refused Open's target_unreachable keeps waiting (its computer waits for 
       h.restore();
     }
   }
+  assert.equal(unreachableIn('target_unreachable', 'offline'), 'offline');
   assert.equal(unreachableIn('target_unreachable', 'toString'), null);
 });
 

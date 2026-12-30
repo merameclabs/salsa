@@ -1,5 +1,6 @@
 //! MCP 2026-07-28 at `POST /mcp`, for service principals in both modes:
-//! stateless, over Streamable HTTP, on the agent sessions of `/api/v1`.
+//! stateless, over Streamable HTTP, on the agent sessions of `/api/v1`. A client of an older MCP
+//! is served its tools too, with a bearer token ([`older`]).
 //!
 //! - **Checks, in order:** a method but POST is 405; a foreign `Origin` 403; no DPoP-bound access
 //!   token and fresh proof, or in login mode no valid Bearer client token of a hosted client,
@@ -24,8 +25,8 @@
 pub(crate) mod apps;
 pub(crate) mod confirm;
 pub(crate) mod hosts;
+pub(crate) mod older;
 pub(crate) mod once;
-pub(crate) mod state;
 pub(crate) mod tools;
 
 use std::convert::Infallible;
@@ -49,8 +50,9 @@ use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 use crate::api::MAX_FS_WRITE_BODY;
 use crate::{AppState, agent};
+pub(crate) use salsa_ledger::state;
 
-/// The one protocol version served.
+/// The protocol version served; to clients of an older one, [`older`] is.
 pub const VERSION: &str = "2026-07-28";
 
 /// The tool definitions, served as they are.
@@ -67,15 +69,15 @@ const PROGRESS_EVERY: Duration = Duration::from_secs(3);
 
 /// `server/discover`'s `instructions`: how a model uses the tools, in at most 2,000 bytes.
 const INSTRUCTIONS: &str = "Salsa runs shell commands and reads and writes files on SSH targets, \
-and sees and drives VNC and RDP desktops. Open a session with session_open (target, and an open_key \
-of your choice) and keep its handle for the other tools; opening again with the same open_key returns \
+and sees and drives VNC and RDP desktops. Open a session with session_open (target: left out, the \
+answer names yours; open_key: your choice) and keep its handle for the other tools; opening again with the same open_key returns \
 the same session. On a desktop, session_open also returns the screen as an image; observe shows it \
 again (if_changed_since=frame skips an unchanged screen, region zooms in), and act clicks, drags, \
 scrolls and types in the image's coordinates (never a region's), then returns the screen once it \
 settles (settle). stale_observation means the screen changed under the act and nothing ran: look at \
 its screen, then act again. shell_run runs a \
-command and waits up to 25 s: if the result says status=running, the job continues on the target, \
-so continue with wait_event (job, offset = the result's next_offset) until it ends; never run the \
+command and waits up to 25 s: on status=running the job goes on there: \
+continue with wait_event (job, offset = the result's next_offset) until it ends; never run the \
 command again. To change a file, read it with fs_read and pass its sha256 to fs_write as if_match \
 (or \"absent\" to create one). A retry of an acting call with the same arguments within 2 s, or \
 with the same call_id, runs once and returns the first result (replayed=true). Acting calls on a \
@@ -88,6 +90,14 @@ policy_denied means no. agent_killed means a person stopped this agent: stop, an
 rate_limited means a limit was reached: wait retry_after seconds. If a person takes over or \
 pauses a session, its calls fail with control_revoked or paused: call wait_event with only the \
 handle until it says lease_returned, then use its step.";
+
+/// The member of a request's `_meta` that asks, with `true`, for a tool result's
+/// `structuredContent`: the same members as the text, for a program. Without it a result has
+/// none, since hosts give their model that in place of the text, or of the picture too.
+pub const STRUCTURED: &str = "salsa/structuredContent";
+
+/// The header that asks for the same, with `true`, for a program that can't set `_meta`.
+pub const STRUCTURED_HEADER: &str = "salsa-structured-content";
 
 const MCP_PROTOCOL_VERSION: HeaderName = HeaderName::from_static("mcp-protocol-version");
 const MCP_METHOD: HeaderName = HeaderName::from_static("mcp-method");
@@ -199,9 +209,15 @@ pub(crate) async fn handle(
     // A call on a session another node holds, or an open that reuses one or opens another
     // node's sandbox target, is carried there whole, before it is authenticated: that node
     // checks the token and its proof, once.
-    let body = match carry(&state, &method, &uri, &headers, body).await {
-        Ok(answer) => return answer,
-        Err(body) => body,
+    // An older client's is carried once its token is checked and its body read (below).
+    let may_be_older = older::may_be(&headers);
+    let body = if may_be_older {
+        body
+    } else {
+        match carry(&state, &method, &uri, &headers, body).await {
+            Ok(answer) => return answer,
+            Err(body) => body,
+        }
     };
     let principal = match crate::oauth::authenticate_mcp(&state, &method, &uri, &headers).await {
         Ok(principal) => principal,
@@ -254,8 +270,28 @@ pub(crate) async fn handle(
         Err(e) => return e.response(None),
     };
     let id = request.id.clone();
-    match dispatch(state, principal, &headers, request) {
+    let older = may_be_older && !older::names_its_version(&request);
+    let (request, body) = if !older {
+        (request, body)
+    } else if older::dpop(&headers) {
+        return older::refused_dpop().response(Some(&id));
+    } else {
+        match older::asked(request) {
+            Ok(older::Asked::Answer(result)) => {
+                return json_response(StatusCode::OK, &rpc_result(id, result));
+            }
+            Ok(older::Asked::Tools(request)) => {
+                match older::carry(&state, &method, &uri, &headers, &request, body).await {
+                    Ok(answer) => return answer,
+                    Err(body) => (request, body),
+                }
+            }
+            Err(e) => return older::error(e).response(Some(&id)),
+        }
+    };
+    match dispatch(state, principal, &headers, request, older) {
         Ok(Answer::Result(result)) => {
+            let result = if older { older::result(result) } else { result };
             drop(body);
             json_response(StatusCode::OK, &rpc_result(id, result))
         }
@@ -270,12 +306,15 @@ pub(crate) async fn handle(
                 call.traceparent.as_ref(),
             );
             let recording = call.recording(head, body);
-            let response = call.respond(id).await;
+            let whole =
+                (recording.is_some() && !call.structured).then(crate::calls::Whole::default);
+            let response = call.respond(id, whole.clone()).await;
             match recording {
-                Some(recording) => crate::calls::tee(response, recording),
+                Some(recording) => crate::calls::tee(response, recording, whole),
                 None => response,
             }
         }
+        Err(e) if older => older::error(e).response(Some(&id)),
         Err(e) => e.response(Some(&id)),
     }
 }
@@ -298,7 +337,7 @@ pub(crate) async fn carry(
     let Ok(Some(tool)) = header_value(headers, &MCP_NAME) else {
         return Err(body);
     };
-    let (node, bytes) = if tool == "session_open" {
+    let (to, bytes) = if tool == "session_open" {
         let bytes = match crate::api::peek_open(headers, body).await {
             Ok(Ok(bytes)) => bytes,
             Ok(Err(body)) => return Err(body),
@@ -311,30 +350,16 @@ pub(crate) async fn carry(
         let message: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         let arguments = &message["params"]["arguments"];
         let run = agent::run_of(arguments["run_id"].as_str());
-        let carry = crate::relay::open_elsewhere(
+        let to = crate::relay::open_elsewhere(
             state,
             run,
             arguments["open_key"].as_str(),
             arguments["target"].as_str(),
         )
         .await;
-        match carry {
-            Some(crate::relay::Carry::To(node)) => (Some(node), bytes),
-            // A desktop this node has no room for, to the first node with room
-            // that holds a place for it; none, and the open is this node's (every node is full).
-            Some(crate::relay::Carry::Place(nodes)) => {
-                let placed =
-                    crate::relay::carry_placed(state, &nodes, method, uri, headers, &bytes).await;
-                return match placed {
-                    Some((node, Ok(answer))) => {
-                        tracing::info!(%node, "carried a desktop's open to a node with room");
-                        Ok(answer)
-                    }
-                    Some((node, Err(e))) => Ok(busy(&bytes, &format!("{node}: {}", e.why()))),
-                    None => Err(Body::from(bytes)),
-                };
-            }
-            None => (None, bytes),
+        match to {
+            Some(to) => (to, bytes),
+            None => return Err(Body::from(bytes)),
         }
     } else {
         let Ok(Some(handle)) = header_value(headers, &MCP_PARAM_HANDLE) else {
@@ -344,7 +369,7 @@ pub(crate) async fn carry(
             return Err(body);
         };
         match crate::api::read_body(headers, body, MAX_FS_WRITE_BODY).await {
-            Ok(bytes) => (Some(node), bytes),
+            Ok(bytes) => (crate::relay::Carry::To(node), bytes),
             Err(e) => {
                 return Ok(
                     RpcError::new(e.code.status(), INVALID_REQUEST, e.message).response(None)
@@ -352,8 +377,38 @@ pub(crate) async fn carry(
             }
         }
     };
-    let Some(node) = node else {
-        return Err(Body::from(bytes));
+    carry_to(state, to, &tool, method, uri, headers, bytes)
+        .await
+        .map_err(Body::from)
+}
+
+/// The MCP call `bytes` of `tool` carried where `to` says: its answer, or `bytes` when it is this
+/// node's after all (the other node is gone, or no node has room).
+async fn carry_to(
+    state: &AppState,
+    to: crate::relay::Carry,
+    tool: &str,
+    method: &Method,
+    uri: &axum::http::Uri,
+    headers: &HeaderMap,
+    bytes: Bytes,
+) -> Result<Response, Bytes> {
+    let node = match to {
+        crate::relay::Carry::To(node) => node,
+        // A desktop this node has no room for, to the first node with room
+        // that holds a place for it; none, and the open is this node's (every node is full).
+        crate::relay::Carry::Place(nodes) => {
+            let placed =
+                crate::relay::carry_placed(state, &nodes, method, uri, headers, &bytes).await;
+            return match placed {
+                Some((node, Ok(answer))) => {
+                    tracing::info!(%node, "carried a desktop's open to a node with room");
+                    Ok(answer)
+                }
+                Some((node, Err(e))) => Ok(busy(&bytes, &format!("{node}: {}", e.why()))),
+                None => Err(bytes),
+            };
+        }
     };
     tracing::info!(%node, tool, "carrying an MCP call to its session's node");
     let carried = crate::relay::carry(
@@ -366,7 +421,7 @@ pub(crate) async fn carry(
     );
     match carried.await {
         Ok(answer) => Ok(answer),
-        Err(crate::relay::NotCarried::Gone) => Err(Body::from(bytes)),
+        Err(crate::relay::NotCarried::Gone) => Err(bytes),
         Err(crate::relay::NotCarried::Unreachable(why)) => Ok(busy(&bytes, &why)),
     }
 }
@@ -486,9 +541,7 @@ pub(crate) fn validate<'a>(
     request: &'a Request,
 ) -> Result<Valid<'a>, RpcError> {
     if !headers.contains_key(MCP_PROTOCOL_VERSION) {
-        return Err(RpcError::mismatch(
-            "the MCP-Protocol-Version header is missing",
-        ));
+        return Err(older::unsaid());
     }
     let Value::Object(params) = &request.params else {
         return Err(RpcError::params("params must be an object, with _meta"));
@@ -612,13 +665,44 @@ fn reply_message(id: Value, reply: tools::Reply) -> Value {
     }
 }
 
+/// Takes `structuredContent` out of a call's response `message`, which `whole` keeps with it, as
+/// it would have been sent (`streamed`: as an event).
+fn leave_out_structured(message: &mut Value, streamed: bool, whole: Option<&crate::calls::Whole>) {
+    const MEMBER: &str = "structuredContent";
+    if message["result"].get(MEMBER).is_none() {
+        return;
+    }
+    if let Some(whole) = whole {
+        whole.keep(if streamed {
+            event(message)
+        } else {
+            message.to_string().into()
+        });
+    }
+    if let Some(result) = message["result"].as_object_mut() {
+        result.shift_remove(MEMBER);
+    }
+}
+
 fn dispatch(
     state: AppState,
     principal: salsa_control::Principal,
     headers: &HeaderMap,
     request: Request,
+    older: bool,
 ) -> Result<Answer, RpcError> {
-    let valid = validate(headers, &request)?;
+    let valid = if older {
+        // As [`older::asked`] leaves it: with no header to check, and `_meta` there.
+        let (Some(params), Some(meta)) = (
+            request.params.as_object(),
+            request.params["_meta"].as_object(),
+        ) else {
+            return Err(RpcError::params("params must be an object, with _meta"));
+        };
+        Valid { params, meta }
+    } else {
+        validate(headers, &request)?
+    };
     let fail = |status: StatusCode, code, message: &str| Err(RpcError::new(status, code, message));
     // MCP Apps, for clients that declare them: checked per request.
     let ui = apps::ui_client(valid.meta.get("io.modelcontextprotocol/clientCapabilities"));
@@ -701,6 +785,11 @@ fn dispatch(
             let cap = hosts::wait_cap(&state.config.targets.mcp_clients, client);
             let elicit =
                 confirm::declared(valid.meta.get("io.modelcontextprotocol/clientCapabilities"));
+            let structured = valid.meta.get(STRUCTURED) == Some(&Value::Bool(true))
+                || headers
+                    .get(STRUCTURED_HEADER)
+                    .is_some_and(|v| v.as_bytes() == b"true")
+                || (ui && apps::reads_result(tool));
             // Taken, not copied: an fs_write's can be 5 MiB.
             let (arguments, retry) = match request.params {
                 Value::Object(mut params) => (
@@ -733,6 +822,8 @@ fn dispatch(
                 arguments,
                 progress,
                 traceparent,
+                older,
+                structured,
             })))
         }
         other => {
@@ -761,6 +852,10 @@ struct ToolCall {
     progress: Option<Value>,
     /// `params._meta.traceparent`: the caller's trace context, as MCP carries it.
     traceparent: Option<Value>,
+    /// Whether the client is of an older MCP, whose result has none of the newer members.
+    older: bool,
+    /// Whether the result keeps its `structuredContent` ([`STRUCTURED`]).
+    structured: bool,
 }
 
 impl ToolCall {
@@ -797,20 +892,32 @@ impl ToolCall {
         Some(For::Call(call))
     }
 
-    async fn respond(self, id: Value) -> Response {
+    /// The call's answer. With `whole`, what the client isn't sent of it is left there for the
+    /// call's record.
+    async fn respond(self, id: Value, whole: Option<crate::calls::Whole>) -> Response {
         let Self {
             ctx,
             tool,
             arguments,
             progress,
             traceparent: _,
+            older,
+            structured,
         } = self;
+        let streamed = progress.is_some();
         let arrived = Instant::now();
         let tracker = ctx.tracker.clone();
         let reply_id = id.clone();
         let call = async move {
             let _log = tools::CancelLog(ctx.tracker.clone());
-            reply_message(reply_id, tools::call(&ctx, tool, arguments).await)
+            let mut message = reply_message(reply_id, tools::call(&ctx, tool, arguments).await);
+            if older && let Some(result) = message.get_mut("result") {
+                *result = older::result(result.take());
+            }
+            if !structured {
+                leave_out_structured(&mut message, streamed, whole.as_ref());
+            }
+            message
         };
         let Some(token) = progress else {
             return json_response(StatusCode::OK, &call.await);

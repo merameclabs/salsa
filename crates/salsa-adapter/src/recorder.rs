@@ -476,33 +476,26 @@ impl Recorder {
     /// The counters, as `Query::Recording` answers.
     pub fn status_json(&self) -> String {
         let s = &self.shared;
-        let (records, output_bytes, pending, lost_records, lost_bytes) = {
-            let g = lock(&s.gate);
-            (
-                g.records,
-                g.output_bytes,
-                g.pending,
-                g.lost_records,
-                g.lost_bytes,
-            )
-        };
+        // Both at once, as [`Thread::written`] changes them: a record is waiting or durable,
+        // never both.
+        let gate = lock(&s.gate);
         let stats = lock(&s.stats);
         json!({
             "recording": s.id,
             "mode": s.mode.as_str(),
             "input": s.input,
             "freeze_after_s": s.freeze_after_s,
-            "records": records,
-            "output_bytes": output_bytes,
+            "records": gate.records,
+            "output_bytes": gate.output_bytes,
             "durable_records": stats.durable_records,
             "durable_output_bytes": stats.durable_output_bytes,
             "segments": stats.segments,
-            "pending_bytes": pending,
+            "pending_bytes": gate.pending,
             "lag_ms": stats.lag_ms,
             "frozen": s.frozen.load(Ordering::Relaxed),
             "stalled": s.stalled.load(Ordering::Relaxed),
-            "lost_records": lost_records,
-            "lost_bytes": lost_bytes,
+            "lost_records": gate.lost_records,
+            "lost_bytes": gate.lost_bytes,
         })
         .to_string()
     }
@@ -764,11 +757,13 @@ impl Thread {
         self.ended = Some(Instant::now());
     }
 
-    /// The writer made `buffers.len()` more segments durable.
+    /// The writer made `buffers.len()` more segments durable. The counters say so all at once.
     fn written(&mut self, buffers: Vec<Vec<u8>>) {
-        let mut released = 0;
+        let now = Instant::now();
         {
+            let mut gate = lock(&self.shared.gate);
             let mut stats = lock(&self.shared.stats);
+            let mut released = 0;
             for _ in 0..buffers.len() {
                 let Some(seg) = self.in_flight.pop_front() else {
                     break;
@@ -778,21 +773,19 @@ impl Thread {
                 stats.durable_output_bytes += seg.output_bytes;
                 released += seg.plain_bytes;
             }
-        }
-        {
-            let mut gate = lock(&self.shared.gate);
             gate.pending = gate.pending.saturating_sub(released);
+            stats.lag_ms = self.lag(now).as_millis() as u64;
         }
         for buf in buffers {
             if self.pool.len() < KEEP_BUFFERS && buf.capacity() <= 2 * SEGMENT_BYTES {
                 self.pool.push(buf);
             }
         }
-        self.check_lag(Instant::now());
+        self.check_lag(now);
     }
 
-    /// Measures the lag, and acts on what it means.
-    fn check_lag(&mut self, now: Instant) {
+    /// How old the oldest record that isn't durable is.
+    fn lag(&self, now: Instant) -> Duration {
         let now_us = now.saturating_duration_since(self.start).as_micros() as u64;
         let oldest = self
             .in_flight
@@ -800,7 +793,12 @@ impl Thread {
             .map(|s| s.t_first_us)
             .chain((self.open_records > 0).then_some(self.open_t.0))
             .min();
-        let lag = Duration::from_micros(oldest.map_or(0, |t| now_us.saturating_sub(t)));
+        Duration::from_micros(oldest.map_or(0, |t| now_us.saturating_sub(t)))
+    }
+
+    /// Measures the lag, and acts on what it means.
+    fn check_lag(&mut self, now: Instant) {
+        let lag = self.lag(now);
         let lag_ms = lag.as_millis() as u64;
         lock(&self.shared.stats).lag_ms = lag_ms;
         if self.ended.is_some() {
@@ -852,7 +850,8 @@ impl Thread {
                     gate.ended = true;
                     gate.admit(payload.len());
                 }
-                self.finish(now_us, payload.as_bytes());
+                let t_us = now.saturating_duration_since(self.start).as_micros() as u64;
+                self.finish(t_us, payload.as_bytes());
                 (self.hooks.edge)(FromAdapter::Failed {
                     code: FailCode::RecordingFailed,
                     message,
@@ -1037,7 +1036,9 @@ pub(crate) mod tests {
         let (hooks, _edge, _stopped) = capture_hooks();
         let (r, done) = Recorder::start(ID, file, setup, hooks).unwrap();
 
-        // Sealing by age: one small record waits SEAL_AFTER, then is written and synced.
+        // One small record waits in memory. The disk is stalled meanwhile, so that however long
+        // this thread is kept waiting, nothing is durable yet.
+        r.stall(true);
         let pushed = Instant::now();
         r.output(pushed, b"hello\r\n");
         let s = status(&r);
@@ -1045,16 +1046,16 @@ pub(crate) mod tests {
         assert_eq!(s["output_bytes"], 7);
         assert_eq!(s["segments"], 0);
         assert_eq!(s["pending_bytes"], salsa_rec::record_size(7));
-        std::thread::sleep(Duration::from_millis(150));
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().len(),
-            header_len,
-            "sealed too early"
-        );
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), header_len);
+        // Sealing by age: it is written SEAL_AFTER after it came, not sooner, and synced.
+        r.stall(false);
+        until("the first segment is written", || {
+            std::fs::metadata(&path).unwrap().len() > header_len
+        });
+        assert!(pushed.elapsed() >= SEAL_AFTER, "sealed too early");
         until("the first segment is durable", || {
             status(&r)["segments"] == 1
         });
-        assert!(pushed.elapsed() >= SEAL_AFTER);
         let s = status(&r);
         assert_eq!(s["durable_records"], 1);
         assert_eq!(s["durable_output_bytes"], 7);
@@ -1075,14 +1076,18 @@ pub(crate) mod tests {
         // One fdatasync per batch: three segments written while stalled go out with one sync.
         r.stall(true);
         let syncs = r.syncs();
+        let stalled = Instant::now();
         for _ in 0..3 {
             r.output(Instant::now(), &vec![b'y'; SEGMENT_BYTES]);
         }
-        std::thread::sleep(Duration::from_millis(300));
+        // The lag grows while they wait; the recorder has sealed all three by the time it says so.
+        let sent = stalled.elapsed().as_millis() as u64;
+        until("the lag is counted", || {
+            status(&r)["lag_ms"].as_u64().unwrap() >= sent + 200
+        });
         let s = status(&r);
         assert_eq!(s["segments"], 2);
         assert_eq!(s["stalled"], true);
-        assert!(s["lag_ms"].as_u64().unwrap() >= 200, "{s}");
         r.stall(false);
         until("the batch is durable", || status(&r)["segments"] == 5);
         assert_eq!(r.syncs(), syncs + 1);

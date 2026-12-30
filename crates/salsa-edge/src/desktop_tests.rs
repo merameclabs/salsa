@@ -26,7 +26,7 @@ fn plan(actions: serde_json::Value, extra: serde_json::Value) -> Result<Plan, Ap
         (1920, 1080),
         DEFAULT_PROFILE,
         Some((5, 5)),
-        false,
+        Keys::Vnc,
         CAP,
     )
 }
@@ -40,6 +40,37 @@ fn refused(r: Result<Plan, ApiError>, code: Code, message: Option<&str>) {
             }
         }
         Ok(p) => panic!("not refused: {p:?}"),
+    }
+}
+
+/// Models write a key action's chord as `key`, the field of key_down and key_up.
+#[test]
+fn a_key_actions_key_is_its_keys() {
+    for chord in ["return", "ctrl+l", "ctrl+shift+tab"] {
+        assert_eq!(
+            args(json!([{"type": "key", "key": chord}]), json!({})),
+            args(json!([{"type": "key", "keys": chord}]), json!({})),
+        );
+    }
+    // `key`'s own length holds, as the contract has it.
+    let long = json!({"actions": [{"type": "key", "key": "ctrl+shift+alt+pagedown"}]});
+    assert!(act_request(&serde_json::to_vec(&long).unwrap()).is_err());
+    // Both at once say two things; the others' fields are as they were.
+    for (bad, message) in [
+        (
+            json!([{"type": "key", "key": "a", "keys": "b"}]),
+            "actions[0] (key) takes no key",
+        ),
+        (
+            json!([{"type": "key_down", "keys": "a"}]),
+            "actions[0] (key_down) takes no keys",
+        ),
+        (
+            json!([{"type": "type", "key": "a"}]),
+            "actions[0] (type) takes no key",
+        ),
+    ] {
+        refused(plan(bad, json!({})), Code::InvalidRequest, Some(message));
     }
 }
 
@@ -97,7 +128,7 @@ fn desktop_actions_validate_before_any_runs() {
             (1920, 1080),
             DEFAULT_PROFILE,
             pointer,
-            false,
+            Keys::Vnc,
             CAP,
         )
     };
@@ -171,7 +202,7 @@ fn desktop_actions_validate_before_any_runs() {
         (1920, 1080),
         DEFAULT_PROFILE,
         none,
-        false,
+        Keys::Vnc,
         CAP,
     );
     drag.unwrap();
@@ -182,7 +213,7 @@ fn desktop_actions_validate_before_any_runs() {
             (1920, 1080),
             DEFAULT_PROFILE,
             none,
-            false,
+            Keys::Vnc,
             Duration::from_millis(500),
         ),
         Code::InvalidRequest,
@@ -367,6 +398,19 @@ fn desktop_coordinates_map_from_each_space() {
         p.ops,
         [Op::Move(10, 20), Op::Button(1, true), Op::Button(1, false)]
     );
+    // A pause between two clicks of one action: a browser takes two of the same millisecond for one.
+    let p = plan(json!([{"type": "click", "count": 2}]), json!({})).unwrap();
+    assert_eq!(
+        p.ops,
+        [
+            Op::Move(5, 5),
+            Op::Button(1, true),
+            Op::Button(1, false),
+            Op::Wait(CLICK_GAP_MS),
+            Op::Button(1, true),
+            Op::Button(1, false)
+        ]
+    );
     let p = plan(
         json!([{"type": "drag", "path": [{"x": 1, "y": 2}, {"x": 3, "y": 4}]},
         {"type": "up"}]),
@@ -445,7 +489,19 @@ fn desktop_keys_and_text_become_keysyms() {
     ] {
         assert_eq!(key_name(name).unwrap(), sym, "{name}");
     }
-    for bad in ["f0", "f13", "f01", "f+1", "f-1", "nosuchkey", "ctl", ""] {
+    // One Shift alone has a name, so a chord's letter need ask for no other (`under_shift`).
+    for bad in [
+        "f0",
+        "f13",
+        "f01",
+        "f+1",
+        "f-1",
+        "nosuchkey",
+        "ctl",
+        "",
+        "shift_r",
+        "Shift_L",
+    ] {
         assert_eq!(
             key_name(bad).unwrap_err().message,
             format!("unknown key name {bad}")
@@ -458,10 +514,69 @@ fn desktop_keys_and_text_become_keysyms() {
         [
             Op::Key(0xffe3, true),
             Op::Key(0xffe1, true),
-            Op::Key(0x74, true),
-            Op::Key(0x74, false),
+            Op::Key(0x54, true),
+            Op::Key(0x54, false),
             Op::Key(0xffe1, false),
             Op::Key(0xffe3, false),
+        ]
+    );
+    // Under Shift a VNC server gets a letter's capital, or it lifts Shift for the small one; an RDP
+    // host gets the key's own.
+    let sent = |keys, actions: serde_json::Value| -> Vec<u32> {
+        let a = args(actions, json!({}));
+        let p = compile(&a, (1920, 1080), DEFAULT_PROFILE, Some((5, 5)), keys, CAP).unwrap();
+        let down = p.ops.iter().filter_map(|o| match o {
+            Op::Key(k, true) => Some(*k),
+            _ => None,
+        });
+        down.collect()
+    };
+    for (chord, vnc, rdp) in [
+        ("ctrl+shift+s", 'S', 's'),
+        ("shift+ctrl+S", 'S', 'S'),
+        ("ctrl+shift+1", '1', '1'),
+        ("shift+ö", 'Ö', 'ö'),
+        ("shift+ß", 'ß', 'ß'),
+        ("ctrl+s", 's', 's'),
+        ("shift+space", ' ', ' '),
+        ("s+shift", 's', 's'),
+    ] {
+        for (keys, c) in [(Keys::Vnc, vnc), (Keys::Rdp, rdp), (Keys::Windows, rdp)] {
+            let got = sent(keys, json!([{"type": "key", "keys": chord}]));
+            assert!(got.contains(&(c as u32)), "{chord} {keys:?}: {got:x?}");
+        }
+    }
+    assert_eq!(
+        sent(Keys::Vnc, json!([{"type": "key", "keys": "shift+Tab"}])),
+        [0xffe1, 0xff09]
+    );
+    // A Shift held over several actions, and let go before the letter.
+    let p = plan(
+        json!([{"type": "key_down", "key": "shift"}, {"type": "key", "keys": "ctrl+z"},
+            {"type": "key_down", "key": "a"}, {"type": "key_up", "key": "shift"},
+            {"type": "key_up", "key": "a"}, {"type": "key", "keys": "b"}]),
+        json!({}),
+    )
+    .unwrap();
+    let keys: Vec<Op> = p
+        .ops
+        .iter()
+        .filter(|o| matches!(o, Op::Key(..)))
+        .cloned()
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            Op::Key(0xffe1, true),
+            Op::Key(0xffe3, true),
+            Op::Key(0x5a, true),
+            Op::Key(0x5a, false),
+            Op::Key(0xffe3, false),
+            Op::Key(0x41, true),
+            Op::Key(0xffe1, false),
+            Op::Key(0x41, false),
+            Op::Key(0x62, true),
+            Op::Key(0x62, false),
         ]
     );
     assert_eq!(chord("ctrl+plus").unwrap(), [0xffe3, 0x2b]);
@@ -571,6 +686,22 @@ fn desktop_keys_and_text_become_keysyms() {
             .count(),
         1
     );
+    // So does a click before a key or text, for as long as a program takes to move the focus
+    // there; not before another click, nor after the act's last.
+    let focus = Op::Seen(CLICK_SEEN_MS);
+    let p = plan(
+        json!([{"type": "click", "x": 10, "y": 10}, {"type": "click", "x": 20, "y": 20},
+            {"type": "key", "keys": "ctrl+a"}, {"type": "type", "text": "a"},
+            {"type": "click", "x": 30, "y": 30, "count": 3}, {"type": "type", "text": "b"},
+            {"type": "click", "x": 40, "y": 40}]),
+        json!({"space": "screen"}),
+    )
+    .unwrap();
+    let waits: Vec<usize> = (0..p.ops.len()).filter(|&i| p.ops[i] == focus).collect();
+    assert_eq!(waits.len(), 2, "{:?}", p.ops);
+    assert_eq!(p.ops[waits[0] + 1], Op::Key(0xffe3, true));
+    assert_eq!(p.ops[waits[1] + 1], Op::Key(0x62, true));
+    assert!(!p.ops.contains(&pause));
     // They never refuse an act. They share what the act's own waits leave of the cap (the room)
     // with its settle: in all, the part the settle's timeout doesn't take, or half the room when
     // that is less. The settle gets back at run time what they didn't take
@@ -581,7 +712,7 @@ fn desktop_keys_and_text_become_keysyms() {
             (1920, 1080),
             DEFAULT_PROFILE,
             Some((5, 5)),
-            false,
+            Keys::Vnc,
             Duration::from_millis(ms),
         )
         .unwrap()
@@ -665,7 +796,7 @@ fn desktop_keys_and_text_become_keysyms() {
             (1024, 768),
             DEFAULT_PROFILE,
             Some((5, 5)),
-            true,
+            Keys::Rdp,
             CAP,
         )
         .unwrap()
@@ -696,6 +827,59 @@ fn desktop_keys_and_text_become_keysyms() {
             Op::Key(0x41, false)
         ]
     );
+    // Windows: each character as itself, so that none depends on the session's layout, except
+    // under a held modifier, which makes it a chord; Return and Tab are keys.
+    let windows = |actions| {
+        compile(
+            &args(actions, json!({})),
+            (1024, 768),
+            DEFAULT_PROFILE,
+            Some((5, 5)),
+            Keys::Windows,
+            CAP,
+        )
+        .unwrap()
+    };
+    let p = windows(json!([{"type": "type", "text": "zA:é\n"}]));
+    let typed: Vec<u32> = p
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Key(k, true) => Some(*k),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        typed,
+        [0x0100_007a, 0x0100_0041, 0x0100_003a, 0x0100_00e9, 0xff0d]
+    );
+    assert_eq!(p.method, Some(Method::Mixed));
+    let p = windows(json!([{"type": "type", "text": "zebra"}]));
+    assert_eq!(p.method, Some(Method::Unicode));
+    let p = windows(json!([{"type": "key_down", "key": "ctrl"}, {"type": "type", "text": "z"}]));
+    assert_eq!(p.ops[1], Op::Key(0x7a, true));
+    assert_eq!(p.method, Some(Method::Scancode));
+    // A triple click selects nothing in Windows' own fields: one that text would replace is
+    // refused, and says what selects; elsewhere, and with what selects between, it goes.
+    let click = json!({"type": "click", "x": 9, "y": 9, "count": 3});
+    let after = |keys: Keys, next: serde_json::Value| {
+        compile(
+            &args(json!([click, next]), json!({"space": "screen"})),
+            (1024, 768),
+            DEFAULT_PROFILE,
+            None,
+            keys,
+            CAP,
+        )
+    };
+    let text = json!({"type": "type", "text": "x"});
+    for next in [text.clone(), json!({"type": "key", "keys": "Delete"})] {
+        let refused = after(Keys::Windows, next).unwrap_err();
+        assert!(format!("{refused:?}").contains("press ctrl+a"));
+    }
+    assert!(after(Keys::Rdp, text.clone()).is_ok());
+    assert!(after(Keys::Vnc, text).is_ok());
+    assert!(after(Keys::Windows, json!({"type": "key", "keys": "ctrl+a"})).is_ok());
     // A released modifier no longer counts.
     let p = rdp(
         json!([{"type": "key_down", "key": "alt"}, {"type": "key_up", "key": "alt"},
@@ -720,6 +904,20 @@ fn desktop_keys_and_text_become_keysyms() {
     assert_eq!(p.ops, [Op::Key(0xe9, true), Op::Key(0xe9, false)]);
     assert_eq!(Method::Keysym.name(), "keysym");
     assert_eq!(Method::Mixed.name(), "mixed");
+}
+
+/// An RDP session types by the US layout's keys until its server shows that it is Windows, by its
+/// logon's notification.
+#[tokio::test]
+async fn desktop_act_types_characters_on_windows_alone() {
+    let d = played(true);
+    let method = || {
+        let act = args(json!([{"type": "type", "text": "zebra"}]), json!({}));
+        d.desk.compile(&act, CAP).unwrap().method
+    };
+    assert_eq!(method(), Some(Method::Scancode));
+    d.desk.screen.logon(true, Instant::now());
+    assert_eq!(method(), Some(Method::Unicode));
 }
 
 #[tokio::test]
@@ -941,7 +1139,7 @@ async fn desktop_act_s_waits_after_keys_leave_the_settle_its_time() {
             (1920, 1080),
             DEFAULT_PROFILE,
             Some((5, 5)),
-            false,
+            Keys::Vnc,
             Duration::from_millis(4000),
         )
         .unwrap()
@@ -990,7 +1188,7 @@ async fn desktop_act_s_waits_after_keys_leave_the_settle_its_time() {
         (1920, 1080),
         DEFAULT_PROFILE,
         Some((5, 5)),
-        false,
+        Keys::Vnc,
         Duration::from_millis(4000),
     )
     .unwrap();
@@ -1177,7 +1375,7 @@ async fn desktop_acts_run_one_at_a_time_across_lanes() {
                 (1920, 1080),
                 DEFAULT_PROFILE,
                 None,
-                false,
+                Keys::Vnc,
                 CAP,
             )
             .unwrap();
@@ -1459,6 +1657,152 @@ async fn an_act_whose_rest_isn_t_to_go_on_stops_there_and_says_why() {
     assert!(d.take().contains(&Got::P(20, 20, 0, None)));
 }
 
+/// The tile of a 1920x1080 screen at a point.
+fn tile_of(at: (u16, u16)) -> usize {
+    TileSet::empty((1920, 1080)).tile_at(at).unwrap()
+}
+
+/// A screen of 1920x1080 as a look of it: every tile 0, but `tiles` as `hash`, their cells too.
+fn page(tiles: impl IntoIterator<Item = usize>, hash: u64) -> Look {
+    let mut hashes = vec![0; testing::tile_count()];
+    for i in tiles {
+        hashes[i] = hash;
+    }
+    let screen = (1920, 1080);
+    Look {
+        screen,
+        cells: Cells(Arc::new(testing::cells_of_tiles(&hashes, screen))),
+        tiles: Tiles(Arc::new(hashes)),
+    }
+}
+
+/// A page none of the lane's screens showed, at the place to press: not a screen it saw, whatever
+/// came between; nor one that differs from such a screen in a few tiles, or elsewhere, or only
+/// where it moves.
+#[test]
+fn a_page_never_shown_is_one_that_differs_at_the_place_and_widely() {
+    let size = (1920, 1080);
+    let at = (100, 100);
+    let here = tile_of(at);
+    let looks = [page([], 0), page(0..200, 7)];
+    let still = TileSet::empty(size);
+    let is = |now: &Look| unseen(&looks, now, at, &still);
+    // Seen, both of them.
+    assert!(!is(&looks[0]));
+    assert!(!is(&looks[1]));
+    // A page of its own.
+    assert!(is(&page(0..200, 8)));
+    // A field typed in and its focus ring: some tiles, the place's among them.
+    assert!(!is(&page(here..here + ANOTHER_PAGE - 1, 8)));
+    assert!(is(&page(here..here + ANOTHER_PAGE, 8)));
+    // Much of the page is another, but the place shows what it showed: around it, and in its own
+    // tile a line above.
+    assert!(!is(&page(here + 1..here + 200, 8)));
+    let mut beside = page(0..200, 8);
+    let place = |at: (u16, u16)| usize::from(at.1 / 8) * 240 + usize::from(at.0 / 8);
+    // A shade lighter is no other look: its text is smoothed another way.
+    let (looked, mut cells) = (&looks[1].cells.0, beside.cells.0.to_vec());
+    let mut shaded = |by: u8| {
+        for (x, y) in (94..106).flat_map(|y| (88..112).map(move |x| (x, y))) {
+            cells[place((x, y))] = looked[place((x, y))] + u16::from(by);
+        }
+        beside.cells = Cells(Arc::new(cells.clone()));
+        is(&beside)
+    };
+    assert!(!shaded(0));
+    assert!(!shaded(LOOKS_SAME));
+    assert!(shaded(LOOKS_SAME + 1));
+    // The place moves by itself: its tile is no sign.
+    let mut moving = TileSet::empty(size);
+    moving.add_rect(Rect {
+        x: at.0,
+        y: at.1,
+        width: 1,
+        height: 1,
+    });
+    assert!(!unseen(&looks, &page(0..200, 8), at, &moving));
+    // At another size, a place is none it saw.
+    let small = Look {
+        screen: (1280, 800),
+        tiles: Tiles(Arc::new(vec![0; 260])),
+        cells: Cells(Arc::new(vec![0; 16_000])),
+    };
+    assert!(unseen(&looks, &small, at, &TileSet::empty((1280, 800))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_act_stops_before_it_presses_on_a_page_its_agent_never_saw() {
+    let d = played(false);
+    let seen = d.desk.observe(&ObserveArgs::default(), CAP).await.unwrap();
+    let form = seen.look().unwrap();
+    let list = page(0..200, 7);
+    let run = async |page: &Look, looks: &[Look]| {
+        *d.feed.hashes.lock().unwrap() = page.tiles.0.to_vec();
+        d.take();
+        let p = plan(
+            json!([{"type": "click", "x": 10, "y": 10}, {"type": "wait", "ms": 1},
+                {"type": "click", "x": 100, "y": 100, "count": 2}, {"type": "type", "text": "20"}]),
+            json!({"space": "screen"}),
+        )
+        .unwrap();
+        let (base, blinks) = (
+            Base {
+                armed: false,
+                ..seen.base()
+            },
+            Blinks::new(),
+        );
+        let sight = Sight {
+            base: &base,
+            blinks: &blinks,
+            looks,
+        };
+        let acted = d
+            .desk
+            .act_with(p, Return::None, Some(sight), None, None, None, None, || {})
+            .await
+            .unwrap();
+        let inputs: Vec<Got> = d.take();
+        (acted, inputs.contains(&Got::P(100, 100, 1, None)))
+    };
+    let looks = [form.clone(), list.clone()];
+    // Back on the list, which it saw: the act goes on.
+    let (acted, pressed) = run(&list, &looks).await;
+    assert_eq!((acted.actions, acted.stopped, pressed), (4, None, true));
+    // On a page it never saw: neither the second click nor what follows it goes, and the act
+    // says where it stopped.
+    let (acted, pressed) = run(&page(0..200, 8), &looks).await;
+    assert_eq!((acted.actions, pressed), (2, false));
+    assert_eq!(acted.stopped.as_deref(), Some(UNSEEN));
+    // Without a look to go by (REST's), it runs as it is.
+    let (acted, pressed) = run(&page(0..200, 8), &[]).await;
+    assert_eq!((acted.actions, acted.stopped, pressed), (4, None, true));
+}
+
+/// A character VNC may have no key for is let go once, ahead of the typing, so that the server
+/// makes its key before the press.
+#[test]
+fn a_character_with_no_key_is_named_before_it_is_typed() {
+    let p = plan(json!([{"type": "type", "text": "2×2×é"}]), json!({})).unwrap();
+    let tap = |sym| [Op::Key(sym, true), Op::Key(sym, false)];
+    let mut want = vec![
+        Op::Key(0xd7, false),
+        Op::Key(0xe9, false),
+        Op::Wait(NEW_KEY_MS),
+    ];
+    for sym in [0x32, 0xd7, 0x32, 0xd7, 0xe9] {
+        want.extend(tap(sym));
+    }
+    assert_eq!(p.ops, want);
+    // Every key of the US layout is there, and RDP takes any character.
+    let p = plan(json!([{"type": "type", "text": "a~\n\t"}]), json!({})).unwrap();
+    assert!(!p.ops.contains(&Op::Wait(NEW_KEY_MS)));
+    let act = args(json!([{"type": "type", "text": "×"}]), json!({}));
+    let screen = (1920, 1080);
+    let p = compile(&act, screen, DEFAULT_PROFILE, None, Keys::Rdp, CAP).unwrap();
+    assert_eq!(p.ops, tap(0xd7));
+}
+
 /// A typed field's blank ends when the screen's size changes,
 /// when what is around it is nowhere, and with nothing around it to tell, when more than half the
 /// tiles around it change, or when every tile of the field and one around it change; never for
@@ -1651,7 +1995,11 @@ async fn desktop_calls_hold_full_rate() {
         desk.act_with(
             p,
             Return::None,
-            Some((&base, &Blinks::new())),
+            Some(Sight {
+                base: &base,
+                blinks: &Blinks::new(),
+                looks: &[],
+            }),
             None,
             None,
             None,

@@ -6,7 +6,7 @@ use salsa_ipc::runner::{FromRunner, Head, Outcome, Start, ToRunner, parts};
 use salsa_ipc::{Channel, IpcSocket};
 use serde_json::{Value, json};
 
-use super::anthropic::{DONE_TOOL, INTERRUPTED};
+use super::anthropic::{DONE_TOOL, INTERRUPTED, LAPSED};
 
 /// The runner's next request, in full: its id, head and data.
 async fn request(edge: &IpcSocket) -> (u64, Head, Vec<u8>) {
@@ -152,10 +152,60 @@ async fn a_runner_taken_on_by_another_edge_sends_its_request_again_but_a_tool_ca
     assert_eq!(results[0]["tool_use_id"], "toolu_1");
     assert_eq!(results[0]["is_error"], true);
     assert_eq!(results[0]["content"][0]["text"], INTERRUPTED, "{results}");
+    answer(&edge, id, &calling(2, "shell", json!({"command": "rm x"}))).await;
+    let (id, _) = expect(&edge, "save").await;
+    answer(&edge, id, &json!(null)).await;
+
+    // This one is held; the edge dies while the person decides: it never ran, so it is sent to the
+    // next edge, which holds it again under an approval of its own. The person confirms that one,
+    // and the edge dies again before the call is sent: the next holds it anew, and it doesn't run
+    // on the old yes.
+    let held = |id: &str| json!({"isError": true, "content": [], "structuredContent": {"code": "approval_required", "message": "Confirm", "approval": {"id": id}}});
+    let mut first = Value::Null;
+    for approval in ["ap-1", "ap-2", "ap-3"] {
+        let (id, args) = expect(&edge, "shell_run").await;
+        let args: Value = serde_json::from_slice(&args).unwrap();
+        if first.is_null() {
+            first = args;
+        } else {
+            assert_eq!(args, first, "the same call");
+        }
+        answer(&edge, id, &held(approval)).await;
+        // What a restart would find: that it hasn't run.
+        let (id, kept) = expect(&edge, "save").await;
+        let kept: Value = serde_json::from_slice(&kept).unwrap();
+        assert_eq!(kept["held"], json!(["toolu_2"]));
+        answer(&edge, id, &json!(null)).await;
+        let (id, args) = expect(&edge, "wait_event").await;
+        let args: Value = serde_json::from_slice(&args).unwrap();
+        assert_eq!(args["approval_id"], approval);
+        if approval == "ap-1" {
+            again(&edge).await;
+        } else {
+            let decided = json!({"content": [], "structuredContent": {"event": "approval_decided", "approval": {"id": approval, "status": "confirmed"}}});
+            answer(&edge, id, &decided).await;
+        }
+        let (id, kept) = expect(&edge, "save").await;
+        let kept: Value = serde_json::from_slice(&kept).unwrap();
+        assert_eq!(kept.get("held"), None, "about to be sent, it may run");
+        if approval == "ap-2" {
+            again(&edge).await;
+            let (id, _) = expect(&edge, "save").await;
+            answer(&edge, id, &json!(null)).await;
+        } else {
+            answer(&edge, id, &json!(null)).await;
+        }
+    }
+    let (id, _) = expect(&edge, "shell_run").await;
+    let ran = json!({"content": [], "structuredContent": {"status": "exited", "exit_code": 0, "output": "gone"}});
+    answer(&edge, id, &ran).await;
+    let (id, _) = expect(&edge, "hear").await;
+    answer(&edge, id, &json!({"messages": []})).await;
+    let (id, _) = expect(&edge, "ask").await;
     answer(
         &edge,
         id,
-        &calling(2, DONE_TOOL, json!({"summary": "Looked."})),
+        &calling(3, DONE_TOOL, json!({"summary": "Looked."})),
     )
     .await;
     let (id, _) = expect(&edge, "save").await;
@@ -169,5 +219,72 @@ async fn a_runner_taken_on_by_another_edge_sends_its_request_again_but_a_tool_ca
             text: "Looked.".into()
         })
     );
+    served.await.unwrap().unwrap();
+}
+
+/// A command that nobody confirmed in time isn't sent again, which would hold it anew and ask the
+/// person anew: the model hears what happened, and decides.
+#[tokio::test]
+async fn a_held_command_that_nobody_answered_is_not_sent_again() {
+    let (edge, runner) = IpcSocket::pair().unwrap();
+    let runner = IpcSocket::from_owned(runner).unwrap();
+    let served = tokio::spawn(super::serve(runner));
+    edge.hello(Channel::Runner).await.unwrap();
+    let start = Start {
+        run: "ru-1".into(),
+        task: "Remove x".into(),
+        target: "box".into(),
+        desktop: false,
+        about: String::new(),
+        also: Vec::new(),
+        kind: "anthropic".into(),
+        model: "model-replay".into(),
+        max_turns: 10,
+        resume: false,
+        max_wait_s: 3600,
+        skills: Vec::new(),
+        guide: None,
+    };
+    edge.send(&ToRunner::Start(start)).await.unwrap();
+    let none = json!({"messages": []});
+    let steps = [
+        (
+            "session_open",
+            json!({"structuredContent": {"handle": "sh-box"}, "content": []}),
+        ),
+        ("hear", none.clone()),
+        ("ask", calling(1, "shell", json!({"command": "rm x"}))),
+        ("save", Value::Null),
+        (
+            "shell_run",
+            json!({"isError": true, "content": [], "structuredContent": {"code": "approval_required", "message": "Confirm", "approval": {"id": "ap-1"}}}),
+        ),
+        ("save", Value::Null),
+        (
+            "wait_event",
+            json!({"content": [], "structuredContent": {"event": "approval_decided", "approval": {"id": "ap-1", "status": "expired"}}}),
+        ),
+        ("save", Value::Null),
+        ("hear", none.clone()),
+    ];
+    for (want, say) in &steps {
+        let (id, _) = expect(&edge, want).await;
+        answer(&edge, id, say).await;
+    }
+    let (id, body) = expect(&edge, "ask").await;
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let heard = &body["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(heard["is_error"], true);
+    assert_eq!(heard["content"][0]["text"], format!("Not run: {LAPSED}"));
+    let done = calling(2, DONE_TOOL, json!({"summary": "Not removed."}));
+    answer(&edge, id, &done).await;
+    for (want, say) in [("save", Value::Null), ("hear", none)] {
+        let (id, _) = expect(&edge, want).await;
+        answer(&edge, id, &say).await;
+    }
+    assert!(matches!(
+        edge.recv::<FromRunner>().await.unwrap(),
+        Some(FromRunner::Finished { .. })
+    ));
     served.await.unwrap().unwrap();
 }

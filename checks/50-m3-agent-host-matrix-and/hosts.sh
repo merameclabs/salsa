@@ -8,6 +8,8 @@
 #   hosts.sh ts-sdk        the MCP TypeScript SDK 1.32.2's client, through salsa mcp's 2025-11-25
 #                          front: images, retry, approval (url, form, form declined), revoke,
 #                          timeout
+#   hosts.sh codex         real Codex (codex exec, of the pinned nixpkgs) and the scripted model:
+#                          images, unasked (its own approval, with no one there), approval
 #   hosts.sh HOST SCENARIO...   only those
 #   hosts.sh agents-sdk    openai-agents 0.20.0's MCPServerStdio (2026-07-28): images, retry,
 #                          approval, revoke, timeout
@@ -23,10 +25,11 @@ export REPO_ROOT=${REPO_ROOT:-$(git -C "$(dirname "$0")" rev-parse --show-toplev
 source "$REPO_ROOT/checks/50-m3-agent-host-matrix-and/lib.sh"
 trap cleanup50 EXIT
 
-HOST=${1:?usage: hosts.sh claude-code|ts-sdk|agents-sdk [SCENARIO...]}
+HOST=${1:?usage: hosts.sh claude-code|codex|ts-sdk|agents-sdk [SCENARIO...]}
 shift
 case $HOST in
   claude-code) SCENARIOS=(smoke images retry approval revoke timeout parallel) ;;
+  codex) SCENARIOS=(images unasked approval) ;;
   ts-sdk | agents-sdk) SCENARIOS=(images retry approval revoke timeout) ;;
   *) fail "unknown host $HOST" ;;
 esac
@@ -37,6 +40,7 @@ if [[ $# -gt 0 ]]; then
 fi
 s8_env
 [[ $HOST == ts-sdk ]] && hosts_install
+[[ $HOST == codex ]] && codex_find
 RUN=${S8_RUN_DIR:-$W/run}
 mkdir -p "$RUN"
 
@@ -50,6 +54,10 @@ drive() {
   case $HOST in
     claude-code)
       claude_start "$name" "$scenario" "$@"
+      DRIVER=$CC_PID
+      ;;
+    codex)
+      codex_start "$name" "$scenario" "$@"
       DRIVER=$CC_PID
       ;;
     ts-sdk | agents-sdk)
@@ -151,6 +159,15 @@ scenario_images() {
   judge images images
 }
 
+# Codex as `codex mcp add` leaves it, with no one to ask: it refuses an act by itself.
+scenario_unasked() {
+  local mark
+  mark=$(fake_mark "$S8_PROD_EVENTS")
+  drive unasked approval
+  done_ok unasked
+  judge unasked unasked --mark "held=$mark"
+}
+
 scenario_retry() {
   local mark
   mark=$(fake_mark "$S8_EVENTS")
@@ -188,7 +205,11 @@ scenario_approval() {
     return
   fi
   mark=$(fake_mark "$S8_PROD_EVENTS")
-  drive approval approval
+  if [[ $HOST == codex ]]; then
+    drive approval approval 'default_tools_approval_mode = "approve"'
+  else
+    drive approval approval
+  fi
   if [[ $HOST == agents-sdk ]]; then
     cue_wait "$W/approval.cues" held
     ap=$(cat "$W/approval.cues/held.reached")

@@ -20,6 +20,7 @@ import {
   initial,
   labelPaths,
   pathOf,
+  withoutPointer,
   removeItem,
   switchVariant,
   toDocument,
@@ -319,4 +320,12 @@ test('a field error finds its field by pointer, or the nearest ancestor that has
   ]) {
     assert.equal(fieldFor(tree, pointer), pointer, pointer);
   }
+});
+
+test('an error beside its field’s label doesn’t name the field’s pointer too', () => {
+  const user = '/login/credentials/user';
+  assert.equal(withoutPointer(`${user} must be USER`, user), 'must be USER');
+  assert.equal(withoutPointer(`${user}s must be USER`, user), `${user}s must be USER`);
+  assert.equal(withoutPointer('already taken', user), 'already taken');
+  assert.equal(withoutPointer(' odd', ''), ' odd');
 });

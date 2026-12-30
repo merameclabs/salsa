@@ -301,7 +301,7 @@ async fn open_sessions(
 /// this, and at the earliest pending approval's expiry, and makes no read in between.
 const WAITING_LOOK: Duration = Duration::from_secs(1);
 
-/// How many of a person's ended runs `waiting_get` gives, the newest: older ones are `run_list`'s,
+/// How many of a person's ended runs `waiting_get` gives, the last to end: older ones are `run_list`'s,
 /// from its `ended_cursor`.
 const WAITING_ENDED: usize = crate::app_api::DEFAULT_LIMIT;
 
@@ -472,8 +472,8 @@ async fn waiting_now(state: &AppState, principal: &Principal) -> Result<Read, Ap
     })
 }
 
-/// `owner`'s runs as `waiting_get` gives them: every one going and the newest [`WAITING_ENDED`]
-/// that ended, newest first; those going alone; the `run_list` cursor (`ended=true`) of the older
+/// `owner`'s runs as `waiting_get` gives them: every one going and the last [`WAITING_ENDED`]
+/// to end, newest first; those going alone; the `run_list` cursor (`ended=true`) of the older
 /// ended ones, when there are some; and how many runs it read.
 async fn waiting_runs(
     state: &AppState,

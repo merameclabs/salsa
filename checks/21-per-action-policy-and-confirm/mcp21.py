@@ -72,7 +72,7 @@ def meta(elicit, client):
     if CAPS[elicit] is not None:
         caps["elicitation"] = CAPS[elicit]
     return {"io.modelcontextprotocol/protocolVersion": V,
-            "io.modelcontextprotocol/clientCapabilities": caps,
+            "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": caps,
             "io.modelcontextprotocol/clientInfo": {"name": client, "version": "21"}}
 
 

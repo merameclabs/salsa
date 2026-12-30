@@ -15,6 +15,7 @@
 
 import type { Approval } from '@salsa/api';
 
+import { shown } from '@salsa/client';
 import { Button } from '../ds/button.tsx';
 import { t } from '../messages/index.ts';
 import { when } from '../when.ts';
@@ -72,19 +73,19 @@ export function ConfirmationCard({ approval: a, busy = false, onDecide, level = 
       )}
       {detail !== null && (
         <pre class="confirm-detail" data-testid="app-confirm-detail">
-          <code>{detail}</code>
+          <code>{shown(detail)}</code>
         </pre>
       )}
       {a.window !== null && (
         <p class="confirm-window" data-testid="app-confirm-window">
-          <span class="confirm-label">{t('confirm.window')}</span> <span data-testid="app-confirm-window-title">{a.window}</span>
+          <span class="confirm-label">{t('confirm.window')}</span> <span data-testid="app-confirm-window-title">{shown(a.window)}</span>
         </p>
       )}
       {a.justification !== null && a.justification !== '' && (
         <div class="confirm-why" data-testid="app-confirm-why">
           <p class="confirm-label">{t('confirm.why')}</p>
           <p class="confirm-words" data-testid="app-confirm-why-text">
-            {a.justification}
+            {shown(a.justification)}
           </p>
         </div>
       )}
@@ -93,18 +94,21 @@ export function ConfirmationCard({ approval: a, busy = false, onDecide, level = 
           <p class="confirm-label">{t('confirm.safety')}</p>
           <ul>
             {safety.map((line, k) => (
-              <li key={k}>{line}</li>
+              <li key={k}>{shown(line)}</li>
             ))}
           </ul>
         </div>
       )}
       {figure !== null && (
         <figure class="confirm-screen" data-testid="app-confirm-screen">
-          <img
-            src={figure.src}
-            alt={t(figure.field === null ? 'confirm.screen.alt' : 'confirm.screen.alt-field')}
-            data-testid="app-confirm-screen-image"
-          />
+          {/* A large desktop's words are too small here: it opens at its full size. */}
+          <a href={figure.src} target="_blank" rel="noopener" data-testid="app-confirm-screen-open">
+            <img
+              src={figure.src}
+              alt={t(figure.field === null ? 'confirm.screen.alt' : 'confirm.screen.alt-field')}
+              data-testid="app-confirm-screen-image"
+            />
+          </a>
           {figure.field !== null && (
             <span
               class="confirm-field"

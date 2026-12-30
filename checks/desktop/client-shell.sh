@@ -97,6 +97,6 @@ TERM_PROBE=""
 grep -q 'a session ended' "$W/client.out" || fail "the client ended no stream: $(tail -c 300 "$W/client.out")"
 rc=0
 mcp --open box-sh --open-key after shell_run '{"cmd": "true"}' >"$W/after.json" 2>"$W/after.err" || rc=$?
-cat "$W/after.json" "$W/after.err" | grep -q "isn't connected" ||
+grep -q "isn't connected" "$W/after.json" "$W/after.err" ||
   fail "a shell_run after box was removed ($rc): $(cat "$W/after.json" "$W/after.err" | head -c 400)"
 echo "client-shell: ok"

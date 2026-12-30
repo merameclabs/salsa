@@ -110,7 +110,10 @@ async fn session_open_takes_target_or_ephemeral() {
     assert!(error);
     assert_eq!(
         refused(&sc),
-        ("invalid_request".into(), "give target or ephemeral".into())
+        (
+            "invalid_request".into(),
+            "give target or ephemeral. You may open no target".into()
+        )
     );
     for (ephemeral, why) in [
         (json!("tcp://127.0.0.1:1"), "ephemeral must be an object"),

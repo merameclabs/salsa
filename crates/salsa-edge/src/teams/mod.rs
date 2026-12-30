@@ -58,7 +58,7 @@ use tokio::time::Instant;
 
 use crate::AppState;
 use crate::api::{ApiError, Code};
-use crate::chat::{Chat, Codes, MAX_HELD, Request, SKEW_S, Url, cut};
+use crate::chat::{Chat, Codes, MAX_HELD, Offer, Request, SKEW_S, Url, cut};
 use crate::config::Teams as Config;
 use crate::notify::{Kind, Note};
 
@@ -490,24 +490,57 @@ fn open(title: &str, url: &str) -> Value {
 
 /// A confirmation's button: the card's submit that decides `approval`.
 fn decide(title: &str, approval: &str, decision: &str) -> Value {
-    json!({
-        "type": "Action.Submit",
-        "title": title,
-        "data": {"salsa": "decide", "approval": approval, "decision": decision},
-    })
+    submit(
+        title,
+        json!({"salsa": "decide", "approval": approval, "decision": decision}),
+    )
+}
+
+/// A card's button that sends the bot `data`, and the card's field with it.
+fn submit(title: &str, data: Value) -> Value {
+    json!({"type": "Action.Submit", "title": title, "data": data})
 }
 
 /// The card of `note`, which `public` (Salsa's URL) opens; a held confirmation's says what is held
-/// (`held`: its words) and can be decided.
-pub(crate) fn card_of(note: &Note, public: &str, held: Option<(&str, &str)>) -> Value {
+/// and can be decided.
+pub(crate) fn card_of(note: &Note, public: &str, offer: &Offer) -> Value {
     let mut body = vec![heading(&note.title), plain(&note.body, false)];
     let mut actions = Vec::new();
-    if let Some((approval, what)) = held {
+    if let Some(said) = &offer.said {
+        body.push(plain(said, false));
+    }
+    if let Some(what) = &offer.held {
         body.push(plain(&cut(what, MAX_HELD), true));
-        actions.push(decide("Confirm", approval, "confirm"));
+    }
+    if offer.cut && !offer.withheld {
+        body.push(plain(crate::chat::CUT, false));
+    }
+    if offer.withheld {
+        body.push(plain(crate::chat::WITHHELD, false));
+    }
+    if let Some(approval) = &offer.decides {
+        if !offer.cut {
+            actions.push(decide("Confirm", approval, "confirm"));
+        }
         actions.push(decide("Decline", approval, "decline"));
     }
+    if let Some(question) = &offer.reply {
+        body.push(json!({
+            "type": "Input.Text",
+            "id": "text",
+            "label": "Your reply",
+            "isMultiline": true,
+            "maxLength": crate::runs::MAX_MESSAGE,
+        }));
+        actions.push(submit(
+            "Send reply",
+            json!({"salsa": "reply", "question": question}),
+        ));
+    }
     actions.push(open("Open in Salsa", &format!("{public}{}", note.url)));
+    if let Some(run) = &offer.run {
+        actions.push(submit("Stop run", json!({"salsa": "stop", "run": run})));
+    }
     card(&note.title, body, actions)
 }
 
@@ -526,12 +559,8 @@ pub(crate) async fn notify(state: &AppState, owner: &str, kind: Kind, note: &Not
             return;
         }
     };
-    let held = crate::chat::held(state, owner, kind, event);
-    let activity = card_of(
-        note,
-        state.public_url(),
-        held.as_ref().map(|(id, what)| (id.as_str(), what.as_str())),
-    );
+    let offer = Offer::of(state, Chat::Teams, owner, kind, note, event);
+    let activity = card_of(note, state.public_url(), &offer);
     match send_to(state, &link, &activity).await {
         Ok(()) => tracing::info!(owner, kind = kind.as_str(), "teams notification sent"),
         Err(e) => tracing::warn!(
@@ -878,7 +907,7 @@ pub(crate) async fn answer(state: &AppState, activity: &Value) -> Option<Value> 
         "message" if !personal => Some(text_activity(
             "I answer only in a chat of our own: open a chat with me to link Salsa or confirm.",
         )),
-        "message" if activity["value"]["salsa"] == "decide" => Some(decided(state, activity).await),
+        "message" if activity["value"]["salsa"].is_string() => Some(pressed(state, activity).await),
         "message" => {
             let text = activity["text"].as_str().unwrap_or_default().trim();
             let words: Vec<&str> = text.split_whitespace().collect();
@@ -886,7 +915,10 @@ pub(crate) async fn answer(state: &AppState, activity: &Value) -> Option<Value> 
                 [link, code] if link.eq_ignore_ascii_case("link") => {
                     Some(linked(state, activity, code).await)
                 }
-                _ => Some(help(state, activity).await),
+                _ => Some(text_activity(&match sender_link(state, activity).await {
+                    Some(link) => crate::chat::wrote(state, &link.principal, text).await,
+                    None => welcome(state),
+                })),
             }
         }
         "conversationUpdate" if personal => {
@@ -915,14 +947,6 @@ async fn sender_link(state: &AppState, activity: &Value) -> Option<salsa_control
         .await
         .ok()
         .flatten()
-}
-
-/// The answer to anything but a link or a decision: who they are linked as, or how to link.
-async fn help(state: &AppState, activity: &Value) -> Value {
-    match sender_link(state, activity).await {
-        Some(link) => text_activity(&crate::chat::linked_as(state, &link.principal).await),
-        None => text_activity(&welcome(state)),
-    }
 }
 
 /// `link CODE`: links the sender's Teams account to the person the code was given to.
@@ -977,15 +1001,27 @@ async fn linked(state: &AppState, activity: &Value, code: &str) -> Value {
     }
 }
 
-/// A card's Confirm or Decline: decides the sender's own pending confirmation.
-async fn decided(state: &AppState, activity: &Value) -> Value {
+/// A card's button: decides the sender's own pending confirmation, or replies to or stops their
+/// run.
+async fn pressed(state: &AppState, activity: &Value) -> Value {
     let Some(link) = sender_link(state, activity).await else {
         return text_activity(&format!(
-            "Your Teams account isn't linked to Salsa, so I can't decide for you. {}",
+            "Your Teams account isn't linked to Salsa, so I can't do that for you. {}",
             welcome(state)
         ));
     };
     let value = &activity["value"];
+    let run = value["run"].as_str().unwrap_or_default();
+    match value["salsa"].as_str() {
+        Some("reply") => {
+            let text = value["text"].as_str().unwrap_or_default();
+            // A card sent before questions had numbers names its run alone.
+            let question = value["question"].as_str().unwrap_or(run);
+            return text_activity(&crate::chat::reply(state, &link.principal, question, text));
+        }
+        Some("stop") => return text_activity(&crate::chat::stop(state, &link.principal, run)),
+        _ => {}
+    }
     let id = value["approval"].as_str().unwrap_or_default();
     let confirm = match value["decision"].as_str() {
         Some("confirm") => true,

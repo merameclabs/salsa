@@ -233,6 +233,7 @@ export async function devMcp(page: Page, tool: string, args: Record<string, unkn
         _meta: {
           'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
           'io.modelcontextprotocol/clientCapabilities': {},
+          'salsa/structuredContent': true,
           'io.modelcontextprotocol/clientInfo': { name: 'salsa-e2e-lease', version: '1' },
         },
       },

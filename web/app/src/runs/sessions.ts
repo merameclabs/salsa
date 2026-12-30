@@ -4,7 +4,10 @@
 
 import type { AgentSession, Run } from '@salsa/api';
 
+import type { Waiting } from '../confirms/waiting.ts';
+import { href, stepsHref } from '../routes.ts';
 import { type Watch, ended } from '../workspace/agent-model.ts';
+import { type Row, lists } from './model.ts';
 
 /** A run's sessions as the view lists them, for a run over several targets:
  * each target in the run's order, with what a watch of it joins
@@ -31,4 +34,20 @@ export function watchOf(run: Run, session: AgentSession | null = null): Watch | 
   if (run.kind === 'desktop') return { id: run.session, kind: 'desktop' };
   const job = session?.handle === run.session ? session.jobs[0] : undefined;
   return job === undefined ? null : { id: job.watch, kind: 'terminal' };
+}
+
+/** Where the person does what `run` needs of them: its session, watched, else its agent panel
+ * (a run over several targets' is, which offers each). */
+export function hrefOfRun(run: Run, session: AgentSession | null): string {
+  const watch = run.targets.length > 1 ? null : watchOf(run, session);
+  return watch === null ? stepsHref(run) : href({ view: 'join', session: watch.id, kind: watch.kind });
+}
+
+/** The run that needs the person after the run `here`: the next one started before it, else the
+ * newest, so that following it goes through them all; null when no other does. */
+export function nextNeed(read: Waiting, here: string | null): Row | null {
+  if (read.state !== 'ready') return null;
+  const needs = lists(read.runs, read.sessions).needs.filter((r) => r.run.id !== here);
+  const at = read.runs.findIndex((r) => r.id === here);
+  return needs.find((r) => read.runs.indexOf(r.run) > at) ?? needs[0] ?? null;
 }

@@ -313,7 +313,11 @@ pub(crate) fn parse(tool: &'static str, arguments: Map<String, Value>) -> Result
                 (true, Some(_)) => {
                     return Err(ApiError::invalid("give target or ephemeral, not both"));
                 }
-                (false, None) => return Err(ApiError::invalid("give target or ephemeral")),
+                // Neither: refused with the names of the targets the caller may open.
+                (false, None) => {
+                    args.0.insert("target".into(), Value::String(String::new()));
+                    None
+                }
                 (true, None) => None,
                 (false, Some(Value::Object(e))) => {
                     // The sandbox's name stands in until it is registered.
@@ -350,6 +354,9 @@ pub(crate) fn parse(tool: &'static str, arguments: Map<String, Value>) -> Result
         }
         "fs_read" => {
             let run_id = args.run_id()?;
+            args.0
+                .entry("limit")
+                .or_insert(json!(api::MODEL_READ_LIMIT));
             (run_id, Request::Read(api::fs_read_request(&args.body())?))
         }
         "fs_write" => {
@@ -737,6 +744,11 @@ async fn run(ctx: &Ctx, tool: &'static str, call: Call) -> Result<Sc, Stop> {
         // An ephemeral sandbox: registered for this session, unless the
         // call is a retry of its open.
         let ephemeral = match ephemeral {
+            // No target either: the names of those the caller may open.
+            None if open.target.is_empty() => {
+                let yours = api::targets_named(state, &ctx.principal).await?;
+                return Err(ApiError::invalid(format!("give target or ephemeral. {yours}")).into());
+            }
             None => None,
             Some(body) => {
                 let e = Box::pin(crate::sandboxes::ephemeral(
@@ -793,6 +805,9 @@ async fn run(ctx: &Ctx, tool: &'static str, call: Call) -> Result<Sc, Stop> {
         // A desktop's open returns the screen.
         if let Some(seen) = &seen {
             agent.mcp.saw(run_id.as_deref(), seen.base());
+            if let Some(look) = seen.look() {
+                agent.mcp.looked(run_id.as_deref(), look);
+            }
         }
         sc.insert("step".into(), agent.mcp.step(run_id.as_deref()).into());
         if let Some(seen) = seen {
@@ -814,8 +829,22 @@ async fn run(ctx: &Ctx, tool: &'static str, call: Call) -> Result<Sc, Stop> {
         return Ok(object(json!({"handle": handle, "closed": true})));
     }
     // Every tool but session_close resumes a suspended session first, and holds it connected
-    // until the call ends.
-    let (agent, _live) = api::live_agent(state, &ctx.principal, run, &handle).await?;
+    // until the call ends. A wait for a person to hand it back leaves it suspended until then
+    // (`Session::wait_lease`), as they may be signed in to its desktop themselves.
+    let waits = match &request {
+        Request::WaitLease { .. } => {
+            let agent = api::agent(state, &ctx.principal, run, &handle)?;
+            (agent.suspended() && agent.lease.admit(true).is_err()).then_some(agent)
+        }
+        _ => None,
+    };
+    let (agent, _live) = match waits {
+        Some(agent) => (agent, None),
+        None => {
+            let (agent, live) = api::live_agent(state, &ctx.principal, run, &handle).await?;
+            (agent, Some(live))
+        }
+    };
     // The live view's tools: after the session; the lease never
     // refuses them, no policy decides them, and nothing is remembered.
     match request {
@@ -991,7 +1020,7 @@ async fn run(ctx: &Ctx, tool: &'static str, call: Call) -> Result<Sc, Stop> {
             Ok(sc)
         }
         Request::FsWrite(write, key) => {
-            let asked = asked.file(Action::FileWrite, &write.path);
+            let asked = asked.write_file(&write);
             session.fs_write(tool, key, asked, write).await
         }
         Request::Observe(observe) => {
@@ -1387,9 +1416,13 @@ impl Session<'_> {
                 .newest_request()
                 .map_or(Value::Null, |r| r.brief()),
         );
-        let seen = match (self.agent.desk(), returned) {
-            (Some(desk), true) => Some(desk.observe(&ObserveArgs::default(), self.ctx.cap).await?),
-            _ => None,
+        let seen = if returned && self.agent.is_desktop() {
+            // Handed back while it was suspended, it reconnects, with a desk of its own.
+            let _live = self.agent.live().await?;
+            let desk = api::desk_of(self.agent)?;
+            Some(desk.observe(&ObserveArgs::default(), self.ctx.cap).await?)
+        } else {
+            None
         };
         sc.insert(
             "observation".into(),
@@ -1409,6 +1442,9 @@ impl Session<'_> {
     /// lane's base), then adds the session's members and the image.
     fn saw(&self, sc: &mut Sc, seen: &crate::desktop::Seen) {
         self.agent.mcp.saw(self.run_id, seen.base());
+        if let Some(look) = seen.look() {
+            self.agent.mcp.looked(self.run_id, look);
+        }
         self.add(sc);
         with_image(sc, seen);
     }
@@ -1426,6 +1462,19 @@ impl Session<'_> {
     ) -> Result<Sc, Stop> {
         let desk = api::desk_of(self.agent)?;
         let plan = desk.compile(&act, self.ctx.cap)?;
+        // Asked for again after nobody confirmed it: on a screen that changed since, it isn't
+        // held for a person, who would confirm what then can't run; the agent sees the screen.
+        if self.agent.mcp.take_asked_again(self.run_id)
+            && let Some(base) = self.agent.mcp.base(self.run_id)
+        {
+            let blinks = self.agent.mcp.blinks(self.run_id, base.screen);
+            match desk.stale_check(&base, &blinks, &plan).await {
+                Err(e) if e.code == Code::StaleObservation => {
+                    return Err(self.stale(&desk, e).await?);
+                }
+                checked => checked?,
+            }
+        }
         let window = crate::xwindow::of_agent(&self.ctx.state, self.agent, plan.start).await;
         // A type_secret's field template: the target's that holds its field and whose tiles the
         // screen shows as it is decided.
@@ -1517,6 +1566,7 @@ impl Session<'_> {
         // against its approval's binding; the act that runs disarms the
         // lane, and is recorded with what it was based on.
         let base = self.agent.mcp.base(self.run_id);
+        let looks = self.agent.mcp.looks(self.run_id);
         let approval = confirmed.as_ref().map(|(a, _)| a);
         let screen = approval.and_then(|a| a.screen.as_ref());
         // What the lane saw blink, and what the hold's watch did: the base's target tiles and the
@@ -1554,7 +1604,11 @@ impl Session<'_> {
             .act_with(
                 plan,
                 act.ret,
-                base.as_ref().map(|b| (b, &blinks)),
+                base.as_ref().map(|base| crate::desktop::Sight {
+                    base,
+                    blinks: &blinks,
+                    looks: &looks,
+                }),
                 bound,
                 template.as_ref(),
                 redecide,
@@ -1765,6 +1819,9 @@ fn with_image(sc: &mut Sc, seen: &crate::desktop::Seen) {
     }
 }
 
+/// The most of an observation's `active_regions` in the summary line.
+const MOST_ACTIVE: usize = 4;
+
 /// An observation's part of the summary line: each
 /// `null` when absent, all eight without an observation.
 fn observation_line(o: Option<&Sc>) -> String {
@@ -1790,11 +1847,13 @@ fn observation_line(o: Option<&Sc>) -> String {
         }
         _ => "null".into(),
     };
-    // Whether it settled, and its events' types.
-    let settled = token_of(
-        o.and_then(|o| o.get("settle"))
-            .and_then(|s| s.get("settled")),
-    );
+    // Whether it settled, after how long where it waited, and its events' types.
+    let settle = o.and_then(|o| o.get("settle"));
+    let settled = token_of(settle.and_then(|s| s.get("settled")));
+    let waited = match settle.and_then(|s| s.get("waited_ms")) {
+        Some(ms) if ms.is_u64() => format!(" waited_ms={ms}"),
+        _ => String::new(),
+    };
     let events = match o.and_then(|o| o.get("events")).and_then(Value::as_array) {
         Some(events) if !events.is_empty() => events
             .iter()
@@ -1803,9 +1862,36 @@ fn observation_line(o: Option<&Sc>) -> String {
             .join(","),
         _ => "null".into(),
     };
+    // What animates, where something does.
+    let active = match o
+        .and_then(|o| o.get("active_regions"))
+        .and_then(Value::as_array)
+    {
+        Some(regions) if !regions.is_empty() => format!(
+            " active_regions={}{}",
+            regions
+                .iter()
+                .take(MOST_ACTIVE)
+                .map(|r| {
+                    let at = |k: &str| token_of(r.get(k));
+                    format!("{},{},{}x{}", at("x"), at("y"), at("width"), at("height"))
+                })
+                .collect::<Vec<_>>()
+                .join(";"),
+            match regions.len().saturating_sub(MOST_ACTIVE) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            }
+        ),
+        _ => String::new(),
+    };
+    let silent = match o.and_then(|o| o.get("silent_ms")) {
+        Some(ms) if ms.is_u64() => format!(" silent_ms={ms}"),
+        _ => String::new(),
+    };
     format!(
-        "frame={} image={} screen={} region={region} cursor={cursor} omitted={} settled={settled} \
-         events={events}",
+        "frame={} image={} screen={} region={region} cursor={cursor} omitted={} settled={settled}{waited} \
+         events={events}{active}{silent}",
         token_of(o.and_then(|o| o.get("frame"))),
         size(o.and_then(|o| o.get("image"))),
         size(o.and_then(|o| o.get("screen"))),
@@ -1843,6 +1929,7 @@ fn line_keys(tool: &str) -> &'static [&'static str] {
             "sha256",
             "offset",
             "next_offset",
+            "truncated",
             "encoding",
             "step",
         ],
@@ -1953,10 +2040,23 @@ pub(crate) fn line(tool: &str, sc: &Sc) -> String {
             )
         }
         "observe" => format!("{} {step}", observation_line(Some(sc))),
-        "act" => format!(
-            "{keys} {} {step}",
-            observation_line(sc.get("observation").and_then(Value::as_object))
-        ),
+        "act" => {
+            let acknowledged = match sc.get("acknowledged").and_then(Value::as_array) {
+                Some(checks) if !checks.is_empty() => format!(
+                    " acknowledged={}",
+                    checks
+                        .iter()
+                        .map(|c| token_of(c.get("id")))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                _ => String::new(),
+            };
+            format!(
+                "{keys} {}{acknowledged} {step}",
+                observation_line(sc.get("observation").and_then(Value::as_object))
+            )
+        }
         _ => keys,
     }
 }
@@ -2009,13 +2109,37 @@ pub(crate) fn body(tool: &str, sc: &Sc) -> String {
             }
             out
         }
-        "fs_read" => text("content").to_owned(),
-        // An act that stopped part-way: how far it went, and why.
-        "act" if !text("stopped").is_empty() => format!(
-            "Only the first {} actions ran: {}.",
-            token_of(sc.get("actions")),
-            text("stopped")
-        ),
+        "fs_read" => {
+            let mut out = text("content").to_owned();
+            let at = |k: &str| sc.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let (next, size) = (at("next_offset"), at("size"));
+            // Not after a read of nothing (`limit` 0), which asks for the size or the sha256.
+            if next < size && !out.is_empty() {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&format!(
+                    "[salsa: the file goes on for {} bytes; read them with offset {next}]\n",
+                    size - next
+                ));
+            }
+            out
+        }
+        // An act that stopped part-way: how far it went, and why; and a repeat, that nothing ran.
+        "act" => {
+            let mut said = Vec::new();
+            if !text("stopped").is_empty() {
+                said.push(format!(
+                    "Only the first {} actions ran: {}.",
+                    token_of(sc.get("actions")),
+                    text("stopped")
+                ));
+            }
+            if sc.get("replayed") == Some(&Value::Bool(true)) {
+                said.push(REPLAYED.to_owned());
+            }
+            said.join(" ")
+        }
         _ => String::new(),
     }
 }
@@ -2049,6 +2173,11 @@ fn take_image(sc: &mut Sc) -> Vec<Value> {
     }
     content
 }
+
+/// What a repeated act's result says before its line. A model may have meant it twice, and
+/// `replayed=true` alone doesn't tell it that nothing was done.
+const REPLAYED: &str = "Nothing ran: this repeats a call of the last 2 s, or one with its \
+     call_id, and has its result. To do it again, make the call with this step.";
 
 /// A tool's result: the body when there is one, then the summary line; `structuredContent`.
 pub(crate) fn result(tool: &str, mut sc: Sc) -> Value {
@@ -2227,6 +2356,18 @@ mod tests {
             panic!()
         };
         assert_eq!((poll.yield_ms, poll.offset), (10_000, 0));
+        // A model that names no limit gets a file in parts of about 5,000 tokens.
+        for (given, want) in [
+            (json!({}), 20_000),
+            (json!({"limit": 1_048_576}), 1_048_576),
+        ] {
+            let mut a = args(json!({"handle": H, "path": "/x"}));
+            a.extend(args(given));
+            let Request::Read(read) = parse("fs_read", a).unwrap().request else {
+                panic!()
+            };
+            assert_eq!(read.limit, want);
+        }
         // Acting calls have a key; polls and reads don't.
         assert!(
             parse(
@@ -2638,7 +2779,7 @@ mod tests {
         for (encoding, content) in [("utf-8", "one\ntwo\n"), ("base64", "AAEC")] {
             let sc = args(
                 json!({"path": "/x", "size": 8, "sha256": sha, "offset": 0, "next_offset": 8,
-                "encoding": encoding, "content": content, "handle": H, "run_id": null, "step": "0.0.0"}),
+                "truncated": false, "encoding": encoding, "content": content, "handle": H, "run_id": null, "step": "0.0.0"}),
             );
             let r = result("fs_read", sc);
             assert_eq!(
@@ -2646,16 +2787,28 @@ mod tests {
                 [
                     content.to_owned(),
                     format!(
-                        "size=8 sha256={sha} offset=0 next_offset=8 encoding={encoding} step=0.0.0"
+                        "size=8 sha256={sha} offset=0 next_offset=8 truncated=false encoding={encoding} step=0.0.0"
                     )
                 ]
             );
         }
         let empty = args(
             json!({"path": "/x", "size": 0, "sha256": sha, "offset": 0, "next_offset": 0,
-            "encoding": "utf-8", "content": "", "handle": H, "run_id": null, "step": "0.0.0"}),
+            "truncated": false, "encoding": "utf-8", "content": "", "handle": H, "run_id": null, "step": "0.0.0"}),
         );
         assert_eq!(texts(&result("fs_read", empty)).len(), 1);
+        // A file that goes on says so, and where to read on; a read of nothing (`limit` 0) doesn't.
+        let part = |next: u64, content: &str| {
+            args(
+                json!({"path": "/x", "size": 100, "sha256": sha, "offset": 0, "next_offset": next,
+                "truncated": true, "encoding": "utf-8", "content": content, "step": "0.0.0"}),
+            )
+        };
+        assert_eq!(
+            body("fs_read", &part(7, "one\ntwo")),
+            "one\ntwo\n[salsa: the file goes on for 93 bytes; read them with offset 7]\n"
+        );
+        assert_eq!(body("fs_read", &part(0, "")), "");
 
         // Errors: one line, CR and LF as spaces in the line and in structuredContent.
         let e = error(&ApiError::new(

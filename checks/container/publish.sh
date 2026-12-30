@@ -5,7 +5,7 @@
 # tags still name its image, both architectures are under each run's one tag, and latest has moved
 # only when asked. A pinned tag that would move to another image, and a published version run
 # again, are refused. Then the version (the commits counted, a shallow clone refused) and the
-# release (gh, recorded by a stand-in): the release binary's files and their SHA256SUMS, latest
+# release (gh, recorded by a stand-in): the release binary's files, the SDKs' and the page's packages, and their SHA256SUMS, latest
 # only when asked, and a release of the same version with other files refused. About 3 s.
 set -euo pipefail
 PUBLISH=$REPO_ROOT/tools/container/publish
@@ -167,16 +167,24 @@ EOF
 chmod +x "$T/bin/gh"
 export PATH=$T/bin:$PATH
 for arch in aarch64 x86_64; do echo "salsa for $arch" >"$T/dist/salsa-linux-$arch.tar.gz"; done
+PACKAGES=(salsa-api-0.2.0.tgz salsa-client-0.2.0.tgz salsa-elements-0.2.0.tgz salsa-sdk-0.2.0-dev.1.tgz salsa_sdk-0.2.0.dev1-py3-none-any.whl)
+FILES="salsa-linux-aarch64.tar.gz salsa-linux-x86_64.tar.gz ${PACKAGES[*]} "
+for f in "${PACKAGES[@]}"; do echo "$f" >"$T/dist/$f"; done
 echo 'DOWNLOAD=${SALSA_DOWNLOAD:-https://github.com/merameclabs/salsa/releases/latest/download}' >"$T/dist/quick-start.sh"
 refused "doesn't download from release v$V2" release "$REPO" "$V2" "$B" "$T/dist"
 echo "DOWNLOAD=\${SALSA_DOWNLOAD:-https://github.com/merameclabs/salsa/releases/download/v$V2}" >"$T/dist/quick-start.sh"
 "$PUBLISH" release "$REPO" "$V2" "$B" "$T/dist" >/dev/null
 (cd "$T/dist" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS doesn't check the tarballs"
-[[ $(awk '{print $2}' "$T/dist/SHA256SUMS" | tr '\n' ' ') == "salsa-linux-aarch64.tar.gz salsa-linux-x86_64.tar.gz " ]] ||
-  fail "SHA256SUMS isn't the two tarballs': $(cat "$T/dist/SHA256SUMS")"
+[[ $(awk '{print $2}' "$T/dist/SHA256SUMS" | tr '\n' ' ') == "$FILES" ]] ||
+  fail "SHA256SUMS isn't the two tarballs' and the packages': $(cat "$T/dist/SHA256SUMS")"
+# What `attest` writes again from the same files.
+cp "$T/dist/SHA256SUMS" "$T/sums"
+"$PUBLISH" sums "$T/dist"
+cmp -s "$T/sums" "$T/dist/SHA256SUMS" || fail "publish sums wrote another SHA256SUMS than the release's"
 create=$(grep '^release create' "$T/gh-calls")
 [[ $create == "release create v$V2 --target $B "*"--latest=false"* ]] || fail "the release wasn't v$V2 at $B, not latest: $create"
-[[ $(ls "$T/releases/v$V2" | tr '\n' ' ') == "SHA256SUMS quick-start.sh salsa-linux-aarch64.tar.gz salsa-linux-x86_64.tar.gz " ]] ||
+# shellcheck disable=SC2086  # FILES is the names, a word each
+[[ $(ls "$T/releases/v$V2") == "$(printf '%s\n' SHA256SUMS quick-start.sh $FILES | sort)" ]] ||
   fail "release v$V2 has $(ls "$T/releases/v$V2" | tr '\n' ' ')"
 # Its rerun finds the same files there; other files under that version are refused.
 "$PUBLISH" release "$REPO" "$V2" "$B" "$T/dist" | grep -q "was already" || fail "a rerun of the release didn't find it there"
@@ -184,6 +192,13 @@ echo "salsa for x86_64, rebuilt" >"$T/dist/salsa-linux-x86_64.tar.gz"
 refused "exists with other files" release "$REPO" "$V2" "$B" "$T/dist"
 echo "DOWNLOAD=\${SALSA_DOWNLOAD:-https://github.com/merameclabs/salsa/releases/download/v$V1}" >"$T/dist/quick-start.sh"
 "$PUBLISH" release "$REPO" "$V1" "$A" "$T/dist" --latest >/dev/null
+# A release without one of the packages, or with two builds of one, isn't made.
+mv "$T/dist/salsa_sdk-0.2.0.dev1-py3-none-any.whl" "$T/wheel"
+refused "0 files for one salsa_sdk-*-py3-none-any.whl" release "$REPO" "$V1" "$A" "$T/dist"
+mv "$T/wheel" "$T/dist/salsa_sdk-0.2.0.dev1-py3-none-any.whl"
+echo two >"$T/dist/salsa-sdk-0.2.0-dev.2.tgz"
+refused "2 files for one salsa-sdk-*.tgz" release "$REPO" "$V1" "$A" "$T/dist"
+rm "$T/dist/salsa-sdk-0.2.0-dev.2.tgz"
 [[ $(grep "^release create v$V1 " "$T/gh-calls") == *"--latest=true"* ]] || fail "a release asked to be latest wasn't made latest"
 
 echo "container.publish: ok: two runs, $V1 ($one) and $V2 ($two), each both architectures under one tag; pinned tags kept, latest moved only when asked; the version; the release"

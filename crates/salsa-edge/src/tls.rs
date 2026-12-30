@@ -1,461 +1,17 @@
-//! The edge's certificate.
-//!
-//! - **`[tls]`**: a configured certificate chain and key, read at startup.
-//!   The key file may have no group or other permission bits, and the key must be the leaf's. In
-//!   login mode the leaf must cover the public URL's host. Expiry and the chain are the browser's
-//!   to judge. Renewal needs a restart: the edge's sandbox reads no file after its start. Within
-//!   [`TLS_WARN_DAYS`] of its end the edge warns, in the log once a day ([`watch`]) and on the
-//!   admin's Operations page.
-//! - **`--acme`:** the certificate an ACME server gives for the public URL's name, renewed while
-//!   the edge serves (`acme`).
-//! - **Without it:** a self-signed ECDSA P-256 certificate for `localhost`, `127.0.0.1` and
-//!   `::1`, kept under `<state-dir>/tls/` and reused across restarts: valid
-//!   [`DEV_CERT_DAYS`] from an hour before it is made, with `digitalSignature` and `serverAuth`,
-//!   as Apple's platforms require. Each start makes a new one in its place when a file is missing,
-//!   when fewer than [`DEV_CERT_RENEW_DAYS`] remain or it has expired (`expiring`), or when it is
-//!   valid for longer than [`DEV_CERT_DAYS`] (`no_expiry`: every one an older build made). A
-//!   server that runs into those 30 days renews it while it serves ([`watch`]): the supervisor,
-//!   which may write `tls/` as the sandboxed edge may not, makes the new files and sends them, and
-//!   new connections get the new certificate ([`Served`]), which a Salsa client's code pins from
-//!   then on.
+//! The certificate the edge serves ([`salsa_ledger::tls`]), the hourly look at its end, and its
+//! name for the Salsa clients that pin it: `{"certificate": {"sha256", "key", "signature"}}` on
+//! each link, signed with the client build key (`docs/design/security.md`, "The Salsa client's
+//! trust in its server").
 
-use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
-use rustls::ServerConfig;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use sha2::{Digest, Sha256};
-use zeroize::Zeroizing;
+use anyhow::Context as _;
 
-use crate::config::TlsFiles;
+pub use salsa_ledger::tls::*;
 
-/// The names the dev certificate covers.
-pub const DEV_CERT_NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
-
-/// Where the dev certificate and its key live.
-#[derive(Debug, Clone)]
-pub struct DevCertPaths {
-    pub cert: PathBuf,
-    pub key: PathBuf,
-}
-
-impl DevCertPaths {
-    pub fn new(state_dir: &Path) -> Self {
-        let dir = state_dir.join("tls");
-        Self {
-            cert: dir.join("cert.pem"),
-            key: dir.join("key.pem"),
-        }
-    }
-}
-
-/// How long a new self-signed certificate is valid: within the CA/Browser Forum's 398 days and
-/// Apple's 825.
-pub const DEV_CERT_DAYS: i64 = 397;
-/// A start renews the self-signed certificate when fewer days than this remain.
-pub const DEV_CERT_RENEW_DAYS: i64 = 30;
-/// How far a new self-signed certificate's `notBefore` is backdated, for clocks a little behind
-/// (the dev certificate's and QUIC's).
-pub(crate) const CERT_BACKDATE_S: i64 = 3600;
-const DAY_S: i64 = 86_400;
-
-/// Loads the dev certificate from `state_dir`: made first if a file is missing, and made again in
-/// its place when it nears its end or has none.
-pub fn load_or_create_dev_cert(
-    state_dir: &Path,
-) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
-    let paths = DevCertPaths::new(state_dir);
-    ensure_dev_cert(&paths, salsa_control::store::now())?;
-    let certs = CertificateDer::pem_file_iter(&paths.cert)
-        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
-        .with_context(|| format!("reading {}", paths.cert.display()))?;
-    anyhow::ensure!(
-        !certs.is_empty(),
-        "{} holds no certificate",
-        paths.cert.display()
-    );
-    let key = PrivateKeyDer::from_pem_file(&paths.key)
-        .with_context(|| format!("reading {}", paths.key.display()))?;
-    Ok((certs, key))
-}
-
-/// Why a start made a new self-signed certificate in place of the old one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Renewal {
-    /// Fewer than [`DEV_CERT_RENEW_DAYS`] remained, or it had expired.
-    Expiring,
-    /// It was valid for longer than [`DEV_CERT_DAYS`].
-    NoExpiry,
-}
-
-impl Renewal {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Expiring => "expiring",
-            Self::NoExpiry => "no_expiry",
-        }
-    }
-}
-
-/// A certificate's SHA-256 (of its DER, lowercase hex) and validity (Unix seconds).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CertInfo {
-    pub sha256: String,
-    pub not_before: i64,
-    pub not_after: i64,
-}
-
-/// The first certificate in the PEM file at `path`. A file that holds none is an error.
-pub fn read_cert_info(path: &Path) -> Result<CertInfo> {
-    let der = CertificateDer::pem_file_iter(path)
-        .and_then(|mut it| it.next().transpose())
-        .with_context(|| format!("reading {}", path.display()))?
-        .ok_or_else(|| anyhow!("{} holds no certificate", path.display()))?;
-    leaf_info(&der).with_context(|| path.display().to_string())
-}
-
-/// Why the certificate `info` must be made again at `now`, if it must.
-fn renewal(info: &CertInfo, now: i64) -> Option<Renewal> {
-    if info.not_after - info.not_before > DEV_CERT_DAYS * DAY_S {
-        Some(Renewal::NoExpiry)
-    } else if info.not_after - now < DEV_CERT_RENEW_DAYS * DAY_S {
-        Some(Renewal::Expiring)
-    } else {
-        None
-    }
-}
-
-/// Makes sure `paths` hold a self-signed certificate good at `now` (Unix seconds), making one in
-/// place of what is missing, expiring or without an expiry, and logs the one kept. Returns why
-/// it renewed one, if it did.
-fn ensure_dev_cert(paths: &DevCertPaths, now: i64) -> Result<Option<Renewal>> {
-    let old = if paths.cert.exists() && paths.key.exists() {
-        Some(read_cert_info(&paths.cert)?)
-    } else {
-        None
-    };
-    let reason = old.as_ref().and_then(|info| renewal(info, now));
-    let info = match (&old, reason) {
-        (Some(info), None) => info.clone(),
-        _ => create_dev_cert(paths, now)?,
-    };
-    let not_after = salsa_control::store::rfc3339(info.not_after);
-    if let (Some(old), Some(reason)) = (&old, reason) {
-        tracing::info!(
-            reason = reason.as_str(),
-            old_sha256 = %old.sha256,
-            sha256 = %info.sha256,
-            not_after = %not_after,
-            "renewed the self-signed certificate"
-        );
-    }
-    tracing::info!(sha256 = %info.sha256, not_after = %not_after, "self-signed certificate");
-    Ok(reason)
-}
-
-/// A configured certificate, read and checked.
-pub struct Configured {
-    pub certs: Vec<CertificateDer<'static>>,
-    pub key: PrivateKeyDer<'static>,
-    /// SHA-256 of the leaf's DER, in lowercase hex.
-    pub sha256: String,
-}
-
-/// Reads `[tls]`'s files: the chain (leaf first) and its key. With `host` (login mode: the public
-/// URL's), the leaf must be valid for it, wildcards included. Each error names the key, and the
-/// file.
-pub fn load_configured(files: &TlsFiles, host: Option<&str>) -> Result<Configured> {
-    use std::os::unix::fs::PermissionsExt;
-    let (cert_file, key_file) = (files.cert_file.display(), files.key_file.display());
-    let mode = fs::metadata(&files.key_file)
-        .map_err(|e| anyhow!("[tls] key_file {key_file}: {e}"))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
-        bail!(
-            "[tls] key_file {key_file} is readable or writable by others (mode {:o}); run chmod \
-             600 on it",
-            mode & 0o777
-        );
-    }
-    let cert_pem =
-        fs::read(&files.cert_file).map_err(|e| anyhow!("[tls] cert_file {cert_file}: {e}"))?;
-    let key_pem = Zeroizing::new(
-        fs::read(&files.key_file).map_err(|e| anyhow!("[tls] key_file {key_file}: {e}"))?,
-    );
-    let certs = CertificateDer::pem_slice_iter(&cert_pem)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| anyhow!("[tls] cert_file {cert_file}: {e}"))?;
-    let Some(leaf) = certs.first() else {
-        bail!("[tls] cert_file {cert_file} holds no certificate");
-    };
-    let key = match PrivateKeyDer::from_pem_slice(&key_pem) {
-        Ok(key) => key,
-        Err(rustls::pki_types::pem::Error::NoItemsFound) => {
-            bail!("[tls] key_file {key_file} holds no private key")
-        }
-        Err(e) => bail!("[tls] key_file {key_file}: {e}"),
-    };
-    let signing = rustls::crypto::ring::sign::any_supported_type(&key)
-        .map_err(|e| anyhow!("[tls] key_file {key_file}: {e}"))?;
-    match rustls::sign::CertifiedKey::new(certs.clone(), signing).keys_match() {
-        Ok(()) | Err(rustls::Error::InconsistentKeys(rustls::InconsistentKeys::Unknown)) => {}
-        Err(rustls::Error::InconsistentKeys(_)) => bail!(
-            "[tls] key_file {key_file} doesn't match the certificate in cert_file {cert_file}"
-        ),
-        Err(e) => bail!("[tls] cert_file {cert_file}: {e}"),
-    }
-    if let Some(host) = host {
-        let parsed = rustls::server::ParsedCertificate::try_from(leaf)
-            .map_err(|e| anyhow!("[tls] cert_file {cert_file}: {e}"))?;
-        let name = ServerName::try_from(host.to_owned())
-            .map_err(|e| anyhow!("--public-url's host {host}: {e}"))?;
-        if rustls::client::verify_server_name(&parsed, &name).is_err() {
-            bail!("[tls] cert_file {cert_file} isn't valid for {host}, --public-url's host");
-        }
-    }
-    let sha256 = salsa_ipc::hex(&Sha256::digest(leaf.as_ref()));
-    Ok(Configured { certs, key, sha256 })
-}
-
-/// Makes a new key and self-signed certificate valid from an hour before `now` for
-/// [`DEV_CERT_DAYS`], writes them (the key 0600, the certificate 0644), and syncs `tls/`.
-fn create_dev_cert(paths: &DevCertPaths, now: i64) -> Result<CertInfo> {
-    let dir = paths.cert.parent().expect("the cert path has a parent");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .with_context(|| format!("creating {}", dir.display()))?;
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
-    let mut params = rcgen::CertificateParams::new(DEV_CERT_NAMES.map(String::from).to_vec())?;
-    params
-        .distinguished_name
-        .push(rcgen::DnType::CommonName, "Salsa dev (self-signed)");
-    let not_before = now - CERT_BACKDATE_S;
-    let not_after = not_before + DEV_CERT_DAYS * DAY_S;
-    set_validity(&mut params, not_before, not_after);
-    params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
-    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
-    let cert = params.self_signed(&key)?;
-    write_atomically(&paths.key, key.serialize_pem().as_bytes(), 0o600)?;
-    write_atomically(&paths.cert, cert.pem().as_bytes(), 0o644)?;
-    fs::File::open(dir)
-        .and_then(|d| d.sync_all())
-        .with_context(|| format!("syncing {}", dir.display()))?;
-    tracing::info!(cert = %paths.cert.display(), "created a self-signed dev certificate");
-    Ok(CertInfo {
-        sha256: salsa_ipc::hex(&Sha256::digest(cert.der().as_ref())),
-        not_before,
-        not_after,
-    })
-}
-
-/// Sets a certificate's validity from Unix seconds (a time before 1970 as 1970).
-pub(crate) fn set_validity(params: &mut rcgen::CertificateParams, not_before: i64, not_after: i64) {
-    let epoch = rcgen::date_time_ymd(1970, 1, 1);
-    let at = |t: i64| epoch + std::time::Duration::from_secs(u64::try_from(t).unwrap_or(0));
-    params.not_before = at(not_before);
-    params.not_after = at(not_after);
-}
-
-/// Writes `contents` to a new temporary file with `mode`, then renames it to `path`.
-pub(crate) fn write_atomically(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    // A leftover from a crash may have another mode: start afresh.
-    let _ = fs::remove_file(&tmp);
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&tmp)
-        .with_context(|| format!("creating {}", tmp.display()))?;
-    f.write_all(contents)?;
-    f.sync_all()?;
-    fs::rename(&tmp, path).with_context(|| format!("renaming to {}", path.display()))?;
-    Ok(())
-}
-
-/// ALPN's name for HTTP/2, which the edge offers first ([`server_config`]).
-pub const H2: &[u8] = b"h2";
-
-/// A rustls server config for the edge: TLS 1.2 and 1.3 with ring, HTTP/2 or HTTP/1.1 by ALPN
-/// (`h2` first). A client that offers no ALPN (the relay's link, the CLIs) gets HTTP/1.1.
-pub fn server_config(
-    certs: Vec<CertificateDer<'static>>,
-    key: PrivateKeyDer<'static>,
-) -> Result<Arc<ServerConfig>> {
-    Ok(with_alpn(builder()?.with_single_cert(certs, key)?))
-}
-
-/// The edge's server config for `served`, whose certificate may change while it serves.
-pub(crate) fn served_config(served: Arc<Served>) -> Result<Arc<ServerConfig>> {
-    Ok(with_alpn(builder()?.with_cert_resolver(served)))
-}
-
-fn with_alpn(mut config: ServerConfig) -> Arc<ServerConfig> {
-    // HTTP/2 lets a browser's tabs share one connection; a WebSocket still takes an HTTP/1.1 one
-    // (no extended CONNECT: `serve_http`).
-    config.alpn_protocols = vec![H2.to_vec(), b"http/1.1".to_vec()];
-    Arc::new(config)
-}
-
-/// A `[tls]` certificate this near its end is a warning.
-pub const TLS_WARN_DAYS: i64 = 14;
-/// How often the edge looks at its certificate's end.
-const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
-
-/// Where the certificate the edge serves comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// `<state>/tls/`'s, which the server makes and renews.
-    SelfSigned,
-    /// `[tls]`'s, which the operator replaces.
-    Configured,
-}
-
-impl Kind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SelfSigned => "self_signed",
-            Self::Configured => "configured",
-        }
-    }
-}
-
-/// The certificate the edge serves now, which a renewal replaces for the connections after it:
-/// the TLS acceptor's resolver, and what the Operations page and a Salsa client's code read.
-pub struct Served {
-    kind: Kind,
-    now: std::sync::RwLock<(Arc<rustls::sign::CertifiedKey>, CertInfo)>,
-}
-
-impl std::fmt::Debug for Served {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Served")
-            .field("kind", &self.kind)
-            .field("info", &self.info())
-            .finish()
-    }
-}
-
-impl Served {
-    /// The chain `certs` (leaf first) and its key, from `kind`.
-    pub fn new(
-        kind: Kind,
-        certs: Vec<CertificateDer<'static>>,
-        key: &PrivateKeyDer<'static>,
-    ) -> Result<Self> {
-        Ok(Self {
-            kind,
-            now: std::sync::RwLock::new(certified(certs, key)?),
-        })
-    }
-
-    pub fn kind(&self) -> Kind {
-        self.kind
-    }
-
-    /// The leaf's SHA-256 and validity.
-    pub fn info(&self) -> CertInfo {
-        self.now.read().unwrap_or_else(|e| e.into_inner()).1.clone()
-    }
-
-    /// Serves `certs` and `key` from the next handshake on: their leaf's info.
-    pub fn replace(
-        &self,
-        certs: Vec<CertificateDer<'static>>,
-        key: &PrivateKeyDer<'static>,
-    ) -> Result<CertInfo> {
-        let made = certified(certs, key)?;
-        let info = made.1.clone();
-        *self.now.write().unwrap_or_else(|e| e.into_inner()) = made;
-        Ok(info)
-    }
-}
-
-impl rustls::server::ResolvesServerCert for Served {
-    fn resolve(
-        &self,
-        _hello: rustls::server::ClientHello<'_>,
-    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
-        Some(self.now.read().unwrap_or_else(|e| e.into_inner()).0.clone())
-    }
-}
-
-/// `certs` and `key` as rustls serves them, with the leaf's info.
-fn certified(
-    certs: Vec<CertificateDer<'static>>,
-    key: &PrivateKeyDer<'static>,
-) -> Result<(Arc<rustls::sign::CertifiedKey>, CertInfo)> {
-    let leaf = certs.first().context("a chain with no certificate")?;
-    let info = leaf_info(leaf)?;
-    let signing = rustls::crypto::ring::sign::any_supported_type(key)?;
-    Ok((
-        Arc::new(rustls::sign::CertifiedKey::new(certs, signing)),
-        info,
-    ))
-}
-
-/// A certificate's SHA-256 and validity, from its DER.
-pub(crate) fn leaf_info(der: &CertificateDer<'_>) -> Result<CertInfo> {
-    let (_, cert) =
-        x509_parser::parse_x509_certificate(der.as_ref()).map_err(|e| anyhow!("{e}"))?;
-    let validity = cert.validity();
-    Ok(CertInfo {
-        sha256: salsa_ipc::hex(&Sha256::digest(der.as_ref())),
-        not_before: validity.not_before.timestamp(),
-        not_after: validity.not_after.timestamp(),
-    })
-}
-
-/// Whether the certificate `info` of `kind` needs an admin at `now`: a self-signed one the server
-/// should renew (under [`DEV_CERT_RENEW_DAYS`] left), or a `[tls]` one under [`TLS_WARN_DAYS`].
-pub(crate) fn due(kind: Kind, info: &CertInfo, now: i64) -> bool {
-    let days = match kind {
-        Kind::SelfSigned => DEV_CERT_RENEW_DAYS,
-        Kind::Configured => TLS_WARN_DAYS,
-    };
-    info.not_after - now < days * DAY_S
-}
-
-/// Whole days from `now` to the end of `info` (negative once it has ended).
-pub(crate) fn days_left(info: &CertInfo, now: i64) -> i64 {
-    (info.not_after - now).div_euclid(DAY_S)
-}
-
-/// Renews the self-signed certificate whose SHA-256 is `sha256` in `state_dir`'s `tls/`, making
-/// a new one in its place unless the files already hold another; returns the files as they are
-/// then (the chain's PEM, the key's PEM). The supervisor's half of a renewal while serving: the
-/// edge's sandbox can't write `tls/`.
-pub fn renew_dev_cert(state_dir: &Path, sha256: &str) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>)> {
-    let paths = DevCertPaths::new(state_dir);
-    let old = read_cert_info(&paths.cert)?;
-    if old.sha256 == sha256 {
-        let info = create_dev_cert(&paths, salsa_control::store::now())?;
-        tracing::info!(
-            reason = Renewal::Expiring.as_str(),
-            old_sha256 = %old.sha256,
-            sha256 = %info.sha256,
-            not_after = %salsa_control::store::rfc3339(info.not_after),
-            "renewed the self-signed certificate while serving"
-        );
-    }
-    let cert =
-        fs::read(&paths.cert).with_context(|| format!("reading {}", paths.cert.display()))?;
-    let key = Zeroizing::new(
-        fs::read(&paths.key).with_context(|| format!("reading {}", paths.key.display()))?,
-    );
-    Ok((cert, key))
-}
-
-/// Looks at the served certificate's end once an hour, until shutdown: a self-signed one due is
-/// renewed by the supervisor ([`check`]); a `[tls]` one due is a warning, logged once a day.
+/// Looks at the served certificate's end once an hour, until shutdown ([`check`]): one in its last
+/// 30 days is renewed by the supervisor; a `[tls]` one with nothing after it, once due, is a
+/// warning, logged once a day.
 pub(crate) async fn watch(state: crate::AppState, served: Arc<Served>) {
     let mut tick = tokio::time::interval(WATCH_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -472,6 +28,90 @@ pub(crate) async fn watch(state: crate::AppState, served: Arc<Served>) {
             &mut warned_day,
         )
         .await;
+        name_to_clients(&state, &served).await;
+    }
+}
+
+/// What a server on this state directory serves, for the CLI beside it (`salsa target code`): the
+/// URL browsers use and the SHA-256 of its certificate, as the app shows both. Neither is a secret.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ServedAt {
+    pub url: String,
+    /// `None` when the certificate isn't Salsa's to name: ACME's, or plain HTTP.
+    pub pin: Option<String>,
+    /// `[tls]`'s certificate file, which the server takes a new certificate from as it runs.
+    #[serde(default)]
+    pub cert_file: Option<std::path::PathBuf>,
+}
+
+impl ServedAt {
+    fn path(state_dir: &std::path::Path) -> std::path::PathBuf {
+        state_dir.join("served.json")
+    }
+
+    /// What the server that ran last on `state_dir` wrote down, with the pin of what `cert_file`
+    /// has now, when it can be read; `None` when no server has.
+    pub fn read(state_dir: &std::path::Path) -> Option<Self> {
+        let mut at: Self =
+            serde_json::from_slice(&std::fs::read(Self::path(state_dir)).ok()?).ok()?;
+        if let Some(pin) = at
+            .cert_file
+            .as_ref()
+            .and_then(|file| pin_of(&std::fs::read(file).ok()?).ok())
+        {
+            at.pin = Some(pin);
+        }
+        Some(at)
+    }
+
+    /// Writes it. The edge's sandbox lets it make no file there, so it is written before it goes on
+    /// ([`crate::Edge::prepare`]), and after a renewal by the supervisor ([`Self::renewed`]).
+    pub(crate) fn write(&self, state_dir: &std::path::Path) -> anyhow::Result<()> {
+        write_atomically(&Self::path(state_dir), &serde_json::to_vec(self)?, 0o600)
+    }
+
+    /// Writes down the certificate that the supervisor just sent the edge, a PEM chain, in place
+    /// of the one served before.
+    pub fn renewed(state_dir: &std::path::Path, cert: &[u8]) -> anyhow::Result<()> {
+        let Some(mut at) = Self::read(state_dir) else {
+            return Ok(());
+        };
+        at.pin = Some(pin_of(cert).context("the renewed certificate")?);
+        at.write(state_dir)
+    }
+}
+
+/// The SHA-256 of the first certificate of `pem`, a chain.
+fn pin_of(pem: &[u8]) -> anyhow::Result<String> {
+    use rustls::pki_types::pem::PemObject as _;
+    let leaf = rustls::pki_types::CertificateDer::from_pem_slice(pem)
+        .map_err(|e| anyhow::anyhow!("no certificate in PEM: {e}"))?;
+    Ok(leaf_info(&leaf)?.sha256)
+}
+
+/// Tells this node's links which certificate is served, when they haven't been told.
+pub(crate) async fn name_to_clients(state: &crate::AppState, served: &Served) {
+    let sha256 = served.info().sha256;
+    let told = &state.salsa_clients.certificate;
+    if told
+        .borrow()
+        .as_ref()
+        .is_some_and(|t| t["certificate"]["sha256"] == *sha256)
+    {
+        return;
+    }
+    match state.keys.sign_client_certificate(&sha256).await {
+        Ok((key, signature)) => {
+            told.send_replace(Some(serde_json::json!({ "certificate": {
+                "sha256": sha256,
+                "key": key,
+                "signature": signature,
+            }})));
+        }
+        Err(e) => tracing::warn!(
+            error = %e,
+            "the certificate isn't named to the Salsa clients; it is tried again in an hour"
+        ),
     }
 }
 
@@ -483,8 +123,35 @@ pub(crate) async fn check(
     warned_day: &mut Option<i64>,
 ) {
     let info = served.info();
-    if !due(served.kind(), &info, now) {
+    if !due(Kind::SelfSigned, &info, now) {
         return;
+    }
+    if served.kind() == Kind::Configured {
+        // `salsa cert`'s next one, or an operator's new files.
+        match state.supervisor.renew_certificate(&info.sha256).await {
+            Ok((cert, key)) => match chain_and_key(&cert, key.expose())
+                .and_then(|(certs, key)| served.replace(certs, &key, now))
+            {
+                Ok(new) if new.sha256 != info.sha256 => {
+                    tracing::info!(
+                        old_sha256 = %info.sha256,
+                        sha256 = %new.sha256,
+                        not_after = %salsa_control::store::rfc3339(new.not_after),
+                        "serving the next [tls] certificate"
+                    );
+                    return;
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!(
+                    error = %format!("{e:#}"),
+                    "the next [tls] certificate doesn't load"
+                ),
+            },
+            Err(e) => tracing::warn!(error = %e, "[tls]'s files don't load now"),
+        }
+        if !due(served.kind(), &info, now) {
+            return;
+        }
     }
     let not_after = salsa_control::store::rfc3339(info.not_after);
     let days_left = days_left(&info, now);
@@ -497,14 +164,14 @@ pub(crate) async fn check(
                     sha256 = %info.sha256,
                     %not_after,
                     days_left,
-                    hint = "replace [tls] cert_file and key_file, then restart salsa serve",
+                    hint = "replace [tls] cert_file and key_file: they are read again within the hour",
                     "the [tls] certificate nears its end"
                 );
             }
         }
         Kind::SelfSigned => match state.supervisor.renew_certificate(&info.sha256).await {
             Ok((cert, key)) => match chain_and_key(&cert, key.expose())
-                .and_then(|(certs, key)| served.replace(certs, &key))
+                .and_then(|(certs, key)| served.replace(certs, &key, now))
             {
                 Ok(new) if new.sha256 != info.sha256 => tracing::info!(
                     old_sha256 = %info.sha256,
@@ -533,19 +200,9 @@ pub(crate) async fn check(
     }
 }
 
-/// A chain and its key from their PEM.
-fn chain_and_key(
-    cert: &[u8],
-    key: &[u8],
-) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
-    let certs = CertificateDer::pem_slice_iter(cert).collect::<Result<Vec<_>, _>>()?;
-    let key = PrivateKeyDer::from_pem_slice(key)?;
-    Ok((certs, key))
-}
-
 /// A self-signed certificate made in `dir`, served by `state`'s edge: its SHA-256.
 #[cfg(test)]
-pub(crate) fn test_served(dir: &Path, state: &crate::AppState) -> String {
+pub(crate) fn test_served(dir: &std::path::Path, state: &crate::AppState) -> String {
     let (certs, key) = load_or_create_dev_cert(dir).unwrap();
     let served = Served::new(Kind::SelfSigned, certs, &key).unwrap();
     let sha256 = served.info().sha256;
@@ -553,31 +210,18 @@ pub(crate) fn test_served(dir: &Path, state: &crate::AppState) -> String {
     sha256
 }
 
-/// [`server_config`]'s, with the certificate ACME gets: what `certs` serves at each handshake,
-/// and `acme-tls/1` offered after HTTP's, for the ACME server's TLS-ALPN-01 checks alone.
-pub(crate) fn acme_server_config(certs: Arc<crate::acme::Certs>) -> Result<Arc<ServerConfig>> {
-    let mut config = builder()?.with_cert_resolver(certs);
-    config.alpn_protocols = vec![
-        H2.to_vec(),
-        b"http/1.1".to_vec(),
-        crate::acme::ACME_TLS_ALPN.to_vec(),
-    ];
-    Ok(Arc::new(config))
-}
-
-fn builder() -> Result<rustls::ConfigBuilder<ServerConfig, rustls::server::WantsServerCert>> {
-    Ok(
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()?
-            .with_no_client_auth(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use rustls::ServerConfig;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
     use salsa_devkit::cert::TestCa;
+    use sha2::{Digest, Sha256};
 
     use super::*;
+    use crate::config::TlsFiles;
 
     /// The leaf a client is served by `config`, over a pipe.
     async fn served_leaf(config: Arc<ServerConfig>) -> CertInfo {
@@ -612,7 +256,9 @@ mod tests {
 
         let (cert, key) = renew_dev_cert(dir.path(), &first.sha256).unwrap();
         let (certs, key) = chain_and_key(&cert, &key).unwrap();
-        let renewed = served.replace(certs, &key).unwrap();
+        let renewed = served
+            .replace(certs, &key, salsa_control::store::now())
+            .unwrap();
         assert_ne!(renewed.sha256, first.sha256);
         assert!(renewed.not_after >= first.not_after);
         assert_eq!(read_cert_info(&paths.cert).unwrap(), renewed);
@@ -620,12 +266,50 @@ mod tests {
         assert_eq!(served.info(), renewed);
     }
 
+    /// The address and the pin are read back as written, and a renewed certificate's replaces them.
+    #[test]
+    fn what_is_served_is_written_down_beside_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(ServedAt::read(dir.path()), None);
+        let mut at = ServedAt {
+            url: "https://salsa.example".into(),
+            pin: Some("ab".repeat(32)),
+            cert_file: None,
+        };
+        at.write(dir.path()).unwrap();
+        assert_eq!(ServedAt::read(dir.path()), Some(at.clone()));
+        let (certs, _) = load_or_create_dev_cert(dir.path()).unwrap();
+        let pem = fs::read(DevCertPaths::new(dir.path()).cert).unwrap();
+        ServedAt::renewed(dir.path(), &pem).unwrap();
+        at.pin = Some(leaf_info(&certs[0]).unwrap().sha256);
+        assert_eq!(ServedAt::read(dir.path()), Some(at.clone()));
+        // `[tls]`'s file, given a new certificate since; and one that can't be read.
+        let pin = at.pin.replace("ab".repeat(32));
+        at.cert_file = Some(DevCertPaths::new(dir.path()).cert);
+        at.write(dir.path()).unwrap();
+        assert_eq!(ServedAt::read(dir.path()).unwrap().pin, pin);
+        at.cert_file = Some(dir.path().join("gone.pem"));
+        at.write(dir.path()).unwrap();
+        assert_eq!(ServedAt::read(dir.path()), Some(at));
+        fs::write(dir.path().join("served.json"), "half").unwrap();
+        assert_eq!(ServedAt::read(dir.path()), None);
+    }
+
     /// The supervisor's renewal, as `salsa serve` gives it (main.rs's).
     fn renew_as_serve_does(
-        dir: &Path,
+        from: &salsa_supervisor::Certificates,
         sha256: &str,
     ) -> Result<salsa_ipc::control::CertificateFiles, String> {
-        let (cert, key) = renew_dev_cert(dir, sha256).map_err(|e| format!("{e:#}"))?;
+        let (cert, key) = match &from.config {
+            Some(config) => renew_configured(
+                &from.state_dir,
+                &crate::config::load_tls(config).unwrap().unwrap(),
+                from.host.as_deref(),
+                sha256,
+            ),
+            None => renew_dev_cert(&from.state_dir, sha256),
+        }
+        .map_err(|e| format!("{e:#}"))?;
         Ok(salsa_ipc::control::CertificateFiles {
             cert,
             key: salsa_ipc::Secret::new(key.to_vec()),
@@ -650,6 +334,8 @@ mod tests {
         let adapters = salsa_supervisor::Adapters::new("/nonexistent".into()).with_certificates(
             Some(salsa_supervisor::Certificates {
                 state_dir: state_dir.clone(),
+                config: None,
+                host: None,
                 renew: renew_as_serve_does,
             }),
         );
@@ -682,172 +368,74 @@ mod tests {
         assert_eq!(leaf_info(leaf).unwrap(), renewed, "the next connection");
     }
 
-    /// A self-signed certificate is due in its last 30 days, a `[tls]` one in its last 14.
-    #[test]
-    fn a_certificate_is_due_near_its_end() {
-        let info = CertInfo {
-            sha256: String::new(),
-            not_before: NOW - 300 * DAY_S,
-            not_after: NOW,
-        };
-        let before = |days: i64| NOW - days * DAY_S;
-        assert!(!due(Kind::SelfSigned, &info, before(30)));
-        assert!(due(Kind::SelfSigned, &info, before(30) + 1));
-        assert!(!due(Kind::Configured, &info, before(14)));
-        assert!(due(Kind::Configured, &info, before(14) + 1));
-        assert!(due(Kind::Configured, &info, NOW + 1), "ended");
-        assert_eq!(days_left(&info, before(13) - 5), 13);
-        assert_eq!(days_left(&info, NOW + 1), -1);
-    }
-
-    #[test]
-    fn the_dev_cert_is_created_once_and_reused() {
+    /// `salsa cert`'s certificate in its last 30 days gives way, while the edge serves, to the next
+    /// it made, from files nothing wrote to: the same authority vouches for it, a Salsa client that
+    /// pinned the old one is still shown that, and the next start serves the same. In a config whose
+    /// [tls] has no next one, nothing changes.
+    #[tokio::test]
+    async fn a_serving_edge_goes_on_to_salsa_certs_next_certificate() {
+        const HOST: &str = "salsa.home.example";
         let dir = tempfile::tempdir().unwrap();
-        let (certs, _) = load_or_create_dev_cert(dir.path()).unwrap();
-        let paths = DevCertPaths::new(dir.path());
-        let mode = fs::metadata(&paths.key).unwrap().permissions();
-        assert_eq!(
-            std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
-            0o600
-        );
-        let (again, key) = load_or_create_dev_cert(dir.path()).unwrap();
-        assert_eq!(certs, again, "the certificate is reused across restarts");
-        server_config(again, key).unwrap();
-    }
+        let d = dir.path();
+        let (state_dir, out) = (d.join("state"), d.join("tls"));
+        fs::create_dir_all(&state_dir).unwrap();
+        let now = salsa_control::store::now();
+        private_cert(&out, HOST, now - 800 * DAY_S).unwrap();
+        let config = d.join("salsa.toml");
+        fs::write(
+            &config,
+            "[tls]\ncert_file = \"tls/cert.pem\"\nkey_file = \"tls/key.pem\"\n",
+        )
+        .unwrap();
+        let files = crate::config::load_tls(&config).unwrap().unwrap();
+        let old = load_configured(&files, Some(HOST)).unwrap();
+        let source = crate::kept::Source::Files(&files.cert_file, &files.key_file);
+        let info = leaf_info(&old.certs[0]).unwrap();
+        crate::kept::keep(&state_dir, &info, source, now).unwrap();
+        let served = Served::new(Kind::Configured, old.certs, &old.key).unwrap();
 
-    /// 2026-11-21T00:00:00Z: the tests' "now".
-    const NOW: i64 = 1_795_219_200;
+        let adapters = salsa_supervisor::Adapters::new("/nonexistent".into()).with_certificates(
+            Some(salsa_supervisor::Certificates {
+                state_dir: state_dir.clone(),
+                config: Some(config),
+                host: Some(HOST.to_owned()),
+                renew: renew_as_serve_does,
+            }),
+        );
+        let socket = salsa_supervisor::in_process(adapters).unwrap();
+        let supervisor = crate::Supervisor::connect(socket).await.unwrap();
+        let state = crate::test_state(
+            crate::EdgeConfig {
+                state_dir: state_dir.clone(),
+                dev: true,
+                ..crate::EdgeConfig::default()
+            },
+            supervisor,
+        )
+        .await;
 
-    fn x509(paths: &DevCertPaths) -> Vec<u8> {
-        CertificateDer::pem_file_iter(&paths.cert)
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .as_ref()
-            .to_vec()
-    }
+        // Its successors out of the way: it is served to its end, with a warning once it is due.
+        fs::rename(out.join("next"), out.join("away")).unwrap();
+        let mut warned = None;
+        check(&state, &served, now, &mut warned).await;
+        assert_eq!(
+            (served.info(), warned),
+            (info.clone(), None),
+            "25 days left"
+        );
+        check(&state, &served, now + 15 * DAY_S, &mut warned).await;
+        assert!(served.info() == info && warned.is_some(), "10 days left");
+        fs::rename(out.join("away"), out.join("next")).unwrap();
 
-    #[test]
-    fn the_dev_cert_is_valid_397_days_for_server_auth() {
-        use x509_parser::extensions::GeneralName;
-        let dir = tempfile::tempdir().unwrap();
-        let paths = DevCertPaths::new(dir.path());
-        assert_eq!(
-            ensure_dev_cert(&paths, NOW).unwrap(),
-            None,
-            "a new one renews nothing"
-        );
-        let der = x509(&paths);
-        let (_, cert) = x509_parser::parse_x509_certificate(&der).unwrap();
-        let validity = cert.validity();
-        assert_eq!(
-            validity.not_before.timestamp(),
-            NOW - 3600,
-            "backdated an hour"
-        );
-        assert_eq!(
-            validity.not_after.timestamp() - validity.not_before.timestamp(),
-            397 * 86_400
-        );
-        let eku = cert.extended_key_usage().unwrap().unwrap().value;
-        assert!(eku.server_auth && !eku.client_auth && !eku.any, "{eku:?}");
-        let ku = cert.key_usage().unwrap().unwrap().value;
-        assert!(ku.digital_signature() && !ku.key_cert_sign(), "{ku:?}");
-        let sans: Vec<String> = cert
-            .subject_alternative_name()
-            .unwrap()
-            .unwrap()
-            .value
-            .general_names
-            .iter()
-            .map(|n| match n {
-                GeneralName::DNSName(d) => format!("DNS:{d}"),
-                GeneralName::IPAddress(ip) => format!("IP:{}", ip.len()),
-                other => format!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(sans, ["DNS:localhost", "IP:4", "IP:16"]);
-        let cn = cert.subject().iter_common_name().next().unwrap();
-        assert_eq!(cn.as_str().unwrap(), "Salsa dev (self-signed)");
-        let info = read_cert_info(&paths.cert).unwrap();
-        assert_eq!(info.sha256, salsa_ipc::hex(&Sha256::digest(&der)));
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&paths.key), mode(&paths.cert)), (0o600, 0o644));
-    }
-
-    #[test]
-    fn a_dev_cert_with_under_30_days_left_is_renewed() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = DevCertPaths::new(dir.path());
-        ensure_dev_cert(&paths, NOW).unwrap();
-        let made = read_cert_info(&paths.cert).unwrap();
-        // 29 days and 23 hours left: renewed, valid 397 days from then.
-        let later = made.not_after - 30 * 86_400 + 3600;
-        assert_eq!(
-            ensure_dev_cert(&paths, later).unwrap(),
-            Some(Renewal::Expiring)
-        );
-        let renewed = read_cert_info(&paths.cert).unwrap();
-        assert_ne!(renewed.sha256, made.sha256);
-        assert_eq!(renewed.not_before, later - 3600);
-        assert_eq!(renewed.not_after - renewed.not_before, 397 * 86_400);
-        // Expired: renewed too.
-        let expired = renewed.not_after + 86_400;
-        assert_eq!(
-            ensure_dev_cert(&paths, expired).unwrap(),
-            Some(Renewal::Expiring)
-        );
-        assert_eq!(
-            read_cert_info(&paths.cert).unwrap().not_before,
-            expired - 3600
-        );
-        // The renewed key and certificate are a pair.
-        let (certs, key) = load_or_create_dev_cert(dir.path()).unwrap();
-        server_config(certs, key).unwrap();
-    }
-
-    #[test]
-    fn a_dev_cert_without_an_expiry_is_renewed() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = DevCertPaths::new(dir.path());
-        // One made as an older build did: rcgen's defaults, 1975 to 4096, no key usage.
-        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
-        let params =
-            rcgen::CertificateParams::new(DEV_CERT_NAMES.map(String::from).to_vec()).unwrap();
-        let cert = params.self_signed(&key).unwrap();
-        fs::create_dir_all(paths.cert.parent().unwrap()).unwrap();
-        write_atomically(&paths.key, key.serialize_pem().as_bytes(), 0o600).unwrap();
-        write_atomically(&paths.cert, cert.pem().as_bytes(), 0o644).unwrap();
-        let old = read_cert_info(&paths.cert).unwrap();
-        assert!(old.not_after - old.not_before > 397 * 86_400);
-        assert_eq!(
-            ensure_dev_cert(&paths, NOW).unwrap(),
-            Some(Renewal::NoExpiry)
-        );
-        let new = read_cert_info(&paths.cert).unwrap();
-        assert_ne!(new.sha256, old.sha256);
-        assert_eq!(new.not_after - new.not_before, 397 * 86_400);
-        // A file that holds no certificate still stops the start.
-        fs::write(&paths.cert, "not a certificate\n").unwrap();
-        let e = format!("{:#}", ensure_dev_cert(&paths, NOW).unwrap_err());
-        assert!(e.contains("holds no certificate"), "{e}");
-    }
-
-    #[test]
-    fn a_dev_cert_with_time_left_is_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = DevCertPaths::new(dir.path());
-        ensure_dev_cert(&paths, NOW).unwrap();
-        let made = read_cert_info(&paths.cert).unwrap();
-        let key = fs::read(&paths.key).unwrap();
-        // 300 days on, and with 31 days left: kept, files and all.
-        for later in [NOW + 300 * 86_400, made.not_after - 31 * 86_400] {
-            assert_eq!(ensure_dev_cert(&paths, later).unwrap(), None);
-            assert_eq!(read_cert_info(&paths.cert).unwrap(), made);
-            assert_eq!(fs::read(&paths.key).unwrap(), key);
-        }
+        check(&state, &served, now, &mut None).await;
+        let new = served.info();
+        assert!(new.not_after - now > 700 * DAY_S, "{new:?}");
+        assert_eq!(read_cert_info(&files.cert_file).unwrap(), info, "unwritten");
+        let (next, from) = configured_now(&files, Some(HOST), now).unwrap();
+        assert_eq!(next.sha256, new.sha256, "the next start's");
+        let source = crate::kept::Source::Files(&from.cert_file, &from.key_file);
+        let kept = crate::kept::keep(&state_dir, &new, source, now).unwrap();
+        assert_eq!(kept.len(), 1, "for the clients that pinned it");
     }
 
     /// A leaf for `names` that `ca` signs: its PEM, and its key's PEM (PKCS#8).

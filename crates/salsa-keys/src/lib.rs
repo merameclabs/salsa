@@ -65,6 +65,8 @@ pub struct Options {
     pub parent: u32,
     /// salsa serve's state directory: the CA is in its `keys/`.
     pub state_dir: PathBuf,
+    /// The directory of the Salsa client's builds that came with this salsa, which it signs.
+    pub shipped_clients: Option<PathBuf>,
 }
 
 /// A keys service in this process, for an edge that runs in-process as tests run it: the CA, the
@@ -139,7 +141,13 @@ pub fn main(options: Options, init_logging: impl FnOnce()) -> ExitCode {
         Err(e) => return failed(e),
     };
     let instance_id = instance.id().to_owned();
-    let vault = vault.with_instance(instance);
+    let builds = options
+        .shipped_clients
+        .as_deref()
+        .map(client_build::shipped);
+    let vault = vault
+        .with_instance(instance)
+        .with_builds(builds.unwrap_or_default());
     // Before the sandbox: the runtime opens nothing on the filesystem, but it is the process's
     // last setup.
     let runtime = match tokio::runtime::Builder::new_current_thread()

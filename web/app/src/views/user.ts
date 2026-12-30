@@ -1,5 +1,5 @@
-// Who is signed in, as the views see it: the shell loads `me` once, and a view that finds the
-// browser signed out says so.
+// Who is signed in, as the views see it: the shell loads `me` once, and any call that
+// finds the browser signed out tells it (api.ts's `onSignedOut`).
 
 import type { Me } from '@salsa/api';
 import { createContext } from 'preact';

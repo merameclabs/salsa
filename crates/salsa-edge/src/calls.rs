@@ -17,7 +17,7 @@
 //!   to the call's drop when there is none (its caller went before the reply began).
 
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll};
 
 use axum::body::{Body, Bytes};
@@ -259,8 +259,25 @@ pub(crate) enum For {
     Pending(Box<Pending>),
 }
 
-/// The response, its body recorded as it is sent (`reply_data`), then its `reply`.
-pub(crate) fn tee(response: Response, call: For) -> Response {
+/// A reply with what its client isn't sent (an MCP result's `structuredContent`), which the record
+/// holds in the place of the bytes that went.
+#[derive(Clone, Default)]
+pub(crate) struct Whole(Arc<Mutex<Option<Bytes>>>);
+
+impl Whole {
+    /// Keeps `bytes` for the record, before the body's frame they stand for is sent.
+    pub(crate) fn keep(&self, bytes: Bytes) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes);
+    }
+
+    fn take(&self) -> Option<Bytes> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+/// The response, its body recorded as it is sent, or as `whole` has it (`reply_data`), then its
+/// `reply`.
+pub(crate) fn tee(response: Response, call: For, whole: Option<Whole>) -> Response {
     let (parts, body) = response.into_parts();
     let content_type = parts
         .headers
@@ -276,6 +293,7 @@ pub(crate) fn tee(response: Response, call: For) -> Response {
         status,
         content_type,
         sent: 0,
+        whole,
     };
     Response::from_parts(parts, Body::new(tee))
 }
@@ -293,8 +311,9 @@ struct Tee {
     state: State,
     status: u16,
     content_type: Option<String>,
-    /// Body bytes handed on.
+    /// Body bytes recorded.
     sent: u64,
+    whole: Option<Whole>,
 }
 
 impl Tee {
@@ -314,6 +333,8 @@ impl Tee {
     }
 
     fn data(&mut self, data: &[u8]) {
+        let whole = self.whole.as_ref().and_then(Whole::take);
+        let data = whole.as_deref().unwrap_or(data);
         self.sent += data.len() as u64;
         self.settle();
         match &mut self.state {

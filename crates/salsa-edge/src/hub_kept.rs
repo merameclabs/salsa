@@ -288,6 +288,7 @@ pub(crate) async fn adopt(adopting: &Adopting, adoption: Adoption) -> Result<Str
     let (tx, rx) = mpsc::channel(HUB_QUEUE);
     let audited = Audited {
         audit: adopting.audit.clone(),
+        db: adopting.index.as_ref().map(|i| i.db.clone()),
         target: record.target.clone(),
         ssh_user: record.ssh_user.clone(),
     };
@@ -436,6 +437,7 @@ impl Slot {
             audio_queued: Arc::default(),
             name: Arc::from(""),
             live: false,
+            embed: None,
             unlisted,
             owner: false,
             video_received: false,

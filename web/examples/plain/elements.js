@@ -10,7 +10,8 @@
 //   `open` follows a run that asks or sleeps in <salsa-agent>, where the person replies or wakes it;
 // - <salsa-agent>'s source is the runs' routes, and the run it follows is kept across a reload:
 //   with `message` and `wake`, the person replies to a run that asks, says a word mid-run, and
-//   wakes one that sleeps.
+//   wakes one that sleeps; and, where the backend allows it, takes the run's desktop over and hands
+//   it back.
 
 import '@salsa/elements';
 import { TicketError } from '@salsa/client';
@@ -106,6 +107,7 @@ agent.source = {
   events: (id, after, signal) => backend(`${run(id)}/events${after === null ? '' : `?after=${after}`}`, undefined, signal),
   stop: (id) => backend(`${run(id)}/stop`, {}),
   decide: (id, approval, decision) => backend(`${run(id)}/confirmations/${encodeURIComponent(approval)}`, { decision }),
+  confirmation: (id, approval) => backend(`${run(id)}/confirmations/${encodeURIComponent(approval)}`).then(({ text }) => text),
   message: (id, text) => backend(`${run(id)}/messages`, { text }),
   wake: (id) => backend(`${run(id)}/wake`, {}),
 };
@@ -141,6 +143,42 @@ agent.addEventListener('salsa-run', ({ detail }) => {
   // The element draws the run just after it says so.
   if (read) queueMicrotask(() => agent.focusRun());
 });
+// Where the backend lets the page's user take a run's desktop over, the agent has Pause, Take over
+// and Hand back: Take over shows the desktop above, and gives it the keyboard and the pointer.
+const lease = (session, change) => backend(`/api/sessions/${encodeURIComponent(session)}/lease`, change);
+backend('/api/may').then((may) => {
+  if (!may.take_over) return;
+  agent.source = { ...agent.source, lease: (session, op) => lease(session, { op }) };
+  agent.takeOver = async (watch) => {
+    try {
+      if (watch.kind !== 'desktop') throw new Error("a terminal of an agent's is taken over in Salsa's own page.");
+      if (desktop.status.session !== watch.id || desktop.status.status !== 'open') await show(watch.id);
+      await lease(watch.session, { op: 'take_over', viewer: desktop.status.viewer });
+      desktop.focus();
+    } catch (error) {
+      sessionStatus.textContent = `not taken over: ${error.message}`;
+    }
+  };
+});
+
+/** Joins session `id` in the desktop above, and waits until it is open. */
+function show(id) {
+  if (!['idle', 'closed', 'error'].includes(desktop.status.status)) desktop.close();
+  terminal.hidden = true;
+  desktop.hidden = false;
+  desktop.target = '';
+  /** @type {Promise<void>} */
+  const opened = new Promise((resolve, reject) => {
+    desktop.addEventListener('salsa-status', function heard({ detail }) {
+      if (!['open', 'closed', 'error'].includes(detail.status)) return;
+      desktop.removeEventListener('salsa-status', heard);
+      if (detail.status === 'open') resolve();
+      else reject(new Error(`its desktop didn't open (${detail.error ?? detail.status})`));
+    });
+    desktop.join(id);
+  });
+  return opened;
+}
 backend('/api/targets').then(({ items }) => {
   agentTarget.replaceChildren(...items.map((t) => Object.assign(document.createElement('option'), { value: t.name, textContent: `${t.name} (${t.kind})` })));
   agent.target = agentTarget.value;

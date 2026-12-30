@@ -1721,6 +1721,10 @@ proptest! {
             CloseReason::parse("store_lost"),
             Some(CloseReason::StoreLost)
         );
+        prop_assert_eq!(
+            CloseReason::parse("signed_in_elsewhere"),
+            Some(CloseReason::SignedInElsewhere)
+        );
         prop_assert_eq!(CloseReason::parse("node_lost"), Some(CloseReason::NodeLost));
         prop_assert_eq!(
             CloseReason::parse("target_removed"),

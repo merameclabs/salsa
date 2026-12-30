@@ -1,0 +1,26 @@
+[package]
+name = "salsa-dialer"
+description = "salsa dialer: the only process that opens connections to targets"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+salsa-config.workspace = true
+salsa-control.workspace = true
+salsa-ipc.workspace = true
+salsa-sandbox.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[dev-dependencies]
+salsa-control = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

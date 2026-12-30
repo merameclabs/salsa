@@ -8,6 +8,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -53,6 +54,18 @@ function killed(child: ChildProcess | null, signal: NodeJS.Signals): Promise<voi
   return new Promise((resolve) => {
     child.once('exit', () => resolve());
     child.kill(signal);
+  });
+}
+
+/** Whether something still listens on `port`. */
+function listens(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => resolve(false));
   });
 }
 
@@ -119,6 +132,8 @@ test("a run's wait for its reply counts from its question across a server restar
 
   // The server is killed under the run, and started again on the same state and port.
   await killed(server, 'SIGKILL');
+  // SIGKILL takes the supervisor alone: its edge has the port until it sees the supervisor gone.
+  await expect.poll(() => listens(port), { message: 'the killed server let go of its port' }).toBe(false);
   server = null;
   ({ child: server } = await serve(port, state));
 
@@ -136,11 +151,11 @@ test("a run's wait for its reply counts from its question across a server restar
   await page.reload();
   await expect(card.getByTestId('app-runs-run-time')).toHaveAttribute('datetime', since);
   await page.goto(`${base}/app/`);
-  await expect(page.locator(`[data-testid="app-home-need"][data-run="${id}"]`).getByTestId('app-home-need-since')).toHaveAttribute('datetime', since);
+  await expect(page.getByTestId('app-home-needs').locator(card).getByTestId('app-runs-run-time')).toHaveAttribute('datetime', since);
   await page.goto(`${base}/app/inbox`);
-  const reply = page.locator(`[data-testid="app-inbox-reply"][data-run="${id}"]`);
-  await expect(reply.getByTestId('app-inbox-reply-since')).toHaveAttribute('datetime', since);
-  await expect(reply.getByTestId('app-inbox-reply-since')).toHaveText(/^Waiting for you since /);
+  const reply = page.getByTestId('app-inbox-replies').locator(card);
+  await expect(reply.getByTestId('app-runs-run-time')).toHaveAttribute('datetime', since);
+  await expect(reply.getByTestId('app-runs-run-time')).toHaveText(/^Waiting .+ for you$/);
 
   // The reply, and the run goes on to its end.
   const said = await client.post(`/api/v1/runs/${id}/messages`, { data: { text: 'salsa' } });

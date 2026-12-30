@@ -7,13 +7,12 @@
 // shown only on a server with that chat's bot.
 
 import type { ChatLink } from '@salsa/api';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { type MessageKey, t } from '../messages/index.ts';
 import { when } from '../when.ts';
-import { User } from './user.ts';
 
 /** How often the link is read again while a code waits, in milliseconds. */
 const POLL_MS = 3000;
@@ -30,7 +29,6 @@ const IDS: Record<Chat, string> = { teams: 'app-teams', slack: 'app-slack', disc
 export function ChatSection({ chat }: { chat: Chat }) {
   const name = t(NAMES[chat]);
   const id = IDS[chat];
-  const { signedOut: onSignedOut } = useContext(User);
   const [link, setLink] = useState<ChatLink | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -43,8 +41,7 @@ export function ChatSection({ chat }: { chat: Chat }) {
 
   const failed = (e: unknown) => {
     setBusy(false);
-    if (signedOut(e)) onSignedOut();
-    else setError(messageOf(e));
+    setError(messageOf(e));
   };
   const read = () => api.chatLinkGet(chat);
 

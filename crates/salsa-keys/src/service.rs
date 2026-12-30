@@ -191,6 +191,22 @@ pub fn answer(
                 FromKeys::Refused { id, reason }
             }
         },
+        ToKeys::SignClientBuild { id, file, sha256 } => {
+            match vault.sign_client_build(&file, &sha256) {
+                Ok((key, signature)) => FromKeys::ClientCertificateSigned { id, key, signature },
+                // An admin's own build in [client] downloads, unsigned: theirs to sign.
+                Err(reason) => FromKeys::Refused { id, reason },
+            }
+        }
+        ToKeys::SignClientCertificate { id, sha256 } => {
+            match vault.sign_client_certificate(&sha256) {
+                Ok((key, signature)) => FromKeys::ClientCertificateSigned { id, key, signature },
+                Err(reason) => {
+                    tracing::warn!(%reason, "naming the certificate to the clients refused");
+                    FromKeys::Refused { id, reason }
+                }
+            }
+        }
         ToKeys::EdgeKey { id } => match vault.edge_key() {
             Ok(key) => {
                 tracing::info!("the edge's sealing key released");
@@ -681,7 +697,7 @@ mod tests {
         assert!(matches!(
             service.await.unwrap(),
             Err(IpcError::VersionMismatch {
-                ours: 15,
+                ours: salsa_ipc::keys::KEYS_IPC_VERSION,
                 theirs: 3
             })
         ));

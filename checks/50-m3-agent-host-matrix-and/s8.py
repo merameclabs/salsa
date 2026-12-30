@@ -99,6 +99,15 @@ def kv_of(text):
     return out
 
 
+def said_of(line):
+    """A result's text line as the members it stands for."""
+    plain = {"true": True, "false": False, "null": None}
+    said = {k: v.rstrip(":") for k, v in kv_of(line).items()}
+    kv = {k: plain.get(v, int(v) if re.fullmatch(r"[0-9]{1,15}", v) else v) for k, v in said.items()}
+    ap = re.search(r"https?://\S+/app/confirmations/(ap-[0-9a-f]{24})", line)
+    return {**kv, "approval": {"id": ap[1], "url": ap[0]}} if ap else kv
+
+
 def step_of(s):
     m = STEP_RE.match(s or "")
     return tuple(int(x) for x in m.groups()) if m else None
@@ -120,8 +129,9 @@ class Call:
         self.wall_done = kw.get("wall_done")
         self.is_error = bool(kw.get("is_error"))
         self.error = kw.get("error")  # a JSON-RPC or transport failure
-        self.sc = kw.get("sc") or {}
         self.line = kw.get("line") or ""
+        # Claude Code asks for no structuredContent, so the text says it all.
+        self.sc = kw.get("sc") or said_of(self.line)
         self.content = kw.get("content") or []
         self.images = kw.get("images") or []
         self.texts = kw.get("texts")
@@ -185,7 +195,9 @@ def tap_calls(path):
             p = m.get("params") or {}
             meta = p.get("_meta") or {}
             c = {"tool": p.get("name"), "args": p.get("arguments") or {}, "sent": e["t"] * 1000,
-                 "wall_sent": e.get("w"), "id": m["id"], "tool_use_id": meta.get("claudecode/toolUseId"),
+                 "wall_sent": e.get("w"), "id": m["id"],
+                 # Claude Code's, Codex's
+                 "tool_use_id": meta.get("claudecode/toolUseId") or meta.get("callId"),
                  "progress": [], "token": meta.get("progressToken"), "pending": True, "params": p}
             calls.append(c)
             by_id.setdefault(json.dumps(m["id"]), []).append(c)
@@ -343,7 +355,7 @@ class Ctx:
             self.marks[k] = float(v) if "." in v else int(v)
         self.tap_path = self.dir / f"{a.name}.tap.jsonl"
         self.tap, self.tap_log = tap_calls(self.tap_path)
-        if self.host == "claude-code":
+        if self.host in ("claude-code", "codex"):  # the program itself, with the scripted model
             self.model = jsonl(self.dir / f"{a.name}.model.jsonl")
             self.calls, self.rows = self.tap, []
         else:
@@ -426,15 +438,16 @@ def j_images(ctx):
     want((im.get("width"), im.get("height")) == (1229, 768) and im.get("mime") == "image/png",
          f"observe's image is {im}, want a 1229x768 PNG")
     want(o.kv.get("image") == "1229x768", f"observe's line says image={o.kv.get('image')}")
-    if ctx.host == "claude-code":
+    if ctx.host in ("claude-code", "codex"):
         r = ctx.model_result(o.tool_use_id)
         want(r is not None, "the model never got observe's result")
         imgs = [b for b in r["blocks"] if b["type"] == "image"]
         want(len(imgs) == 1 and (imgs[0]["width"], imgs[0]["height"]) == (1229, 768)
              and imgs[0]["bytes"] == im["bytes"] and imgs[0]["media_type"] == "image/png",
              f"the model's tool_result images: {imgs}, want the {im['bytes']}-byte 1229x768 PNG")
-        ctx.notes.append("the model gets the image intact; Claude Code 2.1.308 gives it structuredContent as JSON "
-                         "text in place of the text line")
+        texts = [b["text"] for b in r["blocks"] if b["type"] == "text"]
+        want(any(o.line in t for t in texts), f"the model's text is {short(texts)}, want the line {short(o.line)}")
+        ctx.notes.append("the model gets the image and the text line")
         say("images: the PNG reached the model intact in its tool_result")
     elif ctx.host == "agents-sdk":
         outs = [r["model_output"] for r in ctx.rows if "model_output" in r]
@@ -558,11 +571,34 @@ def j_approval(ctx):
     responses = [((c.params.get("inputResponses") or {}).get("confirm") or {}).get("action") for c in acts
                  if c.params.get("inputResponses")]
     first = by_use[acts[0].tool_use_id] if acts else []
+    who = "Claude Code -p"
+    if ctx.host == "codex":  # it speaks 2025-06-18: salsa mcp asks it with elicitation/create
+        who = "codex exec"
+        asks = [e["msg"] for e in asked(ctx)]
+        want(len(asks) == 1 and asks[0]["params"].get("mode") == "url" and asks[0]["params"].get("elicitationId"),
+             f"what Codex was asked: {short(asks)}, want one URL elicitation with its mode and id")
+        said = [e["msg"] for e in ctx.tap_log if e["dir"] == "in" and isinstance(e.get("msg"), dict)
+                and e["msg"].get("id") == asks[0]["id"]]
+        want(len(said) == 1 and "result" in said[0], f"Codex's answer to it: {short(said)}")
+        responses = [said[0]["result"].get("action")]
+        # Nobody is there to decline, so the act must stay held, not be denied in a person's name.
+        want([c.code for c in acts] == ["approval_required", None] and n == 1,
+             f"the held act and the same call after the confirm: {[c.describe() for c in acts]}; clicks {n}")
     ctx.notes.append(
-        f"Claude Code -p {'answered the URL elicitation with ' + ', '.join(map(str, responses)) if responses else 'sent no inputResponses'}"
+        f"{who} {'answered the URL elicitation with ' + ', '.join(map(str, responses)) if responses else 'sent no inputResponses'}"
         f" ({len(first)} tools/call lines for the held act); the model then waited with wait_event and made the call "
         f"again, and the click landed {n} time{'s' if n != 1 else ''}, after the confirm")
     say(f"approval: {ctx.notes[-1]}")
+
+
+def j_unasked(ctx):
+    """Codex asks its person before a tool that changes something, and refuses it where there is none."""
+    want([c.tool for c in ctx.tap] == ["session_open"], f"Codex called {[c.tool for c in ctx.tap]}, want session_open alone")
+    told = [b.get("text", "") for e in ctx.model for r in e.get("results") or [] for b in r["blocks"]]
+    want(any("requires approval" in t for t in told), f"the model wasn't told that Codex refused the act: {short(told)}")
+    want(not presses(ctx.a.s8_prod, ctx.mark("held")), "the act that Codex refused reached the desktop")
+    ctx.notes.append("as added, codex exec refuses act by itself: its approval policy is never, and the tool requires approval")
+    say(f"unasked: {ctx.notes[-1]}")
 
 
 def j_revoke_kill(ctx):
@@ -653,7 +689,7 @@ def j_parallel(ctx):
     say("parallel: the three observes were in flight together; every step is right")
 
 
-JUDGES = {"smoke": j_smoke, "images": j_images, "retry": j_retry, "approval": j_approval,
+JUDGES = {"smoke": j_smoke, "unasked": j_unasked, "images": j_images, "retry": j_retry, "approval": j_approval,
           "revoke-kill": j_revoke_kill, "revoke-lease": j_revoke_lease, "timeout": j_timeout, "parallel": j_parallel}
 
 
@@ -949,7 +985,7 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     j = sub.add_parser("judge")
-    j.add_argument("host", choices=["claude-code", "ts-sdk", "agents-sdk"])
+    j.add_argument("host", choices=["claude-code", "codex", "ts-sdk", "agents-sdk"])
     j.add_argument("scenario", choices=sorted(JUDGES))
     j.add_argument("--dir", required=True)
     j.add_argument("--name", required=True)

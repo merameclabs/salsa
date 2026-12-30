@@ -93,8 +93,9 @@ export interface SessionState {
    * `Error`'s message (SWP §7a). */
   unsupported?: 'legacy' | 'drawing';
   /** Why a `target_unreachable`'s target is: `waiting` (a computer an enrolment key enrolled waits
-   * for an admin to admit it), the `Error`'s message (SWP §7a). */
-  unreachable?: 'waiting';
+   * for an admin to admit it) or `offline` (a computer's Salsa client isn't connected), the
+   * `Error`'s message (SWP §7a). */
+  unreachable?: 'waiting' | 'offline';
   /** Why an RDS broker's redirect wasn't followed (the `Error`'s message, SWP §7a), each with its
    * own code: `no_session_hosts` and `unnamed_session_host` (`target_unsupported`: the target
    * lists no session hosts; an address without the host's FQDN), `unlisted_session_host`

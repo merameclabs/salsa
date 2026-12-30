@@ -4922,6 +4922,7 @@ dependencies = [
  "win-screenshot",
  "windows-service",
  "winsafe",
+ "x509-parser",
 ]
 
 [[package]]
@@ -4941,6 +4942,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "salsa-config"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "nix",
+ "rcgen",
+ "rustls",
+ "salsa-control",
+ "salsa-ipc",
+ "salsa-workspace-hack",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "salsa-control"
 version = "0.2.0"
 dependencies = [
@@ -4956,6 +4978,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "miette",
+ "nix",
  "postgres-protocol",
  "quick-xml",
  "rcgen",
@@ -5067,13 +5090,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "salsa-dialer"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "salsa-config",
+ "salsa-control",
+ "salsa-ipc",
+ "salsa-sandbox",
+ "salsa-workspace-hack",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "salsa-edge"
 version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
- "command-fds",
  "futures-util",
  "getrandom 0.3.4",
  "http-body-util",
@@ -5086,15 +5124,18 @@ dependencies = [
  "rcgen",
  "ring",
  "rustls",
+ "salsa-config",
  "salsa-control",
  "salsa-devkit",
- "salsa-h264",
+ "salsa-dialer",
  "salsa-ipc",
  "salsa-keys",
+ "salsa-ledger",
  "salsa-notices",
  "salsa-proto",
  "salsa-rec",
  "salsa-sandbox",
+ "salsa-session",
  "salsa-supervisor",
  "salsa-workspace-hack",
  "salsa-xwindow",
@@ -5102,20 +5143,17 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
- "ssh-key",
  "tempfile",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
- "toml",
  "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
  "url",
  "web-transport-quinn",
- "x509-parser",
  "zeroize",
  "zstd",
 ]
@@ -5221,6 +5259,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "salsa-ledger"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "ring",
+ "rustls",
+ "salsa-config",
+ "salsa-control",
+ "salsa-devkit",
+ "salsa-ipc",
+ "salsa-keys",
+ "salsa-rec",
+ "salsa-workspace-hack",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "webpki-roots",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
 name = "salsa-notices"
 version = "0.2.0"
 dependencies = [
@@ -5263,6 +5337,34 @@ dependencies = [
  "sha2",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "salsa-session"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "nix",
+ "salsa-config",
+ "salsa-control",
+ "salsa-devkit",
+ "salsa-ipc",
+ "salsa-keys",
+ "salsa-ledger",
+ "salsa-proto",
+ "salsa-rec",
+ "salsa-supervisor",
+ "salsa-workspace-hack",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ssh-key",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zstd",
 ]
 
 [[package]]
@@ -5326,7 +5428,6 @@ dependencies = [
  "der-parser",
  "digest 0.10.7",
  "digest 0.11.3",
- "displaydoc",
  "ecdsa",
  "ed25519",
  "ed25519-dalek",
@@ -5399,6 +5500,7 @@ dependencies = [
  "typenum",
  "url",
  "x509-cert",
+ "x509-parser",
  "zerocopy",
  "zeroize",
 ]

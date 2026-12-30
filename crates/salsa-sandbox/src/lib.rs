@@ -10,7 +10,7 @@
 //! | supervisor | `salsa_supervisor::sandbox::profile` |
 //! | keys | `salsa_keys::sandbox::profile` |
 //! | edge | `salsa_edge::sandbox::edge_profile` |
-//! | dialer | `salsa_edge::dialer::sandbox::profile` |
+//! | dialer | `salsa_dialer::sandbox::profile` |
 //! | adapter | `salsa_adapter::sandbox::profile` |
 //! | frame | `salsa_frame::sandbox::profile` |
 //! | encode | `salsa_encode::sandbox::profile` |

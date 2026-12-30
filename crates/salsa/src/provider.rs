@@ -21,7 +21,7 @@ use std::process::ExitCode;
 
 use anyhow::{Result, anyhow};
 use salsa_control::providers::{self, Put, Refusal, Settings};
-use salsa_control::store::{self, Store};
+use salsa_control::store;
 use salsa_ipc::keys::Precondition;
 use salsa_keys::vault::{FileSecretStore, SecretStore};
 use serde_json::{Value, json};
@@ -121,7 +121,7 @@ fn run(args: ProviderArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<
                 settings.ca_certificates = providers::own_certificates(&bundle)
                     .map_err(|e| anyhow!("--ca-file {shown}: {e}"))?;
             }
-            let mut store = Store::open(&state)?;
+            let mut store = crate::opened::to_write(&state)?;
             // Refused before the key is asked for: a name taken, without --replace.
             let exists = store.provider(&name)?.is_some();
             if exists && !replace {
@@ -187,7 +187,7 @@ fn run(args: ProviderArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<
             ))
         }
         ProviderCommand::List { json, state } => {
-            let all = Store::open(&state.resolve(default)?)?.providers()?;
+            let all = crate::opened::to_read(&state.resolve(default)?)?.providers()?;
             if json {
                 let items: Vec<Value> = all
                     .iter()
@@ -234,7 +234,7 @@ fn run(args: ProviderArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<
         }
         ProviderCommand::Remove { name, state } => {
             let state = state.resolve_node(default)?;
-            Store::open(&state)?
+            crate::opened::to_write(&state)?
                 .delete_provider(&name, &Precondition::Exists, &cli_actor(), store::now())?
                 .map_err(|r| refused(r, &name))?;
             let _locked = crate::node::lock_vault(&state)?;

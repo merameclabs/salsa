@@ -443,7 +443,13 @@ async fn authenticate(
     let forbidden = || {
         Box::new(problem(ApiError::new(
             Code::Forbidden,
-            "a browser's request must come from Salsa's own pages (Sec-Fetch-Site: same-origin)",
+            if headers.contains_key("sec-fetch-site") || headers.contains_key("cookie") {
+                "a browser's request must come from Salsa's own pages (Sec-Fetch-Site: same-origin)"
+            } else {
+                "the request has no credentials: a program signs each one as a service principal \
+                 (Authorization: DPoP and a DPoP proof, which the SDKs and `salsa headers` make), \
+                 and a browser's comes from Salsa's own pages (Sec-Fetch-Site: same-origin)"
+            },
         )))
     };
     // Login mode's `Sec-Fetch-Site` rule: a typed URL or a bookmark (`none`) only for a GET with

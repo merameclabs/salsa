@@ -609,13 +609,24 @@ pub fn parse_lines(data: &[u8]) -> Result<Log, LogError> {
     Ok(log)
 }
 
-/// Checks that the anchor on line `n` follows `prev`, the hash of the anchor before it: its `seq`
-/// is `n`, and its `prev` that hash.
-fn check_chain(a: &Anchor, n: usize, prev: &Hash) -> Result<(), LogError> {
+/// Checks that the anchor on line `n` (`i` + 1) follows `prev`, the hash of the anchor before it:
+/// its `seq` is `n`, and its `prev` that hash.
+fn check_chain(log: &Log, i: usize, prev: &Hash) -> Result<(), LogError> {
+    let (a, n) = (&log.lines[i].anchor, i + 1);
     if a.seq != n as u64 {
+        let fork = if forks(log, i) {
+            format!(
+                "; it and the anchor on line {} both follow anchor {}, as when two servers ran on \
+                 this state directory at once",
+                a.seq,
+                a.seq - 1
+            )
+        } else {
+            String::new()
+        };
         return Err(LogError::Anchor(
             a.seq,
-            format!("it is on line {n}: anchors run 1, 2, … with no gap"),
+            format!("it is on line {n}: anchors run 1, 2, … with no gap{fork}"),
         ));
     }
     if a.prev != *prev {
@@ -631,6 +642,19 @@ fn check_chain(a: &Anchor, n: usize, prev: &Hash) -> Result<(), LogError> {
     Ok(())
 }
 
+/// Whether the anchor on line `i` + 1 is a second one that follows an earlier line's: another
+/// anchor of its `seq` has that line's place, with the same `prev`. Two servers that each read the
+/// log and then append leave this. It names a likely cause and clears nobody: whoever can write
+/// the file can leave it too, so the log is refused all the same.
+fn forks(log: &Log, i: usize) -> bool {
+    let a = &log.lines[i].anchor;
+    let place = (a.seq as usize).checked_sub(1).filter(|&at| at < i);
+    place.is_some_and(|at| {
+        let first = &log.lines[at].anchor;
+        first.seq == a.seq && first.prev == a.prev && first.hash() != a.hash()
+    })
+}
+
 /// Reads an anchor log's bytes, checking its syntax and its chain: each line parses,
 /// `seq`s run 1, 2, … and each `prev` is the previous anchor's hash. What the edge checks at
 /// start; [`verify_log`] checks everything.
@@ -638,7 +662,7 @@ pub fn parse_log(data: &[u8]) -> Result<Log, LogError> {
     let log = parse_lines(data)?;
     let mut prev = ZERO;
     for (i, line) in log.lines.iter().enumerate() {
-        check_chain(&line.anchor, i + 1, &prev)?;
+        check_chain(&log, i, &prev)?;
         prev = line.anchor.hash();
     }
     Ok(log)
@@ -671,7 +695,7 @@ pub fn verify_log(log: &Log, public_key: &[u8; 32]) -> Result<(), LogError> {
     let mut prev = ZERO;
     for (i, line) in log.lines.iter().enumerate() {
         let a = &line.anchor;
-        check_chain(a, i + 1, &prev)?;
+        check_chain(log, i, &prev)?;
         prev = a.hash();
         let bad = |r: String| LogError::Anchor(a.seq, r);
         if a.kid != kid {

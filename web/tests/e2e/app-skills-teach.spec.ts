@@ -10,25 +10,39 @@
 //   page's New skill dialog opens with the draft, which the person edits and saves. A run from it
 //   in Runs, with another word as its input, is told the instructions and the word, and types it
 //   in the window: the task repeated.
-// - The dialog refuses an input name that breaks the rule where it is typed; a provider that
+// - All that the person typed is a secret, whose value isn't said or sent, until they say it is
+//   none, each by itself, from the keyboard too; a slip is left out; a click shows where it was.
+// - A password is in no step, request, skill, store or audit, though the desktop draws the user name
+//   while it is typed, which Salsa takes for the password shown: with looks read at once and late,
+//   on both canvases.
+// - One press unticks exactly those the screen showed, and one takes it back: a password a prompt
+//   showed stays a secret until that press, and is in the list the person reads before it.
+// - The dialog says which of them the screen showed, and not one it showed nothing of, or stars for,
+//   however short and over a lossy picture; nor with the worker that reads the screen kept busy, so
+//   that it comes to each act after what was typed is drawn. Nothing on the screen changes between
+//   Teach a skill and the first key.
+// - The dialog refuses an input name with no letter in it where it is typed; a provider that
 //   can't draft says why in the dialog, which stays open to draft again; Cancel teaches nothing;
 //   Cancel, Discard and Escape give the keyboard back to the desktop.
 // - The Session menu's Send the Windows key is a step (a modifier pressed alone), on VNC and RDP.
 // - A provider set up while the dialog is open is offered once the person is back in its tab.
 // - On an RDP desktop in physical mode (scancodes), what the person types is steps as on VNC.
+// - Stop waits for no search of the screens; a Draft does, and sends whole covers where one failed.
 //
 // The suite runs three times over on several workers against the same server: the desktop, the
 // provider and the skill are the test's own, and the pages see only this test's (`onlyRunsOn`).
 
 import { type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 
 import { type Locator, type Page, expect, test } from '@playwright/test';
 
-import { appUrl, panel, panelDrawn, panelOpen, panelPoint, chooseTarget } from './app-helpers.ts';
+import { appUrl, auditEntries, panel, panelDrawn, panelOpen, panelPoint, chooseTarget } from './app-helpers.ts';
 import { type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn, vendorRequests } from './app-runs-helpers.ts';
-import { desktopInput, desktopKeyboard, withPreferences } from './desktop-app-helpers.ts';
-import { type Desktop, desktopFor, env, fileHolds, keyEvents, rdpDesktopFor, startXev, typeKeys } from './desktop-helpers.ts';
+import { desktopInput, desktopKeyboard, desktopRgb, withPreferences } from './desktop-app-helpers.ts';
+import { type Desktop, desktopFor, env, fileHolds, keyEvents, rdpDesktopFor, rest, startXev, typeKeys } from './desktop-helpers.ts';
 import { salsaUrl } from './helpers.ts';
 
 let desktops: Desktop[] = [];
@@ -102,6 +116,8 @@ test('a person does a task once on a desktop, the model drafts a skill from it, 
   const again = `pear${suffix.replace(/[^0-9]/g, '').slice(0, 3)}`;
   const instructions = '1. Click the window in the middle of the screen.\n2. Type the input `word`, then press Return.';
   const draft = { name, description: 'Types a word in the window', instructions, inputs: ['word'] };
+  // This time's word stands in it as the input's example.
+  const description = `${draft.description} (word: such as "${word}")`;
   // The model's first answer is the draft; the run's, the task again with the run's word.
   const vendor = await startVendor(['tool', 'write_skill', JSON.stringify(draft), 'click', x, y, '+', 'type', again, '+', 'key', 'Return', 'say', 'Typed it.', 'done']);
   vendors.push(vendor);
@@ -119,23 +135,32 @@ test('a person does a task once on a desktop, the model drafts a skill from it, 
   await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 3 steps so far. Do the task, then Stop.');
   await p.getByTestId('app-teach-stop').click();
   const dialog = page.getByTestId('app-teach-dialog');
+  // What was typed is a secret, and not said, until the person says it is none.
+  const secret = dialog.getByTestId('app-teach-secret');
+  await expect(secret).toBeChecked();
+  await expect(dialog.getByTestId('app-teach-step-text')).toHaveText([`Click at (${x}, ${y})`, 'Type a secret: ••••••', 'Press Return']);
+  await expect(dialog.getByTestId('app-teach-input')).toHaveCount(0);
+  await secret.uncheck();
   await expect(dialog.getByTestId('app-teach-step-text')).toHaveText([`Click at (${x}, ${y})`, `Type “${word}”`, 'Press Return']);
-  await expect(dialog.getByTestId('app-teach-draft')).toBeFocused();
-  // An input's name is refused where it is typed, with the focus there.
+  // The click shows where it was.
+  await expect(dialog.getByTestId('app-teach-step-picture')).toHaveCount(1);
+  await dialog.getByTestId('app-teach-about').fill('Name the fruit of the day.');
+  // An input's name is made of the person's words, and refused where it is typed when they hold no
+  // letter, with the focus there.
   const input = dialog.getByTestId('app-teach-input');
-  await input.fill('Word');
+  await input.fill('42');
   await dialog.getByTestId('app-teach-draft').click();
   await expect(input).toBeFocused();
-  await expect(dialog.getByRole('alert')).toContainText('An input name starts with a lowercase letter');
-  await input.fill('word');
+  await expect(dialog.getByRole('alert')).toContainText('Name it in words, with a letter first');
+  await input.fill('Word');
   await dialog.getByTestId('app-teach-draft').click();
 
   // The draft, in the Skills page's New skill dialog.
   await expect(page.locator('main h1')).toHaveText('Skills', { timeout: 30_000 });
   const edit = page.getByTestId('app-skills-edit-dialog');
-  await expect(edit.getByTestId('app-skills-edit-text')).toHaveText(`Salsa's model drafted this skill from what you did on ${target}. Read it as a colleague would, change what you need, and save it.`);
+  await expect(edit.getByTestId('app-skills-edit-text')).toHaveText(`Salsa's model drafted this skill from what you did on ${target}. Read it before you save it.`);
   await expect(edit.getByTestId('app-skills-edit-name')).toHaveValue(name);
-  await expect(edit.getByTestId('app-skills-edit-description')).toHaveValue(draft.description);
+  await expect(edit.getByTestId('app-skills-edit-description')).toHaveValue(description);
   await expect(edit.getByTestId('app-skills-edit-instructions')).toHaveValue(instructions);
   await expect(edit.getByTestId('app-skills-edit-inputs')).toHaveValue('word');
   await expect(edit.getByTestId('app-skills-edit-targets')).toHaveValue(target);
@@ -153,6 +178,7 @@ test('a person does a task once on a desktop, the model drafts a skill from it, 
   expect(texts).toContain(`Step 1: Clicked at (${x}, ${y}).`);
   expect(texts.find((t) => t?.startsWith('Step 2:'))).toContain(`Typed the input \`word\`: this time "${word}".`);
   expect(texts).toContain('Step 3: Pressed Return.');
+  expect(texts).toContain('What the person says of the task:\n<words>\nName the fruit of the day.\n</words>');
   expect(texts.at(-1)).toBe('Now write the skill with write_skill. Its inputs: word.');
   const screens = content.filter((b) => b.type === 'image').map((b) => b.source?.data);
   const size = await p.getByTestId('app-session-desktop').evaluate((e) => (e as unknown as { size: { width: number; height: number } }).size);
@@ -237,10 +263,321 @@ test('a draft the provider can not write says why and can be asked for again, an
   await dialog.getByTestId('app-teach-draft').click();
   await expect(dialog.getByTestId('app-teach-status')).toHaveText("No draft came: The model answered without writing a skill: I can't tell what you did. Draft it again, or discard it.", { timeout: 30_000 });
   await expect(dialog.getByTestId('app-teach-draft')).toBeFocused();
+  // The Windows key was a slip: left out, it isn't drafted from.
+  await dialog.getByTestId('app-teach-step-remove').nth(1).click();
+  await expect(dialog.getByTestId('app-teach-step-text')).toHaveText([`Click at (${x}, ${y})`]);
   await dialog.getByTestId('app-teach-draft').click();
   await expect(page.getByTestId('app-skills-edit-dialog').getByTestId('app-skills-edit-name')).toHaveValue(name, { timeout: 30_000 });
   await page.getByTestId('app-skills-cancel').click();
-  expect(vendorRequests(vendor).length).toBe(2);
+  const asked = vendorRequests(vendor).map((r) => JSON.stringify(r.body));
+  expect(asked.length).toBe(2);
+  expect(asked[0]).toContain('Pressed super');
+  expect(asked[1]).not.toContain('Pressed super');
+});
+
+test('a password typed in short parts, with an arrow key between them, is a secret in each part @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { p, x, y, typed } = await openDesktop(page);
+  const at = await teach(p, x, y);
+  await page.mouse.click(at.x, at.y);
+  // Neither part is long enough to be judged alone.
+  await page.keyboard.type('ab');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('cd');
+  await page.keyboard.press('Enter');
+  await expect.poll(typed, { timeout: 15_000 }).toBe('abcd\n');
+  await p.getByTestId('app-teach-stop').click();
+  const dialog = page.getByTestId('app-teach-dialog');
+  await expect(dialog.getByTestId('app-teach-step-text')).toHaveText([`Click at (${x}, ${y})`, 'Type a secret: ••••••', 'Press Left', 'Type a secret: ••••••', 'Press Return']);
+  // The screen showed neither: there is nothing to warn of.
+  await expect(dialog.getByTestId('app-teach-seen')).toHaveCount(0);
+});
+
+test('a PIN of three digits is a secret over a lossy rdp picture, where the screen shows nothing of it or stars, and what it shows is none @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  const desk = await rdpDesktopFor(env('SALSA_E2E_STATE'), ['--codec', 'progressive']);
+  desktops.push(desk);
+  await page.goto(appUrl(`targets/${desk.target}`));
+  const p = panel(page, desk.target);
+  await panelOpen(p, 30_000);
+  await panelDrawn(p);
+  // The testenv's xterm is at (200, 100): each line's answer, once the prompt shows and once it is typed.
+  const shot = async () => (await desktopRgb(page))?.rgb;
+  const line = async (text: string) => {
+    const before = await shot();
+    await page.keyboard.type(text);
+    await expect.poll(async () => (await shot()) === before, { timeout: 15_000 }).toBe(false);
+    await page.keyboard.press('Enter');
+    let last = await shot();
+    await expect
+      .poll(async () => {
+        await page.waitForTimeout(300);
+        const now = await shot();
+        const same = now === last;
+        last = now;
+        return same;
+      })
+      .toBe(true);
+  };
+  const point = await panelPoint(p, 200, 100);
+  await page.mouse.click(point.x, point.y);
+  await line(`stars() { while read -rsn1 c && [ "$c" ]; do printf '*'; done; }`);
+  await line('clear; read -rsp "PIN: "; read -rp " Floor: "; printf "PIN again: "; stars');
+  await teach(p, 200, 100);
+  await desktopInput(page).focus();
+  for (const typed of ['739', '204', '739']) {
+    const before = await shot();
+    await page.keyboard.type(typed, { delay: 80 });
+    if (typed === '204') await expect.poll(async () => (await shot()) === before, { timeout: 15_000 }).toBe(false);
+    await page.waitForTimeout(1000);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(1000);
+  }
+  await p.getByTestId('app-teach-stop').click();
+  const dialog = page.getByTestId('app-teach-dialog');
+  await expect(dialog.getByTestId('app-teach-step-text')).toHaveText(['Type a secret: ••••••', 'Press Return', 'Type a secret: ••••••', 'Press Return', 'Type a secret: ••••••', 'Press Return']);
+  // Of the three, the screen showed the floor alone.
+  await expect(dialog.getByTestId('app-teach-seen-step')).toHaveText(['Step 3: ••••••']);
+});
+
+/** Holds each look back for `ms` on its way to the display worker; `window.seen` counts them, and says which canvas is shown. */
+async function delayLooks(page: Page, ms: number): Promise<void> {
+  await page.addInitScript((ms) => {
+    const seen = { delayed: 0, gl: null as boolean | null };
+    Object.assign(window, { seen });
+    const post = Worker.prototype.postMessage;
+    const heard = new WeakSet<Worker>();
+    Worker.prototype.postMessage = function (this: Worker, ...args: [unknown, never]) {
+      if (!heard.has(this)) {
+        heard.add(this);
+        this.addEventListener('message', ({ data }) => {
+          if (data?.type === 'egress') seen.gl = data.gl;
+        });
+      }
+      if ((args[0] as { type?: string } | null)?.type !== 'look' || ms === 0) return post.apply(this, args);
+      seen.delayed++;
+      setTimeout(() => post.apply(this, args), ms);
+    };
+  }, ms);
+}
+
+/** Every look reaches the display worker this long after it was asked for, as behind other work. */
+const LATE = 900;
+
+// Each egress has a canvas of its own.
+for (const egress of ['v', 'passthrough'] as const) {
+  test(`a screen read late is judged as it was when the person acted: the dialog says it showed the word, and not what it hid, over ${egress} @app`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await delayLooks(page, LATE);
+    const desk = await rdpDesktopFor(env('SALSA_E2E_STATE'));
+    desktops.push(desk);
+    await page.goto(`${appUrl(`targets/${desk.target}`)}?egress=${egress}`);
+    const p = panel(page, desk.target);
+    await panelOpen(p, 30_000);
+    await panelDrawn(p);
+    const point = await panelPoint(p, 200, 100);
+    await page.mouse.click(point.x, point.y);
+    // Nothing is drawn for a while after the word's Enter; after the password's, a line of words at once.
+    await page.keyboard.type('clear; read -rp "Service: "; sleep 3; read -rsp "Password: "; echo "Welcome back, alice"');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(1000);
+    await teach(p, 200, 100);
+    await desktopInput(page).focus();
+    // Drawn before the look at its first key is read, which would have it as there before the typing.
+    const before = (await desktopRgb(page))?.rgb;
+    await page.keyboard.type('ledger');
+    await expect.poll(async () => (await desktopRgb(page))?.rgb === before, { timeout: LATE, intervals: [20] }).toBe(false);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(4000);
+    // The line after it is drawn before the look at its Enter is read, which would have it as what was typed.
+    await page.keyboard.type('hunter2x');
+    await page.waitForTimeout(LATE + 300);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(LATE + 300);
+    expect(await page.evaluate(() => (window as unknown as { seen: object }).seen)).toEqual({ delayed: 4, gl: egress === 'passthrough' });
+    await p.getByTestId('app-teach-stop').click();
+    const dialog = page.getByTestId('app-teach-dialog');
+    await expect(dialog.getByTestId('app-teach-step-text')).toHaveText(['Type a secret: ••••••', 'Press Return', 'Type a secret: ••••••', 'Press Return'], { timeout: 15_000 });
+    await expect(dialog.getByTestId('app-teach-seen-step')).toHaveText(['Step 1: l••••••']);
+  });
+
+  for (const late of [0, LATE]) {
+    test(`a password is sent and kept nowhere, though the user name was drawn while it was typed, over ${egress}, looks ${late} ms late @app`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await delayLooks(page, late);
+      const state = env('SALSA_E2E_STATE');
+      const desk = await rdpDesktopFor(state);
+      desktops.push(desk);
+      const suffix = randomBytes(4).toString('hex');
+      const [user, password] = [`alice.${suffix.slice(0, 5)}`, `pw-${suffix}x`];
+      const name = `e2e-taught-${suffix}`;
+      skills.push(name);
+      const vendor = await startVendor(['tool', 'write_skill', JSON.stringify({ name, description: 'Signs in', instructions: '1. Ask the person to sign in.', inputs: [] })]);
+      vendors.push(vendor);
+      const provider = providerName();
+      providers.push(provider);
+      await setUpProvider(page, provider, vendor);
+      await onlyRunsOn(page, new Set([desk.target]), new Set([provider]));
+      const sent: string[] = [];
+      page.on('request', (r) => sent.push(`${r.url()} ${r.postData() ?? ''}`));
+      await page.goto(`${appUrl(`targets/${desk.target}`)}?egress=${egress}`);
+      const p = panel(page, desk.target);
+      await panelOpen(p, 30_000);
+      await panelDrawn(p);
+      const point = await panelPoint(p, 200, 100);
+      await page.mouse.click(point.x, point.y);
+      // As a slow sign-in page: it shows the user name once some of the password is typed, and nothing of that.
+      await page.keyboard.type('clear; read -rsp "User: " u; printf "\\nPassword: "; read -rsn3 a; printf "%s" "$u"; read -rs b; echo');
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(1000);
+      await teach(p, 200, 100);
+      await desktopInput(page).focus();
+      for (const typed of [user, password]) {
+        await page.keyboard.type(typed, { delay: 40 });
+        await page.waitForTimeout(late + 500);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(late + 500);
+      }
+      expect(await page.evaluate(() => (window as unknown as { seen: { gl: boolean } }).seen.gl)).toBe(egress === 'passthrough');
+      await p.getByTestId('app-teach-stop').click();
+      const dialog = page.getByTestId('app-teach-dialog');
+      const texts = dialog.getByTestId('app-teach-step-text');
+      await expect(texts).toHaveText(['Type a secret: ••••••', 'Press Return', 'Type a secret: ••••••', 'Press Return'], { timeout: 15_000 });
+      // The screens fooled it, which is what this is about: it takes the password for shown.
+      await expect(dialog.getByTestId('app-teach-seen-step')).toHaveText(['Step 3: p••••••']);
+      await expect(dialog).not.toContainText(password);
+      // The person unticks the user name alone.
+      await dialog.getByTestId('app-teach-secret').first().press('Space');
+      await expect(texts).toHaveText([`Type “${user}”`, 'Press Return', 'Type a secret: ••••••', 'Press Return']);
+      await dialog.getByTestId('app-teach-draft').click();
+      const edit = page.getByTestId('app-skills-edit-dialog');
+      await expect(edit.getByTestId('app-skills-edit-name')).toHaveValue(name, { timeout: 30_000 });
+      await edit.getByTestId('app-skills-save').click();
+      await expect(page.getByTestId('app-skills-status')).toHaveText(`Created ${name}.`);
+
+      const drafts = sent.filter((r) => r.includes('/api/v1/skill-drafts'));
+      expect(drafts.length).toBe(1);
+      const { steps } = JSON.parse(drafts[0]!.slice(drafts[0]!.indexOf(' ') + 1)) as { steps: Record<string, unknown>[] };
+      expect(steps.map(({ screen: _, ...step }) => step)).toEqual([{ action: 'type', text: user }, { action: 'key', keys: 'Return' }, { action: 'type', secret: true }, { action: 'key', keys: 'Return' }]);
+      expect(sent.filter((r) => r.includes(password))).toEqual([]);
+      const model = JSON.stringify(vendorRequests(vendor).map((r) => r.body));
+      expect(model).toContain(user);
+      expect(model).not.toContain(password);
+      expect(JSON.stringify((await rest(page, 'GET', `/skills/${name}`)).body)).not.toContain(password);
+      expect(JSON.stringify(auditEntries(state))).not.toContain(password);
+      // Nor in any file of the server's, its store and its log of writes among them.
+      const files = readdirSync(state, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name));
+      expect(files.length).toBeGreaterThan(3);
+      const holds = (file: string) => {
+        try {
+          return readFileSync(file).includes(password);
+        } catch (e) {
+          // One that came and went meanwhile.
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+          throw e;
+        }
+      };
+      expect(files.filter(holds)).toEqual([]);
+    });
+  }
+}
+
+test('a password the screen showed stays a secret until the person unticks what it showed, in one press that lists it, and one press takes that back @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  const desk = await rdpDesktopFor(env('SALSA_E2E_STATE'));
+  desktops.push(desk);
+  await page.goto(appUrl(`targets/${desk.target}`));
+  const p = panel(page, desk.target);
+  await panelOpen(p, 30_000);
+  await panelDrawn(p);
+  const point = await panelPoint(p, 200, 100);
+  await page.mouse.click(point.x, point.y);
+  await page.keyboard.type('clear; read -rp "User: "; read -rsp "PIN: "; read -rp " Password: "');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(1000);
+  await teach(p, 200, 100);
+  await desktopInput(page).focus();
+  // The password is an ordinary word, where all can read it; the PIN is hidden. The list tells the
+  // user name and the password apart by nothing, their length neither.
+  for (const typed of ['sam.example', '739204', 'sunshine']) {
+    await page.keyboard.type(typed, { delay: 40 });
+    await page.waitForTimeout(1000);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+  }
+  await p.getByTestId('app-teach-stop').click();
+  const dialog = page.getByTestId('app-teach-dialog');
+  const typed = dialog.getByTestId('app-teach-step-text').filter({ hasText: /^Type/ });
+  const secret = 'Type a secret: ••••••';
+  const [seen, list, press] = [dialog.getByTestId('app-teach-seen'), dialog.getByTestId('app-teach-seen-step'), dialog.getByTestId('app-teach-seen-untick')];
+  await expect(typed).toHaveText([secret, secret, secret]);
+  await expect(seen).toContainText('A password that was on the screen may be among them');
+  await expect(list).toHaveText(['Step 1: s••••••', 'Step 5: s••••••']);
+  await expect(press).toHaveText('No secrets: untick these 2');
+  // It is what the person comes to first, and not its button: a Return or a Space more, meant for
+  // the desktop, unticks nothing.
+  await expect(seen).toBeFocused();
+  await expect(seen).toBeInViewport();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await expect(typed).toHaveText([secret, secret, secret]);
+  await expect(seen).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(press).toBeFocused();
+  await expect(dialog).not.toContainText('sunshine');
+  // The press unticks those two alone, and says what they are.
+  await press.press('Enter');
+  await expect(typed).toHaveText(['Type “sam.example”', secret, 'Type “sunshine”']);
+  await expect(list).toHaveText(['Step 1: sam.example', 'Step 5: sunshine']);
+  await expect(press).toHaveText('Make these 2 Secret again');
+  await expect(press).toBeFocused();
+  await press.press('Enter');
+  await expect(typed).toHaveText([secret, secret, secret]);
+  await expect(dialog).not.toContainText('sunshine');
+  // Unticked, the one that is a password is ticked by itself: it alone is in the list again.
+  await press.press('Enter');
+  await dialog.getByTestId('app-teach-secret').last().check();
+  await expect(typed).toHaveText(['Type “sam.example”', secret, secret]);
+  await expect(list).toHaveText(['Step 5: s••••••']);
+});
+
+test('ten typed values are unticked from the keyboard one after the other, each shown as it is, and none before @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { p, x, y } = await openDesktop(page);
+  const at = await teach(p, x, y);
+  await page.mouse.click(at.x, at.y);
+  const words = Array.from({ length: 10 }, (_, i) => `word${i}`);
+  for (const word of words) {
+    await page.keyboard.type(word);
+    await page.keyboard.press('Tab');
+  }
+  await p.getByTestId('app-teach-stop').click();
+  const dialog = page.getByTestId('app-teach-dialog');
+  const typed = dialog.getByTestId('app-teach-step-text').filter({ hasText: /^Type/ });
+  await expect(typed).toHaveText(words.map(() => 'Type a secret: ••••••'));
+  await expect(dialog).toContainText('Everything you typed starts as Secret and isn’t sent: untick what the skill should know');
+  const secret = dialog.getByTestId('app-teach-secret');
+  await secret.first().focus();
+  for (const [i] of words.entries()) {
+    await expect(secret.nth(i)).toBeFocused();
+    // The fourth stays one.
+    if (i !== 3) await page.keyboard.press('Space');
+    await expect(typed).toHaveText(words.map((word, k) => (k <= i && k !== 3 ? `Type “${word}”` : 'Type a secret: ••••••')));
+    await page.keyboard.press('ArrowDown');
+  }
+  await expect(secret.last()).toBeFocused();
+  // And back, to tick one again.
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Space');
+  await expect(typed.nth(8)).toHaveText('Type a secret: ••••••');
+  // Another demonstration starts with all of it secret again, though its steps have the same numbers.
+  await dialog.getByTestId('app-teach-discard').click();
+  const again = await teach(p, x, y);
+  await page.mouse.click(again.x, again.y);
+  await page.keyboard.type('another');
+  await p.getByTestId('app-teach-stop').click();
+  await expect(typed).toHaveText(['Type a secret: ••••••']);
 });
 
 test('on an rdp desktop in physical mode what the person types is steps, and Escape gives the desktop the keyboard @app', async ({ page }) => {
@@ -261,7 +598,10 @@ test('on an rdp desktop in physical mode what the person types is steps, and Esc
   const file = `taught-${randomBytes(3).toString('hex')}.txt`;
   const line = `echo rdp > ${file}`;
   // As a person types it on a US keyboard: Shift held for `>` (Playwright's `type` holds none).
+  // The screen shows some of it before Return: typing it never showed would not be said to show.
+  const blank = (await desktopRgb(page))?.rgb;
   await typeKeys(page, line);
+  await expect.poll(async () => (await desktopRgb(page))?.rgb === blank, { timeout: 15_000 }).toBe(false);
   await page.keyboard.press('Enter');
   await fileHolds(desk.vnc, file, 'rdp', 15_000);
   await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 3 steps so far. Do the task, then Stop.');
@@ -271,8 +611,114 @@ test('on an rdp desktop in physical mode what the person types is steps, and Esc
   await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 4 steps so far. Do the task, then Stop.');
   await p.getByTestId('app-teach-stop').click();
   const dialog = page.getByTestId('app-teach-dialog');
-  await expect(dialog.getByTestId('app-teach-step-text')).toHaveText(['Click at (200, 100)', `Type “${line}”`, 'Press Return', 'Press super']);
+  const texts = dialog.getByTestId('app-teach-step-text');
+  await expect(texts).toHaveText(['Click at (200, 100)', 'Type a secret: ••••••', 'Press Return', 'Press super']);
+  await dialog.getByTestId('app-teach-secret').uncheck();
+  await expect(texts).toHaveText(['Click at (200, 100)', `Type “${line}”`, 'Press Return', 'Press super']);
+  // Marked a secret, what the screen showed is covered on the screens sent: the dialog shows them,
+  // and says that some of it may be left.
+  await dialog.getByTestId('app-teach-screens').locator('summary').click();
+  const screens = dialog.getByTestId('app-teach-screens').getByRole('img');
+  // How much of the last screen is a cover's grey: from the prompt to the terminal's edge, or none.
+  const covered = () =>
+    screens.last().evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const canvas = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+      const on = canvas.getContext('2d')!;
+      on.drawImage(img, 0, 0);
+      const { data } = on.getImageData(0, 0, canvas.width, canvas.height);
+      let grey = 0;
+      for (let i = 0; i < data.length; i += 4) grey += +(data[i] === 0x77 && data[i + 1] === 0x77 && data[i + 2] === 0x77);
+      return grey;
+    });
+  expect(await covered()).toBe(0);
+  await expect(dialog.getByTestId('app-teach-seen')).toHaveCount(0);
+  await dialog.getByTestId('app-teach-secret').check();
+  await expect(dialog.getByTestId('app-teach-seen-step')).toHaveCount(1);
+  await expect(dialog.getByTestId('app-teach-seen-step')).toContainText('Step 2: ');
+  await expect.poll(covered).toBeGreaterThan(line.length * 6 * 10);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(desktopInput(page)).toBeFocused();
+});
+
+test('a screen goes to the model only once the secret in it was looked for, and covered whole where it could not be @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  const desk = await rdpDesktopFor(env('SALSA_E2E_STATE'));
+  desktops.push(desk);
+  const vendor = await startVendor(['chat', 'Unused.']);
+  vendors.push(vendor);
+  const provider = providerName();
+  providers.push(provider);
+  await setUpProvider(page, provider, vendor);
+  await onlyRunsOn(page, new Set([desk.target]), new Set([provider]));
+  // What the app would have sent: its last screen, as how much of it a cover's grey fills.
+  const ends: string[] = [];
+  await page.route('**/api/v1/skill-drafts', async (route) => {
+    ends.push(route.request().postDataJSON().end);
+    await route.fulfill({ json: { draft: null, trouble: 'Not now.' } });
+  });
+  const covered = () =>
+    page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+      const on = canvas.getContext('2d')!;
+      on.drawImage(image, 0, 0);
+      const { data } = on.getImageData(0, 0, canvas.width, canvas.height);
+      let grey = 0;
+      for (let i = 0; i < data.length; i += 4) grey += +(data[i] === 0x77 && data[i + 1] === 0x77 && data[i + 2] === 0x77);
+      return (grey * 4) / data.length;
+    }, ends.at(-1)!);
+  await page.goto(appUrl(`targets/${desk.target}`));
+  const p = panel(page, desk.target);
+  await panelOpen(p, 30_000);
+  await panelDrawn(p);
+  // Two lines in the testenv's xterm, each shown before its Return.
+  const at = await teach(p, 200, 100);
+  await page.mouse.click(at.x, at.y);
+  for (const line of ['echo first-value', 'echo other-words']) {
+    const before = (await desktopRgb(page))?.rgb;
+    await typeKeys(page, line);
+    await expect.poll(async () => (await desktopRgb(page))?.rgb === before, { timeout: 15_000 }).toBe(false);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+  }
+  // The look for the first is held until it is let go; the look for the second finds no answer.
+  await p.locator('salsa-desktop').evaluate((element) => {
+    const session = (element as HTMLElement & { session: { covers(fields: readonly number[] | null): Promise<unknown[]> } }).session;
+    const covers = session.covers.bind(session);
+    const go = new Promise<void>((resolve) => Object.assign(window, { lookNow: resolve }));
+    let asks = 0;
+    session.covers = async (fields) => {
+      if (fields === null || fields.length === 0) return covers(fields);
+      if (++asks > 1) return [];
+      await go;
+      return covers(fields);
+    };
+  });
+  await p.getByTestId('app-teach-stop').click();
+  // Stop waits for no look, and asks for none of what the screen showed: that is for a Draft.
+  const dialog = page.getByTestId('app-teach-dialog');
+  await expect(dialog.getByTestId('app-teach-step-text')).toHaveText(['Click at (200, 100)', 'Type a secret: ••••••', 'Press Return', 'Type a secret: ••••••', 'Press Return']);
+  await expect(dialog.getByTestId('app-teach-seen')).toContainText('Salsa covers them where you typed them');
+  await expect(dialog.getByTestId('app-teach-seen-step')).toHaveText([/^Step 2: /, 'Step 4: e••••••']);
+  await dialog.getByTestId('app-teach-secret').nth(1).uncheck();
+  await expect(dialog.getByTestId('app-teach-step-text').nth(3)).toHaveText('Type “echo other-words”');
+  const draft = dialog.getByTestId('app-teach-draft');
+  await draft.click();
+  await page.waitForTimeout(1000);
+  expect(ends).toEqual([]);
+  await page.evaluate(() => (window as unknown as { lookNow: () => void }).lookNow());
+  await expect.poll(() => ends.length, { timeout: 15_000 }).toBe(1);
+  // The line, and no more than some of the screen.
+  expect(await covered()).toBeGreaterThan(0.001);
+  expect(await covered()).toBeLessThan(0.5);
+  await expect(dialog.getByTestId('app-teach-status')).toContainText('Not now.');
+  await dialog.getByTestId('app-teach-secret').nth(1).check();
+  await draft.click();
+  await expect.poll(() => ends.length, { timeout: 15_000 }).toBe(2);
+  expect(await covered()).toBe(1);
 });

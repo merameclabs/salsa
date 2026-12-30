@@ -16,11 +16,11 @@
 // a provider). On home, a person with no target sees no task box at all: the targets' own empty
 // state says it there.
 
-import type { ProviderList, Run, Skill, Target } from '@salsa/api';
+import { ApiError, type ProviderList, type Run, type Skill, type Target } from '@salsa/api';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { askOnClick } from '../admin/ask.ts';
-import { api, fieldErrors, isCode, messageOf, signedOut } from '../api.ts';
+import { api, fieldErrors, isCode, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Field, TextArea } from '../ds/field.tsx';
 import { Select } from '../ds/select.tsx';
@@ -31,19 +31,28 @@ import { Loading } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { sentence, tooLong } from '../workspace/agent-model.ts';
 import { refresh } from '../confirms/waiting.ts';
+import { startedInstead } from './once.ts';
+import { type Refusal, type StartForm, awaitStart, doubt, draftOf, keep, sayRefused, showForm, start as startOnce } from './draft.ts';
 import { type ChoicesRead, readChoices, takeEarlyChoices, usableTargets } from './choices.ts';
 import { MicrophoneButton } from './microphone.tsx';
 import { newTask } from './new-task.ts';
 import { TargetPicker, TargetsPicker } from './target-picker.tsx';
+import { takeStart } from '../skills/handoff.ts';
 import { inputErrorsNow, inputFaults, lostTargets, runRequest } from '../skills/model.ts';
+
+/** The person's target when they have one alone, else ''. */
+function onlyTarget(read: ChoicesRead | undefined): string {
+  return read?.targets.length === 1 && !read.more ? (read.targets[0]?.name ?? '') : '';
+}
 
 /** A skill's key among the reads of its targets: its name and version. */
 const keyOf = (k: Skill) => `${k.name}@${k.version}`;
 
 type Choices = { readonly state: 'loading' } | ({ readonly state: 'ready' } & ChoicesRead);
 
-/** What the form says: a sentence, or the run it started, which links to its agent panel. */
-type Said = string | { readonly started: Run };
+/** What the form says: a sentence, or the run it started, or that an earlier Start began, which link
+ * to its agent panel. */
+type Said = string | { readonly started: Run } | { readonly why: string; readonly run: string; readonly target: string };
 
 type RunErrors = { readonly target?: string; readonly also?: string; readonly task?: string; readonly skill?: string; readonly inputs?: Readonly<Record<string, string>> };
 
@@ -56,6 +65,21 @@ function firstWrong(errors: RunErrors, inputs: readonly string[]): string | null
   if (input !== undefined) return `app-runs-new-input-${input}`;
   if (errors.task !== undefined) return 'app-runs-new-task';
   return null;
+}
+
+/** Why a Start brought no run, in a sentence: the server's own words when the request is at fault.
+ * With no answer of the server's own to it, or to the same Start before (the connection broke, a
+ * proxy gave up, or it failed on the way), the run may have started: started again, it is that run,
+ * unless the server is from before keys. */
+function refusal(e: unknown): Refusal {
+  const left = doubt();
+  if (left !== 'none') return { why: t(left === 'safe' ? 'runs.unsure' : 'runs.unsure.unsafe'), unsure: true };
+  const run = startedInstead(e);
+  if (run !== null) return { why: t('runs.kept.other'), unsure: true, run };
+  if (!(e instanceof ApiError)) return { why: messageOf(e), unsure: false };
+  if (e.status === 413) return { why: t('agent.text.large'), unsure: false };
+  const detail = e.errors?.[0]?.detail ?? (e.status === 400 ? e.detail : '');
+  return { why: detail.trim() === '' ? messageOf(e) : sentence(detail), unsure: false };
 }
 
 export interface NewRunProps {
@@ -74,32 +98,35 @@ export interface NewRunProps {
  * person's targets (it names only others', or one that is gone) is never left chosen with nothing
  * to choose under Target: None is chosen, and Skill says why. */
 export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps) {
-  const { user, signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const admin = user.state === 'ready' && user.me.admin;
   // Home's box takes the reads asked as the page started on home (runs/choices.ts): with their
   // answer there already, its first picture is the form or what it says instead, not Loading.
   const [early] = useState(() => (place === 'home' ? takeEarlyChoices() : null));
   const [choices, setChoices] = useState<Choices>(() => (early?.value === undefined ? { state: 'loading' } : { state: 'ready', ...early.value }));
-  const [target, setTarget] = useState('');
+  // What they typed here or on the other page and didn't start (runs/draft.ts).
+  const [had] = useState(() => draftOf(user.state === 'ready' ? user.me.id : ''));
+  // A person's only target needs no choosing.
+  const [target, setTarget] = useState(() => had.draft.target || onlyTarget(early?.value));
   // The run's other targets, in the list's order.
-  const [also, setAlso] = useState<string[]>([]);
+  const [also, setAlso] = useState<readonly string[]>(had.draft.also);
   // A name left in Also on's field, not added: Start refuses it there rather than go without it.
   const [alsoTyped, setAlsoTyped] = useState('');
-  const [provider, setProvider] = useState(() => early?.value?.providers[0]?.name ?? '');
-  const [task, setTask] = useState('');
+  const [provider, setProvider] = useState(() => had.draft.provider || (early?.value?.providers[0]?.name ?? ''));
+  const [task, setTask] = useState(had.draft.task);
   // Why the microphone brought no words, said under the task.
   const [heard, setHeard] = useState<string | null>(null);
   // The skill it starts from, by name ('' for none), and its inputs as typed.
-  const [skillName, setSkillName] = useState('');
+  const [skillName, setSkillName] = useState(had.draft.skill);
   // The targets of a skill that names some that the person may use (as read when it was chosen),
   // by the skill's name and version.
   const [allowed, setAllowed] = useState<{ readonly key: string; readonly targets: readonly Target[] } | null>(null);
   const chosen = useRef('');
   chosen.current = skillName;
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const [values, setValues] = useState(had.draft.values);
   const [errors, setErrors] = useState<RunErrors>({});
-  const [status, setStatus] = useState<Said>('');
-  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Said>(had.why);
+  const [busy, setBusy] = useState(had.starting);
   // The field to move the focus to once it is shown (one the skill read again gained).
   const [focusNext, setFocusNext] = useState<string | null>(null);
   const skillsAsked = useRef(0);
@@ -111,8 +138,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
   const back = useRef(() => {});
 
   const failed = (e: unknown) => {
-    if (signedOut(e)) onSignedOut();
-    else setStatus(messageOf(e));
+    setStatus(messageOf(e));
   };
 
   // Asked as the form is placed, not after its first frame, unless they were
@@ -124,7 +150,8 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
         (read) => {
           if (!live) return;
           setChoices({ state: 'ready', ...read });
-          setProvider(read.providers[0]?.name ?? '');
+          setProvider((was) => (read.providers.some((p) => p.name === was) ? was : (read.providers[0]?.name ?? '')));
+          setTarget((was) => was || onlyTarget(read));
         },
         (e: unknown) => live && failed(e),
       );
@@ -251,10 +278,9 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
         setChoices((was) => (was.state === 'ready' ? { ...was, skills: l.items } : was));
         then(l.items);
       },
-      (e: unknown) => {
+      () => {
         if (seq !== skillsAsked.current) return;
-        if (signedOut(e)) onSignedOut();
-        else then(null);
+        then(null);
       },
     );
   };
@@ -305,7 +331,9 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
     }
   };
 
-  const choose = (value: string) => {
+  /** Chooses the skill `value` names, or None (''); `started`: from its Start a task, which has its
+   * one target chosen too (never in the form, where the person may be choosing one meanwhile). */
+  const choose = (value: string, started = false) => {
     setSkillName(value);
     setValues({});
     setErrors({});
@@ -327,10 +355,33 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
       readAllowed(now, (usable) => {
         const why = unusable(now, usable);
         if (why !== null) gone(value, skills, why);
-        else narrow(usable);
+        else {
+          narrow(usable);
+          if (started && usable?.length === 1) setTarget(usable[0]!.name);
+        }
       });
     });
   };
+
+  // The skill of what was being written, read again as when it was chosen: its inputs stay.
+  useEffect(() => {
+    if (choices.state !== 'ready' || had.draft.skill === '' || chosen.current !== had.draft.skill) return;
+    choose(had.draft.skill);
+    setValues(had.draft.values);
+    setStatus(had.why);
+  }, [choices.state]);
+
+  // A skill's Start a task (the Skills page) chooses it here.
+  useEffect(() => {
+    if (place !== 'runs' || choices.state !== 'ready') return;
+    const name = takeStart();
+    if (name === null) return;
+    chosen.current = name;
+    // Another task than the one that was being written.
+    setTask('');
+    choose(name, true);
+    setFocusNext('app-runs-new-skill');
+  }, [choices.state]);
 
   const start = () => {
     // What an earlier Start said (a run started, a skill changed meanwhile) isn't this one's.
@@ -363,84 +414,98 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
       return;
     }
     setBusy(true);
-    const others = also.filter((a) => a !== target);
     const where = others.length === 0 ? { target } : { targets: [target, ...others] };
-    const sent = skill;
-    const typed = values;
-    api.runCreate(runRequest(text, where, sent, typed, provider)).then(
-      (made) => {
-        // First, so that the run's arrival in the lists isn't announced as another's.
-        onStarted?.(made.id);
-        setBusy(false);
-        setTask('');
-        setValues({});
-        setAlso([]);
-        // The words link to its agent panel; the focus stays on Start, for another task.
-        setStatus({ started: made });
-        refresh();
-      },
-      (e: unknown) => {
-        setBusy(false);
-        const fields = fieldErrors(e);
-        const on = (name: string) => fields.find((f) => f.name === name)?.detail;
-        const targetError = on('/target') ?? on('/targets/0') ?? on('/targets');
-        const alsoError = fields.find((f) => /^\/targets\/[1-9]/.test(f.name))?.detail;
-        const taskError = on('/task') ?? on('/provider') ?? (isCode(e, 413) ? t('agent.text.large') : undefined);
-        const skillError = on('/skill') ?? on('/inputs');
-        // A provider removed meanwhile: the list as it is now, to choose another from.
-        if (on('/provider') !== undefined) readProviders();
-        // Each input's own error, by its name (`/inputs/NAME`).
-        const server = Object.fromEntries(fields.filter((f) => f.name.startsWith('/inputs/')).map((f) => [f.name.slice('/inputs/'.length), f.detail]));
-        const fieldsWrong: RunErrors = {
-          ...(targetError === undefined ? {} : { target: targetError }),
-          ...(alsoError === undefined ? {} : { also: alsoError }),
-          ...(taskError === undefined ? {} : { task: taskError }),
+    awaitStart(startOnce(runRequest(text, where, skill, values, provider), (request) => api.runCreate(request)), { skill, values, targets: [target, ...others] }, refusal);
+  };
+
+  // The answer to a Start: this form's, or one that the other page's form sent before it went.
+  const others = also.filter((a) => a !== target);
+  const says = useRef<HTMLParagraphElement>(null);
+  const answers: StartForm = {
+    started: (made) => {
+      // First, so that the run's arrival in the lists isn't announced as another's.
+      onStarted?.(made.id);
+      setBusy(false);
+      setTask('');
+      setValues({});
+      setAlso([]);
+      // The words link to its agent panel; the focus stays on Start, for another task.
+      setStatus({ started: made });
+      refresh();
+    },
+    refused: (e, { skill: sent, values: typed, targets }) => {
+      setBusy(false);
+      const fields = fieldErrors(e);
+      const on = (name: string) => fields.find((f) => f.name === name)?.detail;
+      const targetError = on('/target') ?? on('/targets/0') ?? on('/targets');
+      const alsoError = fields.find((f) => /^\/targets\/[1-9]/.test(f.name))?.detail;
+      const taskError = on('/task') ?? on('/provider') ?? (isCode(e, 413) ? t('agent.text.large') : undefined);
+      const skillError = on('/skill') ?? on('/inputs');
+      // A provider removed meanwhile: the list as it is now, to choose another from.
+      if (on('/provider') !== undefined) readProviders();
+      // Each input's own error, by its name (`/inputs/NAME`).
+      const server = Object.fromEntries(fields.filter((f) => f.name.startsWith('/inputs/')).map((f) => [f.name.slice('/inputs/'.length), f.detail]));
+      const fieldsWrong: RunErrors = {
+        ...(targetError === undefined ? {} : { target: targetError }),
+        ...(alsoError === undefined ? {} : { also: alsoError }),
+        ...(taskError === undefined ? {} : { task: taskError }),
+      };
+      /** The errors against `now`, the skill as the form shows it, the focus to the first. With
+       * `read` (the skill read again), an input it no longer has isn't said: it isn't sent again.
+       * `lost` are the run's targets that `now` no longer works on, which the form unchose:
+       * Target says so, whatever the server refused (an input, when it looked no further). */
+      const show = (now: Skill | null, read: boolean, lost: readonly string[]) => {
+        const placed = now === null ? { errors: {}, unplaced: Object.entries(server).map(([n, d]) => `${n}: ${d}`) } : inputErrorsNow(now, typed, server, (name) => t('runs.new.input.required', { name }));
+        const { also: _, ...rest } = fieldsWrong;
+        const shown: RunErrors = {
+          ...(now !== null && lost.length > 0 ? { ...rest, target: t('runs.new.target.lost', { name: now.name, targets: lost.join(', ') }) } : fieldsWrong),
+          ...(skillError === undefined || now !== null ? {} : { skill: skillError }),
+          ...(Object.keys(placed.errors).length > 0 ? { inputs: placed.errors } : {}),
         };
-        /** The errors against `now`, the skill as the form shows it, the focus to the first. With
-         * `read` (the skill read again), an input it no longer has isn't said: it isn't sent again.
-         * `lost` are the run's targets that `now` no longer works on, which the form unchose:
-         * Target says so, whatever the server refused (an input, when it looked no further). */
-        const show = (now: Skill | null, read: boolean, lost: readonly string[]) => {
-          const placed = now === null ? { errors: {}, unplaced: Object.entries(server).map(([n, d]) => `${n}: ${d}`) } : inputErrorsNow(now, typed, server, (name) => t('runs.new.input.required', { name }));
-          const { also: _, ...rest } = fieldsWrong;
-          const shown: RunErrors = {
-            ...(now !== null && lost.length > 0 ? { ...rest, target: t('runs.new.target.lost', { name: now.name, targets: lost.join(', ') }) } : fieldsWrong),
-            ...(skillError === undefined || now !== null ? {} : { skill: skillError }),
-            ...(Object.keys(placed.errors).length > 0 ? { inputs: placed.errors } : {}),
-          };
-          setErrors(shown);
-          const changed = now !== null && sent !== null && now.version !== sent.version;
-          const said = [...(changed ? [t('runs.new.skill.changed', { name: now.name, version: now.version })] : []), ...(read ? [] : placed.unplaced.map(sentence))];
-          if (said.length > 0) setStatus(said.join(' '));
-          setFocusNext(firstWrong(shown, now?.inputs ?? []));
-        };
-        if (fields.length > 0 && sent !== null) {
-          // A run from a skill refused: the skill may have changed or gone meanwhile.
-          readSkills((fresh) => {
-            if (chosen.current !== sent.name) return;
-            const now = fresh === null ? sent : (fresh.find((k) => k.name === sent.name) ?? null);
-            if (now === null) {
-              gone(sent.name, fresh ?? [], t('runs.new.skill.gone', { name: sent.name }));
+        setErrors(shown);
+        const changed = now !== null && sent !== null && now.version !== sent.version;
+        const said = [...(changed ? [t('runs.new.skill.changed', { name: now.name, version: now.version })] : []), ...(read ? [] : placed.unplaced.map(sentence))];
+        if (said.length > 0) setStatus(said.join(' '));
+        setFocusNext(firstWrong(shown, now?.inputs ?? []));
+      };
+      if (fields.length > 0 && sent !== null) {
+        // A run from a skill refused: the skill may have changed or gone meanwhile.
+        readSkills((fresh) => {
+          if (chosen.current !== sent.name) return;
+          const now = fresh === null ? sent : (fresh.find((k) => k.name === sent.name) ?? null);
+          if (now === null) {
+            gone(sent.name, fresh ?? [], t('runs.new.skill.gone', { name: sent.name }));
+            return;
+          }
+          readAllowed(now, (usable) => {
+            // Changed to targets the person has none of: there is nothing left to choose.
+            const why = unusable(now, usable);
+            if (why !== null) {
+              gone(sent.name, fresh ?? [now], why);
               return;
             }
-            readAllowed(now, (usable) => {
-              // Changed to targets the person has none of: there is nothing left to choose.
-              const why = unusable(now, usable);
-              if (why !== null) {
-                gone(sent.name, fresh ?? [now], why);
-                return;
-              }
-              narrow(usable);
-              show(now, fresh !== null, usable === null ? [] : lostTargets(now, usable, [target, ...others]));
-            });
+            narrow(usable);
+            show(now, fresh !== null, usable === null ? [] : lostTargets(now, usable, targets));
           });
-        } else if (fields.length > 0 || isCode(e, 413)) show(null, false, []);
-        // No field's fault (the most runs one person may have going): the server's own reason.
-        else if (isCode(e, 400) && e.detail.trim() !== '') setStatus(sentence(e.detail));
-        else failed(e);
-      },
-    );
+        });
+      } else if (fields.length > 0 || isCode(e, 413)) show(null, false, []);
+      // No field's fault (the most runs one person may have going): the server's own reason.
+      else {
+        const said = refusal(e);
+        setStatus(said.run === undefined ? said.why : { why: said.why, run: said.run, target: targets[0]! });
+        // The lists beside it show the run, if it started.
+        if (said.unsure) refresh();
+        // Beside a form out of the window nobody reads it: over the page too.
+        const at = says.current?.getBoundingClientRect();
+        if (at === undefined || at.bottom <= 0 || at.top >= innerHeight) sayRefused(said);
+      }
+    },
   };
+  useLayoutEffect(() => {
+    showForm(answers);
+    keep({ target, also, provider, skill: skillName, values, task });
+  });
+  useLayoutEffect(() => () => showForm(null), []);
 
   const home = place === 'home';
   const none = choices.state === 'ready' && choices.targets.length === 0;
@@ -450,9 +515,16 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
     <section id="app-runs-new" class={`inbox-section runs-new${home ? ' home-task' : ''}`} data-testid="app-runs-new" aria-labelledby="app-runs-new-heading">
       <h2 id="app-runs-new-heading">{t(home ? 'home.task.title' : 'runs.new.title')}</h2>
       {!home && <p class="view-text">{t('runs.new.text')}</p>}
-      <p role="status" class="admin-status" data-testid="app-runs-new-status">
+      <p ref={says} role="status" class="admin-status" data-testid="app-runs-new-status">
         {typeof status === 'string' ? (
           status
+        ) : 'why' in status ? (
+          <>
+            {status.why}{' '}
+            <a href={href({ view: 'session', target: status.target, focus: 'agent', run: status.run })} data-testid="app-runs-new-earlier">
+              {t('runs.kept.look')}
+            </a>
+          </>
         ) : (
           <>
             <a href={href({ view: 'session', target: status.started.target, focus: 'agent', run: status.started.id })} data-testid="app-runs-new-started">
@@ -482,6 +554,13 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
               {t('runs.new.add-provider')}
             </a>
           )}
+        </p>
+      )}
+      {choices.state === 'ready' && choices.providers.length === 0 && (
+        <p>
+          <a href={href({ view: 'mine' })} data-testid="app-runs-new-own-agent">
+            {t('runs.new.own-agent')}
+          </a>
         </p>
       )}
       {choices.state === 'ready' && choices.providers.length > 0 && choices.targets.length > 0 && (

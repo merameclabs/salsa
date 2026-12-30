@@ -9,7 +9,7 @@
 #   - decisions at the edge: the built-in's matrix, REST, the audit's hash, a policy set live,
 #     failing closed, service principals, the principal's attributes, the caps;
 #   - confirming through MRTR: URL and form elicitation, requestState's checks, waits, declines;
-#   - approval_required, wait_event and the approvals API;
+#   - approval_required, wait_event and the approvals API, for a client of an older MCP too;
 #   - how fast decided calls run, and how fast a confirmed one resumes.
 # shellcheck source=../../tools/checks/gatelib.sh
 source "$REPO_ROOT/tools/checks/gatelib.sh"
@@ -24,7 +24,7 @@ export SALSA_DEV_BIN="$REPO_ROOT/target/release/salsa-dev"
 check tests.required -- bash "$C0/require-rust-tests.sh" policy_files_are_checked \
   policy_matrix_decides_by_class_tag_and_principal store_holds_policies_and_tags \
   calls_map_to_actions_and_are_decided approvals_bind_wait_and_expire request_state_is_sealed_and_bound \
-  mcp_confirms_through_elicitation approvals_api_follows_the_rules \
+  mcp_confirms_through_elicitation a_link_declined_at_once_is_no_ones_answer approvals_api_follows_the_rules \
   store_creates_and_migrates_schema principals_store_and_roles oauth_store_holds_clients_grants_and_refresh_tokens \
   audit_entries_chain_and_verify store_holds_connector_tokens_and_job_owners every_route_denies_unauthenticated_access \
   request_checks_follow_sec_fetch_site mcp_tool_definitions_follow_the_rules
@@ -36,6 +36,7 @@ check policy.cli --timeout 300 -- bash "$C/policy.sh"
 check policy.edge --timeout 600 -- bash "$C/decide.sh"
 check confirm.mrtr --timeout 600 -- bash "$C/confirm.sh"
 check confirm.page --timeout 600 -- bash "$C/approvals.sh"
+check confirm.older --timeout 300 -- bash "$C/older.sh"
 
 # The bench's steps, a few of each and untimed, before a merge: the measure below runs on main
 # alone, so this is what tells a change that breaks what the bench reads.

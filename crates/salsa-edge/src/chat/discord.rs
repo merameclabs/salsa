@@ -14,8 +14,10 @@
 //!   registers the command (`PUT /applications/{id}/commands`) the first time a person asks for a
 //!   code. The link keeps their id, name and that direct-message channel.
 //! - **Notified there:** an embed with the note's heading and words (Markdown escaped), what is held
-//!   in a code block, and Confirm, Decline (whose `custom_id`s name the confirmation) and Open in
-//!   Salsa buttons. No message mentions anyone (`allowed_mentions` empty).
+//!   in a code block, and Confirm, Decline (whose `custom_id`s name the confirmation), Open in
+//!   Salsa and Stop run buttons. A run that waits for a reply has Reply, which opens a form (a
+//!   modal) whose answer is the reply: a bot hears no direct message over HTTP. No
+//!   message mentions anyone (`allowed_mentions` empty).
 
 use axum::body::Body;
 use axum::extract::State;
@@ -24,7 +26,7 @@ use axum::response::{IntoResponse, Response};
 use salsa_control::chats::ChatLink;
 use serde_json::{Value, json};
 
-use super::{Chat, MAX_HELD, Request, cut};
+use super::{Chat, MAX_HELD, Offer, Request, cut};
 use crate::AppState;
 use crate::config::Discord as Config;
 use crate::notify::Note;
@@ -35,6 +37,10 @@ pub(crate) const API: &str = "https://discord.com";
 const MAX_BUTTON_URL: usize = 512;
 /// What Discord's `/link` command is.
 pub(crate) const COMMAND: &str = "link";
+
+/// The heads of the `custom_id`s of a run's buttons, before its id.
+const REPLY: &str = "salsa:reply:";
+const STOP: &str = "salsa:stop:";
 
 fn config(state: &AppState) -> Result<&Config, String> {
     state
@@ -197,20 +203,44 @@ fn message(embed: Value, buttons: Vec<Value>) -> Value {
 }
 
 /// The message of `note`, which `public` (Salsa's URL) opens; a held confirmation's says what is
-/// held (`held`: its id and words) and can be decided.
-pub(crate) fn note_message(note: &Note, public: &str, held: Option<(&str, &str)>) -> Value {
+/// held and can be decided.
+pub(crate) fn note_message(note: &Note, public: &str, offer: &Offer) -> Value {
     let mut description = escape(&note.body);
     let mut buttons = Vec::new();
-    if let Some((approval, what)) = held {
+    if let Some(said) = &offer.said {
+        description.push('\n');
+        description.push_str(&code_block(said));
+    }
+    if let Some(what) = &offer.held {
         description.push('\n');
         description.push_str(&code_block(&cut(what, MAX_HELD)));
-        buttons.push(json!({"type": 2, "style": 3, "label": "Confirm", "custom_id": format!("salsa:confirm:{approval}")}));
+    }
+    if offer.cut && !offer.withheld {
+        description.push('\n');
+        description.push_str(&escape(super::CUT));
+    }
+    if offer.withheld {
+        description.push('\n');
+        description.push_str(&escape(super::WITHHELD));
+    }
+    if let Some(approval) = &offer.decides {
+        if !offer.cut {
+            buttons.push(json!({"type": 2, "style": 3, "label": "Confirm", "custom_id": format!("salsa:confirm:{approval}")}));
+        }
         buttons.push(json!({"type": 2, "style": 4, "label": "Decline", "custom_id": format!("salsa:decline:{approval}")}));
+    }
+    if let Some(question) = &offer.reply {
+        buttons.push(
+            json!({"type": 2, "style": 1, "label": "Reply", "custom_id": format!("{REPLY}{question}")}),
+        );
     }
     let url = format!("{public}{}", note.url);
     match open("Open in Salsa", &url) {
         Some(b) => buttons.push(b),
         None => description.push_str(&format!("\n{url}")),
+    }
+    if let Some(run) = &offer.run {
+        buttons.push(json!({"type": 2, "style": 2, "label": "Stop run", "custom_id": format!("{STOP}{run}")}));
     }
     message(
         json!({"title": cut(&note.title, 250), "description": description}),
@@ -249,12 +279,12 @@ pub(crate) async fn send_note(
     state: &AppState,
     link: &ChatLink,
     note: &Note,
-    held: Option<(&str, &str)>,
+    offer: &Offer,
 ) -> Result<(), String> {
     post(
         state,
         &link.channel,
-        &note_message(note, state.public_url(), held),
+        &note_message(note, state.public_url(), offer),
     )
     .await
 }
@@ -273,6 +303,29 @@ pub(crate) async fn send_message(
 /// An interaction's answer: a message for the one who acted alone.
 fn reply(text: &str) -> Value {
     json!({"type": 4, "data": {"content": text, "flags": 64, "allowed_mentions": {"parse": []}}})
+}
+
+/// The `custom_id` of the button pressed or the form sent.
+fn custom_id(interaction: &Value) -> &str {
+    interaction["data"]["custom_id"]
+        .as_str()
+        .unwrap_or_default()
+}
+
+/// The form a Reply button opens (a modal), whose `custom_id` is the button's: it names the question.
+fn reply_form(custom: &str) -> Value {
+    json!({"type": 9, "data": {
+        "custom_id": custom,
+        "title": "Reply to the agent",
+        "components": [{"type": 1, "components": [{
+            "type": 4,
+            "custom_id": "text",
+            "style": 2,
+            "label": "Your reply",
+            "max_length": crate::runs::MAX_MESSAGE,
+            "required": true,
+        }]}],
+    }})
 }
 
 /// `POST /discord/interactions`: the application's interactions. 404 with no `[discord]`; 401
@@ -337,7 +390,18 @@ pub(crate) async fn answer(state: &AppState, interaction: &Value) -> Option<Valu
                 .unwrap_or_default();
             Some(reply(&linked(state, user, channel, code).await))
         }
-        3 => Some(reply(&pressed(state, user, interaction).await)),
+        // Reply opens the form its reply is written in, for whoever presses it: who they are is
+        // checked when they send it. Its own person hears at once that the run has moved on.
+        3 if custom_id(interaction).starts_with(REPLY) => {
+            let custom = custom_id(interaction);
+            let id = user["id"].as_str().unwrap_or_default();
+            let late = super::link_of_user(state, Chat::Discord, id)
+                .await
+                .and_then(|l| super::late(state, &l.principal, custom.strip_prefix(REPLY)?));
+            Some(late.map_or_else(|| reply_form(custom), |why| reply(&why)))
+        }
+        // A button, or that form sent.
+        3 | 5 => Some(reply(&pressed(state, user, interaction).await)),
         _ => Some(reply(&super::welcome(state, Chat::Discord))),
     }
 }
@@ -373,13 +437,18 @@ async fn pressed(state: &AppState, user: &Value, interaction: &Value) -> String 
     let id = user["id"].as_str().unwrap_or_default();
     let Some(link) = super::link_of_user(state, Chat::Discord, id).await else {
         return format!(
-            "Your Discord account isn't linked to Salsa, so I can't decide for you. {}",
+            "Your Discord account isn't linked to Salsa, so I can't do that for you. {}",
             super::welcome(state, Chat::Discord)
         );
     };
-    let custom = interaction["data"]["custom_id"]
-        .as_str()
-        .unwrap_or_default();
+    let custom = custom_id(interaction);
+    if let Some(question) = custom.strip_prefix(REPLY) {
+        let text = interaction["data"]["components"][0]["components"][0]["value"].as_str();
+        return super::reply(state, &link.principal, question, text.unwrap_or_default());
+    }
+    if let Some(run) = custom.strip_prefix(STOP) {
+        return super::stop(state, &link.principal, run);
+    }
     let (confirm, approval) = if let Some(id) = custom.strip_prefix("salsa:confirm:") {
         (true, id)
     } else if let Some(id) = custom.strip_prefix("salsa:decline:") {

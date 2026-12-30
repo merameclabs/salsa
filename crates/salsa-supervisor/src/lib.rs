@@ -77,6 +77,7 @@ pub mod activation;
 mod adapters;
 pub mod broker;
 pub mod cgroup;
+pub mod log_file;
 pub mod sandbox;
 
 pub use adapters::{Adapters, Certificates, Dial, DisplayStarted, Exit, Started, Uids};
@@ -162,6 +163,8 @@ pub struct ServeOptions {
     pub gpu: Option<salsa_ipc::control::GpuConfig>,
     /// What renews the edge's self-signed certificate while it serves.
     pub certificates: Option<adapters::Certificates>,
+    /// `--log-max-mb`: the log's file, kept to its size.
+    pub log: Option<log_file::Limit>,
 }
 
 /// The one line `salsa serve` prints on stdout, once it accepts connections. `webtransport` says
@@ -295,6 +298,9 @@ async fn run(options: ServeOptions, inherited: activation::Inherited) -> Result<
     match sandbox::profile(&options.program, privileged).and_then(|p| p.apply()) {
         Ok(applied) => applied.log(None),
         Err(e) => bail!("the sandbox: {e}"),
+    }
+    if let Some(log) = options.log {
+        log.start()?;
     }
     let program = PathBuf::from(sandbox::SELF_EXE);
 

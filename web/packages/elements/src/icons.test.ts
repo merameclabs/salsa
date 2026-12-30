@@ -45,5 +45,6 @@ test('a shape becomes a path that draws the same outline, after another in the s
   assert.equal(asPath('rect', { x: '5', y: '3', width: '5', height: '18', rx: '1' }, 'x.svg'), 'M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1z');
   assert.equal(asPath('rect', { x: '2', y: '4', width: '6', height: '8' }, 'x.svg'), 'M2 4h6v8h-6z');
   assert.equal(asPath('line', { x1: '8', x2: '16', y1: '21', y2: '21' }, 'x.svg'), 'M8 21L16 21');
-  assert.throws(() => asPath('polyline', { points: '0 0 1 1' }, 'x.svg'), /x\.svg: a polyline can't be a path yet/);
+  assert.equal(asPath('polyline', { points: '22 12 16 12 14 15' }, 'x.svg'), 'M22 12 16 12 14 15');
+  assert.throws(() => asPath('polygon', { points: '0 0 1 1' }, 'x.svg'), /x\.svg: a polygon can't be a path yet/);
 });

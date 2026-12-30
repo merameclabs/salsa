@@ -18,12 +18,13 @@ web/examples/plain/serve.py): the same calls to Salsa's API, as the agent file's
 - `/site.js` and `/site.css`.
 - `POST /runs` (a form: task, target, provider) starts a run and answers 303 to `/?run=ID` (or to
   `/?refused=…` with Salsa's code and message); `POST /runs/ID/stop` stops it, `POST
-  /runs/ID/decide` (decision: confirm or decline) decides what it waits for, `POST
+  /runs/ID/decide` (approval, decision: confirm or decline) decides the action it showed, `POST
   /runs/ID/message` (text) says the person's words to it, and `POST /runs/ID/wake` wakes it, each
   303 to `/?run=ID` (with `&refused=…` when Salsa refused the words or the wake).
 - The plain example's `POST /tickets` (the frame's tickets, which site.js passes on), `GET
   /api/recordings/ID/records|cast` (a recording's bytes, for the frame's player) and `GET
-  /api/runs/ID/events` (site.js's follow of a run), with its rules: only this page's requests.
+  /api/runs/ID/events` (site.js's follow of a run) and `/api/runs/ID/confirmations/APPROVAL` (what
+  it holds), with its rules: only this page's requests.
 - It prints `iframe: http://localhost:PORT/` first.
 
 Standard library, the SDK and the plain example's backend only.
@@ -170,6 +171,10 @@ class Site:
         # Ended once its end is among its events, as site.js's follow reads it.
         ended = run["state"] in ENDED and any(e["kind"] == "ended" for e in answer["events"])  # type: ignore[index]
         held = run["state"] == "waiting" and run.get("waiting") is not None
+        # All that the held action does, which the person reads before Confirm: a run's event may
+        # leave out what a file gets, an environment or the rest of a long command (its `cut`).
+        whole = self.host.run_confirmation(id, run["waiting"]) if held else (404, None)
+        what = whole[1]["text"] if whole[0] == 200 else ""  # type: ignore[index]
         asleep = run["state"] == "sleeping"
         # The desktop the run drives, which the page watches in the frame while the run goes on.
         watch = "" if ended else watched(answer["events"])  # type: ignore[index]
@@ -180,7 +185,9 @@ class Site:
             <p class="site-status" data-testid="site-run-lease" role="status"></p>
             <form method="post" action="{action}/stop"><button type="submit" data-testid="site-run-stop">Stop</button></form>
             <form method="post" action="{action}/decide" data-testid="site-run-held" {"" if held else "hidden"}>
-              <button type="submit" name="decision" value="confirm" data-testid="site-run-confirm">Confirm</button>
+              <pre data-testid="site-run-held-text">{esc(what)}</pre>
+              <input type="hidden" name="approval" value="{esc(run["waiting"] if held else "")}" data-testid="site-run-approval">
+              <button type="submit" name="decision" value="confirm" data-testid="site-run-confirm" {"" if what else "disabled"}>Confirm</button>
               <button type="submit" name="decision" value="decline" data-testid="site-run-decline">Decline</button>
             </form>
             <form method="post" action="{action}/wake" data-testid="site-run-wake-form" {"" if asleep else "hidden"}>
@@ -223,10 +230,9 @@ class Site:
         return f"/?run={quote(id)}&refused=" + quote(f"refused {e['code']}: {e['message']}")
 
     def decide(self, id: str, form: dict[str, str]) -> None:
-        """Decides what the run waits for, if it waits."""
-        status, run = self.host.run_offered(id)
-        if status == 200 and run.get("waiting") is not None:  # type: ignore[union-attr]
-            self.host.run_decide(id, run["waiting"], {"decision": form.get("decision")})  # type: ignore[index]
+        """Decides the held action that the form showed, whatever the run waits for by now."""
+        if ID.match(form.get("approval", "")):
+            self.host.run_decide(id, form["approval"], {"decision": form.get("decision")})
 
 
 def site_handler(site: Site) -> type:

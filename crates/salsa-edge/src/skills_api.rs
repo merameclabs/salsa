@@ -1,6 +1,6 @@
 //! Skills, under `/api/v1/skills`, with the `session` scheme a browser's sign-in
-//! calls them by (and DPoP, for a service principal): `skill_list`, `skill_get`, `skill_put` and
-//! `skill_delete`. `salsa_control::skills` holds the rules: who sees one, who changes it, its
+//! calls them by (and DPoP, for a service principal): `skill_list`, `skill_get`, `skill_versions`,
+//! `skill_put` and `skill_delete`. `salsa_control::skills` holds the rules: who sees one, who changes it, its
 //! version.
 //!
 //! - **A person** writes skills of their own; **an admin** sees and changes every one, and shares
@@ -39,6 +39,8 @@ pub(crate) enum SkillOp {
     List,
     /// The skill's name, as sent.
     Get(String),
+    /// `GET /skills/{name}/versions`: what it said before.
+    Versions(String),
     Put(String),
     Delete(String),
     /// `skill_draft`: `POST /skill-drafts`.
@@ -54,6 +56,10 @@ impl SkillOp {
             return (method == Method::POST).then_some(Self::Draft);
         }
         let name = rest.strip_prefix("skills/")?;
+        if let Some(name) = name.strip_suffix("/versions") {
+            let one = method == Method::GET && !name.is_empty() && !name.contains('/');
+            return one.then(|| Self::Versions(name.to_owned()));
+        }
         if name.is_empty() || name.contains('/') {
             return None;
         }
@@ -70,6 +76,7 @@ impl SkillOp {
         match self {
             Self::List => "skill_list",
             Self::Get(_) => "skill_get",
+            Self::Versions(_) => "skill_versions",
             Self::Put(_) => "skill_put",
             Self::Delete(_) => "skill_delete",
             Self::Draft => "skill_draft",
@@ -157,6 +164,31 @@ pub(crate) async fn serve(
             no_query(uri, "skill_get")?;
             let found = seen(state, &viewer, &name).await?;
             Ok(tagged(StatusCode::OK, skill_json(&found, &viewer)))
+        }
+        SkillOp::Versions(raw) => {
+            let name = name_of(raw)?;
+            no_query(uri, "skill_versions")?;
+            let named = name.clone();
+            let kept = state
+                .db
+                .run(move |s| s.skill_versions(&viewer, &named))
+                .await
+                .map_err(ApiError::store_failed)?
+                .map_err(|refusal| refused(refusal, &name))?;
+            let items: Vec<Value> = kept
+                .iter()
+                .map(|v| {
+                    json!({
+                        "version": v.version,
+                        "description": v.description,
+                        "instructions": v.instructions,
+                        "targets": v.targets,
+                        "inputs": v.inputs,
+                        "written_at": rfc3339(v.written_at),
+                    })
+                })
+                .collect();
+            Ok(axum::Json(json!({ "items": items })).into_response())
         }
         SkillOp::Put(raw) => put(state, raw, viewer, principal, uri, headers, body).await,
         SkillOp::Draft => {
@@ -854,6 +886,26 @@ mod tests {
         assert_eq!(ok(&changed)["version"], 3);
         assert_eq!(changed.json["roles"], json!(["prod"]));
 
+        // What it said before is hers to read, and an admin's; erin uses it and reads none of it.
+        // Frank's sharing it changed nothing it says, so it kept no version.
+        let before = "/api/v1/skills/restart/versions";
+        for who in [&alice, &frank] {
+            let kept = send(&app, "GET", before, who, &[], None).await;
+            let items = ok(&kept)["items"].as_array().unwrap().clone();
+            assert_eq!(items.len(), 1, "{items:?}");
+            assert_eq!(items[0]["version"], 2);
+            for member in ["description", "instructions", "targets", "inputs"] {
+                assert_eq!(items[0][member], made.json[member], "{member}");
+            }
+            assert_eq!(items[0]["written_at"], shared.json["updated_at"]);
+        }
+        problem(
+            &send(&app, "GET", before, &erin, &[], None).await,
+            403,
+            "forbidden",
+            &[],
+        );
+
         // A run from it: its input is required, and no other; its target is one of the skill's.
         let start = |body: Value| send(&app, "POST", "/api/v1/runs", &alice, &[], Some(body));
         problem(
@@ -898,7 +950,7 @@ mod tests {
         assert_eq!(created.json["task"], "Restart a service");
         assert_eq!(
             created.json["skill"],
-            json!({"name": "restart", "version": 3, "inputs": {"service": "nginx"}})
+            json!({"name": "restart", "version": 3, "inputs": {"service": "nginx"}, "corrected": false})
         );
         let id = created.json["id"].as_str().unwrap();
         let owner = shared.json["owner"].as_str().unwrap();

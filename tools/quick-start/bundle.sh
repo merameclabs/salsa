@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The quick start's files (README, "Quick start"): what its one command downloads.
 #
-#   tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE]
+#   tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE] [--clients DIR]
 #
 # Writes into DIR, which it empties first:
 # - salsa-linux-ARCH.tar.gz: salsa/bin/salsa, SALSA without its debug info, whose ELF interpreter is
@@ -13,7 +13,9 @@
 #   salsa/NOTICE and salsa/THIRD-PARTY-NOTICES, the repository's (Salsa's licence, whose work the
 #   binary and salsa/lib/ carry, and the notices and licence texts of every work the binary is built
 #   from), and salsa/licences/: the licence texts of the libraries of salsa/lib/, with a README
-#   that says where their source is (tools/notices/libraries.py).
+#   that says where their source is (tools/notices/libraries.py). With --clients, the Salsa client's
+#   builds in that DIR (`just client-downloads`) too, as salsa/share/salsa-client/, which the binary
+#   offers for download.
 # - SHA256SUMS: the tarball's sha256, as sha256sum writes it.
 # - quick-start.sh: tools/quick-start/quick-start.sh, with BASE as the place it downloads from
 #   (default: the repository's newest release on GitHub, where the files are published).
@@ -25,13 +27,14 @@ die() {
   echo "bundle: $*" >&2
   exit 2
 }
-BIN="" OUT="" URL="https://github.com/merameclabs/salsa/releases/latest/download"
+BIN="" OUT="" CLIENTS="" URL="https://github.com/merameclabs/salsa/releases/latest/download"
 while (($# > 0)); do
   case $1 in
     --bin) BIN=${2:-}; shift 2 || die "--bin takes a file" ;;
     --out) OUT=${2:-}; shift 2 || die "--out takes a directory" ;;
     --url) URL=${2:-}; shift 2 || die "--url takes a URL" ;;
-    *) die "usage: tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE]" ;;
+    --clients) CLIENTS=${2:-}; shift 2 || die "--clients takes a directory" ;;
+    *) die "usage: tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE] [--clients DIR]" ;;
   esac
 done
 [[ -n $BIN && -n $OUT ]] || die "usage: tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE]"
@@ -86,6 +89,11 @@ patchelf --set-interpreter "$interp" --set-rpath '$ORIGIN/../lib' "$OUT/salsa/bi
 # Nothing of the Nix store is left for the loader to look up.
 if readelf -d -l "$OUT/salsa/bin/salsa" "$OUT/salsa/lib/"* | grep -q /nix/store; then
   die "a file of the bundle still names /nix/store"
+fi
+
+if [[ -n $CLIENTS ]]; then
+  mkdir -p "$OUT/salsa/share/salsa-client"
+  cp "$CLIENTS"/salsa-client-* "$OUT/salsa/share/salsa-client/" || die "$CLIENTS has no build of the client"
 fi
 
 # The licence the binary is under, and the notice of the works of others it carries.

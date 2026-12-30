@@ -2,11 +2,8 @@
 //
 // - **The inbox** (`/app/inbox`, the banner's Inbox): the person's pending confirmations, newest
 //   first, from the app's one poller (waiting.ts), each a card with Confirm and Decline in place;
-//   then, while any agent run waits for the person's reply (the model
-//   asked something in words), those runs, each with its task and target and Reply, its target's
-//   agent panel, where the reply is written; then, while any waits for a change
-//   (its model's `wait_for`), those runs, each with what it waits for and until when, and Steps,
-//   its agent panel, where it is woken, written to or stopped; then their agents' open sessions (`agent_session_list`, read every 5 s while the page is
+//   then, while any agent run waits for the person's reply, or for a change (its model's
+//   `wait_for`), those runs, each the row Runs has (runs/row.tsx); then their agents' open sessions (`agent_session_list`, read every 5 s while the page is
 //   visible), each with its agent, target, kind, who is in control and the agent's request for a
 //   person (Salsa's sentence, then the agent's words as text), and Watch: the workspace's join of
 //   a desktop, or of each tty job of a terminal, which watches (Take over, Hand back and Pause are
@@ -27,9 +24,9 @@
 // when its buttons go, to its state (ds/focus-kept.ts).
 
 import type { AgentSession, Approval, Run } from '@salsa/api';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
-import { allPages, api, isCode, messageOf, notFound, signedOut } from '../api.ts';
+import { allPages, api, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
 import { inbox } from '../ds/icons.ts';
@@ -37,19 +34,20 @@ import { useFocusKept } from '../ds/focus-kept.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
 import { NO_FILTER } from '../recordings.ts';
-import { href } from '../routes.ts';
+import { href, stepsHref } from '../routes.ts';
+import { LiveNow } from '../views/live-now.tsx';
 import { ErrorState, Loading } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { ConfirmationCard } from './card.tsx';
-import { decideListed } from './decide.ts';
+import { decideListed, useAnswers, useWaiting } from './decide.ts';
 import { RememberField } from './remember.tsx';
 import { decidable, decidedText, kindText, leaseText, rememberable, requestText, rowLease, statusKey, suspendedText, watches } from './model.ts';
-import { replies, sessionOf, sleeping } from '../runs/model.ts';
-import { watchOf } from '../runs/sessions.ts';
-import { RunWords } from '../runs/words.tsx';
-import { type Waiting, agentOf, decided, onWaiting, refresh, refreshIfIdle, sessionSays, waiting } from './waiting.ts';
-import { runWords } from '../workspace/agent-model.ts';
+import { lists, sessionOf } from '../runs/model.ts';
+import { RunRow } from '../runs/row.tsx';
+import { hrefOfRun } from '../runs/sessions.ts';
+import { useNow } from '../runs/words.tsx';
+import { agentOf, decided, refresh, sessionSays } from './waiting.ts';
 
 /** How often the agents' sessions are read while the inbox is visible: the old page's 5 s. */
 export const SESSIONS_POLL_MS = 5000;
@@ -65,135 +63,71 @@ function decide(a: Approval, decision: 'confirm' | 'decline'): Promise<Approval>
 export function InboxView() {
   return (
     <>
-      <p class="view-text">{t('inbox.text')}</p>
       <Confirmations />
-      <Replies />
-      <Sleeping />
+      <Waiters state="asking" name="replies" />
+      <Waiters state="sleeping" name="sleeping" />
       <AgentSessions />
     </>
   );
 }
 
-/** The runs whose agent waits for the person's reply, from the app's one poller: shown while there
- * is one. */
-function Replies() {
-  const [read, setRead] = useState<Waiting>(waiting);
-  useEffect(() => {
-    setRead(waiting());
-    return onWaiting(setRead);
-  }, []);
-  const asking: readonly Run[] = read.state === 'ready' ? replies(read.runs) : [];
-  if (asking.length === 0) return null;
+/** The runs whose agent is in `state`, from the app's one poller, each the row Runs has: those that
+ * wait for the person's reply, with a field for it, and those that wait for a change. Shown while
+ * there is one, or something to say of the last. */
+function Waiters({ state, name }: { readonly state: Run['state']; readonly name: 'replies' | 'sleeping' }) {
+  const { user } = useContext(User);
+  const read = useWaiting();
+  const now = useNow();
+  const [status, setStatus] = useState('');
+  const [busy, answer] = useAnswers(setStatus);
+  const section = useRef<HTMLElement>(null);
+  const all = read.state === 'ready' ? lists(read.runs, read.sessions) : null;
+  const rows = all === null ? [] : [...all.needs, ...all.running].filter((r) => r.run.state === state);
+  const heading = `app-inbox-${name}-heading`;
+  // A row that goes with the focus (its reply sent): the next one's reply, else the heading, which
+  // stays with what the reply came to.
+  useFocusKept({ root: () => section.current, item: '[data-testid="app-runs-run"]', control: '[data-testid="app-run-reply"]', fallback: heading }, [read]);
+  if (rows.length === 0 && status === '') return null;
   return (
-    <section class="inbox-section" data-testid="app-inbox-replies" aria-labelledby="app-inbox-replies-heading">
-      <h2 id="app-inbox-replies-heading" tabIndex={-1}>
-        {t('inbox.replies.title')}
+    <section class="inbox-section" data-testid={`app-inbox-${name}`} aria-labelledby={heading} ref={section}>
+      <h2 id={heading} tabIndex={-1}>
+        {t(name === 'replies' ? 'inbox.replies.title' : 'inbox.sleeping.title')}
       </h2>
-      <p class="view-text">{t('inbox.replies.text')}</p>
-      <ul class="confirm-list">
-        {asking.map((run) => (
-          <li key={run.id}>
-            <article class="confirm-card run-card run-card-needs" data-testid="app-inbox-reply" data-run={run.id} aria-labelledby={`app-inbox-reply-${run.id}`}>
-              <h3 id={`app-inbox-reply-${run.id}`} class="run-task" title={run.task} data-testid="app-inbox-reply-task">
-                {run.task}
-              </h3>
-              <p class="view-text">{t('runs.on', { target: run.target, provider: run.provider, model: run.model, when: when(run.created_at) })}</p>
-              {run.since !== null && (
-                <p class="run-state">
-                  <time dateTime={run.since} data-testid="app-inbox-reply-since">
-                    {t('runs.waiting.since', { when: when(run.since) })}
-                  </time>
-                </p>
-              )}
-              {run.answer !== null && <RunWords label={t('runs.said')} text={run.answer} testId="app-inbox-reply-said" />}
-              <div class="confirm-buttons">
-                <a
-                  class="ds-button primary"
-                  href={href({ view: 'session', target: run.target, focus: 'agent', run: run.id })}
-                  aria-label={t('runs.reply.label', runWords(run))}
-                  data-testid="app-inbox-reply-open"
-                >
-                  {t('runs.reply')}
-                </a>
-              </div>
-            </article>
-          </li>
-        ))}
-      </ul>
+      <p role="status" class="admin-status" data-testid={`app-inbox-${name}-status`}>
+        {status}
+      </p>
+      {rows.length > 0 && (
+        <ul class="run-list">
+          {rows.map((row) => (
+            <li key={row.run.id}>
+              <RunRow row={row} approvals={NONE} kept={false} now={now} admin={user.state === 'ready' && user.me.admin} busy={busy} answer={answer} onSaid={setStatus} />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
 
-/** The runs whose agent waits for a change, from the app's one poller: shown while there is one. */
-function Sleeping() {
-  const [read, setRead] = useState<Waiting>(waiting);
-  useEffect(() => {
-    setRead(waiting());
-    return onWaiting(setRead);
-  }, []);
-  const asleep: readonly Run[] = read.state === 'ready' ? sleeping(read.runs) : [];
-  if (asleep.length === 0) return null;
-  return (
-    <section class="inbox-section" data-testid="app-inbox-sleeping" aria-labelledby="app-inbox-sleeping-heading">
-      <h2 id="app-inbox-sleeping-heading" tabIndex={-1}>
-        {t('inbox.sleeping.title')}
-      </h2>
-      <p class="view-text">{t('inbox.sleeping.text')}</p>
-      <ul class="confirm-list">
-        {asleep.map((run) => (
-          <li key={run.id}>
-            <article class="confirm-card run-card" data-testid="app-inbox-sleeper" data-run={run.id} aria-labelledby={`app-inbox-sleeper-${run.id}`}>
-              <h3 id={`app-inbox-sleeper-${run.id}`} class="run-task" title={run.task} data-testid="app-inbox-sleeper-task">
-                {run.task}
-              </h3>
-              <p class="view-text">{t('runs.on', { target: run.target, provider: run.provider, model: run.model, when: when(run.created_at) })}</p>
-              <p class="run-state" data-testid="app-inbox-sleeper-what">
-                {t('inbox.sleeping.what', { what: run.wait?.what ?? '', until: when(run.wait?.until ?? '') })}
-              </p>
-              <div class="confirm-buttons">
-                <a
-                  class="ds-button"
-                  href={href({ view: 'session', target: run.target, focus: 'agent', run: run.id })}
-                  aria-label={t('runs.open.label', runWords(run))}
-                  data-testid="app-inbox-sleeper-open"
-                >
-                  {t('runs.open')}
-                </a>
-              </div>
-            </article>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
+/** Neither kind of row waits for a confirmation. */
+const NONE: ReadonlyMap<string, Approval> = new Map();
 
 /** For a confirmation the Inbox lists: the task of the run it holds, and where its session is seen
  * first: the run's desktop or terminal to watch while it is open, else its agent panel; another
  * agent's open session on its target, to watch. */
 function heldFor(a: Approval, runs: readonly Run[], sessions: readonly AgentSession[]): { readonly task: string | null; readonly see: string | null; readonly since: string | null } {
-  const run = runs.find((r) => r.waiting === a.id) ?? null;
-  if (run !== null) {
-    const watch = watchOf(run, sessionOf(run, sessions));
-    return { task: run.task, since: run.since, see: watch === null ? href({ view: 'session', target: run.target, focus: 'agent', run: run.id }) : href({ view: 'join', session: watch.id, kind: watch.kind }) };
-  }
+  const run = runs.find((r) => r.waiting === a.id);
+  if (run !== undefined) return { task: run.task, since: run.since, see: hrefOfRun(run, sessionOf(run, sessions)) };
   const open = sessions.find((s) => s.agent === a.agent.id && s.target === a.target);
   const watch = open === undefined ? undefined : watches(open)[0];
   return { task: null, since: null, see: watch === undefined ? null : href({ view: 'join', session: watch.id, kind: watch.kind }) };
 }
 
 function Confirmations() {
-  const { signedOut: onSignedOut } = useContext(User);
-  const [list, setList] = useState<Waiting>(waiting);
-  const [busy, setBusy] = useState<string | null>(null);
+  const list = useWaiting();
   const [status, setStatus] = useState('');
+  const [busy, answer] = useAnswers(setStatus);
   const section = useRef<HTMLElement>(null);
-  useEffect(() => {
-    setList(waiting());
-    const off = onWaiting(setList);
-    refreshIfIdle();
-    return off;
-  }, []);
 
   // A card that goes with the focus (decided here or elsewhere, expired): the next card's Confirm
   // (the one now at its place), else the heading.
@@ -202,22 +136,13 @@ function Confirmations() {
     [list],
   );
 
-  const onDecide = (a: Approval, decision: 'confirm' | 'decline') => {
-    setBusy(a.id);
-    setStatus('');
-    decideListed(a, decision, (said) => {
-      setBusy(null);
-      if (said === null) onSignedOut();
-      else setStatus(said);
-    });
-  };
+  const onDecide = (a: Approval, decision: 'confirm' | 'decline') => answer(a.id, (said) => decideListed(a, decision, said));
 
   return (
     <section class="inbox-section" data-testid="app-inbox-confirms" aria-labelledby="app-inbox-confirms-heading" ref={section}>
       <h2 id="app-inbox-confirms-heading" tabIndex={-1}>
         {t('inbox.confirms.title')}
       </h2>
-      <p class="view-text">{t('inbox.confirms.text')}</p>
       <p role="status" class="admin-status" data-testid="app-inbox-status">
         {status}
       </p>
@@ -267,7 +192,6 @@ type Sessions =
   | { readonly state: 'ready'; readonly items: readonly AgentSession[] };
 
 function AgentSessions() {
-  const { signedOut: onSignedOut } = useContext(User);
   const [list, setList] = useState<Sessions>({ state: 'loading' });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
@@ -276,29 +200,15 @@ function AgentSessions() {
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   // The person's runs, from what waits: a run's session is named by its task (`agentOf`).
-  const [read, setRead] = useState<Waiting>(waiting);
-  useEffect(() => {
-    setRead(waiting());
-    return onWaiting(setRead);
-  }, []);
+  const read = useWaiting();
   const runs = read.state === 'ready' ? read.runs : [];
   const agent = (s: AgentSession) => agentOf(s, runs);
   const says = (what: Parameters<typeof sessionSays>[0], s: AgentSession) => sessionSays(what, s, runs);
-  // A row's Pause or Hand back pressed: once the lease has changed, the focus goes to the other one,
-  // in its place, if the pressed one had it. Before useFocusKept's check, which then finds it kept.
-  const swapped = useRef<{ readonly handle: string; readonly to: string; readonly from: HTMLElement } | null>(null);
-  useLayoutEffect(() => {
-    const swap = swapped.current;
-    if (swap === null) return;
-    swapped.current = null;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body && active !== swap.from) return;
-    const row = section.current?.querySelector(`[data-testid="app-inbox-session-${swap.handle}"]`)?.closest('tr');
-    row?.querySelector<HTMLElement>(`[data-testid="${swap.to}"]`)?.focus();
-  }, [list]);
-  // A row that goes with the focus (its session ended): the next row's Watch, else the heading.
+  // A row that goes with the focus (its session ended): the next row's Watch, or its Pause or Hand
+  // back when it has nothing to watch, else the heading; a Pause or Hand back pressed gives it to the
+  // other one, in its place.
   useFocusKept(
-    { root: () => section.current, item: 'tbody > tr', control: '[data-testid="app-inbox-session-watch"]', fallback: 'app-inbox-sessions-heading' },
+    { root: () => section.current, item: 'tbody > tr', control: ':is(button, .inbox-session-watch)', fallback: 'app-inbox-sessions-heading' },
     [list],
   );
 
@@ -309,7 +219,7 @@ function AgentSessions() {
     const next = () => {
       timer.current = setTimeout(() => (document.visibilityState === 'visible' ? load() : next()), SESSIONS_POLL_MS);
     };
-    allPages((cursor) => api.agentSessionList(cursor === undefined ? { limit: 200 } : { limit: 200, cursor })).then(
+    allPages((page) => api.agentSessionList(page)).then(
       (items) => {
         if (!alive.current || seq !== asked.current) return;
         setList({ state: 'ready', items });
@@ -317,27 +227,20 @@ function AgentSessions() {
       },
       (e: unknown) => {
         if (!alive.current || seq !== asked.current) return;
-        if (signedOut(e)) onSignedOut();
-        else {
-          setList((shown) => (shown.state === 'ready' ? shown : { state: 'error', message: messageOf(e) }));
-          next();
-        }
+        setList((shown) => (shown.state === 'ready' ? shown : { state: 'error', message: messageOf(e) }));
+        next();
       },
     );
   };
   /** Pauses the session's agent, or hands the session back to it: the row shows the new lease at
    * once, and the list is read again. A session gone meanwhile leaves with the next read. */
   const changeLease = (s: AgentSession, op: 'pause' | 'hand_back') => {
-    const pressed = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setBusy(s.handle);
     setStatus('');
     api.agentSessionLease(s.handle, { op }).then(
       (changed) => {
         if (!alive.current) return;
         setBusy(null);
-        if (pressed?.dataset['testid'] === (op === 'pause' ? 'app-inbox-session-pause' : 'app-inbox-session-hand-back')) {
-          swapped.current = { handle: s.handle, to: op === 'pause' ? 'app-inbox-session-hand-back' : 'app-inbox-session-pause', from: pressed };
-        }
         setList((shown) =>
           shown.state === 'ready'
             ? { state: 'ready', items: shown.items.map((i) => (i.handle === s.handle ? { ...i, lease: changed.lease, request: changed.request } : i)) }
@@ -351,11 +254,8 @@ function AgentSessions() {
       (e: unknown) => {
         if (!alive.current) return;
         setBusy(null);
-        if (signedOut(e)) onSignedOut();
-        else {
-          setStatus(notFound(e) ? t('inbox.sessions.gone') : messageOf(e));
-          load();
-        }
+        setStatus(notFound(e) ? t('inbox.sessions.gone') : messageOf(e));
+        load();
       },
     );
   };
@@ -374,13 +274,18 @@ function AgentSessions() {
       <h2 id="app-inbox-sessions-heading" tabIndex={-1}>
         {t('inbox.sessions.title')}
       </h2>
-      <p class="view-text">{t('inbox.sessions.text')}</p>
       <p role="status" class="admin-status" data-testid="app-inbox-sessions-status">
         {status}
       </p>
       {list.state === 'loading' && <Loading />}
       {list.state === 'error' && <ErrorState message={list.message} onRetry={load} />}
-      {list.state === 'ready' && list.items.length === 0 && <p data-testid="app-inbox-sessions-empty">{t('inbox.sessions.empty')}</p>}
+      {list.state === 'ready' && list.items.length === 0 && (
+        <>
+          <p data-testid="app-inbox-sessions-empty">{t('inbox.sessions.empty')}</p>
+          {/* An agent with a key of its own acts for no one: an admin finds its sessions there. */}
+          <LiveNow />
+        </>
+      )}
       {list.state === 'ready' && list.items.length > 0 && (
         <Table
           id="app-inbox-sessions-table"
@@ -484,7 +389,7 @@ type One =
 
 /** One confirmation: what a held call's link opens. */
 export function ConfirmView({ id }: { readonly id: string }) {
-  const { user, signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const admin = user.state === 'ready' && user.me.admin;
   const [shown, setShown] = useState<One>({ state: 'loading' });
   const [busy, setBusy] = useState(false);
@@ -495,11 +400,7 @@ export function ConfirmView({ id }: { readonly id: string }) {
   const stateRef = useRef<HTMLParagraphElement>(null);
   // The person's runs and their sessions, from what waits: the run it holds, by which its card is
   // named (two runs held on one target read alike else), and its session to see first.
-  const [read, setRead] = useState<Waiting>(waiting);
-  useEffect(() => {
-    setRead(waiting());
-    return onWaiting(setRead);
-  }, []);
+  const read = useWaiting();
   // Once decided, its run waits on it no more: what was found of it while it waited is kept.
   const heldSeen = useRef<Record<string, ReturnType<typeof heldFor>>>({});
   const heldNow = (a: Approval) => {
@@ -525,8 +426,7 @@ export function ConfirmView({ id }: { readonly id: string }) {
       },
       (e: unknown) => {
         if (!alive.current || seq !== asked.current) return;
-        if (signedOut(e)) onSignedOut();
-        else if (notFound(e)) setShown({ state: 'gone' });
+        if (notFound(e)) setShown({ state: 'gone' });
         else setShown((now) => (now.state === 'ready' ? now : { state: 'error', message: messageOf(e) }));
       },
     );
@@ -554,8 +454,7 @@ export function ConfirmView({ id }: { readonly id: string }) {
       },
       (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) onSignedOut();
-        else if (isCode(e, 412)) setStatus(t('confirm.stale'));
+        if (isCode(e, 412)) setStatus(t('confirm.stale'));
         else setStatus(messageOf(e));
         load();
         refresh();
@@ -563,9 +462,13 @@ export function ConfirmView({ id }: { readonly id: string }) {
     );
   };
 
+  // The run it is of, once decided: the way on to what came of it.
+  const done = shown.state === 'ready' && shown.approval.status !== 'pending' ? shown.approval : null;
+  const run = done === null || read.state !== 'ready' ? undefined : read.runs.find((r) => done.agent.id.startsWith(`${r.id}/`));
   return (
     <>
-      <p role="status" class="admin-status" data-testid="app-confirm-status">
+      {/* Once decided, its state says so to the eye, and has the focus. */}
+      <p role="status" class={done === null ? 'admin-status' : 'visually-hidden'} data-testid="app-confirm-status">
         {status}
       </p>
       {shown.state === 'loading' && <Loading />}
@@ -584,7 +487,12 @@ export function ConfirmView({ id }: { readonly id: string }) {
           {rememberable(shown.approval, admin) && <RememberField key={shown.approval.id} approval={shown.approval} />}
         </>
       )}
-      <p>
+      <p class="confirm-buttons">
+        {run !== undefined && (
+          <a class="ds-button" href={stepsHref(run)} data-testid="app-confirm-run">
+            {t('session.ended.run.steps')}
+          </a>
+        )}
         <a href={href({ view: 'inbox' })} data-testid="app-confirm-inbox">
           {t('confirm.inbox')}
         </a>

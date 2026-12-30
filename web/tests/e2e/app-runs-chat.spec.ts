@@ -94,16 +94,17 @@ test('the agent asks, the person replies in the panel and the run goes on; a mes
   await expect(agent.getByLabel('Your reply to the agent')).toBeVisible();
   expect(vendorRequests(vendor)).toHaveLength(1);
 
-  // The Inbox lists it, with Reply to its target's panel; the Runs view lists it as needing the person.
+  // The Inbox lists it, with a field for the reply and Steps to its target's panel; the Runs view lists it as needing the person.
   const other = await context.newPage();
   await other.goto(appUrl('inbox'));
-  const card = other.getByTestId('app-inbox-reply').filter({ hasText: task });
+  const card = other.getByTestId('app-inbox-replies').getByTestId('app-runs-run').filter({ hasText: task });
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await expect(card.getByTestId('app-inbox-reply-open')).toHaveAccessibleName(`Reply to the run “Type a word in the window…” on ${desk.target}, in its agent panel`);
+  await expect(card.getByTestId('app-runs-run-open')).toHaveAccessibleName(`Steps of the run “Type a word in the window…” on ${desk.target}, in its agent panel`);
+  await expect(card.getByTestId('app-run-reply')).toHaveAccessibleName(`Your reply to the run “Type a word in the window…” on ${desk.target}`);
   await other.goto(appUrl('runs'));
   const row = other.getByTestId('app-runs-needs').locator(`[data-target="${desk.target}"]`);
   await expect(row.getByTestId('app-runs-run-state')).toHaveText('It answered, and waits for you: reply, or mark the task done.', { timeout: 15_000 });
-  await expect(row.getByTestId('app-runs-run-open')).toHaveText('Reply');
+  await expect(row.getByTestId('app-runs-run-open')).toHaveText('Steps');
   await other.close();
 
   // An empty reply is refused in place; then the reply, sent with Enter.
@@ -190,12 +191,12 @@ test("a run's Reply puts the keyboard in its agent panel's reply box, never in t
   const agent = await startTask(page, desk.target, name, task);
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
 
-  // A page with no tab of the target: the Runs view's Reply opens it with its agent panel shown and
+  // A page with no tab of the target: the Runs view's Steps opens it with its agent panel shown and
   // the focus on the reply box, which keeps it once the session has opened beside it.
   const other = await context.newPage();
   await other.goto(appUrl('runs'));
   const row = other.getByTestId('app-runs-needs').locator(`[data-target="${desk.target}"]`);
-  await expect(row.getByTestId('app-runs-run-open')).toHaveText('Reply', { timeout: 15_000 });
+  await expect(row.getByTestId('app-runs-run-open')).toHaveText('Steps', { timeout: 15_000 });
   await row.getByTestId('app-runs-run-open').click();
   const there = panel(other, desk.target);
   const reply = there.getByTestId('salsa-agent-message');
@@ -210,7 +211,7 @@ test("a run's Reply puts the keyboard in its agent panel's reply box, never in t
   expect(vendorRequests(vendor)[1]?.body.messages.at(-1)).toEqual({ role: 'user', content: [{ type: 'text', text: 'notes.txt' }] });
   await other.close();
 
-  // The target's tab open, with the keyboard in its session: the Inbox's Reply selects it, and the
+  // The target's tab open, with the keyboard in its session: the Inbox's Steps selects it, and the
   // focus goes to the reply box, not to the session.
   const here = panel(page, desk.target);
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
@@ -218,9 +219,9 @@ test("a run's Reply puts the keyboard in its agent panel's reply box, never in t
   await panelElement(here).focus();
   await expect(panelElement(here)).toBeFocused();
   await page.getByTestId('app-nav-inbox').click();
-  const card = page.getByTestId('app-inbox-reply').filter({ hasText: task });
+  const card = page.getByTestId('app-inbox-replies').getByTestId('app-runs-run').filter({ hasText: task });
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await card.getByTestId('app-inbox-reply-open').click();
+  await card.getByTestId('app-runs-run-open').click();
   await expect(agent.getByTestId('salsa-agent-message')).toBeFocused({ timeout: 15_000 });
   await page.keyboard.type('Dark, please');
   await page.keyboard.press('Enter');
@@ -228,14 +229,15 @@ test("a run's Reply puts the keyboard in its agent panel's reply box, never in t
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
   expect(vendorRequests(vendor)[2]?.body.messages.at(-1)).toEqual({ role: 'user', content: [{ type: 'text', text: 'Dark, please' }] });
 
-  // Steps of the ended run: its panel, with the focus on its steps.
+  // Steps of the ended run: beside its recording.
   await onlyRunsOf(page, new Set([desk.target]));
   await panelElement(here).focus();
   await page.getByTestId('app-nav-runs').click();
   const ended = page.getByTestId('app-runs-ended').locator(`[data-target="${desk.target}"]`);
   await expect(ended.getByTestId('app-runs-run-open')).toHaveText('Steps', { timeout: 15_000 });
   await ended.getByTestId('app-runs-run-open').click();
-  await expect(agent.getByTestId('salsa-agent-log')).toBeFocused({ timeout: 15_000 });
+  const steps = page.getByTestId('app-recording-run');
+  await expect(steps.getByTestId('salsa-agent-step-message')).toContainText(['You said: notes.txt', 'You said: Dark, please'], { timeout: 15_000 });
 });
 
 test("on a terminal target, Reply, a reload and Steps keep the keyboard in the agent panel as the shell opens @app", async ({ page, context }) => {
@@ -274,7 +276,7 @@ test("on a terminal target, Reply, a reload and Steps keep the keyboard in the a
   const other = await context.newPage();
   await other.goto(appUrl('runs'));
   const row = other.getByTestId('app-runs-needs').locator(`[data-target="${target}"]`);
-  await expect(row.getByTestId('app-runs-run-open')).toHaveText('Reply', { timeout: 15_000 });
+  await expect(row.getByTestId('app-runs-run-open')).toHaveText('Steps', { timeout: 15_000 });
   await row.getByTestId('app-runs-run-open').click();
   await expect(other).toHaveURL(/\?focus=agent&run=ru-[0-9a-f]{24}$/);
   let there = await settled(other);
@@ -300,16 +302,16 @@ test("on a terminal target, Reply, a reload and Steps keep the keyboard in the a
   expect(await screenText(other, `app-panel-${target}`)).not.toContain('Dark');
   await other.close();
 
-  // A full load of the Runs view in a page with no tab, then Steps of the ended run: its steps keep
-  // the keyboard as the shell opens.
+  // A full load of the Runs view in a page with no tab, then Steps of the ended run: beside its
+  // recording, with no session opened on the target to read them.
   const last = await context.newPage();
   await onlyRunsOf(last, new Set([target]));
   await last.goto(appUrl('runs'));
   const ended = last.getByTestId('app-runs-ended').locator(`[data-target="${target}"]`);
   await expect(ended.getByTestId('app-runs-run-open').first()).toHaveText('Steps', { timeout: 15_000 });
   await ended.getByTestId('app-runs-run-open').first().click();
-  there = await settled(last);
-  await expect(there.getByTestId('salsa-agent-log')).toBeFocused();
+  await expect(last.getByTestId('app-recording-run').getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 15_000 });
+  await expect(last.getByTestId(`app-panel-${target}`)).toHaveCount(0);
 });
 
 test('no axe violation on the agent panel while it waits for a reply, in either theme @app', async ({ browser }) => {

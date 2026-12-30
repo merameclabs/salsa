@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 
 /// What a client's bytes wait at each end of the slow link, each way.
@@ -99,4 +100,31 @@ fn a_quic_path_shows_its_round_trip_once_read() {
     assert_eq!(path.trip(), None);
     path.srtt_us.store(250_000, Ordering::Relaxed);
     assert_eq!(path.trip(), Some(Duration::from_millis(250)));
+}
+
+/// A QUIC path holds what is sent on it while its round trip is over its least by the queue asked
+/// about, or for a second after a loss; a page late to answer leaves both as they were.
+#[tokio::test(start_paused = true)]
+async fn a_quic_path_holds_bytes_while_its_round_trip_or_a_loss_shows_it() {
+    use web_transport_quinn::quinn::PathStats;
+    let queue = Duration::from_millis(10);
+    let path = crate::quic::QuicPath::default();
+    let t0 = Instant::now();
+    assert_eq!(path.holds(queue, t0), None, "not read yet");
+    let read = |rtt_ms: u64, events: u64, at: Instant| {
+        let mut stats = PathStats::default();
+        stats.rtt = Duration::from_millis(rtt_ms);
+        stats.min_rtt = Duration::from_millis(3);
+        stats.congestion_events = events;
+        path.read(&stats, at);
+    };
+    read(5, 0, t0);
+    assert_eq!(path.holds(queue, t0), Some(false));
+    read(13, 0, t0);
+    assert_eq!(path.holds(queue, t0), Some(true));
+    read(5, 1, t0);
+    let later = |ms| t0 + Duration::from_millis(ms);
+    assert_eq!(path.holds(queue, later(999)), Some(true));
+    read(5, 1, later(999));
+    assert_eq!(path.holds(queue, later(1000)), Some(false));
 }

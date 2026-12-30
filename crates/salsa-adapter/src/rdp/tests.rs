@@ -53,6 +53,27 @@ pub(super) fn target(pin: [u8; 32]) -> RdpTarget {
     }
 }
 
+/// The server's error info for a sign-in elsewhere, which IronRDP gives as its words, is told from
+/// every other end.
+#[test]
+fn a_sign_in_elsewhere_is_told_from_other_ends() {
+    use super::stage::{Ended, terminated};
+    use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode as Code};
+    let ended = |code| terminated(&ErrorInfo::ProtocolIndependentCode(code).description());
+    assert!(matches!(
+        ended(Code::DisconnectedByOtherconnection),
+        Ended::Failed((FailCode::SignedInElsewhere, _))
+    ));
+    for code in [
+        Code::RpcInitiatedDisconnect,
+        Code::RpcInitiatedLogoff,
+        Code::IdleTimeout,
+        Code::LogonTimeout,
+    ] {
+        assert!(matches!(ended(code), Ended::TargetClosed));
+    }
+}
+
 /// A rustls server on 127.0.0.1 with a fresh certificate, accepting one connection with `TLS`
 /// `version`: the port, the certificate's SHA-256, and what the server saw: `Ok(bytes read after
 /// the handshake)` or `Err(the handshake's error, bytes read after it)`.
@@ -4691,6 +4712,23 @@ fn rdp_keysyms_translate_to_us_scancodes_or_unicode() {
     assert_eq!(sym(&mut c, 0xDF, true), uni('ß'));
 }
 
+/// A character by its Unicode keysym is typed as itself though the US layout has a key for it,
+/// as the server's layout may be another; under Control or Alt, and at a server that takes no
+/// Unicode events, it is its key.
+#[test]
+fn rdp_a_unicode_keysym_is_the_character_not_a_key() {
+    let mut c = controls();
+    for ch in ['z', 'A', '"', '@'] {
+        assert_eq!(sym(&mut c, 0x0100_0000 + ch as u32, true), uni(ch));
+        assert!(sym(&mut c, 0x0100_0000 + ch as u32, false).is_empty());
+    }
+    assert_eq!(sym(&mut c, 0xFFE3, true), [press(0x1D)]);
+    assert_eq!(sym(&mut c, 0x0100_007A, true), [press(0x2C)]);
+    assert_eq!(sym(&mut c, 0x0100_007A, false), [lift(0x2C)]);
+    let mut c = Controls::new(Input::new(1024, 768), false, Arc::default());
+    assert_eq!(sym(&mut c, 0x0100_007A, true), [press(0x2C)]);
+}
+
 /// A Unicode event is a fast-path `UnicodeKeyboardEvent` for each UTF-16 code unit of the
 /// character, a press and then a release, in order: two events for `é`, four for `😀`.
 #[test]
@@ -6747,8 +6785,8 @@ fn rdp_config_carries_the_session_layout() {
     assert_eq!(json["keys"]["syncs"], 0);
 }
 
-/// In a session whose layout isn't US, a printable keysym goes as a Unicode event
-/// whatever is down at the server, and is dropped without `INPUT_FLAG_UNICODE`; named keys go by
+/// In a session whose layout isn't US, a printable keysym goes as a Unicode event, and is dropped
+/// without `INPUT_FLAG_UNICODE`; in a shortcut it is the key that types it there; named keys go by
 /// the table. In a `Us` session (and one with no layout) the US table still applies.
 #[test]
 fn rdp_keysyms_in_a_non_us_session_go_as_unicode() {
@@ -6766,15 +6804,16 @@ fn rdp_keysyms_in_a_non_us_session_go_as_unicode() {
         [press(0x1D)],
         "Control_L is named"
     );
-    assert_eq!(sym(&mut c, 0x61, true), uni('a'), "a with Control down");
-    assert!(sym(&mut c, 0x61, false).is_empty());
+    // Ctrl+Z means z, which is where a US keyboard has Y.
+    assert_eq!(sym(&mut c, 0x7A, true), [press(0x15)], "z with Control");
+    assert_eq!(sym(&mut c, 0x7A, false), [lift(0x15)]);
     assert_eq!(sym(&mut c, 0x40, true), uni('@'), "@ with Control down");
     assert!(sym(&mut c, 0x40, false).is_empty());
     assert_eq!(sym(&mut c, 0xFFE3, false), [lift(0x1D)]);
     // With Alt and Shift down too.
     assert_eq!(sym(&mut c, 0xFFE9, true), [press(0x38)]);
-    assert_eq!(sym(&mut c, 0x71, true), uni('q'));
-    assert!(sym(&mut c, 0x71, false).is_empty());
+    assert_eq!(sym(&mut c, 0x71, true), [press(0x10)]);
+    assert_eq!(sym(&mut c, 0x71, false), [lift(0x10)]);
     assert_eq!(sym(&mut c, 0xFFE9, false), [lift(0x38)]);
     assert_eq!(sym(&mut c, 0xFFE1, true), [press(0x2A)]);
     assert_eq!(sym(&mut c, 0x41, true), uni('A'));
@@ -6793,9 +6832,9 @@ fn rdp_keysyms_in_a_non_us_session_go_as_unicode() {
         }),
         [press(0x10)]
     );
-    // Counts: scancodes Control, Alt, Shift, Return, Left and the physical Q; Unicode a, @, a,
-    // @, q, A.
-    assert_eq!(counted(&c), (6, 6, 0));
+    // Counts: scancodes Control, z, Alt, q, Shift, Return, Left and the physical Q; Unicode a, @,
+    // @, A.
+    assert_eq!(counted(&c), (8, 4, 0));
 
     // Without INPUT_FLAG_UNICODE the characters count as dropped; named keys still go.
     let mut c = Controls::new(Input::new(1024, 768), false, Arc::default())
@@ -6829,6 +6868,29 @@ fn rdp_keysyms_in_a_non_us_session_go_as_unicode() {
             "@ under Control is its key"
         );
     }
+}
+
+/// An agent's `key` names keys: a character's plain keysym is the key that types it on the
+/// session's layout, with Shift down too, and its text (by Unicode keysyms) stays characters.
+#[test]
+fn rdp_an_agent_s_key_is_the_key_it_names() {
+    use salsa_ipc::layout::KeyboardLayout;
+    let mut c = controls()
+        .with_layout(Some(KeyboardLayout::De))
+        .for_agent(true);
+    assert_eq!(sym(&mut c, 0x7A, true), [press(0x15)]);
+    assert_eq!(sym(&mut c, 0x7A, false), [lift(0x15)]);
+    assert_eq!(sym(&mut c, 0x0100_007A, true), uni('z'));
+    assert!(sym(&mut c, 0x0100_007A, false).is_empty());
+    // A character no key types alone.
+    assert_eq!(sym(&mut c, 0x40, true), uni('@'));
+    assert!(sym(&mut c, 0x40, false).is_empty());
+    let mut c = controls().for_agent(true);
+    assert_eq!(sym(&mut c, 0xFFE1, true), [press(0x2A)]);
+    assert_eq!(sym(&mut c, 0x37, true), [press(0x08)], "Shift+7");
+    assert_eq!(sym(&mut c, 0x37, false), [lift(0x08)]);
+    // The text a host other than Windows gets: a shifted character, with its Shift.
+    assert_eq!(sym(&mut c, 0x41, true), [press(0x1E)]);
 }
 
 /// A `Sync` is exactly a `TS_SYNC_EVENT` of its flags; behind a clipboard hold it

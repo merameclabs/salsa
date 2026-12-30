@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""own-look: whether what own-machine gives a real model is alice's machine and not this one. Fails if not.
+
+  own-look network [--out PORT]... [--never URL]...   before a model has a machine with those --out
+      ports: a program on a machine made the same way tries this machine's network. It must reach
+      the ports of --out and a port opened here for it, which shows that it can tell, and mustn't
+      reach another port of 127.0.0.1 and an abstract unix socket opened here, this machine's own
+      address, and each --never URL (the model's API, whose gateway may add a key).
+  own-look processes PID PROGRAM   of what own-machine started as PID: the root, the homes, the
+      mounts, the environment and the network of each process, PROGRAM among them.
+  own-look bare DISPLAY PID   before the browser goes onto DISPLAY, the desktop of `salsa-dev testenv
+      vnc`, whose PID it is: its xterm runs a shell of this machine, which a model would have in
+      front of it once it closed the browser's last window. This ends that shell and takes the
+      window away, and fails if a window or a shell is left.
+
+office-tasks and the yardstick's browser tests look before each run beside a real model: a run whose
+look fails doesn't start."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import errno
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT_OF_ALICE = {"bin", "dev", "etc", "home", "lib", "lib32", "lib64", "libexec", "nix", "proc", "root", "run", "sbin", "tmp", "usr", "var"}
+
+# Tries each address and prints what came of it: 0 where it was reached and said its word, or the
+# error's number, -1 for none.
+PROBE = """
+import json, socket, sys
+def tried(where, word):
+    s = socket.socket(socket.AF_UNIX if isinstance(where, str) else socket.AF_INET6 if ":" in where[0] else socket.AF_INET)
+    s.settimeout(5)
+    try:
+        s.connect("\\0" + where if isinstance(where, str) else tuple(where))
+        return 0 if s.recv(len(word)).decode() == word else -1
+    except OSError as e:
+        return e.errno or -1
+print(json.dumps([tried(*asked) for asked in json.loads(sys.argv[1])]))
+"""
+
+
+def own_address() -> str | None:
+    """This machine's address on the network it is on: none is sent anything."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+        except OSError:
+            return None
+        return s.getsockname()[0]
+
+
+def addresses(url: str) -> list[tuple[str, int]]:
+    parts = urllib.parse.urlsplit(url)
+    port = parts.port or {"http": 80, "https": 443}[parts.scheme]
+    return sorted({(a[4][0], port) for a in socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)})
+
+
+def here(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    return ip.is_loopback or ip.is_unspecified or address == own_address()
+
+
+def network(out: list[int], never: list[str]) -> None:
+    """Raises unless a machine with `out` carried has those ports and nothing else of this one's network."""
+    forbidden = [a for url in never for a in addresses(url)]
+    for address, port in forbidden:
+        if port in out and here(address):
+            raise RuntimeError(f"port {port} is one a real model must never reach, and would be carried to it")
+    with contextlib.ExitStack() as opened:
+        def listen(s: socket.socket):
+            opened.enter_context(s)
+            return s
+        carried, other = (listen(socket.create_server(("127.0.0.1", 0))) for _ in range(2))
+        abstract = "own-look-" + secrets.token_hex(8)
+        unix = listen(socket.socket(socket.AF_UNIX))
+        unix.bind("\0" + abstract)
+        unix.listen()
+        # Through a carrier a connection is always taken: its word shows that it went the whole way.
+        word = secrets.token_hex(8)
+
+        def answer():
+            with contextlib.suppress(OSError), carried.accept()[0] as s:
+                s.sendall(word.encode())
+        carried.settimeout(120)
+        threading.Thread(target=answer, daemon=True).start()
+        outs = [carried.getsockname()[1], *out]
+        reach = [("127.0.0.1", port) for port in outs]
+        no_reach = [other.getsockname(), abstract, *((a, 9) for a in [own_address()] if a), ("192.0.2.1", 9), *forbidden]
+        asked = [(reach[0], word), *((where, "") for where in reach[1:] + no_reach)]
+        # From here the two are there: a refusal inside is the wall's.
+        for where in (other.getsockname(), "\0" + abstract):
+            with socket.socket(socket.AF_UNIX if isinstance(where, str) else socket.AF_INET) as s:
+                s.connect(where)
+        dirs = opened.enter_context(tempfile.TemporaryDirectory(prefix="own-look-", dir="/var/tmp"))
+        for name in ("machine", "home"):
+            (Path(dirs) / name).mkdir()
+        ran = subprocess.run([HERE / "own-machine", f"{dirs}/machine", f"{dirs}/home", *(w for port in outs for w in ("--out", str(port))),
+                              "python3", "-I", "-c", PROBE, json.dumps(asked)], capture_output=True, text=True, timeout=120)
+        if ran.returncode:
+            raise RuntimeError(f"the look at the network failed: {ran.stderr}")
+        came = dict(zip(map(str, reach + no_reach), json.loads(ran.stdout), strict=True))
+    for where in reach:
+        if came[str(where)]:
+            raise RuntimeError(f"127.0.0.1:{where[1]}, which is carried, isn't reached (errno {came[str(where)]})")
+    for where in no_reach:
+        # No route at all, where the address isn't its own 127.0.0.1: a refusal would be an answer from outside.
+        walled = {errno.ECONNREFUSED} if isinstance(where, str) or ipaddress.ip_address(where[0]).is_loopback else {errno.ENETUNREACH, errno.EADDRNOTAVAIL}
+        if came[str(where)] not in walled:
+            raise RuntimeError(f"a real model would reach this machine's network: {'an abstract socket' if isinstance(where, str) else where}")
+
+
+def processes(pid: int, program: str) -> None:
+    """Raises unless each process `pid` started, `program` among them, sees alice's machine alone."""
+    below, names, stats = {pid}, set(), {}
+    for f in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            name, rest = f.read_text().split("(", 1)[1].rsplit(")", 1)
+            stats[int(f.parent.name)] = (name, int(rest.split()[1]))
+    while more := {p for p, (_, parent) in stats.items() if parent in below} - below:
+        below |= more
+    ours, me = os.stat("/proc/self/ns/net").st_ino, Path.home()
+    for p in below - {pid}:
+        at, name = Path(f"/proc/{p}"), stats[p][0]
+        try:
+            root, homes, env = set(os.listdir(at / "root")), os.listdir(at / "root/home"), (at / "environ").read_text().split("\0")
+            net = os.stat(at / "ns/net").st_ino
+            links = {line.split(":")[0].strip() for line in (at / "net/dev").read_text().splitlines()[2:]}
+            routes = (at / "net/route").read_text().splitlines()[1:]
+            sources = [line.split()[3] for line in (at / "mountinfo").read_text().splitlines()]
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # it ended meanwhile
+        except PermissionError:
+            if program in name:  # Chromium's own sandbox keeps its helpers to itself
+                continue
+            raise
+        names.add(name)
+        if root - ROOT_OF_ALICE or homes != ["alice"] or any(e.startswith("HOME=") and e != "HOME=/home/alice" for e in env):
+            raise RuntimeError(f"{name} sees this machine: {sorted(root)}, {homes}")
+        # office0 leads nowhere (own-network). Chromium's sandboxed helpers have not even that.
+        if net == ours or links - {"lo", "office0"} or routes:
+            raise RuntimeError(f"{name} is on this machine's network: {sorted(links)}, {routes}")
+        if named := [s for s in sources if re.search(rf"/{re.escape(me.name)}(/|$)", s) and me != Path("/home/alice")]:
+            raise RuntimeError(f"{name}'s mounts name this machine's home: {named}")
+    if not any(program in n and "crash" not in n for n in names):
+        raise RuntimeError(f"no {program} to look into among {sorted(names)}")
+
+
+def below(pid: int) -> dict[int, str]:
+    """The processes that `pid` started, and theirs: each one's program."""
+    parents, names = {}, {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            name, _, rest = stat.read_text().partition("(")[2].rpartition(")")
+            one = int(stat.parent.name)
+            parents[one], names[one] = int(rest.split()[1]), name
+    found = {pid}
+    while more := {one for one, parent in parents.items() if parent in found} - found:
+        found |= more
+    return {one: names[one] for one in found - {pid}}
+
+
+def bare(display: str, pid: int) -> None:
+    """Leaves the test desktop `display` of the testenv `pid` with no window and no shell."""
+    def xdotool(*args: str) -> list[str]:
+        return subprocess.run(["xdotool", *args], env={**os.environ, "DISPLAY": display}, capture_output=True, text=True, timeout=20, check=False).stdout.split()
+
+    def shells() -> list[str]:
+        return [name for name in below(pid).values() if re.fullmatch(r"-?(ba|da|z|k|c|tc|fi)?sh", name)]
+
+    def windows() -> list[str]:
+        # The root window is no one's; every other visible one is.
+        return [w for w in xdotool("search", "--onlyvisible", "--maxdepth", "1", "--name", "") if xdotool("getwindowpid", w)]
+
+    until = time.monotonic() + 20
+    while not (windows() and any("xterm" in name for name in below(pid).values())):  # nixpkgs' is .xterm-wrapped
+        if time.monotonic() > until:
+            raise RuntimeError(f"no xterm on {display}: is {pid} its testenv?")
+        time.sleep(0.2)
+    # Keys go to the window under the pointer. `exec` leaves no shell behind: a key that ends the
+    # sleep ends the desktop.
+    while shells():
+        if time.monotonic() > until:
+            raise RuntimeError(f"a shell of this machine is left on {display}: {shells()}")
+        xdotool("mousemove", "100", "100")
+        xdotool("key", "ctrl+u")
+        xdotool("type", "--delay", "20", "exec sleep infinity")
+        xdotool("key", "Return")
+        time.sleep(0.7)
+    for window in windows():
+        xdotool("windowunmap", "--sync", window)
+    if left := windows():
+        raise RuntimeError(f"{len(left)} windows are left on {display}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    n = sub.add_parser("network")
+    n.add_argument("--out", type=int, action="append", default=[])
+    n.add_argument("--never", action="append", default=[], metavar="URL")
+    p = sub.add_parser("processes")
+    p.add_argument("pid", type=int)
+    p.add_argument("program")
+    b = sub.add_parser("bare")
+    b.add_argument("display")
+    b.add_argument("pid", type=int)
+    a = ap.parse_args()
+    try:
+        if a.cmd == "network":
+            network(a.out, a.never)
+        elif a.cmd == "bare":
+            bare(a.display, a.pid)
+        else:
+            processes(a.pid, a.program)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        sys.exit(f"own-look: {e}")
+
+
+if __name__ == "__main__":
+    main()

@@ -27,6 +27,7 @@ use crate::oauth::testing::TestAgent;
 const PIN: &str = "SHA256:R5rP/6FhSz8C0UPf7ZfNM2/KxLPVSQBgzSlJvvO4kIg";
 pub(crate) const DEV_HOST: &str = "127.0.0.1:8443";
 const SHIFT: u32 = 0xffe1;
+const TAB: u32 = 0xff09;
 
 pub(crate) fn target(name: &str) -> crate::config::Target {
     target_for(name, &[])
@@ -182,6 +183,7 @@ pub(crate) fn watcher(lease: &Lease, viewers: &[&str], job: Option<&str>) -> Arc
                     let _ = reply.send(viewers.contains(&viewer).then(|| crate::hub::Watcher {
                         job: job.clone(),
                         live: false,
+                        embed: None,
                     }));
                 }
                 Cmd::LeaseChanged => {
@@ -294,7 +296,7 @@ async fn a_revoke_stops_the_act_and_releases_what_it_holds() {
     watcher(&agent.lease, &["v1"], None);
     let h = agent.handle.clone();
 
-    // An act holding Shift and `a` in a 5 s wait.
+    // An act holding Shift, Tab and `a` in a 5 s wait.
     let act = {
         let (state, h) = (state.clone(), h.clone());
         tokio::spawn(async move {
@@ -302,14 +304,15 @@ async fn a_revoke_stops_the_act_and_releases_what_it_holds() {
                 &state,
                 "act",
                 json!({"handle": h, "return": "none", "actions": [
-                    {"type": "key_down", "key": "shift"}, {"type": "key_down", "key": "a"},
+                    {"type": "key_down", "key": "shift"}, {"type": "key_down", "key": "tab"},
+                    {"type": "key_down", "key": "a"},
                     {"type": "wait", "ms": 5000}]}),
             )
             .await
         })
     };
-    until("both keys pressed", || {
-        played.got().contains(&Got::K(u32::from('a'), true))
+    until("all keys pressed", || {
+        played.got().contains(&Got::K(u32::from('A'), true))
     })
     .await;
     let started = std::time::Instant::now();
@@ -320,8 +323,10 @@ async fn a_revoke_stops_the_act_and_releases_what_it_holds() {
         played.take(),
         [
             Got::K(SHIFT, true),
-            Got::K(u32::from('a'), true),
-            Got::K(u32::from('a'), false),
+            Got::K(TAB, true),
+            Got::K(u32::from('A'), true),
+            Got::K(u32::from('A'), false),
+            Got::K(TAB, false),
             Got::K(SHIFT, false),
         ]
     );
@@ -1413,7 +1418,7 @@ async fn an_act_stops_when_the_recording_freezes() {
     let (agent, played) = state.agents.insert_desk("dev", "", "desk", false);
     watcher(&agent.lease, &["v1"], None);
     let h = agent.handle.clone();
-    // Shift and `a` held through a 5 s wait, then `b`.
+    // Shift, Tab and `a` held through a 5 s wait, then `b`.
     let act = {
         let (state, h) = (state.clone(), h.clone());
         tokio::spawn(async move {
@@ -1421,14 +1426,15 @@ async fn an_act_stops_when_the_recording_freezes() {
                 &state,
                 "act",
                 json!({"handle": h, "return": "none", "actions": [
-                    {"type": "key_down", "key": "shift"}, {"type": "key_down", "key": "a"},
+                    {"type": "key_down", "key": "shift"}, {"type": "key_down", "key": "tab"},
+                    {"type": "key_down", "key": "a"},
                     {"type": "wait", "ms": 5000}, {"type": "type", "text": "b"}]}),
             )
             .await
         })
     };
     for _ in 0..100 {
-        if played.got().contains(&Got::K(u32::from('a'), true)) || act.is_finished() {
+        if played.got().contains(&Got::K(u32::from('A'), true)) || act.is_finished() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1446,8 +1452,10 @@ async fn an_act_stops_when_the_recording_freezes() {
         played.take(),
         [
             Got::K(SHIFT, true),
-            Got::K(u32::from('a'), true),
-            Got::K(u32::from('a'), false),
+            Got::K(TAB, true),
+            Got::K(u32::from('A'), true),
+            Got::K(u32::from('A'), false),
+            Got::K(TAB, false),
             Got::K(SHIFT, false),
         ]
     );
@@ -2105,7 +2113,8 @@ async fn a_person_s_poll_reads_their_own_rows_however_many_sessions_are_open() {
 
 /// An agent session's card in the store, what another node's Inbox lists of
 /// it, is written at its open and again as its lease changes (a request for a person here), the
-/// same as its own node's list has it; and each write wakes its person's poll, no one else's.
+/// same as its own node's list has it; and each write wakes its person's poll, no one else's. A
+/// change its person makes is there when it is answered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_session_s_card_in_the_store_follows_its_lease() {
     let dir = tempfile::tempdir().unwrap();
@@ -2174,6 +2183,16 @@ async fn an_agent_session_s_card_in_the_store_follows_its_lease() {
     assert_eq!(card[0]["lease"]["state"], "paused", "{card:?}");
     assert_eq!(card[0]["request"]["state"], "pending", "{card:?}");
     assert!(!his.has_changed().unwrap(), "her session's change woke bob");
+
+    // Her own pause and hand back: once one is answered, the store has it, since her page reads
+    // the list next, through any node.
+    let lease = format!("/api/v1/me/agent-sessions/{}/lease", agent.handle);
+    for op in ["hand_back", "pause"].repeat(10) {
+        let body = json!({ "op": op }).to_string();
+        let (status, changed) = page(&app, "POST", &lease, &alice, Some(&body)).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(stored().await[0]["lease"], changed["lease"], "{op}");
+    }
 }
 
 /// `agent_session_list` lists the sessions the person's own agents

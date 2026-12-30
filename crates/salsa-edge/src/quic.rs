@@ -124,8 +124,12 @@ pub(crate) fn send_window(cwnd: u64, srtt: Duration) -> u64 {
 pub(crate) struct QuicPath {
     pub(crate) send_window: AtomicU64,
     pub(crate) srtt_us: AtomicU64,
+    /// quinn's least round trip of the path.
+    min_rtt_us: AtomicU64,
     pub(crate) cwnd: AtomicU64,
     pub(crate) congestion_events: AtomicU64,
+    /// When a reading last found more of them.
+    congested_at: Mutex<Option<Instant>>,
     /// The connection was handed something to send beside its main stream ([`Self::sending`]).
     sending: tokio::sync::Notify,
 }
@@ -135,6 +139,32 @@ impl QuicPath {
     /// sized again from now, if it had been left alone ([`size_send_window`]).
     pub(crate) fn sending(&self) {
         self.sending.notify_one();
+    }
+
+    /// Whether the path holds what the connection sends at `now`: its smoothed RTT is over its
+    /// least by `queue` or more, or it had a congestion event within
+    /// [`crate::hub::rate::PATH_EVENT`]. `None` before it was first read.
+    pub(crate) fn holds(&self, queue: Duration, now: Instant) -> Option<bool> {
+        let least = Duration::from_micros(self.min_rtt_us.load(Ordering::Relaxed));
+        let grown = self.trip()?.saturating_sub(least) >= queue;
+        let congested = *self.congested_at.lock().unwrap_or_else(|e| e.into_inner());
+        Some(grown || congested.is_some_and(|at| now < at + crate::hub::rate::PATH_EVENT))
+    }
+
+    /// Notes what quinn says of the path at `now`.
+    pub(crate) fn read(&self, path: &quinn::PathStats, now: Instant) {
+        self.srtt_us
+            .store(path.rtt.as_micros() as u64, Ordering::Relaxed);
+        self.min_rtt_us
+            .store(path.min_rtt.as_micros() as u64, Ordering::Relaxed);
+        self.cwnd.store(path.cwnd, Ordering::Relaxed);
+        if self
+            .congestion_events
+            .swap(path.congestion_events, Ordering::Relaxed)
+            < path.congestion_events
+        {
+            *self.congested_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+        }
     }
 
     /// The path's round trip as quinn last smoothed it; none before it was first read.
@@ -149,8 +179,10 @@ impl Default for QuicPath {
         Self {
             send_window: AtomicU64::new(SEND_WINDOW),
             srtt_us: AtomicU64::new(0),
+            min_rtt_us: AtomicU64::new(0),
             cwnd: AtomicU64::new(0),
             congestion_events: AtomicU64::new(0),
+            congested_at: Mutex::new(None),
             sending: tokio::sync::Notify::new(),
         }
     }
@@ -173,14 +205,9 @@ async fn size_send_window(conn: quinn::Connection, path: Arc<QuicPath>) {
             _ = conn.closed() => break,
             _ = every.tick() => {}
         }
-        let (cwnd, srtt) = (conn.congestion_state().window(), conn.rtt());
-        let window = send_window(cwnd, srtt);
-        path.srtt_us
-            .store(srtt.as_micros() as u64, Ordering::Relaxed);
-        path.cwnd.store(cwnd, Ordering::Relaxed);
         let stats = conn.stats();
-        path.congestion_events
-            .store(stats.path.congestion_events, Ordering::Relaxed);
+        path.read(&stats.path, Instant::now());
+        let window = send_window(stats.path.cwnd, stats.path.rtt);
         // Setting it wakes the connection's driver: only when it changes, so an idle connection
         // stays idle. It starts at the connection's own [`SEND_WINDOW`].
         if window != path.send_window.load(Ordering::Relaxed) {

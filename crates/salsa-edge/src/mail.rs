@@ -17,6 +17,8 @@
 //!   target, what it needs, and the link to where it is answered, at the server's public URL. The
 //!   same words as the push ([`Note`]): never a held action's words, a secret or a screenshot.
 //!   Plain text, UTF-8, base64.
+//! - **The server's own news** ([`crate::notify::server`], its disk near its end) goes to every admin
+//!   and sysadmin, with a browser or without.
 //! - **Nothing is retried**, and nothing is queued: a server that refuses or isn't there within
 //!   [`TIMEOUT`] is logged (`notification not mailed`), never with the address.
 
@@ -30,7 +32,7 @@ use zeroize::Zeroizing;
 
 use crate::AppState;
 use crate::config::{Recipient, Smtp, SmtpSecurity};
-use crate::notify::{Kind, Note};
+use crate::notify::Note;
 use crate::oauth::cimd::Egress;
 
 /// How long one mail may take, the dial and every exchange.
@@ -91,30 +93,26 @@ async fn verified_email(state: &AppState, id: &str) -> anyhow::Result<Option<Str
 }
 
 /// Mails `note` to `owner`, if a mail server is set up and they have a verified email.
-pub(crate) async fn notify(state: &AppState, owner: &str, kind: Kind, note: &Note) {
+pub(crate) async fn notify(state: &AppState, owner: &str, note: &Note) {
     let smtp = match server(state).await {
         Ok(Some(smtp)) => smtp,
         Ok(None) => return,
         Err(e) => {
-            tracing::warn!(owner, kind = kind.as_str(), "notification not mailed: {e}");
+            tracing::warn!(owner, kind = note.kind, "notification not mailed: {e}");
             return;
         }
     };
     let to = match verified_email(state, owner).await {
         Ok(to) => to,
         Err(e) => {
-            tracing::warn!(
-                owner,
-                kind = kind.as_str(),
-                "notify: reading the person: {e:#}"
-            );
+            tracing::warn!(owner, kind = note.kind, "notify: reading the person: {e:#}");
             return;
         }
     };
     let Some(to) = to else {
         tracing::debug!(
             owner,
-            kind = kind.as_str(),
+            kind = note.kind,
             "notify: no browser subscribed, and no verified email to mail"
         );
         return;
@@ -142,10 +140,10 @@ pub(crate) async fn notify(state: &AppState, owner: &str, kind: Kind, note: &Not
     .await
     .unwrap_or_else(|_| Err(format!("no answer within {} s", TIMEOUT.as_secs())));
     match sent {
-        Ok(()) => tracing::info!(owner, kind = kind.as_str(), "notification mailed"),
+        Ok(()) => tracing::info!(owner, kind = note.kind, "notification mailed"),
         Err(e) => {
             let e = without_address(&e, &to);
-            tracing::warn!(owner, kind = kind.as_str(), "notification not mailed: {e}")
+            tracing::warn!(owner, kind = note.kind, "notification not mailed: {e}")
         }
     }
 }

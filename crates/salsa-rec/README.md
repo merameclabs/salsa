@@ -312,20 +312,30 @@ BASE64 is standard base64 with padding (RFC 4648 §4).
 
 **An agent recording's cast** is a transcript, 120 × 40. Its events are `o`
 unless named, sorted by `t_us` with ties kept in order:
-- **A call,** at its `call` record's time: `\r\n`, ESC`[1m→ #N TOOL`ESC`[0m`, `\r\n`, then its request
-  body as text, then `\r\n` if the body isn't empty.
-- **A reply,** at its `reply` record's time: ESC`[1m← #N STATUS`ESC`[0m`, `\r\n`, then its body as
-  text, then `\r\n` if the body isn't empty. A reply whose `complete` is false adds `[t,"m","call
-  #N: the client went away after B bytes"]`. A call and its reply render whole, whatever records
-  came between their pieces.
+- **A call,** at its `call` record's time, reads as what it does (`told.rs`): `\r\n`, ESC`[1m`, its
+  line, ESC`[0m`, ESC`[2m  #N`ESC`[0m`, `\r\n`. The line is `$ CMD` for `shell_run` (with `(with sudo)`
+  and `(in DIR)` when it asked for them), `reads PATH` and `writes PATH` or `edits PATH` for a file, and `TOOL KEY=VALUE…`
+  for a tool with no words of its own. What it wrote, or typed into a job, follows as text.
+- **A reply,** at its `reply` record's time, adds what isn't on the screen yet: a file's content; a
+  job's output as the agent was shown it, when the recording has no `job_output` of that job, and
+  the job's status when it hasn't exited; ESC`[1;31m#N failed:`ESC`[0m CODE: WHY` for an error; and nothing
+  otherwise. One whose `complete` is false adds `[t,"m","call #N: the client went away after B
+  bytes"]`. A call and its reply render whole, whatever records came between their pieces.
+- **A body that isn't the operation's** is shown as it was sent, under the tool's name, and a reply
+  under ESC`[2m#N answered STATUS`ESC`[0m`.
 - **Job output,** at each `job_output` record's time: its text, decoded as UTF-8 across that job's
-  records. When the previous `o` event wasn't output of the same job, ESC`[2m[JOB]`ESC`[0m\r\n` comes
-  first. Every `\n` not preceded by `\r` becomes `\r\n`, across records too.
-- **`job_ended`:** ESC`[2m[JOB STATUS EXIT_CODE]`ESC`[0m\r\n`, without the exit code when it is null.
+  records. ESC`[2m[$ CMD]`ESC`[0m\r\n` (the job's id, when no call says its command) comes first unless
+  the last call was about that job, or the last output was its own. Every `\n` not preceded by `\r`
+  becomes `\r\n`, across records too.
+- **`job_ended`:** ESC`[2m[STATUS EXIT_CODE]`ESC`[0m\r\n`, without the exit code when it is null, and
+  with the job's name before the status when other lines came between.
 - **Markers:** `lost`, `input_frozen`, `input_resumed` and `lease`, as for terminals.
-- **A body as text** is decoded as UTF-8 (an invalid byte becomes U+FFFD). Over 4,096 bytes, it
-  shows its first 4,096 (cut back to a character boundary), then `… (M more bytes)`. Then every `\n`
-  not preceded by `\r` becomes `\r\n`.
+- **Text** over 4,096 bytes shows its first 4,096 (cut back to a character boundary), then `… (M more
+  bytes)`; every `\n` not preceded by `\r` becomes `\r\n`. In what the agent wrote, control characters
+  and those that reorder text are written out (`^[`, `<U+202E>`), so a command can't hide what it says.
+
+The transcript leaves out what a reader has no use for (the JSON-RPC around a call, handles, limits).
+The records hold every byte of it, and the JSONL export gives them.
 
 **Counts:** `output_bytes` (in `salsa recording verify --json`, and the dev endpoint's
 `output_bytes` and `durable_output_bytes`) counts `job_output` data bytes as well as `output`

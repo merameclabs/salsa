@@ -3,7 +3,7 @@
 
     tools/checks/run [--base REF]     the checks that the change's paths affect, before a merge
     tools/checks/run --all            every check, the deep ones and the measures too
-    tools/checks/run --only NAME…     these checks, and the setup steps they need
+    tools/checks/run --only NAME…     these checks, and the setup steps they need (e2e.changed: with --base REF)
     tools/checks/run --list           every check's name, a line each
     tools/checks/run --plan           what a run would run, and why, without running it
 
@@ -59,6 +59,10 @@ import threading
 import time
 import tomllib
 from pathlib import Path
+
+sys.dont_write_bytecode = True  # a run leaves no file in the checkout it checks
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import scratch  # noqa: E402  (beside this file)
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = Path(__file__).resolve()
@@ -200,16 +204,6 @@ def describe(selection: dict, took: dict[str, float]) -> str:
     return "\n".join(lines)
 
 
-def scratch_parent() -> str | None:
-    """Where the run's TMPDIR goes: the system's, or /dev/shm when that one isn't in RAM (a check's
-    scratch is kept off the disk: tools/checks/gate-line.sh says why)."""
-    here = tempfile.gettempdir()
-    kind = subprocess.run(["stat", "-f", "-c", "%T", here], capture_output=True, text=True).stdout.strip()
-    if kind not in ("tmpfs", "ramfs") and os.access("/dev/shm", os.W_OK):
-        return "/dev/shm"
-    return None
-
-
 def stop_tree(pid: int) -> None:
     """Ends what a check left running: its process group."""
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -261,7 +255,7 @@ def run_checks(suite: Suite, selection: dict, scope: str, state: Path) -> bool:
     logdir.mkdir()
     changed = run_dir / "changed.txt"
     changed.write_text("\n".join(selection["files"]) + "\n")
-    tmp = Path(tempfile.mkdtemp(prefix="gate-run-", dir=scratch_parent()))
+    tmp = Path(tempfile.mkdtemp(prefix="gate-run-", dir=scratch.parent()))
     env = dict(os.environ, GATE_ROOT=str(ROOT), GATE_SCOPE=scope, GATE_CHANGED=str(changed),
                GATE_AREAS=" ".join(selection["areas"]), GATE_RUN_LOGS=str(logdir), GATE_RUN_DIR=str(run_dir),
                TMPDIR=str(tmp))
@@ -340,7 +334,11 @@ def main(argv: list[str]) -> int:
     for name in a.only:
         if name not in suite.by_name:
             sys.exit(f"gate: no check `{name}` (`just gate --list` has the names)")
-    files = [] if a.all or a.only else changed_files(a.base)
+    # It runs the specs of a change: with none to read it would run nothing, and pass.
+    if "e2e.changed" in a.only and not a.base:
+        sys.exit("gate: e2e.changed runs the specs a change needs, and --only reads no change: add --base REF, "
+                 "or name the specs to `just e2e`")
+    files = changed_files(a.base) if a.base or not (a.all or a.only) else []
     selection = suite.select(files, a.all, a.only)
     state = Path(os.environ.get("GATE_STATE") or ROOT / suite.settings.get("state", "target/gate"))
     if a.plan:

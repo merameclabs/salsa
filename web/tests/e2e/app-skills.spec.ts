@@ -22,6 +22,10 @@
 //   space in it) stay in their boxes at 1280 and 768 px: the Runs form's Skill list is no wider
 //   than Target, chosen or not, and each Skills card wraps its description; no page scrolls
 //   sideways.
+// - On the --dev server, with a fake vendor: a person tells Salsa a task in their own words; the
+//   model writes the skill and asks what it can't tell; their answer has it written again, with what
+//   changed listed and Undo; it is saved and started from its card; the run goes wrong, and its
+//   card's Improve the skill has the model read the run and what they say; the save is version 2.
 //
 // The suite runs three times over on several workers against the same servers: every skill,
 // provider and target is the test's own (a random suffix), and the runs view sees only this test's
@@ -260,9 +264,9 @@ test('the New skill dialog says what is wrong in its own words with the focus th
 
   // Each field says its own fault, in words; the focus is on the first.
   await dialog.getByTestId('app-skills-save').click();
-  await expect(error('description')).toHaveText('Keep it to 280 characters: this has 281.');
-  await expect(error('inputs')).toHaveText('Change-Id can’t be an input’s name: use lowercase letters, digits and underscores, starting with a letter, 32 characters at most.');
-  await expect(error('targets')).toHaveText('Nope_Target can’t be a target’s name: targets are named in lowercase letters, digits and hyphens.');
+  await expect(error('description')).toHaveText('This has 281 characters: at most 280. Shorten it.');
+  await expect(error('inputs')).toHaveText('Change-Id can’t be a name here: use lowercase letters, digits and underscores, starting with a letter, 32 at most.');
+  await expect(error('targets')).toHaveText('Nope_Target can’t be a name here: use lowercase letters, digits and hyphens.');
   await expect(field('description')).toBeFocused();
   await field('description').fill('Check a service');
   await expect(error('description')).toHaveCount(0);
@@ -519,4 +523,84 @@ test('a skill of the longest description stays in its box: the Runs form\'s Skil
     }
     await noSidewaysScroll(page);
   }
+});
+
+test('a skill told in words is written by the model, asked about, tried from its card, and improved after a run of it @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  const host = sshTargetFor(env('SALSA_E2E_STATE'), [], 'teach');
+  hosts.push(host);
+  const name = `e2e-told-${randomBytes(4).toString('hex')}`;
+  skills.push({ base: salsaUrl(), name });
+  const wrote = (instructions: string, questions: string[]) => ['tool', 'write_skill', JSON.stringify({ name, description: 'Restart a service', instructions, inputs: ['service'], questions })];
+  const first = '1. Restart `service`.\n2. Say so.';
+  const asked = 'When do you leave a service alone?';
+  const second = '1. If `service` is the database, ask first.\n2. Restart `service`.\n3. Say so.';
+  const third = '1. If `service` is the database, ask first.\n2. Restart `service`.\n3. Check that it is active.\n4. Say so.';
+  const unsure = 'What should it have done?';
+  const vendor = await startVendor([...wrote(first, [asked]), ...wrote(second, []), 'say', 'Restarted, not checked.', 'done', ...wrote(second, [unsure]), ...wrote(third, [])]);
+  vendors.push(vendor);
+  const provider = providerName();
+  providers.push(provider);
+  await setUpProvider(page, provider, vendor);
+  await onlyRunsOn(page, new Set([host.target]), new Set([provider]));
+
+  // Told in words: the model writes it, and asks.
+  await page.goto(appUrl('skills'));
+  await page.getByTestId('app-skills-add').click();
+  const dialog = page.getByTestId('app-skills-edit-dialog');
+  await dialog.getByTestId('app-skills-edit-write').click();
+  await expect(dialog.getByTestId('app-skills-edit-said')).toHaveText('Say something first, or answer a question.');
+  await expect(dialog.getByTestId('app-skills-edit-about')).toBeFocused();
+  await dialog.getByTestId('app-skills-edit-about').fill('Restart the service I name.');
+  await dialog.getByTestId('app-skills-edit-write').click();
+  await expect(dialog.getByTestId('app-skills-edit-name')).toHaveValue(name, { timeout: 15_000 });
+  await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(first);
+  // Its question, answered: saved before the answer is in the skill, the dialog says so.
+  const answer = dialog.getByRole('textbox', { name: asked });
+  await answer.fill('Never the database without me.');
+  await dialog.getByTestId('app-skills-save').click();
+  await expect(dialog.getByTestId('app-skills-edit-said')).toContainText('aren’t in the skill yet');
+  await dialog.getByTestId('app-skills-edit-write').click();
+  await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(second, { timeout: 15_000 });
+  await expect(dialog.getByTestId('app-skills-edit-changes').getByRole('listitem')).toHaveText(['New: If `service` is the database, ask first.']);
+  await dialog.getByTestId('app-skills-edit-undo').click();
+  await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(first);
+  await dialog.getByTestId('app-skills-edit-instructions').fill(second);
+  await dialog.getByTestId('app-skills-edit-targets').fill(host.target);
+  await dialog.getByTestId('app-skills-save').click();
+  await expect(page.getByTestId('app-skills-status')).toHaveText(`Created ${name}.`);
+  const texts = (n: number) => vendorRequests(vendor)[n]!.body.messages[0]!.content.map((b) => b.text ?? '').join('\n');
+  expect(texts(0)).toContain('<words>\nRestart the service I name.\n</words>');
+  expect(texts(1)).toContain(`<instructions>\n${first}\n</instructions>`);
+  expect(texts(1)).toContain(`You asked: “${asked}” My answer: Never the database without me.`);
+
+  // Tried from its card: Runs has it chosen, and its one target.
+  await page.getByTestId(`app-skills-start-${name}`).click();
+  const form = page.getByTestId('app-runs-new');
+  await expect(form.getByTestId('app-runs-new-skill')).toHaveValue(name);
+  await form.getByTestId('app-runs-new-input-service').fill('nginx');
+  await expect(form.locator('#app-runs-new-target')).toHaveValue(host.target);
+  await form.getByTestId('app-runs-new-start').click();
+  const card = page.getByTestId('app-runs-ended').locator(`[data-target="${host.target}"]`);
+  await expect(card.getByTestId('app-runs-run-state')).toHaveText('Done.', { timeout: 30_000 });
+
+  // The run's skill is improved with the run alone, which the model may ask about.
+  await card.getByTestId('app-runs-run-improve').click();
+  await expect(dialog.getByTestId('app-skills-edit-about')).toBeFocused();
+  await dialog.getByTestId('app-skills-edit-write').click();
+  await expect(dialog.getByRole('textbox', { name: unsure })).toBeVisible({ timeout: 15_000 });
+  const alone = texts(vendorRequests(vendor).length - 1);
+  expect(alone).toContain('It was started with the inputs `service` "nginx"');
+  expect(alone).toContain('The person says nothing of what went wrong.');
+  expect(alone).not.toContain('<words>');
+  // It didn't check: improved with what they say.
+  await dialog.getByTestId('app-skills-edit-about').fill('It never checked.');
+  await dialog.getByTestId('app-skills-edit-write').click();
+  await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(third, { timeout: 15_000 });
+  await dialog.getByTestId('app-skills-save').click();
+  await expect(skillCard(page, name).getByTestId('app-skills-skill-version')).toContainText('Version 2');
+  const last = texts(vendorRequests(vendor).length - 1);
+  expect(last).toContain('<run>');
+  expect(last).toContain('It ended: Restarted, not checked.');
+  expect(last).toContain('<words>\nIt never checked.\n</words>');
 });

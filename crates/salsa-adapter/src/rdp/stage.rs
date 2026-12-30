@@ -90,6 +90,21 @@ pub enum Ended {
     Failed(Failure),
 }
 
+/// How a session ended that the server disconnected for `reason`. IronRDP gives the server's error
+/// info as its description alone.
+pub(super) fn terminated(reason: &str) -> Ended {
+    use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode};
+    let elsewhere =
+        ErrorInfo::ProtocolIndependentCode(ProtocolIndependentCode::DisconnectedByOtherconnection);
+    if reason == elsewhere.description() {
+        return Ended::Failed(fail(
+            FailCode::SignedInElsewhere,
+            "the target's account signed in from somewhere else, which ended this session",
+        ));
+    }
+    Ended::TargetClosed
+}
+
 /// What one round of serving decided.
 pub type Step<T = ()> = Result<T, Ended>;
 
@@ -422,7 +437,7 @@ impl Stage {
                 }
                 ActiveStageOutput::Terminate(reason) => {
                     tracing::info!(session = %self.id, reason = %reason.description(), "the RDP server disconnected");
-                    framed.ended = Some(Ended::TargetClosed);
+                    framed.ended = Some(terminated(&reason.description()));
                 }
                 ActiveStageOutput::DeactivateAll => {
                     tracing::debug!(session = %self.id, "deactivate all: reactivating");

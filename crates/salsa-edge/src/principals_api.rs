@@ -1,5 +1,5 @@
 //! Service principals, as an admin manages them (Agents' access): `admin_principal_list`,
-//! `admin_principal_get`, `admin_principal_put` and `admin_principal_delete` under
+//! `admin_principal_get`, `admin_principal_needs`, `admin_principal_put` and `admin_principal_delete` under
 //! `/api/v1/admin/principals`, after the admin check. The CLI's `salsa principal` does the
 //! same from the store.
 //!
@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::admin_api::{Admin, json_body_within, name_or_400, name_or_404, precondition, tagged};
 use crate::api::{ApiError, Code, FieldError};
-use crate::app_api::{self, body_error, no_query, paging, query_params, unknown_members};
+use crate::app_api::{
+    self, body_error, no_query, paging, query_error, query_params, unknown_members,
+};
 
 /// The most bytes of `admin_principal_put`'s body.
 pub const MAX_BODY: usize = 4096;
@@ -106,6 +108,67 @@ pub(crate) async fn get(state: &AppState, raw: &str, uri: &Uri) -> Result<Respon
         .map_err(ApiError::store_failed)?
         .ok_or_else(|| not_found(&name))?;
     Ok(tagged(StatusCode::OK, admin_principal(state, &found)))
+}
+
+/// `GET /admin/principals/{name}/needs?target=…[&provider=…]`: what it still needs to work on the
+/// target, the lines of `salsa principal check`.
+pub(crate) async fn needs(state: &AppState, raw: &str, uri: &Uri) -> Result<Response, ApiError> {
+    let name = name_or_404(raw, valid_name, "principal")?;
+    let mut errors = Vec::new();
+    let params = query_params(
+        uri,
+        "admin_principal_needs",
+        &["target", "provider"],
+        &mut errors,
+    );
+    let get = |param: &str| {
+        params
+            .iter()
+            .find(|(n, _)| *n == param)
+            .map(|(_, v)| v.to_string())
+    };
+    let (target, provider) = (get("target"), get("provider"));
+    if target.is_none() && errors.is_empty() {
+        errors.push(query_error("target", "is required"));
+    }
+    for (param, value) in [("target", &target), ("provider", &provider)] {
+        if value
+            .as_deref()
+            .is_some_and(|v| !salsa_control::validate::valid_name(v))
+        {
+            errors.push(query_error(param, NAME_RULE));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::fields(errors));
+    }
+    let (who, target) = (name.clone(), target.unwrap_or_default());
+    let found = state
+        .db
+        .run(move |s| {
+            if s.principal_named(&who)?.is_none() {
+                return Ok(None);
+            }
+            salsa_control::needs::of(s, &who, &target, provider.as_deref()).map(Some)
+        })
+        .await
+        .map_err(ApiError::store_failed)?
+        .ok_or_else(|| not_found(&name))?;
+    let items: Vec<Value> = found
+        .iter()
+        .map(|n| {
+            json!({
+                "what": n.what,
+                "text": n.text,
+                "mend": n.mend.as_ref().map(|m| json!({"do": m.name(), "with": m.subject()})),
+            })
+        })
+        .collect();
+    Ok(axum::Json(json!({
+        "met": found.iter().all(|n| n.mend.is_none()),
+        "needs": items,
+    }))
+    .into_response())
 }
 
 fn not_found(name: &str) -> ApiError {

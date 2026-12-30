@@ -1302,14 +1302,14 @@ notices: web-install
 # made to run beyond the Nix store, as target/quick-start/salsa-linux-ARCH.tar.gz, with SHA256SUMS and
 # quick-start.sh, which downloads from URL (default: the repository's newest GitHub release).
 # The quick start's files, from the release binary, in target/quick-start/.
-bundle url="https://github.com/merameclabs/salsa/releases/latest/download": release
-    tools/quick-start/bundle.sh --bin target/release/salsa --out target/quick-start --url "{{ url }}"
+bundle url="https://github.com/merameclabs/salsa/releases/latest/download": release (client-downloads "target/clients")
+    tools/quick-start/bundle.sh --bin target/release/salsa --clients target/clients --out target/quick-start --url "{{ url }}"
 
 # The container image (docs/guides/operator.md, "Build from source"; tools/container/image.py): the
 # release binary and the Nix store paths it links, as target/image/salsa-VERSION-linux-ARCH.tar.gz,
 # which `docker load` takes as merameclabs/salsa:VERSION and :latest, for this machine's architecture.
-image: release
-    tools/container/image --bin target/release/salsa --out target/image
+image: release (client-downloads "target/clients")
+    tools/container/image --bin target/release/salsa --clients target/clients --out target/image
 
 # The vision demo on the release binary, in login mode, from a fresh state directory:
 # tools/demo-env.sh starts an sshd (dev-ssh, prod-ssh tagged prod), a VNC and an RDP desktop
@@ -1364,10 +1364,12 @@ demo-first-run: release
     tools/demo-env.sh --bin target/release/salsa --dev-bin target/release/salsa-dev \
       --dir "${XDG_STATE_HOME:-$HOME/.local/state}/salsa-demo${SALSA_SLOT:+-slot$SALSA_SLOT}" --port {{ port_demo }} --fresh --first-run
 
-# Formatting, clippy and the web typecheck.
+# Formatting, clippy and the web typecheck, with what the typecheck reads made first where it is
+# missing or old (a fresh checkout has none of it).
 check: web-install
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    node web/scripts/needs.mjs types
     npm --prefix web run typecheck
 
 # `just gate` runs the checks that the change's paths affect (the working tree against main);
@@ -1378,9 +1380,12 @@ check: web-install
 gate *args:
     @tools/checks/run "$@"
 
-# The Rust tests (nextest, no retries) and the web unit tests.
+# The Rust tests (nextest, no retries) and the web unit tests, with what these read made first, as
+# for `check`. The Rust tests' temporary files go where the gate's do, in RAM when 2000 MB of it are
+# free (tools/checks/scratch.py): all the Rust tests at once were seen to hold 951 MB.
 test: web-install
-    cargo nextest run --workspace --locked --retries 0
+    tools/checks/scratch.py 2000 cargo nextest run --workspace --locked --retries 0
+    node web/scripts/needs.mjs tests
     npm --prefix web test
 
 # All of it runs under the machine's lock, when the machine has one (GATE_TURN: tools/checks/turn):
@@ -1455,7 +1460,7 @@ scale *args:
 [private]
 [positional-arguments]
 _scale *args:
-    env CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_PROFILE_RELEASE_LTO=off cargo build --release --locked --config 'profile.release.package.salsa-edge.codegen-units=256' -p salsa -p salsa-dev
+    env CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_PROFILE_RELEASE_LTO=off cargo build --release --locked --config 'profile.release.package.salsa-config.codegen-units=256' --config 'profile.release.package.salsa-dialer.codegen-units=256' --config 'profile.release.package.salsa-ledger.codegen-units=256' --config 'profile.release.package.salsa-session.codegen-units=256' --config 'profile.release.package.salsa-edge.codegen-units=256' -p salsa -p salsa-dev
     mkdir -p target/scale
     part=bar; if [[ ${1:-} == waiting || ${1:-} == turns ]]; then part=$1; shift; fi; GATE_TMP="$PWD/target/scale" python3 -I checks/scale/bar.py "$part" --write "$@"
 
@@ -1546,11 +1551,13 @@ web-build: web-install
 # backend, made offline from the web build, each with its types, its licence and the licences of
 # what it bundles; and salsa-sdk-VERSION.tgz, the TypeScript SDK for an agent's own code on Node
 # (web/packages/sdk/README.md), which installs beside salsa-api. A maintainer publishes
-# them (api/released/README.md).
-# @salsa/client, @salsa/elements, @salsa/api and @salsa/sdk as tarballs, in target/packages/.
+# them (api/released/README.md). And salsa_sdk-VERSION-py3-none-any.whl, the Python SDK, built
+# offline too. A release has all five (tools/container/publish).
+# The page's packages and both SDKs, as npm tarballs and a Python wheel, in target/packages/.
 packages: web-build
     rm -rf target/packages
     node web/scripts/pack-packages.mjs target/packages
+    python3 -I sdk/python/wheel.py target/packages
 
 # Every bundle budget a merge is held to (53.bundle's, the app's; 52.bundle's, the packages' and the
 # WebAssembly), in seconds and before a check run: each one's room (NEAR under 2% of its limit:

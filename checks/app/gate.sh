@@ -48,7 +48,8 @@ check signout.tests-required -- bash "$C0/require-rust-tests.sh" \
 check signout.api --timeout 600 -- bash "$C/signout.sh"
 
 # Agents' access's required Rust tests exist as real tests that aren't ignored (they run in
-# 00.rust.test); its e2e tests are app-agents.spec.ts and app-agents-a11y.spec.ts.
+# 00.rust.test); its e2e tests are app-agents.spec.ts, app-agents-needs.spec.ts and
+# app-agents-a11y.spec.ts.
 check agents.tests-required -- bash "$C0/require-rust-tests.sh" \
   an_admin_makes_changes_and_removes_service_principals_by_tag an_admin_reads_checks_and_sets_the_policy_by_tag \
   an_admin_kills_and_lifts_any_agent
@@ -316,6 +317,11 @@ check runs.ask-terminal --timeout 600 -- bash "$C/runs.sh" ask-terminal
 # (tools/checks/gates.toml).
 check runs.ask-terminal-expiry --timeout 600 -- bash "$C/runs.sh" ask-terminal-expiry
 
+# A program that needs a terminal, black-box in --dev on the test sshd: the model starts it, answers
+# its question, isn't let type a password the person never said, and asks for them; they type it in
+# that same terminal, and the model is told that what it showed meanwhile is kept from it.
+check runs.terminal-program --timeout 600 -- bash "$C/runs.sh" terminal-program
+
 # Long tasks' required Rust tests (they run in 00.rust.test): the edge's hold of a run's wait
 # (asleep, checked, woken, written to, run out, kept and read back), runs kept in the store and gone
 # on after a restart, the runner's wait_for, its kept conversation without screenshots and a turn a
@@ -335,6 +341,13 @@ check runs.wait-held --timeout 300 -- bash "$C/runs.sh" wait-held
 # A desktop run's wait for its screen to change, on a scene desktop: its checks share one session
 # and see no change until the scene draws, then it wakes.
 check runs.wait-screen --timeout 300 -- bash "$C/runs.sh" wait-screen
+# The same wait watching a part of the screen: a change elsewhere (a clock's) leaves it asleep.
+check runs.wait-region --timeout 300 -- bash "$C/runs.sh" wait-region
+# A wait that loads its page again before each look (wait_for's press): what came before its first
+# check wakes it there, and what comes later wakes it then.
+check runs.wait-press --timeout 300 -- bash "$C/runs.sh" wait-press
+# A run whose desktop goes away for some seconds waits for it, rather than ask the model each turn.
+check runs.away --timeout 300 -- bash "$C/runs.sh" away
 
 # The required Rust tests for a provider's passing trouble (they run in 00.rust.test): the edge asks
 # its provider again after a 429, a 529 and a dropped connection, the run `retrying` and saying so,
@@ -370,6 +383,16 @@ check notify.tests-required -- bash "$C0/require-rust-tests.sh" \
 # each a note; salsa serve restarts, each resumed run says what it waits for again, and no note is
 # sent for that, and it waits since before the restart; the next question and each run's end are.
 check notify.restart --timeout 300 -- bash "$C/runs.sh" notify-restart
+# A held command over a restart, black-box with sshd: it never ran and the model hears so; when the
+# edge alone dies it is held again by itself. No approval from before runs anything after.
+check runs.held-restart --timeout 300 -- bash "$C/runs.sh" held-restart
+# Held actions that nobody confirmed in time, black-box with sshd and the scene desktop: each run
+# stays put, asks its model nothing and says until when; the lapsed confirmation can't be used; asked
+# again, the action is held under a new one and runs once confirmed, but for a screen that changed,
+# which the model sees first; a restart of salsa serve leaves it lapsed; and past [limits]
+# run_unanswered_s a run ends failed. It waits out confirm_ttl_s's least, 10 s, and that limit, so
+# it is deep (tools/checks/gates.toml).
+check runs.held-lapse --timeout 300 -- bash "$C/runs.sh" held-lapse
 # Notifications by e-mail, black-box in login mode with the test IdP and sshd, the harness's mail
 # server stand-in as [smtp] and its push service as bob's browser: alice, with no browser
 # subscribed, is e-mailed her held run's confirmation link (and its end); bob, with one, is pushed
@@ -442,6 +465,11 @@ measure runs-stopjob --timeout 900 -- bash "$C/runs.sh" stopjob-measure
 metric runs-stopjob stopjob_p99 .p99 le 2000 ms "gate 22's 2 s, for the stop of a run with a command running. Expected about 150"
 metric runs-stopjob stopjob_samples .samples ge 12 stops "the stops measured"
 
+# The quick start as a service of the person's own systemd, by a stand-in for systemctl: none unless
+# SALSA_SERVICE=on asks for it, or where no systemd answers; a later run updates it, opens it to a
+# name and takes it back; a run that fails leaves it running; SALSA_SERVICE=off takes it away.
+check quick-start.service --timeout 180 -- bash "$C/quick-start-service.sh"
+
 # The quick start (README.md): its one command and four steps, followed as written by
 # app-quick-start.spec.ts five times, on the reference machine with the build warm (the command's
 # files made before the clock starts) and the browser's steps typed by Playwright. From the
@@ -489,6 +517,11 @@ metric audit-page since_p50 .since.p50 le 10 ms "the newest 50 since the log's m
 metric audit-page until_p50 .until.p50 le 10 ms "the newest 50 before the log's middle. Expected about 0.7 (2026-12-10, at a load of 3 to 5)"
 metric audit-page actor_action_p50 .actor_action.p50 le 10 ms "the actor's ten with the action's million. Expected about 0.5 (2026-12-10, at a load of 3 to 5)"
 metric audit-page upgraded_p50 .upgraded.p50 le 10 ms "the actor's ten with the action's million, once a store from before the keys has them. Expected about 0.55 (2026-12-10, at a load of 3 to 5)"
-metric audit-page upgrade_start_ms .upgrade.start_ms le 1000 ms "a start on two million entries from before the keys, which it fills once it serves, as soon as the usual start (.upgrade.usual_start_ms: 40 to 60). Expected about 45 (2026-12-10, at a load of 3 to 5)"
+# The start is measured without the backup of the store that it keeps before the store moves: the
+# owner decided on 2026-12-30 that this safety copy may take a first start past 1,000 ms, and that the
+# limit stays for all the rest of it. The copy's time is written out beside it with no limit
+# (`gt 0`: it was made and timed).
+metric audit-page upgrade_start_ms .upgrade.start_ms le 1000 ms "a start on two million entries from before the keys, which it fills once it serves, as soon as the usual start (.upgrade.usual_start_ms: 40 to 60), without the backup it keeps first. Expected about 45 (2026-12-10, at a load of 3 to 5)"
+metric audit-page upgrade_copy_ms .upgrade.copy_ms gt 0 ms "the backup of that store, 1.25 GB, kept before it moves: no limit. 1,100 to 2,600 with the whole of the start (2026-12-30, at a load of 5 to 7)"
 metric audit-page fill_ms .upgrade.fill_ms le 120000 ms "two million entries' keys filled while the server serves; the filters read the text until then. Expected about 23000 (2026-12-10, at a load of 3 to 5: 23 to 39 s)"
 metric audit-page samples .subject.samples ge 20 requests "the requests timed of each"

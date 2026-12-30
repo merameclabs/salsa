@@ -460,10 +460,10 @@ fn agent_cast_is_a_transcript() {
         [
             1,
             "o",
-            "\r\n\x1b[1m→ #1 session_open\x1b[0m\r\n{\r\n\"a\":1}\r\n\r\n"
+            "\r\n\x1b[1mopens the session\x1b[0m\x1b[2m  #1\x1b[0m\r\n"
         ],
-        [1.1, "o", format!("\x1b[1m← #1 201\x1b[0m\r\n{cut}")],
-        [2, "o", "\r\n\x1b[1m→ #2 shell_run\x1b[0m\r\n"],
+        [1.1, "o", format!("\x1b[2m#1 answered 201\x1b[0m\r\n{cut}")],
+        [2, "o", "\r\n\x1b[1mshell_run\x1b[0m\x1b[2m  #2\x1b[0m\r\n"],
         [2.1, "o", format!("\x1b[2m[{JOB}]\x1b[0m\r\none\r")],
         [2.2, "o", "\n"],
         [2.25, "o", format!("\x1b[2m[{JOB2}]\x1b[0m\r\nother\r\n")],
@@ -472,12 +472,12 @@ fn agent_cast_is_a_transcript() {
             "o",
             format!("\x1b[2m[{JOB}]\x1b[0m\r\n€\r\nx\r\ny\r\n")
         ],
-        [2.4, "o", format!("\x1b[2m[{JOB} exited 3]\x1b[0m\r\n")],
+        [2.4, "o", "\x1b[2m[exited 3]\x1b[0m\r\n"],
         [2.45, "o", format!("\x1b[2m[{JOB2} lost]\x1b[0m\r\n")],
         [2.46, "m", "input paused: the recording was 30 s behind"],
         [2.47, "m", "input resumed"],
         [2.48, "m", "recording lost 2 records (40 bytes)"],
-        [2.500001, "o", "\x1b[1m← #2 201\x1b[0m\r\n{\"job\":1}\r\n"],
+        [2.500001, "o", "job=1\r\n"],
         [2.500001, "m", "call #2: the client went away after 9 bytes"],
     ]);
     assert_eq!(Value::Array(events.clone()), want);
@@ -499,18 +499,144 @@ fn agent_cast_is_a_transcript() {
     ]]);
     assert_eq!(
         events[0][2],
-        format!("\r\n\x1b[1m→ #1 fs_read\x1b[0m\r\n{}\r\n", "b".repeat(4096))
+        format!(
+            "\r\n\x1b[1mfs_read\x1b[0m\x1b[2m  #1\x1b[0m\r\n{}\r\n",
+            "b".repeat(4096)
+        )
     );
     assert_eq!(
         events[1][2],
         format!(
-            "\x1b[1m← #1 200\x1b[0m\r\n{}… (904 more bytes)\r\n",
+            "\x1b[2m#1 answered 200\x1b[0m\r\n{}… (904 more bytes)\r\n",
             "c".repeat(4096)
         )
     );
-    assert_eq!(events[3][2], "\x1b[1m← #2 204\x1b[0m\r\n");
-    assert_eq!(events[4][2], format!("\x1b[2m[{JOB}]\x1b[0m\r\n\u{FFFD}"));
-    assert_eq!(events.len(), 5);
+    assert_eq!(
+        events[2][2],
+        "\r\n\x1b[1mcloses the session\x1b[0m\x1b[2m  #2\x1b[0m\r\n"
+    );
+    assert_eq!(events[3][2], format!("\x1b[2m[{JOB}]\x1b[0m\r\n\u{FFFD}"));
+    assert_eq!(events.len(), 4);
+}
+
+/// Over MCP, a session reads as its commands and what came of them, with no JSON-RPC: a job's
+/// output under its command, another's named by its own, a refusal by its code and words, and a
+/// job with no output recorded by what the agent was shown.
+#[test]
+fn an_mcp_session_reads_as_commands_and_what_came_out() {
+    let mcp = |t, n, tool: &str, arguments: Value| {
+        let head = CallHead {
+            call: n,
+            api: "mcp",
+            method: "POST".into(),
+            path: "/mcp".into(),
+            tool: if tool == "fs_read" {
+                "fs_read"
+            } else {
+                "shell_run"
+            },
+            rpc_id: json!(n),
+            run_id: None,
+            traceparent: None,
+            bytes: None,
+        };
+        let body = json!({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": tool, "arguments": arguments}});
+        [
+            (t, kind::CALL, head.to_payload()),
+            (
+                t,
+                kind::REQUEST,
+                data_payload(n, body.to_string().as_bytes()),
+            ),
+        ]
+    };
+    let answer = |t, n, sc: Value, is_error: bool| {
+        let body = json!({"jsonrpc": "2.0", "id": n, "result": {"resultType": "complete", "content": [], "structuredContent": sc, "isError": is_error}}).to_string();
+        [
+            (t, kind::REPLY_DATA, data_payload(n, body.as_bytes())),
+            reply(t, n, 200, body.len() as u64, true),
+        ]
+    };
+    let job = |job: &str, status: &str, head: &str| json!({"job": job, "status": status, "exit_code": null, "offset": 0, "next_offset": 0, "head": head, "tail": "", "omitted": null});
+    let ended = |t, job: &str, code: i64| {
+        event(
+            t,
+            json!({"event": "job_ended", "job": job, "status": "exited", "exit_code": code, "bytes": 1}),
+        )
+    };
+    let quiet = "j-333333333333333333333333";
+    let recs: Vec<Rec> = [
+        vec![event(0, json!({"event": "opened"}))],
+        mcp(
+            1_000_000,
+            1,
+            "shell_run",
+            json!({"handle": "h", "cmd": "tail -f /var/log/app"}),
+        )
+        .to_vec(),
+        vec![(
+            1_500_000,
+            kind::JOB_OUTPUT,
+            job_output_payload(JOB, 0, b"started"),
+        )],
+        answer(2_000_000, 1, job(JOB, "running", "started"), false).to_vec(),
+        mcp(
+            3_000_000,
+            2,
+            "shell_run",
+            json!({"handle": "h", "cmd": "systemctl restart app"}),
+        )
+        .to_vec(),
+        vec![
+            (
+                3_100_000,
+                kind::JOB_OUTPUT,
+                job_output_payload(JOB2, 0, b"done\n"),
+            ),
+            ended(3_200_000, JOB2, 0),
+            (
+                3_300_000,
+                kind::JOB_OUTPUT,
+                job_output_payload(JOB, 7, b" again\n"),
+            ),
+        ],
+        answer(3_400_000, 2, job(JOB2, "exited", "done\n"), false).to_vec(),
+        mcp(4_000_000, 3, "shell_run", json!({"cmd": "rm -rf /srv"})).to_vec(),
+        answer(
+            4_100_000,
+            3,
+            json!({"code": "denied", "message": "a person declined it"}),
+            true,
+        )
+        .to_vec(),
+        mcp(5_000_000, 4, "fs_read", json!({"path": "/etc/motd"})).to_vec(),
+        answer(
+            5_100_000,
+            4,
+            json!({"path": "/etc/motd", "encoding": "utf-8", "content": "hi\n"}),
+            false,
+        )
+        .to_vec(),
+        mcp(6_000_000, 5, "shell_run", json!({"cmd": "date"})).to_vec(),
+        answer(6_100_000, 5, job(quiet, "exited", "Monday\n"), false).to_vec(),
+        vec![ended(7_000_000, JOB, 1)],
+    ]
+    .concat();
+    let (_, events) = cast_of(&[recs]);
+    let text: String = events.iter().map(|e| e[2].as_str().unwrap()).collect();
+    let plain = ["\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[1;31m", "\r"]
+        .iter()
+        .fold(text, |text, code| text.replace(code, ""));
+    assert_eq!(
+        plain,
+        "\n$ tail -f /var/log/app  #1\nstarted\n[running]\n\
+         \n$ systemctl restart app  #2\ndone\n[exited 0]\n\
+         [$ tail -f /var/log/app]\n again\n\
+         \n$ rm -rf /srv  #3\n#3 failed: denied: a person declined it\n\
+         \nreads /etc/motd  #4\nhi\n\
+         \n$ date  #5\nMonday\n\
+         [$ tail -f /var/log/app exited 1]\n"
+    );
 }
 
 /// An `image` record is a PNG's SHA-256 (32 bytes), the piece's offset (8

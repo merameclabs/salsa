@@ -7,14 +7,12 @@
 // refused says why, and reads the choice again.
 
 import type { AdminProvider, AdminSpeech } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, signedOut } from '../api.ts';
+import { useForm } from '../admin/form.tsx';
+import { api, fieldErrors, isCode, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
-import { Field } from '../ds/field.tsx';
-import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
-import { User } from '../views/user.ts';
 
 /** The kinds of provider that transcribe (`salsa_control::speech::KINDS`). */
 const HEARS: ReadonlySet<string> = new Set(['openai', 'gemini']);
@@ -25,27 +23,19 @@ export function defaultModel(p: AdminProvider): string {
 }
 
 export function SpeechSetting({ providers }: { readonly providers: readonly AdminProvider[] }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [now, setNow] = useState<AdminSpeech | null>(null);
-  const [provider, setProvider] = useState('');
-  const [model, setModel] = useState('');
-  const [error, setError] = useState<{ readonly provider?: string | undefined; readonly model?: string | undefined }>({});
+  const form = useForm('app-speech', { provider: now?.provider ?? '', model: now?.model ?? '' }, now, true);
+  const { provider, model } = form.values;
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const failed = (e: unknown) => {
-    if (signedOut(e)) onSignedOut();
-    else setStatus(messageOf(e));
-  };
-  const show = (read: AdminSpeech) => {
-    setNow(read);
-    setProvider(read.provider ?? '');
-    setModel(read.model ?? '');
+    setStatus(messageOf(e));
   };
   // Read again as the providers change: removing the one that transcribes turns speech off.
   const names = providers.map((p) => p.name).join(' ');
   useEffect(() => {
     let live = true;
-    api.adminSpeechGet().then((read) => live && show(read), (e: unknown) => live && failed(e));
+    api.adminSpeechGet().then((read) => live && setNow(read), (e: unknown) => live && failed(e));
     return () => {
       live = false;
     };
@@ -56,26 +46,22 @@ export function SpeechSetting({ providers }: { readonly providers: readonly Admi
   const save = () => {
     if (now === null) return;
     setBusy(true);
-    setError({});
+    form.check({});
     const choice = chosen === undefined ? { provider: null } : { provider: chosen.name, model: model.trim() === '' || model.trim() === defaultModel(chosen) ? null : model.trim() };
     api.adminSpeechPut(choice, { ifMatch: now.etag }).then(
       (written) => {
         setBusy(false);
-        show(written);
+        setNow(written);
         setStatus(written.provider === null ? t('speech.admin.off') : t('speech.admin.on', { name: written.provider, model: written.model ?? '' }));
       },
       (e: unknown) => {
         setBusy(false);
-        const at = (name: string) => fieldErrors(e).find((f) => f.name === name)?.detail;
-        if (at('/provider') !== undefined || at('/model') !== undefined) {
-          setError({ provider: at('/provider'), model: at('/model') });
-          return;
-        }
+        if (fieldErrors(e).length > 0) return form.refused(e);
         failed(e);
         // Changed meanwhile (another tab): shown as it is now.
         if (isCode(e, 412)) {
           setStatus(t('speech.admin.stale'));
-          api.adminSpeechGet().then(show, failed);
+          api.adminSpeechGet().then(setNow, failed);
         }
       },
     );
@@ -92,22 +78,16 @@ export function SpeechSetting({ providers }: { readonly providers: readonly Admi
           save();
         }}
       >
-        <Select
-          id="app-speech-provider"
-          label={t('speech.admin.provider')}
-          value={provider}
-          onChange={(name) => {
-            setProvider(name);
+        {form.select('provider', t('speech.admin.provider'), [{ value: '', label: t('speech.admin.choice.off') }, ...able.map((p) => ({ value: p.name, label: t('agent.provider.choice', { name: p.name, model: p.settings.model }) }))], {
+          onChange: (name) => {
             const p = able.find((x) => x.name === name);
-            setModel(p === undefined ? '' : defaultModel(p));
-          }}
-          error={error.provider}
+            form.set({ provider: name, model: p === undefined ? '' : defaultModel(p) });
+          },
           // Until the choice as it is now is read, nothing is chosen over it.
-          disabled={now === null}
-          description={able.length === 0 ? t('speech.admin.none') : undefined}
-          choices={[{ value: '', label: t('speech.admin.choice.off') }, ...able.map((p) => ({ value: p.name, label: t('agent.provider.choice', { name: p.name, model: p.settings.model }) }))]}
-        />
-        {chosen !== undefined && <Field id="app-speech-model" label={t('speech.admin.model')} value={model} onInput={setModel} error={error.model} />}
+          disabled: now === null,
+          description: able.length === 0 ? t('speech.admin.none') : undefined,
+        })}
+        {chosen !== undefined && form.field('model', t('speech.admin.model'))}
         <div>
           <Button type="submit" busy={busy || now === null} testId="app-speech-save">
             {t('speech.admin.save')}

@@ -136,7 +136,7 @@ test('six runs: the person sees which need them and what each needs, then confir
   // in plain words and in detail, with Confirm and Decline in place and its details a link away.
   for (const key of ['held1', 'held2']) {
     const r = row(page, id(key));
-    await expect(r.getByTestId('app-runs-run-pill')).toHaveText('Needs you');
+    await expect(r.getByTestId('app-runs-run-pill')).toHaveText('Needs you: confirm');
     await expect(r.getByTestId('app-runs-run-task')).toHaveText(made.find((m) => m.key === key)?.task ?? '');
     await expect(r.getByTestId('app-runs-run-target')).toHaveText(prod);
     await expect(r.getByTestId('app-runs-run-target')).toHaveAttribute('data-kind', 'terminal');
@@ -146,6 +146,7 @@ test('six runs: the person sees which need them and what each needs, then confir
     await expect(r.getByTestId('app-runs-run-state')).toHaveText('It waits for you to confirm an action.');
     await expect(r.getByTestId('app-runs-run-held-what')).toHaveText(`Run a command on ${prod}`);
     await expect(r.getByTestId('app-runs-run-held-detail')).toHaveText('date');
+    await expect(r.getByTestId('app-runs-run-expires')).toHaveText(/^Expires in \d+ (s|min)$/);
     // Named by their run too: the two held on prod don't read alike in a list of the buttons.
     const task = made.find((m) => m.key === key)?.task ?? '';
     await expect(r.getByTestId('app-runs-run-confirm')).toHaveAccessibleName(`Confirm: run a command on ${prod}, for the run “${task}”`);
@@ -154,7 +155,7 @@ test('six runs: the person sees which need them and what each needs, then confir
   }
   // The one asking for a person: what it asks, in its words, and the session to answer it in.
   const asks = row(page, id('asks'));
-  await expect(asks.getByTestId('app-runs-run-pill')).toHaveText('Needs you');
+  await expect(asks.getByTestId('app-runs-run-pill')).toHaveText('Needs you: sign in');
   await expect(asks.getByTestId('app-runs-run-state')).toHaveText('The agent asks you to sign in. In the agent’s words (Salsa hasn’t checked them): Sign in to the bank, please');
   await expect(asks.getByTestId('app-runs-run-time')).toHaveText(/^Waiting \d+ (s|min) for you$/);
   await expect(asks.getByTestId('app-runs-run-watch')).toHaveClass(/primary/, { timeout: 15_000 });
@@ -169,6 +170,7 @@ test('six runs: the person sees which need them and what each needs, then confir
   const done = row(page, id('done'));
   await expect(done.getByTestId('app-runs-run-pill')).toHaveText('Done');
   await expect(done.getByTestId('app-runs-run-time')).toHaveText(/^Ran \d+ (s|min)$/);
+  await expect(done.getByTestId('app-runs-run-ended')).toHaveText(/^Ended (now|\d+ (seconds?|minutes?) ago)$/);
   await expect(done.getByTestId('app-runs-run-stop')).toHaveCount(0);
   // A long task is one line, whole in its title.
   await expect(row(page, id('work1')).getByTestId('app-runs-run-task')).toHaveCSS('white-space', 'nowrap');
@@ -240,9 +242,16 @@ test('six runs: the person sees which need them and what each needs, then confir
   await expect(page.getByTestId('app-confirm-see')).toHaveAccessibleName(`Open the session of the run “Print the date on prod, first” on ${prod}, to see it first`);
   await page.getByTestId('app-nav-runs').click();
 
-  // The dark theme, on both pages.
+  // The dark theme, on both pages, three minutes on: the two at work, whose model hasn't answered
+  // since, say that they took no step, on home too; the rest wait, and say for what.
+  await page.clock.setFixedTime(Date.now() + 3 * 60_000);
   await page.evaluate(() => localStorage.setItem('salsa.theme', 'dark'));
+  await page.getByTestId('app-nav-home').click();
+  await expect(page.getByTestId('app-home-run-still')).toHaveText(Array(2).fill(/^No new step for \d min\. Last step: run hostname$/), { timeout: 15_000 });
+  await page.getByTestId('app-nav-runs').click();
   await page.reload();
+  await expect(page.getByTestId('app-runs-run-step').filter({ hasText: 'No new step' })).toHaveCount(2, { timeout: 30_000 });
+  for (const key of ['work1', 'work2']) await expect(row(page, id(key)).getByTestId('app-runs-run-step')).toHaveText(/^No new step for \d min\. Last step: run hostname$/);
   await expect.poll(() => idsIn(page, 'needs'), { timeout: 30_000 }).toEqual([id('held1'), id('asks')]);
   await axeOn(page, 'the runs view with six runs', 'dark', found);
   await page.getByTestId('app-nav-inbox').click();
@@ -390,4 +399,24 @@ test('the empty states: no runs yet, nothing that needs the person with the runn
     await axeOn(page, 'an empty inbox', theme, found);
   }
   expect(found).toEqual([]);
+});
+
+test('a run whose same step gets the same answer again and again says so, on home and in Runs; one whose answers differ does not @app', async ({ browser }) => {
+  const page = await pageFor(browser);
+  const target = sshTarget();
+  // Both ask five times, then their model thinks on: one hears the same each time, one the time.
+  const five = (command: string): Step[] => [...Array(5).fill(['shell', command]).flat(), 'done'] as Step[];
+  const stuck = await providerFor(page, five('hostname'), ['5:/nonexistent/never']);
+  const moving = await providerFor(page, five('date +%N'), ['5:/nonexistent/never']);
+  await onlyRunsOn(page, new Set([target]), new Set([stuck, moving]));
+  const ids = [await startRun(page, target, stuck, 'Find the host'), await startRun(page, target, moving, 'Read the clock')] as const;
+  await page.goto(appUrl('runs'));
+  await expect(row(page, ids[0]).getByTestId('app-runs-run-step')).toHaveText('Same step 5 times, nothing changed: run hostname', { timeout: 30_000 });
+  // The other has taken its five steps too.
+  await expect
+    .poll(async () => ((await (await page.request.get(`${salsaUrl()}/api/v1/runs/${ids[1]}/events`)).json()) as { events: { kind: string }[] }).events.filter((e) => e.kind === 'result').length, { timeout: 30_000 })
+    .toBe(5);
+  await expect(row(page, ids[1]).getByTestId('app-runs-run-step')).toHaveText('Last step: run date +%N');
+  await page.getByTestId('app-nav-home').click();
+  await expect(page.getByTestId('app-home-run-still')).toHaveText(['Same step 5 times, nothing changed: run hostname']);
 });

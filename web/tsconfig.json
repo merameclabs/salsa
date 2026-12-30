@@ -20,5 +20,5 @@
     "noUnusedParameters": true,
     "skipLibCheck": true
   },
-  "include": ["src", "tests", "packages/client/src/build.d.ts", "vite.live-view.config.ts", "vite.app.config.ts", "playwright.config.ts", "playwright.demo.config.ts"]
+  "include": ["src", "tests", "examples/minimal", "packages/client/src/build.d.ts", "vite.live-view.config.ts", "vite.app.config.ts", "playwright.config.ts", "playwright.demo.config.ts", "playwright.real-apps.config.ts"]
 }

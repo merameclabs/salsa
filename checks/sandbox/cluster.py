@@ -217,8 +217,9 @@ def signal_node(node, sig) -> None:
 
 
 def session_processes(sid: int) -> list[tuple[int, str]]:
-    """The processes of session SID that haven't exited (pid, command): a zombie, which has
-    closed its files, isn't one."""
+    """The processes of session SID that haven't exited (pid, command). A process is a zombie as
+    soon as its first thread has exited, while its others may still run and hold its files (a
+    killed edge its listener): it has exited once no other thread is left."""
     found = []
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
@@ -229,7 +230,13 @@ def session_processes(sid: int) -> list[tuple[int, str]]:
             continue
         # The fields after the command's closing parenthesis: state, ppid, pgrp, session.
         fields = stat[stat.rindex(")") + 2:].split()
-        if int(fields[3]) == sid and fields[0] not in ("Z", "X"):
+        if int(fields[3]) != sid:
+            continue
+        try:
+            threads = len(os.listdir(f"/proc/{entry}/task"))
+        except OSError:
+            continue
+        if fields[0] not in ("Z", "X") or threads > 1:
             found.append((int(entry), stat[stat.index("(") + 1:stat.rindex(")")]))
     return found
 

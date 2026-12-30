@@ -4,7 +4,7 @@
 //! [`crate::primary`] keeps the state; this decides what it means for the session.
 
 use super::*;
-use crate::primary::REPLAY_CAP;
+use crate::primary::{REPLAY_CAP, Short, tenth_ms};
 
 /// Who paces the target's acks, as the dev stats' `pacing` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +21,8 @@ pub(crate) enum Pacing {
     Primary,
     /// `lean`, its primary detached: the replay bound.
     Replay,
-    /// An agent's rdp desktop that no one watches, no call of the agent's holding full rate, its
-    /// recording paced: one frame every 500 ms.
+    /// An agent's desktop that no one watches, no call of the agent's holding full rate, its
+    /// recording paced: one frame every 500 ms (a vnc one's by its requests, not its acks).
     Floor,
 }
 
@@ -41,6 +41,16 @@ impl Pacing {
 /// How long a `lean` session's primary may stay detached before the target is told to stop
 /// drawing, and how long a page is hidden before it is away.
 pub(crate) const DETACHED_SUPPRESS: Duration = Duration::from_secs(60);
+
+/// The transport of a slot's connection.
+fn transport_of(conn: &Option<(u64, Link)>) -> Option<&Transport> {
+    conn.as_ref().map(|(_, link)| &link.transport)
+}
+
+/// [`Primary::note_link`]'s `holds`: what `transport` shows of its link ([`Transport::holds`]).
+fn holds(transport: Option<&Transport>, now: Instant) -> impl FnOnce(Duration) -> Option<bool> {
+    move |interval| transport?.holds(interval, now)
+}
 
 impl HubTask {
     /// The slot that holds the passthrough primary's state, attached or not.
@@ -82,7 +92,7 @@ impl HubTask {
         }
     }
 
-    /// The ack floor applies: an agent's rdp desktop under `agent_rate = "paced"`, no
+    /// The ack floor applies: an agent's desktop under `agent_rate = "paced"`, no
     /// call of the agent's holding full rate, and no one watching (no slot connected).
     pub(super) fn floor_on(&self) -> bool {
         self.floor
@@ -95,7 +105,19 @@ impl HubTask {
         if !self.floor_on() {
             return None;
         }
-        self.floor.as_ref()?.due(self.acked, self.frame_done)
+        self.floor
+            .as_ref()
+            .filter(|f| f.requests.is_none())?
+            .due(self.acked, self.frame_done)
+    }
+
+    /// Tells an agent's vnc desktop's adapter when the floor on its requests begins and lifts.
+    pub(super) async fn tell_floor(&mut self) {
+        let on = self.floor_on();
+        let done = self.frame_done.max(self.restart.skipped);
+        if let Some(m) = self.floor.as_mut().and_then(|f| f.tell(on, done)) {
+            self.session.send(m).await;
+        }
     }
 
     /// Sends the adapter `FramesDone` whenever the pacers' common frame grows, with
@@ -113,10 +135,13 @@ impl HubTask {
         // The frames a display restart's salsa frame never took count as composed: the adapter
         // paces by egress meanwhile.
         let frame_done = self.frame_done.max(self.restart.skipped);
-        let mut primary = self
+        let (transport, mut primary) = self
             .slots
             .values_mut()
-            .find_map(|s| s.primary.as_deref_mut());
+            .find(|s| s.primary.is_some())
+            .map_or((None, None), |s| {
+                (transport_of(&s.conn), s.primary.as_deref_mut())
+            });
         let frame = match (pacing, primary.as_deref_mut()) {
             // Bounded by the replay buffer in a promoted lean session too.
             (Pacing::Both, Some(p)) => frame_done.min(p.egress_frame(now, self.hub.lean)),
@@ -128,6 +153,11 @@ impl HubTask {
             (Pacing::Frame, _) | (Pacing::Both, None) => frame_done,
             (Pacing::Floor, _) => {
                 let floor = self.floor.as_mut().expect("the floor applies");
+                if floor.requests.is_some() {
+                    // A vnc adapter takes no acks: its requests are held (tell_floor).
+                    self.acked = frame_done;
+                    return;
+                }
                 match floor.frame(self.acked, frame_done, now) {
                     Some(frame) => frame,
                     None => return,
@@ -137,7 +167,7 @@ impl HubTask {
         // A full primary's link, as it paces.
         if let Some(p) = primary.as_deref_mut() {
             if !self.hub.lean && matches!(pacing, Pacing::Both | Pacing::Primary) {
-                p.note_link(now);
+                p.note_link(now, holds(transport, now));
             } else {
                 p.no_deficit();
             }
@@ -485,6 +515,9 @@ impl HubTask {
         slot.primary = None;
         slot.egress = Egress::V;
         slot.awaits_epoch = false;
+        // What its queue does from here is the hub's, and never reaches the adapter: one told
+        // that the queue filled would wait for good, and ask its server for no more pictures.
+        self.adapter_backpressure(viewer_id.to_owned(), 0).await;
         self.send_cursor(viewer_id).await;
         self.send_position_to(viewer_id).await;
         // The native rung, from a still and a key frame.
@@ -562,10 +595,24 @@ impl HubTask {
         if bounded {
             primary.no_deficit();
         } else {
-            primary.note_link(now);
+            primary.note_link(now, holds(transport_of(&slot.conn), now));
         }
         if !bounded && primary.deficit(now) {
-            tracing::info!(viewer = %id, "the passthrough primary's link fell short after ack shaping; it goes to V");
+            // What it was short by, and the numbers of its last look: a page that keeps up and is
+            // moved for nothing shows here.
+            let by = |why| primary.short_by(now, |w| w == why).as_millis() as u64;
+            tracing::info!(
+                viewer = %id,
+                overdue_ms = by(Short::Overdue),
+                untaken_ms = by(Short::Untaken),
+                window_ms = by(Short::Window),
+                min_rtt_ms = primary.min_rtt(now).map(tenth_ms),
+                srtt_ms = primary.srtt().map(tenth_ms),
+                interval_ms = tenth_ms(primary.interval()),
+                window_bytes = primary.window(now),
+                unreceived_bytes = primary.unreceived_bytes(),
+                "the passthrough primary's link fell short after ack shaping; it goes to V"
+            );
             primary.lapse();
             self.degraded = Some(crate::degraded::Degraded::new(now));
             self.link_v += 1;

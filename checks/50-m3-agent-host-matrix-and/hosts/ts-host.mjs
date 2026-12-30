@@ -89,7 +89,7 @@ async function call(tool, args, label = `${tool}-${++labels}`, options = {}) {
   const sent = performance.now();
   const out = { label, tool, args, sent, wall_sent: Date.now() / 1000 }; // wall clock: hosts.sh's kill_wall is ordered against it
   try {
-    const result = await client.callTool({ name: tool, arguments: args }, undefined, {
+    const result = await client.callTool({ name: tool, arguments: args, _meta: { 'salsa/structuredContent': true } }, undefined, {
       timeout: 120_000,
       ...options,
     });

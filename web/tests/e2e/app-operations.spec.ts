@@ -20,6 +20,7 @@ const NEEDS = {
   ],
   certificate: { kind: 'configured', sha256: 'ab'.repeat(32), not_before: '2026-01-01T00:00:00Z', not_after: '2026-12-16T00:00:00Z', days_left: 3, due: true },
   outage: { locking: 'lease', stale_after_s: 300, lease_s: 14400, stale_ms: 412_000, fenced: true, frozen: false, ending: false, applied: 7 },
+  disk: { free_bytes: 1_200_000_000, total_bytes: 30_000_000_000, low: true, full_in_hours: 9 },
 };
 
 test('an admin reads what needs them on the Operations page @app', async ({ browser }) => {
@@ -40,20 +41,24 @@ test('an admin reads what needs them on the Operations page @app', async ({ brow
     await expect(page.getByTestId('app-ops-cert')).toHaveAttribute('data-ok', 'true');
     await expect(page.getByTestId('app-ops-outage-state')).toHaveText('Reading its store');
     await expect(page.getByRole('heading', { name: `The store, from node ${ops.node}` })).toBeVisible();
+    await expect(page.getByTestId('app-ops-disk')).toHaveText(/^[\d.,]+ GB free of [\d.,]+ GB, for its recordings/);
     for (const v of await axeViolations(page)) found.push(`as it is (${theme}): ${v}`);
 
-    // An answer that needs them: the certificate first, then the fence, then the calls waiting.
+    // An answer that needs them: the certificate first, then the disk, the fence, the calls waiting.
     await page.route((u) => u.pathname === '/api/v1/admin/operations', (route) => route.fulfill({ json: NEEDS }));
     await page.reload();
     const needs = page.getByTestId('app-ops-needs').getByRole('listitem');
     await expect(needs).toHaveText([
       /^The HTTPS certificate ends in 3 days \(.+\): replace \[tls\] cert_file and key_file, then restart salsa serve\.$/,
+      /^The disk with node n1's recordings is full in about 9 hours at today's pace: 1\.2 GB left of 30 GB\. Once it is full no session opens/,
       /^Node n1 is fenced: it hasn't read its store's kill log for 412 s/,
       '3 agent calls wait for a person\'s confirmation.',
     ]);
     await expect(page.getByTestId('app-ops-nothing')).toHaveCount(0);
     await expect(page.getByTestId('app-ops-cert')).toHaveAttribute('data-ok', 'false');
     await expect(page.getByTestId('app-ops-cert-kind')).toHaveText('Configured ([tls])');
+    await expect(page.getByTestId('app-ops-disk')).toHaveAttribute('data-ok', 'false');
+    await expect(page.getByTestId('app-ops-disk')).toHaveText(/state directory\. Full in about 9 hours at today's pace\.$/);
     await expect(page.getByTestId('app-ops-outage')).toHaveAttribute('data-ok', 'false');
     await expect(page.getByTestId('app-ops-outage-state')).toHaveText('Fenced: no new session, resume or join');
     await expect(page.getByTestId('app-ops-approver-u-aaaaaaaaaaaaaaaaaaaaaaaa')).toHaveText('alice@example.test');
@@ -66,7 +71,7 @@ test('an admin reads what needs them on the Operations page @app', async ({ brow
 
 test("an --acme server's certificate needs the admin until it comes, and when its renewal is late @app", async ({ browser }) => {
   const page = await themed(browser, 'light');
-  const settled = { confirmations: [], outage: { ...NEEDS.outage, stale_ms: 1000, fenced: false } };
+  const settled = { disk: null, confirmations: [], outage: { ...NEEDS.outage, stale_ms: 1000, fenced: false } };
   const waiting = { ...NEEDS, ...settled, certificate: { ...NEEDS.certificate, kind: 'acme_waiting', days_left: 396 } };
   const late = { ...NEEDS, ...settled, certificate: { ...NEEDS.certificate, kind: 'acme', days_left: 1 } };
   let answer: object = waiting;

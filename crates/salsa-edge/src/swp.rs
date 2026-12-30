@@ -397,7 +397,9 @@ impl Socket {
             last,
         } in items
         {
-            let its_timed = |timed: &mut Option<hub::Timed>| timed.take().filter(|_| last);
+            // Left where it is by the messages before the last: a batch whose `Taken` never comes
+            // reads as a link that takes nothing.
+            let its_timed = |timed: &mut Option<hub::Timed>| timed.take_if(|_| last);
             match self {
                 Self::Ws(_) if channel >= FIRST_DYNAMIC => {
                     bulk.push(crate::wss::Item::Bulk {
@@ -1222,6 +1224,8 @@ struct Grant {
     key: String,
     /// An embed ticket's user: its open's session keeps it, and a resume must match it.
     embed: Option<String>,
+    /// Its `embed.control`: a view of it, or a view's resume, may take the session over.
+    embed_control: bool,
     /// The connection has made its attachment, whatever the outcome.
     used: bool,
     /// The sign-in whose launch made the ticket, held while the connection is open: the login
@@ -1334,6 +1338,7 @@ impl Pending {
             audio_queued: audio_queued.clone(),
             name: name.into(),
             live: false,
+            embed: None,
             unlisted: false,
             owner: false,
             video_received,
@@ -1995,6 +2000,11 @@ impl Conn {
         }
     }
 
+    /// Whether the grant's an embed ticket with control of what it views.
+    fn embed_control(&self) -> bool {
+        matches!(&self.stage, Stage::Open(grant) if grant.embed_control)
+    }
+
     /// The checks before an `Open`, `Join` or `Resume` reaches the hub: one session at a
     /// time, one attachment per connection, and only the ticket's. A message that isn't the
     /// ticket's attachment doesn't use up the connection; any other does. The principal and the
@@ -2249,7 +2259,7 @@ impl Conn {
                     spool: crate::recording::spool_dir(&self.state.config.state_dir),
                     policy: self.state.config.targets.recording.clone(),
                     embed_user,
-                    index: Some(crate::recording::Index::of(&self.state)),
+                    index: Some(crate::recording::index_of(&self.state)),
                 },
                 audit: self.state.audit.clone(),
                 budget,
@@ -2374,7 +2384,8 @@ impl Conn {
     /// without sound. Anything else is `unknown_session` or `egress_unsupported`, and nothing
     /// attaches. An embed view's
     /// is the same slot, of a desktop the embedder's agent drives: its
-    /// own, or a run's it started; it is listed as `NAME for USER (live view)`.
+    /// own, or a run's it started; it is listed as `NAME for USER (live view)`. With the ticket's
+    /// `control` it is a watcher's slot, listed as `NAME for USER`.
     async fn join_live(&mut self, session_id: String, egress: Egress) -> Result<(), End> {
         let Stage::Open(grant) = &self.stage else {
             unreachable!("attachments come after Welcome");
@@ -2386,26 +2397,34 @@ impl Conn {
         if grant.attachment != wanted {
             return self.error("unknown_session").await;
         }
-        let embed = grant.embed.clone();
+        let embed = grant.embed.clone().map(|user| (user, grant.embed_control));
         let (principal, key) = match self.admit(&wanted) {
             Ok(admitted) => admitted,
             Err(code) => return self.error(code).await,
         };
-        self.attach_live(session_id, egress, principal, key, embed)
+        self.attach_live(session_id, egress, principal, key, embed, None)
             .await
     }
 
     /// A live view's slot of `session_id` for an admitted ticket of `principal`'s, bound to
-    /// `key`, answered by `Joined`: `join_live`'s, and an embed view's `Resume`'s.
+    /// `key`, answered by `Joined`: `join_live`'s, and an embed view's `Resume`'s. An embed
+    /// view with control (its user, and `true`) gets a watcher's slot, which may take the session
+    /// over; its `Resume` (`back`: the slot, its `last_seq` and `display_seq`) takes that slot back,
+    /// answered by `Resumed`, or joins again where it is gone.
     async fn attach_live(
         &mut self,
         session_id: String,
         egress: Egress,
         principal: Principal,
         key: String,
-        embed: Option<String>,
+        embed: Option<(String, bool)>,
+        back: Option<(String, u64, Option<u64>)>,
     ) -> Result<(), End> {
+        let control = matches!(embed, Some((_, true)));
         let agent = match &embed {
+            // Asked again: the run, or the principal's part in it, may have gone since the ticket.
+            Some((_, true)) => crate::embed::watchable(&self.state, &principal, &session_id)
+                .filter(|agent| crate::embed::controls(&self.state, &principal, agent)),
             Some(_) => crate::embed::watchable(&self.state, &principal, &session_id),
             None => self
                 .state
@@ -2433,19 +2452,44 @@ impl Conn {
             return self.error("egress_unsupported").await;
         }
         let name = match &embed {
-            Some(user) => format!(
+            Some((user, _)) => format!(
                 "{} for {user}",
                 crate::embed::name(&self.state, &principal).await
             ),
             None => listed_name(self.state.db.clone(), &principal).await,
         };
-        let name = hub::watchers::live_view_name(&hub::watchers::clean_name(&name, principal.id()));
+        let name = hub::watchers::clean_name(&name, principal.id());
+        if let Some((viewer_id, last_seq, display_seq)) = back.filter(|_| control) {
+            let (pending, link) = self.begin_attach(None, name.clone());
+            let resumed = hub
+                .resume(viewer_id, key.clone(), last_seq, egress, display_seq, link)
+                .await;
+            if let Ok((attach, display_seq)) = resumed {
+                tracing::info!(session = %session_id, viewer = %attach.viewer_id, "an embed view resumed its slot");
+                let resumed = ControlMessage::Resumed {
+                    session_id: session_id.clone(),
+                    channel: attach.channel,
+                    role: attach.role,
+                    display_seq,
+                };
+                self.attached = Some(pending.attached((session_id, hub, attach), true));
+                return self.send(&resumed).await;
+            }
+        }
+        let name = if control {
+            name
+        } else {
+            hub::watchers::live_view_name(&name)
+        };
         let (pending, mut link) = self.begin_attach(None, name);
-        link.live = true;
+        link.live = !control;
+        link.embed = embed
+            .filter(|_| control)
+            .map(|(user, _)| Arc::from(user.as_str()));
         let Ok(attach) = hub.join(key, link, egress).await else {
             return self.error("unknown_session").await;
         };
-        tracing::info!(session = %session_id, viewer = %attach.viewer_id, "a live view joined");
+        tracing::info!(session = %session_id, viewer = %attach.viewer_id, control, "a live view joined");
         let joined = ControlMessage::Joined {
             session_id: session_id.clone(),
             channel: attach.channel,
@@ -2482,11 +2526,14 @@ impl Conn {
             // An embed view's slot went with its connection (a live view
             // has no resume). Its resume joins the desktop again as a new live view, if the
             // embedder may still watch it (else `unknown_session`), and is answered as a join
-            // is: `Joined`, with the new slot's viewer id.
+            // is: `Joined`, with the new slot's viewer id. One with control is a watcher's,
+            // which waits for its resume, the lease it holds too.
             _ if embed.is_some() => {
                 tracing::info!(session = %session_id, viewer = %viewer_id, "an embed view's resume joins it again");
+                let embed = embed.map(|user| (user, self.embed_control()));
+                let back = Some((viewer_id, last_seq, display_seq));
                 return self
-                    .attach_live(session_id, egress, principal, key, embed)
+                    .attach_live(session_id, egress, principal, key, embed, back)
                     .await;
             }
             Some(_) => return self.error("unknown_session").await,
@@ -3158,6 +3205,7 @@ impl Conn {
             principal: ticket.principal,
             attachment: ticket.attachment,
             embed: ticket.embed,
+            embed_control: ticket.embed_control,
             used: false,
             signed_in: ticket.login.as_deref().map(|l| self.state.logins.hold(l)),
             unlisted: ticket.unlisted,

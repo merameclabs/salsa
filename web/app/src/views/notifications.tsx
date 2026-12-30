@@ -2,16 +2,14 @@
 // with the app's tab closed, and the button that turns it on or off (notify.ts). Which kinds of
 // news notify is the form's `notify`, above it, the same in every browser.
 
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { messageOf, signedOut } from '../api.ts';
+import { messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { t } from '../messages/index.ts';
 import { type Standing, standing, turnOff, turnOn } from '../notify.ts';
-import { User } from './user.ts';
 
 export function NotificationsSection() {
-  const { signedOut: onSignedOut } = useContext(User);
   const [now, setNow] = useState<Standing | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -42,10 +40,6 @@ export function NotificationsSection() {
       },
       (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) {
-          onSignedOut();
-          return;
-        }
         // The browser's own refusal (no push service, say) isn't the API's.
         setError(e instanceof DOMException ? t('notify.failed') : messageOf(e));
         standing().then(setNow, () => setNow('off'));
@@ -72,7 +66,7 @@ export function NotificationsSection() {
         {status}
       </p>
       {error !== null && (
-        <p role="alert" class="state-error" data-testid="app-notify-error">
+        <p role="alert" class="state-error">
           {error}
         </p>
       )}

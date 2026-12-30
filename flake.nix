@@ -371,5 +371,39 @@
           SALSA_BENCH_VERSIONS = builtins.toJSON benchVersions;
         });
       });
+
+      # The programs of an office computer beside its browser, for the tasks a real model is given
+      # there (tools/harness/office-tasks): a spreadsheet and documents, files, PDFs, plain text and
+      # archives, and the window manager that puts a title on their windows. 1.8 GB, so in no
+      # shell: `nix build .#office-apps` makes them, and whoever runs such tasks does. GPL, LGPL
+      # and MPL test-time tools, never linked, vendored or shipped.
+      packages = forAllSystems (pkgs: {
+        office-apps = pkgs.buildEnv {
+          name = "office-apps";
+          paths = [
+            pkgs.libreoffice
+            pkgs.thunar
+            pkgs.xpdf
+            pkgs.mousepad
+            pkgs.xarchiver
+            pkgs.xfwm4
+            # The bar with the menu and the open windows, its menu's list, Xfce's settings, and the
+            # session bus they are asked over.
+            pkgs.xfce4-panel
+            pkgs.garcon
+            pkgs.xfconf
+            pkgs.dbus
+            # What kind of file each is and its icon, and the letters of a PDF that brings none.
+            pkgs.shared-mime-info
+            pkgs.adwaita-icon-theme
+            pkgs.liberation_ttf
+          ];
+          pathsToLink = [
+            "/bin"
+            "/share"
+            "/etc/xdg"
+          ];
+        };
+      });
     };
 }

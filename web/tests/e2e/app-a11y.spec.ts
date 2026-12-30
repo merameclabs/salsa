@@ -20,7 +20,7 @@
 import { type Browser, type Page, expect, test } from '@playwright/test';
 
 import { VIEWS, match } from '../../app/src/routes.ts';
-import { type Theme, appUrl, axeViolations, copiedJoinLink, idpSignIn, meOf, panel, panelOpen, sessionOpen, themed, withTheme } from './app-helpers.ts';
+import { type Theme, appUrl, axeViolations, copiedJoinLink, idpSignIn, meOf, panel, panelOpen, sessionOpen, themed, withTheme, withoutTestId } from './app-helpers.ts';
 import { type Desktop, desktopFor, env } from './desktop-helpers.ts';
 import { authorizeUrl, loginUrl, registerApp } from './helpers.ts';
 
@@ -44,18 +44,6 @@ async function signedInThemed(browser: Browser, theme: Theme, email: string): Pr
 function viewOf(page: Page): string {
   const url = new URL(page.url());
   return match(url.pathname, url.search).view;
-}
-
-/** The page's controls (links, buttons, fields, a details' summary, anything else focusable)
- * that have no `data-testid` (design/validation.md §7, "stable test IDs"), outside the elements'
- * shadow roots, which are the elements' own: each as its tag and its text or name. */
-function withoutTestId(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const controls = 'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
-    return [...document.querySelectorAll<HTMLElement>(controls)]
-      .filter((e) => e.dataset['testid'] === undefined && e.getClientRects().length > 0)
-      .map((e) => `${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 40)}"`);
-  });
 }
 
 test('no axe violation on any route, in either theme @app', async ({ browser }) => {

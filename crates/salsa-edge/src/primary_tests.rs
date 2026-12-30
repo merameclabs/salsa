@@ -976,6 +976,46 @@ async fn received_is_checked() {
     assert_eq!(answer.unwrap().1, None, "V");
 }
 
+/// A passthrough primary whose queue filled holds the adapter; gone to V, its queue is the
+/// encoder's, so the adapter is told that nothing holds it: it would ask its server for no more
+/// pictures, and the desktop would stand still.
+#[tokio::test(start_paused = true)]
+async fn a_full_queue_left_for_v_holds_the_adapter_no_longer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (mut conn, link) = Conn::new();
+    let (mut played, controller, _frame) =
+        rdp_desktop(state.audit.clone(), false, Egress::Passthrough, link).await;
+    let hub = played.hub.clone();
+    display(&played, &start()).await;
+    conn.take();
+    let told = |played: &mut PlayedHub| -> Vec<u64> {
+        let (_, _, other) = sent(played);
+        other
+            .into_iter()
+            .filter_map(|m| match m {
+                ToAdapter::ViewerBackpressure {
+                    viewer_id,
+                    queued_bytes,
+                } if viewer_id == controller => Some(queued_bytes),
+                _ => None,
+            })
+            .collect()
+    };
+    told(&mut played);
+    // Its queue one byte short of full: the next frame fills it.
+    (conn.queued).add(salsa_ipc::VIEWER_BACKPRESSURE_BYTES - 1 - conn.queued.get());
+    display(&played, &frame(2)).await;
+    let full = told(&mut played);
+    assert!(
+        matches!(full[..], [n] if n >= salsa_ipc::VIEWER_BACKPRESSURE_BYTES),
+        "the full queue: {full:?}"
+    );
+    lost(&hub, &controller, 1).await;
+    assert_eq!(told(&mut played), [0]);
+    assert_eq!(video_stats(&mut played).await["viewers"]["v"], 1);
+}
+
 /// `Lost` gives a V slot the cached `VideoConfig` and a key frame (within
 /// 2 s of its rung's last); a `full` passthrough slot V; and a `lean` one ends the session,
 /// `Closed{display_lost}`, audited.
@@ -1385,7 +1425,7 @@ fn the_link_s_deficit_is_its_short_share_of_three_seconds() {
         p.on_received(n, at).unwrap();
         p.on_presented(n, at).unwrap();
         p.egress_frame(at, false);
-        p.note_link(at);
+        p.note_link(at, |_| None);
     };
     // The host draws a frame every 100 ms while the acks let it (its newest acked), and the link
     // carries each in `transfer` ms, one after the other, for `secs`: when the deficit was first
@@ -1417,7 +1457,7 @@ fn the_link_s_deficit_is_its_short_share_of_three_seconds() {
                 (newest, drawn_at, n) = (n, t, n + 1);
             }
             p.egress_frame(t, false);
-            p.note_link(t);
+            p.note_link(t, |_| None);
             if reached.is_none() && p.deficit(t) {
                 reached = Some(t.duration_since(t0));
             }
@@ -1473,7 +1513,7 @@ fn the_link_s_deficit_is_its_short_share_of_three_seconds() {
             on_link = Some((n, t + ms(2600)));
         }
         p.egress_frame(t, false);
-        p.note_link(t);
+        p.note_link(t, |_| None);
         if reached.is_none() && p.deficit(t) {
             reached = Some(t.duration_since(t0));
         }
@@ -1488,7 +1528,7 @@ fn the_link_s_deficit_is_its_short_share_of_three_seconds() {
     deliver(&mut p, 1, t0 + ms(20));
     send(&mut p, 2, t0 + ms(30));
     p.egress_frame(t0 + ms(30), false);
-    p.note_link(t0 + ms(30));
+    p.note_link(t0 + ms(30), |_| None);
     // Overdue at min_rtt (20 ms) and two intervals (the one gap so far, 30 ms).
     assert_eq!(
         p.deficit_due(t0 + ms(30)),
@@ -1496,11 +1536,11 @@ fn the_link_s_deficit_is_its_short_share_of_three_seconds() {
     );
     send(&mut p, 3, t0 + ms(500));
     p.egress_frame(t0 + ms(500), false);
-    p.note_link(t0 + ms(500));
+    p.note_link(t0 + ms(500), |_| None);
     assert_eq!(p.short_for(t0 + ms(500)), Duration::ZERO);
     assert_eq!(p.deficit_due(t0 + ms(500)), Some(t0 + ms(20) + ms(3000)));
     assert!(!p.deficit(t0 + ms(3019)));
-    p.note_link(t0 + ms(3020));
+    p.note_link(t0 + ms(3020), |_| None);
     assert!(p.deficit(t0 + ms(3020)));
     // Not pacing: the looks start again.
     p.no_deficit();
@@ -1516,7 +1556,7 @@ fn the_link_s_deficit_is_its_short_share_of_three_seconds() {
         send(&mut p, n, at);
         p.on_received(n, at + ms(1)).unwrap();
         p.egress_frame(at + ms(1), false);
-        p.note_link(at + ms(1));
+        p.note_link(at + ms(1), |_| None);
     }
     assert!(p.backlog() > 50);
     assert_eq!(p.short_for(t0 + ms(6100)), Duration::ZERO);

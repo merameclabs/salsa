@@ -1,6 +1,6 @@
 // What the admin's views share: the status line a save or a delete leaves
 // for the list, a target's address as the table shows it, a list's rows read again, an error's
-// fields, and the fields a Proxmox console's terminal has none of.
+// fields, the port a kind's hosts listen on, and the fields a Proxmox console's terminal has none of.
 
 import type { AdminTarget } from '@salsa/api';
 
@@ -77,6 +77,16 @@ export async function readUntil<T = AdminTarget>(
     if (read.next_cursor === null || (until !== null && last !== undefined && key(last) >= until)) return { items, complete: read.next_cursor === null, next: read.next_cursor };
     cursor = read.next_cursor;
   }
+}
+
+const PORTS: Readonly<Record<string, string>> = { ssh: '22', vnc: '5900', rdp: '3389' };
+
+/** The form's values with the port its kind's hosts listen on, where the port is empty or is still
+ * the one of the kind it was (`was`: none for a new form). */
+export function withPort(values: Values, was?: string): Values {
+  const port = values['/address/port'] ?? '';
+  if (port !== '' && port !== PORTS[was ?? '']) return values;
+  return { ...values, '/address/port': PORTS[values['/kind'] ?? ''] ?? port };
 }
 
 /**

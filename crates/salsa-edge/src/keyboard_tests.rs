@@ -67,11 +67,7 @@ pub(crate) fn adapter_open(
         keyboard: keyboard.map(String::from),
         ..Open::default()
     };
-    let layout = if agent {
-        None
-    } else {
-        crate::swp::open_keyboard(&open)
-    };
+    let layout = crate::swp::open_keyboard(&open);
     let mut password = Some(NamedSecret {
         name: "desk-pw".into(),
         value: Secret::new(b"pw".to_vec()),
@@ -94,8 +90,8 @@ pub(crate) fn adapter_open(
 }
 
 /// An `Open` of an rdp target with `keyboard` `de` gives `OpenRdp.keyboard`
-/// `Some(De)`; without it, `None`; an agent's open, `None`, whatever it is handed. A vnc target
-/// ignores it.
+/// `Some(De)`; without it, `None`; and an agent's open carries the one its target's Windows session
+/// has. A vnc target ignores it.
 #[test]
 fn rdp_open_carries_the_keyboard_layout() {
     use salsa_control::inventory::TargetKind::{Rdp, Vnc};
@@ -114,27 +110,9 @@ fn rdp_open_carries_the_keyboard_layout() {
             Some(layout)
         );
     }
-    // An agent's session connects with US.
-    assert_eq!(keyboard_of(adapter_open(Rdp, Some("de"), true)), None);
-    let mut password = Some(NamedSecret {
-        name: "desk-pw".into(),
-        value: Secret::new(b"pw".to_vec()),
-    });
-    let handed = desktop_opening(
-        &target(Rdp),
-        &mut password,
-        (1024, 768),
-        ClipboardPolicy::from_mode("off").unwrap(),
-        GfxProfile::Text,
-        Some(KeyboardLayout::Jp),
-        None,
-        60,
-    )
-    .unwrap();
     assert_eq!(
-        keyboard_of(open_message(handed, password, "v-1", true, None)),
-        None,
-        "an agent's open drops a layout it was handed"
+        keyboard_of(adapter_open(Rdp, Some("de"), true)),
+        Some(KeyboardLayout::De)
     );
     // A vnc target opens as before.
     assert!(matches!(

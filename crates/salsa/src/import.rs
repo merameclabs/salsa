@@ -211,7 +211,7 @@ fn existing_targets(state: &std::path::Path) -> Result<(BTreeMap<String, Existin
     {
         return Ok(Default::default());
     }
-    let store = store::Store::open(state)?;
+    let store = crate::opened::to_read(state)?;
     let targets = store
         .list_targets()?
         .into_iter()
@@ -474,7 +474,7 @@ fn apply(
     mut targets: BTreeMap<String, Fate>,
 ) -> Result<Outcome> {
     use salsa_keys::vault::FileSecretStore;
-    let mut store = store::Store::open(state)?.audited_as(cli_actor());
+    let mut store = crate::opened::to_write(state)?.audited_as(cli_actor());
     let vault = FileSecretStore::open(state).map_err(|e| anyhow!(e))?;
     // Until the secrets set here are in the store (crate::node::lock_vault).
     let _locked = crate::node::lock_vault(state)?;

@@ -10,7 +10,7 @@
 // The body of its page: the shell gives it its root and heading (the welcome card), and loads it as a
 // chunk of its own.
 
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 import { Field } from '../ds/field.tsx';
 import { Form, type FormError } from '../ds/form.tsx';
@@ -76,9 +76,11 @@ export function FirstRunView() {
     };
   }, []);
 
-  // A signed-in person goes home (the shell's `me`, once known).
+  // A signed-in person goes home (the shell's `me`, once known), and whoever has just finished here
+  // does whatever it says; sooner, home would find nobody signed in and show sign-in for a moment.
+  const finished = useRef(false);
   useEffect(() => {
-    if (user.state === 'ready') go(BASE, { replace: true });
+    if (user.state === 'ready' || (finished.current && user.state !== 'loading')) go(BASE, { replace: true });
   }, [user]);
 
   const fail = (list: FormError[], at: Partial<Record<FieldName, string>>) => setErrors((old) => ({ list, at, seq: old.seq + 1 }));
@@ -87,9 +89,8 @@ export function FirstRunView() {
     setBusy(true);
     completeFirstRun(code, email, name).then(
       () => {
-        setBusy(false);
+        finished.current = true;
         reload();
-        go(BASE, { replace: true });
       },
       (e: unknown) => {
         setBusy(false);
@@ -134,7 +135,7 @@ export function FirstRunView() {
           </p>
         </div>
       ) : !passkeysSupported() ? (
-        <p data-testid="app-first-run-unsupported" role="alert" class="state-error">
+        <p role="alert" class="state-error">
           {t('first-run.unsupported')}
         </p>
       ) : (

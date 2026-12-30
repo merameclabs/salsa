@@ -49,7 +49,7 @@ id_of() { grep -o 'The key ek-[0-9a-f]*' "$W/$1.key" | sed 's/The key //'; }
 
 # The key, and its command.
 salsa key add floor-3 --offers both --shell-user "$SSHD_USER" --cap 4 >"$W/k1.key"
-grep -q '^sek_' "$W/k1.key" && grep -q "salsa-client enrol URL --key $(key_of k1) --pin $pin" "$W/k1.key" ||
+grep -q '^sek_' "$W/k1.key" && grep -qxF "  ./salsa-client enrol $SALSA_URL --key $(key_of k1) --pin $pin" "$W/k1.key" ||
   fail "salsa target key add printed: $(cat "$W/k1.key")"
 K1=$(key_of k1)
 

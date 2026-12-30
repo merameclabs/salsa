@@ -4,14 +4,12 @@
 // draws from icons.ts by name (`import { plus } from '../ds/icons.ts'`), so that a chunk carries
 // only those.
 
-import type { Shapes } from './icons.ts';
+import type { Path } from './icons.ts';
 
-export function Icon({ icon }: { readonly icon: Shapes }) {
+export function Icon({ icon }: { readonly icon: Path }) {
   return (
     <svg class="ds-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      {icon.map(([Shape, attrs]) => (
-        <Shape {...attrs} />
-      ))}
+      <path d={icon} />
     </svg>
   );
 }

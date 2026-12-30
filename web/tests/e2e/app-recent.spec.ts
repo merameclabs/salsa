@@ -145,9 +145,10 @@ test('home shows the targets the person opened last, newest first, in another br
   const order = await flatOrder(second, ['salsa-targets-search', 'app-recent', 'salsa-targets-list']);
   expect(order).toEqual(['salsa-targets-search', 'app-recent', 'salsa-targets-list']);
   // The list of every target is headed apart from Recent, with its count beside it, so neither the
-  // eye nor a screen reader's headings run Recent on into it.
+  // eye nor a screen reader's headings run Recent on into it. Nothing needs the person, so home has
+  // no Needs you.
   await expect(second.getByRole('heading', { level: 2, name: 'All targets' })).toBeVisible();
-  expect(await headingsOf(second)).toEqual(['H1 Targets', 'H2 What should an agent do?', 'H2 Needs you', 'H2 Recent', 'H2 All targets']);
+  expect(await headingsOf(second)).toEqual(['H1 Targets', 'H2 What should an agent do?', 'H2 Recent', 'H2 All targets']);
   const between = await flatOrder(second, ['app-recent', 'app-all-title', 'salsa-targets-count', 'salsa-targets-list']);
   expect(between).toEqual(['app-recent', 'app-all-title', 'salsa-targets-count', 'salsa-targets-list']);
   await expect(second.getByTestId('app-recent').getByTestId('salsa-targets-count')).toHaveCount(0);
@@ -201,7 +202,7 @@ test('home shows the targets the person opened last, newest first, in another br
   await expect(second.getByTestId('app-recent')).toHaveCount(0);
   await expect(second.getByTestId('app-all-title')).toHaveCount(0);
   // Home's agents above: Running now lists the session open on dev-ssh.
-  expect(await headingsOf(second)).toEqual(['H1 Targets', 'H2 What should an agent do?', 'H2 Needs you', 'H3 Running now']);
+  expect(await headingsOf(second)).toEqual(['H1 Targets', 'H2 What should an agent do?', 'H3 Running now']);
   expect(asked.n).toBe(0);
   await second.context().close();
 

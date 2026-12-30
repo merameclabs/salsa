@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { type Plugin, transformWithOxc } from 'vite';
 
-import { numberedKeys, type Split, splitApp } from './catalogue-split.ts';
+import { numberedKeys, positionalParams, type Split, splitApp } from './catalogue-split.ts';
 
 type Message = string | { readonly one: string; readonly other: string };
 type Tree = { [part: string]: string | readonly [string, string] | Tree };
@@ -99,36 +99,40 @@ function lines(messages: readonly Message[]): string {
 }
 
 /** The numbered keys (catalogue-split.ts): each one's number, and the range of numbers this
- * module adds as a list. */
+ * module adds as a list; `positional`, the numbers whose messages take their params by position,
+ * each with its placeholders in that order (none when left out). */
 export interface Numbers {
   readonly ids: ReadonlyMap<string, number>;
   readonly range: readonly [number, number];
+  readonly positional?: ReadonlyMap<number, readonly string[]>;
 }
 
 const NONE: Numbers = { ids: new Map(), range: [0, 0] };
 
-/** `en`'s keys in the order of their messages (a plural's by its `one`), which is the order the
- * split numbers them in, so each list of numbered messages is sorted: messages that start alike
- * (`Remove {name}?`, `Removed {name}.`) stand together, where gzip finds them (0.12 kB of app_js_kb,
- * against en.ts's order). Nothing reads a number but its own message. */
-export function byMessage(en: Readonly<Record<string, Message>>): string[] {
-  const text = (k: string) => {
-    const m = en[k]!;
-    return typeof m === 'string' ? m : m.one;
-  };
-  return Object.keys(en).sort((a, b) => (text(a) < text(b) ? -1 : text(a) > text(b) ? 1 : a < b ? -1 : a > b ? 1 : 0));
+/** The numbers of the split's module `range` (`''` en.ts, else a group's id). */
+function numbersOf(split: Split, range: string, positional: ReadonlyMap<number, readonly string[]>): Numbers {
+  return { ids: split.ids, range: split.ranges.get(range) ?? [0, 0], positional };
 }
 
-/** The numbers of the split's module `range` (`''` en.ts, else a group's id). */
-function numbersOf(split: Split, range: string): Numbers {
-  return { ids: split.ids, range: split.ranges.get(range) ?? [0, 0] };
+const PLACEHOLDER = /\{([a-z][a-z0-9_]*)\}/g;
+
+/** `text` with each placeholder named by its place in `order` (`{name}` is `{0}`). Throws on one
+ * `order` hasn't, and on a text that says `{0}` itself: `t()` would fill it. */
+function byPosition(text: string, order: readonly string[] | undefined): string {
+  if (/\{\d+\}/.test(text)) throw new Error(`the catalogue's message ${JSON.stringify(text)} holds a number in braces, which the build's messages name a param by (web/scripts/catalogue-tree.ts)`);
+  if (order === undefined) return text;
+  return text.replace(PLACEHOLDER, (_, name: string) => {
+    const at = order.indexOf(name);
+    if (at === -1) throw new Error(`the catalogue's message ${JSON.stringify(text)} has a placeholder {${name}} that its calls' params don't (web/scripts/catalogue-tree.ts)`);
+    return `{${at}}`;
+  });
 }
 
 /** `en` as the arguments of `fill(TREE_MADE, FIRST, LIST)`: the keys of the range as a list of
  * their messages, and the rest as a tree (`tree` is what makes it). A key numbered outside the
  * range has the message of a number of en.ts's (catalogue-split.ts), which carries it: it isn't
- * carried again. Throws when `en` lacks a key of the range: the list would put the next message
- * at its number. */
+ * carried again. A message of `numbers.positional` names its placeholders by their places.
+ * Throws when `en` lacks a key of the range: the list would put the next message at its number. */
 function parts(en: Readonly<Record<string, Message>>, numbers: Numbers, tree: (json: string) => string): string {
   const [first, after] = numbers.range;
   const list: Array<Message | undefined> = new Array<Message | undefined>(after - first).fill(undefined);
@@ -136,7 +140,10 @@ function parts(en: Readonly<Record<string, Message>>, numbers: Numbers, tree: (j
   for (const [key, message] of Object.entries(en)) {
     const id = numbers.ids.get(key);
     if (id === undefined) rest[key] = message;
-    else if (id >= first && id < after) list[id - first] = message;
+    else if (id >= first && id < after) {
+      const order = numbers.positional?.get(id);
+      list[id - first] = typeof message === 'string' ? byPosition(message, order) : { one: byPosition(message.one, order), other: byPosition(message.other, order) };
+    }
   }
   const missing = list.indexOf(undefined);
   if (missing !== -1) throw new Error(`the catalogue's words have no message numbered ${first + missing} (web/scripts/catalogue-tree.ts)`);
@@ -187,7 +194,7 @@ const WORDS = 'salsa-words:';
  * fails, as its keys would be missed. */
 export function catalogueAsTree(split?: SplitOptions): Plugin {
   let applied = false;
-  let plan: { split: Split; en: Readonly<Record<string, Message>>; names: Map<string, string> } | null = null;
+  let plan: { split: Split; en: Readonly<Record<string, Message>>; names: Map<string, string>; positional: Map<number, readonly string[]> } | null = null;
   const messages = split === undefined ? '' : path.join(split.srcDir, 'messages') + path.sep;
   return {
     name: 'salsa-app-catalogue-as-tree',
@@ -200,10 +207,10 @@ export function catalogueAsTree(split?: SplitOptions): Plugin {
       if (split === undefined) return;
       const file = path.join(split.srcDir, 'messages', 'en.ts');
       const en = await enOf((await transformWithOxc(readFileSync(file, 'utf8'), file)).code);
-      const s = splitApp(split.srcDir, split.entries, (f) => split.entryAlso.test(f), byMessage(en), (k) => JSON.stringify(en[k]));
+      const s = splitApp(split.srcDir, split.entries, (f) => split.entryAlso.test(f), Object.keys(en), (k) => JSON.stringify(en[k]));
       // A group's id is its lazily loaded modules, named from app/src.
       const names = new Map([...s.groups.keys()].map((id) => [id, id.split('+').map((f) => path.relative(split.srcDir, f)).join('+')]));
-      plan = { split: s, en, names };
+      plan = { split: s, en, names, positional: positionalParams(s.calls, s.ids, (k) => en[k]!) };
     },
     resolveId(id) {
       return id.startsWith(WORDS) ? `\0${id}` : null;
@@ -213,7 +220,7 @@ export function catalogueAsTree(split?: SplitOptions): Plugin {
       const name = id.slice(WORDS.length + 1);
       const group = [...plan.names].find(([, n]) => n === name)?.[0];
       if (group === undefined || split === undefined) return null;
-      return { code: wordsModule(only(plan.en, plan.split.groups.get(group)!), path.join(split.srcDir, 'messages', 'en.ts'), numbersOf(plan.split, group)), map: null };
+      return { code: wordsModule(only(plan.en, plan.split.groups.get(group)!), path.join(split.srcDir, 'messages', 'en.ts'), numbersOf(plan.split, group, plan.positional)), map: null };
     },
     async transform(code, id) {
       const file = id.split('?')[0]!;
@@ -224,7 +231,7 @@ export function catalogueAsTree(split?: SplitOptions): Plugin {
         if (JSON.stringify(Object.keys(en).sort()) !== JSON.stringify(Object.keys(plan.en).sort())) {
           this.error('app/src/messages/en.ts changed during the build (web/scripts/catalogue-tree.ts)');
         }
-        return { code: catalogueModule(only(en, plan.split.core), numbersOf(plan.split, '')), map: null };
+        return { code: catalogueModule(only(en, plan.split.core), numbersOf(plan.split, '', plan.positional)), map: null };
       }
       if (plan === null || split === undefined || !/\.tsx?$/.test(file) || !file.startsWith(split.srcDir + path.sep) || file.startsWith(messages)) return null;
       if (!plan.split.reached.has(file)) {
@@ -232,7 +239,7 @@ export function catalogueAsTree(split?: SplitOptions): Plugin {
       }
       let numbered: string;
       try {
-        numbered = numberedKeys(file, code, plan.split.ids);
+        numbered = numberedKeys(file, code, plan.split.ids, plan.positional, plan.split.typed.has(file));
       } catch (e) {
         this.error((e as Error).message);
       }

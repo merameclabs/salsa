@@ -1,0 +1,57 @@
+[package]
+name = "salsa-ledger"
+description = "What a node keeps of its work and sends away: the store, audit, anchors, exports and its certificate"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+rustls.workspace = true
+salsa-config.workspace = true
+salsa-control.workspace = true
+salsa-ipc.workspace = true
+salsa-rec.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+webpki-roots.workspace = true
+x509-parser.workspace = true
+zeroize.workspace = true
+# For `test-support`.
+salsa-devkit = { workspace = true, optional = true }
+salsa-keys = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[features]
+# What other crates' tests take from this one: an in-process keys process, a store in a
+# directory, recordings to anchor, a stand-in
+# bucket's settings, the log's lines. Never on in a build of the salsa
+# binary: only dev-dependencies turn it on.
+test-support = ["dep:salsa-devkit", "dep:salsa-keys", "dep:tempfile"]
+
+[dev-dependencies]
+salsa-control = { workspace = true, features = ["test-support"] }
+salsa-devkit.workspace = true
+salsa-keys.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

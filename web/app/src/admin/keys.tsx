@@ -16,40 +16,33 @@
 // A computer a key with admission enrolled waits in Connections (its pill), with Admit and Refuse.
 
 import type { AdminClientKey, ClientKeyMade } from '@salsa/api';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { useAsked } from './ask.ts';
-import { allPages, api, messageOf, notFound, signedOut } from '../api.ts';
+import { allPages, api, messageOf, notFound } from '../api.ts';
 import { timeOf } from '../agents/parts.tsx';
 import { Button } from '../ds/button.tsx';
-import { ConfirmDialog, Dialog } from '../ds/dialog.tsx';
+import { ConfirmDialog } from '../ds/dialog.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
 import { Field } from '../ds/field.tsx';
-import { Form } from '../ds/form.tsx';
 import { keyRound, plus } from '../ds/icons.ts';
 import { StatusPill, type Tone } from '../ds/pill.tsx';
-import { Select } from '../ds/select.tsx';
 import { Table } from '../ds/table.tsx';
-import { t } from '../messages/index.ts';
-import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
+import { type MessageKey, t } from '../messages/index.ts';
+import { Unread } from '../views/states.tsx';
 import { when } from '../when.ts';
 import { EnrolSteps, windowsDownload } from './client-enrol.tsx';
-import { type Errors, NO_ERRORS, errorsOf } from './invitations.tsx';
-
-type List =
-  | { readonly state: 'loading' }
-  | { readonly state: 'error'; readonly message: string }
-  | { readonly state: 'ready'; readonly items: readonly AdminClientKey[] };
+import { FormDialog, useForm } from './form.tsx';
+import { useRead } from './pages.ts';
 
 /** How long a new key lasts: the dialog's choices, in seconds. */
-const LASTS = [
+const LASTS: readonly (readonly [string, MessageKey])[] = [
   ['3600', 'keys.lasts.hour'],
   ['86400', 'keys.lasts.day'],
   ['604800', 'keys.lasts.week'],
   ['2592000', 'keys.lasts.month'],
   ['31536000', 'keys.lasts.year'],
-] as const;
+];
 
 /** A key's standing, as its pill says it. */
 function standing(key: AdminClientKey): { readonly tone: Tone; readonly text: string } {
@@ -80,77 +73,25 @@ function keyCommand(made: ClientKeyMade, windows: string | null = null): string 
   return t('keys.command', { ...args, rest: pin + principals });
 }
 
-const FIELDS = {
-  folder: 'app-keys-folder',
-  offers: 'app-keys-offers',
-  shell_user: 'app-keys-shell-user',
-  admit: 'app-keys-admit',
-  cap: 'app-keys-cap',
-  per_minute: 'app-keys-per-minute',
-  ttl_s: 'app-keys-lasts',
-} as const;
-
-type Member = keyof typeof FIELDS;
-
 /** Make a key: the form, then the key shown once with the command for each computer. */
 function MakeKeyDialog({ open, onClose, onMade }: {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onMade: (made: ClientKeyMade) => void;
 }) {
-  const { signedOut: onSignedOut } = useContext(User);
-  const folderField = useRef<HTMLInputElement>(null);
-  const keyField = useRef<HTMLInputElement>(null);
-  const [folder, setFolder] = useState('');
-  const [offers, setOffers] = useState<'desktop' | 'shell' | 'both'>('desktop');
-  const [shellUser, setShellUser] = useState('');
-  const [admit, setAdmit] = useState('no');
-  const [cap, setCap] = useState('100');
-  const [perMinute, setPerMinute] = useState('60');
-  const [lasts, setLasts] = useState('604800');
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Errors>(NO_ERRORS);
+  const form = useForm('app-keys', { folder: '', offers: 'desktop', 'shell-user': '', admit: 'no', cap: '100', 'per-minute': '60', lasts: '604800' }, open);
   const [made, setMade] = useState<ClientKeyMade | null>(null);
-
-  // Each opening starts afresh; closing forgets the key.
-  useLayoutEffect(() => {
-    setFolder('');
-    setOffers('desktop');
-    setShellUser('');
-    setAdmit('no');
-    setCap('100');
-    setPerMinute('60');
-    setLasts('604800');
-    setBusy(false);
-    setErrors((old) => ({ ...NO_ERRORS, seq: old.seq }));
-    setMade(null);
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (made !== null) {
-      keyField.current?.focus();
-      keyField.current?.select();
-    }
-  }, [made]);
-
-  const labels: Record<Member, string> = {
-    folder: t('keys.folder'),
-    offers: t('keys.offers'),
-    shell_user: t('keys.shell-user'),
-    admit: t('keys.admit'),
-    cap: t('keys.cap'),
-    per_minute: t('keys.per-minute'),
-    ttl_s: t('keys.lasts'),
-  };
+  // Closing forgets the key.
+  useLayoutEffect(() => setMade(null), [open]);
 
   const make = () => {
-    const shell = offers !== 'desktop';
-    setBusy(true);
+    const { folder, offers, 'shell-user': shellUser, admit, cap, 'per-minute': perMinute, lasts } = form.values;
+    form.setBusy(true);
     api
       .adminClientKeyMake({
         folder: folder.trim(),
-        offers,
-        shell_user: shell && shellUser.trim() !== '' ? shellUser.trim() : null,
+        offers: offers as AdminClientKey['offers'],
+        shell_user: offers !== 'desktop' && shellUser.trim() !== '' ? shellUser.trim() : null,
         admit: admit === 'yes',
         cap: Number(cap),
         per_minute: Number(perMinute),
@@ -158,144 +99,65 @@ function MakeKeyDialog({ open, onClose, onMade }: {
       })
       .then(
         (answer) => {
-          setBusy(false);
+          form.setBusy(false);
           setMade(answer);
           onMade(answer);
         },
-        (e: unknown) => {
-          setBusy(false);
-          if (signedOut(e)) {
-            onSignedOut();
-            return;
-          }
-          const fields = Object.fromEntries(Object.entries(FIELDS).map(([member, id]) => [member, { id, label: labels[member as Member] }]));
-          setErrors((old) => errorsOf(e, fields, old.seq));
-        },
+        (e: unknown) => form.refused(e, (error) => (error.name === '/ttl_s' ? 'lasts' : undefined)),
       );
   };
 
   const windows = made === null ? null : windowsDownload(made.downloads);
   return (
-    <Dialog
-      id="app-keys-dialog"
+    <FormDialog
+      form={form}
       class="keys-dialog"
       open={open}
       title={t(made === null ? 'keys.make.title' : 'keys.made.title')}
       message={made === null ? <p>{t('keys.make.message')}</p> : undefined}
       onClose={onClose}
-      initialFocus={made === null ? folderField : keyField}
-      buttons={
-        made === null ? undefined : (
-          <Button variant="primary" testId="app-keys-done" onClick={onClose}>
-            {t('keys.made.done')}
-          </Button>
+      onSubmit={make}
+      submit={t('keys.make.submit')}
+      done={t('keys.made.done')}
+      made={
+        made && (
+          <div class="admin-client-code">
+            <p>{t('keys.made.text', { id: made.client_key.id, folder: made.client_key.folder, when: when(made.client_key.expires_at) })}</p>
+            <Field id="app-keys-key" label={t('keys.made.key')} value={made.key} readOnly />
+            <EnrolSteps
+              id="app-keys"
+              downloads={made.downloads}
+              linux={keyCommand(made)}
+              windows={windows === null ? null : keyCommand(made, windows)}
+              run={t('keys.made.step.run')}
+            />
+            {made.client_key.shell_user !== null && <p class="admin-secret-note">{t('keys.made.on.linux.shell')}</p>}
+            {made.client_key.admit && <p class="admin-secret-note">{t('keys.made.admit')}</p>}
+            <p class="admin-secret-note">{t('keys.made.once')}</p>
+          </div>
         )
       }
     >
-      {made === null ? (
-        <Form
-          id="app-keys-form"
-          errors={errors.list}
-          errorsSeq={errors.seq}
-          onSubmit={make}
-          submit={t('keys.make.submit')}
-          busy={busy}
-          submitTestId="app-keys-submit"
-          summaryTestId="app-keys-errors"
-          actions={
-            <Button testId="app-keys-cancel" onClick={onClose}>
-              {t('keys.make.cancel')}
-            </Button>
-          }
-        >
-          <Field
-            id={FIELDS.folder}
-            label={labels.folder}
-            description={t('keys.folder.help')}
-            value={folder}
-            onInput={setFolder}
-            inputRef={folderField}
-            error={errors.at.get(FIELDS.folder)}
-            required
-          />
-          <Select
-            id={FIELDS.offers}
-            label={labels.offers}
-            value={offers}
-            choices={[
-              { value: 'desktop', label: t('keys.offers.desktop') },
-              { value: 'shell', label: t('keys.offers.shell') },
-              { value: 'both', label: t('keys.offers.both') },
-            ]}
-            onChange={(value) => setOffers(value as typeof offers)}
-            error={errors.at.get(FIELDS.offers)}
-          />
-          {offers !== 'desktop' && (
-            <Field
-              id={FIELDS.shell_user}
-              label={labels.shell_user}
-              description={t('keys.shell-user.help')}
-              value={shellUser}
-              onInput={setShellUser}
-              error={errors.at.get(FIELDS.shell_user)}
-              required
-            />
-          )}
-          <Select
-            id={FIELDS.admit}
-            label={labels.admit}
-            value={admit}
-            choices={[
-              { value: 'no', label: t('keys.admit.no') },
-              { value: 'yes', label: t('keys.admit.yes') },
-            ]}
-            onChange={setAdmit}
-            error={errors.at.get(FIELDS.admit)}
-          />
-          <Field id={FIELDS.cap} type="number" label={labels.cap} description={t('keys.cap.help')} value={cap} onInput={setCap} error={errors.at.get(FIELDS.cap)} required />
-          <Field
-            id={FIELDS.per_minute}
-            type="number"
-            label={labels.per_minute}
-            description={t('keys.per-minute.help')}
-            value={perMinute}
-            onInput={setPerMinute}
-            error={errors.at.get(FIELDS.per_minute)}
-            required
-          />
-          <Select
-            id={FIELDS.ttl_s}
-            label={labels.ttl_s}
-            value={lasts}
-            choices={LASTS.map(([value, key]) => ({ value, label: t(key) }))}
-            onChange={setLasts}
-            error={errors.at.get(FIELDS.ttl_s)}
-          />
-        </Form>
-      ) : (
-        <div data-testid="app-keys-made" class="admin-client-code">
-          <p>{t('keys.made.text', { id: made.client_key.id, folder: made.client_key.folder, when: when(made.client_key.expires_at) })}</p>
-          <Field id="app-keys-key" label={t('keys.made.key')} value={made.key} readOnly inputRef={keyField} />
-          <EnrolSteps
-            id="app-keys"
-            downloads={made.downloads}
-            linux={keyCommand(made)}
-            windows={windows === null ? null : keyCommand(made, windows)}
-            run={t('keys.made.step.run')}
-          />
-          {made.client_key.shell_user !== null && <p class="admin-secret-note">{t('keys.made.on.linux.shell')}</p>}
-          {made.client_key.admit && <p class="admin-secret-note">{t('keys.made.admit')}</p>}
-          <p class="admin-secret-note">{t('keys.made.once')}</p>
-        </div>
-      )}
-    </Dialog>
+      {form.field('folder', t('keys.folder'), { description: t('keys.folder.help'), required: true, first: true })}
+      {form.select('offers', t('keys.offers'), [
+        { value: 'desktop', label: t('keys.offers.desktop') },
+        { value: 'shell', label: t('keys.offers.shell') },
+        { value: 'both', label: t('keys.offers.both') },
+      ])}
+      {form.values.offers !== 'desktop' && form.field('shell-user', t('keys.shell-user'), { description: t('keys.shell-user.help'), required: true })}
+      {form.select('admit', t('keys.admit'), [
+        { value: 'no', label: t('keys.admit.no') },
+        { value: 'yes', label: t('keys.admit.yes') },
+      ])}
+      {form.field('cap', t('keys.cap'), { type: 'number', description: t('keys.cap.help'), required: true })}
+      {form.field('per-minute', t('keys.per-minute'), { type: 'number', description: t('keys.per-minute.help'), required: true })}
+      {form.select('lasts', t('keys.lasts'), LASTS.map(([value, key]) => ({ value, label: t(key) })))}
+    </FormDialog>
   );
 }
 
 export function KeysView() {
-  const { signedOut: onSignedOut } = useContext(User);
-  const [list, setList] = useState<List>({ state: 'loading' });
-  const [read, setRead] = useState(0);
+  const [list, setList, load] = useRead(() => allPages((page) => api.adminClientKeyList(page)).then((items) => ({ items })));
   const [status, setStatus] = useState('');
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<AdminClientKey | null>(null);
@@ -306,20 +168,7 @@ export function KeysView() {
   const revoked = useRef(false);
   useAsked('key', () => setMaking(true));
 
-  useEffect(() => {
-    let live = true;
-    allPages((cursor) => api.adminClientKeyList(cursor === undefined ? { limit: 200 } : { limit: 200, cursor })).then(
-      (items) => live && setList({ state: 'ready', items }),
-      (e: unknown) => {
-        if (!live) return;
-        if (signedOut(e)) onSignedOut();
-        else setList((now) => (now.state === 'ready' ? now : { state: 'error', message: messageOf(e) }));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [read]);
+  useEffect(load, []);
 
   /** Where the focus goes once a key is revoked: the Revoke of the first live row after it, else
    * of the last live row before it, else the heading. */
@@ -335,8 +184,7 @@ export function KeysView() {
       <p role="status" data-testid="app-keys-status" class="admin-status">
         {status}
       </p>
-      {list.state === 'loading' && <Loading />}
-      {list.state === 'error' && <ErrorState message={list.message} onRetry={() => setRead((n) => n + 1)} />}
+      <Unread read={list} onRetry={load} />
       {list.state === 'ready' && list.items.length === 0 && (
         <EmptyState
           icon={keyRound}
@@ -406,7 +254,7 @@ export function KeysView() {
         onClose={() => setMaking(false)}
         onMade={(made) => {
           setStatus(t('keys.made', { id: made.client_key.id, folder: made.client_key.folder }));
-          setRead((n) => n + 1);
+          load();
         }}
       />
       <ConfirmDialog
@@ -424,19 +272,15 @@ export function KeysView() {
               setList((shownList) => (shownList.state === 'ready' ? { ...shownList, items: shownList.items.map((k) => (k.id === now.id ? now : k)) } : shownList));
               setRevoking(null);
               setStatus(t('keys.revoked', { id: key.id, count: key.enrolled }));
-              setRead((n) => n + 1);
+              load();
             },
             (e: unknown) => {
-              if (signedOut(e)) {
-                onSignedOut();
-                return;
-              }
               if (notFound(e)) {
                 // Its folder was removed meanwhile, and the key with it: the list says how it stands now.
                 revoked.current = true;
                 setRevoking(null);
                 setStatus(t('keys.gone', { id: key.id }));
-                setRead((n) => n + 1);
+                load();
                 return;
               }
               fail(messageOf(e));

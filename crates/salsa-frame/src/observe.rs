@@ -67,6 +67,7 @@ pub fn observe(
         image: None,
         omitted: None,
         tiles: Vec::new(),
+        cells: Vec::new(),
         inks: Vec::new(),
     };
     let Some(picture) = picture.filter(|p| p.width > 0 && p.height > 0) else {

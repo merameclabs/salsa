@@ -7,6 +7,8 @@
 //   one: its Take over selects or opens the session's tab and asks that tab to take over once it
 //   watches (`askTakeOver`; a new tab claims it with `claimTakeOver`, an open one hears it with
 //   `onTakeOverAsked`). The request is that one tab's, used once; one no tab took is dropped.
+// - **A reload** of a page whose person holds a session goes on with it: the tab remembers it as it
+//   goes, and takes over again once it watches.
 // - **The agent's request** reads as Salsa's sentence for its kind, then the agent's words as text
 //   under a label that says whose they are.
 // - **The person's hand wins**: on a watching tab of an agent's desktop
@@ -87,11 +89,48 @@ export function leaseRequestView(
   return { what: t(requestKey(request.kind)), label: t('lease.request.words'), reason: request.reason };
 }
 
+/** What a session of `kind` shows while its person answers a request of kind `asked` never reaches the
+ * agent: a terminal's, asked for a sign-in or a code, which it may show. */
+export function keptFromAgent(kind: string, asked: string | undefined): boolean {
+  return kind === 'terminal' && (asked === 'login' || asked === '2fa');
+}
+
 /** The agent session's handle a watch's id names: the id up to its `/` (a tty job's is
  * `HANDLE/JOB`). */
 export function leaseHandle(watchId: string): string {
   const slash = watchId.indexOf('/');
   return slash < 0 ? watchId : watchId.slice(0, slash);
+}
+
+/** Where a page that goes keeps that its person held the session of a handle, and since when. */
+const heldKey = (handle: string) => `salsa.held.${handle}`;
+/** How long a page may take to come back and still go on: well under the 60 s the server keeps the
+ * slot of a page that went. */
+export const HELD_MS = 30_000;
+
+/** Has the page remember, as it goes, that its person holds the session of `handle`: this tab's
+ * alone, so that a reload goes on with it (`claimHeld`). Returns its end. */
+export function holdAcrossReload(handle: string): () => void {
+  const keep = () => {
+    try {
+      sessionStorage.setItem(heldKey(handle), String(Date.now()));
+    } catch {
+      // No storage: the page that comes back offers Take over.
+    }
+  };
+  addEventListener('pagehide', keep);
+  return () => removeEventListener('pagehide', keep);
+}
+
+/** Whether this tab's person held the session of `handle` as its page went, just now: once. */
+export function claimHeld(handle: string, now = Date.now()): boolean {
+  try {
+    const at = sessionStorage.getItem(heldKey(handle));
+    sessionStorage.removeItem(heldKey(handle));
+    return at !== null && now - Number(at) < HELD_MS;
+  } catch {
+    return false;
+  }
 }
 
 /** The sessions whose next tab to open is to take over once it watches. */

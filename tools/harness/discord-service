@@ -27,7 +27,8 @@ And, for the test or the person, its own:
   interaction's response) is kept as the bot's message. `{"status", "answer"}`.
 - `POST /press` `{"user", "title"}`: the user presses the button `title` (`Confirm`, `Decline`) of
   the newest message in their direct messages that has one: a component interaction (type 3), signed.
-  `{"status", "answer"}`; 404 when no message has that button.
+  With `"text"`, a button that opens a form (a modal) has its field written so, and the form sent
+  (type 5). `{"status", "answer"}`; 404 when no message has that button.
 - `GET /messages`: every message the bot sent, oldest first, the interactions' answers too:
   `{user, channel, text, title, words, buttons, at}`: `text` the content, `title` the embed's
   title, `words` its description and footer, `buttons` `[{title, url, custom_id}]`. `?user=ID` that
@@ -195,6 +196,13 @@ class Service:
             for button in message["buttons"]:
                 if button["title"] == title and button["custom_id"]:
                     status, answer = await self.deliver(user, 3, {"custom_id": button["custom_id"], "component_type": 2})
+                    if answer and answer.get("type") == 9 and "text" in body:
+                        # The button opened a form (a modal): its one field written, and sent.
+                        form = answer["data"]
+                        field = form["components"][0]["components"][0]
+                        sent = {"type": 4, "custom_id": field["custom_id"], "value": str(body["text"])}
+                        status, answer = await self.deliver(user, 5, {
+                            "custom_id": form["custom_id"], "components": [{"type": 1, "components": [sent]}]})
                     return web.json_response({"status": status, "answer": answer})
         return web.json_response({"error": f"no message of theirs has a button {title!r}"}, status=404)
 

@@ -8,6 +8,13 @@
 //! - **A character the layout has** is its key's scancode when Control or Alt is down at the
 //!   server (a shortcut names a key), or when the layout's Shift state for it is the server's;
 //!   otherwise it is a Unicode event, and so is a character the layout lacks.
+//! - **A character by its Unicode keysym** (U+0061 as 0x01000061, which X pairs with the plain
+//!   0x61) asks for the character, whatever key types it: a Unicode event, where the server takes
+//!   them and neither Control nor Alt is down. An agent's text comes so on Windows, whose sessions
+//!   keep the layout their account signed in with.
+//! - **An agent's character** by its plain keysym is the key that types it, whatever is down: its
+//!   `key` names keys (`j`, `shift+7`), and its text comes by Unicode keysyms or with the Shift
+//!   each character needs.
 //! - **A Unicode event** is a press and a release for each UTF-16 code unit; the keysym's own
 //!   release then sends nothing. A server whose input capabilities lack `INPUT_FLAG_UNICODE`
 //!   gets none: the keysym then counts as dropped.
@@ -15,8 +22,10 @@
 //!   translation presses and releases no modifier of its own.
 //! - **Physical mode** (`Scancode`) passes through, and counts.
 //! - **A session whose layout isn't US**: the US table would mistype every
-//!   character, so a printable keysym always goes as a Unicode event, whatever is down at the
-//!   server, and named keys go by the table above.
+//!   character, so a printable keysym goes as a Unicode event, and named keys go by the table
+//!   above. While Control, Alt or the Windows key is down it is the key that types it on that
+//!   layout: a shortcut means its letter (Ctrl+Z is the key right of T on a German keyboard), and
+//!   Windows makes no shortcut of a Unicode event.
 //! - **The lock states** (`Sync`) go as a `TS_SYNC_EVENT`, in order with the keys.
 
 use std::collections::VecDeque;
@@ -97,6 +106,7 @@ pub fn named(keysym: u32) -> Option<u16> {
 
 // The US layout's table and the keysyms' characters are shared with the edge's typing for
 // agents.
+use salsa_ipc::layout::KeyboardLayout;
 pub use salsa_ipc::layout::{character, us_key};
 
 /// The Unicode events that type `c`: for each UTF-16 code unit, a press and then a release.
@@ -148,9 +158,10 @@ pub struct Controls {
     hold_until: Option<Instant>,
     /// The server takes Unicode keyboard events: its input capabilities' `INPUT_FLAG_UNICODE`.
     unicode: bool,
-    /// The session connected with US (no layout, or `us`): only then does a character go by the
-    /// US table.
-    us: bool,
+    /// The layout the session connected with. Only with US does a character go by the US table.
+    layout: KeyboardLayout,
+    /// An agent's session: a character is the key it names ([`Self::scancode_for`]).
+    agent: bool,
     pub counts: std::sync::Arc<KeyCounts>,
 }
 
@@ -163,14 +174,21 @@ impl Controls {
             waiting: VecDeque::new(),
             hold_until: None,
             unicode,
-            us: true,
+            layout: KeyboardLayout::Us,
+            agent: false,
             counts,
         }
     }
 
     /// Controls for a session that connected with `keyboard`: `None` is US.
-    pub fn with_layout(mut self, keyboard: Option<salsa_ipc::layout::KeyboardLayout>) -> Self {
-        self.us = matches!(keyboard, None | Some(salsa_ipc::layout::KeyboardLayout::Us));
+    pub fn with_layout(mut self, keyboard: Option<KeyboardLayout>) -> Self {
+        self.layout = keyboard.unwrap_or(KeyboardLayout::Us);
+        self
+    }
+
+    /// Controls for an agent's session, or a person's.
+    pub fn for_agent(mut self, agent: bool) -> Self {
+        self.agent = agent;
         self
     }
 
@@ -330,17 +348,31 @@ impl Controls {
     }
 
     /// The scancode a keysym's press goes as, by what is down at the server; `None` for one that
-    /// goes as a Unicode event, or nowhere. In a session whose layout isn't US, a character never
-    /// has one.
+    /// goes as a Unicode event, or nowhere. In a session whose layout isn't US, a character has
+    /// one only in a shortcut.
     fn scancode_for(&self, keysym: u32) -> Option<u16> {
         if let Some(code) = named(keysym) {
             return Some(code);
         }
-        if !self.us {
-            return None;
+        let held = |codes: [u16; 2]| codes.iter().any(|c| self.input.holds(*c));
+        let chord = held(CONTROL) || held(ALT);
+        if self.agent
+            && keysym < 0x0100_0000
+            && let Some(code) = self.layout.plain_key(character(keysym)?)
+        {
+            return Some(code);
+        }
+        if self.layout != KeyboardLayout::Us {
+            return if chord || held(META) {
+                self.layout.shortcut_key(character(keysym)?)
+            } else {
+                None
+            };
         }
         let (code, shift) = us_key(character(keysym)?)?;
-        let held = |codes: [u16; 2]| codes.iter().any(|c| self.input.holds(*c));
-        (held(CONTROL) || held(ALT) || shift == held(SHIFT)).then_some(code)
+        if keysym >= 0x0100_0000 && self.unicode && !chord {
+            return None;
+        }
+        (chord || shift == held(SHIFT)).then_some(code)
     }
 }

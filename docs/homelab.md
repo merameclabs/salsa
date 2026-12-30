@@ -35,7 +35,8 @@ allowed for homelabs, with the reduced isolation below. Separate sites come late
   host chose.
 - **Passkeys are bound to the host name.** They are registered to `--public-url`'s host (the
   relying party ID). Change that host and every passkey stops working: users sign in through the
-  identity provider and add new ones.
+  identity provider and add new ones, and a local account with a link that `salsa user link EMAIL
+  --public-url URL` prints on the server's computer.
 
 What still holds:
 
@@ -94,7 +95,8 @@ others](guides/operator.md#for-others-a-name-and-a-certificate)).
    other permission bits), the key must be the certificate's, and the certificate must cover
    `--public-url`'s host; Salsa refuses to start otherwise, naming the key and the file. Expiry
    and the chain are your browsers' to judge. A renewed certificate takes effect at the next
-   restart. `--acme` and `[tls]` together are refused.
+   restart; enrolled Salsa clients [follow
+   it](guides/operator.md#when-salsas-certificate-is-replaced). `--acme` and `[tls]` together are refused.
 3. **The identity provider:** register Salsa as an OIDC client whose redirect URI is
    `https://salsa.home.example:8443/auth/oidc/callback`, and put it in `[oidc]` (`issuer`,
    `client_id`, `client_secret_file`, and `ca_file` if your provider's certificate comes from
@@ -139,7 +141,8 @@ others](guides/operator.md#for-others-a-name-and-a-certificate)).
    principal, with a key of their own and the targets of their roles. On the agent's machine,
    `salsa principal keygen ci.pem >ci.jwk` makes a P-256 key (mode 0600) and prints its public
    JWK; on the gateway, `salsa principal add ci --jwk ci.jwk --role ROLE` registers it
-   (`salsa principal list` and `remove` manage them). The agent's machine then needs an agent
+   (`salsa principal list`, `grant`, `revoke` and `remove` manage them), and `salsa principal check ci
+   --target NAME` says what it still needs to work there. The agent's machine then needs an agent
    file, whose `url` is the public URL:
 
    ```json
@@ -1235,7 +1238,8 @@ it exits 1 with `salsa rdp probe: ENDED: DETAIL` on stderr, and the report is wr
 | `ended` | It means |
 |---|---|
 | `time` | It watched for `--seconds`: the host's graphics are relayed and decoded |
-| `closed` | The host closed the connection first: another login took the session, or the host logged the account off |
+| `closed` | The host closed the connection first: it logged the account off, say |
+| `signed_in_elsewhere` | The account signed in from somewhere else, which took its desktop: Windows gives an account one at a time |
 | `unsupported` | The host sent something Salsa doesn't relay yet. `detail` names it: a codec never advertised, a payload over 16 MiB |
 | `protocol` | The host sent something Salsa's checks refuse. `detail` names the command and the rule. On a Windows host this is a finding worth reporting, with the recording |
 | `display` | A codec payload didn't decode, or a display rule broke. `detail` names the rule. The same |
@@ -1710,13 +1714,21 @@ left out. `settle` (the same members as `act`'s, below; `until` `quiet` by defau
 screen to settle first; it waits out what is already animating unless that is in `ignore`
 (`active_regions` show where).
 
+**Whether the desktop still answers.** A VNC server that has stopped with its connection open looks
+like a calm screen. So an agent's look asks it for one pixel, and waits for the answer (3 s at most)
+only when the last one is older than ten seconds. Without one, `silent_ms` says how long the
+desktop hasn't answered, and the picture is the last one, which may be old. It is null for a desktop
+that answers, and always for RDP, which has no such question: a stopped RDP desktop isn't told apart.
+
 **Events and active regions.** Every observation (the open's, `observe`'s, `act`'s) carries
 `events`: `unsolicited_change` (a rectangle of what changed on the screen since the session's last
 observation without the agent's own acts) and `display_changed` (the screen has a new size, and
 the new whole-screen image's), each reported once, by the next observation; the open's carries
 none. `active_regions` are the rectangles that change by themselves now (3 or more changes outside
-the agent's acts in 3 s: a video, a clock, a blinking caret), each with its rate in `hz`. The
-summary line ends with `settled=` and `events=`.
+the agent's acts in 3 s: a video, a clock, a blinking caret), each with its rate in `hz` (on a
+desktop that is `paced`, below, as last measured, every 10 s or so). What
+still blinks so is no `unsolicited_change`. The summary line ends with `settled=`, `waited_ms=` (how
+long the settle waited, where there was one) and `events=`.
 
 **`act`** runs 1 to 32 actions in order: `move`, `click` (button, count), `down` and `up`, `drag`
 (a path, with a pause at each point), `scroll` (wheel notches), `key` (a chord such as
@@ -1763,10 +1775,13 @@ every act stale, until the agent has seen the new screen. REST acts aren't check
 steps).
 
 **Typing.** On VNC each character goes as its keysym, which x11vnc types whatever it is
-(`method_used: keysym`). On RDP a character the US layout has goes as its key (with Shift where it
-needs it), and one it lacks as a Unicode event, which Windows types and FreeRDP's shadow server
-ignores: `method_used` is `scancode` when every character was a US key, `unicode` when none was,
-and `mixed` otherwise.
+(`method_used: keysym`). On RDP to Windows each goes as a Unicode event, so the text is right in a
+session whose person signed in with another keyboard layout, which Windows keeps (US keys would
+type `yebra` for `zebra` on a German one). On other RDP servers a character the US layout has goes
+as its key (with Shift where it needs it), and one it lacks as a Unicode event, which FreeRDP's
+shadow server ignores. `method_used` is `scancode` when every character went as a key, `unicode`
+when none did, and `mixed` otherwise (Return and Tab always go as keys). A `key` is always keys,
+placed as on a US keyboard: on a German session `ctrl+z` presses the key that types `y` there.
 
 **The policy** decides every call: `observe` as the action `observe`, and `act` as `keyboard`
 when it presses a key or types, else as `pointer`, with the act's summary (such as
@@ -1918,8 +1933,15 @@ end is its record, `docs/reports/s8.json`.
   `tools/call`, and one that declares MCP Apps (VS Code does) the live view too, as `/mcp` does
   ([Live views in MCP hosts](#live-views-in-mcp-hosts)): `resources/list`, `resources/read`, and
   the two app-only tools.
-- **`https://NAME/mcp`,** over HTTP, for hosted hosts, in login mode: MCP 2026-07-28 only
-  ([Hosted MCP clients](#hosted-mcp-clients)).
+- **`https://NAME/mcp`,** over HTTP, for hosted hosts, in login mode: MCP 2026-07-28 ([Hosted MCP
+  clients](#hosted-mcp-clients)), and 2025-11-25 or 2025-06-18 with a bearer token, for the tools
+  alone: no live view, and a held call answers `approval_required`.
+
+**A program that reads `structuredContent`** asks for it: `"salsa/structuredContent": true` in the
+request's `_meta`, the header `Salsa-Structured-Content: true`, or `salsa mcp --structured`. An
+answer had it unasked before, so an upgrade needs this change in a program that reads it and
+isn't built on Salsa's SDK. A host with a model needs nothing: its model gets the text and the picture
+([why](guides/agents.md#connecting-another-mcp-client)).
 
 **Setting each host up:**
 - **Claude Code:** locally, `claude mcp add salsa -- /path/to/salsa mcp --agent-file
@@ -1927,12 +1949,17 @@ end is its record, `docs/reports/s8.json`.
   "/path/to/salsa", "args": ["mcp", "--agent-file", "/path/to/agent.json"]}}}`. Hosted: `claude
   mcp add --transport http salsa https://NAME/mcp`, then `/mcp` → Authenticate. It asks you to
   confirm a held call with Salsa's URL: open it, and Confirm in Salsa's page.
-- **VS Code:** a workspace's `.vscode/mcp.json`: `{"servers": {"salsa": {"type": "stdio",
-  "command": "/path/to/salsa", "args": ["mcp", "--agent-file", "/path/to/agent.json"]}}}`. Then
+- **VS Code:** over HTTP, as you ([Connecting another MCP
+  client](guides/agents.md#connecting-another-mcp-client)); or, as a service principal, a
+  workspace's `.vscode/mcp.json`: `{"servers": {"salsa": {"type": "stdio", "command":
+  "/path/to/salsa", "args": ["mcp", "--agent-file", "/path/to/agent.json"]}}}`. Then
   MCP: List Servers → salsa → Start Server, and in Copilot Chat's Agent mode turn salsa's tools
   on. It asks you to confirm a held call with Salsa's URL, as Claude Code does.
 - **Cursor:** `~/.cursor/mcp.json`: `{"mcpServers": {"salsa": {"command": "/path/to/salsa",
   "args": ["mcp", "--agent-file", "/path/to/agent.json"]}}}`.
+- **Codex:** `codex mcp add salsa -- /path/to/salsa mcp --agent-file /path/to/agent.json`, and, for
+  `codex exec`, one setting ([Connecting another MCP
+  client](guides/agents.md#connecting-another-mcp-client)).
 - **Claude Desktop:** a local server in its `claude_desktop_config.json`, as Claude Code's
   `.mcp.json` above (`salsa mcp`), or the claude.ai connector, which it shares.
 - **The OpenAI Agents SDK:** `MCPServerStdio(params={"command": "/path/to/salsa", "args":
@@ -1944,9 +1971,9 @@ end is its record, `docs/reports/s8.json`.
   clients](#hosted-mcp-clients)).
 - **The Anthropic MCP connector** (the Messages API's `mcp_servers`): a connector token minted in
   the page, with shell and file tools only ([Connector tokens](#connector-tokens)).
-- **Not served:** ChatGPT's developer-mode connectors and OpenAI's hosted MCP call over MCP
-  2025-11-25 over HTTP (`initialize`, then sessions), which `/mcp` doesn't speak. An agent with a
-  shell of its own reaches targets with `salsa exec` instead (`salsa agent-guide` prints the
+- **Not tried since `/mcp` serves them:** ChatGPT's developer-mode connectors and OpenAI's hosted
+  MCP call over MCP 2025-11-25 over HTTP, which `/mcp` didn't speak when they were tested (the
+  table below). An agent with a shell of its own reaches targets with `salsa exec` instead (`salsa agent-guide` prints the
   snippet for its instructions).
 
 **Waits.** A call waits at most 25 s (`wait_event`, `shell_run`'s `yield_ms`, `observe`'s and
@@ -2361,8 +2388,8 @@ A new server is set up from the browser, as a product is.
   for good, even if every admin role is later revoked: the CLI recovers a server with no admin.
   An operator who sets Salsa up from the CLI never meets it: `salsa user grant me@example.com
   admin` before or after the start closes it.
-- **The checklist.** Home shows an admin "Set up this server": connect an identity provider, add
-  a target, give people roles, each done or with its link, until all are done or you hide it.
+- **The checklist.** Home shows an admin "Set up this server": add a connection, set up
+  an LLM provider, give people roles, each done or with its link, until all are done or you hide it.
 - **Adding the identity provider.** Put `[oidc]` in the config file (Setting it up, above) and
   restart with `--config`: people then sign in through it. A person whose verified email is the
   first admin's has the same roles, since roles go to an email.
@@ -2512,9 +2539,14 @@ gives a support user only the `support` targets. Another role is `forbidden`.
 
 **The events stream.** A listed principal's backend follows `GET /api/v1/embed/events` (a long poll
 by `after`): its sessions started and ended, its runs' confirmations pending, and its runs' states,
-its own alone. Salsa keeps each principal's newest 256 events in memory: a restart loses them, and
-the answer says so (`missed`), with the sessions open now (`sessions`), so the backend can correct its
+its own alone. Salsa keeps each principal's newest 256 events in its store. A follower that missed some
+(older than those, or a restart's) is told so (`missed`), with the sessions open now (`sessions`), so the backend can correct its
 record of who is connected. [The embedder's guide](guides/embedding.md) has the details.
+
+**A view that takes over.** A ticket request for a run's desktop may add `"control": true`: the view
+then takes the session over once the backend also asks for it (`agent_session_lease`), and hands it
+back. Only for the runs the principal started; without it, a view only watches
+([Taking it over](guides/embedding.md#taking-it-over)).
 
 **Recordings, read by the page.** A listed principal's backend may ask `POST /api/v1/embed/playback`
 for a playback grant for one recording it may read: a secret good for that recording alone, for five
@@ -2567,13 +2599,49 @@ plain page, a React application, and a server-rendered site that frames the ifra
 
 **Watching its agents.** The backend may also mint a view ticket (`{"view": HANDLE}`) for a
 desktop session its agent drives (one of its runs, or its own): the page's `<salsa-desktop>` joins
-it as a live view, which sees the desktop and who acts on it (`salsa-lease`), and never acts.
+it as a live view, which sees the desktop and who acts on it (`salsa-lease`), and never acts, unless
+its ticket has `control` ("A view that takes over", above).
 
 **A kill of the principal** (`salsa agent kill`) stops its runs, ends its open embedded sessions
 (they close with `revoked`, and count among the sessions the kill closed), and refuses its new tickets; one it minted before the kill opens
 nothing after it.
 
 **What isn't there yet** of the embed kit: watching a run in the iframe page.
+
+### A program of a principal's, called back
+
+`[[webhook]]`, given up to 16 times, names an address that is told when a run of a service principal's
+needs a person, and when one ended. It works with or without `[embed]`:
+
+```toml
+[[webhook]]
+principal = "portal"
+url = "https://portal.example.com/salsa"
+secret_file = "portal-webhook"
+ca_file = "portal-ca.pem"
+server = true
+```
+
+- **`principal`:** the service principal's name (`salsa principal list`), or `dev` in `--dev`.
+- **`url`:** `https`, or `http` for `localhost`, `127.0.0.1` and `[::1]` alone, with no credentials.
+  You alone set it, as you set `[siem]`'s and `[dlp]`'s receivers: no person and no agent can, in the
+  app or the API. So, as for those, an address inside your own network is one Salsa calls.
+- **`secret_file`:** mode 0600, its first line `whsec_` and the base64 of 24 to 64 random bytes, as
+  `echo "whsec_$(openssl rand -base64 32)"` prints. The receiver has the same.
+- **`ca_file`:** optional: the CA of a receiver the web PKI doesn't vouch for.
+- **`server`:** optional, `false` by default: `true` tells it of the server too, `server.disk` when a
+  node's disk is nearly full ([when](guides/operator.md#before-the-disk-is-full)). Leave it out for a
+  receiver that isn't yours.
+
+Salsa reads them at its start. A message has ids, a state and a link, never the task, the agent's
+words, a command or a picture. It is sent within about a second, in order, and again until the
+receiver answers 2xx, for up to a day; the queue is the principal's newest 256 events in the store, so
+a restart loses none, and a receiver away for longer than either is told that it missed some. Remove
+the table when you remove its principal: it sends nothing without one, and one added under the same
+name later is told of its own runs there. With several nodes, give each the same table: one node sends at a time, and
+another goes on if it dies. The log has `webhook failing` once, with the reason, and `webhook
+resumed`. [What each message says](guides/agents.md#being-told-when-a-run-needs-a-person-or-ended) is
+in the agents' guide.
 
 ## Recordings
 
@@ -2595,8 +2663,10 @@ them, which isn't masked: a secret you `cat` through `fs_read` is in the recordi
 named by the session's id. Each is sealed with AES-256-GCM under a key made for that recording,
 in segments that are hash-chained and synced to disk as they are written, so a crash loses at
 most the last fraction of a second. A busy session writes as much as its terminal shows: a large
-`cat` or build log is that many bytes. **Nothing deletes or uploads recordings yet,** so the
-spool grows until you delete files from it; watch its disk use.
+`cat` or build log is that many bytes. **Nothing deletes recordings by itself,** so the spool
+grows with use. Salsa tells every admin before the disk is full, and a recording removed by hand
+fails the check of the anchors from then on: both are in the
+[operator's guide](guides/operator.md#before-the-disk-is-full).
 
 **Back up `keys/` with the spool.** Each recording's key is wrapped by the gateway's recording
 key, `<state>/keys/recording.key` (0600), which `salsa serve` makes at its first start. Without
@@ -2638,13 +2708,13 @@ checkpoints = true        # false: desktops record no display checkpoints (a see
   an auditor who isn't an admin changes nothing, and a sysadmin (`[admin] sysadmin_roles`) plays
   their own alone. It is no role of `[admin] roles` or `[admin] sysadmin_roles`: the server
   refuses to start with a role of two kinds.
-- **`agent_rate`:** how an agent's RDP desktop is recorded while no one watches it. `paced` (the
-  default under `best_effort`): outside the agent's own calls the gateway acknowledges about two
-  of the host's frames a second, so a screen that animates on its own (a clock, a spinner, a
-  video) costs the host, the gateway and the recording about two frames a second; during an
-  `act`, until its screen settles, an `observe`, and while anyone watches, every frame. The
-  picture an agent observes is then at most about half a second old. `full_rate` (the default
-  under `fail_closed`) records every frame the host draws.
+- **`agent_rate`:** how an agent's RDP or VNC desktop is recorded while no one watches it. `paced`
+  (the default under `best_effort`): outside the agent's own calls the gateway takes about two of
+  the host's pictures a second, so a screen that animates on its own (a clock, a spinner, a video)
+  costs the host, the gateway and the recording about two pictures a second; during an `act`, until
+  its screen settles, an `observe`, and while anyone watches, every one. On RDP the picture an agent
+  observes is then at most about half a second old; on VNC the call first asks the host for what it
+  held back. `full_rate` (the default under `fail_closed`) records every picture the host draws.
 - **`audit_track`:** off by default. On, a desktop session (any but a lean RDP one, which has no
   `salsa frame`) also records its audit track: `salsa frame` encodes the picture it already keeps
   as AV1 while the session runs, two pictures a second at most, each only when the screen
@@ -2690,8 +2760,8 @@ browser's sign-in or a service principal's DPoP token, each playback audited as
 each with its kind (Terminal, Agent or Desktop); a recording's page (`/app/recordings/ID`) replays
 it in the browser, at 1× to 16×, with a seek bar, and saves a terminal's or an agent's as an
 asciicast v2 file, which asciinema plays. An agent
-session plays as a transcript: each call (`→ #N TOOL` and its request), each job's output under a
-dim `[JOB]` line and its end, and each reply (`← #N STATUS` and its body, cut at 4 KiB). Every
+session plays as a transcript: each command it ran and what it printed, how it ended, each file it
+read or wrote (cut at 4 KiB), and why a call failed. The JSONL export has every byte of its calls. Every
 playback is logged (`recording played`).
 
 A desktop recording's page has two tabs. **Video** plays its video, an MP4 that the gateway makes
@@ -2935,7 +3005,11 @@ for a signed-in browser alone.
 - **Listing and removing:** the passkey list shows when each was added and last used, with a
   `Remove` button. A removed passkey stays on the authenticator, but Salsa no longer accepts it.
 - **A local account keeps one:** the first admin, made at first run (First run and people, below),
-  has no identity provider, so Salsa refuses to remove their last passkey: add another first.
+  has no identity provider, so Salsa refuses to remove their last passkey: add another first. When
+  none works any more (the server's name changed, or the device is lost), `salsa user link [EMAIL]
+  --public-url URL` on the server's computer prints a link that adds one to the account and signs
+  them in: once, within a day, the account's earlier link withdrawn (`sign_in_link.created`, then
+  `passkey.added`, in the audit log). With no email it is the first admin's.
 - **They need a certificate your browsers trust:** WebAuthn works only on secure origins. Use
   `[tls]` with a certificate from a CA your browsers trust.
 - **Cutting someone's access:** a passkey sign-in doesn't ask the identity provider, so disabling
@@ -3458,8 +3532,10 @@ memory, so a restart refills them:
 calls_per_minute = 1200  # each agent's calls, MCP and REST: 1–100000
 sessions = 40            # each agent's open sessions: 1–1000
 jobs = 64                # each agent's running and queued jobs: 1–10000
+runs = 16                # each person's agent runs going at once: 1–1000
 run_wait_s = 604800      # an agent run's longest wait_for, in seconds: 60–2592000 (30 days)
 run_provider_wait_s = 600  # how long an agent run asks its LLM provider again: 10–86400
+run_unanswered_s = 86400   # how long a person's run waits on an unconfirmed action: 0–2592000
 run_checks_per_s = 200     # the instance's checks of waiting agent runs a second: 1–100000
 ```
 
@@ -3474,6 +3550,9 @@ run_checks_per_s = 200     # the instance's checks of waiting agent runs a secon
   sooner; keep `sessions` and `jobs` above what your agents run at once, which a session's
   `max_sessions` (the target's channels) already bounds per session. `salsa exec` makes two calls
   a run.
+- **`runs`** bounds one person's agent runs going at once, on every node together; one more is
+  refused (400, `you have 16 runs going, the most at once`). A run costs memory and a process, not
+  much CPU: "What agents' runs take" in the operator's guide has numbers to raise it by.
 - **`run_wait_s`** bounds one wait of an agent run's (its model's `wait_for`, in
   the app's Agents): the model may ask for less, never more. A sleeping run holds no model call;
   its token budget still holds, so a long wait that checks often on a desktop (each check is a
@@ -3481,6 +3560,13 @@ run_checks_per_s = 200     # the instance's checks of waiting agent runs a secon
   kept open between them while they come at most a minute apart (a wait that checks less often
   opens one at each check and holds none between them): a check costs the store about 5
   transactions.
+- **`run_unanswered_s`** is how long a person's run stays put on an action that nobody confirmed in
+  time (`[policy] confirm_ttl_s`), a day by default: it asks its model nothing meanwhile, so it
+  spends no tokens, but it counts among its person's `runs`. Its session stays open only as long as
+  an idle one does. Its person asks again, and the action is held anew, or declines it. Past the
+  limit the run ends failed, saying what wasn't done. With 0 it doesn't wait: the model hears that
+  nobody answered, and goes on. So does an embedder's run (a service principal's), whatever the
+  limit.
 - **`run_checks_per_s`** bounds the checks of every waiting run together, for the whole
   instance: each node takes its share, divided by the nodes up. A check that comes due while
   they are taken waits its turn, and the run's card in Runs says how long it waited. The
@@ -3901,6 +3987,8 @@ sudo -u salsa salsa ca show --state-dir /var/lib/salsa              # the CA you
 [Unit]
 Description=Salsa gateway
 After=network-online.target
+# It starts again however often it fails, with nobody there to start it.
+StartLimitIntervalSec=0
 
 [Service]
 # As root: salsa serve keeps CAP_SETUID, CAP_SETGID and CAP_KILL, and starts no child as root.

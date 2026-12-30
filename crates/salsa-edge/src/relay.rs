@@ -949,6 +949,8 @@ pub(crate) async fn carry_api(
         RunOp::Stop(raw)
         | RunOp::Message(raw)
         | RunOp::Decide(raw, _)
+        | RunOp::Confirmation(raw, _)
+        | RunOp::AskAgain(raw)
         | RunOp::Wake(raw)
         | RunOp::Done(raw),
     ) = op

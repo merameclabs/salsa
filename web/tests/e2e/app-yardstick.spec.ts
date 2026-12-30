@@ -31,330 +31,30 @@
 // and stand-ins.
 
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 
-import { type Browser, type Page, chromium, expect, test } from '@playwright/test';
+import { type Browser, type Page, expect, test } from '@playwright/test';
 
-import { idpSignIn } from './app-helpers.ts';
-import { heldPort, onHeldPort } from './app-held-port.ts';
-import { type Step, type Vendor, startVendor, vendorRequests } from './app-runs-helpers.ts';
-import { type Vnc, focused, startVnc, stopVnc, typeKeys, xEnv } from './desktop-helpers.ts';
-import { webRoot } from './web-root.ts';
+import { type Step, vendorRequests } from './app-runs-helpers.ts';
+import { xEnv } from './desktop-helpers.ts';
+import {
+  DESK, REAL, type RunEvent, SSH, type Scripted, type TeamsUser, address, approve, base, call, cardText, chat, cli, desk, diagnosis, downloads, link, provider, restart, scripted,
+  setUp, signInOnTheDesktop, signedIn, standIn, stop, sys, systemsState, tearDown, vendor,
+} from './yardstick-helpers.ts';
 
-const REPO = fileURLToPath(new URL('../../../', import.meta.url));
-const REAL = process.env['SALSA_YARDSTICK_KEY_FILE'] !== undefined;
 const SKILL = 'file-change-request';
 const REASON = 'It fixes the rounding of partial refunds (PAY-212).';
-const DESK = 'yard-desk';
-const SSH = 'yard-ssh';
 
-interface Line {
-  readonly [key: string]: unknown;
-}
-
-/** Spawns `cmd` and reads its first stdout line as JSON. */
-async function started(cmd: string, args: string[]): Promise<{ child: ChildProcess; line: Line }> {
-  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, RUST_LOG: process.env['RUST_LOG'] ?? 'warn,salsa_edge::teams=info' } });
-  const lines = createInterface({ input: child.stdout! });
-  const first = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${cmd} wrote no line within 30 s`)), 30_000);
-    lines.once('line', (l) => {
-      clearTimeout(timer);
-      resolve(l);
-    });
-    child.once('exit', (code) => reject(new Error(`${cmd} exited (${code}) before its first line`)));
-  });
-  lines.on('line', () => {});
-  return { child, line: JSON.parse(first) as Line };
-}
-
-async function stop(child: ChildProcess | null): Promise<void> {
-  if (child === null || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise((r) => child.once('exit', r));
-  child.kill('SIGTERM');
-  await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-}
-
-function cli(args: string[], input?: string): string {
-  const r = spawnSync(bin(), [...args, '--state-dir', state], { encoding: 'utf8', ...(input === undefined ? {} : { input }) });
-  if (r.status !== 0) throw new Error(`salsa ${args.join(' ')}: ${r.stderr}`);
-  return r.stdout;
-}
-
-const bin = () => process.env['SALSA_E2E_BIN'] ?? path.join(REPO, 'target/debug/salsa');
-const devBin = () => process.env['SALSA_E2E_DEV_BIN'] ?? path.join(REPO, 'target/debug/salsa-dev');
-
-// What the spec starts, in the order it stops them backwards.
-let state = '';
-let scratch = '';
-let shortTmp = '';
-let base = '';
-let serveArgs: string[] = [];
-let server: ChildProcess | null = null;
-let idp: ChildProcess | null = null;
-let teams: ChildProcess | null = null;
-let systems: ChildProcess | null = null;
-let sshd: ChildProcess | null = null;
-let desk: Vnc | null = null;
-let browser: ChildProcess | null = null;
+/** The terminal's window beside the browser, in the click's walk. */
 let terminal: ChildProcess | null = null;
-let vendor: Vendor | null = null;
-let teamsUrl = '';
-let sys: { url: string; spki: string; users: Record<string, string>; ready: string; artifacts: Record<string, string> };
 
-// Everything is each test's own, a repeat's too: beforeEach, not beforeAll.
-test.beforeEach(async () => {
-  test.setTimeout(REAL ? 45 * 60_000 : 300_000);
-  state = mkdtempSync(path.join(tmpdir(), 'salsa-e2e-yardstick-'));
-  scratch = path.join(state, 'scratch');
-  mkdirSync(scratch);
-  const port = heldPort();
-  base = `https://localhost:${port}`;
-  const dex = await started(devBin(), ['testenv', 'idp', '--json', '--redirect-uri', `${base}/auth/oidc/callback`]);
-  idp = dex.child;
-  const secret = path.join(state, 'teams-bot-secret');
-  const standIn = await started('python3', ['-I', path.join(REPO, 'tools/harness/teams-service'), '--json', '--salsa', base, '--ca', path.join(state, 'tls', 'cert.pem'),
-    '--app-password-file', secret, '--log', path.join(scratch, 'teams.log'), '--parent', String(process.pid)]);
-  teams = standIn.child;
-  teamsUrl = standIn.line['url'] as string;
-  const ys = await started('python3', ['-I', path.join(REPO, 'tools/harness/yardstick-systems'), '--dir', path.join(scratch, 'systems'), '--json', '--parent', String(process.pid)]);
-  systems = ys.child;
-  sys = ys.line as unknown as typeof sys;
-  for (const [email, roles] of [['alice@example.test', ['admin', 'ops']], ['bob@example.test', ['ops']]] as const) {
-    cli(['user', 'grant', email, ...roles]);
-  }
-  // The desktop first: the server reads its focused window's title over its X display. In the
-  // click's walk, as on a desktop of another machine, over the SSH host: the same machine here,
-  // reached as the real one would be.
-  const vnc = await startVnc(['--size', '1280x800']);
-  desk = vnc;
-  const overSsh = test.info().title.startsWith("the yardstick's submit clicked with the mouse");
-  const config = path.join(state, 'salsa.toml');
-  writeFileSync(
-    config,
-    [
-      '[oidc]',
-      `issuer = ${JSON.stringify(dex.line['issuer'])}`,
-      `client_id = ${JSON.stringify(dex.line['client_id'])}`,
-      `client_secret_file = ${JSON.stringify(dex.line['client_secret_file'])}`,
-      `ca_file = ${JSON.stringify(dex.line['ca_file'])}`,
-      '',
-      '[dialer]',
-      'allow_loopback = true',
-      '',
-      '[teams]',
-      `app_id = ${JSON.stringify(standIn.line['app_id'])}`,
-      `app_password_file = ${JSON.stringify(secret)}`,
-      `bot_framework = ${JSON.stringify(teamsUrl)}`,
-      '',
-      '[x_displays]',
-      `${JSON.stringify(DESK)} = ${JSON.stringify(overSsh ? `${SSH}${vnc.display}` : vnc.display)}`,
-      '',
-    ].join('\n'),
-  );
-  serveArgs = ['serve', '--listen', `127.0.0.1:${port}`, '--public-url', base, '--state-dir', state, '--web-root', webRoot(), '--config', config];
-  await serve(port);
-
-  // The two targets, ops's: a desktop with Chromium on it, and an SSH host (this machine) that
-  // trusts the server's user CA.
-  const ssh = await started(devBin(), ['testenv', 'sshd', '--json', '--user-ca', path.join(state, 'keys', 'ssh-user-ca.pub'), '--target', SSH]);
-  sshd = ssh.child;
-  cli(['target', 'add', SSH, '--kind', 'ssh', '--host', '127.0.0.1', '--port', String(ssh.line['port']), '--user', String(ssh.line['user']),
-    '--host-key', String(ssh.line['host_key_sha256']), '--role', 'ops']);
-  cli(['target', 'add', DESK, '--kind', 'vnc', '--host', '127.0.0.1', '--port', String(vnc.port), '--role', 'ops']);
-  // Chromium's singleton socket is in TMPDIR, whose path must be short (a check's isn't).
-  shortTmp = mkdtempSync('/tmp/ys-');
-  const profile = path.join(scratch, 'chromium');
-  mkdirSync(path.join(profile, 'Default'), { recursive: true });
-  mkdirSync(downloads(), { recursive: true });
-  // No offer to save the password the person types: it would take the page's focus. Downloads go
-  // to the person's ~/Downloads without a question, as a browser's do by default. The rest is
-  // DESKTOP_CHROMIUM's, which `tools/harness/desk chromium` starts the same way.
-  const prefs = DESKTOP_CHROMIUM.preferences;
-  writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ ...prefs, download: { ...prefs.download, default_directory: downloads() } }));
-  browser = spawn(chromium.executablePath(), [`--user-data-dir=${profile}`, ...DESKTOP_CHROMIUM.args, '--window-size=1280,800', `--ignore-certificate-errors-spki-list=${sys.spki}`,
-    'about:blank'], { cwd: home(), env: desktopEnv(vnc.display), stdio: ['ignore', 'ignore', openSync(path.join(scratch, 'chromium.log'), 'w')] });
-  const chromiumLog = () => `Chromium (${chromium.executablePath()}) exited ${browser?.exitCode ?? browser?.signalCode}: ${readFileSync(path.join(scratch, 'chromium.log'), 'utf8').slice(-2000)}`;
-  // Where a Chromium that is still up and shows no window is: its processes and the display's
-  // windows (three at once, silent for 30 s, with nothing more to go on).
-  const chromiumState = () => {
-    const ps = spawnSync('ps', ['-e', '-o', 'pid=,ppid=,stat=,wchan:24=,etime=,comm='], { encoding: 'utf8' }).stdout ?? '';
-    const rows = ps.split('\n').map((l) => l.trim().split(/\s+/)).filter((r) => r.length >= 6);
-    const ours = new Set([String(browser?.pid)]);
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const r of rows) {
-        if (ours.has(r[1]!) && !ours.has(r[0]!)) {
-          ours.add(r[0]!);
-          grew = true;
-        }
-      }
-    }
-    const x = (args: string[]) => spawnSync('xdotool', args, { env: xEnv(vnc.display), encoding: 'utf8' }).stdout?.trim() ?? '';
-    const windows = x(['search', '--name', '.*']).split('\n').filter(Boolean).slice(0, 30);
-    return `its processes (pid ppid stat wchan elapsed):\n${rows.filter((r) => ours.has(r[0]!)).map((r) => r.join(' ')).join('\n')}\n` +
-      `the display's named windows: ${JSON.stringify(windows.map((w) => x(['getwindowname', w])))}`;
-  };
-  // The browser's window is up once xdotool finds it.
-  await expect
-    .poll(() => {
-      if (browser?.exitCode !== null || browser?.signalCode !== null) throw new Error(chromiumLog());
-      const found = spawnSync('xdotool', ['search', '--onlyvisible', '--name', 'Chrome'], { env: xEnv(vnc.display), encoding: 'utf8' });
-      if (found.error) throw found.error;
-      return found.stdout.trim();
-    }, { timeout: 30_000, message: 'no Chromium window on the desktop' })
-    .not.toBe('')
-    .catch((e: unknown) => {
-      throw new Error(`${String(e)}\n${chromiumLog()}\n${chromiumState()}`);
-    });
-
-  // The policy: the built-in one, and the change desk's submit held for the person.
-  const policy = `${cli(['policy', 'show'])}
-// The yardstick's guardrail: whatever the agent does on the change desk's submit page, a click or
-// a key, waits for the confirmation of the person the agent acts for.
-@id("confirm-submit")
-@hold("confirm")
-permit (principal, action in [Salsa::Action::"pointer", Salsa::Action::"keyboard"], resource)
-when { context.window like "Submit CHG* for approval · Change desk*" };
-`;
-  writeFileSync(path.join(scratch, 'policy.cedar'), policy);
-  cli(['policy', 'set', path.join(scratch, 'policy.cedar')]);
-});
-
-/** The desktop person's home, where Chromium saves downloads (~/Downloads) and its file chooser
- * starts. */
-const home = () => path.join(scratch, 'home');
-const downloads = () => path.join(home(), 'Downloads');
-
-/** How a Chromium starts on a desktop target (tools/harness/desktop-chromium.json): the variables
- * it keeps of this machine's, its own, its switches and its preferences. `desk chromium` reads it
- * too. */
-const DESKTOP_CHROMIUM = JSON.parse(readFileSync(path.join(REPO, 'tools/harness/desktop-chromium.json'), 'utf8')) as {
-  keep: string[];
-  env: Record<string, string>;
-  args: string[];
-  preferences: { download: Record<string, unknown> } & Record<string, unknown>;
-};
-
-/** The environment of the desktop's programs: a home of their own and none of this machine's
- * session, as `just demo-local`'s desktop has it. Above all no D-Bus session: Chromium would ask
- * this machine's desktop portal for its file chooser, which opens nowhere the desktop shows, where
- * without one it opens GTK's on the desktop. A kept variable that is empty is left out
- * (FONTCONFIG_FILE= empty draws no text). */
-function desktopEnv(display: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...DESKTOP_CHROMIUM.env, HOME: home(), DISPLAY: display, TMPDIR: shortTmp };
-  for (const k of DESKTOP_CHROMIUM.keep) if (process.env[k]) env[k] = process.env[k];
-  return env;
-}
-
-/** salsa serve on `serveArgs`: its first start on the sockets held for `heldOn`, a restart on the
- * port the last one let go. */
-async function serve(heldOn?: number): Promise<void> {
-  const [cmd, args]: [string, string[]] = heldOn === undefined ? [bin(), serveArgs] : onHeldPort(heldOn, bin(), serveArgs);
-  const salsa = await started(cmd, args);
-  server = salsa.child;
-  if (salsa.line['event'] !== 'listening') throw new Error(`unexpected startup line: ${JSON.stringify(salsa.line)}`);
-}
+test.beforeEach(() => setUp({ host: true, guard: test.info().title.startsWith("the yardstick's submit clicked with the mouse") ? 'over-ssh' : 'here' }));
 
 test.afterEach(async () => {
-  vendor?.stop();
   await stop(terminal);
-  await stop(browser);
-  if (desk !== null) await stopVnc(desk);
-  await stop(sshd);
-  await stop(server);
-  await stop(systems);
-  await stop(teams);
-  await stop(idp);
-  if (state) rmSync(state, { recursive: true, force: true });
-  if (shortTmp) rmSync(shortTmp, { recursive: true, force: true });
-  shortTmp = '';
-  [vendor, terminal, browser, desk, sshd, server, systems, teams, idp, state] = [null, null, null, null, null, null, null, null, null, ''];
+  terminal = null;
+  await tearDown();
 });
-
-/** A new context's page, signed in to this spec's server as `email`. */
-async function signedIn(b: Browser, email: string): Promise<Page> {
-  const context = await b.newContext({ ignoreHTTPSErrors: true });
-  const page = await context.newPage();
-  await signIn(page, email);
-  return page;
-}
-
-async function signIn(page: Page, email: string): Promise<void> {
-  await page.goto(`${base}/app/preferences`);
-  await page.getByTestId('app-sign-in-oidc').click();
-  await idpSignIn(page, email);
-  await expect(page.getByTestId('app-user-menu')).toHaveText(email);
-}
-
-/** An API call from `page`, as the app makes it. */
-async function call(page: Page, method: string, apiPath: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
-  return page.evaluate(
-    async ([m, p, b, h]) => {
-      const response = await fetch(`/api/v1${p}`, {
-        method: m,
-        headers: { ...h, ...(b === undefined ? {} : { 'content-type': 'application/json' }) },
-        ...(b === undefined ? {} : { body: JSON.stringify(b) }),
-      });
-      const text = await response.text();
-      return { status: response.status, body: text === '' ? null : JSON.parse(text) };
-    },
-    [method, apiPath, body, headers] as const,
-  );
-}
-
-interface TeamsUser {
-  id: string;
-  name: string;
-}
-
-interface Sent {
-  user: string;
-  text: string | null;
-  summary: string | null;
-  card: { body: any[]; actions: any[] } | null;
-}
-
-async function standIn(method: string, route: string, body?: unknown): Promise<any> {
-  const r = await fetch(`${teamsUrl}${route}`, {
-    method,
-    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-  });
-  return r.json();
-}
-
-async function chat(user: TeamsUser): Promise<Sent[]> {
-  return (await standIn('GET', `/messages?user=${encodeURIComponent(user.id)}`)) as Sent[];
-}
-
-function cardText(card: Sent['card']): string[] {
-  return (card?.body ?? []).map((b: any) => (b.type === 'RichTextBlock' ? b.inlines.map((i: any) => i.text).join('') : b.text));
-}
-
-/** Links `page`'s person to a new Teams user, from Preferences, as app-teams.spec.ts does. */
-async function link(page: Page, name: string): Promise<TeamsUser> {
-  const user = (await standIn('POST', '/users', { name })) as TeamsUser;
-  await page.goto(`${base}/app/preferences`);
-  const section = page.getByTestId('app-prefs-teams');
-  await section.getByTestId('app-teams-link').click();
-  const command = (await section.getByTestId('app-teams-command').textContent()) ?? '';
-  expect((await standIn('POST', '/say', { user: user.id, text: command })).status).toBe(200);
-  await expect(section.getByTestId('app-teams-status')).toHaveText('Linked to Microsoft Teams', { timeout: 15_000 });
-  return user;
-}
-
-/** The stand-ins' state: the change requests, the security checks, and the pages served. */
-async function systemsState(): Promise<{ changes: Record<string, any>; checks: Record<string, any>; visits: [string, string, string][] }> {
-  // The stand-in's certificate is its own: curl -k, as the agent's check does.
-  const r = spawnSync('curl', ['-sSk', '--max-time', '10', `${sys.url}/state`], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`the stand-ins' state: ${r.stderr}`);
-  return JSON.parse(r.stdout) as never;
-}
 
 /** The skill alice writes: how she files a change, with the stand-ins' addresses. */
 function instructions(): string {
@@ -384,7 +84,7 @@ const TERMINAL = ['-geometry', '30x5+980+660', '-T', 'Notes'];
 /** The fake model's turns, each with the page it waits to be ready before it acts (a ready file
  * of the stand-in's, or a download the browser saved: a path), the vendor's holds that make it
  * wait, and the turns that wait also for the model's screen to show that page ready (`seen`). */
-function fakeModel(submit: Submit): { steps: Step[]; holds: string[]; seen: number[]; turns: number } {
+function fakeModel(submit: Submit): Scripted {
   const u = sys.url;
   // A new address from a page whose field has the focus: Ctrl+L, the address and Return in one
   // act, as a model batches them. The act waits after Ctrl+L for Chromium to move the focus to its
@@ -438,57 +138,7 @@ function fakeModel(submit: Submit): { steps: Step[]; holds: string[]; seen: numb
     [null, ['say', 'It came: I look at the change.', 'key', 'F5']],
     ['chg-6', ['say', 'CHG0001 is approved by bob: payments 4.2.0 may go to production.', 'done']],
   ];
-  return {
-    turns: turns.length,
-    steps: turns.flatMap(([, s]) => s),
-    holds: turns.flatMap(([ready], n) => (ready === null ? [] : [`${n}:${path.resolve(sys.ready, ready)}`])),
-    seen: turns.flatMap(([ready, steps], n) => (ready !== null && seesFirst(ready, steps) ? [n] : [])),
-  };
-}
-
-/** Whether a turn waits also for the model's screenshot to show its page ready: one that acts on
- * the desktop (keys, text, a click) once a page of the stand-in's own is ready (`PAGE-N`, whose file
- * holds the mark the page draws: tools/harness/yardstick-systems), not its focus leaving (`-away-`),
- * a file it took (`-file-`) or a download. A model acts on what its screenshot shows: the page's
- * word that it is ready can come before the picture of it, and an act sent then met the picture of
- * the page before as the effect of its Ctrl+L. The walk's last turn
- * acts on nothing, and its `chg-N` can be bob's page, in his own browser. */
-function seesFirst(ready: string, steps: Step[]): boolean {
-  return !path.isAbsolute(ready) && !/-(away|file)-\d+$/.test(ready) && steps.some((s) => ['key', 'type', 'click', 'computer'].includes(String(s)));
-}
-
-/** One act's steps to a new address: Ctrl+L, the address, Return. */
-function address(url: string): Step[] {
-  return ['key', 'ctrl+l', '+', 'type', url, '+', 'key', 'Return'];
-}
-
-/** The provider the run uses: the fake vendor (`fakeModel(submit)`'s turns, or `fake`'s), or the
- * real model the environment names. It is set up with the CLI, whose stdin takes the key: a call
- * from the page would write the key into the trace that a failure keeps. */
-async function provider(submit: Submit, fake?: { steps: Step[]; holds: string[]; seen: number[] }): Promise<string> {
-  const flags = ['--role', 'ops', '--run-tokens', '5000000'];
-  let key: string;
-  if (REAL) {
-    const ca = process.env['SALSA_YARDSTICK_CA_FILE'];
-    const baseUrl = process.env['SALSA_YARDSTICK_BASE_URL'];
-    flags.push('--kind', process.env['SALSA_YARDSTICK_KIND'] ?? 'anthropic', '--model', process.env['SALSA_YARDSTICK_MODEL'] ?? 'claude-sonnet-5-5',
-      ...(baseUrl ? ['--base-url', baseUrl] : []), ...(ca ? ['--ca-file', ca] : []));
-    key = readFileSync(process.env['SALSA_YARDSTICK_KEY_FILE']!, 'utf8').trim();
-  } else {
-    const model = fake ?? fakeModel(submit);
-    vendor = await startVendor(model.steps, model.holds, 'anthropic', model.seen);
-    flags.push('--kind', 'anthropic', '--model', 'claude-opus-5-5', '--base-url', `http://127.0.0.1:${vendor.port}`);
-    key = vendor.key;
-  }
-  cli(['provider', 'set', 'yardstick', ...flags], key);
-  return 'yardstick';
-}
-
-interface RunEvent {
-  seq: number;
-  kind: string;
-  text: string;
-  detail: Record<string, any>;
+  return scripted(turns);
 }
 
 test("the yardstick: a change request filed across the stand-in systems, from a skill and a short chat, a sign-in by the person, the submit confirmed, the approver messaged, the approval waited for over a restart, and the person told @app", async ({ browser: b }) => {
@@ -523,11 +173,7 @@ if (!REAL) {
       ...Array.from({ length: N }, (_, k): [string, Step[]] => [ready(k), ['say', `Visit ${k + 1}.`, ...address(`${u}${visit(k + 1).path}`)]]),
       [ready(N), ['say', `${N} addresses opened.`, 'done']],
     ];
-    const name = await provider('keys', {
-      steps: turns.flatMap(([, steps]) => steps),
-      holds: turns.flatMap(([file], n) => (file === null ? [] : [`${n}:${path.join(sys.ready, file)}`])),
-      seen: turns.flatMap(([file, steps], n) => (file !== null && seesFirst(file, steps) ? [n] : [])),
-    });
+    const name = await provider(scripted(turns));
     const alice = await signedIn(b, 'alice@example.test');
     const created = await call(alice, 'POST', '/runs', { task: 'Open the pages.', targets: [DESK], provider: name });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -576,7 +222,7 @@ async function walk(b: Browser, submit: Submit): Promise<void> {
     inputs: ['service', 'version', 'reason'], targets: [], instructions: instructions(),
   }, { 'if-none-match': '*' });
   expect(skill.status, JSON.stringify(skill.body)).toBe(201);
-  const name = await provider(submit);
+  const name = await provider(REAL ? { steps: [], holds: [], seen: [] } : fakeModel(submit));
   if (submit === 'click') {
     terminal = spawn('xterm', [...TERMINAL, '-e', 'sleep', 'infinity'], { env: xEnv(desk!.display), stdio: 'ignore' });
     await expect
@@ -623,8 +269,7 @@ async function walk(b: Browser, submit: Submit): Promise<void> {
       } else if (e.kind === 'sleeping' && !restarted) {
         // salsa serve restarts while the run waits; the person and the approver are elsewhere.
         restarted = true;
-        await stop(server);
-        await serve();
+        await restart();
         await expect.poll(async () => (await call(alice, 'GET', '/me')).status, { timeout: 15_000 }).toBe(200);
       }
     }
@@ -672,7 +317,7 @@ async function walk(b: Browser, submit: Submit): Promise<void> {
   // Each system was used through its pages: the pipeline's and the SBOM's were read, and their
   // artifacts downloaded, by alice's browser.
   const paths = world.visits.filter(([who]) => who === 'alice').map(([, , p]) => p);
-  for (const p of ['/desk/new', '/ci/payments', '/sbom/payments', ...Object.keys(sys.artifacts), '/sec/new', `/desk/${filed}/attachments`, `/desk/${filed}/submit`]) {
+  for (const p of ['/desk/new', '/ci/payments', '/sbom/payments', ...Object.keys(sys.artifacts).filter((p) => p.includes('/payments/')), '/sec/new', `/desk/${filed}/attachments`, `/desk/${filed}/submit`]) {
     expect(paths).toContain(p);
   }
   // Its history, in order. A real model may save a step again (its tasks twice): each run of a
@@ -696,11 +341,11 @@ async function walk(b: Browser, submit: Submit): Promise<void> {
   expect(got).toHaveLength(1);
   expect(got[0]!.summary).toBe("A message from alice@example.test's agent");
   expect(got[0]!.card!.actions[0].url).toBe(`${sys.url}/desk/${filed}`);
-  // alice is told in her Teams chat that the run is done (a note never carries the agent's words),
+  // alice is told in her Teams chat that the run has ended,
   // and the run's summary, one click away, says what came of it.
   await expect.poll(async () => (await chat(aliceTeams)).filter((m) => m.summary === 'A run ended').length, { timeout: 30_000 }).toBe(1);
   const end = (await chat(aliceTeams)).find((m) => m.summary === 'A run ended')!;
-  expect(cardText(end.card)[1]).toMatch(/^File the change request for payments 4\.2\.0 with my skill\., on yard-desk: it is done\.$/);
+  expect(cardText(end.card)[1]).toMatch(/^File the change request for payments 4\.2\.0 with my skill\., on yard-desk: it has ended\. Open it to see what came of it\.$/);
   const listed = (await call(alice, 'GET', '/runs')).body.items.find((r: { id: string }) => r.id === run);
   expect(listed.summary).toMatch(REAL ? /approved/i : /^CHG0001 is approved by bob/);
 
@@ -738,44 +383,6 @@ async function walk(b: Browser, submit: Submit): Promise<void> {
   await bob.context().close();
 }
 
-/** What the desktop and the stand-ins show, for a failure's message: the window with the focus,
- * the pages that were ready, the pages served; and the screen, as desk.xwd beside the trace. */
-async function diagnosis(): Promise<string> {
-  const x = (args: string[]) => spawnSync('xdotool', args, { env: xEnv(desk!.display), encoding: 'utf8' }).stdout.trim();
-  const shot = spawnSync('xwd', ['-root', '-silent'], { env: xEnv(desk!.display) });
-  if (shot.status === 0) writeFileSync(test.info().outputPath('desk.xwd'), shot.stdout);
-  const world = await systemsState().catch((e: unknown) => ({ error: String(e) }));
-  return `the focus: ${x(['getwindowfocus', 'getwindowname'])}; the pointer: ${x(['getmouselocation'])}
-ready: ${readdirSync(sys.ready).sort().join(' ')}
-the windows: ${x(['search', '--onlyvisible', '--name', '.', 'getwindowname', '%@']).replaceAll('\n', ' | ')}
-downloaded: ${readdirSync(downloads()).sort().join(' ')}
-the stand-ins: ${JSON.stringify(world)}`;
-}
-
-/** alice takes the run's desktop over in the app, signs in to the change desk there, and hands it
- * back. */
-async function signInOnTheDesktop(alice: Page, handle: string): Promise<void> {
-  await alice.goto(`${base}/app/sessions/${encodeURIComponent(handle)}?kind=desktop`);
-  const w = alice.getByTestId(`app-panel-join.${handle}`);
-  await expect(w.getByTestId('app-session-status')).toHaveText('Open', { timeout: 15_000 });
-  await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
-  await expect.poll(() => focused(alice)).toBe('app-session-desktop');
-  // The sign-in page's user field has the focus: her user name, Tab, her password, Return.
-  await typeKeys(alice, 'alice');
-  await alice.keyboard.press('Tab');
-  await typeKeys(alice, sys.users['alice']!);
-  await alice.keyboard.press('Enter');
-  // Signed in: the desk shows its new request's page (the stand-in's ready file).
-  await expect.poll(() => readyCount('new'), { timeout: 15_000 }).toBeGreaterThan(0);
-  await w.getByTestId('app-lease-hand-back').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.', { timeout: 15_000 });
-}
-
-function readyCount(page: string): number {
-  return readdirSync(sys.ready).filter((f) => f.startsWith(`${page}-`)).length;
-}
-
 /** alice decides a held call: the submit in the app's confirmation page, the message to bob from
  * her Teams chat. A submit's answer is the change the held window names. */
 async function confirm(alice: Page, aliceTeams: TeamsUser, e: RunEvent, submit: Submit): Promise<string | null> {
@@ -800,20 +407,4 @@ async function confirm(alice: Page, aliceTeams: TeamsUser, e: RunEvent, submit: 
   await alice.getByTestId('app-confirm-yes').click();
   await expect(alice.getByTestId('app-confirm-state')).toHaveText('Confirmed: it runs when the agent tries again.');
   return number;
-}
-
-/** bob opens the link in his Teams chat, signs in to the change desk and approves the change. */
-async function approve(b: Browser, bobTeams: TeamsUser): Promise<void> {
-  const got = (await chat(bobTeams)).find((m) => m.card !== null)!;
-  const url = got.card!.actions[0].url as string;
-  const context = await b.newContext({ ignoreHTTPSErrors: true });
-  const page = await context.newPage();
-  await page.goto(url);
-  await page.getByLabel('User name').fill('bob');
-  await page.getByLabel('Password').fill(sys.users['bob']!);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.locator('#waiting')).toHaveText('bob');
-  await page.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.locator('#state')).toHaveText('approved');
-  await context.close();
 }

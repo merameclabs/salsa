@@ -25,11 +25,16 @@ export interface AgentRun {
   readonly targets?: readonly string[];
   /** While it is `sleeping`: what it waits for (the model's words) and until when (RFC 3339). */
   readonly wait?: { readonly what: string; readonly until: string } | null;
+  /** For a run that is `done` though its last change failed: that change. Its pill says
+   * `unfinished`, not `done`. */
+  readonly failed_step?: { readonly text: string } | null;
 }
 
 /** One of a run's events, as the API's `RunEvent`. */
 export interface AgentEvent {
   readonly seq: number;
+  /** When (RFC 3339): what a host's `moment` reads. */
+  readonly at?: string;
   readonly kind: string;
   readonly text: string;
   readonly detail: Readonly<Record<string, unknown>>;
@@ -74,7 +79,7 @@ export type AgentLease = 'agent' | 'paused' | 'person';
  * @internal */
 export type ActionKind = 'click' | 'type' | 'key' | 'command' | 'look' | 'wait' | 'other';
 
-const TOOLS: Readonly<Record<string, ActionKind>> = { shell_run: 'command', observe: 'look' };
+const TOOLS: Readonly<Record<string, ActionKind>> = { shell_run: 'command', shell_write: 'type', observe: 'look' };
 
 /** The kind of an `action` event: by its tool, and for a desktop's act by the first of its
  * actions, as the event's words say it (`click at…`, `type “…”`, `press Return`, `wait 500 ms`).
@@ -105,8 +110,10 @@ export interface AgentStep {
    * (`action`), what came of one (`result`), the agent's request for a person (`request`), or a
    * line of the run's own (`note`). */
   readonly as: 'person' | 'agent' | 'action' | 'result' | 'request' | 'note';
-  /** An action's kind, and its event's detail as it came (the raw action); null for any other step. */
+  /** An action's kind, and its event's detail (the raw action; `looks` is Salsa's own mark, not the action's); null for any other step. */
   readonly action: { readonly kind: ActionKind; readonly raw: string } | null;
+  /** An action that only looked, as Salsa read it: what came of it is said in short. */
+  readonly looks: boolean;
   /** A confirmation's id, while the run waits for it. */
   readonly approval: string | null;
   /** The agent's request for a person a `lease` event carries, while it waits for one: its kind
@@ -171,6 +178,10 @@ export function agentSteps(events: readonly AgentEvent[], waiting: string | null
   // Whether the newest decision was a decline whose call's refusal hasn't come yet: the call held
   // is sent again once decided, and said once (no `action` comes between).
   let declined = false;
+  // The confirmations held for an approver, who isn't the run's person: their yes or no is said so.
+  const others = new Set<string>();
+  // Whether the newest action only looked: its command's exit code is an answer (`grep` found nothing).
+  let looks = false;
   for (const e of events) {
     if (e.kind === 'usage' || e.kind === 'asking') continue;
     if (e.kind === 'result' || e.kind === 'action' || e.kind === 'confirmation') {
@@ -187,15 +198,25 @@ export function agentSteps(events: readonly AgentEvent[], waiting: string | null
     if (e.kind === 'result' && e.detail['ok'] === false) {
       ({ code, message: text } = failureOf(e.text));
       label = REFUSALS.includes(code) ? 'refused' : 'failed';
+      // What the message of these adds to the code's sentence is for the model: which tool to wait with.
+      if (code === 'paused' || code === 'control_revoked') text = '';
     }
-    if (e.kind === 'resumed') text = '';
+    if (e.kind === 'action') looks = e.detail['looks'] === true;
+    // A command that ended with an error is found among those that didn't.
+    if (e.kind === 'result' && !looks && word(e, 'tool') === 'shell_run' && /^exit [1-9]/.test(text)) label = 'failed';
+    if (e.kind === 'resumed') {
+      text = '';
+      if (e.detail['held'] === true) label = 'resumed-held';
+    }
     if (e.kind === 'session') text = word(e, 'handle');
     if (e.kind === 'decided') {
       // A confirmation nobody answered in time is neither the person's yes nor their no.
       const decision = word(e, 'decision');
       label = decision === 'declined' || decision === 'expired' ? decision : 'confirmed';
+      text = label === 'expired' ? '' : word(e, 'by_who');
+      if (text !== '') label += '-by';
+      else if (label !== 'expired' && others.has(word(e, 'approval'))) label += '-other';
       declined = decision === 'declined';
-      text = '';
     }
     if (e.kind === 'lease') {
       request = requestOf(e);
@@ -207,11 +228,12 @@ export function agentSteps(events: readonly AgentEvent[], waiting: string | null
     if (e.kind === 'confirmation') {
       const id = word(e, 'approval');
       approval = id !== '' && id === waiting ? id : null;
+      if (word(e, 'hold') === 'approver') others.add(id);
     }
     const as = request !== null ? 'request' : e.kind === 'started' || e.kind === 'message' ? 'person' : e.kind === 'model' ? 'agent' : e.kind === 'action' || e.kind === 'result' ? e.kind : 'note';
-    out.push({ seq: e.seq, kind: e.kind, label, text, code, as, action: e.kind === 'action' ? { kind: actionKind(e), raw: JSON.stringify(e.detail) } : null, approval, request });
+    out.push({ seq: e.seq, kind: e.kind, label, text, code, as, action: e.kind === 'action' ? { kind: actionKind(e), raw: JSON.stringify({ ...e.detail, looks: undefined }) } : null, looks: e.kind === 'action' && looks, approval, request });
     const from = e.kind === 'started' ? skillOf(e) : '';
-    if (from !== '') out.push({ seq: e.seq, kind: 'skill', label: 'skill', text: from, code: '', as: 'note', action: null, approval: null, request: null });
+    if (from !== '') out.push({ seq: e.seq, kind: 'skill', label: 'skill', text: from, code: '', as: 'note', action: null, looks: false, approval: null, request: null });
   }
   return out;
 }
@@ -228,6 +250,11 @@ export interface AgentHeld {
   readonly on: string;
   /** The held call as the policy saw it (`keyboard: click 683,384 left x1 on desk-1`). */
   readonly raw: string;
+  /** What the held call does besides what `what` says: a command's setup, a window, the model's
+   * safety checks, a file's text; else ''. */
+  readonly more: string;
+  /** The events don't have all of it: it is confirmed where the whole is. */
+  readonly cut: boolean;
   /** Held for an approver who isn't the run's person (approver role): not theirs to decide. */
   readonly approver: boolean;
 }
@@ -242,30 +269,38 @@ export function heldOf(events: readonly AgentEvent[], waiting: string | null, ta
   while (at >= 0 && (events[at]!.kind !== 'confirmation' || word(events[at]!, 'approval') !== waiting)) at -= 1;
   if (at < 0) return null;
   const raw = events[at]!.text;
-  const approver = word(events[at]!, 'hold') === 'approver';
+  const rest = { raw, more: word(events[at]!, 'more'), cut: !!events[at]!.detail['cut'], approver: word(events[at]!, 'hold') === 'approver' };
   // The call held is the one just said: nothing but its own action comes between.
   const said = events[at - 1]?.kind === 'action' ? events[at - 1]! : null;
-  if (said === null || said.text === '') return { approval: waiting, what: raw, on: '', raw, approver };
-  return { approval: waiting, what: said.text[0]!.toUpperCase() + said.text.slice(1), on: word(said, 'target') !== '' ? '' : target, raw, approver };
+  if (said === null || said.text === '') return { approval: waiting, what: raw, on: '', ...rest };
+  return { approval: waiting, what: said.text[0]!.toUpperCase() + said.text.slice(1), on: word(said, 'target') !== '' ? '' : target, ...rest };
+}
+
+/** A run's state, but `unfinished` once it is done though its last change failed.
+ * @internal */
+export function endOf(run: AgentRun): string {
+  return run.failed_step != null && run.state === 'done' ? 'unfinished' : run.state;
 }
 
 /** The word a run's state is said in, at the head of the panel: its state, but while it runs and
  * the agent doesn't act on its session, who does (`yours`: its person; `paused`: no one), or that
- * it asks for a person there (`asks`).
+ * it asks for a person there (`asks`); and once it is done though its last change failed,
+ * `unfinished`.
  * @internal */
 export function pillOf(run: AgentRun, lease: AgentLease, asks: boolean): string {
-  if (run.state !== 'running' || lease === 'agent') return run.state;
+  if (run.state !== 'running' || lease === 'agent') return endOf(run);
   return lease === 'person' ? 'yours' : asks ? 'asks' : 'paused';
 }
 
-/** A pill's tone, as Salsa's status colours: `warning` waits for the person, `info` is at work,
- * `success` and `danger` are how it ended, and the rest are `neutral`.
+/** A pill's tone, as Salsa's status colours: `warning` waits for the person or is
+ * theirs to look at, `info` is at work, `danger` is an end short of the task, and the rest are
+ * `neutral`: `done` too, which is its agent's word, and not checked.
  * @internal */
-export function toneOf(pill: string): 'neutral' | 'success' | 'warning' | 'danger' | 'info' {
+export function toneOf(pill: string): 'neutral' | 'warning' | 'danger' | 'info' {
   if (pill === 'starting' || pill === 'running') return 'info';
-  if (pill === 'waiting' || pill === 'asking' || pill === 'asks' || pill === 'yours') return 'warning';
+  if (pill === 'waiting' || pill === 'asking' || pill === 'asks' || pill === 'yours' || pill === 'unfinished') return 'warning';
   if (pill === 'failed' || pill === 'budget' || pill === 'killed') return 'danger';
-  return pill === 'done' ? 'success' : 'neutral';
+  return 'neutral';
 }
 
 /** The events of the run's session on `target`, with those of no session's: a run over several

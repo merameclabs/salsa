@@ -10,30 +10,27 @@
 // 3. the two `sshd_config` lines (ssh-host.ts).
 
 import type { SshUserCa } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
-import { t } from '../messages/index.ts';
-import { User } from '../views/user.ts';
+import { type MessageKey, t } from '../messages/index.ts';
 import { CA_FILE, PRINCIPALS, SSHD_LINES, principalOf } from './ssh-host.ts';
 
 type Ca = { readonly state: 'loading' } | { readonly state: 'ready'; readonly ca: SshUserCa } | { readonly state: 'failed'; readonly message: string };
 
 type Copyable = 'key' | 'principal' | 'config';
 type Copied = { readonly what: Copyable; readonly ok: boolean } | null;
-const COPIED = { key: 'admin.ssh-setup.copied.key', principal: 'admin.ssh-setup.copied.principal', config: 'admin.ssh-setup.copied.config' } as const;
+const COPIED = { key: 'admin.ssh-setup.copied.key', principal: 'admin.ssh-setup.copied.principal', config: 'admin.ssh-setup.copied.config' } as const satisfies Record<Copyable, MessageKey>;
 
 export function SshHostSetup({ name, user }: { readonly name: string; readonly user: string }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [ca, setCa] = useState<Ca>({ state: 'loading' });
   const [copied, setCopied] = useState<Copied>(null);
   useEffect(() => {
     api.adminSshUserCaGet().then(
       (answer) => setCa({ state: 'ready', ca: answer }),
       (e: unknown) => {
-        if (signedOut(e)) onSignedOut();
-        else setCa({ state: 'failed', message: messageOf(e) });
+        setCa({ state: 'failed', message: messageOf(e) });
       },
     );
   }, []);
@@ -53,7 +50,7 @@ export function SshHostSetup({ name, user }: { readonly name: string; readonly u
       <p>{t('admin.ssh-setup.key', { file: CA_FILE })}</p>
       {ca.state === 'loading' && <p class="admin-secret-note">{t('admin.ssh-setup.loading')}</p>}
       {ca.state === 'failed' && (
-        <p role="alert" class="admin-fetch-error" data-testid="admin-ssh-setup-error">
+        <p role="alert" class="admin-fetch-error">
           {t('admin.ssh-setup.failed', { detail: ca.message })}
         </p>
       )}

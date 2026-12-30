@@ -1,13 +1,13 @@
 //! Agent recordings' record kinds: their payloads, the rules a reader holds
 //! them to, and the transcript cast.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::export::{Utf8Stream, marker_text};
-use crate::{CAST_BODY_MAX, JOB_ID_LEN, MAX_AGENT_DATA, kind};
+use crate::{CAST_BODY_MAX, JOB_ID_LEN, MAX_AGENT_DATA, kind, told};
 
 /// A `call` record's JSON: one call's head, its keys in this order.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -223,41 +223,39 @@ pub(crate) fn split_job_output(payload: &[u8]) -> (&str, u64, &[u8]) {
     (job, offset, &payload[JOB_ID_LEN + 8..])
 }
 
-/// What a cast shows of one body: its first [`CAST_BODY_MAX`] bytes and how many there were.
-#[derive(Default)]
-struct Body {
-    shown: Vec<u8>,
-    total: u64,
+/// `text` as the cast shows it: its first [`CAST_BODY_MAX`] bytes (back to a character's start),
+/// how many more there are, CRLF line ends, then `\r\n` unless it is empty.
+fn shown(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut cut = text.len().min(CAST_BODY_MAX);
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let mut out = crlf(&text[..cut], &mut false);
+    if cut < text.len() {
+        out.push_str(&format!("… ({} more bytes)", text.len() - cut));
+    }
+    if !out.ends_with('\n') {
+        out.push_str("\r\n");
+    }
+    out
 }
 
-impl Body {
-    fn push(&mut self, data: &[u8]) {
-        // A few bytes past the cut, to find a character boundary there.
-        let room = (CAST_BODY_MAX + 4).saturating_sub(self.shown.len());
-        self.shown.extend_from_slice(&data[..data.len().min(room)]);
-        self.total += data.len() as u64;
+/// A body as it was sent, which isn't the operation's: as [`shown`], by its bytes.
+fn as_sent(body: &[u8]) -> String {
+    let mut cut = body.len().min(CAST_BODY_MAX);
+    while cut < body.len() && cut > 0 && body[cut] & 0xc0 == 0x80 {
+        cut -= 1;
     }
-
-    /// The body as text, cut at [`CAST_BODY_MAX`] bytes, with CRLF line ends; then `\r\n` unless
-    /// it is empty.
-    fn text(&self) -> String {
-        if self.total == 0 {
-            return String::new();
-        }
-        let mut cut = self.shown.len().min(CAST_BODY_MAX);
-        if (cut as u64) < self.total {
-            // Back to the start of a character the cut would split.
-            while cut > 0 && self.shown.get(cut).is_some_and(|b| b & 0xc0 == 0x80) {
-                cut -= 1;
-            }
-        }
-        let mut text = String::from_utf8_lossy(&self.shown[..cut]).into_owned();
-        if (cut as u64) < self.total {
-            text.push_str(&format!("… ({} more bytes)", self.total - cut as u64));
-        }
-        let mut out = crlf(&text, &mut false);
-        out.push_str("\r\n");
-        out
+    let mut text = String::from_utf8_lossy(&body[..cut]).into_owned();
+    if cut < body.len() {
+        text.push_str(&format!("… ({} more bytes)", body.len() - cut));
+    }
+    match text.is_empty() {
+        true => text,
+        false => crlf(&text, &mut false) + "\r\n",
     }
 }
 
@@ -277,26 +275,48 @@ fn crlf(text: &str, cr: &mut bool) -> String {
 
 #[derive(Default)]
 struct Call {
+    api: String,
     tool: String,
-    request: Body,
-    reply: Body,
+    request: Vec<u8>,
+    reply: Vec<u8>,
     status: u64,
     complete: bool,
+}
+
+impl Call {
+    /// The job its reply names: the one it started, or wrote to.
+    fn job(&self) -> Option<told::Job> {
+        match told::said(&self.api, &self.tool, self.status, &self.reply)? {
+            told::Said::Job(job) => Some(job),
+            _ => None,
+        }
+    }
 }
 
 enum Item {
     Call(u64),
     Reply(u64),
     Output(String, Vec<u8>),
-    JobEnded(String),
+    JobEnded(String, String),
     Marker(String),
 }
 
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const RED: &str = "\x1b[1;31m";
+const PLAIN: &str = "\x1b[0m";
+
+/// The most characters of a job's command that name it beside another's output.
+const JOB_NAME_MAX: usize = 60;
+
 /// An agent recording's cast lines, from its records in stored order: `(t_us, code,
-/// text)`, sorted by time with ties kept in order.
+/// text)`, sorted by time with ties kept in order. Each call reads as what it did and what came of
+/// it ([`told`]).
 pub(crate) fn cast_lines(records: &[(u64, u8, Vec<u8>)]) -> Vec<(u64, u8, String)> {
     let mut calls: HashMap<u64, Call> = HashMap::new();
     let mut items: Vec<(u64, Item)> = Vec::new();
+    // The jobs whose own output is recorded.
+    let mut heard: HashSet<String> = HashSet::new();
     for (t, k, payload) in records {
         match *k {
             kind::CALL | kind::REPLY => {
@@ -304,6 +324,7 @@ pub(crate) fn cast_lines(records: &[(u64, u8, Vec<u8>)]) -> Vec<(u64, u8, String
                 let n = v["call"].as_u64().unwrap_or(0);
                 let call = calls.entry(n).or_default();
                 if *k == kind::CALL {
+                    call.api = v["api"].as_str().unwrap_or_default().to_owned();
                     call.tool = v["tool"].as_str().unwrap_or_default().to_owned();
                     items.push((*t, Item::Call(n)));
                 } else {
@@ -316,28 +337,25 @@ pub(crate) fn cast_lines(records: &[(u64, u8, Vec<u8>)]) -> Vec<(u64, u8, String
                 let (n, data) = split_data(payload);
                 let call = calls.entry(n).or_default();
                 if *k == kind::REQUEST {
-                    call.request.push(data);
+                    call.request.extend_from_slice(data);
                 } else {
-                    call.reply.push(data);
+                    call.reply.extend_from_slice(data);
                 }
             }
             kind::JOB_OUTPUT => {
                 let (job, _, data) = split_job_output(payload);
+                heard.insert(job.to_owned());
                 items.push((*t, Item::Output(job.to_owned(), data.to_vec())));
             }
             kind::EVENT => {
                 let v: Value = serde_json::from_slice(payload).unwrap_or_default();
                 if v["event"] == "job_ended" {
-                    let mut text = format!(
-                        "\x1b[2m[{} {}",
-                        v["job"].as_str().unwrap_or_default(),
-                        v["status"].as_str().unwrap_or_default()
-                    );
+                    let mut text = v["status"].as_str().unwrap_or_default().to_owned();
                     if let Some(code) = v["exit_code"].as_i64() {
                         text.push_str(&format!(" {code}"));
                     }
-                    text.push_str("]\x1b[0m\r\n");
-                    items.push((*t, Item::JobEnded(text)));
+                    let job = v["job"].as_str().unwrap_or_default().to_owned();
+                    items.push((*t, Item::JobEnded(job, text)));
                 } else if let Some(m) = marker_text(*k, payload) {
                     items.push((*t, Item::Marker(m)));
                 }
@@ -352,32 +370,82 @@ pub(crate) fn cast_lines(records: &[(u64, u8, Vec<u8>)]) -> Vec<(u64, u8, String
     }
     items.sort_by_key(|i| i.0);
 
+    // Each job by the command that started it, and the job each call is about.
+    let mut names: HashMap<String, String> = HashMap::new();
+    let mut about: HashMap<u64, String> = HashMap::new();
+    for (n, c) in &calls {
+        let Some(job) = c.job() else { continue };
+        about.insert(*n, job.id.clone());
+        if c.tool == "shell_run"
+            && let Some(asked) = told::asked(&c.api, &c.tool, &c.request)
+        {
+            let line = asked.line.lines().next().unwrap_or_default().to_owned();
+            let mut name: String = line.chars().take(JOB_NAME_MAX).collect();
+            if name.len() < asked.line.len() {
+                name.push('…');
+            }
+            names.insert(job.id, name);
+        }
+    }
+    let name_of = |job: &str| names.get(job).cloned().unwrap_or_else(|| job.to_owned());
+
     let mut lines: Vec<(u64, u8, String)> = Vec::with_capacity(items.len());
     // Each job's decoding state: UTF-8 across its records, whether its text ended with `\r`, and
     // its last line.
     let mut jobs: HashMap<String, (Utf8Stream, bool, usize)> = HashMap::new();
-    let mut prev_job: Option<String> = None;
+    // The job whose output is what follows, as the last line says it.
+    let mut current: Option<String> = None;
     for (t, item) in items {
         let (code, text) = match item {
             Item::Call(n) => {
-                prev_job = None;
+                current = about.get(&n).cloned();
                 let c = &calls[&n];
-                let text = format!(
-                    "\r\n\x1b[1m→ #{n} {}\x1b[0m\r\n{}",
-                    c.tool,
-                    c.request.text()
-                );
+                let text = match told::asked(&c.api, &c.tool, &c.request) {
+                    Some(a) => {
+                        let line = crlf(&a.line, &mut false);
+                        format!(
+                            "\r\n{BOLD}{line}{PLAIN}{DIM}  #{n}{PLAIN}\r\n{}",
+                            shown(&a.more)
+                        )
+                    }
+                    None => {
+                        let body = as_sent(&c.request);
+                        format!("\r\n{BOLD}{}{PLAIN}{DIM}  #{n}{PLAIN}\r\n{body}", c.tool)
+                    }
+                };
                 (b'o', text)
             }
             Item::Reply(n) => {
-                prev_job = None;
                 let c = &calls[&n];
-                let text = format!("\x1b[1m← #{n} {}\x1b[0m\r\n{}", c.status, c.reply.text());
-                lines.push((t, b'o', text));
+                let text = match told::said(&c.api, &c.tool, c.status, &c.reply) {
+                    Some(told::Said::Failed(why)) => {
+                        let why = shown(&why);
+                        format!("{RED}#{n} failed:{PLAIN} {why}")
+                    }
+                    Some(told::Said::Text(text)) => shown(&text),
+                    // Its output is beside it already, unless none was recorded.
+                    Some(told::Said::Job(job)) => {
+                        let mut text = String::new();
+                        if !heard.contains(&job.id) {
+                            text = shown(&job.output());
+                        }
+                        if job.status != "exited" {
+                            text.push_str(&format!("{DIM}[{}]{PLAIN}\r\n", job.status));
+                        }
+                        text
+                    }
+                    None => {
+                        let body = as_sent(&c.reply);
+                        format!("{DIM}#{n} answered {}{PLAIN}\r\n{body}", c.status)
+                    }
+                };
+                if !text.is_empty() {
+                    lines.push((t, b'o', own_line(&lines, text)));
+                }
                 if !c.complete {
                     let m = format!(
                         "call #{n}: the client went away after {} bytes",
-                        c.reply.total
+                        c.reply.len()
                     );
                     lines.push((t, b'm', m));
                 }
@@ -386,17 +454,21 @@ pub(crate) fn cast_lines(records: &[(u64, u8, Vec<u8>)]) -> Vec<(u64, u8, String
             Item::Output(job, data) => {
                 let (stream, cr, last) = jobs.entry(job.clone()).or_default();
                 let mut text = String::new();
-                if prev_job.as_deref() != Some(&job) {
-                    text.push_str(&format!("\x1b[2m[{job}]\x1b[0m\r\n"));
+                if current.as_deref() != Some(&job) {
+                    text = own_line(&lines, format!("{DIM}[{}]{PLAIN}\r\n", name_of(&job)));
                 }
                 text.push_str(&crlf(&stream.push(&data), cr));
                 *last = lines.len();
-                prev_job = Some(job);
+                current = Some(job);
                 (b'o', text)
             }
-            Item::JobEnded(text) => {
-                prev_job = None;
-                (b'o', text)
+            Item::JobEnded(job, how) => {
+                let of = match current.as_deref() == Some(&job) {
+                    true => String::new(),
+                    false => format!("{} ", name_of(&job)),
+                };
+                let text = format!("{DIM}[{of}{how}]{PLAIN}\r\n");
+                (b'o', own_line(&lines, text))
             }
             Item::Marker(m) => (b'm', m),
         };
@@ -409,4 +481,13 @@ pub(crate) fn cast_lines(records: &[(u64, u8, Vec<u8>)]) -> Vec<(u64, u8, String
         }
     }
     lines
+}
+
+/// `text`, which starts a line: after the end of one an output left open.
+fn own_line(lines: &[(u64, u8, String)], text: String) -> String {
+    let last = lines.iter().rev().find(|(_, code, _)| *code == b'o');
+    match last {
+        Some((_, _, before)) if !before.ends_with('\n') => format!("\r\n{text}"),
+        _ => text,
+    }
 }

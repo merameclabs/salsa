@@ -30,6 +30,8 @@ tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 url.workspace = true
 webpki-roots.workspace = true
+# When the server's certificate ends.
+x509-parser.workspace = true
 
 # The client's own screen on Windows, through safe crates, as the
 # workspace forbids unsafe code: win-screenshot reads the screen (GDI), display-info finds the

@@ -9,6 +9,7 @@
 import type { AgentSession, Approval } from '@salsa/api';
 
 import { type MessageKey, t } from '../messages/index.ts';
+import { shown } from '@salsa/client';
 import { requestKey, taskWords } from '../workspace/agent-model.ts';
 
 /** `AGENT (KIND) · ACTION · TARGET`, as the old page says it. A run's is `ACTION · TARGET`: its
@@ -34,9 +35,20 @@ function setupLines(a: Approval): string {
   return lines.map((line) => `${line}\n`).join('');
 }
 
+/** What a call writes (a file's text, what is typed to a command), after what an edit puts it in the
+ * place of; null for one that writes nothing, or that the server doesn't say it of. */
+function writesText(a: Approval): string | null {
+  // An older server's approval has no `writes`: a page asks one of either while a cluster updates.
+  const w: Approval['writes'] | undefined = a.writes;
+  if (!w) return null;
+  const text = w.text ?? t('confirm.writes.bytes', { bytes: w.bytes });
+  return w.replaces === null ? text : `${text}\n${t(w.every ? 'confirm.writes.every' : 'confirm.writes.replaces')}\n${w.replaces}`;
+}
+
 /** What the action does in detail: the command after its setup (`sudo: COMMAND`, and
- * ` (secret REF)`), the path, `signal SIGNAL` or `input`, or a desktop act's actions; `null` for
- * opening a session or seeing a desktop. */
+ * ` (secret REF)`), the path and what is written there, `signal SIGNAL` or what is typed, or a
+ * desktop act's actions; `null` for opening a session or seeing a desktop. It is whole: who shows
+ * it may cut it only where the rest is a press away. */
 export function detailText(a: Approval): string | null {
   switch (a.action) {
     case 'session.open':
@@ -45,10 +57,12 @@ export function detailText(a: Approval): string | null {
     case 'secret.sudo':
       return `${setupLines(a)}sudo: ${a.command ?? ''}${a.secret_ref === null ? '' : ` (secret ${a.secret_ref})`}`;
     case 'shell.write':
-      return a.signal === null ? 'input' : `signal ${a.signal}`;
+      return a.signal === null ? (writesText(a) ?? 'input') : `signal ${a.signal}`;
     case 'file.read':
-    case 'file.write':
-      return a.path ?? '';
+    case 'file.write': {
+      const writes = writesText(a);
+      return `${a.path ?? ''}${writes === null ? '' : `\n${writes}`}`;
+    }
     default:
       return `${setupLines(a)}${a.command ?? ''}`;
   }
@@ -57,6 +71,24 @@ export function detailText(a: Approval): string | null {
 /** The model's safety checks, one line each: `CODE: MESSAGE`, or `MESSAGE` without a code. */
 export function safetyLines(a: Approval): string[] {
   return (a.safety_checks ?? []).map((c) => (c.code === null || c.code === undefined ? c.message : `${c.code}: ${c.message}`));
+}
+
+/** All that a held action's line in a run's row says of it: the detail, a desktop act's window and
+ * what the model flagged; what hides in it written out; null for an action with none. */
+export function heldAll(a: Approval): string | null {
+  const flagged = safetyLines(a);
+  const all = [detailText(a), a.window && `${t('confirm.window')} ${a.window}`, ...(flagged.length > 0 ? [t('confirm.safety'), ...flagged] : [])];
+  return shown(all.filter((x) => x).join('\n')) || null;
+}
+
+/** The most lines, and characters, of it that the row shows before the rest is asked for. */
+const FEW_LINES = 4;
+const FEW_CHARS = 300;
+
+/** `text`'s first lines; all of it when it is short. */
+export function fewOf(text: string): string {
+  const few = [...text.split('\n').slice(0, FEW_LINES).join('\n')];
+  return few.length > FEW_CHARS ? few.slice(0, FEW_CHARS).join('') : few.join('');
 }
 
 /** A numbered marker on a confirmation's screen: its centre in percent of the image's size, so that

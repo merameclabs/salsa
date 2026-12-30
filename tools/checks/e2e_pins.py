@@ -44,6 +44,13 @@ tests, by rules that read the change's diff and the spec files' text, with no bu
   same test (GET, the default, when none is), or its operationId or the client's method
   (`adminUserDelete(`). DELETE /admin/users/{id} came to answer 200 and a body, not 204, and
   app-admin-roles.spec.ts still asserted 204.
+- **fixtures:** a schema of api/openapi.json that gains a required member, and an object a spec
+  writes out with FIXTURE or more of the members it required before, and FIXTURE_SHARE of them, but
+  not the new one: an answer the test makes itself, as the server no longer gives it. The API's own
+  types say it of the unit tests' objects; a spec's are often `Record<string, unknown>`. A run came
+  to require failed_step, and the Runs list broke on app-runs-ended.spec.ts's runs, which lack it:
+  no gate ran that test for a day. An object with a spread (`...run`) may have it from there, and
+  is left out.
 - **keyboard:** a line the change adds to the app's or the elements' code that opens a focusable
   control (FOCUSABLE: a button, a link, an input, the design system's Button or Field, a tabIndex,
   a DOM's `createElement('button')`), not a line it only re-indents, and each test that presses Tab
@@ -117,6 +124,10 @@ KEYBOARD_SOURCE = re.compile(r"web/(app|packages/elements)/src/.*(?<!\.test)\.ts
 # A test id in a source (`data-testid="x"`, `testId="x"`, `dataset.testid = 'x'`,
 # `setAttribute('data-testid', 'x')`), or a template's start before its first `${`: a prefix.
 TESTID = re.compile(r"""(?:data-testid|testId|testid)['"\]]?\s*[=:,]\s*\{?\s*[`'"]([^`'"\s$]+)(\$\{)?""")
+# An answer a spec writes out: this many of a schema's required members, and this share of them.
+FIXTURE = 5
+FIXTURE_SHARE = 0.6
+KEY = re.compile(r"([A-Za-z_]\w*)\s*[:,}]")  # an object's member (`id: 1`, or `id` alone), at its start
 NEIGHBOURS = 2  # the test ids on each side of an added control that a walk past it names
 TAB = re.compile(r"""(['"`])(?:Shift\+)?Tab\1""")
 
@@ -385,6 +396,26 @@ def place(text: str, at: int) -> int | None:
     return inner[1] if inner else None
 
 
+# What a test on Salsa's own H.264 says in its code: the `video` server's state or address, or the
+# salsa-dev that decodes it (desktop-helpers.ts).
+H264 = re.compile(r"SALSA_E2E_VIDEO_STATE|SALSA_VIDEO_URL|h264DevBin")
+
+
+def needs_h264(text: str, line: int | None) -> bool:
+    """Whether a run of a spec (`text`), or of its test (or describe) at `line` alone, needs the build
+    with Salsa's own H.264. Of the others' tests only what is theirs alone is left out: what stands
+    outside every test (a helper, a hook, an import), or in a describe around them, counts for all."""
+    spans = test_spans(text)
+    picked = [(a, b) for a, b, n in spans if n == line]
+    for m in H264.finditer(text):
+        if not picked or any(a <= m.start() <= b for a, b in picked):
+            return True
+        inner = max(((a, b) for a, b, _ in spans if a <= m.start() <= b), default=None)
+        if inner is None or any(inner[0] < a and b < inner[1] for a, b, _ in spans):
+            return True
+    return False
+
+
 # ---- The rules -----------------------------------------------------------------------------------
 
 @dataclass
@@ -604,6 +635,59 @@ def by_operations(openapi: tuple[str | None, str | None] | None, specs: dict[str
     return picks
 
 
+def required(text: str | None) -> dict[str, set[str]]:
+    """Each schema's required members."""
+    try:
+        doc = json.loads(text) if text else {}
+    except ValueError:
+        return {}
+    schemas = (doc.get("components") or {}).get("schemas") or {}
+    return {name: set(s.get("required") or ()) for name, s in schemas.items() if isinstance(s, dict)}
+
+
+def objects(text: str) -> list[tuple[int, set[str]]]:
+    """Each `{…}` a spec's code writes without a spread: where it opens, and its own members."""
+    mask, out = _mask(text), []
+    stack: list[list] = []  # [bracket, where, members, a member may begin here, it has a spread]
+    for i, c in enumerate(text):
+        if mask[i] != CODE:
+            continue
+        if c in "([{":
+            stack.append([c, i, set(), True, False])
+            continue
+        if not stack:
+            continue
+        top = stack[-1]
+        if c in ")]}":
+            stack.pop()
+            if top[0] == "{" and top[2] and not top[4]:
+                out.append((top[1], top[2]))
+        elif c == ",":
+            top[3] = True
+        elif top[0] == "{" and top[3] and not c.isspace():
+            top[3] = False
+            top[4] = top[4] or text.startswith("...", i)
+            if m := KEY.match(text, i):
+                top[2].add(m.group(1))
+    return out
+
+
+def by_fixtures(openapi: tuple[str | None, str | None] | None, specs: dict[str, str]) -> list[Pick]:
+    """The tests whose own objects lack a member that a schema they stand for came to require."""
+    was, now = (required(t) for t in openapi or (None, None))
+    grown = {name: (was[name], members - was[name]) for name, members in now.items()
+             if name in was and members - was[name] and len(was[name]) >= FIXTURE}
+    picks = []
+    for spec, text in specs.items() if grown else ():
+        for at, members in objects(text):
+            for name, (had, new) in grown.items():
+                have = had & members
+                if len(have) >= FIXTURE and len(have) >= FIXTURE_SHARE * len(had) and new - members:
+                    picks.append(Pick(spec, place(text, at), f"fixtures: {spec}:{line_of(text, at)} writes a {name} "
+                                                             f"without {', '.join(sorted(new - members))}"))
+    return picks
+
+
 def list_source(path: str) -> bool:
     """Whether a list `path` changes can be one a spec pins: any file's but a spec's own (which
     changes with its own tests) or a doc's."""
@@ -819,6 +903,7 @@ def select(diff: str, specs: dict[str, str], still_there, paths: list[str] | Non
     paths = paths if paths is not None else sorted({h.path for h in hunks})
     return (by_lists(hunks, specs) + by_family(hunks, specs) + by_gone(hunks, specs, still_there)
             + by_modules(hunks, specs) + by_pictures(paths, specs) + by_operations(openapi, specs)
+            + by_fixtures(openapi, specs)
             + by_keyboard(hunks, specs, source or hunk_text(hunks)))
 
 
@@ -1036,6 +1121,14 @@ def seconds(target: str, durations: dict[tuple[str, int], float]) -> float:
     return mine[near]
 
 
+def cmd_h264(a) -> int:
+    for spec in a.specs:
+        path, _, line = spec.partition(":")
+        if needs_h264((Path(a.root) / path).read_text(), int(line) if line else None):
+            print(spec)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1047,6 +1140,10 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("failed", help="the spec files whose tests failed in a Playwright run's log, one a line")
     f.add_argument("log")
     f.set_defaults(fn=cmd_failed)
+    h = sub.add_parser("h264", help="those of the specs (FILE or FILE:LINE) that need the build with Salsa's own H.264")
+    h.add_argument("--root", default=".")
+    h.add_argument("specs", nargs="+")
+    h.set_defaults(fn=cmd_h264)
     b = sub.add_parser("backtest", help="the rules over main's merges")
     b.add_argument("--root", default=".")
     b.add_argument("--main", default="origin/main")

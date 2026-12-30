@@ -18,7 +18,7 @@ const ITEMS: readonly (readonly [Current, Route, MessageKey])[] = [
 
 export function AgentsNav({ current }: { readonly current: Current }) {
   return (
-    <nav class="people-nav" aria-label={t('agents.nav')} data-testid="app-agents-nav">
+    <nav class="people-nav" aria-label={t('agents.nav')}>
       <ul>
         {ITEMS.map(([id, route, label]) => (
           <li key={id}>

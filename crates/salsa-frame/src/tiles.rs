@@ -18,7 +18,7 @@ use std::hash::Hasher as _;
 use std::time::Instant;
 
 use rustc_hash::FxHasher;
-use salsa_ipc::frame::{TILE, grid, tiles_of};
+use salsa_ipc::frame::{CELL, TILE, grid, tiles_of};
 use salsa_ipc::picture::Rect;
 
 /// How long a tile whose newest pass isn't final counts as refining: a tile the host
@@ -254,6 +254,37 @@ pub fn hash_tile(pixels: &[u8], width: usize, tx: usize, ty: usize, height: usiz
     h.finish()
 }
 
+/// How an RGBA picture's cells ([`CELL`]) look, row-major: the mean luma of a cell's left half in
+/// the high byte and of its right half in the low one.
+pub fn cells(pixels: &[u8], width: u16, height: u16) -> Vec<u16> {
+    const HALF: usize = CELL as usize / 2;
+    let (width, height) = (usize::from(width), usize::from(height));
+    let halves = width.div_ceil(HALF);
+    let mut out = Vec::with_capacity(halves.div_ceil(2) * height.div_ceil(2 * HALF));
+    let mut sums = vec![0u32; halves];
+    for band in pixels[..width * height * 4].chunks(width.max(1) * 4 * 2 * HALF) {
+        sums.fill(0);
+        let mut lines = 0;
+        for line in band.chunks_exact(width * 4) {
+            lines += 1;
+            for (sum, half) in sums.iter_mut().zip(line.chunks(4 * HALF)) {
+                for &[r, g, b, _] in half.as_chunks::<4>().0 {
+                    *sum += 77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b);
+                }
+            }
+        }
+        // The last column's half may be narrower, or have no right one: 0 then, as in every
+        // picture of this size.
+        let mean = |i: usize| {
+            let columns = width.saturating_sub(i * HALF).min(HALF) as u32;
+            let sum = sums.get(i).copied().unwrap_or(0);
+            (sum / (256 * columns * lines).max(1)) as u16
+        };
+        out.extend((0..halves.div_ceil(2)).map(|i| (mean(2 * i) << 8) | mean(2 * i + 1)));
+    }
+    out
+}
+
 /// Progressive's tiles still being refined, and the passes decoded.
 #[derive(Debug, Default)]
 pub struct Refining {
@@ -402,6 +433,35 @@ mod tests {
         none.update(&[], 0, 0, &[], true);
         assert_eq!(none.grid(), (0, 0));
         assert!(none.hashes().is_empty() && none.take_changed().is_empty());
+    }
+
+    #[test]
+    fn cells_say_how_light_each_half_of_an_8_pixel_square_is() {
+        // 20 x 17: three columns and three rows, the last of 4 and of 1 pixels.
+        let mut p = picture(20, 17, [100, 100, 100]);
+        let grey = 100 << 8 | 100;
+        let plain = [grey, grey, 100 << 8].repeat(3);
+        assert_eq!(cells(&p, 20, 17), plain);
+        // Alpha says nothing; a pixel's colour does, by its luma and in its half alone.
+        set(&mut p, 20, 9, 8, [100, 100, 100, 0]);
+        assert_eq!(cells(&p, 20, 17), plain);
+        for (x, y, cell, looks) in [
+            (9, 8, 4, 104 << 8 | 100),
+            (15, 0, 1, 100 << 8 | 104),
+            (19, 16, 8, 138 << 8),
+        ] {
+            let mut p = p.clone();
+            set(&mut p, 20, x, y, [255, 255, 255, 255]);
+            let mut want = plain.clone();
+            want[cell] = looks;
+            assert_eq!(cells(&p, 20, 17), want);
+        }
+        assert!(cells(&[], 0, 0).is_empty());
+        // The cells a place overlaps, clipped to the picture.
+        let of = |r| salsa_ipc::frame::cells_of(r, 20, 17).collect::<Vec<_>>();
+        assert_eq!(of(rect(7, 7, 2, 2)), [0, 1, 3, 4]);
+        assert_eq!(of(rect(16, 16, 50, 50)), [8]);
+        assert_eq!(of(rect(20, 0, 5, 5)), [0; 0]);
     }
 
     /// A tls target's sign-in: how plain a picture is counts whole tiles alone, the commonest

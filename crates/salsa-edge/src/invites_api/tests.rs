@@ -2,6 +2,7 @@
 //! invited person's passkey and sign-in.
 
 use axum::Router;
+use salsa_control::first_run::Code as InviteCode;
 use salsa_control::passkey::soft::SoftPasskey;
 use serde_json::{Value, json};
 
@@ -344,6 +345,62 @@ async fn an_admin_invites_a_person_who_signs_in_with_a_new_passkey() {
             );
         }
     }
+}
+
+/// A sign-in link (`salsa user link`) signs a person in to the account they have, with a passkey
+/// more, and is refused once used; Users' list never has it.
+#[tokio::test]
+async fn a_sign_in_link_adds_a_passkey_to_the_account_it_names() {
+    let w = world().await;
+    let invite = json!({"email": "pat@example.test", "name": "Pat", "roles": ["lab"]});
+    let uri = "/api/v1/admin/invitations";
+    let a = send(&w.app, "POST", uri, &w.frank, Some(invite)).await;
+    let (status, cookie, _) = accept(&w.app, &code_of(a.json["link"].as_str().unwrap())).await;
+    assert_eq!(status, 204);
+    let pat = browser(Some(header("cookie", &cookie.unwrap())));
+    let first = send(&w.app, "GET", "/api/v1/me", &pat, None).await;
+
+    let code = InviteCode::generate();
+    let digest = code.digest();
+    let made = w
+        .state
+        .db
+        .run(move |s| {
+            let now = salsa_control::store::now();
+            s.create_sign_in_link(Some("pat@example.test"), &digest, "cli:0", now)
+        })
+        .await
+        .unwrap();
+    assert!(made.is_ok(), "{made:?}");
+    let list = send(&w.app, "GET", uri, &w.frank, None).await;
+    assert_eq!(list.json["items"], json!([]));
+
+    let (status, cookie, started) = accept(&w.app, &code.display()).await;
+    assert_eq!(status, 204);
+    assert_eq!(
+        (&started["email"], &started["invited_by"]),
+        (&json!("pat@example.test"), &Value::Null)
+    );
+    let pat = browser(Some(header("cookie", &cookie.unwrap())));
+    let again = send(&w.app, "GET", "/api/v1/me", &pat, None).await;
+    assert_eq!(
+        (&again.json["id"], &again.json["roles"]),
+        (&first.json["id"], &json!(["lab"])),
+        "{again:?}"
+    );
+    let passkeys = send(&w.app, "GET", "/api/v1/me/passkeys", &pat, None).await;
+    assert_eq!(passkeys.json["items"].as_array().unwrap().len(), 2);
+
+    let body = json!({"code": code.display().as_str()});
+    let a = send(
+        &w.app,
+        "POST",
+        "/auth/invite/start",
+        &browser(None),
+        Some(body),
+    )
+    .await;
+    assert_eq!(a.status.as_u16(), 404, "{a:?}");
 }
 
 /// An admin withdraws an invitation by its tag (428 without one, 412 with another), after which

@@ -1,7 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 
 import { hookOf } from './app-helpers.ts';
-import { desktopElement, desktopInput, desktopKeys, desktopPoint, desktopStats, openDesktop } from './desktop-app-helpers.ts';
+import { desktopElement, desktopInput, desktopKeys, desktopPoint, desktopStats, openDesktop, pointersSent } from './desktop-app-helpers.ts';
 import { type Desktop, type Vnc, desktopFor, env, pngRgb, pointerAt, rdpDesktopFor, x11, xwdRgb } from './desktop-helpers.ts';
 
 // The drawn cursor and pointer lock (design/display-and-media.md §9). A cursor shape CSS can't
@@ -167,6 +167,54 @@ async function lockedMove(page: Page, dx: number, dy: number): Promise<void> {
     [dx, dy],
   );
 }
+
+/** Keeps Chromium's own pointer events from the page: headless, it sends moves of its own under a
+ * lock, one every few milliseconds, which a mouse at rest doesn't. What a test dispatches goes on. */
+async function restingMouse(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const type of ['pointerrawupdate', 'pointermove']) {
+      window.addEventListener(type, (e) => e.isTrusted && e.stopImmediatePropagation(), { capture: true });
+    }
+  });
+}
+
+/** A locked pointer's click with no motion, dispatched as `lockedMove`'s is. */
+async function lockedClick(page: Page): Promise<void> {
+  await desktopElement(page).evaluate((el) => {
+    const target = (el.shadowRoot ?? document).pointerLockElement;
+    if (target === null) throw new Error('the pointer is not locked');
+    for (const [type, buttons] of [['pointerdown', 1], ['pointerup', 0]] as const) {
+      target.dispatchEvent(new PointerEvent(type, { button: 0, buttons, bubbles: true, composed: true }));
+    }
+  });
+}
+
+test("a locked pointer's press goes, unmoved, after its desktop became smaller", async ({ page }) => {
+  desktop = await desktopFor(env('SALSA_E2E_STATE'));
+  const v = desktop.vnc;
+  await openDesktop(page, desktop.target);
+  await lockAt(page, 900, 700);
+  await restingMouse(page);
+  const from = await settledDrawn(page);
+  await lockedMove(page, 900 - from.x, 700 - from.y);
+  await expect.poll(() => pointerAt(v)).toEqual({ x: 900, y: 700 });
+  // Everything sent so far is in: the count stands still.
+  let before = -1;
+  await expect
+    .poll(
+      async () => {
+        const last = before;
+        before = (await pointersSent(page)).length;
+        return before === last;
+      },
+      { intervals: [250] },
+    )
+    .toBe(true);
+  await hookOf(page).desktopSurface(640, 480);
+  await lockedClick(page);
+  await expect.poll(async () => (await pointersSent(page)).slice(before).map((p) => p.buttons)).toEqual([1, 0]);
+  await expect.poll(() => pointerAt(v)).toEqual({ x: 639, y: 479 });
+});
 
 test("in full screen a locked pointer's motion reaches an rdp host as relative input", async ({ page }) => {
   desktop = await rdpDesktopFor(env('SALSA_E2E_STATE'));

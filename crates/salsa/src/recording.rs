@@ -498,7 +498,7 @@ fn find(state: &Path, id: &str) -> Result<Option<(Vec<u8>, Option<There>)>> {
     if location.file().is_some_and(|f| !f.exists()) {
         return Ok(None);
     }
-    let store = salsa_control::store::Store::open_at(&location)?;
+    let store = crate::opened::to_read(state)?;
     let Some(row) = store.recording(id)? else {
         return Ok(None);
     };
@@ -849,7 +849,7 @@ fn indexed(state: &Path) -> Result<(Vec<RecordingRow>, Removals)> {
     if location.file().is_some_and(|f| !f.exists()) {
         return Ok(Default::default());
     }
-    let store = salsa_control::store::Store::open_at(&location)?;
+    let store = crate::opened::to_read(state)?;
     Ok((store.recordings()?, store.node_removals()?))
 }
 

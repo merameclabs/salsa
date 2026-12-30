@@ -70,7 +70,7 @@ test("in Safari on an iPhone, outside the Home Screen, Preferences says how to a
     await page.goto(appUrl('preferences'));
     const section = page.getByTestId('app-prefs-notify');
     await expect(section.getByTestId('app-notify-standing')).toHaveText(
-      'On an iPhone or iPad, Salsa notifies you from its app on your Home Screen. In Safari’s Share menu, choose Add to Home Screen. Open Salsa from there, sign in, and turn notifications on in its Preferences.',
+      'On an iPhone or iPad, choose Add to Home Screen in Safari’s Share menu. Open Salsa from there, sign in, and turn notifications on in its Preferences.',
     );
     await expect(section.getByTestId('app-notify-toggle')).toHaveCount(0);
 

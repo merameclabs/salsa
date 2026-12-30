@@ -2,9 +2,9 @@
 // while the page is open. First what needs them, a line each, or that nothing does: a certificate
 // near its end (a `[tls]` one is theirs to replace; a self-signed one the server renews itself),
 // `--acme`'s renewal failing, or the self-signed one served while no ACME certificate has come,
-// a node fenced from its store, confirmations waiting. Then the three parts in full: the
-// confirmations waiting by approver, the HTTPS certificate, and the node's outage model. The
-// certificate and the outage model are the answering node's, which the page names.
+// the state directory's disk nearly full or full within two days at its pace, a node fenced from its store, confirmations waiting. Then
+// the parts in full: the confirmations waiting by approver, the HTTPS certificate, the node's outage
+// model and its disk. All but the first are the answering node's, which the page names.
 
 import type { AdminOperations, OutageState, ServedCertificate } from '@salsa/api';
 import { useEffect } from 'preact/hooks';
@@ -18,6 +18,12 @@ import { useRead } from './pages.ts';
 
 /** How often the page reads it again. */
 const EVERY_MS = 5000;
+
+const GB = new Intl.NumberFormat(undefined, { style: 'unit', unit: 'gigabyte', maximumFractionDigits: 1 });
+const gb = (bytes: number): string => GB.format(bytes / 1e9);
+
+/** How long until the disk is full: in hours, and from three days on in days. */
+const span = (hours: number): string => (hours < 1 ? t('ops.disk.hour') : hours < 72 ? t('ops.disk.hours', { count: hours }) : t('ops.disk.days', { count: Math.floor(hours / 24) }));
 
 /** What needs the admin now, a sentence each, the most urgent first. */
 function needs(ops: AdminOperations): string[] {
@@ -34,6 +40,11 @@ function needs(ops: AdminOperations): string[] {
     } else {
       lines.push(t('ops.needs.self', { at }));
     }
+  }
+  if (ops.disk?.low === true) {
+    const room = { node: ops.node, free: gb(ops.disk.free_bytes), total: gb(ops.disk.total_bytes) };
+    const hours = ops.disk.full_in_hours;
+    lines.push(hours === null ? t('ops.needs.disk', room) : t('ops.needs.disk.soon', { ...room, time: span(hours) }));
   }
   if (ops.outage?.fenced === true) lines.push(t('ops.needs.fenced', { node: ops.node, s: Math.floor(ops.outage.stale_ms / 1000) }));
   const waiting = ops.confirmations.reduce((n, a) => n + a.pending, 0);
@@ -76,7 +87,7 @@ function Outage({ outage }: { readonly outage: OutageState | null }) {
         <dt>{t('ops.outage.state')}</dt>
         <dd data-testid="app-ops-outage-state">{state}</dd>
         <dt>{t('ops.outage.read')}</dt>
-        <dd data-testid="app-ops-outage-read">{t('ops.outage.ago', { s: Math.floor(outage.stale_ms / 1000) })}</dd>
+        <dd>{t('ops.outage.ago', { s: Math.floor(outage.stale_ms / 1000) })}</dd>
         <dt>{t('ops.outage.settings')}</dt>
         <dd>
           <code>{`locking = "${outage.locking}", stale_after_s = ${outage.stale_after_s}, lease_s = ${outage.lease_s}`}</code>
@@ -117,7 +128,7 @@ export function OperationsView() {
       <section>
         <h2>{t('ops.confirmations.title')}</h2>
         {ops.confirmations.length === 0 ? (
-          <p class="view-text" data-testid="app-ops-confirmations-none">
+          <p class="view-text">
             {t('ops.confirmations.none')}
           </p>
         ) : (
@@ -141,6 +152,15 @@ export function OperationsView() {
         <h2>{t('ops.outage.title', { node: ops.node })}</h2>
         <Outage outage={ops.outage} />
       </section>
+      {ops.disk !== null && (
+        <section>
+          <h2>{t('ops.disk.title', { node: ops.node })}</h2>
+          <p class="view-text" data-testid="app-ops-disk" data-ok={String(!ops.disk.low)}>
+            {t('ops.disk.free', { free: gb(ops.disk.free_bytes), total: gb(ops.disk.total_bytes) })}
+            {ops.disk.full_in_hours !== null && ` ${t('ops.disk.pace', { time: span(ops.disk.full_in_hours) })}`}
+          </p>
+        </section>
+      )}
     </>
   );
 }

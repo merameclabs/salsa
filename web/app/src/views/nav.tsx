@@ -10,6 +10,8 @@
 // - Inbox's and Runs' counts are badges, each a box of one size whether it shows a number or not,
 //   so that nothing moves when something comes or goes. The link's name says each count in words
 //   for a screen reader, and a count that rises is said once in a polite live region.
+// - On a phone, whose places are in the closed menu, the bar says what waits, as a link to it:
+//   home, where the runs that need the person are first, or the Inbox when no run does.
 // - A page with no user yet (anyone signed out; sign-in, first run and an invitation until
 //   someone is known to be signed in) is `bare`: the mark alone, and no navigation.
 // - Search, at the head of the places, opens the command palette, as Ctrl+K
@@ -25,7 +27,7 @@ import { NO_AUDIT_FILTER } from '../audit.ts';
 import { type Counts, badgeText, inboxCount, runsWords, waitingWords } from '../confirms/waiting.ts';
 import { Icon } from '../ds/icon.tsx';
 import {
-  type Shapes,
+  type Path,
   appWindow,
   bot,
   circleCheck,
@@ -105,7 +107,7 @@ export interface Place {
   /** Its test id is `app-nav-ID`, and its badge's `app-nav-ID-badge`. */
   readonly id: string;
   readonly href: string;
-  readonly icon: Shapes;
+  readonly icon: Path;
   readonly text: string;
   readonly current: boolean;
   /** Its count: the badge's text ('' for none) and the same in words for the link's name. */
@@ -204,6 +206,8 @@ export function SideNav({ nav, bare, route, user, counts, sessions, said, onSign
       );
     }
   }
+  // What a phone's bar says: the runs, whose confirmations and replies the Inbox counts too.
+  const waits = runsWords(counts) || waitingWords(counts);
   // Collapsed, a name is the link's tooltip (and still its accessible name).
   const tips = !nav.full && nav.layout !== 'phone';
   const label = nav.layout === 'phone' ? t('nav.menu') : nav.full ? t('nav.collapse') : t('nav.expand');
@@ -231,6 +235,11 @@ export function SideNav({ nav, bare, route, user, counts, sessions, said, onSign
           <span class="shell-brand-name">{t('app.name')}</span>
         </a>
       </div>
+      {!bare && nav.layout === 'phone' && waits !== '' && (
+        <a href={counts.runs > 0 ? BASE : href({ view: 'inbox' })} class="shell-waits" data-testid="app-nav-waits" onClick={() => scrollTo(0, 0)}>
+          {waits}
+        </a>
+      )}
       {!bare && (
         <div class="shell-panel" id="app-nav-panel" ref={panel} hidden={hidden}>
           {me !== null && <SearchButton tip={tips} keyOn={paletteKeyOn} onClick={palette.show} />}
@@ -428,7 +437,7 @@ function usePalette(keyOn: boolean, onSignedOut: () => void) {
   const draw = (places: readonly Place[], admin: boolean, dev: boolean, person: boolean) => (
     <>
       {failed !== '' && (
-        <p class="shell-search-failed" role="alert" data-testid="app-nav-search-failed">
+        <p class="shell-search-failed" role="alert">
           {failed}
         </p>
       )}

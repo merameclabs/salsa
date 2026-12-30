@@ -262,6 +262,21 @@ impl Connection {
         })
     }
 
+    /// The SQLite file at `path`, which must exist, open to write and moved to no schema: what a test
+    /// of another crate holds beside salsa, as another node or an older salsa would.
+    #[doc(hidden)]
+    pub fn open_beside(path: &Path) -> Result<Self> {
+        Self::open_sqlite(path, Mode::ReadWrite, Duration::from_secs(5))
+    }
+
+    /// A copy in memory of the SQLite file at `path`, which is read and left as it is.
+    pub(crate) fn copy_in_memory(path: &Path, busy: Duration) -> Result<Self> {
+        Ok(Self {
+            inner: Inner::Sqlite(sqlite::in_memory(path, busy)?),
+            group: None,
+        })
+    }
+
     /// A connection of a test's own to the SQLite file at `path`, as rusqlite opens one with no
     /// flags given (it makes the file): for a test of what only a SQLite file has.
     #[cfg(test)]

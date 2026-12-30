@@ -91,12 +91,12 @@ test("a run's agent asks for a person: the panel shows it, the person takes over
   // Home's Needs you says the same: the request in the agent's words, then where (it
   // said "It asks you: on TARGET", the words missing), with Watch.
   await runs.goto(appUrl());
-  const need = runs.locator(`[data-testid="app-home-need"]`).filter({ hasText: 'Open the test bank' });
-  await expect(need.getByTestId('app-home-need-why')).toHaveText(`The agent asks you to sign in. In the agent’s words (Salsa hasn’t checked them): ${reason}`, { timeout: 15_000 });
-  await expect(need.getByTestId('app-home-need-request')).toHaveText(reason);
+  const need = runs.getByTestId('app-home-needs').getByTestId('app-runs-run').filter({ hasText: 'Open the test bank' });
+  await expect(need.getByTestId('app-runs-run-state')).toHaveText(`The agent asks you to sign in. In the agent’s words (Salsa hasn’t checked them): ${reason}`, { timeout: 15_000 });
+  await expect(need.getByTestId('app-runs-run-request')).toHaveText(reason);
   await expect(need.locator('b')).toHaveCount(0);
-  await expect(need).toContainText(`On ${desk.target}`);
-  await expect(need.getByTestId('app-home-need-act')).toHaveText('Watch');
+  await expect(need.getByTestId('app-runs-run-target')).toHaveText(desk.target);
+  await expect(need.getByTestId('app-runs-run-watch')).toHaveText('Watch');
   await runs.close();
 
   // Take over, from the panel: the session's tab opens and takes control; the keyboard is its.
@@ -116,7 +116,10 @@ test("a run's agent asks for a person: the panel shows it, the person takes over
   await page.keyboard.press('Enter');
   await fileHolds(desk.vnc, 'signed.txt', 'signed', 10_000);
 
-  // Hand back, in the tab: the request ends, and the model hears what the person did.
+  // Hand back, in the tab, with a word for the agent: the request ends, and the model hears what the
+  // person did, then their words. The bar says so before.
+  await expect(w.getByTestId('app-lease-hears')).toHaveText('Then it looks at the screen, and hears how much you typed, not what.');
+  await w.getByTestId('app-lease-note').fill('Signed in as alice.');
   await w.getByTestId('app-lease-hand-back').click();
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.');
   await expect(w.getByTestId('app-lease-request')).toHaveCount(0);
@@ -136,4 +139,5 @@ test("a run's agent asks for a person: the panel shows it, the person takes over
   expect(result).toContain('toolu_0_0');
   expect(result).toContain('The person took over and has handed the computer back');
   expect(result).toContain('png:');
+  expect(result).toContain('Signed in as alice.');
 });

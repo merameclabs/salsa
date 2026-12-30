@@ -35,6 +35,7 @@ use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{IsTerminal, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use salsa_control::store::{self, DB_FILE, Location, SCHEMA_VERSION};
@@ -157,6 +158,62 @@ enum Item {
 /// `salsa store backup`: the archive of `state` to `out`, or to stdout. What it holds goes to
 /// stderr.
 pub fn backup(state: &Path, out: Option<&Path>, recordings: bool) -> Result<String> {
+    write_backup(state, out, recordings, None)
+}
+
+/// The backup kept before the store moves ([`crate::opened`]): the archive of `state` without its
+/// recordings, to the new file `out`. Nobody else has the store open as a lone server starts, so it
+/// is held still and its file read straight into the archive ([`store::hold`]), with no copy beside
+/// it; one that another node or command has open is copied first, as [`backup`] does. `say` hears
+/// how far the archive is every [`SAY_EVERY`].
+pub fn keep(state: &Path, out: &Path, say: &dyn Fn(String)) -> Result<()> {
+    write_backup(state, Some(out), false, Some(say)).map(drop)
+}
+
+/// How often [`keep`] says how much of the store it has copied; a test's stores are small.
+const SAY_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(1)
+} else {
+    Duration::from_secs(5)
+};
+
+/// The store's bytes on their way into [`keep`]'s archive.
+struct Said<'a, R> {
+    inner: R,
+    done: u64,
+    size: u64,
+    last: Instant,
+    say: Option<&'a dyn Fn(String)>,
+}
+
+impl<R: Read> Read for Said<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.done += n as u64;
+        if let Some(say) = self.say
+            && self.last.elapsed() >= SAY_EVERY
+        {
+            self.last = Instant::now();
+            say(format!(
+                "the backup of the store: {} of {} MB copied",
+                self.done / 1_000_000,
+                self.size.div_ceil(1_000_000)
+            ));
+        }
+        #[cfg(test)]
+        if self.done * 2 >= self.size {
+            crate::opened::reached("copying");
+        }
+        Ok(n)
+    }
+}
+
+fn write_backup(
+    state: &Path,
+    out: Option<&Path>,
+    recordings: bool,
+    keep: Option<&dyn Fn(String)>,
+) -> Result<String> {
     let file = match store::store_location(state)? {
         Location::File(file) => file,
         at @ Location::Postgres(_) => bail!(
@@ -184,12 +241,19 @@ pub fn backup(state: &Path, out: Option<&Path>, recordings: bool) -> Result<Stri
     let written = (|| {
         let items = read_items(state, recordings)?;
         // The store after everything else: each audit head the anchors read hold is in it.
-        let scratch = tempfile::Builder::new()
-            .prefix(".backup-")
-            .tempdir_in(state)
-            .with_context(|| format!("making a scratch directory in {}", state.display()))?;
-        let copy = scratch.path().join(DB_FILE);
-        let snapshot = store::snapshot(&file, &copy)?;
+        let still = match keep {
+            Some(_) => store::hold(&file)?,
+            None => None,
+        };
+        let copied = match &still {
+            Some(_) => None,
+            None => Some(Copied::of(&file, state, keep)?),
+        };
+        let (snapshot, db) = match (&still, &copied) {
+            (Some(held), _) => (&held.snapshot, &held.file),
+            (None, Some(copied)) => (&copied.snapshot, &copied.file),
+            (None, None) => unreachable!("held or copied"),
+        };
         let manifest = Manifest {
             format: FORMAT,
             salsa: crate::VERSION.to_owned(),
@@ -202,10 +266,10 @@ pub fn backup(state: &Path, out: Option<&Path>, recordings: bool) -> Result<Stri
             left_out: left_out(state, &items)?,
         };
         let sink: Box<dyn Write + '_> = match &to {
-            Some(file) => Box::new(file),
+            Some(file) => Box::new(std::io::BufWriter::with_capacity(1 << 20, file)),
             None => Box::new(std::io::stdout().lock()),
         };
-        write_archive(sink, &manifest, &copy, &items)?;
+        write_archive(sink, &manifest, db, &items, keep)?;
         Ok::<_, anyhow::Error>((manifest, items))
     })();
     let (manifest, items) = match written {
@@ -217,11 +281,117 @@ pub fn backup(state: &Path, out: Option<&Path>, recordings: bool) -> Result<Stri
             return Err(e);
         }
     };
+    #[cfg(test)]
+    crate::opened::reached("unsynced");
     if let Some(file) = &to {
         file.sync_all()?;
     }
     let shape = shape(items.iter().map(|(p, i)| (p, matches!(i, Item::Dir))));
     Ok(summary("backed up", state, &manifest, &shape))
+}
+
+/// A copy of a store that others may write to meanwhile, in a scratch directory of its own.
+struct Copied {
+    file: File,
+    snapshot: store::Snapshot,
+    // Held from before the copy until the backup ends, however it ends ([`remove_left`]). A file
+    // system without locks has none, and there nothing is removed either.
+    _held: File,
+    _scratch: tempfile::TempDir,
+}
+
+impl Copied {
+    /// `say` hears how large the copy is every [`SAY_EVERY`]: SQLite writes it as it goes.
+    fn of(store: &Path, state: &Path, say: Option<&dyn Fn(String)>) -> Result<Self> {
+        let scratch = tempfile::Builder::new()
+            .prefix(SCRATCH_PREFIX)
+            .tempdir_in(state)
+            .with_context(|| format!("making a scratch directory in {}", state.display()))?;
+        let held = File::open(scratch.path())?;
+        let _ = held.try_lock();
+        let copy = scratch.path().join(DB_FILE);
+        let snapshot = match say {
+            None => store::snapshot(store, &copy)?,
+            Some(say) => std::thread::scope(|threads| {
+                let (done, copied) = std::sync::mpsc::channel();
+                let to = &copy;
+                threads.spawn(move || done.send(store::snapshot(store, to)));
+                let mb = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len() / 1_000_000);
+                let size = mb(store);
+                loop {
+                    match copied.recv_timeout(SAY_EVERY) {
+                        Ok(snapshot) => return snapshot,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => say(format!(
+                            "the backup of the store: about {} of {size} MB copied, the first of \
+                             two times, as another node or command has the store open",
+                            mb(&copy).min(size)
+                        )),
+                        // It panicked, which the scope passes on.
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            bail!("copying the store stopped")
+                        }
+                    }
+                }
+            })?,
+        };
+        Ok(Self {
+            file: File::open(&copy).with_context(|| format!("reading {}", copy.display()))?,
+            snapshot,
+            _held: held,
+            _scratch: scratch,
+        })
+    }
+}
+
+/// The start of the name of a backup's scratch directory in the state directory, which holds a copy
+/// of the whole store while the backup is taken.
+const SCRATCH_PREFIX: &str = ".backup-copy-";
+
+/// Removes the copies of the store that killed backups left in `state`: nothing else would, and
+/// each is as large as the store and as secret. For `salsa serve`'s start, once it holds the state
+/// directory's lock, so that locks work there. A copy whose lock is held is a backup still being
+/// taken (`salsa store backup`), and a directory with no copy may be one that begins: both stay.
+/// What was removed.
+pub fn remove_left(state: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(state) else {
+        return Vec::new();
+    };
+    let left = entries.flatten().filter(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(SCRATCH_PREFIX)
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+            && entry.path().join(DB_FILE).is_file()
+            && File::open(entry.path()).is_ok_and(|dir| dir.try_lock().is_ok())
+    });
+    left.map(|entry| entry.path())
+        .filter(|path| std::fs::remove_dir_all(path).is_ok())
+        .collect()
+}
+
+/// What to say of the copies of the store in `state` that backups of a salsa from before
+/// [`SCRATCH_PREFIX`] left: `.backup-` and six characters, with no lock. One may be a backup still
+/// being taken by that salsa, so none is removed.
+pub fn older_left(state: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(state) else {
+        return Vec::new();
+    };
+    let left = entries.flatten().filter_map(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(".backup-") || name.starts_with(SCRATCH_PREFIX) {
+            return None;
+        }
+        let copy = std::fs::symlink_metadata(entry.path().join(DB_FILE)).ok()?;
+        Some(format!(
+            "{} ({} MB) holds a copy of the store, as secret as the store: an earlier salsa's \
+             `salsa store backup` was cut short and left it, or is still running. Remove it when \
+             no backup runs",
+            entry.path().display(),
+            copy.len().div_ceil(1_000_000)
+        ))
+    });
+    left.collect()
 }
 
 /// The files and directories of `state` a backup holds besides the store, read now (the
@@ -324,8 +494,9 @@ fn left_out(state: &Path, items: &BTreeMap<PathBuf, Item>) -> Result<Vec<String>
 fn write_archive(
     sink: impl Write,
     manifest: &Manifest,
-    store: &Path,
+    store: &File,
     items: &BTreeMap<PathBuf, Item>,
+    say: Option<&dyn Fn(String)>,
 ) -> Result<()> {
     let mtime = store::now_ms() / 1000;
     let header = |size: u64, mode: u32, kind: tar::EntryType| {
@@ -352,13 +523,20 @@ fn write_archive(
         json.len() as u64,
         &mut &json[..],
     )?;
-    let mut db = File::open(store).with_context(|| format!("reading {}", store.display()))?;
+    let size = store.metadata()?.len();
     append(
         Path::new(DB_FILE),
         file,
         0o600,
-        db.metadata()?.len(),
-        &mut db,
+        size,
+        &mut Said {
+            // No more than the header says, and large reads: the store may be gigabytes.
+            inner: std::io::BufReader::with_capacity(1 << 20, store.take(size)),
+            done: 0,
+            size,
+            last: Instant::now(),
+            say,
+        },
     )?;
     for (path, item) in items {
         match item {
@@ -838,6 +1016,60 @@ mod tests {
         );
     }
 
+    /// A killed backup leaves its copy of the store: a start removes it, and leaves that of a backup
+    /// still running, one that begins, and everything else.
+    #[test]
+    fn a_start_removes_the_copy_a_killed_backup_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        drop(store::Store::open(&state).unwrap());
+        let made = |name: &str, copy: bool| {
+            let path = state.join(name);
+            std::fs::create_dir(&path).unwrap();
+            if copy {
+                std::fs::write(path.join(DB_FILE), "a copy").unwrap();
+            }
+            path
+        };
+        let killed = made(".backup-copy-killed", true);
+        let running = made(".backup-copy-running", true);
+        let begins = made(".backup-copy-begins", false);
+        let other = made(".backup-mine", true);
+        let held = File::open(&running).unwrap();
+        held.try_lock().unwrap();
+        assert_eq!(remove_left(&state), [killed]);
+        assert!(running.is_dir() && begins.is_dir() && other.is_dir());
+        assert!(state.join(DB_FILE).is_file());
+        // A backup's own is held while it is taken, and gone after it.
+        backup(&state, Some(&dir.path().join("a.tar")), true).unwrap();
+        drop(held);
+        assert_eq!(remove_left(&state), [running]);
+    }
+
+    /// What a killed backup of a salsa from before the lock left: a start can't tell it from one
+    /// still being taken, so it says what it is and leaves it.
+    #[test]
+    fn a_start_says_what_an_older_backup_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(".backup-qPceTH");
+        std::fs::create_dir(&old).unwrap();
+        assert!(older_left(dir.path()).is_empty());
+        std::fs::write(old.join(DB_FILE), vec![0; 1_500_000]).unwrap();
+        let ours = dir.path().join(".backup-copy-qPceTH");
+        std::fs::create_dir(&ours).unwrap();
+        std::fs::write(ours.join(DB_FILE), "a copy").unwrap();
+        assert_eq!(
+            older_left(dir.path()),
+            [format!(
+                "{} (2 MB) holds a copy of the store, as secret as the store: an earlier salsa's \
+                 `salsa store backup` was cut short and left it, or is still running. Remove it \
+                 when no backup runs",
+                old.display()
+            )]
+        );
+        assert!(old.join(DB_FILE).is_file());
+    }
+
     /// A state directory's own directory that is a symlink is followed, and a symlink inside one
     /// is refused: a backup never leaves a key out without saying so.
     #[test]
@@ -892,7 +1124,14 @@ mod tests {
         std::fs::write(&store, [1; 3000]).unwrap();
         let items = read_items(&state, true).unwrap();
         let mut whole = Vec::new();
-        write_archive(&mut whole, &manifest_of(), &store, &items).unwrap();
+        write_archive(
+            &mut whole,
+            &manifest_of(),
+            &File::open(&store).unwrap(),
+            &items,
+            None,
+        )
+        .unwrap();
         let unpack_into = |bytes: &[u8]| {
             let to = tempfile::tempdir_in(dir.path()).unwrap();
             unpack(bytes, to.path()).map(|(_, items)| items)

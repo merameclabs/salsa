@@ -108,7 +108,7 @@ class Client:
     def meta(self, ui):
         caps = {"extensions": {UI_EXT: {"mimeTypes": [MIME]}}} if ui else {}
         return {"io.modelcontextprotocol/protocolVersion": V,
-                "io.modelcontextprotocol/clientCapabilities": caps,
+                "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": caps,
                 "io.modelcontextprotocol/clientInfo": {"name": "salsa-gate-46", "version": "46"}}
 
     def rpc(self, method, params=None, ui=False):
@@ -222,7 +222,7 @@ class FrontClient(Client):
         self.ui = FrontProcess(state, ui=True)
 
     def rpc(self, method, params=None, ui=False):
-        return {"status": None, "body": (self.ui if ui else self.plain).request(method, dict(params or {}))}
+        return {"status": None, "body": (self.ui if ui else self.plain).request(method, {**(params or {}), "_meta": {"salsa/structuredContent": True}})}
 
     def close(self):
         self.plain.close()

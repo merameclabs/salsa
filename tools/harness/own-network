@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""own-network [--out PORT]... [--in PORT FILE]... CMD...: runs CMD on a network of its own.
+
+CMD has a 127.0.0.1 of its own and no way to any other machine: not this one's services, nor the
+networks it is on, nor its abstract unix sockets (an X display's, D-Bus's). Beside it is office0, an
+interface that leads nowhere, with no route: on a machine with a loopback alone Chromium says it is
+offline, and pages that ask it (Vikunja's) show nothing else. --out carries 127.0.0.1:PORT in
+there to this machine's 127.0.0.1:PORT, and nowhere else; --in carries a free port of this machine's
+127.0.0.1, which is written to FILE before CMD starts, to 127.0.0.1:PORT in there. CMD takes this
+process's place with its output and no other open file, and what carries ends with it. Needs user namespaces, python3 and iproute2, no
+privilege; CMD is root of its user namespace, which has a say over that network and nothing here.
+
+Each way has a carrier, a process on the side it connects on: it is handed the listening sockets of
+the other side once, so nothing is left that could ask it for another address."""
+
+import asyncio
+import os
+import socket
+import subprocess
+import sys
+
+
+async def carry(listeners: list, of: int) -> None:
+    """Joins what connects to each of `listeners`, (socket, port), to 127.0.0.1:port here, until the process `of` ends."""
+
+    async def copy(reader, writer):
+        try:
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+            writer.write_eof()
+        except OSError:
+            writer.close()
+
+    def joined(port):
+        async def join(reader, writer):
+            try:
+                there = await asyncio.open_connection("127.0.0.1", port)
+            except OSError:
+                writer.transport.abort()
+                return
+            await asyncio.gather(copy(reader, there[1]), copy(there[0], writer))
+            writer.close()
+            there[1].close()
+
+        return join
+
+    for listener, port in listeners:
+        await asyncio.start_server(joined(port), sock=listener)
+    ended = asyncio.Event()
+    asyncio.get_running_loop().add_reader(of, ended.set)
+    await ended.wait()
+
+
+def carrier(listeners, of: int) -> None:
+    """A process that carries for `listeners()`, with none of CMD's input and output, and no child of its."""
+    if child := os.fork():
+        os.waitpid(child, 0)
+        return
+    if os.fork():
+        os._exit(0)
+    try:
+        null = os.open("/dev/null", os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        asyncio.run(carry(listeners(), of))
+    finally:
+        os._exit(0)
+
+
+def listening(port: int) -> socket.socket:
+    s = socket.create_server(("127.0.0.1", port), backlog=128)
+    s.setblocking(False)
+    return s
+
+
+def port_of(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and 0 < int(text) < 65536):
+        sys.exit(f"own-network: {text!r} isn't a port: only those of 127.0.0.1 are carried")
+    return int(text)
+
+
+def main() -> None:
+    args, out, into = sys.argv[1:], [], []
+    while args and args[0] in ("--out", "--in"):
+        if args[0] == "--out":
+            out.append(port_of(args[1]))
+            args = args[2:]
+        else:
+            into.append((listening(0), port_of(args[1]), args[2]))
+            args = args[3:]
+    if not args:
+        sys.exit(__doc__)
+    me, (ours, theirs) = os.pidfd_open(os.getpid()), socket.socketpair()
+
+    def from_inside():
+        ours.close()
+        fds = socket.recv_fds(theirs, 1, len(out))[1]
+        return [(socket.socket(fileno=fd), port) for fd, port in zip(fds, out, strict=True)]
+
+    if out:
+        carrier(from_inside, me)
+    uid, gid = os.getuid(), os.getgid()
+    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
+    for name, text in (("setgroups", "deny"), ("uid_map", f"0 {uid} 1"), ("gid_map", f"0 {gid} 1")):
+        with open(f"/proc/self/{name}", "w") as f:
+            f.write(text)
+    for command in ("link set lo up", "link add office0 type dummy", "addr add 192.0.2.2/32 dev office0"):
+        subprocess.run(["ip", *command.split()], check=True)
+    # Else it takes an address by itself, and a route with it.
+    with open("/proc/sys/net/ipv6/conf/office0/disable_ipv6", "w") as f:
+        f.write("1")
+    subprocess.run(["ip", "link", "set", "office0", "up"], check=True)
+    if out:
+        socket.send_fds(ours, [b"."], [listening(port).detach() for port in out])
+    if into:
+        carrier(lambda: [(s, port) for s, port, _ in into], me)
+    for s, _, file in into:
+        with open(file, "w") as f:
+            f.write(str(s.getsockname()[1]))
+    # A connection it was started with would be a way out too: it has its output, and nothing to read.
+    null = os.open("/dev/null", os.O_RDONLY)
+    os.dup2(null, 0)
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+    os.execvp(args[0], args)
+
+
+main()

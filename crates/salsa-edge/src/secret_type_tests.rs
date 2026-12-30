@@ -13,7 +13,7 @@ use sha2::Digest as _;
 
 use crate::AppState;
 use crate::desktop::testing::{Drawn, Got, SCREEN, played, tile_count};
-use crate::desktop::{self, Typed};
+use crate::desktop::{self, Keys, Typed};
 use crate::desktop_mcp_tests::{after_inputs, decisions, dev_state_with, ok, refused};
 use crate::mcp::confirm::Retry;
 use crate::mcp::tools::{self, Ctx, Reply};
@@ -1017,7 +1017,7 @@ async fn type_secret_types_nothing_it_may_not() {
 /// control character isn't typed; the keys never show in a `Debug`.
 #[tokio::test]
 async fn type_secret_shifts_on_rdp_as_type_does() {
-    let typed = Typed::of("otp", "aB!é".as_bytes(), true).unwrap();
+    let typed = Typed::of("otp", "aB!é".as_bytes(), Keys::Rdp).unwrap();
     assert_eq!(format!("{typed:?}"), "Typed(4)");
     let p = played(true);
     let args = desktop::act_request(
@@ -1041,6 +1041,7 @@ async fn type_secret_shifts_on_rdp_as_type_does() {
             &stop,
             Duration::ZERO,
             &[],
+            (&[], &[]),
             None,
             Some(&typed),
             &plan.shown,
@@ -1070,7 +1071,7 @@ async fn type_secret_shifts_on_rdp_as_type_does() {
             Got::K(0xe9, false),
         ]
     );
-    let e = Typed::of("otp", b"a\tb", false).unwrap_err();
+    let e = Typed::of("otp", b"a\tb", Keys::Vnc).unwrap_err();
     assert_eq!(
         e.message,
         "the secret otp holds a character type_secret can't type"

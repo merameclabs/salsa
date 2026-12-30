@@ -486,7 +486,26 @@ class Client(unittest.TestCase):
         self.assertEqual([a["value"] for a in FakeDriver.calls[-2][2]["actions"][0]["actions"]], ["+", "+"])
 
 
+def form_ids(source: str) -> set[str]:
+    """The test ids of the forms a page of the app makes with admin/form.tsx: `useForm('ID', …)`'s
+    fields are ID-NAME for each `form.field('NAME', …)` and `form.select('NAME', …)`, its dialog
+    ID-dialog, and its submit the `buttons` head (else ID) with -save or -submit."""
+    ids = re.findall(r"useForm\(\s*'([a-z0-9-]+)'", source)
+    names = re.findall(r"form\.(?:field|select)\(\s*'([a-z0-9-]+)'", source)
+    if "<FormDialog" in source:
+        names.append("dialog")
+    heads = re.findall(r'buttons="([a-z0-9-]+)"', source) or ids
+    send = "save" if 'send="save"' in source else "submit"
+    return {f"{i}-{n}" for i in ids for n in names} | {f"{h}-{send}" for h in heads if ids}
+
+
 class TheApp(unittest.TestCase):
+    def test_a_form_s_test_ids_are_its_fields_alone(self):
+        page = """const form = useForm('app-x-edit', { key: '' });
+            <FormDialog form={form} buttons="app-x" send="save">{form.field('key', t('x.key'))}"""
+        self.assertEqual(form_ids(page), {"app-x-edit-key", "app-x-edit-dialog", "app-x-save"})
+        self.assertEqual(form_ids("form.field('key', 'Key')"), set())
+
     def test_every_test_id_the_walk_uses_is_in_the_app(self):
         source = (HERE / "walk").read_text()
         # tid("…"), and tid('…') inside an f-string.
@@ -496,9 +515,10 @@ class TheApp(unittest.TestCase):
         self.assertIn("salsa-target-", prefixes)
         self.assertGreater(len(ids), 30)
         # The app's own, and @salsa/elements' (its lists are <salsa-targets>, <salsa-recordings>).
-        app = "\n".join(p.read_text() for d in ("web/app/src", "web/packages/elements/src")
-                        for p in (ROOT / d).rglob("*.ts*") if not p.name.endswith(".test.ts"))
-        quoted = set(re.findall(r"""['"`]([a-z][a-z0-9-]*)['"`]""", app))
+        files = [p.read_text() for d in ("web/app/src", "web/packages/elements/src")
+                 for p in (ROOT / d).rglob("*.ts*") if not p.name.endswith(".test.ts")]
+        app = "\n".join(files)
+        quoted = set(re.findall(r"""['"`]([a-z][a-z0-9-]*)['"`]""", app)) | {i for f in files for i in form_ids(f)}
         built = set(re.findall(r"`([a-z][a-z0-9-]*-)\$\{", app))
         # An id is there whole and quoted, or the app builds it: `app-agents-nav-${id}` makes
         # app-agents-nav-providers. The start is two parts or more: `app-${x}` would make any id.

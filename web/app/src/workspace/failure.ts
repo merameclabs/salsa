@@ -73,6 +73,7 @@ export const FAILURES: readonly string[] = [
   // A `Closed` reason.
   'adapter_failed',
   'target_closed',
+  'signed_in_elsewhere',
   'display_failed',
   'display_lost',
   'revoked',
@@ -123,8 +124,9 @@ export function isProxmox(why: string | null): why is Proxmox {
 }
 
 /** Why a target failed as it did, when its failure names it: why it is unsupported, that it
- * waits for an admin (`waiting`), its redirect's or its Proxmox console's. */
-export type Why = Unsupported | 'waiting' | Redirect | Proxmox;
+ * waits for an admin (`waiting`) or its Salsa client isn't connected (`offline`), its redirect's or
+ * its Proxmox console's. */
+export type Why = Unsupported | 'waiting' | 'offline' | Redirect | Proxmox;
 
 /** The failure's why, from its `salsa-error`'s fields (@salsa/client keeps each only with the code
  * it is said with): its redirect's or its Proxmox console's, else why its target is unsupported or
@@ -133,7 +135,7 @@ export function whyIn(detail: {
   readonly redirect?: Redirect;
   readonly proxmox?: Proxmox;
   readonly unsupported?: Unsupported;
-  readonly unreachable?: 'waiting';
+  readonly unreachable?: 'waiting' | 'offline';
 }): Why | null {
   return detail.redirect ?? detail.proxmox ?? detail.unsupported ?? detail.unreachable ?? null;
 }
@@ -141,18 +143,18 @@ export function whyIn(detail: {
 /** The words for a session's failure `code`, an admin's (`admin`) or anyone else's; an admin's
  * name the certificate the target `presented`, when it is known, for them to pin; a
  * `target_unsupported`'s say `why` the target is unsupported, when that is known, not what a
- * sign-in needs; a `target_unreachable`'s that it waits for an admin, not a dial's causes; and a
+ * sign-in needs; a `target_unreachable`'s that it waits for an admin or its client is offline, not a dial's causes; and a
  * Proxmox console's say what Proxmox refused, not what a dial or a sign-in does. */
 export function failureText(code: string, admin: boolean, presented: string | null = null, why: Why | null = null): string {
   // A Proxmox console's why is its own words, whatever its code.
   const proxmox = isProxmox(why);
   // A redirect's why is its own words, whatever its code: never the target's (the broker's).
-  const redirect = why !== null && !proxmox && why !== 'legacy' && why !== 'drawing' && why !== 'waiting';
+  const redirect = why !== null && !proxmox && why !== 'legacy' && why !== 'drawing' && why !== 'waiting' && why !== 'offline';
   const named = redirect
     ? `redirect.${why}`
     : proxmox
       ? why
-      : (code === 'target_unsupported' && (why === 'legacy' || why === 'drawing')) || (code === 'target_unreachable' && why === 'waiting')
+      : (code === 'target_unsupported' && (why === 'legacy' || why === 'drawing')) || (code === 'target_unreachable' && (why === 'waiting' || why === 'offline'))
         ? `${code}.${why}`
         : code;
   const words = Object.hasOwn(SAME_AS, named) ? (SAME_AS[named] as string) : named;

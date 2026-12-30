@@ -82,6 +82,18 @@ pub(crate) struct Drawn {
 /// The played screen's size, and its grid's tiles.
 pub(crate) const SCREEN: (u16, u16) = (1920, 1080);
 
+/// A picture's cells, each as light as its tile's hash says: of the hashes 0 to 8, none looks like
+/// another.
+pub(crate) fn cells_of_tiles(tiles: &[u64], (w, h): (u16, u16)) -> Vec<u16> {
+    let side = salsa_ipc::frame::CELL;
+    let grid = TileSet::empty((w, h));
+    (0..h.div_ceil(side))
+        .flat_map(|y| (0..w.div_ceil(side)).map(move |x| (x * side, y * side)))
+        .filter_map(|at| tiles.get(grid.tile_at(at)?))
+        .map(|&hash| u16::from_be_bytes([(hash as u8).wrapping_mul(85); 2]))
+        .collect()
+}
+
 pub(crate) fn tile_count() -> usize {
     let (c, r) = grid(SCREEN.0, SCREEN.1);
     c * r
@@ -280,6 +292,7 @@ async fn play(
                     request.box_width.into(),
                     request.box_height.into(),
                 );
+                let tiles = hashes.lock().unwrap().clone();
                 let _ = reply.send(Observation {
                     id: request.id,
                     frame,
@@ -301,7 +314,8 @@ async fn play(
                         }
                     }),
                     omitted: unchanged.then_some(salsa_ipc::frame::Omitted::Unchanged),
-                    tiles: hashes.lock().unwrap().clone(),
+                    cells: cells_of_tiles(&tiles, size),
+                    tiles,
                     inks: if unchanged {
                         Vec::new()
                     } else {

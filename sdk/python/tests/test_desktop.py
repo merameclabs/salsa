@@ -47,6 +47,7 @@ def test_mcp_requests_carry_the_protocol_headers_and_meta(
         meta = msg["params"]["_meta"]
         assert meta == {
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "salsa/structuredContent": True,  # else a result has its text and picture alone
             "io.modelcontextprotocol/clientCapabilities": {},
             "io.modelcontextprotocol/clientInfo": {
                 "name": "salsa-sdk-python",
@@ -61,6 +62,16 @@ def test_mcp_requests_carry_the_protocol_headers_and_meta(
     assert "mcp-name" not in listed.headers
     ids = [json.loads(r.content)["id"] for r in reqs]
     assert len(set(ids)) == 3
+
+
+def test_an_fs_read_asks_for_the_whole_file(agent_file: Path, fake: FakeSalsa) -> None:
+    fake.tools["fs_read"] = lambda a: {"content": "x", "truncated": False}
+    s = fake.salsa(agent_file)
+    s.mcp.call("fs_read", {"handle": H, "path": "/x"})
+    s.mcp.call("fs_read", {"handle": H, "path": "/x", "limit": 7})
+    # As Salsa sent it: a model's own call, with a model's default.
+    s.mcp.call_raw("fs_read", {"handle": H, "path": "/x"})
+    assert [a.get("limit") for a in fake.tool_calls("fs_read")] == [1_048_576, 7, None]
 
 
 def test_acts_carry_the_step_and_call_id(agent_file: Path, fake: FakeSalsa) -> None:

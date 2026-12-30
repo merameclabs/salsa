@@ -78,9 +78,9 @@ export interface ErrorDetail {
   /** Why a `target_unsupported`'s target is, when the server said: `legacy` or `drawing`
    * (`SessionState.unsupported`; the message ends with it in words). */
   readonly unsupported?: 'legacy' | 'drawing';
-  /** Why a `target_unreachable`'s target is, when the server said: `waiting`
+  /** Why a `target_unreachable`'s target is, when the server said: `waiting` or `offline`
    * (`SessionState.unreachable`; the message ends with it in words). */
-  readonly unreachable?: 'waiting';
+  readonly unreachable?: 'waiting' | 'offline';
   /** Why an RDS broker's redirect wasn't followed, when the server said (`SessionState.redirect`). */
   readonly redirect?: Redirect;
   /** Why a Proxmox console didn't open, when the server said (`SessionState.proxmox`). */
@@ -188,6 +188,7 @@ const MESSAGES: Record<string, string> = {
   forbidden: 'The ticket source refused this target',
   not_found: 'There is no such target, or it may not be used',
   adapter_failed: 'The connection to the target failed',
+  signed_in_elsewhere: "The session was ended: the target's account signed in from somewhere else",
   display_failed: "The target's display failed",
   revoked: 'The session was ended: your access was revoked',
   access_revoked: 'The session was ended: access to its target was revoked',
@@ -223,14 +224,15 @@ const UNSUPPORTED: Record<string, string> = {
 
 /** What `code` says; for a `certificate_mismatch`, the certificate the target presented (`detail`:
  * its SHA-256, which its connection's certificate pin would be); for a `target_unsupported`, why
- * (`detail`: `legacy` or `drawing`); and for a `target_unreachable`, why (`detail`: `waiting`). An RDS
- * broker's redirect's word, and a Proxmox console's, say nothing more here: the `error` event
+ * (`detail`: `legacy` or `drawing`); and for a `target_unreachable`, why (`detail`: `waiting` or
+ * `offline`). An RDS broker's redirect's word, and a Proxmox console's, say nothing more here: the `error` event
  * carries them (`redirect`, `proxmox`). Without the words (`WORDS`), the code alone. */
 export function messageFor(code: string, detail?: string): string {
   if (!WORDS) return code;
   const said = MESSAGES[code] ?? `The session failed: ${code}`;
   if (detail === undefined) return said;
   if (code === 'target_unreachable') {
+    if (detail === 'offline') return `${said}: its Salsa client isn't connected`;
     return detail === 'waiting' ? `${said}: it waits for an administrator to admit it` : said;
   }
   if (code === 'target_unsupported') {

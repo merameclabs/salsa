@@ -155,7 +155,8 @@ test('one task on an SSH target and a desktop: the agent moves between them, the
   for (const target of [ssh, vnc]) {
     const link = sessionLine(done, target).getByTestId('app-runs-run-session-recording');
     await expect(link).toHaveAccessibleName(`Recording of ${target}`);
-    await expect(link).toHaveAttribute('href', /\/app\/recordings\/s-[0-9a-f]+$/);
+    // With the run, whose steps the page shows beside it.
+    await expect(link).toHaveAttribute('href', /\/app\/recordings\/s-[0-9a-f]+\?run=ru-[0-9a-f]+$/);
   }
   // The desktop's recording opens.
   await sessionLine(done, vnc).getByTestId('app-runs-run-session-recording').click();

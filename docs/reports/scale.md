@@ -311,6 +311,70 @@ a time), when 1,000 idle links add more
 than 20 store calls a minute, when they cost more than 2% of a CPU, when the storm takes over 90 s
 to settle or a person's request during it over 5 s.
 
+## Agent runs on one small server
+
+How many agent runs one small server carries, and what gives way first, measured on 29 December
+2026. Salsa ran from its release tarball as the operator's guide's systemd service on an AWS
+`c7i.large` (2 vCPU of amd64, 3.8 GB, a 30 GB gp3 disk, Ubuntu 24.04), alone. The computers, the
+model and the browsers were on an `m7i.2xlarge` beside it: TigerVNC desktops of 1280x800 with a
+terminal, one sshd, and a scripted model that takes 5 s for each step and nothing to think. A step
+is a command, or a click or typing and the picture after it. "Late" is how much later than the
+script's 5 s a step's request reached the model: Salsa's part and the computer's. Memory is
+PSS, all of Salsa's processes together.
+
+| Runs | People | CPU of the machine | Memory | File descriptors | A step late, p50 / p95 / most | Recordings and store |
+|---|---|---|---|---|---|---|
+| 1 ssh | 1 | 0% | 68 MB | 105 | 44 / 51 / 51 ms | 9 MB/h |
+| 5 ssh | 1 | 1% | 101 MB | 252 | 44 / 49 / 60 ms | 98 MB/h |
+| 10 ssh | 1 | 1% | 140 MB | 422 | 43 / 48 / 58 ms | 186 MB/h |
+| 16 ssh | 1 | 3% | 186 MB | 628 | 50 / 65 / 81 ms | 293 MB/h |
+| 40 ssh | 3 | 15% | 389 MB | 1,449 | 49 / 60 / 80 ms | 671 MB/h |
+| 1 desktop | 1 | 1% | 203 MB | 143 | 62 / 681 / 681 ms | 143 MB/h |
+| 5 desktops | 1 | 4% | 375 MB | 373 | 61 / 673 / 678 ms | 720 MB/h |
+| 10 desktops | 1 | 7% | 572 MB | 656 | 648 / 676 / 690 ms | 1.4 GB/h |
+| 14 desktops | 1 | 11% | 745 MB | 885 | 66 / 678 / 852 ms | 2.0 GB/h |
+| 20 desktops | 3 | 16% | 1,156 MB | 1,238 | 134 / 684 / 849 ms | 2.9 GB/h |
+| 40 desktops | 3 | 32% | 1,859 MB | 2,378 | 240 / 719 / 1,368 ms | 5.7 GB/h |
+
+Each row is one run of 90 s to 4 minutes, and one person's rows (up to 16) were taken on a server
+just started, three people's on one that kept 500 ended runs in memory, about 0.2 GB of it. A
+desktop's step is late by about 60 ms for a click and 650 ms for typing with Return, so its p50 is
+one or the other as the two fall. At 1, 5 and 10 runs a person took a desktop over in 5 to 10 ms
+and handed it back in 4 to 12, and the Runs page showed in 0.1 s.
+
+**What gave way first** was never the machine:
+
+- One person's 17th run is refused (`you have 16 runs going, the most at once`), now a setting,
+  `[limits] runs`.
+- The desktop past `[budget] desktops` (14 on this machine by default). Its run failed for good;
+  now it waits for a place and its row says what for.
+- **The computer the agents work on.** Each command started a process there for each job it
+  keeps, a day's: at 2,700 kept jobs, 20 runs' steps were 1.1 s late at p50 and 40 runs' 2.5 s,
+  35 s at worst, with a load of 996 on the 8-CPU host. It looks once a minute now and starts none.
+- **The disk.** Full, it stopped new sessions and left those under way unrecorded, and nothing
+  told the admin; once there was room, it recovered with no restart, and the audit log verified.
+  Operations and the log now warn before.
+
+**An hour at a steady 30 runs** (15 on ssh, 15 on desktops, three people with the app open; each
+run ends at its 50 turns and another starts, 465 in all): file descriptors 1,448 to 1,456;
+recordings 1.0 to 3.4 GB; the store 102 to 247 MB, 150 MB an hour, and nothing removes ended runs
+from it; the edge's memory 277 to 537 MB, for it keeps the newest 500 runs with their events.
+Driven past that on the 8-CPU machine (1,100 ssh runs of 48 commands, 40 at once, one server in
+`--dev`), it was 31 MB at the start, 390 MB at 500 ended runs, 421 at 700, 441 at 1,000 and 449 at
+1,100: about 50 MB for each 100 runs until then, 8 to 16 after. What grows after the first 500 is
+not what the server keeps but free memory in the allocator's hands, as a count of both showed on
+2026-12-29 (2,005 ssh runs of 16 steps, 16 at once, on SQLite, on a 7-CPU arm64 machine with other
+work on it, load 10 to 23): from about 700 runs to 2,005, what is in use stayed between 105 and
+112 MB, 4 MB more at the end than at the start of that, while the free part went from 38 to 68 MB.
+So no leak was found, but one of up to about 3 MB for each 1,000 runs can't be excluded. Of that store's 585 MB, 324 were the
+runs' events (nearly all of it what commands answered), 221 the runs' rows (each run's saved
+conversation, then kept after its end and now dropped at it) and 33 the audit log. The edge's CPU grew from 20% to 34% of one CPU, reading
+each person's newest ended runs again at every change of any; with that mended, half an hour of the
+same took 17 to 20% from its start to its end.
+
+**Not measured:** RDP, larger or busier screens, people watching many desktops, a real model's
+pace, more than one hour, and arm64.
+
 ## The cluster in the lab
 
 The cluster on real machines, on AWS: three nodes of the

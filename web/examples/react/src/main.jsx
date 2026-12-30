@@ -340,13 +340,21 @@ function Agent({ targets, log }) {
     if (r !== null) backend(`/api/runs/${encodeURIComponent(r.id)}/stop`, {}).catch(log('stop-refused'));
   }
   function decide(decision) {
-    const r = current.current;
-    if (r === null || r.waiting === null) return;
-    setDecided(r.waiting);
-    backend(`/api/runs/${encodeURIComponent(r.id)}/confirmations/${encodeURIComponent(r.waiting)}`, { decision }).catch(log(`${decision}-refused`));
+    // The action shown, whatever waits by now.
+    const { id, waiting } = run;
+    setDecided(waiting);
+    backend(`/api/runs/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(waiting)}`, { decision }).catch(log(`${decision}-refused`));
   }
   const held = run !== null && run.state === 'waiting' && run.waiting !== null && run.waiting !== decided;
-  const confirmation = steps.findLast((e) => e.kind === 'confirmation');
+  // All that the held action does, before it can be confirmed: the run's event may leave out what a
+  // file gets, an environment or the rest of a long command (its `cut`).
+  const [whole, setWhole] = useState({ approval: null, text: '' });
+  const waits = held ? run.waiting : null;
+  useEffect(() => {
+    if (waits === null) return;
+    backend(`/api/runs/${encodeURIComponent(run.id)}/confirmations/${encodeURIComponent(waits)}`).then(({ text }) => setWhole({ approval: waits, text }), log('held-refused'));
+  }, [waits]);
+  const read = whole.approval === waits;
 
   return (
     <section className="host-section">
@@ -385,8 +393,8 @@ function Agent({ targets, log }) {
       </form>
       {held && (
         <p className="host-bar" data-testid="host-agent-held">
-          <span data-testid="host-agent-held-text">{confirmation?.text ?? ''}</span>
-          <button type="button" data-testid="host-agent-confirm" onClick={() => decide('confirm')}>
+          <span data-testid="host-agent-held-text">{read ? whole.text : ''}</span>
+          <button type="button" data-testid="host-agent-confirm" disabled={!read} onClick={() => decide('confirm')}>
             Confirm
           </button>
           <button type="button" data-testid="host-agent-decline" onClick={() => decide('decline')}>

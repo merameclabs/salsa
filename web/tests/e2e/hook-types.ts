@@ -110,6 +110,8 @@ export interface SalsaTestHook {
   dropAudioDatagrams(n: number): void;
   /** A surface pixel's centre, in page CSS px (for `page.mouse`). */
   desktopPoint(x: number, y: number): { x: number; y: number };
+  /** A new epoch's surface, as the display worker tells it, before any picture of it. */
+  desktopSurface(width: number, height: number): void;
   /** The desktop size the page's last open asked for (`Open.size`): an rdp target's;
    * null for any other target, and before an open. */
   desktopRequested(): [number, number] | null;

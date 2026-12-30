@@ -209,7 +209,7 @@ test('an admin makes, renames, moves and removes a folder in Connections, puts a
     await expect(frank.getByTestId('app-admin-folder-remove-cancel')).toBeFocused();
     await frank.getByTestId('app-admin-folder-remove-confirm').click();
     await expect(frank.getByTestId('app-admin-folder-remove-holds')).toHaveText(
-      `${folder} holds 1 connection and 0 folders, in it and in its folders. Removing it removes its folders too, and puts its connections in ${wing}.`,
+      `${folder} holds 1 connection and 0 folders. Removing it removes its folders too, and puts its connections in ${wing}.`,
     );
     await expect(frank.getByTestId('app-admin-folder-remove-confirm')).toHaveText('Remove it and its folders');
     expect(await axeViolations(frank)).toEqual([]);

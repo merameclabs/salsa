@@ -489,11 +489,13 @@ fn ipc_reader(
             // Every viewer gets V: the frame queue's backpressure reaches the source through the
             // acks, and the rects path's viewer messages never come. A full link is a vnc
             // session's to hear of: an rdp host hears of the link through its autodetect, and
-            // Tight's JPEG is VNC's.
+            // Tight's JPEG is VNC's, and so is the floor on requests (its own is on its acks).
             Ok(Some(
                 ToAdapter::ViewerBackpressure { .. }
                 | ToAdapter::LinkFull { .. }
                 | ToAdapter::Jpeg { .. }
+                | ToAdapter::Paced { .. }
+                | ToAdapter::Alive { .. }
                 | ToAdapter::AddViewer { .. }
                 | ToAdapter::Resume { .. }
                 | ToAdapter::RemoveViewer { .. },
@@ -779,6 +781,7 @@ async fn session(
     });
     serve.epoch_by_arc = reconnect;
     serve.agent = agent;
+    serve.controls = serve.controls.for_agent(agent);
     // A person's session wants what it opened at; an agent's has no channel.
     if session_display_control(agent) {
         let scale = scale.unwrap_or(disp::DEFAULT_SCALE);
@@ -1270,8 +1273,14 @@ impl<'a> Serve<'a> {
         if framed.logged_on {
             let _ = self.emit.out.send(FromAdapter::Logon { complete: true });
         }
-        if let (Some(arc), Some(cookie)) = (&mut self.arc, framed.cookie) {
-            arc.cookie(cookie);
+        if let Some(cookie) = framed.cookie {
+            let _ = self.emit.out.send(FromAdapter::Desk {
+                logon: cookie.logon_id,
+                keyboard: self.emit.stats.keyboard.unwrap_or(KeyboardLayout::Us),
+            });
+            if let Some(arc) = &mut self.arc {
+                arc.cookie(cookie);
+            }
         }
         // What the clipboard channel heard in this PDU, and one too large to read.
         let now = Instant::now();

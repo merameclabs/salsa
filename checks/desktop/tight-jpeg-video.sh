@@ -15,8 +15,11 @@ source "$REPO_ROOT/checks/33-gfx-passthrough-wasm-codecs-and/lib.sh"
 source "$REPO_ROOT/checks/34-gfx-acks-resume-and-the/lib.sh"
 trap cleanup33 EXIT
 
-HOLD_S=80
+LAN_S=20
 PLAY_S=70
+# The probe holds until the check has seen PLAY_S of the video ($W/P.end); this long at most, with
+# time for LAN_S, PLAY_S and slow looks. A hold that ended by itself first read as a dead adapter.
+HOLD_S=$((LAN_S + PLAY_S + 60))
 
 vnc_start T --server tigervnc
 env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u XAUTHORITY DISPLAY="$T_DISPLAY" SDL_VIDEODRIVER=x11 \
@@ -29,12 +32,12 @@ alive "$!" || fail "ffplay didn't start on testenv T"
 vnc_toml tiger "$T_PORT" >"$W/salsa.toml"
 salsa_start --config "$W/salsa.toml"
 
-pt_hold P tiger $((HOLD_S * 1000)) --video-received --attend 900,700,100
+pt_hold P tiger $((HOLD_S * 1000)) --video-received --attend 900,700,100 --end-file "$W/P.end"
 on_lan() {
   stats_at p0 "$P_SID" && jq_at "$W/p0.json" '.video.viewers.passthrough == 1 and .video.jpeg == true
     and .tight.jpeg_asked == true and .tight.jpeg >= 1'
 }
-wait_for 20 on_lan || fail "the opener didn't come to passthrough taking JPEG of the video: $(jq -c '{tight,
+wait_for $LAN_S on_lan || fail "the opener didn't come to passthrough taking JPEG of the video: $(jq -c '{tight,
   video: (.video | {viewers, jpeg, epochs, degraded})}' "$W/p0.json")"
 
 # Every 5 s for PLAY_S: the session's adapter alive, JPEG still asked for and still coming.
@@ -50,7 +53,8 @@ while (($(mono_ms) - t0 < PLAY_S * 1000)); do
   last=$(jq -r .tight.jpeg "$W/p1.json")
 done
 
-probe_done P $((HOLD_S - PLAY_S + 20)) || fail "the probe didn't end"
+touch "$W/P.end"
+probe_done P 30 || fail "the probe didn't end"
 jq_at "$W/P.json" '.error == null and .egresses == ["v", "rects"] and .received >= 1' ||
   fail "the probe: $(jq -c '{error, egresses, received, presented}' "$W/P.json")"
 echo "Tight's JPEG through ${PLAY_S} s of video on TigerVNC: the passthrough primary's session stayed up, ${last} JPEG rects taken"

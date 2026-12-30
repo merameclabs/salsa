@@ -18,6 +18,7 @@ import type {
 import type {
   AgentEvent,
   AgentMessages,
+  AgentMoment,
   AgentRun,
   AgentSource,
   AgentWatch,
@@ -94,6 +95,8 @@ declare module 'preact' {
         source?: AgentSource | null;
         link?: ((watch: AgentWatch) => string) | null;
         takeOver?: ((watch: AgentWatch) => void) | null;
+        moment?: ((event: AgentEvent) => AgentMoment | null) | null;
+        run?: string;
         messages?: Partial<AgentMessages>;
         'onsalsa-run'?: (event: CustomEvent<{ readonly run: AgentRun | null }>) => void;
         'onsalsa-events'?: (event: CustomEvent<{ readonly run: AgentRun; readonly events: readonly AgentEvent[] }>) => void;

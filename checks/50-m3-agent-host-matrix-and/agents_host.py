@@ -102,7 +102,7 @@ class Host:
         out = {"label": label, "tool": tool, "args": args, "sent": time.monotonic() * 1000,
                "wall_sent": time.time()}  # wall clock: hosts.sh's kill_wall is ordered against it
         try:
-            r = await self.server.call_tool(tool, args)
+            r = await self.server.call_tool(tool, args, {"salsa/structuredContent": True})
             self.last = r
             # mcp 2.x names them in snake case; 1.x in camel case.
             out["is_error"] = bool(field(r, "is_error", "isError"))

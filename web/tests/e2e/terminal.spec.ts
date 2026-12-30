@@ -62,9 +62,10 @@ test('resizes the remote pty', async ({ page }) => {
   await typeLine(page, 'stty size');
   await expect.poll(() => screenText(page)).toMatch(new RegExp(`^${before.rows} ${before.cols}$`, 'm'));
 
-  // A shell that prints the PTY's size when the resize reaches it (SIGWINCH), then exits.
-  await typeLine(page, "clear; bash -c 'trap \"stty size; exit\" WINCH; while :; do sleep 0.05; done'");
-  await expect.poll(() => screenText(page)).toContain('while :');
+  // A shell that prints the PTY's size when the resize reaches it (SIGWINCH), then exits. It says
+  // when it waits for that: the line typed is no sign of it, and is cleared as it starts.
+  await typeLine(page, "clear; bash -c 'trap \"stty size; exit\" WINCH; echo waiting; while :; do sleep 0.05; done'");
+  await expect.poll(() => screenText(page)).toMatch(/^waiting$/m);
   await page.setViewportSize({ width: 700, height: 450 });
   await expect.poll(async () => (await hookOf(page).terminalSize()).cols).toBeLessThan(before.cols);
   const after = await hookOf(page).terminalSize();

@@ -370,6 +370,9 @@ pub enum CloseReason {
     AdapterFailed,
     /// The target ended the session without an exit status.
     TargetClosed,
+    /// An RDP host ended the session because its account signed in from somewhere else: Windows
+    /// gives an account one desktop at a time.
+    SignedInElsewhere,
     /// The session's recording fell too far behind under `recording: fail_closed`.
     RecordingFailed,
     /// A desktop session's `salsa frame` or `salsa encode` died or broke.
@@ -402,6 +405,7 @@ impl CloseReason {
             Self::ClientClosed => "client_closed",
             Self::AdapterFailed => "adapter_failed",
             Self::TargetClosed => "target_closed",
+            Self::SignedInElsewhere => "signed_in_elsewhere",
             Self::RecordingFailed => "recording_failed",
             Self::DisplayFailed => "display_failed",
             Self::DisplayLost => "display_lost",
@@ -421,6 +425,7 @@ impl CloseReason {
             "client_closed" => Some(Self::ClientClosed),
             "adapter_failed" => Some(Self::AdapterFailed),
             "target_closed" => Some(Self::TargetClosed),
+            "signed_in_elsewhere" => Some(Self::SignedInElsewhere),
             "recording_failed" => Some(Self::RecordingFailed),
             "display_failed" => Some(Self::DisplayFailed),
             "display_lost" => Some(Self::DisplayLost),

@@ -195,7 +195,7 @@ class ChromiumConfig(unittest.TestCase):
         self.assertNotIn("default_directory", self.config["preferences"]["download"])
 
     def test_the_yardstick_spec_reads_the_same_file_and_keeps_no_copy(self):
-        spec = (HERE.parents[1] / "web/tests/e2e/app-yardstick.spec.ts").read_text()
+        spec = (HERE.parents[1] / "web/tests/e2e/yardstick-helpers.ts").read_text()
         self.assertIn("tools/harness/desktop-chromium.json", spec)
         for copy in ("'FONTCONFIG_FILE'", "'--password-store=basic'", "password_manager_enabled"):
             self.assertNotIn(copy, spec)

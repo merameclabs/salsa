@@ -1,0 +1,105 @@
+#!/bin/sh
+# own-machine DIR HOME [--out PORT]... [--in PORT FILE]... [--display :N] [--see PATH AT]... CMD...: runs CMD where a real model may look around.
+#
+# CMD sees a machine of the desktop's (or the host's) person, alice, and nothing of whoever runs the
+# harness: her /home/alice is HOME, her /tmp is empty but for the display's socket, her /etc is made
+# here, no process but her own runs, and of this machine's files there are its programs alone, read
+# only: /usr, and of /nix/store what CMD and the PATH need, since the rest of a store holds its
+# owner's settings too. What isn't listed below isn't there, so a new folder of this machine's is
+# never seen by accident. The network is its own too (own-network): a 127.0.0.1 with nothing on it but
+# what CMD serves and this machine's ports that --out names, and no way to anywhere else. --in lets
+# this machine in, to CMD's PORT, by the port written to FILE.
+#
+# DIR is an empty folder for the mounts; --see shows PATH (read only) at AT, a path under /tmp.
+# Of the environment CMD has the display, the fonts, the zone and the PATH's folders that are there: a
+# shell reads its parents' in /proc, and this machine's holds keys. Needs user namespaces,
+# util-linux, iproute2 and python3, no privilege.
+set -eu
+[ $# -ge 3 ] || { sed -n '2,18p' "$0" >&2; exit 2; }
+if [ "${OWN_MACHINE:-}" != inside ]; then
+  own_store=$({ printf '%s\n' "$PATH:${LD_LIBRARY_PATH:-}:${XDG_DATA_DIRS:-}" "${FONTCONFIG_FILE:-}" "${LOCALE_ARCHIVE:-}" "$@" | tr ':' '\n'
+    find /usr/bin /usr/lib /usr/share -maxdepth 1 -type l -printf '%l\n'; } |
+    sed -n 's|^\(/nix/store/[^/]*\).*|\1|p' | sort -u)
+  # shellcheck disable=SC2086 # a list of paths
+  [ -z "$own_store" ] || own_store=$(nix-store --query --requisites $own_store | sort -u)
+  root=$1 home=$2; shift 2
+  # own-network's options go first, then this script again, inside: the list is turned round once.
+  rest=$#
+  while :; do
+    case "${1:-}" in
+      --out) n=2 ;;
+      --in) n=3 ;;
+      *) break ;;
+    esac
+    [ "$rest" -gt "$n" ] || { echo "own-machine: $1 lacks its words, or there is no CMD" >&2; exit 2; }
+    rest=$((rest - n))
+    while [ "$n" -gt 0 ]; do set -- "$@" "$1"; shift; n=$((n - 1)); done
+  done
+  set -- "$@" unshare --user --map-root-user --mount --uts --pid --fork --forward-signals --kill-child --mount-proc "$0" "$root" "$home"
+  while [ "$rest" -gt 0 ]; do set -- "$@" "$1"; shift; rest=$((rest - 1)); done
+  exec env OWN_NEEDS="$own_store" OWN_MACHINE=inside OWN_UID="$(id -u)" OWN_GID="$(id -g)" "$(dirname "$0")/own-network" "$@"
+fi
+root=$1 home=$2; shift 2
+mount -t tmpfs -o mode=755 own-machine "$root"
+cd "$root"
+mkdir -p dev etc home/alice proc tmp/.X11-unix usr nix/store var/tmp run root old
+chmod 1777 tmp var/tmp
+# Its own terminals too: this machine's belong to the same user, whom alice is outside.
+mkdir dev/pts dev/shm
+mount -t devpts -o newinstance,ptmxmode=0666,mode=620 none dev/pts
+ln -s pts/ptmx dev/ptmx
+ln -s /proc/self/fd dev/fd
+for n in 0 1 2; do ln -s "/proc/self/fd/$n" "dev/$(echo stdin stdout stderr | cut -d' ' -f$((n + 1)))"; done
+for d in null zero full random urandom tty; do : > "dev/$d"; mount --bind "/dev/$d" "dev/$d"; done
+chmod 1777 dev/shm
+mount --rbind /proc proc
+mount --bind "$home" home/alice
+mount --rbind /usr usr
+mount -o remount,bind,ro usr
+for p in $OWN_NEEDS; do
+  if [ -d "$p" ]; then mkdir "$root$p"; else : > "$root$p"; fi
+  mount --rbind "$p" "$root$p"
+done
+for d in bin sbin lib lib32 lib64 libexec; do
+  if [ -L "/$d" ]; then ln -s "$(readlink "/$d")" "$d"
+  elif [ -d "/$d" ]; then mkdir "$d"; mount --rbind "/$d" "$d"; fi
+done
+printf 'root:x:0:0:root:/root:/bin/sh\nalice:x:%s:%s:Alice:/home/alice:/bin/sh\n' "$OWN_UID" "$OWN_GID" > etc/passwd
+printf 'root:x:0:\nalice:x:%s:\n' "$OWN_GID" > etc/group
+# A session bus asks for one: made here, new each time.
+tr -d - < proc/sys/kernel/random/uuid > etc/machine-id
+printf '127.0.0.1 localhost office\n::1 localhost\n' > etc/hosts
+printf 'passwd: files\ngroup: files\nhosts: files\n' > etc/nsswitch.conf
+[ ! -e /etc/ld.so.cache ] || cp -L /etc/ld.so.cache etc/
+[ ! -d /etc/fonts ] || cp -RL /etc/fonts etc/ 2>/dev/null || true
+python3 -I -c 'import socket; socket.sethostname("office")'
+unset DISPLAY
+if [ "${1:-}" = --display ]; then
+  export DISPLAY="$2"
+  socket=/tmp/.X11-unix/X${2#:}; shift 2
+  : > "$root$socket"; mount --bind "$socket" "$root$socket"
+fi
+while [ "${1:-}" = --see ]; do
+  if [ -d "$2" ]; then mkdir -p "$root$3"; else mkdir -p "$(dirname "$root$3")"; : > "$root$3"; fi
+  mount --bind "$2" "$root$3"; mount -o remount,bind,ro "$root$3"
+  shift 3
+done
+# The folders of a list that are there.
+there() {
+  printf '%s\n' "$1" | tr ':' '\n' | grep -E '^(/nix/store/|/usr/|/s?bin$)' | paste -sd: -
+}
+path=$(there "$PATH")
+XDG_DATA_DIRS=$(there "${XDG_DATA_DIRS:-}")
+pivot_root . old
+cd /
+umount -l old
+rmdir old
+cd /home/alice
+# Alice again, in a user namespace that has no say over the mounts above.
+uid=$OWN_UID gid=$OWN_GID
+for name in DISPLAY TZ LOCALE_ARCHIVE FONTCONFIG_FILE FONTCONFIG_PATH XDG_DATA_DIRS LD_LIBRARY_PATH; do
+  eval "value=\${$name:-}"
+  [ -z "$value" ] || set -- "$name=$value" "$@"
+done
+exec env -i PATH="$path" HOME=/home/alice USER=alice LOGNAME=alice SHELL=/bin/sh TMPDIR=/tmp LANG=C.UTF-8 \
+  unshare --user --map-user="$uid" --map-group="$gid" env "$@"

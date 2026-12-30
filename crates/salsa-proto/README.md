@@ -269,7 +269,7 @@ reports every message as `unknown_message_type`.
 | 6 | `Open` | client → server | 1 `target`: string, required · 2 `cols`: uint, optional at decode, 1–1000 · 3 `rows`: uint, optional at decode, 1–1000 · 4 `theme`: uints, optional · 5 `cell_px`: uints, optional · 6 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 7 `size`: uints, optional, exactly 2 · 8 `keyboard`: string, optional, a layout id · 9 `audio`: string, optional, `opus` or `aac` · 10 `scale`: uint, optional, 100–500 · 11 `pack`: string, optional, `zstd` (§6b, `Packed`) · 12 `video`: strings, optional, of `av1`, `vp9` and `h264` |
 | 7 | `Opened` | server → client | 1 `session_id`: string · 2 `channel`: uint, the main channel · 3 `viewer_id`: string (all required) |
 | 8 | `Close` | client → server | none |
-| 9 | `Closed` | server → client | 1 `reason`: string, required, one of `exit`, `client_closed`, `adapter_failed`, `target_closed`, `recording_failed`, `display_failed`, `display_lost`, `revoked`, `access_revoked` (the access sweep), `target_removed` (the access sweep), `ended_by_admin` (Live sessions and the audit log), `store_lost` (the outage model), `node_lost`, `error` · 2 `exit_status`: uint, optional · 3 `exit_signal`: string, optional |
+| 9 | `Closed` | server → client | 1 `reason`: string, required, one of `exit`, `client_closed`, `adapter_failed`, `target_closed`, `signed_in_elsewhere` (an RDP host's), `recording_failed`, `display_failed`, `display_lost`, `revoked`, `access_revoked` (the access sweep), `target_removed` (the access sweep), `ended_by_admin` (Live sessions and the audit log), `store_lost` (the outage model), `node_lost`, `error` · 2 `exit_status`: uint, optional · 3 `exit_signal`: string, optional |
 | 10 | `Join` | client → server | 1 `session_id`: string, required · 2 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 3 `audio`: string, optional, `opus` or `aac` · 4 `pack`: string, optional, `zstd` · 5 `video`: strings, optional, as `Open`'s |
 | 11 | `Joined` | server → client | 1 `session_id`: string · 2 `channel`: uint · 3 `viewer_id`: string · 4 `role`: string, `controller` or `viewer` (all required) |
 | 12 | `Resume` | client → server | 1 `session_id`: string · 2 `viewer_id`: string · 3 `last_seq`: uint, 0 if none (all three required) · 4 `egress`: string, optional, `v`, `rects`, `passthrough` or `stills` · 5 `display_seq`: uint, ≥ 1, optional (§7a) · 6 `audio`: string, optional, `opus` or `aac` · 7 `pack`: string, optional, `zstd` · 8 `video`: strings, optional, as `Open`'s |
@@ -1541,7 +1541,9 @@ Over WebTransport these codes ride the session's close (§3a).
 - **One session per connection** at a time: an `Open` while a session is open, or opening, gets
   `session_limit`.
 - **Ending:** the server sends `Closed{reason}` and the session's channels close. A desktop
-  session's reason is `client_closed`, `target_closed`, `adapter_failed`, `recording_failed`,
+  session's reason is `client_closed`, `target_closed`, `signed_in_elsewhere` (an RDP host ended it
+  because the same account signed in from somewhere else, by its Set Error Info
+  `ERRINFO_DISCONNECTED_BY_OTHERCONNECTION`), `adapter_failed`, `recording_failed`,
   `display_failed` (its `salsa frame` or `salsa encode` died or broke, and it couldn't
   be restarted: the server starts them again at the next `Epoch`
   and the session goes on, its V viewers getting a new `VideoConfig` and key frame, unless the

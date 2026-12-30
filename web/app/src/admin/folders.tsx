@@ -13,21 +13,18 @@
 //   connection's does.
 
 import type { AdminTargetGroup } from '@salsa/api';
-import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, notFound, signedOut } from '../api.ts';
-import { Button } from '../ds/button.tsx';
-import { ConfirmDialog, Dialog, useShown } from '../ds/dialog.tsx';
-import { Field } from '../ds/field.tsx';
-import { Form, type FormError } from '../ds/form.tsx';
+import { RowMenu } from '../agents/parts.tsx';
+import { api, fieldErrors, isCode, messageOf, notFound } from '../api.ts';
+import { ConfirmDialog, useShown } from '../ds/dialog.tsx';
 import { Icon } from '../ds/icon.tsx';
-import { ellipsis, folder as folderIcon } from '../ds/icons.ts';
-import { Menu } from '../ds/menu.tsx';
+import { folder as folderIcon } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { holdsOf, joined, nameOf, parentOf, pathOf, pathProblem } from '../folders.ts';
 import { t } from '../messages/index.ts';
 import { toFolder } from '../views/folders.tsx';
-import { User } from '../views/user.ts';
+import { FormDialog, useForm } from './form.tsx';
 import { splitList } from './schema-form.ts';
 
 /** What a folder's dialog does: make one in `parent`, or change `folder`. */
@@ -54,32 +51,14 @@ export function FolderDialog({ act, onDone, onCancel, returnFocus }: {
   /** Where the focus goes as it closes, if not back to its opener. */
   readonly returnFocus: () => HTMLElement | null;
 }) {
-  const { signedOut: onSignedOut } = useContext(User);
-  const field = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ readonly list: readonly FormError[]; readonly at: string | undefined; readonly seq: number }>({ list: [], at: undefined, seq: 0 });
-  // The last act shown, so that the closing dialog keeps its words.
-  const shown = useRef(act);
-  if (act !== null) shown.current = act;
-  const now = shown.current;
+  const now = useShown(act);
   const kind = now?.kind ?? 'new';
-  const id = 'app-admin-folder-field';
-
-  useLayoutEffect(() => {
-    setBusy(false);
-    setErrors((old) => ({ list: [], at: undefined, seq: old.seq }));
-    if (act === null) return;
-    setValue(act.kind === 'new' ? '' : act.kind === 'rename' ? act.folder.name : act.kind === 'move' ? (act.folder.parent ?? '') : act.folder.roles.join(' '));
-  }, [act]);
-
-  const label = t(`admin.folder.${kind}.field`);
-  const fail = (detail: string) => setErrors((old) => ({ list: [{ field: id, text: t('admin.form.error', { label, detail }) }], at: detail, seq: old.seq + 1 }));
+  const form = useForm('app-admin-folder', { field: now === null || now.kind === 'new' ? '' : now.kind === 'rename' ? now.folder.name : now.kind === 'move' ? (now.folder.parent ?? '') : now.folder.roles.join(' ') }, act);
+  const value = form.values.field;
+  const fail = (detail: string) => form.fail(['field', detail]);
 
   const refused = (e: unknown, path: string) => {
-    setBusy(false);
-    if (signedOut(e)) onSignedOut();
-    else if (isCode(e, 412, 'exists')) fail(t('admin.folder.exists', { path }));
+    if (isCode(e, 412, 'exists')) fail(t('admin.folder.exists', { path }));
     else if (isCode(e, 412)) fail(t('admin.folder.stale'));
     else if (notFound(e)) fail(t('admin.folder.gone', { path: now?.kind === 'new' ? path : (now?.folder.path ?? path) }));
     else fail(fieldErrors(e)[0]?.detail ?? messageOf(e));
@@ -88,7 +67,7 @@ export function FolderDialog({ act, onDone, onCancel, returnFocus }: {
   const save = () => {
     if (act === null) return;
     if (act.kind === 'roles') {
-      setBusy(true);
+      form.setBusy(true);
       const folder = act.folder;
       api.adminTargetGroupPut(folder.path, { roles: splitList(value) }, { ifMatch: folder.etag }).then(
         (saved) => onDone(t('admin.folder.roles.done', { path: saved.path, roles: saved.roles.length === 0 ? t('admin.roles.none') : saved.roles.join(', ') }), saved),
@@ -105,7 +84,7 @@ export function FolderDialog({ act, onDone, onCancel, returnFocus }: {
     const deep = pathProblem(path);
     if (deep !== null) return fail(t(deep));
     if (act.kind !== 'new' && path === act.folder.path) return onCancel();
-    setBusy(true);
+    form.setBusy(true);
     if (act.kind === 'new') {
       api.adminTargetGroupPut(path, { roles: [] }, { ifNoneMatch: '*' }).then(
         (made) => onDone(t('admin.folder.new.done', { path: made.path }), made),
@@ -127,33 +106,12 @@ export function FolderDialog({ act, onDone, onCancel, returnFocus }: {
         ? t('admin.folder.new.title', { where: where(now.parent) })
         : t(`admin.folder.${now.kind}.title`, { path: now.folder.path });
   return (
-    <Dialog id="app-admin-folder-dialog" open={act !== null} title={title} onClose={onCancel} initialFocus={field} returnFocus={returnFocus}>
-      <Form
-        id="app-admin-folder-form"
-        errors={errors.list}
-        errorsSeq={errors.seq}
-        onSubmit={save}
-        submit={t(`admin.folder.${kind}.save`)}
-        busy={busy}
-        submitTestId="app-admin-folder-save"
-        summaryTestId="app-admin-folder-errors"
-        actions={
-          <Button testId="app-admin-folder-cancel" onClick={onCancel}>
-            {t('admin.cancel')}
-          </Button>
-        }
-      >
-        <Field
-          id={id}
-          label={label}
-          value={value}
-          onInput={setValue}
-          description={t(`admin.folder.${kind}.text`, { where: where(now?.kind === 'new' ? now.parent : now?.kind === 'move' ? '' : (now?.folder.path ?? '')) })}
-          error={errors.at}
-          inputRef={field}
-        />
-      </Form>
-    </Dialog>
+    <FormDialog form={form} open={act !== null} title={title} onClose={onCancel} returnFocus={returnFocus} onSubmit={save} submit={t(`admin.folder.${kind}.save`)} send="save">
+      {form.field('field', t(`admin.folder.${kind}.field`), {
+        description: t(`admin.folder.${kind}.text`, { where: where(now?.kind === 'new' ? now.parent : now?.kind === 'move' ? '' : (now?.folder.path ?? '')) }),
+        first: true,
+      })}
+    </FormDialog>
   );
 }
 
@@ -168,7 +126,6 @@ export function FolderRemoveDialog({ folder, onDone, onCancel }: {
   readonly onDone: (path: string, result: RemoveResult) => void;
   readonly onCancel: () => void;
 }) {
-  const { signedOut: onSignedOut } = useContext(User);
   // What the server said it holds, at any depth: the next Remove removes it all the same.
   const [holds, setHolds] = useState<{ readonly targets: number; readonly groups: number } | null>(null);
   const path = useShown(folder)?.path ?? '';
@@ -187,8 +144,7 @@ export function FolderRemoveDialog({ folder, onDone, onCancel }: {
         api.adminTargetGroupDelete(folder.path, holds === null ? {} : { contents: true }, { ifMatch: folder.etag }).then(
           () => onDone(folder.path, 'removed'),
           (e: unknown) => {
-            if (signedOut(e)) onSignedOut();
-            else if (notFound(e)) onDone(folder.path, 'gone');
+            if (notFound(e)) onDone(folder.path, 'gone');
             else if (isCode(e, 409, 'precondition_failed') && holdsOf(e.detail) !== null) setHolds(holdsOf(e.detail));
             else fail(isCode(e, 412) ? t('admin.folder.stale') : messageOf(e));
           },
@@ -239,17 +195,9 @@ export function FolderTable({ items, link, onAct, onRemove }: {
             t('admin.folders.held', { targets: t('admin.folder.connections', { count: folder.targets }), groups: t('admin.folder.folders', { count: folder.groups }) }),
           ],
           actions: (
-            <Menu
+            <RowMenu
               id={`app-admin-folder-actions-${path}`}
-              button={
-                <>
-                  <Icon icon={ellipsis} />
-                  <span class="visually-hidden">{t('admin.folder.actions.label', { path })}</span>
-                </>
-              }
-              tip={t('admin.folder.actions.label', { path })}
-              className="quiet small icon"
-              chevron={false}
+              label={t('admin.folder.actions.label', { path })}
               items={[
                 { id: 'roles', text: t('admin.folder.roles'), testId: `app-admin-folder-roles-${path}`, onSelect: () => onAct({ kind: 'roles', folder }) },
                 { id: 'rename', text: t('admin.folder.rename'), testId: `app-admin-folder-rename-${path}`, onSelect: () => onAct({ kind: 'rename', folder }) },

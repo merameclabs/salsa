@@ -316,6 +316,21 @@ fn anchor_logs_verify_and_name_what_breaks() {
     l.remove(0);
     assert!(broken(&text(&l), &key).starts_with("anchor 2: it is on line 1"));
 
+    // Two servers that read the log at anchor 2 and each append to it: refused, with what it looks
+    // like. A repeated line, above, isn't that; nor does a signed fork pass.
+    let mut l = lines.clone();
+    let mut second = l[2].clone();
+    second.anchor.time_ms += 1;
+    key.sign(&mut second);
+    l.insert(3, second);
+    let fork = "anchor 3: it is on line 4: anchors run 1, 2, … with no gap; it and the anchor on \
+                line 3 both follow anchor 2, as when two servers ran on this state directory at once";
+    assert_eq!(broken(&text(&l), &key), fork);
+    assert_eq!(parse_log(&text(&l)).unwrap_err().to_string(), fork);
+    let mut l = lines.clone();
+    l.insert(2, l[1].clone());
+    assert!(!broken(&text(&l), &key).contains("two servers"));
+
     // Another key, or another kid.
     let other = Key::new(2);
     assert!(broken(&data, &other).starts_with("anchor 1: kid "));

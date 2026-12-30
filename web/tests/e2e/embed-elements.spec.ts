@@ -949,6 +949,29 @@ test('the list elements keep the focus in them when the focused item goes, and S
   await expect(inbox.getByTestId('salsa-confirmations-count')).toBeFocused();
 });
 
+test('the inbox element writes out what hides in a held action, and has no Confirm for one its host has only a part of @embed', async ({ page }) => {
+  const { inbox } = await testLists(page);
+  await page.evaluate(() => {
+    (window as any).__lists.confirmations = [
+      { id: 'c-1', what: 'file.write: /etc/x', detail: 'PermitRootLogin no\n\n\n\n\n\u200bPermitRootLogin yes' },
+      { id: 'c-2', what: 'file.write: /etc/y', cut: true },
+    ];
+  });
+  await readAgain(inbox, true);
+  const whole = inbox.getByTestId('salsa-confirmation-c-1');
+  await expect(whole.getByTestId('salsa-confirmation-detail')).toHaveText('PermitRootLogin no\n[5 line breaks]\n[U+200b]PermitRootLogin yes', { useInnerText: true });
+  await expect(whole.getByTestId('salsa-confirmation-confirm')).toBeEnabled();
+  const part = inbox.getByTestId('salsa-confirmation-c-2');
+  await expect(part.getByTestId('salsa-confirmation-cut')).toHaveText('Not all shown: it can’t be confirmed here.');
+  await expect(part.getByTestId('salsa-confirmation-confirm')).toHaveCount(0);
+  // The rest read, it can be; the focus on Decline stays as it changes.
+  await part.getByTestId('salsa-confirmation-decline').focus();
+  await page.evaluate(() => ((window as any).__lists.confirmations = (window as any).__lists.confirmations.map((c: { id: string }) => (c.id === 'c-2' ? { ...c, detail: 'writes 3 bytes:\nyes', cut: false } : c))));
+  await readAgain(inbox, true);
+  await expect(part.getByTestId('salsa-confirmation-confirm')).toBeVisible();
+  await expect(part.getByTestId('salsa-confirmation-decline')).toBeFocused();
+});
+
 test('the inbox element opens a run that waits only through its host, says a refused open on the run, and keeps the focus when the run changes how it waits @embed', async ({ page }) => {
   // An item of a run (`asking`, `sleeping`) has the host's
   // `open` in place of Confirm and Decline.

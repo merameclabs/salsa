@@ -22,9 +22,11 @@ todo = "warn"
 salsa-adapter = { path = "crates/salsa-adapter" }
 salsa-broker = { path = "crates/salsa-broker" }
 salsa-codecs = { path = "crates/salsa-codecs" }
+salsa-config = { path = "crates/salsa-config" }
 salsa-control = { path = "crates/salsa-control" }
 salsa-dev = { path = "crates/salsa-dev" }
 salsa-devkit = { path = "crates/salsa-devkit" }
+salsa-dialer = { path = "crates/salsa-dialer" }
 salsa-edge = { path = "crates/salsa-edge" }
 salsa-encode = { path = "crates/salsa-encode" }
 salsa-frame = { path = "crates/salsa-frame" }
@@ -34,10 +36,12 @@ salsa-h264 = { path = "crates/salsa-h264" }
 salsa-aom = { path = "vendor/salsa-aom" }
 salsa-ipc = { path = "crates/salsa-ipc" }
 salsa-keys = { path = "crates/salsa-keys" }
+salsa-ledger = { path = "crates/salsa-ledger" }
 salsa-notices = { path = "crates/salsa-notices" }
 salsa-proto = { path = "crates/salsa-proto" }
 salsa-rec = { path = "crates/salsa-rec" }
 salsa-sandbox = { path = "crates/salsa-sandbox" }
+salsa-session = { path = "crates/salsa-session" }
 salsa-supervisor = { path = "crates/salsa-supervisor" }
 salsa-term = { path = "crates/salsa-term" }
 salsa-web = { path = "crates/salsa-web" }
@@ -95,7 +99,7 @@ quinn = { version = "0.11.12", default-features = false, features = ["runtime-to
 quinn-proto = { version = "0.11.19", default-features = false }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 ring = "0.17.14"
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["backup", "bundled"] }
 russh = { version = "0.65.0", default-features = false, features = ["ring"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 # An existing self-signed certificate's validity, already in the tree
@@ -217,6 +221,19 @@ debug = "line-tables-only"
 # incremental build (`00.build.release`) splits it again, except for perf's own step
 # (`00.build.perf`), which measures it as it ships.
 [profile.release.package.salsa-edge]
+codegen-units = 1
+
+# The crates split out of it, for the same reason. The checks' incremental build names these five too.
+[profile.release.package.salsa-config]
+codegen-units = 1
+
+[profile.release.package.salsa-dialer]
+codegen-units = 1
+
+[profile.release.package.salsa-ledger]
+codegen-units = 1
+
+[profile.release.package.salsa-session]
 codegen-units = 1
 
 # sspi 0.23.0 with one fix from 0.23.1 backported (Devolutions/sspi-rs#772): a Kerberos client

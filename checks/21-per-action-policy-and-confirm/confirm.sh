@@ -116,6 +116,7 @@ A6=$(j --arg h "$HP" '{handle: $h, cmd: "echo DECLINE-6"}')
 mj u12 call --token "$T" --elicit url shell_run "$A6"
 held u12
 AP6=$AP
+sleep 0.6 # as long as a person reads at least: one declined at once is nobody's answer
 mj u13 call --token "$T" --elicit url --state="$ST" --responses '{"confirm":{"action":"decline"}}' shell_run "$A6"
 tool_err u13 policy_denied
 jqe u13 '.sc.retryable == false and .sc.message == "alice@example.test declined this action"'

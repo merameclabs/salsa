@@ -20,7 +20,7 @@ const HELLO: &str = "[[target]]\nname = \"hello\"\nkind = \"ssh\"\nhost = \"127.
     host_key_sha256 = \"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"\n";
 
 /// The dialer's `Node`, in this process: the address in the node's row, dialed as it is.
-struct Nodes(crate::db::Db);
+pub(crate) struct Nodes(pub(crate) crate::db::Db);
 
 impl Egress for Nodes {
     fn dial<'a>(&'a self, _host: &'a str, _port: u16) -> Dialing<'a> {
@@ -1015,8 +1015,9 @@ async fn client_ws(
         .0
 }
 
-/// The next text message on a client's link, skipping pings: within 5 s.
-async fn next_text<S>(link: &mut tokio_tungstenite::WebSocketStream<S>) -> Value
+/// The next stream asked for on a client's link, within 5 s of the message before. Only pings and
+/// the server's certificate, named ([`crate::tls::name_to_clients`]), may come before it.
+async fn next_open<S>(link: &mut tokio_tungstenite::WebSocketStream<S>) -> Value
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -1029,7 +1030,11 @@ where
             .expect("the link open")
             .unwrap();
         if let Message::Text(text) = m {
-            return serde_json::from_str(&text).unwrap();
+            let said: Value = serde_json::from_str(&text).unwrap();
+            if said.get("open").is_some() {
+                return said;
+            }
+            assert!(said["certificate"]["sha256"].is_string(), "{said}");
         }
     }
 }
@@ -1109,7 +1114,7 @@ async fn a_client_linked_to_one_node_is_reached_from_another() {
                 .await
         })
     };
-    let open = next_text(&mut link).await;
+    let open = next_open(&mut link).await;
     let id = open["open"].as_str().unwrap().to_owned();
     assert!(id.ends_with(".n2"), "{open}");
     assert!(open.get("stream").is_none(), "{open}");
@@ -1146,7 +1151,7 @@ async fn a_client_linked_to_one_node_is_reached_from_another() {
                 .map(|_| ())
         })
     };
-    let open = next_text(&mut link).await;
+    let open = next_open(&mut link).await;
     assert_eq!(open["stream"], "ssh", "{open}");
     let failed = serde_json::json!({"failed": open["open"], "message": "no sshd here"});
     link.send(Message::Text(failed.to_string().into()))

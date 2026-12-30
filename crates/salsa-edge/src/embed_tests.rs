@@ -104,10 +104,20 @@ fn person(dev: bool) -> Principal {
 }
 
 fn embed_ticket(edge: &Running, p: &Principal, attachment: &Attachment, key: &PopKey) -> String {
+    embed_ticket_with(edge, p, attachment, key, false)
+}
+
+fn embed_ticket_with(
+    edge: &Running,
+    p: &Principal,
+    attachment: &Attachment,
+    key: &PopKey,
+    control: bool,
+) -> String {
     let jwk = Jwk::from_value(&key.jwk()).unwrap();
     edge.state
         .tickets
-        .mint_embed(p, attachment, &jwk, "a@b.example")
+        .mint_embed(p, attachment, &jwk, "a@b.example", control)
         .unwrap()
         .ticket
         .to_string()
@@ -713,6 +723,126 @@ async fn an_embed_view_resumes_after_its_connection_drops() {
         let ticket = embed_ticket(&edge, &p, &resume, &key);
         let (_c, answer) = view_resume(&edge, &ticket, &key, &desk.handle, "v-1").await;
         assert_eq!(answer, "ticket_mismatch", "dev={dev}: another session");
+    }
+}
+
+/// An embed view with control is a watcher's slot: it watches, its input dropped, until the
+/// session is taken over for it; then its input reaches the desktop, the audit log names the
+/// embedder's user, and a drop of its connection keeps the lease for its resume. It is no proof
+/// that a person watches. A resume whose ticket gives no control is a live view's, and a view with
+/// control of a desktop the principal itself drives is unknown.
+#[tokio::test]
+async fn an_embed_view_with_control_takes_the_session_over() {
+    use crate::live_tests::{Outcome as Live, handshake, join, next_control};
+    use salsa_proto::control::{LeaseState, Role};
+    for dev in [true, false] {
+        let edge = Running::start_embed(dev, listing()).await;
+        let key = PopKey::generate();
+        let p = embedder(dev);
+        let spec = crate::runs::Spec {
+            task: "Type salsa".into(),
+            target: "desk".into(),
+            desktop: true,
+            about: String::new(),
+            also: Vec::new(),
+            provider: "claude".into(),
+            kind: "anthropic".into(),
+            model: "claude-opus-5-5".into(),
+            budget: 1000,
+            skill: None,
+            guide: None,
+        };
+        let run = edge.state.runs.keep_for_test(p.id(), spec);
+        let (desk, mut played) = edge
+            .state
+            .agents
+            .insert_watched_desk(run.principal.id(), "desk");
+        let view = Attachment::View {
+            session: desk.handle.clone(),
+        };
+        let lease = async |client: &mut salsa_devkit::client::Client| loop {
+            if let ControlMessage::Lease { state, role, .. } = next_control(client).await {
+                return (state, role);
+            }
+        };
+        let key_a = salsa_proto::input::InputMessage::KeySym {
+            keysym: 0x61,
+            down: true,
+            code: None,
+        };
+        let ticket = embed_ticket_with(&edge, &p, &view, &key, true);
+        let edge_id = edge.state.tickets.edge();
+        let (mut client, outcome) =
+            handshake(&edge.url("/swp"), Some(LISTED), &ticket, edge_id, &key).await;
+        assert_eq!(outcome, Live::Welcome, "dev={dev}");
+        let v = salsa_proto::control::Egress::V;
+        join(&mut client, &desk.handle, v).await;
+        let viewer = loop {
+            if let ControlMessage::Joined {
+                role, viewer_id, ..
+            } = next_control(&mut client).await
+            {
+                assert_eq!(role, Role::Viewer, "dev={dev}");
+                break viewer_id;
+            }
+        };
+        assert_eq!(lease(&mut client).await, (LeaseState::Agent, Role::Viewer));
+        client.send_input(&key_a).await.unwrap();
+        loop {
+            if let ControlMessage::Error { code, .. } = next_control(&mut client).await {
+                assert_eq!(code, "not_controller", "dev={dev}");
+                break;
+            }
+        }
+        assert!(played.inputs().is_empty(), "dev={dev}: it only watches yet");
+        let hub = desk.desk().unwrap().hub().clone();
+        assert!(!hub.observed().await, "dev={dev}: no proof of a person");
+
+        // Taken over for it, its keys are the desktop's.
+        desk.lease.take_over(p.id(), &viewer).await.unwrap();
+        assert_eq!(
+            lease(&mut client).await,
+            (LeaseState::Person, Role::Controller),
+            "dev={dev}"
+        );
+        client.send_input(&key_a).await.unwrap();
+        while played.inputs().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let entries = crate::lease::tests::entries(&edge.state, "session.lease").await;
+        let (actor, _, detail) = entries.last().unwrap();
+        assert_eq!(*actor, p.id(), "dev={dev}");
+        assert_eq!(detail["user"], "a@b.example", "dev={dev}");
+
+        // Its connection drops: the lease waits for its resume, which has it back.
+        client.drop_connection();
+        let resume = Attachment::Resume {
+            session: desk.handle.clone(),
+            viewer: viewer.clone(),
+        };
+        let ticket = embed_ticket_with(&edge, &p, &resume, &key, true);
+        let (_client, answer) = view_resume(&edge, &ticket, &key, &desk.handle, &viewer).await;
+        assert_eq!(answer, "resumed Controller", "dev={dev}");
+        // Without control in its ticket, a resume is a view's: another slot, which only watches.
+        let ticket = embed_ticket(&edge, &p, &resume, &key);
+        let (_other, answer) = view_resume(&edge, &ticket, &key, &desk.handle, &viewer).await;
+        assert!(
+            answer.starts_with("joined Viewer v-"),
+            "dev={dev}: {answer}"
+        );
+        let seen = answer.rsplit(' ').next().unwrap();
+        let refused = desk.lease.take_over(p.id(), seen).await.unwrap_err();
+        assert!(refused.message.contains("live view"), "{}", refused.message);
+
+        // The principal's own desktop is its agent's: control of it is nobody's.
+        let (own, _p) = edge.state.agents.insert_watched_desk(p.id(), "desk");
+        let view = Attachment::View {
+            session: own.handle.clone(),
+        };
+        let ticket = embed_ticket_with(&edge, &p, &view, &key, true);
+        let (_c, answer) =
+            view_join(&edge, &edge.url("/swp"), LISTED, &ticket, &key, &own.handle).await;
+        assert_eq!(answer, "unknown_session", "dev={dev}");
     }
 }
 

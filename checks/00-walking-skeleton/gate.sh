@@ -32,13 +32,15 @@ check rust.clippy --timeout 2400 -- cargo clippy --workspace --all-targets --loc
 # deploy's `just release`) do neither. Both settings are in each crate's hash, so the two builds stay
 # side by side in target/release, registry crates too, and neither throws the other's away:
 # switching only links target/release/salsa to the other one.
-# The release profile compiles salsa-edge as one codegen unit (Cargo.toml says why: the idle
-# server's memory). That is about 5 min of main's build; the incremental build splits it
+# The release profile compiles salsa-edge, and each crate split out of it, as one codegen unit
+# (Cargo.toml says why: the idle server's memory). That is minutes of main's build; the incremental build splits them
 # into incremental's own 256 units again, so that an edit still recompiles only what it touched.
 release_env=() release_args=()
 if [[ ${GATE_SCOPE:-main} != main ]]; then
   release_env=(CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_PROFILE_RELEASE_LTO=off)
-  release_args=(--config 'profile.release.package.salsa-edge.codegen-units=256')
+  for crate in salsa-config salsa-dialer salsa-ledger salsa-session salsa-edge; do
+    release_args+=(--config "profile.release.package.$crate.codegen-units=256")
+  done
 fi
 check build.release --timeout 2400 -- env "${release_env[@]}" cargo build --release --locked "${release_args[@]}" -p salsa -p salsa-dev -p salsa-client
 # Before perf alone (a step that only it needs): the salsa binary with salsa-edge in one unit, as

@@ -76,6 +76,8 @@ pub(crate) enum AdminOp {
     /// Agents' access: service principals, by name (the path segment, as sent).
     PrincipalList,
     PrincipalGet(String),
+    /// What one still needs to work on a target.
+    PrincipalNeeds(String),
     PrincipalPut(String),
     PrincipalDelete(String),
     /// Agents' access: the per-action policy.
@@ -101,6 +103,8 @@ pub(crate) enum AdminOp {
     ProviderList,
     ProviderPut(String),
     ProviderDelete(String),
+    /// A provider asked for one short answer, by its name (as sent).
+    ProviderTest(String),
     /// What a host presents for its trust, fetched for a pin.
     HostFetch,
     /// Invitations to a local account (an id is the path segment, as sent),
@@ -223,6 +227,13 @@ impl AdminOp {
             return (method == Method::POST && !name.is_empty() && !name.contains('/'))
                 .then(|| Self::TargetTest(name.to_owned()));
         }
+        if let Some(name) = rest
+            .strip_prefix("providers/")
+            .and_then(|r| r.strip_suffix("/test"))
+        {
+            return (method == Method::POST && !name.is_empty() && !name.contains('/'))
+                .then(|| Self::ProviderTest(name.to_owned()));
+        }
         if let Some((name, template)) = rest
             .strip_prefix("targets/")
             .and_then(|r| r.split_once("/templates"))
@@ -295,6 +306,13 @@ impl AdminOp {
             return (method == Method::POST && !id.is_empty() && !id.contains('/'))
                 .then(|| Self::LiveSessionEnd(id.to_owned()));
         }
+        if let Some(name) = rest
+            .strip_prefix("principals/")
+            .and_then(|r| r.strip_suffix("/needs"))
+        {
+            return (method == Method::GET && !name.is_empty() && !name.contains('/'))
+                .then(|| Self::PrincipalNeeds(name.to_owned()));
+        }
         let (collection, name) = rest.split_once('/')?;
         if name.is_empty() || name.contains('/') {
             return None;
@@ -344,6 +362,7 @@ impl AdminOp {
             Self::LiveSessionEnd(_) => "admin_live_session_end",
             Self::PrincipalList => "admin_principal_list",
             Self::PrincipalGet(_) => "admin_principal_get",
+            Self::PrincipalNeeds(_) => "admin_principal_needs",
             Self::PrincipalPut(_) => "admin_principal_put",
             Self::PrincipalDelete(_) => "admin_principal_delete",
             Self::PolicyGet => "admin_policy_get",
@@ -362,6 +381,7 @@ impl AdminOp {
             Self::ProviderList => "admin_provider_list",
             Self::ProviderPut(_) => "admin_provider_put",
             Self::ProviderDelete(_) => "admin_provider_delete",
+            Self::ProviderTest(_) => "admin_provider_test",
             Self::HostFetch => "admin_host_fetch",
             Self::InvitationList => "admin_invitation_list",
             Self::InvitationCreate => "admin_invitation_create",
@@ -576,6 +596,7 @@ pub(crate) async fn serve(
         AdminOp::LiveSessionEnd(raw) => crate::live_api::end(state, raw, &actor, uri).await,
         AdminOp::PrincipalList => crate::principals_api::list(state, uri).await,
         AdminOp::PrincipalGet(raw) => crate::principals_api::get(state, raw, uri).await,
+        AdminOp::PrincipalNeeds(raw) => crate::principals_api::needs(state, raw, uri).await,
         AdminOp::PrincipalPut(raw) => {
             crate::principals_api::put(state, raw, actor, admin, uri, headers, body).await
         }
@@ -607,6 +628,7 @@ pub(crate) async fn serve(
         AdminOp::ProviderPut(raw) => {
             crate::providers_api::put(state, raw, actor, uri, headers, body).await
         }
+        AdminOp::ProviderTest(raw) => crate::providers_api::test(state, raw, actor, uri).await,
         AdminOp::ProviderDelete(raw) => {
             crate::providers_api::delete(state, raw, actor, uri, headers).await
         }

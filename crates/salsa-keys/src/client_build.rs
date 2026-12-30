@@ -11,6 +11,13 @@
 //!   file, or to another system's build, doesn't hold.
 //! - **The signature** is kept beside the build, in `NAME.sig`: its 64 bytes in standard base64,
 //!   and a newline. The public key travels as its 32 bytes in standard base64.
+//! - **The builds that came with a salsa** (`share/salsa-client` beside its `bin`: the quick start's
+//!   and the container image's) need no admin to sign them: the keys process, which holds the
+//!   instance key, reads them at its start ([`shipped`]) and signs those alone when the edge asks.
+//!   Whoever can change them can change the salsa beside them, which is as trusted.
+//! - **It also names the server's certificate** to the clients that pinned one
+//!   ([`certificate_message`], `docs/design/security.md`, "The Salsa client's trust in its
+//!   server"): the keys process signs that for the edge, under a context of its own.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -22,6 +29,8 @@ use crate::InstanceKey;
 pub const PURPOSE: &[u8] = b"salsa client build key v1";
 /// The head of every signed message.
 const CONTEXT: &[u8] = b"salsa-client build v1";
+/// The head of the message that names the server's certificate.
+const CERTIFICATE_CONTEXT: &[u8] = b"salsa-client certificate v1";
 /// A signature file's suffix, after the build's name.
 pub const SIG_SUFFIX: &str = ".sig";
 
@@ -37,9 +46,38 @@ pub fn message(file: &str, sha256: &str) -> Vec<u8> {
     out
 }
 
+/// What is signed to name the certificate whose SHA-256 is `sha256` (64 lowercase hex digits) as
+/// the one the server's clients trust: the context, a NUL byte, the digest.
+pub fn certificate_message(sha256: &str) -> Vec<u8> {
+    [CERTIFICATE_CONTEXT, b"\0", sha256.as_bytes()].concat()
+}
+
 /// The SHA-256 of a build's bytes, in lowercase hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     salsa_ipc::hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
+}
+
+/// The Salsa client's builds in `dir`, each file's name with its SHA-256: what came with a salsa.
+/// One that can't be read is left out, with a warning, and so is never signed.
+pub fn shipped(dir: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !name.starts_with("salsa-client-") || name.ends_with(SIG_SUFFIX) {
+            continue;
+        }
+        match std::fs::read(entry.path()) {
+            Ok(bytes) => {
+                found.insert(name, sha256_hex(&bytes));
+            }
+            Err(e) => {
+                tracing::warn!(name, error = %e, "reading a client build that came with salsa")
+            }
+        }
+    }
+    found
 }
 
 /// The client build key.
@@ -60,6 +98,16 @@ impl BuildKey {
     /// The signature of the build `file` whose SHA-256 is `sha256`, in standard base64.
     pub fn sign(&self, file: &str, sha256: &str) -> String {
         STANDARD.encode(self.0.sign(&message(file, sha256)).as_ref())
+    }
+
+    /// The signature that names the certificate whose SHA-256 is `sha256`, in standard base64.
+    /// Refused for anything but 64 lowercase hex digits.
+    pub fn sign_certificate(&self, sha256: &str) -> Result<String, String> {
+        let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+        if sha256.len() != 64 || !sha256.bytes().all(hex) {
+            return Err("not a certificate's SHA-256".into());
+        }
+        Ok(STANDARD.encode(self.0.sign(&certificate_message(sha256)).as_ref()))
     }
 }
 
@@ -113,6 +161,34 @@ mod tests {
         assert!(verify(&key.public(), VECTOR_FILE, VECTOR_SHA, "not base64!").is_err());
     }
 
+    /// The vault signs the builds that came with this salsa, by name and digest, and no other.
+    #[test]
+    fn the_builds_that_came_with_salsa_are_signed_and_no_other() {
+        use crate::vault::{FileSecretStore, SecretStore as _};
+        let (state, share) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(share.path().join(VECTOR_FILE), b"a build").unwrap();
+        std::fs::write(share.path().join("README"), b"no build").unwrap();
+        std::fs::write(share.path().join(format!("{VECTOR_FILE}.sig")), b"x").unwrap();
+        let came = shipped(share.path());
+        let sha = sha256_hex(b"a build");
+        assert_eq!(came.len(), 1, "{came:?}");
+        let vault = FileSecretStore::open(state.path())
+            .unwrap()
+            .with_instance(std::sync::Arc::new(instance(7)))
+            .with_builds(came);
+        let (public, signature) = vault.sign_client_build(VECTOR_FILE, &sha).unwrap();
+        verify(&public, VECTOR_FILE, &sha, &signature).unwrap();
+        assert_eq!(public, BuildKey::of(&instance(7)).public());
+        for (file, sha) in [
+            (VECTOR_FILE, VECTOR_SHA),
+            ("salsa-client-linux-aarch64", sha.as_str()),
+        ] {
+            let refused = vault.sign_client_build(file, sha).unwrap_err();
+            assert!(refused.contains("came with this salsa"), "{refused}");
+        }
+        assert!(shipped(&share.path().join("none")).is_empty());
+    }
+
     #[test]
     fn every_node_of_an_instance_signs_with_the_same_key() {
         assert_eq!(
@@ -123,9 +199,22 @@ mod tests {
         let key = BuildKey::of(&instance(7));
         assert_eq!(key.public(), VECTOR_PUBLIC);
         assert_eq!(key.sign(VECTOR_FILE, VECTOR_SHA), VECTOR_SIG);
+        // And the vector of the client's trust.rs, for a certificate.
+        assert_eq!(key.sign_certificate(VECTOR_SHA).unwrap(), VECTOR_CERT_SIG);
+    }
+
+    #[test]
+    fn only_a_certificate_s_digest_is_named() {
+        let key = BuildKey::of(&instance(7));
+        let upper = VECTOR_SHA.to_uppercase();
+        for bad in ["", "salsa-client-linux-x86_64", &VECTOR_SHA[1..], &upper] {
+            assert!(key.sign_certificate(bad).is_err(), "{bad}");
+        }
     }
 
     pub const VECTOR_PUBLIC: &str = "IcrGXWvNXPoDrw97Z4Xh5OPB8fKlIGt4w6BDlE9xils=";
+    pub const VECTOR_CERT_SIG: &str =
+        "yYCicTN8qQvH/DIsqNwGD7Zf5Sv0CiCx65WOEfXyEqAJvXMplpuMAaPaTcAFTG07mLZJFpiET6xWvJVE/4UTBw==";
     pub const VECTOR_SIG: &str =
         "nB+7MTOXagIc38bfjvUQLs76RPEz/HhNonMBzfM9KOuQDEylwiPu4I14FLcF7tINz4cc8m/VDSTxo05Nw5svCw==";
 }

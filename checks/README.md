@@ -55,7 +55,7 @@ A gate file is a list of `check`, `measure`, `budget` and `metric` lines
   frame`'s decoding of an RDP host's AVC, the OpenH264 encoder's Rust tests, the e2e tests on the
   `video` server) runs against `tools/checks/h264-build.sh`'s, in `target/h264`: gate 36's step
   `36.build.h264`, which its deep lines and the whole browser suite need. A change waits for that
-  build only when it edits one of those lines, or a spec file whose tests are on that server.
+  build only when it edits one of those lines, or when a test it runs is on that server.
   `desktop.h264.feature` holds, before every merge, that the shipped builds don't have the feature.
 
 `tools/checks/discover.py`'s text has the rules in full, and `just gate --plan` says what they

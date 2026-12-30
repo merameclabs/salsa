@@ -20,8 +20,11 @@
 #   tools/container/publish release REPO VERSION COMMIT DIR [--latest]
 #       The release binary's GitHub release, vVERSION at COMMIT (gh release create): DIR's
 #       salsa-linux-aarch64.tar.gz, salsa-linux-x86_64.tar.gz and quick-start.sh, which downloads
-#       from this release, with their SHA256SUMS, written here. GitHub's latest release, which the
+#       from this release, and `just packages`' files (four npm tarballs and the Python SDK's
+#       wheel), which people install by their URLs here; with their SHA256SUMS, written here. GitHub's latest release, which the
 #       README's command downloads from, when asked.
+#   tools/container/publish sums DIR
+#       DIR/SHA256SUMS alone, as `release` writes it.
 #
 # A pinned tag (sha-SHORT-ARCH, sha-SHORT, VERSION) names one image forever: a step that would
 # move one to another image fails, and one that finds it already naming this image leaves it. So a
@@ -36,7 +39,7 @@ die() {
   exit 2
 }
 usage() {
-  die "usage: tools/container/publish version | preflight REPO VERSION | arch REPO FILE VERSION COMMIT | tags REPO VERSION COMMIT [--latest] | release REPO VERSION COMMIT DIR [--latest]"
+  die "usage: tools/container/publish version | preflight REPO VERSION | arch REPO FILE VERSION COMMIT | tags REPO VERSION COMMIT [--latest] | release REPO VERSION COMMIT DIR [--latest] | sums DIR"
 }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
@@ -65,6 +68,25 @@ pin() {
   else
     die "$repo:$tag already names $have, not $digest: a pinned tag doesn't move"
   fi
+}
+
+# What a release of DIR has beside quick-start.sh, a name a line: the two tarballs, then the SDKs and
+# the page's packages (`just packages`), one build of each.
+released() { # DIR
+  local dir=$1 files=(salsa-linux-aarch64.tar.gz salsa-linux-x86_64.tar.gz) name found
+  shopt -s nullglob
+  for name in "${files[@]}"; do [[ -f $dir/$name ]] || die "$dir has no $name"; done
+  for name in 'salsa-api-*.tgz' 'salsa-client-*.tgz' 'salsa-elements-*.tgz' 'salsa-sdk-*.tgz' 'salsa_sdk-*-py3-none-any.whl'; do
+    # shellcheck disable=SC2206  # the name is a pattern; the directory isn't
+    found=("$dir"/$name)
+    ((${#found[@]} == 1)) || die "$dir has ${#found[@]} files for one $name (just packages)"
+    files+=("${found[0]##*/}")
+  done
+  printf '%s\n' "${files[@]}"
+}
+
+sums() { # DIR FILE...: DIR/SHA256SUMS, as sha256sum writes it
+  (cd "$1" && shift && sha256sum "$@" >SHA256SUMS)
 }
 
 checked() { # REPO VERSION COMMIT: each of them as a tag and a reference may take it
@@ -163,12 +185,13 @@ case $cmd in
     repo=$1 version=$2 commit=$3 dir=$4 latest=${5:-}
     [[ -z $latest || $latest == --latest ]] || usage
     checked "$repo" "$version" "$commit"
-    files=(salsa-linux-aarch64.tar.gz salsa-linux-x86_64.tar.gz)
-    for f in "${files[@]}" quick-start.sh; do [[ -f $dir/$f ]] || die "$dir has no $f"; done
+    mapfile -t files < <(released "$dir")
+    ((${#files[@]} > 0)) || exit 2
+    [[ -f $dir/quick-start.sh ]] || die "$dir has no quick-start.sh"
     # quick-start.sh downloads the tarball and SHA256SUMS from its own release.
     grep -qF "/releases/download/v$version}" "$dir/quick-start.sh" ||
       die "$dir/quick-start.sh doesn't download from release v$version (just bundle URL)"
-    (cd "$dir" && sha256sum "${files[@]}" >SHA256SUMS)
+    sums "$dir" "${files[@]}"
     tag=v$version
     if gh release view "$tag" --json tagName >/dev/null 2>&1; then
       tmp=$(mktemp -d "${TMPDIR:-/tmp}/publish.XXXXXX")
@@ -182,12 +205,19 @@ case $cmd in
     notes="Salsa $version, from $commit.
 
 - The image: \`$repo:$version\`, for arm64 and amd64.
-- The release binary: \`salsa-linux-ARCH.tar.gz\`, with its \`SHA256SUMS\` (docs/guides/operator.md, \"The release binary\"), and \`quick-start.sh\` (README.md, \"Without Docker: the release binary\")."
+- The release binary: \`salsa-linux-ARCH.tar.gz\`, with its \`SHA256SUMS\` (docs/guides/operator.md, \"The release binary\"), and \`quick-start.sh\` (README.md, \"Without Docker: the release binary\").
+- The SDKs and the page's packages, installed from here by their URLs: \`salsa_sdk-*.whl\` for Python (sdk/python/README.md), \`salsa-api-*.tgz\` and \`salsa-sdk-*.tgz\` for Node (web/packages/sdk/README.md), and \`salsa-client-*.tgz\` and \`salsa-elements-*.tgz\` for a web page (docs/guides/embedding.md, \"Installing the packages\")."
     gh release create "$tag" --target "$commit" --title "Salsa $version" --notes "$notes" \
       --latest="$([[ -n $latest ]] && echo true || echo false)" \
       "${files[@]/#/$dir/}" "$dir/quick-start.sh" "$dir/SHA256SUMS" >/dev/null ||
       die "gh release create $tag failed"
     echo "publish: release $tag at $commit${latest:+, the latest}"
+    ;;
+  sums)
+    (($# == 1)) || usage
+    mapfile -t files < <(released "$1")
+    ((${#files[@]} > 0)) || exit 2
+    sums "$1" "${files[@]}"
     ;;
   *) usage ;;
 esac

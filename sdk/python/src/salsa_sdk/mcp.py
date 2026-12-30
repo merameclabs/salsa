@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 PROTOCOL_VERSION = "2026-07-28"
 CLIENT_NAME = "salsa-sdk-python"
+# The most bytes one `fs_read` gives.
+MAX_READ = 1_048_576
 
 
 @dataclass
@@ -69,6 +71,7 @@ class Mcp:
     def _meta(self) -> dict[str, Any]:
         return {
             "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+            "salsa/structuredContent": True,
             "io.modelcontextprotocol/clientCapabilities": {},
             "io.modelcontextprotocol/clientInfo": {"name": CLIENT_NAME, "version": self._version},
         }
@@ -155,7 +158,10 @@ class Mcp:
         self, tool: str, arguments: dict[str, Any], *, timeout_s: float | None = None
     ) -> ToolResult:
         """`tools/call`: the result, or its tool error raised as `SalsaError` (`data` its
-        `structuredContent`, `png` its image)."""
+        `structuredContent`, `png` its image). An `fs_read` with no `limit` asks for as much as one
+        call gives, 1 MiB (/mcp's own default is 20,000 bytes); `truncated` says if it goes on."""
+        if tool == "fs_read":
+            arguments = {"limit": MAX_READ, **arguments}
         result = self.call_raw(tool, arguments, timeout_s=timeout_s)
         content = result.get("content")
         content = content if isinstance(content, list) else []

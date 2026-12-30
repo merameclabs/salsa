@@ -4,6 +4,7 @@ import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
 import { build as buildSettingsForm } from './app/src/admin/schema-form.ts';
+import { toldByName } from './app/src/api-by-name.ts';
 import { API_LEFT_OUT } from './app/src/api-left-out.ts';
 import { ASSET_NAMES } from './packages/client/src/assets.ts';
 import { apiMethodsLeftOut } from './scripts/api-methods.ts';
@@ -72,13 +73,16 @@ import { shortProps } from './scripts/short-props.ts';
 //   same object as it loads (scripts/catalogue-tree.ts), and split: the entry's chunk keeps the
 //   words its modules use, and the rest load with the lazily loaded views that use them
 //   (scripts/catalogue-split.ts). A key named only as the literal a t() call takes is a number
-//   there, in the call and in the catalogue (also catalogue-split.ts).
+//   there, in the call and in the catalogue, numbered as the modules name them, and most such
+//   messages take their params by position (also catalogue-split.ts).
 // - The elements' shadow roots' styles are minified, and the agent's and the lists' lose the
 //   fallbacks of the design tokens the app's page always defines (scripts/shadow-css.ts), each call of `Api` names
-//   no operation's id and its methods are made from one string, a line each (scripts/api-methods.ts), and Vite's preload helper is a smaller one that
+//   no operation's id and its methods are made from one string, a line each, most of them named by a letter or two there
+//   and at their calls (scripts/api-methods.ts; app/src/api-by-name.ts has the ones the app tells by name), and Vite's preload helper is a smaller one that
 //   does what the app needs of it (scripts/preload-helper.ts).
 // - Each export of a chunk that no chunk loads with import() (the design system's, the lists') is
-//   named as the binding it exports, so `export{gs as $,…}` is `export{gs,…}` (scripts/export-names.ts).
+//   named as the binding it exports, so `export{gs as $,…}` is `export{gs,…}`, and the design
+//   system's go to the two chunks of views by position, as one list each takes apart (scripts/export-names.ts).
 //   It changes the chunks after the bundler hashed their names, so each chunk it changed, and each
 //   that names one, is named again by a hash of its final code: a name served as `immutable` is
 //   never two contents.
@@ -110,7 +114,10 @@ const ENTRY = staticModules(APP_SRC, [MAIN]);
 const ELEMENTS_SRC = path.join(import.meta.dirname, 'packages', 'elements', 'src');
 // @salsa/elements/lists and what it imports: the lists' chunk, which the entry and the client load.
 const LISTS = staticModules(ELEMENTS_SRC, [path.join(ELEMENTS_SRC, 'lists.ts')]);
+// How an agent's words are shown to who decides on them, which the entry's views and the agent's
+// panel both use: in the lists' chunk too.
 const CLIENT_SRC = path.join(import.meta.dirname, 'packages', 'client', 'src');
+const SHOWN = path.join(CLIENT_SRC, 'shown.ts');
 // @salsa/api, and the app's ticket source, which calls it: the API's chunk, which the entry and
 // the iframe page load.
 const API_SRC = path.join(import.meta.dirname, 'packages', 'api', 'src');
@@ -204,7 +211,8 @@ export default defineConfig({
     chunkWithout('person-views', 'salsa-client'),
     // (The settings' schema checked here by the form's own model: `__SALSA_SCHEMA_CHECKED__`.)
     apiSchemasWithoutDescriptions((settings) => void buildSettingsForm(settings, false)),
-    apiMethodsLeftOut(API_LEFT_OUT),
+    // (Its methods named short where only calls say their names: the app's and the libraries' sources.)
+    apiMethodsLeftOut(API_LEFT_OUT, { sources: [APP_SRC, CLIENT_SRC, ELEMENTS_SRC, API_SRC], named: toldByName }),
     // The agent's and the lists' styles, which only the app's page shows, without their fallbacks
     // of the design tokens that page always has (scripts/shadow-css.ts).
     shadowStylesMinified({ defined: rootProperties(readFileSync(path.join(APP_SRC, 'ds', 'tokens.css'), 'utf8')), only: ['ui.ts', 'agent.ts', 'targets.ts', 'recordings.ts'] }),
@@ -247,6 +255,13 @@ export default defineConfig({
     // The app's page, and the iframe page, which the edge serves at
     // /embed/frame: one element, driven by postMessage from a host page on a listed origin.
     rolldownOptions: {
+      // A constant is written once, where it is defined: the bundler wrote an imported string (an
+      // icon's path) wherever a `c ? a : b` read it, in each chunk (1.5 kB of app_js_kb, gzipped).
+      // The minifier still writes a chunk's own short ones in place.
+      optimization: { inlineConst: false },
+      // The client's index only names its modules' exports: who imports `shown` from it (the held
+      // acts' cards, on every page) loads that module, not the client.
+      treeshake: { moduleSideEffects: [{ test: /\/packages\/client\/src\/index\.ts$/, sideEffects: false }] },
       input: {
         index: path.join(import.meta.dirname, 'app', 'index.html'),
         frame: path.join(import.meta.dirname, 'app', 'frame.html'),
@@ -284,7 +299,7 @@ export default defineConfig({
         topLevelVar: false,
         codeSplitting: {
           groups: [
-            { name: 'lists', test: (id: string) => LISTS.has(id) || id === HELPER_ID, priority: 1 },
+            { name: 'lists', test: (id: string) => LISTS.has(id) || id === SHOWN || id === HELPER_ID, priority: 1 },
             { name: 'api', test: (id: string) => id.startsWith(API_SRC + path.sep) || id === TICKETS, priority: 1 },
             { name: 'ds', test: (id: string) => IN_ENTRY.test(id) || ENTRY.has(id) },
             {

@@ -10,7 +10,7 @@
 
 import { parseArgs } from 'node:util';
 
-import { ApiError, Salsa, SalsaError } from '@salsa/sdk';
+import { Salsa, SalsaError } from '@salsa/sdk';
 
 const { values } = parseArgs({
   options: {
@@ -52,8 +52,7 @@ try {
   await desk.close();
   if (job.exit_code !== 0 || done.status !== 'ran') process.exitCode = 1;
 } catch (e) {
-  // MCP's refusals and the transport's are SalsaErrors; REST's, @salsa/api's ApiErrors.
-  if (!(e instanceof SalsaError || e instanceof ApiError)) throw e;
+  if (!(e instanceof SalsaError)) throw e;
   say('failed', { code: e.code, detail: e.detail });
   process.exitCode = 1;
 } finally {

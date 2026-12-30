@@ -94,7 +94,7 @@ export function SignInView({ loginError, returnTo }: { readonly loginError: stri
   return (
     <Welcome testId="app-sign-in" title={t('sign-in.title')}>
       {problem !== null && (
-        <div class="welcome-problem" data-testid="app-sign-in-problem">
+        <div class="welcome-problem">
           <p role="alert" data-testid="app-sign-in-error">
             {problem.text}
           </p>

@@ -114,7 +114,7 @@ fn run(args: AgentArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<Str
             wait_ms,
             state,
         } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             store.check_agent(&id)?.map_err(|e| anyhow!(e))?;
             kills::check_reason(&reason).map_err(|e| anyhow!(e))?;
             let row = match store.kill(&id, &cli_actor(), &reason, store::now())? {
@@ -136,7 +136,7 @@ fn run(args: AgentArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<Str
             })
         }
         AgentCommand::Lift { id, wait_ms, state } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             // A kill in force is liftable even when its agent is gone (a token revoked since).
             if kills::agent_form(&id).is_none() {
                 return Err(anyhow!(kills::not_an_agent(&id)));
@@ -154,7 +154,7 @@ fn run(args: AgentArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<Str
             }
         }
         AgentCommand::Killed { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let rows = store.kills_in_force()?;
             if json {
                 let killed: Vec<_> = rows

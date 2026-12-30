@@ -55,7 +55,7 @@ a long-lived checkout's target/ grows without bound, most of it such copies.
      at a cap of 32 this step is what a build with more of them than usual needs.)
    - Every incremental cache goes, the newest too: without them the next compile of each of the
      workspace's crates is a full one, while what it depends on stays built.
-   - It is removed whole, and the next build is a full one.
+   - It is removed whole but for the gate's runs (`gate/`), and the next build is a full one.
 
 It sweeps only while no cargo builds in target/: it holds cargo's own locks of each build directory
 (`.cargo-lock`, `.cargo-build-lock`, `.cargo-artifact-lock`) while it reads and removes, and with
@@ -434,10 +434,16 @@ def main(argv: list[str]) -> int:
     steps.append(f"every cache {gb(freed)}")
     if left <= cap:
         return say(f", every incremental cache too; {gb(left)} left, and the next compile of each crate is a full one")
+    # But not the gate's own directory: this may be its first step, whose logs are open there, and
+    # what earlier runs left as evidence is no build.
+    gate = target / "gate"
+    kept = size(gate) if gate.is_dir() else 0
     if not args.dry_run:
-        shutil.rmtree(target, ignore_errors=True)
-    steps.append(f"the rest {gb(left)}")
-    left = 0
+        for path in target.iterdir() if kept else [target]:
+            if path != gate:
+                shutil.rmtree(path, ignore_errors=True) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
+    steps.append(f"the rest {gb(left - kept)}")
+    left = kept
     return say(", all of it: the next build is a full one")
 
 

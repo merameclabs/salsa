@@ -220,17 +220,37 @@ check sharing.tests-required -- bash "$C0/require-rust-tests.sh" \
 # The ack floor and SMALL_CACHE's required Rust tests: one frame acked every 500 ms, at
 # most 30 left unacked; a call's hold lifts it at once (an act's before its drain), and so do a
 # watcher and `agent_rate = "full_rate"`; the calls that hold full rate and for how long; an
-# agent's session advertises SMALL_CACHE and holds its host to 4,096 slots and 16 MB.
+# agent's session advertises SMALL_CACHE and holds its host to 4,096 slots and 16 MB. On VNC: the
+# adapter's requests held and let go, and what a call waits for before it looks.
 check floor.tests-required -- bash "$C0/require-rust-tests.sh" \
   the_floor_acks_one_frame_every_500_ms holds_count_until_dropped_or_their_time \
   an_unwatched_agent_desktop_acks_one_frame_every_500_ms full_rate_recording_acks_every_frame \
-  desktop_calls_hold_full_rate gfx_agent_session_advertises_and_holds_small_cache
+  desktop_calls_hold_full_rate gfx_agent_session_advertises_and_holds_small_cache \
+  vnc_requests_are_paced_by_the_floor an_unwatched_vnc_desktop_s_requests_are_held_and_a_call_catches_up \
+  full_rate_recording_holds_no_vnc_request
 
 # The ack floor, black-box on FreeRDP's shadow server: an agent's rdp desktop that no
 # one watches draws at most 4 of a 20 Hz animation's frames a second (and at least 1), at least
 # twice that while an observe settles; an act beside the animation settles; an observe under the
 # floor is the X screen once still; the session holds its host to SMALL_CACHE.
 check ack-floor.rdp --timeout 120 -- bash "$C/ack-floor.sh"
+
+# The floor on VNC, black-box on TigerVNC and x11vnc, each under both agent_rates (ack-floor-vnc.sh):
+# at most 3 of a 20 Hz animation's frames a second unwatched, every one with a watcher there, and 16
+# observes and 16 acts each see what the screen had shown for 200 ms, as fast as at full rate but for
+# a round trip to the server, and an act just after a change for the drain's 100 ms.
+check ack-floor.vnc --timeout 300 -- bash "$C/ack-floor-vnc.sh"
+
+# Whether a VNC desktop still answers, black-box on TigerVNC 100 ms away and x11vnc (alive-vnc.sh): an
+# agent's look costs nothing more at work, one round trip after a pause, and says how long a desktop
+# that has stopped with its connection open hasn't answered. The required tests hold the rules.
+check alive.vnc --timeout 180 -- bash "$C/alive-vnc.sh"
+check alive.tests-required -- bash "$C0/require-rust-tests.sh" \
+  a_look_waits_only_after_a_pause_and_says_what_has_no_answer a_vnc_server_that_answers_is_alive \
+  a_look_asks_a_vnc_desktop_whether_it_answers a_wait_whose_checks_fail_ends_and_a_slow_one_does_not \
+  a_wait_that_sees_no_change_shows_its_model_the_screen a_wait_that_cannot_look_ends_and_says_so \
+  a_frame_that_changes_nothing_leaves_a_picture_unchanged \
+  a_question_during_a_closer_look_takes_none_of_its_requests
 
 # The lab's hour under the floor (ack-floor-hour-lab.sh), for half a minute on the shadow server
 # with a stand-in for the Windows workload, before a Windows host is paid for one: as the lab's
@@ -663,6 +683,18 @@ check client.keys --timeout 120 -- bash "$C/client-key.sh"
 # three (one after its open desktop session ends, which isn't cut); a share of 34% holds a newer
 # build to one of three; the audit log has the choices and the halts.
 check client.update --timeout 300 -- bash "$C/client-update.sh"
+
+# A client follows its server's certificate, black-box: [tls]'s files replaced and the server
+# restarted, a client that runs and one that was off meanwhile pin the new certificate and no
+# longer the old; a thief of the old certificate's key can't move a client that still trusts it, and
+# hears nothing from one that has followed; a client that was off until the server kept the old one
+# no more sends nothing, says to enrol again, and does with a new code.
+check client.cert --timeout 180 -- bash "$C/client-cert.sh"
+
+# The client as a service on Linux, black-box, with a stand-in for systemctl: enrolled with
+# --service, it runs from a copy of its own with no window, comes back when it is started again, is
+# made from an enrolment kept too, and takes its service away once it is removed in Salsa.
+check client.service --timeout 180 -- bash "$C/client-service.sh"
 
 # Fleet enrolment at a floor's scale (4 s at a load of 13): with one key, 200 computers enrol into
 # floor-3 through the build's salsa-client, 8 at a time, and link: each with its shell in floor-3,

@@ -17,7 +17,8 @@ reaches Salsa only over a session's connection, with a ticket good once, for a m
 key the page's session made. Everything else goes through the host's backend, which decides what
 its own users may see and do.
 
-Every snippet below is a piece of one of three examples, each doing the same four things:
+Every snippet below is a piece of an example that runs. [The smallest page](#the-smallest-page) shows
+one session; three more each do the same four things:
 
 - **the plain example** (`web/examples/plain/`): a page in plain JavaScript and a Python backend,
   which the sections up to [A React application](#a-react-application) show;
@@ -58,13 +59,107 @@ An admin does three things once:
    principals = ["portal"]
    ```
 
-2. **Registers the principal,** with the roles that give it its targets: `salsa principal keygen
+2. **Registers the principal,** with the roles that give it its targets. In the app, Agents → Service
+   principals → Add a service principal makes its key and its agent file; from a shell, `salsa principal keygen
    portal.pem >portal.jwk`, then `salsa principal add portal --jwk portal.jwk --role ROLE`. Its
    agent file (`{"url", "principal", "key_file", "ca_file"}`) is what the backend loads. With
    `salsa serve --dev`, the principal is `dev` and its agent file is `dev-agent.json` in the
    server's state directory.
-3. **For agents, sets up an LLM provider** (the app's Admin → Providers) with one of the
+3. **For agents, sets up an LLM provider** (in the app, Agents → LLM providers) with one of the
    principal's roles: the principal may start runs on the providers its roles hold.
+
+## The smallest page
+
+One session in a page, whole. The page (`index.html`) loads the elements, and gives the terminal a
+`tickets` function that asks its own backend; `<salsa-desktop>` in its place shows a desktop:
+
+<!-- snippet: web/examples/minimal/index.html -->
+```html
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <title>A session in your page</title>
+  <script type="importmap">
+    { "imports": { "@salsa/client": "/salsa/client/salsa-client.js", "@salsa/elements": "/salsa/elements/salsa-elements.js" } }
+  </script>
+  <style>
+    salsa-terminal { display: block; height: 30rem; }
+  </style>
+  <h1>A session in your page</h1>
+  <salsa-terminal target="dev-ssh" assets="/salsa/client/"></salsa-terminal>
+  <p role="status"></p>
+  <script type="module">
+    import '@salsa/elements';
+    import { TicketError } from '@salsa/client';
+
+    const terminal = document.querySelector('salsa-terminal');
+    terminal.addEventListener('salsa-error', (e) => {
+      document.querySelector('[role=status]').textContent = e.detail.message;
+    });
+    terminal.tickets = async (request, signal) => {
+      const response = await fetch('/tickets', { method: 'POST', body: JSON.stringify(request), signal });
+      const answer = await response.json();
+      if (!response.ok) throw new TicketError(answer.code, answer.message);
+      return answer;
+    };
+    terminal.connect();
+  </script>
+</html>
+```
+
+The backend (`server.ts`) says who the user is and what they may open, and `salsa.ticket` asks Salsa:
+
+<!-- snippet: web/examples/minimal/server.ts -->
+```ts
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { text } from 'node:stream/consumers';
+
+import { Salsa, SalsaError } from '@salsa/sdk';
+
+const port = Number(process.env['PORT'] ?? 8453);
+const origin = `http://localhost:${port}`;
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const salsa = await Salsa.connect();
+
+const server = createServer(async (request, response) => {
+  const answer = (status: number, type: string, body: string | Buffer) => response.writeHead(status, { 'Content-Type': type }).end(body);
+  try {
+    if (request.method === 'POST' && request.url === '/tickets' && request.headers.origin === origin) {
+      const wanted: unknown = JSON.parse(await text(request));
+      // Who your page's user is, and what they may open, is yours to say: here, everyone is alice.
+      const ticket = await salsa.ticket(wanted, { user: 'alice@example.com', targets: ['dev-ssh'] });
+      answer(200, 'application/json', JSON.stringify(ticket));
+      return;
+    }
+    // The page, and the two packages' files.
+    const file = /^\/salsa\/(client|elements)\/([\w-]+\.(?:js|wasm))$/.exec(request.url ?? '');
+    if (file === null && request.url !== '/') {
+      answer(404, 'text/plain', 'not found');
+      return;
+    }
+    const from = file === null ? path.join(import.meta.dirname, 'index.html') : path.resolve('node_modules/@salsa', file[1]!, 'dist', file[2]!);
+    answer(200, TYPES[path.extname(from)]!, await readFile(from));
+  } catch (e) {
+    const refused = e instanceof SalsaError;
+    answer(refused ? (e.status ?? 403) : 500, 'application/json', JSON.stringify({ code: refused ? e.code : 'internal', message: refused ? e.detail : 'the page failed' }));
+  }
+});
+server.listen(port, '127.0.0.1', () => console.log(`minimal: ${origin}/`));
+```
+
+To run it in a project of yours, install the four tarballs of a release (`@salsa/client`,
+`@salsa/elements`, `@salsa/api` and `@salsa/sdk`), change `dev-ssh` to a target of the principal's, and
+start it with the agent file: `SALSA_AGENT_FILE=portal.json node server.ts`. Its origin,
+`http://localhost:8453`, is one that `[embed] origins` lists.
+
+**From Python,** the SDK's `ticket` is the same:
+`salsa.ticket(request, user="alice@example.com", targets=["dev-ssh"])`. Both take `role`
+([Your users' roles](#your-users-roles)), `watch`, the sessions of your agents' runs that this user
+may watch, and `take_over` (`takeOver` in TypeScript), those they may
+[take over](#taking-it-over) too. From another language, send `embed_ticket` the body yourself:
+the plain example, next, does.
 
 ## The backend
 
@@ -73,7 +168,7 @@ The plain example's backend is `serve.py`, run beside Salsa:
 <!-- snippet: web/examples/plain/serve.py -->
 ```
 python3 -I web/examples/plain/serve.py --agent-file FILE [--port 8453] --target NAME \
-    [--target NAME ...] [--user demo@plain.example] [--page DIR]
+    [--target NAME ...] [--user demo@plain.example] [--page DIR] [--take-over]
 ```
 
 It calls Salsa through the SDK, as the agent file's principal. Each call is one of the API's
@@ -207,6 +302,9 @@ if kind == "open":
 elif kind == "resume":
     session, viewer = request.get("session"), request.get("viewer")
     body = {"resume": session, "viewer": viewer, "user": self.user, "jwk": jwk}
+    # The page's view of a run's desktop comes back with the control it had.
+    if self.take_over and self.run_watched(session)[0] == 200:
+        body["control"] = True
     what = f"ticket resume {session}"
 ```
 
@@ -360,23 +458,22 @@ if isinstance(request.get("provider"), str):
 return self.call(lambda api: api.run_create(body))  # type: ignore[arg-type]
 ```
 
+A `start_key` in the body makes a start safe to send again when no answer came
+([Starting it once](agents.md#starting-it-once)).
+
 The backend keeps no list of the runs it started: Salsa keeps them. Before it stops a run or
-decides for one, it asks Salsa for the principal's runs (`run_list`) and acts on the run only if it
-is there and on a target the page offers, so a backend restarted in the middle of a run still
+decides for one, it asks Salsa for the run (`run_events`, past its last event) and acts on it only if it
+is the principal's and on a target the page offers, so a backend restarted in the middle of a run still
 reaches it:
 
 <!-- snippet: web/examples/plain/serve.py -->
 ```python
 def run_offered(self, id: str) -> tuple[int, object]:
-    """200 when `id` is one of the principal's runs (`run_list`) on a target this page offers,
-    else 404, or Salsa's error. Salsa keeps the runs, so a restarted backend still finds them."""
-    status, answer = self.call(lambda api: api.run_list())
-    if status != 200:
-        return status, answer
-    for run in answer["items"]:  # type: ignore[index]
-        if run["id"] == id and self.allowed(run["target"]):
-            return 200, run
-    return 404, error("not_found", "no such run")
+    """200 when `id` is one of the principal's runs on a target this page offers, else 404, or
+    Salsa's error. Salsa keeps the runs, so a restarted backend still finds them."""
+    # From past its last event: the run alone, however long ago it started.
+    status, answer = self.run_events(id, 2**53 - 1, 0)
+    return (200, answer["run"]) if status == 200 else (status, answer)  # type: ignore[index]
 ```
 
 The page follows the run as a stream of long polls (`run_events`, through the backend, which
@@ -408,7 +505,6 @@ async function follow(id) {
     trouble.hidden = true;
     for (const event of answer.events) {
       byId('host-agent-steps').append(item([event.kind, event.text]));
-      if (event.kind === 'confirmation') byId('host-agent-held-text').textContent = event.text;
       if (event.kind === 'session' && event.detail.desktop === true) watchRun(event.detail.handle);
     }
     after = answer.after;
@@ -456,7 +552,16 @@ async function direct(start) {
 ```
 
 While the run's state is `waiting`, its `waiting` names the confirmation, which the page confirms
-or declines (`run_decide`); **Stop** ends the run at any moment (`run_stop`):
+or declines (`run_decide`). A `confirmation` event with `cut` leaves something out: what a file gets
+and an environment's values, which may be secrets, and what is too long for an event. So the page
+shows the `text` of `run_confirmation` (`GET /api/v1/runs/ID/confirmations/APPROVAL`), which has all
+of it, and turns Confirm on only then.
+
+A confirmation nobody answers in time expires (`[policy] confirm_ttl_s`), and can't be confirmed any
+more: the action isn't done, and the run goes on. Its model hears that nobody answered, neither a no
+nor a yes, and may ask again, which is a new `confirmation.pending`.
+
+**Stop** ends the run at any moment (`run_stop`):
 
 <!-- snippet: web/examples/plain/host.js -->
 ```js
@@ -465,9 +570,11 @@ byId('host-agent-stop').addEventListener('click', () => {
 });
 for (const decision of ['confirm', 'decline']) {
   byId(`host-agent-${decision}`).addEventListener('click', () => {
-    if (run === null || run.waiting === null) return;
+    // The action shown, whatever waits by now.
+    const approval = shown ?? run?.waiting;
+    if (run === null || !approval) return;
     byId('host-agent-held').hidden = true;
-    backend(`/api/runs/${encodeURIComponent(run.id)}/confirmations/${encodeURIComponent(run.waiting)}`, { decision }).catch(refused(decision));
+    backend(`/api/runs/${encodeURIComponent(run.id)}/confirmations/${encodeURIComponent(approval)}`, { decision }).catch(refused(decision));
   });
 }
 ```
@@ -508,27 +615,28 @@ elif kind == "join":
     status, found = self.run_watched(session)
     if status != 200:
         return status, found, f"ticket view {session} {status}"
-    body = {"view": session, "user": self.user, "jwk": jwk}
+    body = {"view": session, "user": self.user, "jwk": jwk, "control": self.take_over}
     what = f"ticket view {session}"
 ```
 
 Salsa mints one only for a desktop session the principal's agent drives (one of its runs, or a
 session it opened as an agent itself); any other is `not_found`. The page's connection joins the
 session as a **live view**: it sees the desktop (V or stills, no sound), and nothing it sends acts
-on it. Pausing the agent and taking over are Salsa's own page's. When the connection drops, the
+on it, unless your backend says otherwise ([Taking it over](#taking-it-over)). When the connection drops, the
 element resumes as it does after any drop, with a `resume` ticket request that your backend passes
 on as it passes an open's; Salsa mints it as it mints a view (for a desktop the principal's agent
 still drives, and with the `role` the view had, if any), and the element watches on as a new live
 view, with a new `status.viewer`. It ends with the session, when the run ends.
 
 The element's `salsa-lease` event says who acts on the desktop, at the join and at each change:
-`agent`, `paused` (no one) or `person` (someone took over in Salsa):
+`agent`, `paused` (no one) or `person` (someone took over, on your page or in Salsa):
 
 <!-- snippet: web/examples/plain/host.js -->
 ```js
 watch.addEventListener('salsa-lease', (e) => {
   byId('host-agent-lease').textContent = LEASE[e.detail.state];
   logEvent(watch.localName, 'salsa-lease', e.detail);
+  showControls();
 });
 ```
 
@@ -543,6 +651,74 @@ watcher has it set; the agent's calls take that much longer, and none is refused
 
 A run on an ssh target isn't watched: its commands run one at a time, with no terminal to join, and
 its steps say what each did.
+
+### Taking it over
+
+Your page's user can take the desktop from the agent, do what only a person can (a sign-in, a code,
+a CAPTCHA), and hand it back. Two calls of your **backend's** let it, so a page alone never can, and
+a view watches only until both are made:
+
+1. **The view's ticket names `control`:** `{"view": HANDLE, "user", "jwk", "control": true}`. Leave
+   it out, or send `false`, and the view only watches. Salsa mints one only for the session of a
+   run your principal started (`run_create`): for a session your principal opened as an agent itself
+   it is `forbidden`.
+2. **The take-over:** `agent_session_lease` with `{"op": "take_over", "viewer": VIEWER}`, the
+   `status.viewer` of the page's element. `{"op": "hand_back"}` gives the desktop back to the agent,
+   and `{"op": "pause"}` stops the agent with no one in control.
+
+Decide in both whether this user may: Salsa knows your principal, not your user. The plain example
+does it with `--take-over` (without it, its page only watches), for the sessions of the runs it
+offers:
+
+<!-- snippet: web/examples/plain/serve.py -->
+```python
+if not self.take_over:
+    return 403, error("forbidden", "this page only watches")
+op = request.get("op") if isinstance(request, dict) else None
+if op not in ("pause", "take_over", "hand_back"):
+    return 400, error("invalid_request", "op is pause, take_over or hand_back")
+status, found = self.run_watched(session)
+if status != 200:
+    return status, found
+body = {"op": op, "viewer": request.get("viewer")} if op == "take_over" else {"op": op}  # type: ignore[union-attr]
+return self.call(lambda api: api.agent_session_lease(session, body))  # type: ignore[arg-type]
+```
+
+Its page has a button for each:
+
+<!-- snippet: web/examples/plain/host.js -->
+```js
+byId('host-agent-take-over').addEventListener('click', async () => {
+  try {
+    await lease({ op: 'take_over', viewer: watch.status.viewer });
+    watch.focus();
+  } catch (error) {
+    logEvent('host', 'take-over-refused', error.message);
+  }
+});
+```
+
+While your user has the desktop, the element's `status.role` is `controller`, `salsa-lease` says
+`person`, and the agent's calls are refused: the model is told that a person took control. After the
+hand-back it looks at the desktop again and goes on. The audit log's `session.lease` entry names
+your principal and, as `user`, the name in the view's ticket.
+
+When the connection drops, a `resume` request comes to your backend as it does for any view. Name
+`control` in its ticket too, and the view takes its place back, with the desktop if it had it:
+
+<!-- snippet: web/examples/plain/serve.py -->
+```python
+# The page's view of a run's desktop comes back with the control it had.
+if self.take_over and self.run_watched(session)[0] == 200:
+    body["control"] = True
+```
+
+With `<salsa-agent>`, the panel has the buttons: give it `source.lease` for **Pause** and **Hand
+back**, and `takeOver` for **Take over**. `web/examples/plain/elements.js` does both.
+
+Two things stay as they are for a live view. A view with `control` is no proof to Salsa that a
+person watches, so a policy rule with `@require_observer` still asks for someone in Salsa's own
+page. And an agent's terminal job isn't watched from your page: take it over in Salsa.
 
 ## Following what happens: the events stream
 
@@ -559,13 +735,25 @@ follow them (else `not_found`). Each event has `seq`, `at` and `type`:
   an embed session, `agent` for an agent's), `target`, an embed session's `user`, an agent
   session's `handle` (what a `{view}` ticket names), its `run`, and an end's `reason`.
 - **`confirmation.pending`:** an action of one of its runs held for the principal's confirmation:
-  the `approval` that `run_decide` decides, its `run`, `target`, `action`, `command` and
-  `expires_at`.
+  the `approval` that `run_decide` decides, its `run`, `target`, `action`, `command` (its first 2,000
+  characters) and `expires_at`. When `cut` is true, the action does more than the event says: the
+  file it writes and what the file gets, its environment, the rest of its command. Read all of it with
+  `run_confirmation` before a person confirms it.
+- **`run.needs_person`:** one of its runs begins to need a person: its `run`, `target` and `need`
+  (`reply`, `confirm`, `approver` or `request`), a held action's `approval`, and for a `request` the
+  session's `handle`, which your user can [take over](#taking-it-over). A run that asks again for
+  the same thing after nobody came in time doesn't say so again; an action held again has its new
+  `confirmation.pending`.
 - **`run.state`:** each state a run of the principal's goes through, in order (`starting`,
   `running`, `waiting` for a confirmation, … to `done`, `failed`, `stopped`, `budget` or
-  `killed`).
+  `killed`). `unfinished: true` beside `done`: the run's last change failed, though its agent says
+  it is done; the run's `failed_step` has the step, with `unanswered: true` when it was never done
+  because nobody confirmed it in time. An event kept from before the server was updated
+  to a version that says it has `false` because Salsa didn't record it, not because nothing failed.
+- **`server.disk`:** only for a principal whose `[[webhook]]` has `server = true`: a node's disk is
+  nearly full ([when it comes](operator.md#before-the-disk-is-full)).
 
-Salsa keeps each principal's newest 256 events in its store, where each node of a cluster writes
+Salsa keeps each principal's newest 256 events, up to 1 MiB of them, in its store, where each node of a cluster writes
 what happens on it: a backend whose requests reach different nodes follows one stream, and an
 `after` that one node gave is good at any other. When `missed` is true, some after the `after` asked
 with are gone (older than those kept), or lost to a restart (of the server, or of one node of a
@@ -579,6 +767,10 @@ restart is always `missed`, and the answer has every event from the restart on.
 then applies the events after it. A restart ends the server's sessions (in a cluster, the node's),
 and its pending confirmations, so after one the list has none of them. For runs and what they wait for, read
 `run_list` (a run `waiting` has its confirmation in `run_events`).
+
+**Being called instead.** A backend that would rather not poll names an address in Salsa's config,
+which gets a signed request when a run needs a person and when one ended:
+[`[[webhook]]`](agents.md#being-told-when-a-run-needs-a-person-or-ended).
 
 ## Salsa's lists and agent, as elements
 
@@ -619,8 +811,9 @@ the table's caption ("Recordings"). Don't also name the section around it "Recor
 landmarks with the same name. The example's section has a heading and no name.
 
 The inbox lists what the principal's runs wait for. `approval_list` is a person's, so the backend
-makes the list from `run_list` (each run `waiting`) and the run's `confirmation` event, and the
-inbox's `decide` is `run_decide`; it reads the source again every `interval` seconds
+makes the list from `run_list` (each run `waiting`) and `run_confirmation`, which has all that the
+held action does. An item that has only a part of it says `cut: true`, and then has Decline and no
+Confirm. The inbox's `decide` is `run_decide`; it reads the source again every `interval` seconds
 (`<salsa-confirmations interval="2">`). As Salsa's own Inbox does, it lists the runs that wait for
 the person's words too: a run that asks (`asking`, with what its model said) and one that sleeps in
 a wait for a change (`sleeping`, with what it waits for and until when). Such an item has a `kind`,
@@ -679,13 +872,15 @@ agent.source = {
   events: (id, after, signal) => backend(`${run(id)}/events${after === null ? '' : `?after=${after}`}`, undefined, signal),
   stop: (id) => backend(`${run(id)}/stop`, {}),
   decide: (id, approval, decision) => backend(`${run(id)}/confirmations/${encodeURIComponent(approval)}`, { decision }),
+  confirmation: (id, approval) => backend(`${run(id)}/confirmations/${encodeURIComponent(approval)}`).then(({ text }) => text),
   message: (id, text) => backend(`${run(id)}/messages`, { text }),
   wake: (id) => backend(`${run(id)}/wake`, {}),
 };
 ```
 
-The first five are the least a source has. The last two give the panel its message box and its
-Wake. A run whose model answers in words, a question or what it needs from the person, waits for
+The first five are the least a source has. `confirmation` has the panel show a held action whole
+when the run's event doesn't, and Confirm with it: without it such an action can only be declined
+there. The last two give the panel its message box and its Wake. A run whose model answers in words, a question or what it needs from the person, waits for
 the person's reply (its state is `asking`), and a run that waits for a change sleeps (`sleeping`)
 until the change comes or someone wakes it. Without `message`, the person can't answer, and the run
 waits until it is stopped. The box sends the person's words to the backend, which says them to the
@@ -708,7 +903,7 @@ Salsa's own app shows its agent panel with this element, and what the panel does
 there when the host gives what it needs: Pause and Hand back for who acts on its session
 (`source.lease`, `agent_session_lease`, which the backend calls for its runs' sessions), Take over
 (the element's `takeOver`, a function of the page's that shows the session and takes it over
-there), a link that watches it (`link`), and a choice of the person's skills over the task box,
+there, with the tickets that [Taking it over](#taking-it-over) describes), a link that watches it (`link`), each step's time with a link to that moment (`moment`), and a choice of the person's skills over the task box,
 with the chosen one's inputs (`source.skills`, the backend's `skill_list`; `start` then gets
 `skill` and `inputs`, `run_create`'s). Its
 `salsa-events` event says each read's new events, and its `watch` what a person watches of the run
@@ -956,16 +1151,15 @@ def start(self, form: dict[str, str]) -> str:
 ```
 
 The page shows the run's steps so far as its server read them (`run_events`), and its script
-follows the rest through the backend's long poll. Confirm and Decline post the decision, and the
-server decides what the run waits for:
+follows the rest through the backend's long poll. While the run holds an action, the page has all of
+it (`run_confirmation`) above Confirm and Decline, which post the decision for the action shown:
 
 <!-- snippet: web/examples/iframe/serve.py -->
 ```python
 def decide(self, id: str, form: dict[str, str]) -> None:
-    """Decides what the run waits for, if it waits."""
-    status, run = self.host.run_offered(id)
-    if status == 200 and run.get("waiting") is not None:  # type: ignore[union-attr]
-        self.host.run_decide(id, run["waiting"], {"decision": form.get("decision")})  # type: ignore[index]
+    """Decides the held action that the form showed, whatever the run waits for by now."""
+    if ID.match(form.get("approval", "")):
+        self.host.run_decide(id, form["approval"], {"decision": form.get("decision")})
 ```
 
 Until the run ends, the page has a message box too (labelled as the reply while the run asks), and
@@ -1101,9 +1295,9 @@ tables on a raised surface, fields on a sunken one, and light lines between rows
 | `--salsa-color-danger` | lists, agent | `#b91c1c` | an error's border and words; Stop; a failed run's state and a failed step |
 | `--salsa-color-danger-text` | agent | `#ffffff` | Stop's words, on `--salsa-color-danger` |
 | `--salsa-color-danger-subtle` | agent | `#fde8e8` | behind a failed run's state |
-| `--salsa-color-success` | recordings, agent | `#126b34` | a complete recording's state, a finished run's |
-| `--salsa-color-success-subtle` | recordings, agent | `#dff5e6` | behind it |
-| `--salsa-color-warning` | recordings, agent | `#9a5b00` | an incomplete recording's state; the state of a run that waits for the person; the border of an action held for them and of the agent's request for them |
+| `--salsa-color-success` | recordings | `#126b34` | a complete recording's state. A finished run's has the neutral colours: Done is what its agent says, which Salsa doesn't check |
+| `--salsa-color-success-subtle` | recordings | `#dff5e6` | behind it |
+| `--salsa-color-warning` | recordings, agent | `#9a5b00` | an incomplete recording's state; the state of a run that waits for the person, or that ended Unfinished (its agent says it is done, and its last change failed); the border of an action held for them and of the agent's request for them |
 | `--salsa-color-warning-subtle` | recordings, agent | `#fdf0cf` | behind each of those |
 | `--salsa-color-info` | recordings, agent | `#1d4ed8` | a live recording's state, a run's at work |
 | `--salsa-color-info-subtle` | recordings, agent | `#e2ebfd` | behind it |
@@ -1122,14 +1316,18 @@ what the tokens don't reach.
 
 ## Installing the packages
 
-The packages are made from Salsa's repository as tarballs, which a host's project installs as it
-installs any package. `just packages` builds them into `target/packages/`:
-`salsa-client-VERSION.tgz` and `salsa-elements-VERSION.tgz` for the page, and
-`salsa-api-VERSION.tgz` for a backend in TypeScript or JavaScript. They aren't on npm: publishing
-them is Salsa's owner's to do.
+Each of [Salsa's releases](https://github.com/merameclabs/salsa/releases) has the packages as
+tarballs, which a host's project installs as it installs any package:
+`salsa-client-VERSION.tgz` and `salsa-elements-VERSION.tgz` for the page,
+`salsa-api-VERSION.tgz` and `salsa-sdk-VERSION.tgz` for a backend in TypeScript or JavaScript, and
+the Python SDK's wheel for one in Python ([its README](../../sdk/python/README.md)).
+`SHA256SUMS` has their digests. They aren't on npm or PyPI: publishing them there is Salsa's
+owner's to do. From Salsa's repository, `just packages` builds the same files into
+`target/packages/`.
 
-**The page's two.** Install both, from the same build: `npm install ./salsa-client-0.2.0.tgz
-./salsa-elements-0.2.0.tgz`. `@salsa/elements` depends on `@salsa/client` at exactly its own
+**The page's two.** Install both, from the same release: `npm install ./salsa-client-0.2.0.tgz
+./salsa-elements-0.2.0.tgz`, or by their URLs, which start with
+`https://github.com/merameclabs/salsa/releases/latest/download/`. `@salsa/elements` depends on `@salsa/client` at exactly its own
 version, and neither depends on anything else, so nothing is fetched: what `@salsa/client` uses of
 others' work (ghostty-web and fzstd) is inside its files. Each tarball has:
 

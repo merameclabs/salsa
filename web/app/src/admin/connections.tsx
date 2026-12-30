@@ -34,17 +34,17 @@
 // a build no computer is offered because one couldn't take it, with which computer and why.
 
 import type { AdminTarget, AdminTargetGroup, ClientUpdates } from '@salsa/api';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, notFound, signedOut } from '../api.ts';
-import { focusShown } from '../agents/parts.tsx';
+import { api, messageOf, notFound } from '../api.ts';
+import { RowMenu, focusShown } from '../agents/parts.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
 import { Button } from '../ds/button.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
 import { Field } from '../ds/field.tsx';
 import { Icon } from '../ds/icon.tsx';
-import { ellipsis, folder as folderIcon, keyRound, monitor, plug, plus, squareTerminal } from '../ds/icons.ts';
-import { Menu, type MenuItem } from '../ds/menu.tsx';
+import { folder as folderIcon, keyRound, monitor, plug, plus, squareTerminal } from '../ds/icons.ts';
+import type { MenuItem } from '../ds/menu.tsx';
 import { StatusPill, type Tone } from '../ds/pill.tsx';
 import { Table } from '../ds/table.tsx';
 import { parentOf } from '../folders.ts';
@@ -53,7 +53,6 @@ import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
 import { FolderPath, useFolderFocus, useFoldersShown, useMoreFocus } from '../views/folders.tsx';
 import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
 import { type Shown, addressOf, readUntil, refreshed, takeFlash } from './common.ts';
 import { DeleteDialog, type DeleteResult } from './dialogs.tsx';
 import { type FolderAct, FolderDialog, FolderRemoveDialog, FolderTable, type RemoveResult, folderLinkId } from './folders.tsx';
@@ -161,7 +160,6 @@ function Kind({ kind }: { readonly kind: AdminTarget['settings']['kind'] }) {
 }
 
 export function Connections({ q: initial, folder }: { readonly q: string; readonly folder: string }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [q, setQ] = useState(initial);
   // The folder browsed, for the reads that answer later (the poll, Show more).
   const browsed = useRef(folder);
@@ -184,8 +182,7 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
   // The fleet's builds and the clients' updates, read with the list.
   const [updates, setUpdates] = useState<ClientUpdates | null>(null);
   const readUpdates = () =>
-    api.adminClientUpdatesGet().then(setUpdates, (e: unknown) => {
-      if (signedOut(e)) onSignedOut();
+    api.adminClientUpdatesGet().then(setUpdates, () => {
       // Anything else is read again at the next poll; what was shown stays.
     });
 
@@ -205,10 +202,9 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
         held.current = document.activeElement;
         setFolders({ state: 'ready', parent, items: page.items, next: page.next });
       },
-      (e: unknown) => {
+      () => {
         if (seq !== foldersAsked.current) return;
-        if (signedOut(e)) onSignedOut();
-        else setFolders({ state: 'error', parent });
+        setFolders({ state: 'error', parent });
       },
     );
   };
@@ -250,9 +246,8 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
             current.state === 'ready' && current.q === now.q && browsed.current === at ? { ...current, items: refreshed(current.items, fresh.items, fresh.complete) } : current,
           );
         },
-        (e: unknown) => {
+        () => {
           reading = false;
-          if (signedOut(e)) onSignedOut();
           // Anything else is tried again at the next read; the pills stay as they were.
         },
       );
@@ -297,8 +292,7 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
       },
       (e: unknown) => {
         setAdmitting(null);
-        if (signedOut(e)) onSignedOut();
-        else if (notFound(e)) noLongerWaits(name);
+        if (notFound(e)) noLongerWaits(name);
         else setStatus(messageOf(e));
       },
     );
@@ -390,9 +384,9 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
         <div class="folders" data-testid="app-admin-folders-box">
           <FolderPath path={folder} top={t('admin.folder.top')} link={folderLink} testId="app-admin-folder-path" />
           {folders.state === 'error' && (
-            <p role="alert" class="ds-error" data-testid="app-admin-folders-error">
+            <p role="alert" class="ds-error">
               {t('admin.folders.failed')}{' '}
-              <Button size="small" testId="app-admin-folders-retry" onClick={() => loadFolders()}>
+              <Button size="small" onClick={() => loadFolders()} testId="app-admin-folders-retry">
                 {t('state.retry')}
               </Button>
             </p>
@@ -524,19 +518,7 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
                           {t('admin.duplicate')}
                         </a>
                       )}
-                      <Menu
-                        id={`app-admin-actions-${name}`}
-                        button={
-                          <>
-                            <Icon icon={ellipsis} />
-                            <span class="visually-hidden">{t('admin.actions.label', { name })}</span>
-                          </>
-                        }
-                        tip={t('admin.actions.label', { name })}
-                        className="quiet small icon"
-                        chevron={false}
-                        items={items}
-                      />
+                      <RowMenu id={`app-admin-actions-${name}`} label={t('admin.actions.label', { name })} items={items} />
                     </>
                   ),
                 };
@@ -582,8 +564,7 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
               reload();
             },
             (e: unknown) => {
-              if (signedOut(e)) onSignedOut();
-              else if (notFound(e)) {
+              if (notFound(e)) {
                 setRefusing(null);
                 noLongerWaits(name);
               } else fail(messageOf(e));

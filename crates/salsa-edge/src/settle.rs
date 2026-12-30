@@ -9,9 +9,15 @@
 //!   agent's own: it makes no activity and no `unsolicited_change`. A window always ends: its
 //!   guard ([`Window`]) closes it when dropped.
 //! - **Activity:** a tile is active while at least 3 `Done`s in the last 3,000 ms changed it
-//!   outside every act window; its `hz` is those changes divided by 3.
+//!   outside every act window; its `hz` is those changes divided by 3. Under the ack floor
+//!   ([`crate::hub_floor`]) two updates a second can't say more than 2 Hz, so the hub looks closely
+//!   for [`CLOSE_CHANGES`] changes when a tile changes for the second time within a second, and every
+//!   [`CLOSE_EVERY`] while it goes on ([`Screen::look_closer`]): `hz` is then what lay between
+//!   those, where that is more. No call waits for it. A screen on which something new moves all the
+//!   time is looked at once in [`CLOSE_LEAST`], [`CLOSE_SPARE`] times more at first.
 //! - **Events:** `unsolicited_change`, the bounding rectangle of tiles changed outside every window
-//!   that weren't active then; `display_changed`, a picture whose size differs from the screen of
+//!   that weren't active then, without those that only blink ([`Record::blinking`]): a caret
+//!   isn't news; `display_changed`, a picture whose size differs from the screen of
 //!   the session's newest observation. Each observation takes them; the first takes none.
 //! - **Settling** ([`settle`]): a [`Watcher`] registered at `t_first` sees each later `Done` that
 //!   changed a tile outside its excluded set; the settle answers once its condition holds, the
@@ -37,6 +43,19 @@ use tokio::time::{Instant, sleep_until};
 pub(crate) const ACTIVE_SPAN: Duration = Duration::from_millis(3000);
 /// The changes in [`ACTIVE_SPAN`] that make a tile active.
 pub(crate) const ACTIVE_CHANGES: u16 = 3;
+/// Under the floor, a tile that changes again this soon moves: a closer look says how fast.
+const MOVES: Duration = Duration::from_millis(1000);
+/// The changes a closer look takes, from the one that begins it…
+const CLOSE_CHANGES: u16 = salsa_ipc::LOOK_UPDATES as u16 + 1;
+/// …and the longest it goes on, but for the change that ends it: what is slower is seen under the
+/// floor as it is.
+const CLOSE_FOR: Duration = Duration::from_millis(500);
+/// A tile that goes on moving is looked at closely again this long after the last time.
+const CLOSE_EVERY: Duration = Duration::from_secs(10);
+/// The screen's closer looks are this far apart over time…
+const CLOSE_LEAST: Duration = Duration::from_secs(5);
+/// …but for as many as this.
+const CLOSE_SPARE: u32 = 1;
 /// An act that takes no screen keeps its window this long after its last input.
 pub(crate) const AFTER_INPUT: Duration = Duration::from_millis(1000);
 /// The drain's quiet: no change for this long…
@@ -49,6 +68,11 @@ pub(crate) const LOGON_MAX: Duration = Duration::from_secs(60);
 /// The recent `Done`s the drain looks back over.
 pub(crate) const RECENT: Duration = Duration::from_millis(1000);
 const RECENT_MAX: usize = 1024;
+/// An active tile whose last change is no older than this still blinks: at the least rate that
+/// makes a tile active, one change follows the other by this much.
+pub(crate) const STILL_BLINKS: Duration = Duration::from_millis(1000);
+/// A caret's on and its off last at least this long each; text typed or written comes faster.
+const LEAST_BLINK: Duration = Duration::from_millis(250);
 
 /// A `Done`, as the hub hands it to the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +130,27 @@ impl TileSet {
 
     pub(crate) fn contains(&self, i: usize) -> bool {
         self.tiles.get(i).copied().unwrap_or(false)
+    }
+
+    /// The rectangle around its tiles, clipped to the picture.
+    fn bounds(&self) -> Option<Rect> {
+        let cols = self.cols.max(1);
+        let all = (0..self.tiles.len())
+            .filter(|&i| self.tiles[i])
+            .map(|i| Rect {
+                x: (i % cols) as u16 * TILE,
+                y: (i / cols) as u16 * TILE,
+                width: TILE,
+                height: TILE,
+            })
+            .reduce(|a, b| a.union(b))?;
+        let x1 = all.right().min(u32::from(self.size.0));
+        let y1 = all.bottom().min(u32::from(self.size.1));
+        Some(Rect {
+            width: (x1 - u32::from(all.x)) as u16,
+            height: (y1 - u32::from(all.y)) as u16,
+            ..all
+        })
     }
 
     pub(crate) fn union(&mut self, other: &Self) {
@@ -278,9 +323,19 @@ impl Drop for Window {
 #[derive(Debug, Default)]
 pub(crate) struct Screen {
     record: Mutex<Record>,
-    /// The agent's calls' hold on full rate: an rdp desktop's ack floor lifts while
-    /// one is held.
+    /// The agent's calls' hold on full rate: the desktop's ack floor lifts while one is held.
     pub(crate) full_rate: crate::hub_floor::FullRate,
+    /// Whether a vnc desktop's server still answers, which each look asks.
+    pub(crate) alive: crate::hub_alive::Alive,
+}
+
+/// A closer look at what moves under the floor: each tile's changes since it began, with the first's
+/// and the last's time.
+#[derive(Debug)]
+struct Close {
+    since: Instant,
+    changes: u16,
+    tiles: Vec<Option<(u16, Instant, Instant)>>,
 }
 
 /// A `Done`'s changed tiles, ascending: shared by the record's queues.
@@ -302,12 +357,20 @@ struct Record {
     /// count of them.
     outside: VecDeque<(Instant, Changed)>,
     counts: Vec<u16>,
+    /// The closer look under way; from when the next one is within [`CLOSE_LEAST`]; and for each tile
+    /// that the last ones saw move, when, and its rate in Hz: none once the tile is still again.
+    close: Option<Close>,
+    next_close: Option<Instant>,
+    rates: Vec<Option<(Instant, f64)>>,
+    /// The newest `Done` changed a tile outside every window that had changed within [`MOVES`], and
+    /// that no closer look saw in the last [`CLOSE_EVERY`].
+    moves: bool,
     /// The acts' windows: id, start and end (none while the act runs).
     windows: Vec<(u64, Instant, Option<Instant>)>,
     next_window: u64,
     watchers: Vec<Weak<Mutex<WatchState>>>,
-    /// Pending events: the unsolicited change's bounding box (whole tiles), and a display change.
-    unsolicited: Option<Rect>,
+    /// Pending events: the tiles of the unsolicited change, and a display change.
+    unsolicited: TileSet,
     display: bool,
     /// The screen of the session's newest observation; `None` before its first.
     observed: Option<(u16, u16)>,
@@ -324,6 +387,9 @@ impl Record {
             for &i in tiles.iter() {
                 if let Some(c) = self.counts.get_mut(i) {
                     *c = c.saturating_sub(1);
+                    if *c == 0 {
+                        self.rates[i] = None;
+                    }
                 }
             }
             self.outside.pop_front();
@@ -342,6 +408,62 @@ impl Record {
         if let Some(w) = self.windows.iter_mut().find(|w| w.0 == id) {
             w.2 = Some(end);
         }
+    }
+
+    /// A `Done` at `at` outside every window changed `changed`: the closer look, if one goes on, counts
+    /// it, and ends once it has [`CLOSE_CHANGES`] or has gone on for [`CLOSE_FOR`].
+    fn looked(&mut self, at: Instant, changed: &[usize]) {
+        let Some(close) = &mut self.close else {
+            return;
+        };
+        for &i in changed {
+            let (n, _, last) = close.tiles[i].get_or_insert((0, at, at));
+            *n += 1;
+            *last = at;
+        }
+        close.changes += 1;
+        if close.changes < CLOSE_CHANGES && at.saturating_duration_since(close.since) < CLOSE_FOR {
+            return;
+        }
+        for (rate, seen) in self.rates.iter_mut().zip(&close.tiles) {
+            if let Some((n, first, last)) = *seen {
+                let took = last.saturating_duration_since(first).as_secs_f64();
+                let hz = if took > 0.0 {
+                    f64::from(n - 1) / took
+                } else {
+                    0.0
+                };
+                *rate = Some((at, hz));
+            }
+        }
+        self.close = None;
+    }
+
+    /// The pending unsolicited change's tiles that blink at `now`, as a caret does: its first two
+    /// changes come before its tile counts as active. What changes faster is news (text typed or
+    /// written in one tile), and so is what was active and has stopped (a progress bar at its end).
+    fn blinking(&self, now: Instant) -> Vec<usize> {
+        let blinks = |&i: &usize| {
+            let mut later = now;
+            let mut newest = true;
+            let mut n = 0;
+            for (at, _) in self.outside.iter().rev().filter(|(_, c)| c.contains(&i)) {
+                let gap = later.saturating_duration_since(*at);
+                if (newest && gap > STILL_BLINKS) || (!newest && gap < LEAST_BLINK) {
+                    return false;
+                }
+                (later, newest) = (*at, false);
+                n += 1;
+                if n == ACTIVE_CHANGES {
+                    return true;
+                }
+            }
+            false
+        };
+        (0..self.counts.len().min(self.unsolicited.tiles.len()))
+            .filter(|&i| self.unsolicited.tiles[i] && self.counts[i] >= ACTIVE_CHANGES)
+            .filter(blinks)
+            .collect()
     }
 
     fn active(&self) -> TileSet {
@@ -375,6 +497,10 @@ impl Screen {
             r.cols = cols;
             r.outside.clear();
             r.counts = vec![0; cols * rows];
+            r.rates = vec![None; cols * rows];
+            r.close = None;
+            let pending = r.unsolicited.bounds();
+            r.unsolicited = TileSet::of_rects(d.size, pending.as_slice());
         }
         if r.observed.is_some_and(|o| o != d.size) {
             r.display = true;
@@ -383,17 +509,27 @@ impl Screen {
         r.blank = d.blank;
         let n = r.counts.len();
         let changed: Changed = changed_tiles(&d.changed).take_while(|&i| i < n).collect();
-        if !new_grid && !changed.is_empty() && !r.in_window(at) {
+        r.moves = false;
+        if !changed.is_empty() && r.in_window(at) {
+            // What an act changed says nothing of what moves by itself.
+            r.close = None;
+        } else if !new_grid && !changed.is_empty() {
+            r.looked(at, &changed);
+            let unseen = |i: usize| {
+                r.rates[i].is_none_or(|(t, _)| at.saturating_duration_since(t) >= CLOSE_EVERY)
+            };
+            r.moves = r
+                .outside
+                .iter()
+                .rev()
+                .take_while(|(t, _)| at.saturating_duration_since(*t) <= MOVES)
+                .any(|(_, before)| {
+                    let again = |&&i: &&usize| changed.binary_search(&i).is_ok() && unseen(i);
+                    before.iter().find(again).is_some()
+                });
             // Tiles that weren't active then are an unsolicited change.
-            let cols = r.cols.max(1);
             for &i in changed.iter().filter(|&&i| r.counts[i] < ACTIVE_CHANGES) {
-                let tile = Rect {
-                    x: (i % cols) as u16 * TILE,
-                    y: (i / cols) as u16 * TILE,
-                    width: TILE,
-                    height: TILE,
-                };
-                r.unsolicited = Some(r.unsolicited.map_or(tile, |u| u.union(tile)));
+                r.unsolicited.tiles[i] = true;
             }
             for &i in changed.iter() {
                 r.counts[i] = r.counts[i].saturating_add(1);
@@ -418,6 +554,29 @@ impl Screen {
             r.recent.pop_front();
         }
         r.recent.push_back((at, d.size, changed));
+    }
+
+    /// Whether a closer look begins now, after the `Done` that arrived at `at` on a desktop that the
+    /// floor holds: something moves that none has seen lately, and they aren't too many.
+    pub(crate) fn look_closer(&self, at: Instant) -> bool {
+        let mut r = self.record();
+        // Each look puts the next [`CLOSE_LEAST`] off; [`CLOSE_SPARE`] may come before their time.
+        let next = r.next_close.map_or(at, |t| t.max(at));
+        if r.close.is_some() || !r.moves || next > at + CLOSE_LEAST * CLOSE_SPARE {
+            return false;
+        }
+        r.next_close = Some(next + CLOSE_LEAST);
+        r.moves = false;
+        r.close = Some(Close {
+            since: at,
+            changes: 0,
+            tiles: vec![None; r.counts.len()],
+        });
+        if let Some((_, _, changed)) = r.recent.back() {
+            let changed = changed.clone();
+            r.looked(at, &changed);
+        }
+        true
     }
 
     /// The newest `Done`'s picture size: (0, 0) before there is one.
@@ -474,7 +633,8 @@ impl Screen {
 
     /// `active_regions` at `now`: each maximal run of active tiles side by side in
     /// one tile row, clipped to the screen, top to bottom then left to right; `hz` is the run's
-    /// highest tile's changes in the span divided by 3, to one decimal.
+    /// highest tile's changes in the span divided by 3, or its rate in the last closer look when
+    /// that is more, to one decimal.
     pub(crate) fn active_regions(&self, now: Instant) -> Vec<ActiveRegion> {
         let mut r = self.record();
         r.prune(now);
@@ -493,9 +653,10 @@ impl Screen {
                     continue;
                 }
                 let start = tx;
-                let mut most = 0;
+                let mut most = 0.0_f64;
                 while tx < row.len() && row[tx] >= ACTIVE_CHANGES {
-                    most = most.max(row[tx]);
+                    let rate = r.rates[ty * cols + tx].map_or(0.0, |(_, hz)| hz);
+                    most = most.max(f64::from(row[tx]) / span).max(rate);
                     tx += 1;
                 }
                 let (x0, y0) = (start * side, ty * side);
@@ -507,7 +668,7 @@ impl Screen {
                         width: (x1 - x0) as u16,
                         height: (y1 - y0) as u16,
                     },
-                    hz: (f64::from(most) / span * 10.0).round() / 10.0,
+                    hz: (most * 10.0).round() / 10.0,
                 });
             }
         }
@@ -527,6 +688,13 @@ impl Screen {
     /// An act's window, from `start` (its first input).
     pub(crate) fn window(self: &Arc<Self>, start: Instant) -> Window {
         let mut r = self.record();
+        // Now, not when the act is answered: during its window nothing counts, and a caret would no
+        // longer look like one.
+        // One that was no caret is lost to the events, but not to who acts: the act's picture has it.
+        r.prune(start);
+        for i in r.blinking(start) {
+            r.unsolicited.tiles[i] = false;
+        }
         let id = r.next_window;
         r.next_window += 1;
         r.windows.push((id, start, None));
@@ -595,7 +763,18 @@ impl Screen {
         let first = r.observed.is_none();
         r.observed = Some(screen);
         let display = std::mem::take(&mut r.display);
-        let unsolicited = r.unsolicited.take();
+        let now = Instant::now();
+        r.prune(now);
+        let blinking = r.blinking(now);
+        for &i in &blinking {
+            r.unsolicited.tiles[i] = false;
+        }
+        let unsolicited = r.unsolicited.bounds();
+        r.unsolicited.tiles.fill(false);
+        // Not told, but not lost either: if it stops, it was news, and the next observation says so.
+        for i in blinking {
+            r.unsolicited.tiles[i] = true;
+        }
         if first {
             return Vec::new();
         }
@@ -603,17 +782,7 @@ impl Screen {
         if display {
             events.push(Event::DisplayChanged(r.size));
         }
-        if let Some(u) = unsolicited {
-            let x1 = u.right().min(u32::from(r.size.0));
-            let y1 = u.bottom().min(u32::from(r.size.1));
-            if u32::from(u.x) < x1 && u32::from(u.y) < y1 {
-                events.push(Event::UnsolicitedChange(Rect {
-                    width: (x1 - u32::from(u.x)) as u16,
-                    height: (y1 - u32::from(u.y)) as u16,
-                    ..u
-                }));
-            }
-        }
+        events.extend(unsolicited.map(Event::UnsolicitedChange));
         events
     }
 }

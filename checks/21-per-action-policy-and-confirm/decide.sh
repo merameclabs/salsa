@@ -87,15 +87,16 @@ mj l1 approvals
 jqe l1 '.status == 200 and (.body.items | length) == 3 and (.body.items | map(.id) | index($a)) != null
     and .body.next_cursor == null' --arg a "$AP1"
 # The last two members, screen and safety_checks, are null for a shell approval; window, after
-# command, is null for one too; and grace_until, after policies, is null for a confirmation. hold,
-# user and may_decide are the approver role's: the user's own, which they decide.
+# command, is null for one too, and so is writes, after env, for one that writes no file; and
+# grace_until, after policies, is null for a confirmation. hold, user and may_decide are the
+# approver role's: the user's own, which they decide.
 jqe l1 '.body.items[] | select(.id == $a) | (keys_unsorted == ["id", "status", "agent", "target", "tags", "action",
-    "command", "window", "path", "signal", "secret_ref", "shell", "workdir", "env", "justification", "policies",
+    "command", "window", "path", "signal", "secret_ref", "shell", "workdir", "env", "writes", "justification", "policies",
     "grace_until", "created_at", "expires_at", "decided_at", "screen", "safety_checks", "hold", "user", "may_decide"])
     and .grace_until == null and .hold == "confirm" and .user == "the dev user" and .may_decide == true
     and .status == "pending" and .agent == {id: "dev", kind: "dev", name: "dev"} and .target == "prod-ssh"
     and .tags == ["prod"] and .action == "shell.run" and .command == "echo P-ONE" and .window == null and .path == null
-    and .shell == null and .workdir == null and .env == null
+    and .shell == null and .workdir == null and .env == null and .writes == null
     and .policies == ["allow", "confirm-prod"] and .decided_at == null
     and .screen == null and .safety_checks == null' --arg a "$AP1"
 mj d1 decide "$AP1" confirm

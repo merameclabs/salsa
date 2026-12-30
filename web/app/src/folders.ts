@@ -2,6 +2,8 @@
 // folder names joined by `/`, at most 8 deep (the API's `TargetGroupChoice`). Home and
 // Connections browse them by the URL's `folder`; the editor puts a target in one.
 
+import type { MessageKey } from './messages/index.ts';
+
 /** A folder's name: as a target's. */
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
@@ -33,7 +35,7 @@ export function joined(parent: string, name: string): string {
 
 /** What is wrong with `text` as a folder's path, in the person's words' key, or null when it is one
  * (trimmed, `/`s at its ends dropped: `pathOf`). */
-export function pathProblem(text: string): 'folder.path.empty' | 'folder.path.deep' | 'folder.path.name' | null {
+export function pathProblem(text: string): Extract<MessageKey, `folder.path.${string}`> | null {
   const path = pathOf(text);
   if (path === '') return 'folder.path.empty';
   const names = path.split('/');

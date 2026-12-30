@@ -181,7 +181,7 @@ test('an admin enrols a computer from the editor, its client connects, and delet
   // Deleting it says its sessions end; they do, and the client stops.
   await page.goto(appUrl(`admin/targets/${name}`, base));
   await page.getByTestId('app-admin-delete').click();
-  await expect(page.getByTestId('app-admin-delete-dialog')).toContainText('Its open sessions end now, and its computer’s Salsa client is told it was removed and stops.');
+  await expect(page.getByTestId('app-admin-delete-dialog')).toContainText('Its open sessions end now, with those of SSH connections reached through its computer’s Salsa client, and that client stops.');
   await page.getByTestId('app-admin-delete-confirm').click();
   await expect(page.getByTestId('app-admin-status')).toHaveText(`Deleted ${name}`);
   expect(await Promise.race([again.exited, new Promise((r) => setTimeout(() => r('still running'), 15_000))])).toBe(3);
@@ -242,7 +242,7 @@ test('a client target with no computer says so, and a code whose target is delet
     headers: { 'If-Match': '*', ...sameOrigin() },
   });
   expect(gone.status()).toBe(204);
-  await expect(page.getByTestId('app-admin-client-error')).toHaveText(`${name} is no longer a Salsa client connection: it was deleted or changed. Reload the page.`);
+  await expect(page.getByTestId('app-admin-client-error')).toHaveText(`${name} was deleted or changed meanwhile. Reload the page.`);
   await expect(page.getByTestId('app-admin-client-made')).toHaveCount(0);
 });
 
@@ -253,10 +253,12 @@ test('saving an enrolled client target with an address says its client stops, an
 
   // Its computer enrols with a code the admin API makes, as the editor's button does.
   const { enrol, out } = await enrolByApi(page, name, 'leave.json');
+  // The page reads the client once, as it loads: it is connected by then.
+  await expect.poll(() => clientConnected(page, name), { timeout: 20_000 }).toBe(true);
   await page.reload();
   await expect(page.getByTestId('app-admin-client-status')).toHaveText(/Its client is connected\.$/, { timeout: 20_000 });
   const host = readFileSync('/proc/sys/kernel/hostname', 'utf8').trim();
-  const leaving = `Saving gives ${name} an address in place of its Salsa client: its open sessions end, and ${host}’s client is told it was removed and stops.`;
+  const leaving = `Saving gives ${name} an address in place of its Salsa client: its open sessions end, and ${host}’s client stops.`;
 
   // Another kind, or another Connect over: the panel says what saving does, in place of its status.
   await choose(page, 'kind', 'ssh');
@@ -275,7 +277,7 @@ test('saving an enrolled client target with an address says its client stops, an
   // Save asks first; Cancel saves nothing, and the focus is back on Save.
   await page.getByTestId('app-admin-save').click();
   const dialog = page.getByTestId('app-admin-client-leave-dialog');
-  await expect(dialog).toContainText(`Saving ${name} with an address in place of its Salsa client ends its open sessions now`);
+  await expect(dialog).toContainText(`${name} gets an address in place of its Salsa client. Its open sessions end now`);
   await expect(page.getByTestId('app-admin-client-leave-cancel')).toBeFocused();
   await page.getByTestId('app-admin-client-leave-cancel').click();
   await expect(dialog).toBeHidden();
@@ -310,9 +312,9 @@ test('an editor opened before its computer enrolled still asks before a save tha
   // Save reads the enrolment again, and asks as it does when the page knew; the panel says why.
   await page.getByTestId('app-admin-save').click();
   const dialog = page.getByTestId('app-admin-client-leave-dialog');
-  await expect(dialog).toContainText(`Saving ${name} with an address in place of its Salsa client ends its open sessions now`);
+  await expect(dialog).toContainText(`${name} gets an address in place of its Salsa client. Its open sessions end now`);
   const host = readFileSync('/proc/sys/kernel/hostname', 'utf8').trim();
-  await expect(page.getByTestId('app-admin-client-status')).toContainText(`${host}’s client is told it was removed and stops.`);
+  await expect(page.getByTestId('app-admin-client-status')).toContainText(`${host}’s client stops.`);
   await expect(page.getByTestId('app-admin-client-leave-cancel')).toBeFocused();
   await page.getByTestId('app-admin-client-leave-cancel').click();
   await expect(dialog).toBeHidden();
@@ -474,7 +476,7 @@ test('the computer of a client target opens as a terminal through its client, wh
   const admin = await page.context().newPage();
   await admin.goto(appUrl(`admin/targets/${computer}`, base));
   await admin.getByTestId('app-admin-delete').click();
-  await expect(admin.getByTestId('app-admin-delete-dialog')).toContainText('So do the sessions of SSH connections reached through that client.');
+  await expect(admin.getByTestId('app-admin-delete-dialog')).toContainText('with those of SSH connections reached through its computer’s Salsa client');
   await admin.getByTestId('app-admin-delete-confirm').click();
   await expect(admin.getByTestId('app-admin-status')).toHaveText(`Deleted ${computer}`);
   await expect(page.getByTestId('app-session-status')).not.toHaveText('Open', { timeout: 15_000 });

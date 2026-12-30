@@ -236,9 +236,13 @@ pub(crate) fn failed(target: &Target, code: FailCode, message: String) -> Outcom
             (Step::Passed, checked_trust(target), Step::Failed)
         }
         // It answered, but not as Salsa speaks, or it went away.
-        (FailCode::TargetUnsupported | FailCode::TargetProtocol | FailCode::TargetClosed, _) => {
-            (Step::Passed, Step::Untried, Step::Untried)
-        }
+        (
+            FailCode::TargetUnsupported
+            | FailCode::TargetProtocol
+            | FailCode::TargetClosed
+            | FailCode::SignedInElsewhere,
+            _,
+        ) => (Step::Passed, Step::Untried, Step::Untried),
         (FailCode::Internal | FailCode::RecordingFailed, _) => {
             (Step::Untried, Step::Untried, Step::Untried)
         }

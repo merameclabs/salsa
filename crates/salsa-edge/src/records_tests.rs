@@ -1747,7 +1747,7 @@ async fn an_agents_marks_are_recorded_and_survive_the_upload_and_a_restart() {
     // Uploaded while the session ran, then after it ended by an uploader started anew: the
     // bucket's copy is the file, and verifies.
     let bucket = salsa_devkit::s3::FakeS3::start().await.unwrap();
-    let config = crate::storage_tests::config(&bucket, root.path());
+    let config = crate::storage::testing::config(&bucket, root.path());
     let state_dir = state.config.state_dir.clone();
     let path = crate::recording::spool_dir(&state_dir).join(format!("{id}.rec"));
     let fetched = || async {
@@ -1759,7 +1759,7 @@ async fn an_agents_marks_are_recorded_and_survive_the_upload_and_a_restart() {
     };
     for bytes in [seal(&made, &segments[..2], false), file.clone()] {
         std::fs::write(&path, &bytes).unwrap();
-        let cadence = crate::storage_tests::quick();
+        let cadence = crate::storage::testing::quick();
         let up = crate::storage::Uploader::open(&config, &state_dir, "test", cadence).unwrap();
         let stop = tokio_util::sync::CancellationToken::new();
         up.start(stop.clone());

@@ -49,6 +49,12 @@ description = "Hashes of the released API's files"
 targetRules = ["generic-api-key"]
 paths = ['''(^|/)api/released/release\.json$''']
 
+# The state that an earlier release left, which store.update moves and uses: a server's keys, made
+# with it for that check and trusted by no host. Only `--max-archive-depth` reads into it.
+[[allowlists]]
+description = "An earlier release's store, kept for a check"
+paths = ['''(^|/)checks/store/released/[0-9][^/]*-schema-[0-9]+\.(json|tar\.gz(!.*)?)$''']
+
 # RFC 6455's sample Sec-WebSocket-Key ("the sample nonce"), which the checks' hand-made WebSocket
 # handshakes send.
 [[allowlists]]

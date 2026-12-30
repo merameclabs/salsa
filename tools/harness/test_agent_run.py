@@ -36,6 +36,15 @@ def serve(handler) -> tuple[ThreadingHTTPServer, str]:
 # A binary body: every byte value, as a video's are.
 VIDEO = bytes(range(256)) * 4
 
+
+def start(api) -> dict:
+    """The first run asked of `api`, without its start_key, which it has."""
+    body = dict([c for c in api.calls if c[0] == "POST"][0][3])
+    if not re.fullmatch(r"agent-run-[0-9a-f]{32}", body.pop("start_key", "")):
+        raise AssertionError(f"no start_key of agent-run's: {api.calls}")
+    return body
+
+
 class Api:
     """The operations agent-run calls, as --dev answers them: the providers there are (`providers`,
     what `admin_provider_list` answers), a provider that is already there (so the first PUT is
@@ -62,6 +71,7 @@ class Api:
         self.providers: list[dict] = []
         self.targets: dict[str, dict] = {}
         self.owner: str | None = None  # ru-test's
+        self.lost = 0  # how many starts get no answer: the connection closes, the run is there
         self.never_ends = False  # ru-test stays running: its events never have the end
         self.idp_cookies: list[str] = []  # what the IdP was sent as cookies: never the server's
         self.live: list[dict] = []  # the sessions open now, newest first (LiveSession's members)
@@ -231,6 +241,10 @@ class Api:
                     if api.run_status != 201:
                         return self.answer(api.run_status, {"code": "not_found", "message": "no target nope"})
                     api.owner = who
+                    if api.lost > 0:
+                        api.lost -= 1
+                        self.close_connection = True
+                        return None
                     return self.answer(201, {"id": "ru-test", "state": "starting"})
                 if self.path.startswith("/api/v1/runs/ru-test/") and who != api.owner:
                     return self.answer(404, {"code": "not_found"})  # another's run: as if it weren't there
@@ -330,8 +344,7 @@ class AgentRun(unittest.TestCase):
         provider = puts[1][3]
         self.assertEqual(provider["base_url"], f"http://127.0.0.1:{out['port']}")
         self.assertEqual((provider["kind"], provider["run_tokens"], provider["roles"]), ("anthropic", 2_000_000, []))
-        run = [c for c in api.calls if c[0] == "POST"][0]
-        self.assertEqual(run[3], {"task": "Print it", "target": "box", "provider": out["provider"]})
+        self.assertEqual(start(api), {"task": "Print it", "target": "box", "provider": out["provider"]})
         self.assertEqual(puts[0][1], f"/api/v1/admin/providers/{out['provider']}")
         self.assertTrue(all(c[2].get("sec-fetch-site") == "same-origin" for c in api.calls))
         # The vendor answers with the transcript, and wants the provider's key.
@@ -422,6 +435,17 @@ class AgentRun(unittest.TestCase):
         self.assertEqual(second["content"][0]["text"], "Second.")
         self.assertEqual(lines(), [0, 0, 1])
 
+    def test_a_start_with_no_answer_is_sent_again_with_its_key(self):
+        api = Api(exists=False)
+        api.lost = 1
+        self.addCleanup(api.close)
+        p = self.run_it(api, "--", "say", "Done.", "done")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.pids.append(json.loads(p.stdout)["pid"])
+        first, again = (c[3] for c in api.calls if c[0] == "POST")
+        self.assertEqual(first, again)
+        start(api)
+
     def test_a_refused_run_fails_loudly_and_stops_the_vendor(self):
         api = Api(run_status=404)
         self.addCleanup(api.close)
@@ -500,7 +524,7 @@ class AgentRun(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         out = json.loads(p.stdout)
         self.pids.append(out["pid"])
-        run = [c for c in api.calls if c[0] == "POST"][0][3]
+        run = start(api)
         # In the order given, each once; the first is the run's target, as the Runs view sends them.
         self.assertEqual(run, {"task": "Print it", "targets": ["box", "web", "desk"], "provider": out["provider"]})
         self.assertEqual((out["target"], out["targets"]), ("box", ["box", "web", "desk"]))
@@ -661,7 +685,7 @@ class AgentRun(unittest.TestCase):
         out = json.loads(p.stdout)
         self.pids.append(out["pid"])
         self.assertEqual((out["run"], out["skill"]), ("ru-test", "restart"))
-        self.assertEqual([c for c in api.calls if c[0] == "POST"][0][3],
+        self.assertEqual(start(api),
                          {"provider": out["provider"], "target": "box", "skill": "restart",
                           "inputs": {"service": "nginx", "why": "a=b"}})
         # With the person's own words too, and no inputs.
@@ -670,7 +694,7 @@ class AgentRun(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         out = json.loads(p.stdout)
         self.pids.append(out["pid"])
-        self.assertEqual([c for c in api.calls if c[0] == "POST"][0][3],
+        self.assertEqual(start(api),
                          {"provider": out["provider"], "target": "box", "task": "Do it now", "skill": "restart"})
         for args, why in ((["box", "Do it", "--input", "a=b"], "name the skill, --skill NAME"),
                           (["box", "--skill", "restart", "--input", "a"], "--input takes NAME=VALUE"),

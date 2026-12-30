@@ -5,12 +5,15 @@
 //   the escape chord's hint, with the person's chord, which describes a desktop's keyboard and is
 //   Full screen's tooltip (the escape chord lands on Full screen). While the tab is shown, the
 //   chord held presses nothing in the page, and leaves the session's full screen wherever the
-//   focus is. The first session a person opens says the hint once, as a toast (not on a phone);
+//   focus is. The first session a person opens says the hint once, as a toast (not on a phone).
+//   Before them, while another run needs the person, Next, a link to it;
 // - the strip, when it has something to say: who watches, the recording's paused input, a watched
 //   desktop's paused picture (while the server's picture work catches up: D6); and while
 //   it watches an agent's session, who acts on it with Pause, Take over and Hand
 //   back (`agent_session_lease`), and the agent's request for a person, its reason as text; on a
-//   desktop, Follow along, this tab's toggle of the agent's pace. The
+//   desktop, Follow along, this tab's toggle of the agent's pace; for a run of the person's, also its
+//   last step, Steps and Stop, what it waits for answered in place (a held action, a reply: as its
+//   row in Runs has them), and, while the agent doesn't act, a word to tell it as they hand back. The
 //   status in words is there for a screen reader;
 // - the element, with its state over it: a skeleton with the target's name while it connects, a
 //   line over the screen while it reconnects, and once it has ended what ended it, with Reopen;
@@ -63,11 +66,13 @@ import type { Ref, RefObject } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { api, messageOf, notFound, signedOut } from '../api.ts';
+import { useAnswers, useWaiting } from '../confirms/decide.ts';
 import { GraceBar } from '../confirms/grace.tsx';
 import { type Waiting, gracesOf, onWaiting, ownJoined, refresh, waiting } from '../confirms/waiting.ts';
 import { saveAs } from '../download.ts';
 import { Button } from '../ds/button.tsx';
 import { Dialog } from '../ds/dialog.tsx';
+import { useFocusKept } from '../ds/focus-kept.ts';
 import { Icon } from '../ds/icon.tsx';
 import { bot, circle, ellipsis, maximize, rotateCw, x } from '../ds/icons.ts';
 import { Menu, type MenuItem } from '../ds/menu.tsx';
@@ -75,11 +80,12 @@ import { safeId } from '../ds/tabs.tsx';
 import { addToast, TOAST_MS, type ToastItem, Toasts } from '../ds/toast.tsx';
 import { t } from '../messages/index.ts';
 import { Prefs } from '../preferences.ts';
-import { href, type SessionKind } from '../routes.ts';
+import { href, type SessionKind, stepsHref } from '../routes.ts';
 import { knownKind } from '../known-targets.ts';
 import { whenSignedIn } from '../signed-in.ts';
 import { ticketSource } from '../tickets.ts';
-import { RunWords } from '../runs/words.tsx';
+import { hrefOfRun, nextNeed, sessionsOf } from '../runs/sessions.ts';
+import { HeldButtons, HeldLine, LapsedLine, ReplyBox, RunWords, SendBox, stopRun, useNow } from '../runs/words.tsx';
 import { sessionClient } from '../views/chunk.tsx';
 import { ErrorState } from '../views/states.tsx';
 import { User, isJsonSignIn } from '../views/user.ts';
@@ -90,8 +96,8 @@ import type { Joined, WorkspaceTab } from './model.ts';
 import { type Notice, noticeMessage } from './notices.ts';
 import { AgentPanel } from './agent.tsx';
 import { claimAgentFocus, onAgentFocusAsked } from './agent-focus.ts';
-import { endKey, runOfSession, targetOfSession } from './agent-model.ts';
-import { ESCAPE_TWICE_MS, claimTakeOver, handKey, handTakes, leaseButtons, leaseHandle, leaseAsks, leaseKey, leaseRequestView, onTakeOverAsked } from './lease.ts';
+import { endKey, runOfSession, runWords, targetOfSession } from './agent-model.ts';
+import { ESCAPE_TWICE_MS, claimHeld, claimTakeOver, handKey, handTakes, holdAcrossReload, keptFromAgent, leaseButtons, leaseHandle, leaseAsks, leaseKey, leaseRequestView, onTakeOverAsked } from './lease.ts';
 import { Skipped, type SkippedOpen } from './skipped.tsx';
 import { type FilesMode, type Transfer, allows, appFiles, baseName, transferOf, uploadPath } from './files.ts';
 import { type FilesAsk, FilesDialog, Transfers } from './files.tsx';
@@ -119,7 +125,6 @@ export interface SessionPanelProps {
   readonly onState: (key: string, state: PanelState) => void;
   readonly onClose: (key: string) => void;
   readonly onNotFound: (key: string) => void;
-  readonly onSignedOut: () => void;
   /** This tab's open or join found the browser signed out: it has no session to keep, and goes. */
   readonly onRefused: (key: string) => void;
   /** What a join's session is, read from the live sessions. */
@@ -289,7 +294,6 @@ function Session({
   visible,
   onState,
   onClose,
-  onSignedOut,
   onRefused,
 }: SessionPanelProps & { readonly kind: SessionKind; readonly protocol: 'vnc' | 'rdp' | null; readonly files: FilesMode }) {
   const { preferences } = useContext(Prefs);
@@ -350,9 +354,12 @@ function Session({
   const [agentFocus, setAgentFocus] = useState(0);
   // The run the newest such request named, which the panel shows.
   const [agentRun, setAgentRun] = useState<string | null>(null);
+  // The run the panel shows.
+  const [panelRun, setPanelRun] = useState<string | null>(null);
   const agentFocusing = useRef(false);
   // A watched agent session's lease, and a change of it in progress or failed.
   const [lease, setLease] = useState<LeaseDetail | null>(null);
+  const tookFor = useRef<string | null>(null);
   const [leaseBusy, setLeaseBusy] = useState(false);
   const [leaseError, setLeaseError] = useState<string | null>(null);
   const leaseGroup = useRef<HTMLDivElement>(null);
@@ -376,7 +383,7 @@ function Session({
   const state = status?.status ?? 'idle';
   // A join's run, when one of the person's own runs opened its session,
   // read from what waits (which lists their runs, ended ones too): kept as read, a new one only
-  // when its state or its words change.
+  // when its state, its words or its last step change.
   const [run, setRun] = useState<Run | null>(null);
   useEffect(() => {
     if (tab.kind !== 'join') return undefined;
@@ -384,12 +391,24 @@ function Session({
     const read = (w: Waiting) => {
       if (w.state !== 'ready') return;
       const found = runOfSession(w.runs, handle);
-      setRun((was) => (was !== null && found !== null && was.id === found.id && was.state === found.state && was.summary === found.summary ? was : found));
+      setRun((was) => (was !== null && found !== null && was.id === found.id && was.state === found.state && was.summary === found.summary && was.answer === found.answer && was.waiting === found.waiting && was.lapsed?.at === found.lapsed?.at && was.step?.text === found.step?.text ? was : found));
     };
     read(waiting());
     return onWaiting(read);
   }, []);
   const runEnd = run === null ? null : endKey(run);
+  // The run while it goes on: what the bar over its screen answers, hands back and stops.
+  const going = runEnd === null ? run : null;
+  const waits = useWaiting();
+  const now = useNow();
+  const say = (said: string) => said !== '' && toast({ kind: 'grace', text: said });
+  const [answering, answer] = useAnswers(say);
+  const stopping = answering !== null;
+  // An answer given in the bar that goes with the focus gives it to the bar.
+  const strip = useRef<HTMLDivElement>(null);
+  useFocusKept({ root: () => strip.current, item: '.session-request', control: '.ds-button', fallback: () => leaseGroup.current }, [run, waits]);
+  // The next run that needs the person, from any tab: they go through them without the list.
+  const next = visible ? nextNeed(waits, run?.id ?? panelRun) : null;
   // The agent's acts held a few seconds for the person to stop, over the
   // desktop where the server marks their targets.
   const [graces, setGraces] = useState<readonly Approval[]>([]);
@@ -456,7 +475,9 @@ function Session({
     el.assets = __SALSA_CLIENT_ASSETS__;
     // A resume refused waits for the next sign-in, its session kept (paused); an open or a join
     // refused has none to keep, and its tab goes.
-    const refused = (request: TicketRequest) => (request.kind === 'resume' ? onSignedOut() : onRefused(tab.key));
+    const refused = (request: TicketRequest) => {
+      if (request.kind !== 'resume') onRefused(tab.key);
+    };
     const tickets = withPageLatency(ticketSource(api, sessionClient.value!.TicketError, refused, whenSignedIn, tab.unlisted === true));
     if (pageTransport === 'auto') memory.current = rememberingTickets(tickets, pageStorage(), Date.now, pageReaches());
     el.tickets = memory.current?.tickets ?? tickets;
@@ -498,26 +519,35 @@ function Session({
     if (state !== 'open' && state !== 'reconnecting') setPaused(false);
   }, [state, asks]);
 
+  /** Gives the session the keyboard for a take-over, once: as the page says that the person is in
+   * control, which the session hears before the take-over's own answer when another node carries
+   * that, or at the answer. What they type at once is then never lost. */
+  const taking = useRef(false);
+  const driveNow = () => {
+    if (taking.current) element.current?.focus();
+    taking.current = false;
+  };
   /** Changes the lease of the watched agent session: a take-over names this attachment's slot,
    * and gives it the keyboard; a pause or a hand-back keeps the focus in the lease bar, whose
-   * buttons change. */
-  const changeLease = (op: 'pause' | 'take_over' | 'hand_back', moveFocus = true) => {
+   * buttons change. `told`: the person's words went to the agent just before, which a failure says. */
+  const changeLease = (op: 'pause' | 'take_over' | 'hand_back', moveFocus = true, told = false) => {
     const viewer = status?.viewer ?? null;
     if (op === 'take_over' && viewer === null) return;
+    taking.current = op === 'take_over';
     setLeaseBusy(true);
     setLeaseError(null);
     api.agentSessionLease(leaseHandle(tab.name), op === 'take_over' && viewer !== null ? { op, viewer } : { op }).then(
       () => {
         setLeaseBusy(false);
-        if (op === 'take_over') element.current?.focus();
+        if (op === 'take_over') driveNow();
         else if (moveFocus) leaseGroup.current?.focus();
         // The banner's counts follow at once (they lagged a poll behind the hand-back).
         refresh();
       },
       (e: unknown) => {
+        taking.current = false;
         setLeaseBusy(false);
-        if (signedOut(e)) onSignedOut();
-        else setLeaseError(messageOf(e));
+        setLeaseError(told ? t('lease.note.went', { reason: messageOf(e) }) : messageOf(e));
       },
     );
   };
@@ -526,8 +556,15 @@ function Session({
   const watching = lease !== null && state === 'open' && status?.viewer != null;
   const takeAsked = useRef<boolean | null>(null);
   if (takeAsked.current === null) takeAsked.current = tab.kind === 'join' && claimTakeOver(leaseHandle(tab.name));
+  // The page was reloaded while the person held the session: they go on, once this tab watches,
+  // unless the agent has it again meanwhile.
+  const heldBefore = useRef<boolean | null>(null);
+  if (heldBefore.current === null) heldBefore.current = tab.kind === 'join' && claimHeld(leaseHandle(tab.name));
   const takeIfAsked = () => {
-    if (!takeAsked.current || !watching) return;
+    if (!watching) return;
+    const goesOn = heldBefore.current && lease.state !== 'agent';
+    heldBefore.current = false;
+    if (!takeAsked.current && !goesOn) return;
     takeAsked.current = false;
     changeLease('take_over');
   };
@@ -548,6 +585,11 @@ function Session({
   // swallowed too, so that no half of it reaches the desktop once it is theirs; a press or a key it
   // lets through forgets a release that never came (let go outside the stage, or the focus gone).
   const role = status?.role ?? null;
+  const holds = watching && role === 'controller' && lease.state === 'person';
+  useLayoutEffect(() => {
+    if (holds) driveNow();
+  }, [holds]);
+  useEffect(() => (holds ? holdAcrossReload(leaseHandle(tab.name)) : undefined), [holds]);
   const byHand = kind === 'desktop' && lease !== null && handTakes(lease.state, role, watching, preferences.input_takes_over);
   const swallowed = useRef<{ pointer: number | null; keys: Set<string>; escape: number | null }>({ pointer: null, keys: new Set(), escape: null });
   // On the desktop itself: not on a button drawn over it (an agent's mark's X),
@@ -943,14 +985,31 @@ function Session({
   };
   const offered = lease === null ? null : leaseButtons(lease.state, role);
   const request = leaseRequestView(lease?.request, state === 'open');
+  // What this tab took over for: still done by the person when the session dropped and they reopened it.
+  if (role === 'controller' && request !== null) tookFor.current = request.reason;
+  const did = role === 'controller' || (request !== null && tookFor.current === request.reason);
+  // What the agent hears once it is handed back, where that isn't plain.
+  const hears = lease === null || (role !== 'controller' && request === null) ? null : (
+    <span class="view-text" data-testid="app-lease-hears">
+      {t(!did ? 'lease.hears.undone' : keptFromAgent(kind, lease.request?.kind) ? 'lease.hears.kept' : 'lease.hears')}
+    </span>
+  );
+  // What a watched run waits for, answered here as in Runs: the person looks at what it is about.
+  const held = run?.waiting == null || waits.state !== 'ready' ? null : (waits.items.find((a) => a.id === run.waiting) ?? null);
+  const asked = run?.state === 'waiting' || run?.state === 'asking';
   const watchersLine = state === 'open' ? watchersText(watchers) : null;
 
   const hint = t('session.hint', { chord: chordLabel(preferences.escape_chord) });
   // How a terminal's shell ended, once it has: its exit status or the signal that killed it.
   const exitLine = state !== 'closed' ? null : exitWords(status);
+  // The desktop of an agent of the person's that signed in to this tab's account, which put it out.
+  const taker =
+    error !== 'signed_in_elsewhere' || waits.state !== 'ready'
+      ? null
+      : (waits.runs.flatMap((r) => sessionsOf(r, waits.sessions)).find((s) => s.target === tab.name && s.watch !== null)?.watch ?? null);
   const errorLine = (
     <p role="alert" data-testid="app-session-error" data-code={error ?? undefined} class="ds-error session-error" hidden={error === null}>
-      {error === null ? '' : failureText(error, admin, presented, why)}
+      {error === null ? '' : taker !== null ? t('session.error.signed_in_elsewhere.agent') : failureText(error, admin, presented, why)}
     </p>
   );
 
@@ -964,6 +1023,12 @@ function Session({
           <p data-testid="app-session-watchers" class="session-watchers" title={watchersLine}>
             {watchersLine}
           </p>
+        )}
+        {next !== null && (
+          <a class="session-next" href={hrefOfRun(next.run, next.session)} title={next.run.task} data-testid="app-session-next">
+            {t('session.next', runWords(next.run))}
+            <span class="visually-hidden">{t('session.next.on', { target: next.run.target })}</span>
+          </a>
         )}
         <p role="status" data-testid="app-session-recording" class="session-recording" hidden={!(paused && open)}>
           {paused && open ? t('session.recording') : ''}
@@ -1033,7 +1098,7 @@ function Session({
         {t(`session.status.${state}`)}
       </p>
       {/* An agent's session's lease and request, shown while there is one. */}
-      <div class="session-strip" data-testid="app-session-strip">
+      <div class="session-strip" data-testid="app-session-strip" ref={strip}>
         {teaching && open && controls && (
           <TeachStrip
             element={element as RefObject<HTMLElement>}
@@ -1063,11 +1128,29 @@ function Session({
                 {t('lease.take-over')}
               </Button>
             )}
-            {offered.handBack && (
-              <Button testId="app-lease-hand-back" busy={leaseBusy} onClick={() => changeLease('hand_back')}>
-                {t('lease.hand-back')}
-              </Button>
-            )}
+            {offered.handBack &&
+              (going === null ? (
+                <Button testId="app-lease-hand-back" busy={leaseBusy} onClick={() => changeLease('hand_back')}>
+                  {t('lease.hand-back')}
+                </Button>
+              ) : (
+                <SendBox
+                  id={`${id}-note`}
+                  testId="app-lease-note"
+                  label={t('lease.note')}
+                  button={t('lease.hand-back')}
+                  buttonTestId="app-lease-hand-back"
+                  primary={role === 'controller'}
+                  optional
+                  busy={leaseBusy}
+                  send={async (text) => {
+                    // Before the hand-back, so that the agent has read it when it goes on.
+                    const told = text.trim() !== '';
+                    if (told) await api.runMessage(going.id, { text });
+                    changeLease('hand_back', true, told);
+                  }}
+                />
+              ))}
             {kind === 'desktop' && lease.state !== 'person' && (
               <button
                 type="button"
@@ -1080,16 +1163,52 @@ function Session({
                 {t('lease.follow')}
               </button>
             )}
+            {going !== null && (
+              <>
+                <a class="ds-button" href={stepsHref(going, runTarget)} aria-label={t('runs.open.label', runWords(going, runTarget))} data-testid="app-lease-steps">
+                  {t('runs.open')}
+                </a>
+                <Button testId="app-lease-stop" busy={stopping} label={t('runs.stop.label', runWords(going, runTarget))} onClick={() => answer(going.id, (said) => stopRun(going, said))}>
+                  {t('runs.stop')}
+                </Button>
+              </>
+            )}
+            {request === null && hears}
+            {lease.state === 'agent' && going?.step != null && (
+              <p class="run-step" title={going.step.text} data-testid="app-lease-step">
+                {t('runs.step', { step: going.step.text })}
+              </p>
+            )}
             <p role="alert" data-testid="app-lease-error" class="ds-error" hidden={leaseError === null}>
               {leaseError ?? ''}
             </p>
           </div>
         )}
+        {/* What the run waits for the person to answer: its held action, or its agent's words. */}
+        {going !== null && asked && open && (
+          <div class="session-request" data-testid="app-lease-asked">
+            {held !== null && <HeldLine approval={held} now={now} />}
+            <LapsedLine run={going} now={now} />
+            {going.state === 'asking' ? (
+              <>
+                {going.answer !== null && <RunWords label={t('runs.said')} text={going.answer} testId="app-lease-said" />}
+                <ReplyBox run={going} said={say} />
+              </>
+            ) : (
+              <div class="confirm-buttons">
+                <HeldButtons run={going} id={going.waiting ?? ''} held={held} busy={stopping} answer={answer} />
+              </div>
+            )}
+          </div>
+        )}
         {/* The agent's request: Salsa's sentence, then the agent's words, as text. */}
         {request !== null && (
           <div class="session-request" data-testid="app-lease-request">
-            <p data-testid="app-lease-request-what" class="session-request-what">
-              {request.what}
+            <p>
+              <span data-testid="app-lease-request-what" class="session-request-what">
+                {request.what}
+              </span>{' '}
+              {hears}
             </p>
             <p>
               <span data-testid="app-lease-request-label">{request.label}</span>{' '}
@@ -1114,6 +1233,7 @@ function Session({
               agentFocusing.current = false;
             }}
             onRun={(run) => {
+              setPanelRun(run?.id ?? null);
               if (run !== null) setAgentShown(true);
             }}
           />
@@ -1147,7 +1267,7 @@ function Session({
           {/* A hold's Stop that goes with the focus gives it to the agent's lease (Pause, Take over), else the title. */}
           <GraceBar
             graces={graces}
-            onSaid={(said) => said !== null && toast({ kind: 'grace', text: said })}
+            onSaid={say}
             fallback={() => leaseGroup.current ?? document.querySelector<HTMLElement>('main h1')}
           />
           {kind === 'terminal' ? (
@@ -1194,7 +1314,7 @@ function Session({
                   <a
                     ref={steps}
                     class="ds-button primary"
-                    href={href({ view: 'session', target: runTarget, focus: 'agent', run: run.id })}
+                    href={stepsHref(run, runTarget)}
                     aria-label={t('session.ended.run.steps.label', { target: runTarget })}
                     data-testid="app-session-steps"
                   >
@@ -1215,9 +1335,16 @@ function Session({
                       {t('session.ended.targets')}
                     </a>
                   ) : (
-                    <Button variant="primary" icon={rotateCw} testId="app-session-reconnect" buttonRef={reopen} onClick={start}>
-                      {t('session.reconnect')}
-                    </Button>
+                    <>
+                      {taker !== null && (
+                        <a class="ds-button primary" href={href({ view: 'join', session: taker.id, kind: taker.kind })} data-testid="app-session-watch-agent">
+                          {t('session.ended.watch')}
+                        </a>
+                      )}
+                      <Button variant={taker === null ? 'primary' : 'secondary'} icon={rotateCw} testId="app-session-reconnect" buttonRef={reopen} onClick={start}>
+                        {t('session.reconnect')}
+                      </Button>
+                    </>
                   )}
                 </div>
               )}
@@ -1242,7 +1369,7 @@ function Session({
                 <Button variant="quiet" size="small" icon={x} iconOnly label={t('toast.dismiss')} testId="app-session-tip-dismiss" onClick={() => setTip(false)} />
               </div>
             )}
-            {handTip && (
+            {handTip && byHand && (
               <div class="ds-toast" data-testid="app-session-hand-tip">
                 <span class="ds-toast-text">{t('lease.hand.hint')}</span>
                 <Button variant="quiet" size="small" icon={x} iconOnly label={t('toast.dismiss')} testId="app-session-hand-tip-dismiss" onClick={() => setHandTip(false)} />
@@ -1308,7 +1435,6 @@ function Session({
             setAsking(false);
             back();
           }}
-          onSignedOut={onSignedOut}
           returnFocus={() => element.current}
         />
       )}
@@ -1319,7 +1445,6 @@ function Session({
             setTaught(null);
             back();
           }}
-          onSignedOut={onSignedOut}
           returnFocus={() => element.current}
         />
       )}

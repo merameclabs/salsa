@@ -81,6 +81,26 @@ test("a terminal run's watch is the terminal its runner opened for a person, onc
   assert.equal(watchIn([terminal(0, 'j-1')]), null);
 });
 
+test('what only looked is told from what may have changed something, and its exit code is an answer', () => {
+  const listed = steps(
+    [
+      event(0, 'action', 'run grep x y', { tool: 'shell_run', looks: true }),
+      event(1, 'result', 'exit 1', { tool: 'shell_run', ok: true }),
+      event(2, 'action', 'run make', { tool: 'shell_run' }),
+      event(3, 'result', 'exit 1', { tool: 'shell_run', ok: true }),
+      event(4, 'action', 'read /x', { tool: 'fs_read', looks: true }),
+      event(5, 'result', 'not_found: no file', { tool: 'fs_read', ok: false }),
+    ],
+    null,
+  );
+  assert.deepEqual(
+    listed.map((s) => [s.label, s.looks]),
+    [['action', true], ['result', false], ['action', false], ['failed', false], ['action', true], ['failed', false]],
+  );
+  // The mark is Salsa's own: the raw action doesn't show it.
+  assert.equal(listed[0]?.action?.raw, '{"tool":"shell_run"}');
+});
+
 test("a terminal whose shell ended is no longer watched, and its session's lease is still the run's", () => {
   const opened = event(1, 'session', '', { handle: 'sh-2', desktop: false });
   const terminal = (seq: number, job: string) => event(seq, 'result', 'still running', { tool: 'shell_run', ok: true, watch: `sh-2/${job}` });
@@ -206,6 +226,8 @@ test('agent-tasks-long: a wait is a step as it begins and ends, a restart one to
       ['resumed', ''],
     ],
   );
+  // One that held an action for the person's confirmation says that it didn't run.
+  assert.equal(steps([event(1, 'resumed', '', { held: true })], null)[0]?.label, 'resumed-held');
   // It holds no session while it waits: nothing to watch.
   assert.equal(watchIn(events), null);
   assert.equal(sessionOf(events), null);
@@ -313,6 +335,7 @@ test("an action's kind is its tool's, and a desktop act's the first of its actio
   assert.equal(kind('act', 'act'), 'other');
   assert.equal(kind('shell_run', 'run click'), 'command');
   assert.equal(kind('shell_run', 'open a terminal for you: sh'), 'command');
+  assert.equal(kind('shell_write', 'type “y”, enter in its terminal'), 'type');
   assert.equal(kind('observe', 'look at the screen'), 'look');
   assert.equal(kind('fs_read', 'read /etc/motd'), 'other');
   assert.equal(kind('fs_write', 'write /etc/motd (3 bytes)'), 'other');
@@ -331,6 +354,8 @@ test('a held action says what the agent will do in the words of the action it wa
     what: 'Click at (683, 384), type “salsa”',
     on: 'desk-1',
     raw: 'keyboard: click 683,384 left x1; type "salsa" on desk-1',
+    more: '',
+    cut: false,
     approver: false,
   });
   // It waits for none, or for one its events don't have yet.
@@ -338,10 +363,10 @@ test('a held action says what the agent will do in the words of the action it wa
   assert.equal(heldOf(events, 'ap-2', 'desk-1'), null);
   // A run over several targets says the target in the action's words.
   const several = [event(1, 'action', 'run date on prod-ssh', { tool: 'shell_run', target: 'prod-ssh' }), event(2, 'confirmation', 'shell.run: date on prod-ssh', { approval: 'ap-1' })];
-  assert.deepEqual(heldOf(several, 'ap-1', 'dev-ssh'), { approval: 'ap-1', what: 'Run date on prod-ssh', on: '', raw: 'shell.run: date on prod-ssh', approver: false });
+  assert.deepEqual(heldOf(several, 'ap-1', 'dev-ssh'), { approval: 'ap-1', what: 'Run date on prod-ssh', on: '', raw: 'shell.run: date on prod-ssh', more: '', cut: false, approver: false });
   // With no action said before it, the policy's words are all there is.
   const alone = [event(1, 'model', 'Hm.'), event(2, 'confirmation', 'shell.run: date on prod-ssh', { approval: 'ap-1' })];
-  assert.deepEqual(heldOf(alone, 'ap-1', 'prod-ssh'), { approval: 'ap-1', what: 'shell.run: date on prod-ssh', on: '', raw: 'shell.run: date on prod-ssh', approver: false });
+  assert.deepEqual(heldOf(alone, 'ap-1', 'prod-ssh'), { approval: 'ap-1', what: 'shell.run: date on prod-ssh', on: '', raw: 'shell.run: date on prod-ssh', more: '', cut: false, approver: false });
   // Held for an approver (approver role): not the run's person's to decide.
   const approver = [event(1, 'confirmation', 'shell.run: date on prod-ssh', { approval: 'ap-1', hold: 'approver' })];
   assert.equal(heldOf(approver, 'ap-1', 'prod-ssh')?.approver, true);
@@ -358,12 +383,15 @@ test("the pill says a run's state, and while it runs who acts on its session", (
   // A run that waits or has ended says so, whoever has its session.
   assert.equal(pillOf(run({ state: 'waiting' }), 'paused', false), 'waiting');
   assert.equal(pillOf(run({ state: 'done' }), 'person', false), 'done');
+  // Done though its last change failed.
+  assert.equal(pillOf(run({ state: 'done', failed_step: { text: 'run exit 28' } }), 'agent', false), 'unfinished');
+  assert.equal(toneOf('unfinished'), 'warning');
   const tones = Object.fromEntries(['starting', 'running', 'waiting', 'asking', 'asks', 'yours', 'paused', 'sleeping', 'done', 'failed', 'budget', 'killed', 'stopped', 'new'].map((p) => [p, toneOf(p)]));
   assert.deepEqual(tones, {
     starting: 'info', running: 'info',
     waiting: 'warning', asking: 'warning', asks: 'warning', yours: 'warning',
     paused: 'neutral', sleeping: 'neutral', stopped: 'neutral', new: 'neutral',
-    done: 'success',
+    done: 'neutral',
     failed: 'danger', budget: 'danger', killed: 'danger',
   });
 });
@@ -372,6 +400,18 @@ test("a confirmation that expired is said so: it is neither the person's yes nor
   const decided = (decision: string) => steps([event(1, 'decided', decision, { approval: 'ap-1', decision })], null)[0];
   assert.deepEqual([decided('confirmed')?.label, decided('declined')?.label, decided('expired')?.label], ['confirmed', 'declined', 'expired']);
   assert.equal(decided('expired')?.text, '');
+});
+
+test('a decision another person made is said by their name, or as an approver’s when the server gives none', () => {
+  const said = (decision: string, by?: string) => {
+    const held = event(1, 'confirmation', 'shell.run: date', { approval: 'ap-1', hold: 'approver' });
+    const step = steps([held, event(2, 'decided', decision, { approval: 'ap-1', decision, ...(by === undefined ? {} : { by_who: by }) })], null).at(-1);
+    return [step?.label, step?.text];
+  };
+  assert.deepEqual(said('confirmed', 'bob@example.com'), ['confirmed-by', 'bob@example.com']);
+  assert.deepEqual(said('declined', 'bob@example.com'), ['declined-by', 'bob@example.com']);
+  assert.deepEqual(said('confirmed'), ['confirmed-other', '']);
+  assert.deepEqual(said('expired', 'bob@example.com'), ['expired', '']);
 });
 
 test('a run started from a skill names it and its version after its task, as a skill picked later is named', () => {
@@ -433,6 +473,8 @@ test("a person's decline is one step, and a result that failed is its code and t
   // A person's pause or take-over is a refusal too, not a failure, and so is an action the policy lets
   // go only while a person watches (require_observer); a failure with no code is its words.
   for (const code of ['paused', 'control_revoked', 'observer_required']) assert.equal(steps([event(0, 'result', `${code}: held`, { tool: 'act', ok: false })], null)[0]?.label, 'refused');
+  // What the server says of a hold is for the model (which tool to wait with): the code's sentence is all.
+  for (const code of ['paused', 'control_revoked']) assert.equal(steps([event(0, 'result', `${code}: call wait_event`, { tool: 'act', ok: false })], null)[0]?.text, '');
   assert.deepEqual(REFUSALS, ['policy_denied', 'paused', 'control_revoked', 'observer_required']);
   const bare = steps([event(0, 'result', 'Not run: something', { tool: 'act', ok: false })], null)[0];
   assert.deepEqual([bare?.label, bare?.code, bare?.text], ['failed', '', 'Not run: something']);
@@ -491,4 +533,12 @@ test('each error code an action can come back with has a sentence of its own, as
   for (const [key, words] of [['refused', 'Not run:'], ['failed', 'Failed:'], ['declined', 'You declined it.'], ['expired', 'Nobody answered in time: the confirmation expired.']]) {
     assert.ok(en.includes(`'agent.step.${key}': '${words}',`), `the app's agent.step.${key} is ${words}`);
   }
+});
+
+test('a held call has what its action’s words don’t say, and whether that is all', () => {
+  const held = (detail: Record<string, unknown>) => heldOf([event(0, 'action', 'run ls', { tool: 'shell_run' }), event(1, 'confirmation', 'shell.run: ls on fake', { approval: 'ap-1', ...detail })], 'ap-1', 'fake');
+  const { more, cut } = held({ more: 'env A="1"', cut: true })!;
+  assert.deepEqual([more, cut], ['env A="1"', true]);
+  const plain = held({})!;
+  assert.deepEqual([plain.what, plain.more, plain.cut], ['Run ls', '', false]);
 });

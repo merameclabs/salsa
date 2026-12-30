@@ -14,9 +14,10 @@
 //
 // A run ends at its budget (the server stops it there, `budget`), so a run over its budget is an
 // ended one: it is listed with the ended, in words that say so, since nothing is left to answer.
-// Each list keeps the server's order, newest first.
+// The first two keep the server's order, newest first; Ended has the last to end first, as the
+// server's pages of older ones go on.
 
-import type { AgentSession, Approval, Run } from '@salsa/api';
+import type { AgentSession, Run } from '@salsa/api';
 
 import type { MessageKey, Params } from '../messages/index.ts';
 import { ended, requestKey, stateKey, stateParams } from '../workspace/agent-model.ts';
@@ -54,7 +55,9 @@ export interface Lists {
  * any of them, then a paused session, then one the person holds. */
 export function needOf(run: Run, open: readonly AgentSession[]): Need | null {
   if (ended(run)) return null;
-  if (run.state === 'waiting' && run.waiting !== null) return { kind: 'confirm', approval: run.waiting };
+  // Its confirmation, or the one nobody answered in time (an older server's run has no `lapsed`).
+  const approval = run.waiting ?? run.lapsed?.approval;
+  if (run.state === 'waiting' && approval !== undefined) return { kind: 'confirm', approval };
   if (run.state === 'asking') return { kind: 'reply' };
   const asked = open.find((s) => s.request?.state === 'pending')?.request;
   if (asked) return { kind: 'request', request: { kind: asked.kind, reason: asked.reason, created: asked.created } };
@@ -99,7 +102,7 @@ export function lists(runs: readonly Run[], sessions: readonly AgentSession[]): 
     else if (ended(run)) done.push(row);
     else running.push(row);
   }
-  return { needs, running, ended: done };
+  return { needs, running, ended: done.sort((a, b) => endOf(b.run) - endOf(a.run)) };
 }
 
 /** How many runs need the person: the banner's Runs. */
@@ -108,21 +111,15 @@ export function needingCount(runs: readonly Run[], sessions: readonly AgentSessi
 }
 
 /** How many runs wait on the person for a reason the confirmations and the requests don't count:
- * paused, or held by the person. */
+ * paused, held by the person, or put on an action nobody confirmed in time. */
 export function blockedCount(runs: readonly Run[], sessions: readonly AgentSession[]): number {
-  return lists(runs, sessions).needs.filter((r) => r.need?.kind === 'paused' || r.need?.kind === 'person').length;
+  return lists(runs, sessions).needs.filter((r) => r.need?.kind === 'paused' || r.need?.kind === 'person' || r.run.lapsed != null).length;
 }
 
 /** The runs whose agent waits for the person's reply, newest first: the Inbox lists and counts
  * them. */
 export function replies(runs: readonly Run[]): readonly Run[] {
   return runs.filter((r) => r.state === 'asking');
-}
-
-/** The runs whose agent waits for a change (`sleeping`), newest first: the
- * Inbox lists them. They don't need the person, who may wake them. */
-export function sleeping(runs: readonly Run[]): readonly Run[] {
-  return runs.filter((r) => r.state === 'sleeping' && r.wait !== null);
 }
 
 /** The words of why a run of `kind` needs the person: for a request, Salsa's sentence for its kind
@@ -142,50 +139,29 @@ export function needKey(need: Need, kind: Run['kind'] = 'desktop'): MessageKey {
   }
 }
 
-/** One thing that needs the person: a confirmation (with its run's task, and since when the run has
- * waited for it, when a run's), or a run that waits for them otherwise. */
-export type Needed =
-  | { readonly kind: 'confirm'; readonly approval: Approval; readonly task: string | null; readonly since: string | null }
-  | { readonly kind: 'run'; readonly row: Row };
-
-/** What needs the person, newest first, as home's Needs you lists it: the confirmations,
- * each with the task of the run it holds, if a run's; then the runs that need them for another
- * reason (a run whose confirmation the read hasn't listed yet among them). */
-export function needsOf(read: { readonly items: readonly Approval[]; readonly runs: readonly Run[]; readonly sessions: readonly AgentSession[] }): Needed[] {
-  const confirms = new Set(read.items.map((a) => a.id));
-  const runs = lists(read.runs, read.sessions).needs.filter((row) => !(row.need?.kind === 'confirm' && confirms.has(row.need.approval)));
-  const confirm = (approval: Approval) => {
-    const run = read.runs.find((r) => r.waiting === approval.id);
-    return { kind: 'confirm' as const, approval, task: run?.task ?? null, since: run?.since ?? null };
-  };
-  return [...read.items.map(confirm), ...runs.map((row) => ({ kind: 'run' as const, row }))];
-}
-
-/** What names `need` in Needs you from one read to the next. A run that waits for a confirmation is
- * named by it: the run listed while the read of the confirmations hasn't caught up (just answered,
- * or not yet listed) is the same thing that needs the person. */
-export const neededKey = (need: Needed): string => {
-  if (need.kind === 'confirm') return `confirm:${need.approval.id}`;
-  const waits = need.row.need;
-  return waits?.kind === 'confirm' ? `confirm:${waits.approval}` : `run:${need.row.run.id}`;
-};
-
-/** Whether `now` lists something that wasn't in `before` (the keys of what was listed): what home
- * said of an answer given then (Confirmed …) is old news above it. */
-export function arrived(before: ReadonlySet<string>, now: readonly Needed[]): boolean {
-  return now.some((need) => !before.has(neededKey(need)));
-}
-
 /** How long a run that ended unfinished stays on home's Ended unfinished: a day, so that what failed
  * overnight is there in the morning. */
 export const UNFINISHED_SHOWN_MS = 24 * 60 * 60 * 1000;
 
-/** The runs that ended unfinished (failed, over their budget or killed) in the
+/** The runs that ended unfinished (failed, over their budget or killed), and those whose agent
+ * says they are done though their last change failed (`failed_step`), in the
  * `UNFINISHED_SHOWN_MS` before `now`, the newest end first (a long run that failed just now before
  * one started later that failed earlier): home lists them, each with why. */
 export function unfinishedOf(runs: readonly Run[], now: number): Run[] {
-  const endOf = (r: Run): number => (r.ended_at === null ? Number.NaN : Date.parse(r.ended_at));
-  return runs.filter((r) => unfinished(r) && now - endOf(r) <= UNFINISHED_SHOWN_MS).sort((a, b) => endOf(b) - endOf(a));
+  return lately(runs, now, (r) => unfinished(r) || r.failed_step != null);
+}
+
+/** The other runs that ended done in the last day, the newest end first: home names each with what
+ * its agent says came of it, since one that says it is done may be wrong. */
+export function doneOf(runs: readonly Run[], now: number): Run[] {
+  return lately(runs, now, (r) => r.state === 'done' && r.failed_step == null);
+}
+
+/** When `run` ended (Unix ms); 0 for one that doesn't say. */
+const endOf = (run: Run): number => (run.ended_at === null ? 0 : Date.parse(run.ended_at));
+
+function lately(runs: readonly Run[], now: number, of: (run: Run) => boolean): Run[] {
+  return runs.filter((r) => of(r) && now - endOf(r) <= UNFINISHED_SHOWN_MS).sort((a, b) => endOf(b) - endOf(a));
 }
 
 /** Whether `run` ended unfinished: it failed, used its budget or was killed. */

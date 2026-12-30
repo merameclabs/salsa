@@ -31,6 +31,10 @@ use zeroize::Zeroizing;
 
 use crate::agent;
 
+/// What HTTP runs over: TLS, or TCP to a server on this machine that serves plain HTTP.
+trait Duplex: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> Duplex for T {}
+
 /// The exit status of a job that is still running when the wait ends (`EX_TEMPFAIL`).
 pub const EXIT_RUNNING: u8 = 75;
 /// The exit status of a job its timeout stopped, as `timeout(1)` uses it.
@@ -192,6 +196,35 @@ pub struct JobArgs {
     /// The job, as salsa exec printed it: TARGET:JOB.
     #[arg(value_name = "TARGET:JOB")]
     pub job: String,
+}
+
+#[derive(clap::Args, Debug)]
+#[command(
+    after_long_help = "One request of the API with curl, SALSA being the server's URL and \
+RUN.json the request's body:
+
+  salsa headers POST \"$SALSA/api/v1/runs\" | curl -sS -H @- --json @RUN.json \"$SALSA/api/v1/runs\"
+
+The headers are good for one request, sent within a minute: ask for them again for each. With a \
+start_key in RUN.json, a start sent again after no answer is the same run, not a second one. \
+docs/guides/agents.md (\"From another language, or curl\") has a whole task."
+)]
+pub struct HeadersArgs {
+    /// The agent file: JSON with exactly url, principal, key_file and an optional ca_file
+    /// [default: $SALSA_AGENT_FILE, else dev-agent.json in the state directory, which salsa
+    /// serve --dev writes].
+    #[arg(long, value_name = "FILE")]
+    pub agent_file: Option<PathBuf>,
+    /// salsa serve --dev's state directory, which holds dev-agent.json, when no agent file is
+    /// named [default: $SALSA_STATE_DIR, else salsa serve's default].
+    #[arg(long, value_name = "DIR")]
+    pub state_dir: Option<PathBuf>,
+    /// The request's method: GET, POST, PUT, PATCH or DELETE.
+    #[arg(value_name = "METHOD")]
+    pub method: String,
+    /// The request's URL, at the agent file's server, or its path alone (/api/v1/runs).
+    #[arg(value_name = "URL")]
+    pub url: String,
 }
 
 /// What a run printed and how it exits.
@@ -468,6 +501,56 @@ pub fn exec(args: &ExecArgs, default_state: impl FnOnce() -> Result<PathBuf>) ->
     })
 }
 
+/// `salsa headers`: the `Authorization` and `DPoP` headers of one request, a line each, for curl's
+/// `-H @-` or another program's HTTP client.
+pub fn headers(args: &HeadersArgs, default_state: impl FnOnce() -> Result<PathBuf>) -> Rendered {
+    let server = ServerArgs {
+        json: false,
+        agent_file: args.agent_file.clone(),
+        url: None,
+        state_dir: args.state_dir.clone(),
+    };
+    let made = || -> Result<Vec<u8>> {
+        let method = args.method.to_ascii_uppercase();
+        if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method.as_str()) {
+            bail!(
+                "{:?} isn't a method: use GET, POST, PUT, PATCH or DELETE",
+                args.method
+            );
+        }
+        runtime()?.block_on(async {
+            let client = Client::connect(&server, default_state).await?;
+            let origin = client.server.origin();
+            let path = match args.url.strip_prefix(origin.as_str()) {
+                Some(path) => path,
+                None => args.url.as_str(),
+            };
+            if !path.starts_with('/') {
+                bail!(
+                    "{:?} isn't a URL of the agent file's server: give {origin}/api/v1/…, or its \
+                     path alone",
+                    args.url
+                );
+            }
+            let mut out = Vec::new();
+            for (name, value) in client.auth_headers(&method, path) {
+                if name != "host" {
+                    writeln!(out, "{name}: {}", value.as_str())?;
+                }
+            }
+            Ok(out)
+        })
+    };
+    match made() {
+        Ok(stdout) => Rendered {
+            stdout,
+            stderr: None,
+            code: 0,
+        },
+        Err(e) => Rendered::failed(&format!("{e:#}")),
+    }
+}
+
 /// `salsa job`.
 pub fn job(args: &JobArgs, default_state: impl FnOnce() -> Result<PathBuf>) -> Rendered {
     let Some((target, job)) = args
@@ -710,25 +793,34 @@ impl Client {
         )?;
         let agent = agent::load(&file, dev, server.url.as_deref())?;
         let url = agent.server.url.clone();
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(agent.trust.client_config()?));
         let host = agent.server.host.clone();
-        let name = ServerName::try_from(host.clone())
-            .map_err(|e| anyhow!("the server URL's host {host:?}: {e}"))?;
+        let tls = if agent.server.tls {
+            let name = ServerName::try_from(host.clone())
+                .map_err(|e| anyhow!("the server URL's host {host:?}: {e}"))?;
+            let config = agent.trust.client_config()?;
+            Some((tokio_rustls::TlsConnector::from(Arc::new(config)), name))
+        } else {
+            None
+        };
         let trust = agent.trust.describe();
         let connect = async {
             let tcp = tokio::net::TcpStream::connect((host.as_str(), agent.server.port))
                 .await
                 .with_context(|| format!("can't reach salsa serve at {url}"))?;
             let _ = tcp.set_nodelay(true);
+            let Some((connector, name)) = tls else {
+                return Ok(Box::new(tcp) as Box<dyn Duplex>);
+            };
             connector
                 .connect(name, tcp)
                 .await
+                .map(|tls| Box::new(tls) as Box<dyn Duplex>)
                 .map_err(|e| anyhow!("TLS with {url} failed ({e}): {trust}"))
         };
-        let tls = tokio::time::timeout(CONNECT_TIMEOUT, connect)
+        let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect)
             .await
             .map_err(|_| anyhow!("connecting to {url} timed out"))??;
-        let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+        let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .context("starting HTTP")?;
         let mut client = Self {
@@ -857,7 +949,7 @@ impl Client {
         auth_headers(
             &self.key,
             &self.token,
-            &self.server.authority,
+            &self.server.origin(),
             method,
             path,
             salsa_control::store::now(),
@@ -886,18 +978,19 @@ async fn read_json(response: hyper::Response<hyper::body::Incoming>) -> Result<R
 }
 
 /// A request's `Host`, `Authorization` and `DPoP` headers: the access token, and a proof by
-/// `key` over the method, the URL (`https://` + `authority` + `path`, without a query) and the
-/// token, made at `now`.
+/// `key` over the method, the URL (`origin` + `path`, without a query) and the token, made at
+/// `now`.
 pub(crate) fn auth_headers(
     key: &ClientKey,
     token: &str,
-    authority: &str,
+    origin: &str,
     method: &str,
     path: &str,
     now: i64,
 ) -> Vec<(&'static str, Zeroizing<String>)> {
     let path = path.split(['?', '#']).next().unwrap_or(path);
-    let url = format!("https://{authority}{path}");
+    let url = format!("{origin}{path}");
+    let authority = origin.split_once("://").map_or(origin, |(_, a)| a);
     vec![
         ("host", Zeroizing::new(authority.to_owned())),
         ("authorization", Zeroizing::new(format!("DPoP {token}"))),
@@ -1230,14 +1323,17 @@ mod tests {
         }
         assert_eq!(signal_name("BOGUS"), "BOGUS");
         assert_eq!(
-            agent::split_authority("127.0.0.1:8443").unwrap(),
+            agent::split_authority("127.0.0.1:8443", 443).unwrap(),
             ("127.0.0.1".into(), 8443)
         );
         assert_eq!(
-            agent::split_authority("[::1]:9").unwrap(),
+            agent::split_authority("[::1]:9", 443).unwrap(),
             ("::1".into(), 9)
         );
-        assert!(agent::split_authority("localhost").is_err());
-        assert!(agent::split_authority(":9").is_err());
+        assert_eq!(
+            agent::split_authority("localhost", 443).unwrap(),
+            ("localhost".to_owned(), 443)
+        );
+        assert!(agent::split_authority(":9", 443).is_err());
     }
 }

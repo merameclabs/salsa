@@ -18,10 +18,10 @@
 
 import type { DemonstrationStep } from '@salsa/api';
 
-import { INPUT, LIMITS } from '../skills/model.ts';
+import { INPUT, LIMITS, inputName } from '../skills/model.ts';
 
 /** The most steps a demonstration holds (`skill_draft`'s). */
-export const MAX_STEPS = 30;
+export const MAX_STEPS = 90;
 /** The longest typed text of one step, in characters. */
 export const MAX_TYPED = LIMITS.input;
 /** How far (desktop pixels, either way) a release may be from its press and still be a click. */
@@ -40,6 +40,8 @@ export interface DemoStep {
   readonly id: number;
   act: DemoAct;
   screen: string | null;
+  /** How much smaller `screen` is than the desktop, each way: the steps' places go with it. */
+  scale?: readonly [number, number];
 }
 
 /** What the session's tap tells: as `TappedInput` in @salsa/client's desktop session. */
@@ -47,17 +49,11 @@ export type Tapped =
   | { readonly kind: 'pointer'; readonly x: number; readonly y: number; readonly buttons: number }
   | { readonly kind: 'key'; readonly keysym: number; readonly down: boolean };
 
-/** Modifier keysyms, by the name a chord gives them. AltGr (0xfe03) isn't one: it types. */
-const MODIFIERS: ReadonlyMap<number, 'shift' | 'ctrl' | 'alt' | 'super'> = new Map([
-  [0xffe1, 'shift'],
-  [0xffe2, 'shift'],
-  [0xffe3, 'ctrl'],
-  [0xffe4, 'ctrl'],
-  [0xffe9, 'alt'],
-  [0xffea, 'alt'],
-  [0xffeb, 'super'],
-  [0xffec, 'super'],
-]);
+/** Modifier keysyms, the left key's and the right's, by the name a chord gives them. AltGr (0xfe03)
+ * isn't one: it types. */
+const MODIFIERS: ReadonlyMap<number, 'shift' | 'ctrl' | 'alt' | 'super'> = new Map(
+  ([[0xffe1, 'shift'], [0xffe3, 'ctrl'], [0xffe9, 'alt'], [0xffeb, 'super']] as const).flatMap(([left, name]) => [[left, name], [left + 1, name]] as const),
+);
 
 /** X's names of the keys that type nothing, as xdotool takes them. */
 const NAMES: ReadonlyMap<number, string> = new Map([
@@ -251,8 +247,9 @@ export function inputFaults(steps: readonly DemoStep[], inputs: ReadonlyMap<numb
   const twice: number[] = [];
   const texts = new Map<string, string>();
   for (const step of steps) {
-    const name = (inputs.get(step.id) ?? '').trim();
-    if (name === '' || step.act.action !== 'type') continue;
+    const said = (inputs.get(step.id) ?? '').trim();
+    if (said === '' || step.act.action !== 'type') continue;
+    const name = inputName(said);
     if (!INPUT.test(name)) {
       bad.push(step.id);
       continue;
@@ -264,23 +261,52 @@ export function inputFaults(steps: readonly DemoStep[], inputs: ReadonlyMap<numb
   return { bad, twice };
 }
 
+/** The keys that edit the text of the field the focus is in, and leave it there. */
+const EDITS = /^((ctrl|shift)\+)*(Left|Right|Up|Down|Home|End|Delete|BackSpace|Insert|[auvxz])$/;
+
+/** The typing in each field, in order: its typed steps, over the keys that edit it. The last is
+ * the field typing would go on in after `steps`. */
+export function fieldsOf(steps: readonly DemoStep[]): DemoStep[][] {
+  const fields: DemoStep[][] = [[]];
+  for (const step of steps) {
+    if (step.act.action === 'type') fields.at(-1)!.push(step);
+    else if (step.act.action !== 'key' || !EDITS.test(step.act.keys)) fields.push([]);
+  }
+  return fields;
+}
+
+/** Whether a step goes on from the one before it, in the fields of one form: what it did shows on
+ * the next screen, so its own isn't sent. A key that isn't Tab or an edit (Return, F2, ctrl+s) is
+ * none: its screen is the one with the form filled in, its fields' labels with it. */
+function goesOn(step: DemoStep, before: DemoStep | undefined): boolean {
+  const typing = (s: DemoStep | undefined) => s?.act.action === 'type' || (s?.act.action === 'key' && (EDITS.test(s.act.keys) || /Tab$/.test(s.act.keys)));
+  return typing(step) && typing(before);
+}
+
 /** `skill_draft`'s steps: each step with its screen (a step whose screen never came has the
- * nearest one's), and the input its typed text was marked as. */
-export function draftSteps(steps: readonly DemoStep[], inputs: ReadonlyMap<number, string>, end: string | null): DemonstrationStep[] {
-  const screens = steps.map((s) => s.screen);
-  const near = (i: number): string | null => {
+ * nearest one's; one that goes on from the step before has none), its place on that screen, and the
+ * input its typed text was marked as, or that it is a secret (`secrets`, by step id), without it. */
+export function draftSteps(steps: readonly DemoStep[], inputs: ReadonlyMap<number, string>, secrets: ReadonlySet<number>, end: string | null): DemonstrationStep[] {
+  const near = (i: number): DemoStep | undefined => {
     for (let d = 0; d < steps.length; d++) {
-      const s = screens[i + d] ?? screens[i - d];
-      if (s !== null && s !== undefined) return s;
+      const s = [steps[i + d], steps[i - d]].find((x) => x !== undefined && x.screen !== null);
+      if (s !== undefined) return s;
     }
-    return end;
+    return undefined;
   };
   return steps.map((step, i) => {
-    const input = (inputs.get(step.id) ?? '').trim();
-    return {
-      ...step.act,
-      ...(step.act.action === 'type' && input !== '' ? { input } : {}),
-      screen: step.screen ?? near(i) ?? '',
-    };
+    const shown = near(i);
+    const [sx, sy] = shown?.scale ?? [1, 1];
+    const { act } = step;
+    const screen = goesOn(step, steps[i - 1]) ? {} : { screen: shown?.screen ?? end ?? '' };
+    if (act.action === 'key') return { ...act, ...screen };
+    if (act.action === 'type') {
+      if (secrets.has(step.id)) return { action: 'type', secret: true, ...screen };
+      const input = inputName(inputs.get(step.id) ?? '');
+      return { ...act, ...(input === '' ? {} : { input }), ...screen };
+    }
+    const place = { x: Math.floor(act.x * sx), y: Math.floor(act.y * sy) };
+    if (act.action === 'drag') return { action: 'drag', ...place, to_x: Math.floor(act.to_x * sx), to_y: Math.floor(act.to_y * sy), ...screen };
+    return { action: act.action, ...place, ...screen };
   });
 }

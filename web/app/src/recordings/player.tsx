@@ -25,6 +25,7 @@ import { download as downloadIcon, pause, play } from '../ds/icons.ts';
 import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
 import { length } from '../recordings.ts';
+import type { Seek } from './recording.tsx';
 
 const SPEEDS: readonly PlayerSpeed[] = [1, 2, 4, 8, 16];
 /** A desktop recording's sound plays at up to this speed (`@salsa/client`'s audio/stretch.ts,
@@ -84,7 +85,7 @@ function reached(entries: readonly TimelineEntry[], position: number): number {
   return current;
 }
 
-export function Player({ recording }: { readonly recording: Recording }) {
+export function Player({ recording, seek }: { readonly recording: Recording; readonly seek: Seek }) {
   const element = useRef<SalsaPlayerElement>(null);
   const [defined, setDefined] = useState(false);
   const [state, setState] = useState<PlayerState>('idle');
@@ -147,8 +148,10 @@ export function Player({ recording }: { readonly recording: Recording }) {
   const toggle = () => {
     const el = element.current;
     if (el === null) return;
-    if (playing) el.pause();
-    else el.play();
+    if (playing) return el.pause();
+    // From the end, where some open, it plays from the start.
+    if (el.position >= el.duration) el.seek(0);
+    el.play();
   };
   const changeSpeed = (value: string) => {
     const next = Number(value) as PlayerSpeed;
@@ -156,6 +159,11 @@ export function Player({ recording }: { readonly recording: Recording }) {
     if (element.current !== null) element.current.speed = next;
   };
   const seekTo = (ms: number) => element.current?.seek(ms);
+  // The moment the page asks for, once the player can go there. The end is that of what it read: the
+  // recording's own length is in whole ms, and behind while it is live.
+  useEffect(() => {
+    if (usable && seek !== null) seekTo(Math.min(seek.ms, element.current?.duration ?? 0));
+  }, [usable, seek]);
   // The position's keys, whatever the recording's length: the arrows a second, Page Up and Page
   // Down a tenth, Home and End the ends.
   const onSeekKey = (e: KeyboardEvent) => {
@@ -334,6 +342,7 @@ export function Player({ recording }: { readonly recording: Recording }) {
                 <button
                   type="button"
                   class="recording-call"
+                  data-testid="app-recording-call-seek"
                   disabled={!usable}
                   onClick={() => {
                     element.current?.pause();

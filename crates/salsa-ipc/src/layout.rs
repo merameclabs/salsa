@@ -57,6 +57,15 @@ pub enum KeyboardLayout {
     Jp,
 }
 
+/// The set-1 scancodes of the 48 keys that type characters: the page's `LAYOUT_CODES`.
+const KEYS: [u16; 48] = [
+    0x29, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, // ` 1 … =
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, // q … ]
+    0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2B, // a … ' \
+    0x56, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34,
+    0x35, // the 102nd key, z … /
+];
+
 impl KeyboardLayout {
     /// Every layout, in the page's order, which is `salsa_proto::control::KEYBOARD_LAYOUTS`'s.
     pub const ALL: [Self; 8] = [
@@ -103,6 +112,34 @@ impl KeyboardLayout {
         }
     }
 
+    /// What its keys type with no modifier, in [`KEYS`]' order: the page's table
+    /// (`web/packages/client/src/layouts.ts`), whose `·` is a key that names no character.
+    fn base(self) -> &'static str {
+        match self {
+            Self::Us => "`1234567890-=qwertyuiop[]asdfghjkl;'\\·zxcvbnm,./",
+            Self::Gb => "`1234567890-=qwertyuiop[]asdfghjkl;'#\\zxcvbnm,./",
+            Self::De => "·1234567890ß·qwertzuiopü+asdfghjklöä#<yxcvbnm,.-",
+            Self::Fr => "²&é\"'(-è_çà)=azertyuiop·$qsdfghjklmù*<wxcvbn,;:!",
+            Self::Es => "º1234567890'¡qwertyuiop·+asdfghjklñ·ç<zxcvbnm,.-",
+            Self::It => "\\1234567890'ìqwertyuiopè+asdfghjklòàù<zxcvbnm,.-",
+            Self::Se => "§1234567890+·qwertyuiopå·asdfghjklöä'<zxcvbnm,.-",
+            Self::Jp => "·1234567890-^qwertyuiop@[asdfghjkl;:]·zxcvbnm,./",
+        }
+    }
+
+    /// The scancode of the key that types `c` with no modifier.
+    pub fn plain_key(self, c: char) -> Option<u16> {
+        let at = self.base().chars().position(|k| k == c && k != '·');
+        at.map(|i| KEYS[i])
+    }
+
+    /// The scancode of the key a shortcut means by `c`: the one that types it, or a digit's own
+    /// (a French keyboard types those with Shift, and Ctrl+1 is still that key).
+    pub fn shortcut_key(self, c: char) -> Option<u16> {
+        self.plain_key(c.to_ascii_lowercase())
+            .or_else(|| us_key(c).filter(|_| c.is_ascii_digit()).map(|k| k.0))
+    }
+
     /// The keyboard type: 4 (IBM enhanced, 101/102 keys), or 7 for Japanese.
     pub fn keyboard_type(self) -> u32 {
         match self {
@@ -123,6 +160,36 @@ impl KeyboardLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_s_letter_is_the_key_that_types_it() {
+        for layout in KeyboardLayout::ALL {
+            assert_eq!(layout.base().chars().count(), KEYS.len(), "{layout:?}");
+            for c in ('a'..='z').chain('0'..='9') {
+                assert!(layout.shortcut_key(c).is_some(), "{layout:?} {c}");
+                assert_eq!(
+                    layout.shortcut_key(c),
+                    layout.shortcut_key(c.to_ascii_uppercase())
+                );
+            }
+        }
+        // The US layout's own table agrees.
+        for c in KeyboardLayout::Us.base().chars().filter(|c| *c != '·') {
+            assert_eq!(
+                KeyboardLayout::Us.shortcut_key(c),
+                us_key(c).map(|k| k.0),
+                "{c}"
+            );
+        }
+        // Ctrl+Z and Ctrl+Y on a German keyboard, Ctrl+A and Ctrl+W on a French one.
+        assert_eq!(KeyboardLayout::De.shortcut_key('z'), Some(0x15));
+        assert_eq!(KeyboardLayout::De.shortcut_key('y'), Some(0x2C));
+        assert_eq!(KeyboardLayout::Fr.shortcut_key('a'), Some(0x10));
+        assert_eq!(KeyboardLayout::Fr.shortcut_key('w'), Some(0x2C));
+        assert_eq!(KeyboardLayout::Fr.shortcut_key('1'), Some(0x02));
+        assert_eq!(KeyboardLayout::De.shortcut_key('-'), Some(0x35));
+        assert_eq!(KeyboardLayout::De.shortcut_key('/'), None);
+    }
 
     #[test]
     fn keyboard_layouts_name_their_windows_layouts() {

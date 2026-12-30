@@ -20,7 +20,7 @@ the checks' shell scripts, which start the test sshd and `salsa serve --dev` and
         masked. Prints a summary as JSON.
     agentrec.py cast CAST CALLS ID [--cut]
         the agent cast (`salsa recording export ID`) against the calls: its header and transcript;
-        with --cut, a reply over 4 KiB cut with its count.
+        with --cut, a file over 4 KiB cut with its count.
     agentrec.py session-of HANDLE
         the session id of the agent session HANDLE, from `salsa audit list --json`.
     agentrec.py open [OPEN_KEY]
@@ -194,7 +194,7 @@ class Calls:
     def tool(self, name, args, recorded=True, progress=None):
         self.ids += 1
         rpc_id = self.ids if self.ids % 2 else f"r-{self.ids}"
-        meta = {"io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientCapabilities": {},
+        meta = {"io.modelcontextprotocol/protocolVersion": V, "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": {},
                 "io.modelcontextprotocol/clientInfo": {"name": "phase18", "version": "18"}}
         if progress is not None:
             meta["progressToken"] = progress
@@ -273,7 +273,7 @@ def scenario_rest(out, scratch, secret_ref):
     r = run("head -c 3000000 /dev/zero | tr '\\0' a | fold -w 99; printf 'AR-%s\\n' BIG", max_output_tokens=10)
     want(r.status == 201 and r.json()["status"] == "exited", f"the 3 MB job: HTTP {r.status}: {short(r.raw)}")
     c.jobs.append(r.json()["job"])
-    # 4: a reply over 4 KiB, which the cast cuts.
+    # 4: a reply over 4 KiB.
     r = run("seq 1 3000", max_output_tokens=50000)
     want(r.status == 201 and len(r.raw) > CAST_BODY_MAX + 100, f"the long reply: HTTP {r.status}, {len(r.raw)} bytes")
     c.jobs.append(r.json()["job"])
@@ -295,14 +295,18 @@ def scenario_rest(out, scratch, secret_ref):
     want(r.status == 200, f"fs_write: HTTP {r.status}: {short(r.raw)}")
     r = c.rest("POST", f"{p}/fs/read", {"path": path}, tool="fs_read")
     want(r.status == 200, f"fs_read: HTTP {r.status}: {short(r.raw)}")
-    # 10: an invalid request on the session: recorded with its 400.
+    # 10: a file over 4 KiB, which the cast cuts.
+    r = c.rest("POST", f"{p}/fs/write", {"path": f"{scratch}/ar-long.txt", "content": "AR long \u20ac\n" * 500, "if_match": "absent"},
+               tool="fs_write")
+    want(r.status == 200, f"the long fs_write: HTTP {r.status}: {short(r.raw)}")
+    # 11: an invalid request on the session: recorded with its 400.
     r = c.rest("POST", f"{p}/jobs", {"cmd": ""}, tool="shell_run")
     want(r.status == 400, f"an empty cmd: HTTP {r.status}: {short(r.raw)}")
     # An unknown handle: no session, so no recording holds it.
     r = c.rest("POST", f"/sessions/{H0}/jobs", {"cmd": "echo AR-NOWHERE", "login": False}, tool="shell_run",
                recorded=False)
     want(r.status == 410, f"an unknown handle: HTTP {r.status}: {short(r.raw)}")
-    # 11: the close, the session's last call.
+    # 12: the close, the session's last call.
     r = c.rest("DELETE", p, tool="session_close")
     want(r.status == 204, f"DELETE {p}: HTTP {r.status}: {short(r.raw)}")
     c.save(out, handle=h)
@@ -487,19 +491,30 @@ def check(jsonl, call_files, spool, secret_file, closed):
 # The agent cast
 
 
-def as_text(body):
-    """A body as the transcript shows it."""
+def as_text(words):
+    """Words as the transcript shows them, on lines of their own."""
+    body = words.encode()
     if len(body) > CAST_BODY_MAX:
         cut = CAST_BODY_MAX
         while cut > 0 and (body[cut] & 0xC0) == 0x80:
             cut -= 1
-        text = body[:cut].decode(errors="replace") + f"… ({len(body) - cut} more bytes)"
-    else:
-        text = body.decode(errors="replace")
-    return re.sub(r"(?<!\r)\n", "\r\n", text)
+        words = body[:cut].decode() + f"… ({len(body) - cut} more bytes)"
+    text = re.sub(r"(?<!\r)\n", "\r\n", words)
+    return text if text == "" or text.endswith("\r\n") else text + "\r\n"
+
+
+def line_of(tool, args):
+    """What a call's line says it does, up to its number."""
+    if tool == "shell_run":
+        return f"$ {args['cmd']}" + ("  (with sudo)" if args.get("sudo") else "")
+    if tool in ("fs_read", "fs_write"):
+        return f"{'reads' if tool == 'fs_read' else 'writes'} {args['path']}"
+    return {"session_open": "opens the session", "session_close": "closes the session",
+            "shell_write": "reads the job's output"}.get(tool, tool)
 
 
 def check_cast(cast, call_files, rid, cut_expected):
+    """The transcript says what each call did and what came of it, and never as the JSON it went in."""
     lines = Path(cast).read_text().splitlines()
     want(lines, "the cast is empty")
     head = json.loads(lines[0])
@@ -514,23 +529,38 @@ def check_cast(cast, call_files, rid, cut_expected):
     calls = []
     for f in call_files:
         calls += [c for c in json.loads(Path(f).read_text())["calls"] if c["recorded"]]
+    longs = 0
     for n, c in enumerate(calls, start=1):
-        label = f"\r\n\x1b[1m→ #{n} {c['tool']}\x1b[0m\r\n"
-        want(label in text, f"the cast lacks call {n}'s line {label!r}")
-        sent = unb64(c["request"])
-        if sent:
-            want(label + as_text(sent) + "\r\n" in text, f"the cast doesn't show call {n}'s request after its line")
+        sent = json.loads(unb64(c["request"]) or b"{}")
+        args = sent if c["api"] == "rest" else sent["params"]["arguments"]
+        asked = line_of(c["tool"], args)
+        found = re.search("\r\n" + re.escape(f"\x1b[1m{asked}") + r"[^\r\n]*\x1b\[0m\x1b\[2m  #" + str(n) + re.escape("\x1b[0m\r\n"), text)
+        want(found, f"the cast lacks call {n}'s line, {asked!r}")
+        after = text[found.end():]
+        if c["tool"] == "fs_write":
+            content = as_text(args["content"])
+            longs += "more bytes)" in content
+            want(after.startswith(content), f"the cast doesn't show what call {n} wrote after its line")
         got = unb64(c["reply"])
-        reply = f"\x1b[1m← #{n} {c['status']}\x1b[0m\r\n" + (as_text(got) + "\r\n" if got else "")
-        want(reply in text, f"the cast doesn't show call {n}'s reply as {short(reply, 200)!r}")
-    cut = [c for c in calls if len(unb64(c["reply"])) > CAST_BODY_MAX]
+        if c["api"] == "rest":
+            said, failed = json.loads(got or b"{}"), c["status"] >= 400
+            if failed:
+                said = said["error"]
+        else:
+            answer = answer_of(got)["result"]
+            said, failed = answer["structuredContent"], answer.get("isError", False)
+        if failed:
+            why = as_text(f"{said['code']}: {said.get('message') or said['detail']}")
+            want(f"\x1b[1;31m#{n} failed:\x1b[0m {why}" in after, f"the cast doesn't say why call {n} failed: {why!r}")
+        elif c["tool"] == "fs_read":
+            want(as_text(said["content"]) in after, f"the cast doesn't show what call {n} read")
+    for json_key in ("jsonrpc", "structuredContent", "yield_ms"):
+        want(json_key not in text, f"the cast shows a call's JSON: {json_key}")
     if cut_expected:
-        want(cut, "no call has a reply over 4 KiB to cut")
-        want(f"… ({len(unb64(cut[0]['reply'])) - CAST_BODY_MAX} more bytes)" in text, "the long reply isn't cut with its count")
-    want(re.search(r"\x1b\[2m\[j-[0-9a-f]{24}\]\x1b\[0m\r\n", text), "the cast has no job header")
-    want(re.search(r"\x1b\[2m\[j-[0-9a-f]{24} exited 0\]\x1b\[0m\r\n", text), "the cast has no job_ended line")
+        want(longs, "no file over 4 KiB was cut with its count")
+    want("\x1b[2m[exited 0]\x1b[0m\r\n" in text, "the cast has no job's end")
     want("AR-ONE\r\n" in text or "MR-ONE\r\n" in text, "the cast doesn't show a job's output, with CRLF")
-    say(f"the cast is a transcript of {len(calls)} calls")
+    say(f"the cast reads as what {len(calls)} calls did and what came of them")
 
 
 # ---------------------------------------------------------------------------------------------

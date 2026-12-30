@@ -247,7 +247,7 @@ test("a run's held confirmation is confirmed from its person's Teams chat, and i
   const actText = cardText(act.card);
   expect(actText[0]).toBe('A confirmation waits for you');
   expect(actText[2]).toMatch(new RegExp(`^(pointer|keyboard): .* on ${desk.target}$`));
-  expect(act.card!.actions.map((a: any) => a.title)).toEqual(['Confirm', 'Decline', 'Open in Salsa']);
+  expect(act.card!.actions.map((a: any) => a.title)).toEqual(['Confirm', 'Decline', 'Open in Salsa', 'Stop run']);
   expect(act.card!.actions[2].url).toMatch(new RegExp(`^${base}/app/confirmations/ap-[0-9a-f]{24}$`));
   // Confirmed from Teams: the bot says so, and the run goes on to its message.
   expect((await standIn('POST', '/press', { user: aliceTeams.id, title: 'Confirm' })).status).toBe(200);

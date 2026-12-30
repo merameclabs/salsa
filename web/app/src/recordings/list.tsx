@@ -8,9 +8,9 @@
 import type { RecordingItem, RecordingListSource, RecordingsMessages } from '@salsa/elements';
 // The list elements alone: home loads no session code (the client's chunk has the rest).
 import { RECORDINGS_MESSAGES } from '@salsa/elements/lists';
-import { useContext, useMemo, useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Field } from '../ds/field.tsx';
 import { Select } from '../ds/select.tsx';
@@ -19,7 +19,6 @@ import { go } from '../navigate.ts';
 import { type RecordingFilter, NO_FILTER, backwards, length, listQuery } from '../recordings.ts';
 import { href } from '../routes.ts';
 import { SEARCH_MOST_BYTES, searchTooLong } from '../search.ts';
-import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 
 /** A kind's word. */
@@ -64,7 +63,6 @@ function messages(): RecordingsMessages {
 Object.assign(RECORDINGS_MESSAGES, messages());
 
 export function Recordings({ filter }: { readonly filter: RecordingFilter }) {
-  const { signedOut: onSignedOut } = useContext(User);
   // The form's values, from the URL's filter.
   const [q, setQ] = useState(filter.q ?? '');
   const [target, setTarget] = useState(filter.target ?? '');
@@ -87,7 +85,6 @@ export function Recordings({ filter }: { readonly filter: RecordingFilter }) {
             return page;
           },
           (e: unknown) => {
-            if (signedOut(e)) onSignedOut();
             throw new Error(messageOf(e));
           },
         ),
@@ -173,14 +170,14 @@ export function Recordings({ filter }: { readonly filter: RecordingFilter }) {
         </div>
       </form>
       {principalWho !== null && (
-        <p data-testid="app-recordings-principal" class="view-text">
+        <p class="view-text">
           {t('recordings.principal', { who: principalWho })}{' '}
           <a href={href({ view: 'recordings', filter: { ...filter, principal: null } })} data-testid="app-recordings-principal-clear">
             {t('recordings.principal.clear')}
           </a>
         </p>
       )}
-      {!reversed && <salsa-recordings source={source} link={links.open} whoLink={links.who} data-testid="app-recordings-list" />}
+      {!reversed && <salsa-recordings source={source} link={links.open} whoLink={links.who} />}
     </>
   );
 }

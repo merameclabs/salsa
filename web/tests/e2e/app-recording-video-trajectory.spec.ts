@@ -64,8 +64,8 @@ test("a desktop recording's Video tab lists the agent's calls and approvals, eac
   };
   const open = at(/^0:\d\d · #1 session_open · done$/);
   const observe = at(/^0:\d\d · #2 observe · done$/);
-  // The held act answered approval_required, an error of the tool's.
-  const refused = at(/^0:\d\d · #3 act · failed$/);
+  // The held act answered approval_required: it waited for a person, and didn't fail.
+  const refused = at(/^0:\d\d · #3 act · held$/);
   const approval = at(new RegExp(`^0:\\d\\d · approval ${held.id} · pending$`));
   const acted = at(/^0:\d\d · #4 act · done$/);
   expect(open < observe && observe < refused && refused < approval && approval < acted).toBe(true);

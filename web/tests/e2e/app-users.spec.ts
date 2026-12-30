@@ -80,7 +80,7 @@ test('an admin gives a user a role, turns them off, which ends their session and
   await expect(warning).toBeEmpty();
   await frank.getByTestId('app-admin-user-account-off').check();
   await expect(warning).toHaveText(
-    `Saving this signs ${who} out at once, and ends their open sessions, their agents’ connections and jobs, and the agent runs Salsa started for them, not only their next sign-in. They can’t sign in until you turn them back on.`,
+    `Saving this signs ${who} out at once, and ends their sessions and all their agents do. They can’t sign in until you turn them back on.`,
   );
   await frank.getByTestId('app-admin-user-account-active').check();
   await expect(warning).toBeEmpty();
@@ -88,7 +88,7 @@ test('an admin gives a user a role, turns them off, which ends their session and
 
   // frank turns them off: Save says what it ended, their tab says so within 5 s, their next
   // navigation is sign-in, and an OIDC sign-in is refused with its words.
-  await saveUser(frank, 'lab', 'off', `Saved. ${who} is signed out, and their sessions, their agents’ connections and jobs, and the agent runs Salsa started for them have ended.`);
+  await saveUser(frank, 'lab', 'off', `Saved. ${who} is signed out, and what they and their agents had open has ended.`);
   await expect(warning).toBeEmpty();
   await expect(frank.getByTestId('app-admin-user-state')).toContainText('Turned off');
   await expect(user.getByTestId('app-session-error')).toHaveText('An admin turned off or removed your account, which ended this session.', { timeout: 5_000 });
@@ -225,7 +225,7 @@ test("Save and Remove name the targets where the person's agents' jobs couldn't 
     frank,
     await frank.getByTestId('app-admin-user-roles').inputValue(),
     'off',
-    `Saved. ${name} is signed out, and their sessions, their agents’ connections and jobs, and the agent runs Salsa started for them have ended. Couldn’t reach slow-ssh, win-1 to stop their agents’ jobs there: stop them on the target.`,
+    `Saved. ${name} is signed out, and what they and their agents had open has ended. Couldn’t reach slow-ssh, win-1 to stop their agents’ jobs there: stop them on the target.`,
   );
 
   await frank.getByTestId('app-admin-user-remove').click();

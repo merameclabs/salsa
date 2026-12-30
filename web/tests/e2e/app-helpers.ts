@@ -12,8 +12,11 @@
 // same is `window.__salsaAppTest.of(which)`, after `await withHook(page)`. A spec file moved from the old page says so in
 // checks/old-page/old-page-tests.txt, which says the rest.
 
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 
 import { type Browser, type BrowserContextOptions, type Locator, type Page, expect } from '@playwright/test';
 
@@ -108,6 +111,24 @@ export async function appSignIn(page: Page, email: string, path = ''): Promise<v
   await idpSignIn(page, email);
   await expect(page).toHaveURL(appUrl(path, loginUrl()));
   await expect(page.getByTestId('app-user-menu')).toHaveText(email);
+}
+
+/** Ends the sign-in `page`'s browser holds, as its expiry does: its `expires_at` is now. */
+export async function expire(page: Page, state: string): Promise<void> {
+  const cookie = (await page.context().cookies()).find((c) => c.name === '__Host-salsa_session');
+  expect(cookie).toBeDefined();
+  const hash = createHash('sha256').update(cookie!.value).digest('hex');
+  execFileSync('python3', [
+    '-I',
+    '-c',
+    `import sqlite3, sys, time
+db = sqlite3.connect(sys.argv[1], timeout=10)
+n = db.execute("UPDATE login_sessions SET expires_at = ? WHERE token_sha256 = ?", (int(time.time()) - 1, bytes.fromhex(sys.argv[2]))).rowcount
+db.commit()
+sys.exit(0 if n == 1 else 1)`,
+    path.join(state, 'salsa.db'),
+    hash,
+  ]);
 }
 
 /** Signs the page out from the user's menu: the app is at sign-in. */
@@ -424,6 +445,18 @@ export async function axeViolations(page: Page): Promise<string[]> {
     return result.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${JSON.stringify(n.target)} ${n.failureSummary ?? ''}`));
   }, AXE_TAGS);
   return found;
+}
+
+/** The page's controls (links, buttons, fields, a details' summary, anything else focusable)
+ * that have no `data-testid` (design/validation.md §7, "stable test IDs"), outside the elements'
+ * shadow roots, which are the elements' own: each as its tag and its text or name. */
+export function withoutTestId(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const controls = 'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+    return [...document.querySelectorAll<HTMLElement>(controls)]
+      .filter((e) => e.dataset['testid'] === undefined && e.getClientRects().length > 0)
+      .map((e) => `${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 40)}"`);
+  });
 }
 
 // -- The workspace -------------------------------------------------------------------------------

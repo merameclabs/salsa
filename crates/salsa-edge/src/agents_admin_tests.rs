@@ -792,3 +792,73 @@ async fn an_admin_kills_and_lifts_any_agent() {
         (dave_id.as_str(), ct.as_str())
     );
 }
+
+/// What a principal still needs, for an admin alone: the lines of `salsa principal check`, each
+/// missing thing with its mend.
+#[tokio::test]
+async fn an_admin_hears_what_a_principal_needs_to_work_on_a_target() {
+    let (state, _root, _) = login().await;
+    let (dave, _) = signed_in(&state, "dave", &["admin"]).await;
+    let (alice, _) = signed_in(&state, "alice", &["ops"]).await;
+    let app = crate::http::router(state.clone());
+    let p = "/api/v1/admin/principals/build-bot";
+    let new = [("if-none-match", "*")];
+    let body = json!({"jwk": new_jwk(), "roles": ["hr"]});
+    let made = send(&app, "PUT", p, &dave, &new, Some(body)).await;
+    assert_eq!(made.status.as_u16(), 201, "{made:?}");
+    let names = state.db.run(|s| s.list_targets()).await.unwrap();
+    let on = names
+        .iter()
+        .find(|t| t.roles == ["ops"])
+        .expect("a target of ops alone")
+        .target
+        .name
+        .clone();
+
+    let ask = format!("{p}/needs?target={on}");
+    problem(
+        &send(&app, "GET", &ask, &alice, &[], None).await,
+        403,
+        "forbidden",
+        &[],
+    );
+    let a = send(&app, "GET", &ask, &dave, &[], None).await;
+    let said = ok(&a);
+    assert_eq!(said["met"], false, "{said}");
+    let whats: Vec<&str> = said["needs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["what"].as_str().unwrap())
+        .collect();
+    assert_eq!(whats, ["principal", "target", "role", "provider"]);
+    assert_eq!(said["needs"][0]["mend"], Value::Null, "{said}");
+    assert_eq!(
+        said["needs"][2]["mend"],
+        json!({"do": "grant_role", "with": "ops"}),
+        "{said}"
+    );
+
+    // A target that isn't there is a line; a principal that isn't, and a bad query, are refused.
+    let a = send(
+        &app,
+        "GET",
+        &format!("{p}/needs?target=nope"),
+        &dave,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(ok(&a)["needs"][1]["mend"]["do"], "add_target", "{a:?}");
+    let none = "/api/v1/admin/principals/nobody/needs?target=nope";
+    problem(
+        &send(&app, "GET", none, &dave, &[], None).await,
+        404,
+        "not_found",
+        &[],
+    );
+    for (query, field) in [("", "target"), ("?target=Bad_Name", "target")] {
+        let a = send(&app, "GET", &format!("{p}/needs{query}"), &dave, &[], None).await;
+        problem(&a, 400, "invalid_request", &[("query", field)]);
+    }
+}

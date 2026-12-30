@@ -44,6 +44,7 @@ async function mcp(page: Page, token: string, tool: string, args: Record<string,
         _meta: {
           'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
           'io.modelcontextprotocol/clientCapabilities': {},
+          'salsa/structuredContent': true,
           'io.modelcontextprotocol/clientInfo': { name: 'salsa-e2e-22', version: '22' },
         },
       },

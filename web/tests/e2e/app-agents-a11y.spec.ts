@@ -44,6 +44,7 @@ test('no axe violation in the agents views, in either theme @app', async ({ brow
     // Roles and Remove are in the row's menu; Kill is the row's button.
     for (const [menu, open, dialog, cancel] of [
       [true, `app-agents-roles-${name}`, 'app-agents-roles-dialog', 'app-agents-roles-cancel'],
+      [true, `app-agents-needs-${name}`, 'app-agents-needs-dialog', 'app-agents-needs-cancel'],
       [true, `app-agents-remove-${name}`, 'app-agents-remove-dialog', 'app-agents-remove-cancel'],
       [false, `app-agents-kill-${name}`, 'app-agents-kill-dialog', 'app-agents-kill-cancel'],
     ] as const) {

@@ -10,7 +10,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
 import { lock, searchX, triangleAlert, wifiOff } from '../ds/icons.ts';
-import type { Shapes } from '../ds/icons.ts';
+import type { Path } from '../ds/icons.ts';
 import { Mark } from '../ds/mark.tsx';
 import { t } from '../messages/index.ts';
 import { BASE } from '../routes.ts';
@@ -26,7 +26,7 @@ export function Loading() {
 /** A state's body: its icon, its sentence, and the way on. */
 function State({ testId, icon, alert = false, text, children }: {
   readonly testId: string;
-  readonly icon: Shapes;
+  readonly icon: Path;
   readonly alert?: boolean;
   readonly text: string;
   readonly children: ComponentChildren;
@@ -83,6 +83,12 @@ export function ErrorState({ message, onRetry }: { readonly message: string; rea
       </Button>
     </State>
   );
+}
+
+/** What a page shows while its list isn't read: that it loads, or why it failed, with Retry. */
+export function Unread({ read, onRetry }: { readonly read: { readonly state: string; readonly message?: string }; readonly onRetry: () => void }) {
+  if (read.state === 'loading') return <Loading />;
+  return read.state === 'error' ? <ErrorState message={read.message ?? ''} onRetry={onRetry} /> : null;
 }
 
 /** What a person sees only after their passkey, when they were asked for it and didn't give it

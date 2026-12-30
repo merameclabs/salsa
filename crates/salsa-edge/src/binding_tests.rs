@@ -239,7 +239,7 @@ async fn tool_as(
     let body = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
         "name": tool, "arguments": arguments, "_meta": {
             "io.modelcontextprotocol/protocolVersion": crate::mcp::VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {}}}});
+            "salsa/structuredContent": true, "io.modelcontextprotocol/clientCapabilities": {}}}});
     let mut request = Request::builder()
         .method("POST")
         .uri("/mcp")

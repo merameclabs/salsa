@@ -11,6 +11,8 @@
 //!   `accept` with `confirm: true` confirms, a decline declines (both `via` `client`), and a URL's
 //!   `accept` decides nothing, since only the page confirms it. A pending approval is then waited
 //!   for, up to the call's wait cap; still pending, the answer is the same state alone.
+//! - **A link declined at once** ([`Approvals::read`](approvals::Approvals::read)) is a cancel:
+//!   nobody read it. A form's decline is taken as it comes: a person can give it by a key.
 //! - **A confirmed approval is used** before the action starts, so the call runs once.
 //! - **Held for an approver** (approver role): the agent's client isn't asked, as its user doesn't
 //!   decide it; the call is answered `approval_required`, and a client's answer decides nothing.
@@ -485,11 +487,22 @@ async fn retried(
     asked: &Asked,
     decided: &Decided,
     plain: &Plain,
-    answer: Option<Answer>,
+    mut answer: Option<Answer>,
     value: &Value,
 ) -> Result<Approval, Stop> {
     let state = &ctx.state;
     let id = plain.approval.as_str();
+    // A program with nobody to ask declines a link at once: that is no one's answer, and the
+    // approval stays its person's to decide.
+    if plain.mode == Mode::Url
+        && answer == Some(Answer::Decline)
+        && let Some(a) = state.approvals.get(id)
+        && a.status == Status::Pending
+        && !state.approvals.read(&a)
+    {
+        tracing::info!(approval = %id, "a link was declined at once, as nobody read it: still held");
+        answer = Some(Answer::Cancel);
+    }
     let decision = match (plain.mode, &answer) {
         (Mode::Form, Some(Answer::Accept { confirm })) => Some(*confirm),
         (_, Some(Answer::Decline)) => Some(false),
@@ -551,13 +564,42 @@ fn declined(ctx: &Ctx, asked: &Asked, decided: &Decided, id: &str) -> Stop {
     ApiError::new(Code::PolicyDenied, format!("{user} declined this action")).into()
 }
 
+/// The most characters of what is held that a form's message has.
+const MAX_FORM: usize = 8000;
+
+/// Whether `message`, a held call's one line, says all that `approval` is of, as it is.
+fn says(message: &str, approval: &Approval) -> bool {
+    let (call, setup) = (&approval.call, &approval.setup);
+    setup.writes.is_none()
+        && [&call.command, &call.path, &call.window]
+            .into_iter()
+            .chain(&setup.shell)
+            .chain(&setup.workdir)
+            .chain(setup.env.iter().flat_map(|(name, value)| [name, value]))
+            .chain(approval.safety_checks.iter().flatten().map(|c| &c.message))
+            .all(|text| message.contains(text.as_str()) && crate::visible::visible(text) == *text)
+}
+
 /// A pending approval's answer, by what the client declared: a URL or a form elicitation, or
 /// `approval_required`.
 fn hold(ctx: &Ctx, asked: &Asked, decided: &Decided, approval: &Approval) -> Stop {
     let Some(mode) = ctx.elicit.filter(|_| !approval.for_approver()) else {
         return hold_required(ctx, asked, decided, approval);
     };
-    let message = policy::hold_message(asked, decided);
+    let mut message = policy::hold_message(asked, decided);
+    if mode == Mode::Form && !says(&message, approval) {
+        // A form's Confirm is pressed under the message alone: it has all of what is held, or the
+        // user confirms in Salsa, which shows it.
+        let whole = crate::visible::visible(&approval.whole());
+        if whole.chars().count() > MAX_FORM {
+            return hold_required(ctx, asked, decided, approval);
+        }
+        message.push_str("\n\nAll of it:\n");
+        message.push_str(&whole);
+    }
+    if mode == Mode::Url {
+        ctx.state.approvals.asks(approval);
+    }
     let params = match mode {
         Mode::Url => json!({"mode": "url", "message": message,
                             "url": approvals::url(&ctx.state, &approval.id)}),

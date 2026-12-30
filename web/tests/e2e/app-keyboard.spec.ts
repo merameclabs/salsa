@@ -13,7 +13,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 import { appSignedIn, appUrl, focused, headingFocused, insideWindow, noSidewaysScroll, ringed, sessionOpen } from './app-helpers.ts';
 import { type Desktop, desktopFor, env, x11 } from './desktop-helpers.ts';
-import { loginUrl } from './helpers.ts';
+import { loginUrl, stubWaiting } from './helpers.ts';
 
 let desktop: Desktop | undefined;
 test.afterEach(async () => {
@@ -29,6 +29,9 @@ test("the demo from the keyboard alone, in the dark theme, at a tablet's width @
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport });
   const page = await context.newPage();
   const keys = page.keyboard;
+  // Nothing waits for the person and no run has ended, whatever other tests left on the server: each
+  // of theirs is more stops before the search.
+  await stubWaiting(page, () => ({}));
   await page.goto(appUrl());
   await expect(page.getByTestId('salsa-targets-list')).toBeVisible();
   await headingFocused(page);
@@ -54,7 +57,7 @@ test("the demo from the keyboard alone, in the dark theme, at a tablet's width @
   // desktop's link, by Tab; Enter opens it.
   await expect(page.getByTestId('app-live-now-link')).toBeVisible();
   await keys.press('Tab');
-  await expect(page.getByTestId('app-runs-new').or(page.getByTestId('app-home-now')).locator(':focus')).toHaveCount(1);
+  await expect(page.getByTestId('app-runs-new').or(page.getByTestId('app-home-now')).or(page.getByTestId('app-home-at-work')).locator(':focus')).toHaveCount(1);
   for (let k = 0; k < 20 && (await focused(page)) !== 'app-live-now-link'; k += 1) {
     await ringed(page);
     await keys.press('Tab');

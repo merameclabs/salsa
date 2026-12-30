@@ -8,7 +8,8 @@
 #   adds or edits ($GATE_CHANGED), and the tests of other spec files that pin what it changes
 #   (e2e_pins.py: a list of names it changes, a list of a family of names it adds one to, a
 #   string it removes, a module of web/ a spec calls by name, a guide's picture of what the app
-#   draws, an API operation whose answer it alters, a keyboard walk past a focusable control it
+#   draws, an API operation whose answer it alters, an answer a test writes out itself that lacks a
+#   member the change makes the API require, a keyboard walk past a focusable control it
 #   adds), each test once, each narrowed to its test (FILE:LINE) where it can be.
 #   `e2e_pins.py backtest` says what the rules pick over the history.
 #
@@ -117,13 +118,15 @@ fi
 # (discover.py); a change's run builds it here, and only when a test it runs is on that server.
 h264=$GATE_ROOT/target/h264/release/salsa
 if [[ ${1:-} == changed ]]; then
-  for spec in "${specs[@]}"; do
-    if grep -q 'SALSA_E2E_VIDEO_STATE\|h264DevBin' "web/${spec%%:*}"; then
-      bash "$here/h264-build.sh" >&2
-      export SALSA_H264_BIN=$h264 SALSA_H264_DEV_BIN=$h264-dev
-      break
-    fi
-  done
+  on_h264=$(python3 -I "$here/e2e_pins.py" h264 --root web "${specs[@]}") || {
+    echo "e2e.changed: e2e_pins.py failed" >&2
+    exit 1
+  }
+  if [[ -n $on_h264 ]]; then
+    echo "e2e.changed: Salsa's own H.264 is built, for ${on_h264//$'\n'/, }"
+    bash "$here/h264-build.sh" >&2
+    export SALSA_H264_BIN=$h264 SALSA_H264_DEV_BIN=$h264-dev
+  fi
 else
   [[ -x $h264 ]] || {
     echo "e2e: $h264 is missing: 36.build.h264 builds it" >&2

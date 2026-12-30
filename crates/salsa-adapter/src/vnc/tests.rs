@@ -852,14 +852,14 @@ fn rfb_handshake_outcomes() {
     assert_eq!((sent.chosen, sent.shared), (Some(1), Some(1)));
     // SetPixelFormat and SetEncodings, byte for byte: a person's, with
     // ExtendedDesktopSize, the keyboard extensions, QEMU's Extended Key Event (-258)
-    // and LED state (-261), Fence (-312) and ContinuousUpdates (-313), and LastRect (-224) (an
-    // agent's is `vnc_agent_mode_asks_for_lossless_encodings_only`).
+    // and LED state (-261), Fence (-312) and ContinuousUpdates (-313), LastRect (-224) and
+    // ServerIdentity (0xfffe0003) (an agent's is `vnc_agent_mode_asks_for_lossless_encodings_only`).
     let mut tail = hex("0000000020180001 00ff00ff00ff000810000000"
         .replace(' ', "")
         .as_str());
     tail.extend(hex(
-        "0200000d00000007 00000010 00000001 00000000 ffffff11 fffffecc ffffff21 c0a1e5ce fffffefe fffffefb \
-         fffffec8 fffffec7 ffffff20"
+        "0200000e00000007 00000010 00000001 00000000 ffffff11 fffffecc ffffff21 c0a1e5ce fffffefe fffffefb \
+         fffffec8 fffffec7 ffffff20 fffe0003"
             .replace(' ', "")
             .as_str(),
     ));
@@ -2270,7 +2270,7 @@ fn rfb_tight_jpeg_passes_through_once_asked() {
     );
     assert_eq!(
         rfb::PERSON_JPEG_ENCODINGS[..rfb::PERSON_ENCODINGS.len()],
-        [&[2, 0, 0, 14][..], &rfb::PERSON_ENCODINGS[4..]].concat()
+        [&[2, 0, 0, 15][..], &rfb::PERSON_ENCODINGS[4..]].concat()
     );
     assert_eq!(
         rfb::PERSON_JPEG_ENCODINGS[rfb::PERSON_ENCODINGS.len()..],
@@ -2686,6 +2686,201 @@ fn link_full(viewer: &str, full: bool) -> Event {
         viewer: viewer.into(),
         full,
     }
+}
+
+/// The `CaughtUp` the adapter sends within a second, after any display.
+fn caught_up(s: &Running) -> (u32, u64) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if let FromAdapter::CaughtUp { seq, frame } = s.out.recv_timeout(left).expect("CaughtUp") {
+            return (seq, frame);
+        }
+    }
+}
+
+/// The floor on an agent's vnc desktop: while it holds, the next incremental request waits 500 ms
+/// after the last update. Lifted, it goes at once with one for a pixel, and `CaughtUp` names the
+/// frame that answered; with a request already at the server there is nothing to ask, and the
+/// answer comes at once, with nothing sent.
+#[test]
+fn vnc_requests_are_paced_by_the_floor() {
+    let mut s = start_agent(64, 48);
+    s.opened(64, 48);
+    s.send(Event::Paced { on: true, seq: 0 });
+    // Three updates of a screen that never rests: a request each half second.
+    let mut last = Instant::now();
+    for n in 0..3 {
+        s.server.write(&update(&[raw(0, 0, 64, 48)]));
+        s.next_frame();
+        let sent = Instant::now();
+        s.server.quiet(300);
+        assert_eq!(s.server.request(), (true, 64, 48), "update {n}");
+        assert!(
+            sent.elapsed() >= Duration::from_millis(400),
+            "{:?}",
+            sent.elapsed()
+        );
+        last = Instant::now();
+    }
+    // Lifted just after the request went: its answer may be on its way, and a pixel has it come.
+    assert!(last.elapsed() < Duration::from_millis(200));
+    s.send(Event::Paced { on: false, seq: 1 });
+    assert_eq!(s.server.request(), (false, 1, 1));
+    let (_, others) = s.collect(50);
+    assert!(
+        !others
+            .iter()
+            .any(|m| matches!(m, FromAdapter::CaughtUp { .. })),
+        "{others:?}"
+    );
+    s.server.write(&update(&[raw(0, 0, 4, 4)]));
+    assert_eq!(caught_up(&s), (1, 4));
+    assert_eq!(s.server.request(), (true, 64, 48));
+    // A still screen: the server has had its request for longer than a call waits.
+    s.send(Event::Paced { on: true, seq: 2 });
+    s.server.quiet(320);
+    s.send(Event::Paced { on: false, seq: 3 });
+    assert_eq!(caught_up(&s), (3, 4), "nothing to ask");
+    s.server.quiet(50);
+
+    // Lifted while a request waits.
+    s.send(Event::Paced { on: true, seq: 4 });
+    s.server.write(&update(&[raw(0, 0, 4, 4)]));
+    s.next_frame();
+    s.server.quiet(50);
+    s.send(Event::Paced { on: false, seq: 5 });
+    assert_eq!(s.server.request(), (true, 64, 48));
+    assert_eq!(s.server.request(), (false, 1, 1));
+    // A cursor alone isn't the answer: it is asked for again.
+    s.server.write(&update(&[cursor_rect(0, 0, 2, 2)]));
+    assert_eq!(s.server.request(), (true, 64, 48));
+    assert_eq!(s.server.request(), (false, 1, 1));
+    s.server.write(&update(&[raw(0, 0, 4, 4)]));
+    assert_eq!(caught_up(&s), (5, 6));
+    // Full rate from there: each update's request at once, the plain one alone.
+    assert_eq!(s.server.request(), (true, 64, 48));
+    s.server.quiet(50);
+
+    // The floor again before the answer came: that lift is answered no more.
+    s.server.write(&update(&[raw(0, 0, 4, 4)]));
+    s.next_frame();
+    assert_eq!(s.server.request(), (true, 64, 48));
+    s.send(Event::Paced { on: true, seq: 6 });
+    s.server.write(&update(&[raw(0, 0, 4, 4)]));
+    s.next_frame();
+    s.send(Event::Paced { on: false, seq: 7 });
+    s.send(Event::Paced { on: true, seq: 8 });
+    s.server.write(&update(&[raw(0, 0, 4, 4)]));
+    let (_, others) = s.collect(200);
+    assert!(
+        !others
+            .iter()
+            .any(|m| matches!(m, FromAdapter::CaughtUp { .. })),
+        "{others:?}"
+    );
+    // A viewer's refresh waits for no floor.
+    s.send(Event::AddViewer("v-w".into()));
+    loop {
+        if s.server.request() == (false, 64, 48) {
+            break;
+        }
+    }
+    s.stop();
+}
+
+/// Whether the server still answers: asked for a pixel whatever request it has already, and answered
+/// by its next update of any kind, however late; a server that sends nothing has no answer.
+#[test]
+fn a_vnc_server_that_answers_is_alive() {
+    let mut s = start_agent(64, 48);
+    s.opened(64, 48);
+    s.server.write(&update(&[raw(0, 0, 64, 48)]));
+    s.next_frame();
+    // Calm: it has its request, and nothing to answer it with.
+    assert_eq!(s.server.request(), (true, 64, 48));
+    let alive = |s: &Running, ms: u64| {
+        let (_, others) = s.collect(ms);
+        let seqs = others.iter().filter_map(|m| match m {
+            FromAdapter::Alive { seq } => Some(*seq),
+            _ => None,
+        });
+        seqs.collect::<Vec<_>>()
+    };
+    s.send(Event::Alive(7));
+    assert_eq!(s.server.request(), (false, 1, 1));
+    assert_eq!(alive(&s, 300), [0u32; 0], "silent");
+    s.server.write(&update(&[raw(0, 0, 1, 1)]));
+    assert_eq!(alive(&s, 100), [7]);
+    // Once for a question, and a cursor alone is an answer too.
+    assert_eq!(s.server.request(), (true, 64, 48));
+    s.server.write(&update(&[raw(0, 0, 4, 4)]));
+    assert_eq!(alive(&s, 100), [0u32; 0]);
+    assert_eq!(s.server.request(), (true, 64, 48));
+    s.send(Event::Alive(8));
+    assert_eq!(s.server.request(), (false, 1, 1));
+    s.server.write(&update(&[cursor_rect(0, 0, 2, 2)]));
+    assert_eq!(alive(&s, 100), [8]);
+    s.stop();
+}
+
+/// A closer look: told the floor again while it holds, the adapter's next two requests go as fast as
+/// they are answered, and the one after them waits again. A lift ends it.
+#[test]
+fn a_closer_look_sends_two_requests_with_no_wait() {
+    let mut s = start_agent(64, 48);
+    s.opened(64, 48);
+    s.send(Event::Paced { on: true, seq: 0 });
+    s.server.write(&update(&[raw(0, 0, 64, 48)]));
+    s.next_frame();
+    for seq in 1..3 {
+        s.server.quiet(50);
+        s.send(Event::Paced { on: true, seq });
+        let asked = Instant::now();
+        for _ in 0..ipc::LOOK_UPDATES {
+            assert_eq!(s.server.request(), (true, 64, 48));
+            s.server.write(&update(&[raw(0, 0, 4, 4)]));
+            s.next_frame();
+        }
+        assert!(asked.elapsed() < ipc::PACED_EVERY, "{:?}", asked.elapsed());
+        s.server.quiet(300);
+        assert_eq!(s.server.request(), (true, 64, 48));
+        s.server.write(&update(&[raw(0, 0, 4, 4)]));
+        s.next_frame();
+    }
+    s.stop();
+}
+
+/// A pixel asked for during a closer look takes none of its two requests: a server answers all it was
+/// asked at once, so the pixel's answer may be the look's first, with nothing of what moves in it.
+#[test]
+fn a_question_during_a_closer_look_takes_none_of_its_requests() {
+    let mut s = start_agent(64, 48);
+    s.opened(64, 48);
+    s.send(Event::Paced { on: true, seq: 0 });
+    s.server.write(&update(&[raw(0, 0, 64, 48)]));
+    s.next_frame();
+    s.server.quiet(50);
+    s.send(Event::Paced { on: true, seq: 1 });
+    let asked = Instant::now();
+    assert_eq!(s.server.request(), (true, 64, 48));
+    s.send(Event::Alive(7));
+    assert_eq!(s.server.request(), (false, 1, 1));
+    s.server.write(&update(&[raw(0, 0, 1, 1)]));
+    let (_, others) = s.collect(50);
+    assert!(
+        others.contains(&FromAdapter::Alive { seq: 7 }),
+        "{others:?}"
+    );
+    for _ in 0..ipc::LOOK_UPDATES {
+        assert_eq!(s.server.request(), (true, 64, 48));
+        s.server.write(&update(&[raw(0, 0, 4, 4)]));
+        s.next_frame();
+    }
+    assert!(asked.elapsed() < ipc::PACED_EVERY, "{:?}", asked.elapsed());
+    s.server.quiet(300);
+    assert_eq!(s.server.request(), (true, 64, 48));
+    s.stop();
 }
 
 /// VNC pacing: the requests wait for the person's link. While the edge says a viewer's link is
@@ -3691,13 +3886,14 @@ fn vnc_recording_records_the_display_stream() {
 }
 
 /// An agent's session asks for exactly ZRLE, CopyRect, Raw, Cursor and
-/// DesktopSize, every one lossless, and the Extended Clipboard, which draws nothing.
+/// DesktopSize, every one lossless, and the Extended Clipboard and ServerIdentity, which draw
+/// nothing.
 #[test]
 fn vnc_agent_mode_asks_for_lossless_encodings_only() {
     let (result, sent) = shake_as(Script::default(), None, true);
     assert!(result.is_ok(), "{result:?}");
     let want = hex(
-        "0200000600000010 00000001 00000000 ffffff11 ffffff21 c0a1e5ce"
+        "0200000700000010 00000001 00000000 ffffff11 ffffff21 c0a1e5ce fffe0003"
             .replace(' ', "")
             .as_str(),
     );
@@ -3709,7 +3905,7 @@ fn vnc_agent_mode_asks_for_lossless_encodings_only() {
         .iter()
         .map(|e| i32::from_be_bytes(*e))
         .collect();
-    assert_eq!(u16::from_be_bytes([sent.tail[22], sent.tail[23]]), 6);
+    assert_eq!(u16::from_be_bytes([sent.tail[22], sent.tail[23]]), 7);
     assert_eq!(
         encodings,
         [
@@ -3718,7 +3914,8 @@ fn vnc_agent_mode_asks_for_lossless_encodings_only() {
             rfb::encoding::RAW,
             rfb::encoding::CURSOR,
             rfb::encoding::DESKTOP_SIZE,
-            rfb::encoding::EXTENDED_CLIPBOARD
+            rfb::encoding::EXTENDED_CLIPBOARD,
+            rfb::encoding::SERVER_IDENTITY
         ]
     );
     assert_eq!(rfb::encoding::EXTENDED_CLIPBOARD, -1_063_131_698);
@@ -3729,8 +3926,8 @@ fn vnc_agent_mode_asks_for_lossless_encodings_only() {
     // and ContinuousUpdates, which pace a person's session to a link an agent's doesn't have.
     let (_, person) = shake_as(Script::default(), None, false);
     let person_want = hex(
-        "0200000d00000007 00000010 00000001 00000000 ffffff11 fffffecc ffffff21 c0a1e5ce fffffefe fffffefb \
-         fffffec8 fffffec7 ffffff20"
+        "0200000e00000007 00000010 00000001 00000000 ffffff11 fffffecc ffffff21 c0a1e5ce fffffefe fffffefb \
+         fffffec8 fffffec7 ffffff20 fffe0003"
             .replace(' ', "")
             .as_str(),
     );
@@ -4227,6 +4424,68 @@ fn vnc_qemu_key_events_after_the_servers_confirmation() {
     }
 }
 
+/// A ServerIdentity rect: its text's length for a width, and no height.
+fn identity(name: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(name.len()).unwrap();
+    let mut r = header(0, 0, length, 0, rfb::encoding::SERVER_IDENTITY);
+    r.extend(name);
+    r
+}
+
+/// A server that names LibVNCServer gets a shifted Tab as ISO_Left_Tab, from a person's session
+/// and an agent's; one that names something else, or nothing, gets a Tab. When the controller
+/// leaves with it held, what was sent is released.
+#[test]
+fn vnc_shifted_tab_goes_as_the_server_takes_it() {
+    let shift = |down: bool| (4, vec![u8::from(down), 0, 0, 0, 0, 0xFF, 0xE1]);
+    let tab = |down: bool, sym: [u8; 2]| (4, vec![u8::from(down), 0, 0, 0, 0, sym[0], sym[1]]);
+    let (plain, back) = ([0xFF, 0x09], [0xFE, 0x20]);
+    for (name, want) in [
+        (&b"unknown (LibVNCServer 0.9.15)\0"[..], back),
+        (b"SomeOtherServer 1.0", plain),
+        (b"", plain),
+    ] {
+        for agent in [false, true] {
+            let mut s = if agent {
+                start_agent(64, 48)
+            } else {
+                start(64, 48, None)
+            };
+            s.opened(64, 48);
+            s.server.write(&update(&[identity(name)]));
+            assert_eq!(s.server.request(), (true, 64, 48));
+            s.send(key(0xFFE1, true, None));
+            s.send(key(0xFF09, true, None));
+            assert_eq!(s.server.message(), shift(true));
+            assert_eq!(s.server.message(), tab(true, want), "agent: {agent}");
+            s.send(Event::Detach("v-ctl".into()));
+            assert_eq!(s.server.message(), tab(false, want), "agent: {agent}");
+            assert_eq!(s.server.message(), shift(false));
+        }
+    }
+}
+
+/// A ServerIdentity too long, or with a height, ends the session as any malformed rect does, and
+/// its text is in no error.
+#[test]
+fn vnc_a_malformed_identity_ends_the_session() {
+    let long = vec![b'x'; usize::from(rfb::MAX_IDENTITY) + 1];
+    let mut tall = header(0, 0, 4, 1, rfb::encoding::SERVER_IDENTITY);
+    tall.extend(b"xxxx");
+    for rect in [identity(&long), tall] {
+        let mut s = start(64, 48, None);
+        s.opened(64, 48);
+        s.server.write(&update(&[rect]));
+        match s.outcome() {
+            Outcome::Protocol(detail) => {
+                assert!(detail.contains("ServerIdentity of"), "{detail}");
+                assert!(!detail.contains("xx"), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
 /// An LED state rect: the server's lock states.
 fn leds(state: u8) -> Vec<u8> {
     let mut r = header(0, 0, 0, 0, rfb::encoding::LED_STATE);
@@ -4521,6 +4780,10 @@ fn vnc_desktop_resize_waits_for_the_request_an_update_left_due() {
         // The update ended after `pace` looked: no request in flight, none in progress.
         in_update: false,
         in_flight: None,
+        updated: None,
+        frame: 0,
+        catching_up: None,
+        alive: None,
         next_full: false,
         screen: Some(rfb::Screen { id: 7, flags: 3 }),
         answered: None,
@@ -4546,6 +4809,10 @@ fn vnc_desktop_resize_waits_for_the_request_an_update_left_due() {
         refresh: false,
         nudged: false,
         epoch_asked: false,
+        paced: false,
+        looks: 0,
+        look_asked: false,
+        catch_up: None,
         held: Vec::new(),
         keyboard: keyboard::Keyboard::default(),
         at: None,

@@ -1,6 +1,6 @@
 // @salsa/elements/lists: the list elements, `<salsa-targets>`,
-// `<salsa-recordings>` and `<salsa-confirmations>`, without the sessions: this entry doesn't import
-// @salsa/client, so a page that shows only the lists (Salsa's own home, before a session opens) loads
+// `<salsa-recordings>` and `<salsa-confirmations>`, without the sessions: this entry takes `shown`
+// alone from @salsa/client, whose copy is in it (build-package.mjs), so a page that shows only the lists (Salsa's own home, before a session opens) loads
 // none of the terminal's or the desktop's code. The package's main entry exports and defines them
 // too, built with a copy of its own: it is one file a host serves alone. `<salsa-agent>` is the main
 // entry's alone: an agent goes with the session it drives, so a page with the agent loads the

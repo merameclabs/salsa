@@ -9,7 +9,7 @@ use salsa_codecs::unpack::{MAX_WINDOW, Unpack};
 /// A `Packed`'s most: channel 16's reassembly limit, which the display worker passes.
 const MAX_MESSAGE: usize = 1024 * 1024;
 
-/// The edge's side (`salsa-edge`'s `pack.rs`): one zstd frame, flushed at each message.
+/// The edge's side (`salsa-session`'s `pack.rs`): one zstd frame, flushed at each message.
 struct Packer(zstd::stream::write::Encoder<'static, Vec<u8>>);
 
 impl Packer {

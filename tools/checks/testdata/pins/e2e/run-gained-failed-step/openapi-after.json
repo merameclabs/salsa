@@ -1,0 +1,216 @@
+{
+ "components": {
+  "schemas": {
+   "Run": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "task",
+     "target",
+     "kind",
+     "provider",
+     "model",
+     "targets",
+     "state",
+     "session",
+     "sessions",
+     "waiting",
+     "wait",
+     "tokens",
+     "budget",
+     "skill",
+     "created_at",
+     "ended_at",
+     "since",
+     "step",
+     "answer",
+     "summary",
+     "ended_reason",
+     "failed_step"
+    ],
+    "description": "An agent run (Agents in the app).",
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^ru-[0-9a-f]{24}$",
+      "description": "Its id: `ru-` and 24 lowercase hex digits. Its principal is `ru-\u2026/for:u-\u2026` (`ru-\u2026/for:sp-\u2026` for a service principal's run, `ru-\u2026/for:dev` with --dev), which the audit log, the policy and the kill switch name."
+     },
+     "task": {
+      "type": "string",
+      "description": "The task, as you gave it; for a run from a skill with no words of yours, the skill's description."
+     },
+     "target": {
+      "type": "string",
+      "description": "The target it was started on: the first of its `targets`."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "desktop",
+       "terminal"
+      ],
+      "description": "Its first target's: a vnc or rdp desktop, or an ssh terminal."
+     },
+     "provider": {
+      "type": "string",
+      "description": "The provider it runs on."
+     },
+     "model": {
+      "type": "string",
+      "description": "The provider's model when it started."
+     },
+     "targets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string"
+      },
+      "description": "Its targets, the first its `target`: one, or several for a task across several systems."
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "starting",
+       "running",
+       "waiting",
+       "asking",
+       "sleeping",
+       "retrying",
+       "done",
+       "failed",
+       "stopped",
+       "budget",
+       "killed"
+      ],
+      "description": "`waiting`: a confirmation waits for you (`waiting`). `asking`: the model answered in words with no tool call (a question, or what it needs from you), and waits for your reply (`run_message`), which it hears as its next turn. `sleeping`: the model called `wait_for`, and the run waits for a change (`wait` says what, until when): it holds no session and no model call, Salsa checks for it at each `check_every` (a terminal's command exiting 0, or a desktop's screen changing), and it wakes once the change comes, the wait runs out, or you wake it (`run_wake`) or write to it (`run_message`); a restart of the server leaves it sleeping. `retrying`: its provider couldn't answer (a rate limit, an overload, a server's error, a timeout or a connection that failed), and Salsa asks it again, the same request, after a pause (its `retry-after`, else a growing one): each pause is a `retrying` event, and past `[limits] run_provider_wait_s` (10 minutes by default) the run ends `failed`; a restart of the server asks again. It ends `done` (the model called its `task_done` tool, alone, with no message of yours waiting; or answered with neither words nor a tool call), `failed` (the text of its `ended` event says why: the target didn't open, the provider answered an error that asking again can't mend (such as 401), kept failing past `[limits] run_provider_wait_s`, or answered, with a 200, something that isn't a Messages answer, or the run reached its turns), `stopped`, `budget` (its tokens reached the budget) or `killed` (its agent was killed)."
+     },
+     "session": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The handle (`sh-\u2026`) of its session on its first target, once open: a desktop's is watched by joining it (`launch_create` with `join`). `sessions` lists every one."
+     },
+     "sessions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/RunSession"
+      },
+      "description": "Every session it opened, oldest first (at most 64): one on each of its targets, and again after each wait. Each one's recording is its session's."
+     },
+     "waiting": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The confirmation (`ap-\u2026`) it waits for, decided with `run_decide`."
+     },
+     "wait": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "$ref": "#/components/schemas/RunWait"
+       }
+      ],
+      "description": "While it is `sleeping`, the wait: else null."
+     },
+     "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The tokens it used so far."
+     },
+     "budget": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Its token budget: the provider's `run_tokens` when it started."
+     },
+     "skill": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "$ref": "#/components/schemas/RunSkill"
+       }
+      ],
+      "description": "The skill it was started from, its version and inputs; else the one its model picked last (its newest `skill` event); else null."
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it started (RFC 3339, UTC)."
+     },
+     "ended_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When it ended (RFC 3339, UTC), or null while it runs."
+     },
+     "since": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "While it waits (`waiting`, `asking`, `sleeping` or `retrying`), or its agent's request for a person is open, when it began to: the `confirmation`, `asking` or `lease` event's `at` that began its wait for you, its newest `sleeping` event's, or the first `retrying` event's of its provider's newest trouble (RFC 3339, UTC). Else null. A wait for you that a restart of the server broke, and that the resumed run takes up again (the reply it still waits for, the same action held again, a request of the same kind), counts from before the restart."
+     },
+     "step": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "$ref": "#/components/schemas/RunStep"
+       }
+      ],
+      "description": "What its agent did last (its newest `action` event), or null before it acted."
+     },
+     "answer": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "While it is `asking`, what the model answered in words, which waits for you: its newest `model` event's text (at most 4,000 characters, then `\u2026`). It is the model's text, often Markdown, and untrusted: show it as text. You reply (`run_message`), or end the run done with it (`run_done`). Else null."
+     },
+     "summary": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Once it ended, its `ended` event's text: when `done`, what the model said it did (its `task_done` summary, or the answer you ended it with, `run_done`); else why it ended. Untrusted, like `answer`. Null while it goes on."
+     },
+     "ended_reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "provider",
+       "turns",
+       "target",
+       "model",
+       null
+      ],
+      "description": "Why a `failed` run failed, when Salsa knows: `provider`, its LLM provider refused its request or couldn't be reached (an admin mends that, under Agents, LLM providers; `summary` says what the provider answered); `turns`, the model used its turns before it finished; `target`, a target refused it: its session wouldn't open (whoever looks after the target mends that; `summary` says what it answered); `model`, the model gave up: it declined, its answer was cut off or the task outgrew its context window (`summary` says which). Null otherwise: while it goes on, once it ended in another state, and when only `summary` says why."
+     },
+     "failed_step": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "$ref": "#/components/schemas/RunFailedStep"
+       }
+      ],
+      "description": "Once it is `done`, the newest of its steps that failed (an action that answered an error, or a command that exited with another code than 0), or null when none did: a run can say it is done after one. An action that policy or a person kept from running isn't counted. Null while it goes on, once it ended in another state, and for a run that ended before Salsa kept it."
+     }
+    }
+   }
+  }
+ }
+}

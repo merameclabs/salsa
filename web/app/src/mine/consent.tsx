@@ -16,14 +16,13 @@
 // Everything the app sent (its name, its client ID) is text, never markup.
 
 import type { AuthorizationRequest, ConnectedApp } from '@salsa/api';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { allPages, api, fieldErrors, messageOf, notFound, signedOut } from '../api.ts';
+import { allPages, api, fieldErrors, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { CheckboxGroup } from '../ds/checkbox-group.tsx';
 import { t } from '../messages/index.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
 import { type ConsentAnswer, allowBody, initialTargets, kindText } from './model.ts';
 
 type Shown =
@@ -40,7 +39,6 @@ function leave(url: string): void {
 }
 
 export function ConsentView({ id }: { readonly id: string }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [shown, setShown] = useState<Shown>({ state: 'loading' });
   const [checked, setChecked] = useState<readonly string[]>([]);
   const [targetsError, setTargetsError] = useState<string | undefined>(undefined);
@@ -49,8 +47,7 @@ export function ConsentView({ id }: { readonly id: string }) {
   const asked = useRef(0);
 
   const failed = (e: unknown) => {
-    if (signedOut(e)) onSignedOut();
-    else if (notFound(e)) setShown({ state: 'gone' });
+    if (notFound(e)) setShown({ state: 'gone' });
     else setShown({ state: 'error', message: messageOf(e) });
   };
 
@@ -70,7 +67,7 @@ export function ConsentView({ id }: { readonly id: string }) {
           return;
         }
         // A narrowed grant's targets start checked; without one (or the list), every target.
-        allPages((cursor) => api.appList(cursor === undefined ? { limit: 200 } : { limit: 200, cursor }))
+        allPages((page) => api.appList(page))
           .catch((): ConnectedApp[] => [])
           .then((apps) => {
             if (seq !== asked.current) return;
@@ -104,7 +101,7 @@ export function ConsentView({ id }: { readonly id: string }) {
         setBusy(false);
         const target = fieldErrors(e).find((f) => f.name === '/targets');
         if (target !== undefined) setTargetsError(target.detail);
-        else if (signedOut(e) || notFound(e)) failed(e);
+        else if (notFound(e)) failed(e);
         else setFailure(messageOf(e));
       },
     );
@@ -129,7 +126,7 @@ export function ConsentView({ id }: { readonly id: string }) {
       );
     case 'leaving':
       return (
-        <p role="status" class="view-text" data-testid="app-consent-leaving">
+        <p role="status" class="view-text">
           {t('consent.leaving')}
         </p>
       );
@@ -141,7 +138,7 @@ export function ConsentView({ id }: { readonly id: string }) {
   return (
     <div class="consent" data-testid="app-consent-request">
       <p data-testid="app-consent-wants">{t('consent.wants', { app: client.name, user: answer.user.email ?? t('consent.you') })}</p>
-      <dl class="user-details" data-testid="app-consent-details" aria-label={t('consent.details')}>
+      <dl class="user-details" aria-label={t('consent.details')}>
         <dt>{t('consent.client-id')}</dt>
         <dd>
           <code data-testid="app-consent-client-id">{client.client_id}</code>
@@ -157,7 +154,7 @@ export function ConsentView({ id }: { readonly id: string }) {
         </p>
       )}
       {answer.targets.length === 0 ? (
-        <p data-testid="app-consent-no-targets">{t('consent.targets.none')}</p>
+        <p>{t('consent.targets.none')}</p>
       ) : (
         <CheckboxGroup
           id="app-consent-targets"

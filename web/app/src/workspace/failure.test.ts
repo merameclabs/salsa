@@ -162,6 +162,13 @@ test('a computer that waits for an admin says so, and names Admit for an admin, 
   }
   assert.match(failureText('target_unreachable', true, null, 'waiting'), /Admit it under Connections \(its row’s Admit\), then reopen it\.$/);
   assert.match(failureText('target_unreachable', false, null, 'waiting'), /Ask an admin to admit it\.$/);
+  // A computer whose Salsa client isn't connected: that, not an address nobody gave it.
+  assert.equal(whyIn({ unreachable: 'offline' }), 'offline');
+  for (const admin of [false, true]) {
+    const text = failureText('target_unreachable', admin, null, 'offline');
+    assert.match(text, /^This computer’s Salsa client isn’t connected: /);
+    assert.doesNotMatch(text, /address|port/, `admin ${admin}`);
+  }
   // Only target_unreachable's words change with it, and its own change with no other.
   assert.equal(failureText('target_unsupported', true, null, 'waiting'), failureText('target_unsupported', true));
   assert.equal(failureText('target_unreachable', true, null, 'legacy'), failureText('target_unreachable', true));

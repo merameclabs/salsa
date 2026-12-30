@@ -38,7 +38,8 @@ And, for the test or the person, its own:
   Framework does (`aud` the app id, `serviceurl` its own URL), and answers `{"status"}`, Salsa's.
 - `POST /press` `{"user", "title"}`: the user presses the button `title` (`Confirm`, `Decline`) of
   the newest card in their chat that has one: its `Action.Submit`'s data goes to Salsa as the
-  message's `value`, as Teams sends it. `{"status", "data"}`; 404 when no card has that button.
+  message's `value`, as Teams sends it, with `"text"` as what is written in the card's field.
+  `{"status", "data"}`; 404 when no card has that button.
 - `GET /messages` every activity Salsa sent, oldest first: `{conversation, user, text, summary,
   card, at}`, `card` the Adaptive Card's content (or null); `?user=ID` that user's alone.
 
@@ -242,7 +243,9 @@ class Service:
                 continue
             for action in message["card"].get("actions") or []:
                 if action.get("type") == "Action.Submit" and action.get("title") == title:
-                    data = action.get("data")
+                    # The card's fields come with its button's data, by their ids.
+                    fields = [e["id"] for e in message["card"].get("body") or [] if e.get("type") == "Input.Text"]
+                    data = {**(action.get("data") or {}), **{f: str(body.get("text", "")) for f in fields}}
                     return web.json_response({"status": await self.deliver(user, "", data), "data": data})
         return web.json_response({"error": f"no card of theirs has a button {title!r}"}, status=404)
 

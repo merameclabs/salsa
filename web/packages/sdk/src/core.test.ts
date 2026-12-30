@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { inspect } from 'node:util';
 
-import { ApiError, CLIENT_NAME, PROTOCOL_VERSION, Salsa, SalsaError, VERSION, loadAgentFile, locate } from './index.ts';
+import { CLIENT_NAME, PROTOCOL_VERSION, Salsa, SalsaError, VERSION, loadAgentFile, locate, parseServer } from './index.ts';
 import { FakeSalsa, HANDLE, SERVER_URL, ToolError, picture, scratch, writeAgent, writeKey } from './fake-salsa.ts';
 import { Transport } from './transport.ts';
 
@@ -89,9 +89,10 @@ test('the agent file is found as salsa exec finds it', async () => {
   const bad = path.join(tmp, 'bad');
   for (const [extra, want] of [
     [{ extra: 1 }, 'unknown field "extra"'],
-    [{ url: 'http://x:1' }, 'must be https://HOST:PORT'],
-    [{ url: 'https://x' }, 'needs a port'],
-    [{ url: 'https://u@x:1' }, 'must be https://HOST:PORT'],
+    [{ url: 'http://x:1' }, 'must be https://HOST[:PORT]'],
+    [{ url: 'http://127.0.0.1.example.com' }, 'http:// only for this machine'],
+    [{ url: 'ftp://localhost' }, 'must be https://HOST[:PORT]'],
+    [{ url: 'https://u@x:1' }, 'must be https://HOST[:PORT]'],
     [{ principal: 7 }, "principal isn't a string"],
     [{ ca_file: 'nope.pem' }, 'no such file'],
   ] as const) {
@@ -100,6 +101,18 @@ test('the agent file is found as salsa exec finds it', async () => {
     assert.equal(e.code, 'agent_file');
     assert.ok(e.detail.includes(want), e.detail);
     assert.ok(e.detail.includes(extra === undefined || !('ca_file' in extra) ? file : path.join(bad, 'nope.pem')), e.detail);
+  }
+  // The app's agent file has the page's origin: no port on 443, and plain HTTP on a quick start's
+  // localhost.
+  for (const [url, port] of [
+    ['https://salsa.example.com', 443],
+    ['https://[2001:db8::1]', 443],
+    ['http://localhost:8443', 8443],
+    ['http://127.0.0.1', 80],
+    ['http://[::1]:9', 9],
+  ] as const) {
+    const server = parseServer(url);
+    assert.deepEqual([server.url, server.port], [url, port]);
   }
   writeFileSync(path.join(bad, 'missing.json'), JSON.stringify({ url: SERVER_URL, principal: 'dev' }));
   assert.match((await rejection(Salsa.connect({ agentFile: path.join(bad, 'missing.json') }), SalsaError)).detail, /missing field "key_file"/);
@@ -209,9 +222,9 @@ test('tokens are reused and renewed', async () => {
   assert.equal(refused!.headers.get('authorization'), 'DPoP tok-1');
   assert.equal(renewed!.headers.get('authorization'), 'DPoP tok-2');
   assert.notEqual(refused!.headers.get('dpop'), renewed!.headers.get('dpop'));
-  // Twice: the second 401 is the answer (REST's ApiError, MCP's SalsaError).
+  // Twice: the second 401 is the answer (a SalsaError, over REST as over MCP).
   fake.unauthorized.push('DPoP error="invalid_token"', 'DPoP error="invalid_token"');
-  const e = await rejection(salsa.api.sessionList(), ApiError);
+  const e = await rejection(salsa.api.sessionList(), SalsaError);
   assert.equal(e.status, 401);
   assert.equal(e.code, 'unauthenticated');
   fake.unauthorized.push('DPoP error="invalid_dpop_proof"');
@@ -254,16 +267,16 @@ test('errors carry code, retryable and retry-after', async () => {
   const rpc = await rejection(salsa.mcp.call('nothing', {}), SalsaError);
   assert.equal(rpc.code, 'protocol');
   assert.match(rpc.detail, /^-32602: no tool nothing/);
-  // REST's envelope and problem details: @salsa/api's ApiError.
+  // REST's envelope and problem details, as Python's rest_error reads them.
   fake.rest = () => Response.json({ error: { code: 'busy', message: 'later', retryable: true } }, { status: 409, headers: { 'Retry-After': '3' } });
-  const rest = await rejection(salsa.api.sessionList(), ApiError);
-  assert.deepEqual([rest.status, rest.code, rest.detail, rest.retryable], [409, 'busy', 'later', true]);
+  const rest = await rejection(salsa.api.sessionList(), SalsaError);
+  assert.deepEqual([rest.status, rest.code, rest.detail, rest.retryable, rest.retryAfter], [409, 'busy', 'later', true, 3]);
   fake.rest = () =>
     new Response(JSON.stringify({ type: 'about:blank', title: 'Not Found', status: 404, code: 'not_found', detail: 'no such target', retryable: false }), {
       status: 404,
       headers: { 'Content-Type': 'application/problem+json' },
     });
-  const problem = await rejection(salsa.api.targetGet('nope'), ApiError);
+  const problem = await rejection(salsa.api.targetGet('nope'), SalsaError);
   assert.deepEqual([problem.status, problem.code, problem.detail], [404, 'not_found', 'no such target']);
   // The token endpoint's refusal: its error and description.
   const other = new FakeSalsa();
@@ -296,7 +309,7 @@ test('the key, tokens and proofs never show in an inspection or an error', async
   const dir = scratch();
   const salsa = await fake.salsa(writeAgent(dir));
   fake.rest = () => Response.json({ error: { code: 'forbidden', message: 'no', retryable: false } }, { status: 403 });
-  const e = await rejection(salsa.api.sessionList(), ApiError);
+  const e = await rejection(salsa.api.sessionList(), SalsaError);
   const pem = readFileSync(path.join(dir, 'key.pem'), 'utf8');
   const secrets = ['tok-1', ...fake.requests.flatMap((r) => [r.headers.get('dpop') ?? '', new URLSearchParams(r.body).get('client_assertion') ?? '']).filter(Boolean)];
   const shown = [inspect(salsa, { depth: 10, showHidden: true }), inspect(salsa.mcp, { depth: 10 }), inspect(e), JSON.stringify(e), String(e.stack)];
@@ -337,11 +350,26 @@ test('REST reports resumed', async () => {
   assert.equal(salsa.lastResumed, true);
   await salsa.api.shellRun(HANDLE, { cmd: 'true' });
   assert.equal(salsa.lastResumed, false);
-  await rejection(salsa.api.shellRun(HANDLE, { cmd: 'true' }), ApiError);
+  await rejection(salsa.api.shellRun(HANDLE, { cmd: 'true' }), SalsaError);
   assert.equal(salsa.lastResumed, false);
   // MCP's results say it themselves.
   fake.tools.shell_run = () => ({ resumed: true, status: 'exited' });
   assert.equal((await salsa.mcp.call('shell_run', { handle: HANDLE, cmd: 'true' })).resumed, true);
+});
+
+test('an fs_read asks for the whole file unless told how much', async () => {
+  const fake = new FakeSalsa();
+  const salsa = await fake.salsa(writeAgent(scratch()));
+  const asked: unknown[] = [];
+  fake.tools.fs_read = (args) => {
+    asked.push(args.limit);
+    return { content: 'x', truncated: false };
+  };
+  await salsa.mcp.call('fs_read', { handle: HANDLE, path: '/x' });
+  await salsa.mcp.call('fs_read', { handle: HANDLE, path: '/x', limit: 7 });
+  // As Salsa sent it: a model's own call, with a model's default.
+  await salsa.mcp.callRaw('fs_read', { handle: HANDLE, path: '/x' });
+  assert.deepEqual(asked, [1_048_576, 7, undefined]);
 });
 
 test('MCP requests carry the protocol headers and meta', async () => {
@@ -373,6 +401,7 @@ test('MCP requests carry the protocol headers and meta', async () => {
       'io.modelcontextprotocol/protocolVersion': PROTOCOL_VERSION,
       'io.modelcontextprotocol/clientCapabilities': {},
       'io.modelcontextprotocol/clientInfo': { name: CLIENT_NAME, version: VERSION },
+      'salsa/structuredContent': true,
     });
   }
   assert.equal(call!.headers.get('mcp-method'), 'tools/call');

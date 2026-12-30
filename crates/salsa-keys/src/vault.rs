@@ -150,6 +150,20 @@ pub trait SecretStore: Send + Sync {
     fn edge_key(&self) -> Result<Secret, String> {
         Err("this vault has no instance key".into())
     }
+
+    /// The client build key's public key and its signature that names the certificate whose
+    /// SHA-256 is `sha256` ([`crate::client_build::BuildKey::sign_certificate`]).
+    fn sign_client_certificate(&self, sha256: &str) -> Result<(String, String), String> {
+        let _ = sha256;
+        Err("this vault has no instance key".into())
+    }
+
+    /// The client build key's public key and its signature of the Salsa client's build `file`
+    /// whose SHA-256 is `sha256`, when that build came with this salsa.
+    fn sign_client_build(&self, file: &str, sha256: &str) -> Result<(String, String), String> {
+        let _ = sha256;
+        Err(format!("{file} isn't a build that came with this salsa"))
+    }
 }
 
 /// The directory under `keys/vault/` that holds providers' API keys (Agents in the app), one file
@@ -178,6 +192,9 @@ pub struct FileSecretStore {
     /// The instance key, which seals the files for the other nodes ([`crate::sync`]): the keys
     /// process's vault has it ([`FileSecretStore::with_instance`]).
     instance: Option<std::sync::Arc<crate::InstanceKey>>,
+    /// The Salsa client's builds that came with this salsa, each with its SHA-256
+    /// ([`crate::client_build::shipped`]): the only ones it signs.
+    builds: std::collections::BTreeMap<String, String>,
 }
 
 impl SecretStore for FileSecretStore {
@@ -303,6 +320,19 @@ impl SecretStore for FileSecretStore {
         Ok(Secret::new(self.instance()?.edge_key().to_vec()))
     }
 
+    fn sign_client_certificate(&self, sha256: &str) -> Result<(String, String), String> {
+        let key = crate::client_build::BuildKey::of(self.instance()?);
+        Ok((key.public(), key.sign_certificate(sha256)?))
+    }
+
+    fn sign_client_build(&self, file: &str, sha256: &str) -> Result<(String, String), String> {
+        if self.builds.get(file).is_none_or(|came| came != sha256) {
+            return Err(format!("{file} isn't a build that came with this salsa"));
+        }
+        let key = crate::client_build::BuildKey::of(self.instance()?);
+        Ok((key.public(), key.sign(file, sha256)))
+    }
+
     fn remove_if(&self, name: &str, precondition: &Precondition) -> Result<(), SecretRefusal> {
         if !valid_secret_name(name) {
             return Err(SecretRefusal::Invalid(name_rule(name)));
@@ -380,7 +410,14 @@ impl FileSecretStore {
         Ok(Self {
             dir,
             instance: None,
+            builds: std::collections::BTreeMap::new(),
         })
+    }
+
+    /// The vault with the Salsa client's builds that came with this salsa, which it signs.
+    pub fn with_builds(mut self, builds: std::collections::BTreeMap<String, String>) -> Self {
+        self.builds = builds;
+        self
     }
 
     /// The vault with the instance key, which seals its files for the other nodes.

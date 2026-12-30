@@ -71,8 +71,9 @@ pub(crate) const MAX_IMAGES: usize = KEEP_SCREENS + LEAVE_IMAGES - 1;
 /// - **What leaves:** every image of the conversation counts, in its order (the first message's
 ///   screen, a result's, a zoom's). Until [`MAX_IMAGES`] are held all are sent; the next request
 ///   says [`SCREEN_LEFT_OUT`] in place of the oldest [`LEAVE_IMAGES`], and the newest
-///   [`KEEP_SCREENS`] are in every request. Worked out from the conversation alone, so the same
-///   at every request and after a restart.
+///   [`KEEP_SCREENS`] are in every request, as is every image the model hasn't seen yet, however
+///   many its last turn asked for ([`left_by_message`]). Worked out from the conversation alone,
+///   so the same at every request and after a restart.
 /// - **The thinking goes with it.** Claude checks an edited history (preserved thinking: every
 ///   account on Fable 5.2 and Mythos 5.2, new accounts on Opus 5.5, Sonnet 5.5 and Haiku 5.5): a
 ///   thinking block is bound to all that came before it, so a screenshot that leaves makes every
@@ -83,7 +84,7 @@ pub(crate) const MAX_IMAGES: usize = KEEP_SCREENS + LEAVE_IMAGES - 1;
 ///   stay; the model's reasoning of those turns is lost to it, once a batch. What it thinks
 ///   after the step is bound to the conversation as sent then, and is sent back until the next.
 ///   Which answers those are is read from the conversation: the step came at the request that
-///   ended with the message that brought the count to the batch and three more.
+///   ended with the message that brought the count over the most.
 /// - **Why sixteen:** a step writes the conversation to the cache again (a quarter over the input
 ///   price) where a turn between two steps reads it (a tenth, a twentieth on Opus 5.5 and Sonnet
 ///   5.5, a fortieth on Fable 5.2), and costs the reasoning besides, so not often; a kept image
@@ -102,24 +103,20 @@ pub(crate) fn leave_old_out(body: &mut Value) {
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
         return;
     };
-    let mut held = 0;
-    let before: Vec<usize> = messages
+    let images: Vec<usize> = messages
         .iter_mut()
         .map(|message| {
-            each_image(message, &mut |_| held += 1);
-            held
+            let mut n = 0;
+            each_image(message, &mut |_| n += 1);
+            n
         })
         .collect();
-    let left = left_in_batches(held, LEAVE_IMAGES, MAX_IMAGES);
+    // The request at which the last batch left ended with the message `step`: the answers before
+    // it were thought on the conversation as it was.
+    let (left, step) = left_by_message(&images);
     if left == 0 {
         return;
     }
-    // The request at which this batch left ended with the first message that held the batch and
-    // the newest three: the answers before it were thought on the conversation as it was.
-    let step = before
-        .iter()
-        .position(|held| *held >= left + KEEP_SCREENS)
-        .unwrap_or(messages.len());
     let mut seen = 0;
     for (at, message) in messages.iter_mut().enumerate() {
         if seen < left {
@@ -134,6 +131,24 @@ pub(crate) fn leave_old_out(body: &mut Value) {
             forget_thinking(message.get_mut("content"));
         }
     }
+}
+
+/// How many of the oldest images [`leave_old_out`] leaves out of a conversation whose messages
+/// hold `images` each, and the message at which the last batch left. Worked out message by
+/// message, as the requests were sent: a batch never takes an image of the message it leaves at,
+/// which the model hasn't seen yet (a turn that zooms on eleven rows is answered with eleven).
+fn left_by_message(images: &[usize]) -> (usize, usize) {
+    let (mut held, mut left, mut step) = (0, 0, 0);
+    for (at, new) in images.iter().enumerate() {
+        held += new;
+        let sent = held - left;
+        let batch = left_in_batches(sent, LEAVE_IMAGES, MAX_IMAGES).min(sent - new);
+        if batch > 0 {
+            left += batch;
+            step = at;
+        }
+    }
+    (left, step)
 }
 
 /// Whether a content block is of the type `kind`.
@@ -734,6 +749,22 @@ mod tests {
             .map(|b| b["type"].as_str().unwrap())
             .collect();
         assert_eq!(kinds, ["tool_result", "tool_result", "image"]);
+    }
+
+    #[test]
+    fn images_the_model_has_not_seen_never_leave() {
+        // One a message, as most turns: batches of sixteen, down to the newest three.
+        assert_eq!(left_by_message(&[1; 18]), (0, 0));
+        assert_eq!(left_by_message(&[1; 19]), (LEAVE_IMAGES, 18));
+        assert_eq!(left_by_message(&[1; 34]), (LEAVE_IMAGES, 18));
+        assert_eq!(left_by_message(&[1; 35]), (2 * LEAVE_IMAGES, 34));
+        // A turn that zooms on eleven rows brings the count over the most: all eleven are sent.
+        let mut images = vec![1; 10];
+        images.push(11);
+        assert_eq!(left_by_message(&images), (10, 10));
+        // More in one turn than a request otherwise holds: sent once, then left out.
+        assert_eq!(left_by_message(&[1, 30]), (1, 1));
+        assert_eq!(left_by_message(&[1, 30, 1]), (17, 2));
     }
 
     /// Which of `held` screenshots are sent, the oldest first.

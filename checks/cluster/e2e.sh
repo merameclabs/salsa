@@ -16,6 +16,12 @@
 # ($GATE_TMP/runs), kept on the disk when it fails.
 #
 #   SALSA_E2E_NODES=3 SALSA_E2E_STORE=postgres just e2e FILE…    one of them, run by hand
+#
+# cluster.e2e.quick (`e2e.sh quick`): QUICK's tests of those specs, once each, before a merge that
+# changes what carries a session, a run or a person's lists between nodes (its `merge_paths` in
+# tools/checks/gates.toml). On 25 December 2026 a change broke nearly every open through another
+# node, and nobody saw it for four days, since cluster.e2e is deep. A fault that shows in one try
+# of several is still cluster.e2e's to find.
 set -euo pipefail
 SPECS=(
   # Sign-in. (Not app-sign-out-sessions.spec.ts: it expires a sign-in by writing salsa.db with
@@ -45,6 +51,18 @@ SPECS=(
   tests/e2e/app-recordings.spec.ts
   tests/e2e/app-recording-video.spec.ts
 )
+# Each crosses nodes in its own way: a test's title, or enough of it to be the only one.
+QUICK=(
+  "tests/e2e/terminal.spec.ts|runs a command and shows its output"
+  "tests/e2e/desktop.spec.ts|a vnc target opens as a desktop whose pixels equal the X server's screenshot"
+  "tests/e2e/app-session.spec.ts|a terminal opens in the app through the elements, and closes"
+  "tests/e2e/watch.spec.ts|a person watches an agent's desktop, takes over and hands it back"
+  "tests/e2e/app-runs.spec.ts|an admin sets up a provider, and a person gives an agent a task beside a desktop"
+  "tests/e2e/app-inbox.spec.ts|a held act shows in the Inbox without a reload"
+  "tests/e2e/app-inbox.spec.ts|a held type_secret's screen boxes the field it types into"
+  "tests/e2e/app-inbox.spec.ts|a session with nothing to watch is paused and handed back from its row"
+  "tests/e2e/app-recordings.spec.ts|a closed terminal session is found in Recordings by its target, kind and date"
+)
 root=${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 cd "$root"
 if [[ ${1:-} == --list ]]; then
@@ -59,4 +77,20 @@ for spec in "${SPECS[@]}"; do
 done
 export SALSA_E2E_NODES=3 SALSA_E2E_STORE=postgres
 export SALSA_E2E_RUNS=${GATE_TMP:-$root/web/e2e-runs}/runs
+if [[ ${1:-} == quick ]]; then
+  shift
+  specs=() titles=()
+  for test in "${QUICK[@]}"; do
+    spec=${test%%|*} title=${test#*|}
+    (($(grep -cF -- "$title" "web/$spec") == 1)) || {
+      echo "cluster.e2e.quick: web/$spec has no one test titled \"$title…\": name the one that tests the same thing in checks/cluster/e2e.sh" >&2
+      exit 1
+    }
+    [[ " ${specs[*]} " == *" $spec "* ]] || specs+=("$spec")
+    titles+=("$title")
+  done
+  # No title has a character that a regular expression reads as more than itself but `.`.
+  grep=$(IFS='|' && printf '%s' "${titles[*]}")
+  exec python3 -I tools/e2e-run/e2e-run "${specs[@]}" --grep "$grep" --retries=0 --forbid-only --workers=3 "$@"
+fi
 exec python3 -I tools/e2e-run/e2e-run "${SPECS[@]}" --repeat-each=3 --retries=0 --forbid-only --workers=3 "$@"

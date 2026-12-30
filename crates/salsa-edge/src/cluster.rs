@@ -40,6 +40,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
+pub use salsa_config::store::{absolute, store_location};
 use salsa_control::instance::VaultLock;
 use salsa_control::nodes::{BEAT, Beat, GivenUp, NodeUrl, Room, Starting, skewed};
 use salsa_control::store::Location;
@@ -223,23 +224,6 @@ pub fn prepare(
         address,
         store,
         clock_offset_ms: node.dev_clock_offset_ms,
-    })
-}
-
-/// The store for a process given `state_dir` and the config's `[store]`: that, else what the
-/// state directory's `store-path` names, else its `salsa.db`.
-pub fn store_location(state_dir: &Path, store: Option<&Location>) -> Result<Location> {
-    match store {
-        Some(store) => absolute(store),
-        None => salsa_control::store::store_location(state_dir),
-    }
-}
-
-/// `store` with a file's path made absolute.
-pub fn absolute(store: &Location) -> Result<Location> {
-    Ok(match store {
-        Location::File(path) => Location::File(std::path::absolute(path).context("[store] path")?),
-        Location::Postgres(_) => store.clone(),
     })
 }
 
@@ -1570,6 +1554,102 @@ mod tests {
         assert_eq!(password.unwrap().value.expose(), b"desk-pass-0123456789");
         a.shutdown.cancel();
         b.shutdown.cancel();
+    }
+
+    /// A secret another node wrote a moment ago is found by an agent's act, a job's sudo and an
+    /// open at once, and so is one that couldn't be typed until that node changed it: a node
+    /// reads the store before it says no. Names nobody wrote cost one read of the store a
+    /// [`crate::keys::MISS_EVERY`], however many ask.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_another_node_just_wrote_is_found_before_a_miss_is_said() {
+        use salsa_ipc::Secret;
+        let dir = tempfile::tempdir().unwrap();
+        let state_dir = dir.path().join("state");
+        let config = crate::EdgeConfig {
+            state_dir: state_dir.clone(),
+            dev: true,
+            ..crate::EdgeConfig::default()
+        };
+        let supervisor = crate::supervisor::in_process("/nonexistent".into()).await;
+        let keys = crate::keys::in_process_at(&state_dir).await;
+        let state = crate::test_state_with(config, supervisor, keys).await;
+        let last = vault_start(&state).await.unwrap();
+        vault_sync(&state, last);
+        // The other node: a vault of its own under the same instance key, whose entries it puts
+        // in the store as its sync does.
+        let other = tempfile::tempdir().unwrap();
+        let theirs = salsa_keys::FileSecretStore::open(other.path()).unwrap();
+        let key = salsa_keys::InstanceKey::open(&state_dir).unwrap();
+        let put = |name: &str, typeable: bool, at: i64| {
+            let value = match name {
+                "short" => "abc".to_owned(),
+                _ => format!("value-{name}-{at:04}"),
+            };
+            let value = Secret::new(value.into_bytes());
+            let targets = ["desk".to_owned()];
+            theirs
+                .set_as(name, &targets, &value, true, typeable, at)
+                .unwrap();
+            let names = [format!("secret/{name}")];
+            let entries = salsa_keys::sync::export(theirs.dir(), &key, Some(&names)).unwrap();
+            let db = state.db.clone();
+            async move {
+                db.run(move |s| {
+                    for e in &entries {
+                        s.vault_entry_put(&e.name, e.sealed.as_deref(), "other", 1, false)?;
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            }
+        };
+
+        put("otp", true, 1).await;
+        assert_eq!(state.keys.typeable("desk", "otp").await, Ok(Ok(())));
+        put("pin", true, 1).await;
+        let typed = state.keys.type_secret("desk", "pin").await.unwrap();
+        assert_eq!(typed.unwrap().expose(), b"value-pin-0001");
+        put("sudo", false, 1).await;
+        let with = state.keys.secrets_with("desk", &["sudo"]).await.unwrap();
+        assert!(with.iter().any(|s| s.name == "sudo"));
+        // Refused for what it was a moment ago: not typeable, then set again so that it is.
+        let refused = state.keys.typeable("desk", "sudo").await.unwrap();
+        assert!(refused.unwrap_err().contains("isn't typeable"));
+        put("sudo", true, 2).await;
+        assert_eq!(state.keys.typeable("desk", "sudo").await, Ok(Ok(())));
+
+        // An agent's session masks by the secrets it opens with until it ends, so its open reads
+        // the store first. Seen by one too short to mask, which refuses the open.
+        let target = crate::lease::tests::target("desk");
+        put("short", false, 1).await;
+        let refused = state
+            .agents
+            .connect_ssh("dev", &target)
+            .await
+            .err()
+            .unwrap();
+        assert!(refused.message.contains("is shorter than"), "{refused:?}");
+
+        // A guesser: 200 names at once, then 2 more, one after the other.
+        let (turns, since) = (state.keys.turns_started(), tokio::time::Instant::now());
+        let guesses = (0..200).map(|i| {
+            let keys = state.keys.clone();
+            tokio::spawn(async move { keys.typeable("desk", &format!("guess-{i}")).await })
+        });
+        for guess in guesses.collect::<Vec<_>>() {
+            let said = guess.await.unwrap().unwrap().unwrap_err();
+            assert!(said.starts_with(salsa_ipc::keys::NOT_BOUND), "{said}");
+        }
+        for i in 0..2 {
+            let said = state.keys.typeable("desk", &format!("more-{i}")).await;
+            assert!(said.unwrap().is_err());
+        }
+        // Those asked for, and the sync's own: one each poll at most, and one for the bell.
+        let turns = state.keys.turns_started() - turns;
+        let most = 2 * (since.elapsed().as_secs() + 2);
+        assert!(turns <= most, "{turns} turns, {most} at most");
+        state.shutdown.cancel();
     }
 
     #[test]

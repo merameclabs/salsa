@@ -26,3 +26,7 @@ check walk --timeout 900 -- python3 -I "$REPO_ROOT/tools/walk/local" --nodes 3 -
 # The e2e specs of what a person does in the app, on three nodes on Postgres (e2e.sh has which and
 # why). Deep and serial: main's, once a day, as the e2e suite runs.
 check e2e --timeout 2400 -- bash "$C/e2e.sh"
+
+# Nine of those tests, once each. Deep, but run before a merge that changes what a session, a run or
+# a person's lists cross nodes by (its merge_paths in tools/checks/gates.toml).
+check e2e.quick --timeout 300 -- bash "$C/e2e.sh" quick

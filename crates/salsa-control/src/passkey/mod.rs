@@ -464,15 +464,19 @@ impl Passkeys {
     }
 
     /// An invitation's registration options: as first run's, for the account
-    /// invitation `invitation` makes.
+    /// invitation `invitation` makes, or with a sign-in link for the account whose `handle` it is.
     pub fn start_invite(
         &self,
         invitation: &str,
         email: &str,
         name: &str,
+        handle: Option<[u8; store::HANDLE_LEN]>,
     ) -> Result<Result<Started, TooManyCeremonies>> {
-        let mut handle = [0u8; store::HANDLE_LEN];
-        getrandom::fill(&mut handle).expect("the OS random number generator works");
+        let handle = handle.unwrap_or_else(|| {
+            let mut fresh = [0u8; store::HANDLE_LEN];
+            getrandom::fill(&mut fresh).expect("the OS random number generator works");
+            fresh
+        });
         let (public_key, state) = self.registration_options(handle, email, name, None)?;
         let account = Account {
             email: email.to_owned(),

@@ -9,6 +9,7 @@
 //   the command to run on the computer, with the server's URL, the code and the certificate's pin:
 //   Linux's, and Windows' too when the server offers the Windows build,
 //   where the client offers the computer's own screen and starts at each logon.
+//   On plain http://localhost, which no other computer reaches, it says what to do first instead.
 //   A new code replaces the last; enrolling a second computer shuts out the first, which the
 //   button's words say once one has enrolled.
 // - While a code is shown and its computer hasn't connected, the target is read again every few
@@ -17,13 +18,12 @@
 //   what saving does (its sessions end and its client stops) in place of its status and its code.
 
 import type { ClientCode, ClientStatus } from '@salsa/api';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, notFound, signedOut } from '../api.ts';
+import { api, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { LICENCE_FILES } from '../licences.ts';
 import { t } from '../messages/index.ts';
-import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 
 /** How often the target is read while a code waits for its computer. */
@@ -48,13 +48,20 @@ export function windowsDownload(downloads: readonly string[]): string | null {
 /** The command that enrols the computer, as it is typed there: on Linux, or on Windows with the
  * Windows build's file name. */
 export function enrolCommand(code: ClientCode, windows: string | null = null): string {
-  const args = { url: code.url, code: code.code, pin: code.pin ?? '', file: windows ?? '' };
-  if (windows !== null) return t(code.pin === null ? 'admin.client.command.windows' : 'admin.client.command.windows.pin', args);
-  return t(code.pin === null ? 'admin.client.command' : 'admin.client.command.pin', args);
+  return t(windows === null ? 'admin.client.command' : 'admin.client.command.windows', { url: code.url, code: code.code, pin: code.pin ?? '', file: windows ?? '' });
 }
 
+/** Whether Salsa is on plain http://localhost, which no other computer reaches: enrolling waits for
+ * a name and a certificate, and the page says where that is written. */
+const localOnly = () => location.protocol === 'http:';
+
+const LocalOnly = () => (
+  <p class="admin-secret-note" data-testid="app-admin-client-local">
+    {t('admin.client.local')}
+  </p>
+);
+
 export function ClientEnrol({ name, client, onClient, leaving }: ClientEnrolProps) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [code, setCode] = useState<ClientCode | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,8 +85,7 @@ export function ClientEnrol({ name, client, onClient, leaving }: ClientEnrolProp
           setError(t('admin.client.gone', { name }));
         },
         (e: unknown) => {
-          if (signedOut(e)) onSignedOut();
-          else if (notFound(e)) {
+          if (notFound(e)) {
             // Deleted meanwhile, in another tab or by another admin: its code enrols nothing now.
             setCode(null);
             setError(t('admin.client.gone', { name }));
@@ -102,8 +108,7 @@ export function ClientEnrol({ name, client, onClient, leaving }: ClientEnrolProp
       },
       (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) onSignedOut();
-        else setError(notFound(e) ? t('admin.client.gone', { name }) : messageOf(e));
+        setError(notFound(e) ? t('admin.client.gone', { name }) : messageOf(e));
       },
     );
   };
@@ -123,10 +128,11 @@ export function ClientEnrol({ name, client, onClient, leaving }: ClientEnrolProp
       <p role="status" data-testid="app-admin-client-status" class={leaving ? 'admin-client-leaving' : undefined}>
         {leaving ? t(client.hostname === null ? 'admin.client.leaving.none' : 'admin.client.leaving', { name, host: client.hostname ?? '' }) : status}
       </p>
-      {!leaving && (
+      {!leaving && localOnly() && <LocalOnly />}
+      {!leaving && !localOnly() && (
         <>
           {code === null && client.code_expires_at !== null && (
-            <p class="admin-secret-note" data-testid="app-admin-client-earlier">
+            <p class="admin-secret-note">
               {t('admin.client.earlier', { at: when(client.code_expires_at) })}
             </p>
           )}
@@ -149,7 +155,7 @@ export function ClientEnrol({ name, client, onClient, leaving }: ClientEnrolProp
               <EnrolSteps key={code.code} id="app-admin-client" downloads={code.downloads} linux={enrolCommand(code)} windows={windows === null ? null : enrolCommand(code, windows)} />
               <p class="admin-secret-note">{t('admin.client.vnc')}</p>
               {windows !== null && <p class="admin-secret-note" data-testid="app-admin-client-windows-note">{t('admin.client.windows')}</p>}
-              <p class="admin-secret-note">{t(code.pin === null ? 'admin.client.no-pin' : 'admin.client.pin')}</p>
+              <p class="admin-secret-note">{t('admin.client.pin')}</p>
             </div>
           )}
         </>
@@ -175,6 +181,7 @@ export function EnrolSteps({ id, downloads, linux, windows, run = t('admin.clien
       () => setCopied('failed'),
     );
   };
+  if (localOnly()) return <LocalOnly />;
   return (
     <>
       <h3>{t('admin.client.step.download')}</h3>

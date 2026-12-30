@@ -127,7 +127,9 @@ the agent's words: show it as text, never as markup), or `null`. The host offers
 over and Hand back through the API's `agent_session_lease`
 (`POST /api/v1/me/agent-sessions/{handle}/lease`): `{"op": "pause" | "hand_back"}`, or
 `{"op": "take_over", "viewer": element.status.viewer}`, which gives this element the keyboard and
-the pointer.
+the pointer. In a host's own page, the host's backend makes that call, and the element takes over
+only if its `join` ticket (and its `resume`s) were asked for with `"control": true` (`embed_ticket`;
+the embedder's guide, "Taking it over"): without it the element is a live view, which only watches.
 
 ## `<salsa-player>`
 
@@ -145,7 +147,8 @@ the pointer.
 
 A recording, played by `@salsa/client`'s `RecordingPlayer`. It is **headless**: it draws the
 recording (`::part(screen)`), a desktop's pointer (`::part(pointer)`) and a seek's display
-checkpoint (`::part(checkpoint)`), and has no control and no text; the host draws its own.
+checkpoint (`::part(checkpoint)`), and has no control and no text; the host draws its own. Where it
+is shorter than a recorded terminal, it scrolls to the row the output reached.
 
 | Member | Kind | What |
 |---|---|---|
@@ -285,9 +288,10 @@ and Hand back, a link that watches its session, and a choice of the person's ski
 |---|---|---|
 | `target` | attribute and property | the target its runs work on |
 | `run` | attribute and property | the run followed: set it to follow one already going (from its first event); the element sets it when it starts one, and removes it at New task |
-| `source` | property | an `AgentSource`: `providers(signal)`, `start({task, target, provider?, skill?, inputs?})`, `events(run, after, signal)`, `stop(run)`, `decide(run, approval, decision)`, the backend's `provider_list`, `run_create`, `run_events`, `run_stop` and `run_decide`; and optionally `message(run, text)` (`run_message`), `wake(run)` (`run_wake`), `lease(session, 'pause' \| 'hand_back')` (`agent_session_lease`), `skills(signal)` (`skill_list`) and `transcribe(clip)` (`speech_transcribe`'s `text`: with it, while `providers` answers `speech: true`, the task and the message box have a microphone, @salsa/client's `microphone`) |
+| `source` | property | an `AgentSource`: `providers(signal)`, `start({task, target, provider?, skill?, inputs?})`, `events(run, after, signal)`, `stop(run)`, `decide(run, approval, decision)`, the backend's `provider_list`, `run_create`, `run_events`, `run_stop` and `run_decide`; and optionally `confirmation(run, approval)` (`run_confirmation`'s `text`: with it, an action that the run's event doesn't say whole is shown whole, with Confirm; without it, it can only be declined there), `message(run, text)` (`run_message`), `wake(run)` (`run_wake`), `lease(session, 'pause' \| 'hand_back')` (`agent_session_lease`), `skills(signal)` (`skill_list`) and `transcribe(clip)` (`speech_transcribe`'s `text`: with it, while `providers` answers `speech: true`, the task and the message box have a microphone, @salsa/client's `microphone`) |
 | `link` | property | `(watch) => string`: where the host shows what a person watches of the run; with it, the head's controls have a link there while there is something to watch. Null (the default): no link |
 | `takeOver` | property | `(watch) => void`: what Take over does (the host shows the session and takes it over there). Null (the default): no Take over |
+| `moment` | property | `(event) => {time, href} \| null`: when a step was, and where the host shows that moment (its session's recording); each step then starts with its time, a link there. Set it before `run`. Null (the default): no times |
 | `messages` | property | its words (`AgentMessages`) |
 | `current`, `events` | read-only | the run as last read, or null; its events read so far |
 | `watch` | read-only | what a person watches of the run now, an `AgentWatch` `{id, kind, session}`, or null |
@@ -423,8 +427,8 @@ kind; a confirmation's once it is decided), `salsa-agent-request-reason`, `salsa
   `-border-subtle`, `-accent`, `-accent-text`, `-danger` and `-focus`, `--salsa-font-family-mono`,
   `--salsa-font-size-1`, `--salsa-space-1` to `-4` and `--salsa-radius`, each Salsa's light theme's
   value when unset. The agent also reads the status colours, each with the `-subtle` it stands on
-  (`--salsa-color-success`, `-warning`, `-danger` and `-info`: a state's pill, a held action's
-  card, the agent's request), `--salsa-color-danger-text` (Stop's words, on `-danger`),
+  (`--salsa-color-warning`, `-danger` and `-info`: a state's pill, a held action's
+  card, the agent's request; Done has the neutral colours), `--salsa-color-danger-text` (Stop's words, on `-danger`),
   `--salsa-color-accent-subtle` (behind the person's own words) and `--salsa-radius-lg` (a
   message's and a card's corners). What it colours with a token it also
   gives that theme's text colour, so a host that sets the surfaces sets `--salsa-color-text` too. Two fall back to an older one first, so that a theme written before them still

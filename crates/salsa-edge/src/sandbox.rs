@@ -20,16 +20,7 @@ use salsa_sandbox::{
 };
 
 use crate::config::{Config, WitnessKind};
-
-/// The store's SQLite file and its `-wal` and `-shm`.
-pub fn store_files(store_file: &Path) -> [PathBuf; 3] {
-    let with = |suffix: &str| {
-        let mut name = store_file.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
-    [store_file.to_path_buf(), with("-wal"), with("-shm")]
-}
+pub use salsa_config::store::store_files;
 
 /// The file witnesses' files of `config`.
 pub fn file_witnesses(config: &Config) -> Vec<PathBuf> {

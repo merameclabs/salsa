@@ -99,9 +99,12 @@ export function terminalKey(chord: Chord): { key: string; code: string; mods: nu
 
 /** A desktop's keys for `chord`, pressed in order and released in reverse: each one's keysym and
  * set-1 scancode, as a key with `domKey`'s key and code sends them (a modifier's are the left
- * one's; a character's scancode is its US key's). */
+ * one's; a character's scancode is its US key's). A letter under Shift is its capital, as a
+ * keyboard's is: a VNC server types the keysym it is sent, and lifts Shift for a small one. */
 export function desktopKeys(chord: Chord): (readonly [number, number])[] {
-  return [...chord.modifiers, chord.key].map((name) => {
+  const capital = chord.modifiers.includes('Shift') ? chord.key.toUpperCase() : '';
+  const last = isCharacter(capital) ? capital : chord.key;
+  return [...chord.modifiers, last].map((name) => {
     const { key, code } = domKey(name);
     return [keysymOf(key, code)!, scancodeOf(code) ?? 0] as const;
   });

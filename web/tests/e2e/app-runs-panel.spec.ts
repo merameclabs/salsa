@@ -265,7 +265,7 @@ test('a run is a conversation with its state on top, and a held action is a card
   await expect(steps.getByTestId('salsa-agent-step-confirmation')).toHaveText(new RegExp(`^Confirm\\? pointer.* on ${desk.target}$`));
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
   await expect(pill).toHaveText('Done');
-  await expect(pill).toHaveAttribute('data-tone', 'success');
+  await expect(pill).toHaveAttribute('data-tone', 'neutral');
   // What came of an action is under it, and the end is said.
   await expect(steps.getByTestId('salsa-agent-step-result').last()).toHaveText('Result: done');
   await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended: Done.');

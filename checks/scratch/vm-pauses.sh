@@ -83,6 +83,38 @@ until_in 10 "$log" ' paused '
 kill "$b"
 wait "$b" || true
 
+# SIGTERM as it starts ends it too, even inside a weakref callback of an import, where Python drops
+# an exception: it doesn't go on to wait for a log another holds, as one did past its check's end.
+log=$W/starting.log
+python3 -I "$T" record "$log" --gap 1 &
+a=$!
+pids+=("$a")
+until_in 10 "$log" '^# vm-pauses'
+python3 -I - "$T" "$log" <<'PY' &
+import os, runpy, signal, sys, weakref
+
+class Thing: pass
+thing = Thing()
+told = weakref.ref(thing, lambda _: os.kill(os.getpid(), signal.SIGTERM))
+
+class AtImport:
+    def find_spec(self, name, path=None, target=None):
+        global thing
+        if name == "argparse":
+            thing = None
+
+sys.modules.pop("argparse", None)
+sys.meta_path.insert(0, AtImport())
+sys.argv = [sys.argv[1], "record", sys.argv[2]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+b=$!
+pids+=("$b")
+gone 10 "$b"
+free "$log" && fail "the first recorder let its log go: the second had nothing to wait for"
+kill "$a"
+wait "$a" || true
+
 # It ends when its parent does, whether it holds the log or waits for it.
 log=$W/parent.log
 bash -c "python3 -I '$T' record '$log' & echo \$! >'$W/child'; until grep -q vm-pauses '$log' 2>/dev/null; do sleep 0.05; done"

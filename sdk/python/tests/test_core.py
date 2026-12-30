@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 from salsa_sdk import Salsa, SalsaError, _auth
+from salsa_sdk._auth import parse_server
 from salsa_sdk.api import Api
 
 SDK = Path(__file__).resolve().parents[1]
@@ -82,8 +83,9 @@ def test_agent_file_is_found_as_salsa_exec_finds_it(
     d = tmp_path / "bad"
     for extra, want in [
         ({"extra": 1}, "unknown field 'extra'"),
-        ({"url": "http://x:1"}, "must be https://HOST:PORT"),
-        ({"url": "https://x"}, "needs a port"),
+        ({"url": "http://x:1"}, "must be https://HOST[:PORT]"),
+        ({"url": "http://127.0.0.1.example.com"}, "http:// only for this machine"),
+        ({"url": "ftp://localhost"}, "must be https://HOST[:PORT]"),
     ]:
         p = write_agent(d, extra=extra)
         with pytest.raises(SalsaError) as e:
@@ -91,6 +93,17 @@ def test_agent_file_is_found_as_salsa_exec_finds_it(
         assert (
             e.value.code == "agent_file" and want in e.value.message and str(p) in e.value.message
         )
+    # The app's agent file has the page's origin: no port on 443, and plain HTTP on a quick start's
+    # localhost.
+    for url, port in [
+        ("https://salsa.example.com", 443),
+        ("https://[2001:db8::1]", 443),
+        ("http://localhost:8443", 8443),
+        ("http://127.0.0.1", 80),
+        ("http://[::1]:9", 9),
+    ]:
+        server = parse_server(url)
+        assert (server.url, server.port) == (url, port)
     p = d / "missing.json"
     p.write_text(json.dumps({"url": URL, "principal": "dev"}))
     with pytest.raises(SalsaError, match="missing field 'key_file'"):

@@ -75,6 +75,10 @@ metric bundle client_wasm_kb .client_wasm_kb le 220 kB "its two WebAssembly modu
 # self-contained file, with its own copy of the lists that salsa-lists.js has, and the two files
 # came to 33.2 (24.4 and 8.8) where they were about 25.5 importing one from the other. The
 # packages' build minifies the shadow roots' styles, as the app's does (35.95 to 35.05).
+# At this limit? Importing ./salsa-lists.js again would take the two from 36.0 to about 28.6 (measured).
+# It costs a host its one file: it must serve both, side by side and of one version, or no element is
+# defined. That is a promise to embedders (the package's README, docs/guides/embedding.md), kept
+# until a feature needs the room. A part of the agent loaded when used makes none: every file counts.
 metric bundle elements_js_kb .elements_js_kb le 36 kB "@salsa/elements' dist JavaScript, both files (salsa-elements.js, which has the lists too, and salsa-lists.js), without @salsa/client"
 # The old page's JavaScript (page_js_kb, 150 kB) went with the page; the app's has gate 53's
 # budgets (53.bundle).

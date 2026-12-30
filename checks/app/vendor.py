@@ -35,6 +35,9 @@ sent passes what fails a real model's run): a request whose `messages` hold a `t
 `is_error` true and anything but text in its content (a screenshot) gets 400
 `invalid_request_error`, in the API's words, and uses up no exchange. Its log line has `"n": null`
 and `"refused"`, the message.
+An admin's test of the provider (`admin_provider_test`, which the app sends as one is set up: "Reply
+with OK.") is no turn of the transcript: it gets a short answer, or 401 for a wrong key, uses up
+no exchange and isn't logged.
 With `--tls-cert` and `--tls-key` it speaks HTTPS: a gateway behind a private CA (checks/app/private-ca.sh
 makes one, and a certificate for 127.0.0.1 it signed). A client that refuses its certificate is no
 request, and isn't logged.
@@ -267,6 +270,9 @@ def main():
                 parsed = json.loads(raw)
             except ValueError:
                 parsed = None
+            if b'"Reply with OK."' in raw and len(raw) < 2000:
+                self.tested()
+                return
             refused = refusal(parsed)
             if refused is not None:
                 n = None
@@ -371,6 +377,29 @@ def main():
                 self.wfile.write(data)
             except (BrokenPipeError, ConnectionResetError):
                 pass
+
+        def tested(self):
+            """An admin's test of the provider: a short answer in the API of its key's header."""
+            bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+            google = self.headers.get("x-goog-api-key") or ""
+            key = self.headers.get("x-api-key") or bearer or google
+            said = [{"type": "output_text" if bearer else "text", "text": "OK"}]
+            if bearer:
+                answer = {"status": "completed", "output": [{"type": "message", "content": said}]}
+            elif google:
+                answer = {"status": "completed", "steps": [{"type": "model_output", "content": said}]}
+            else:
+                answer = {"type": "message", "role": "assistant", "stop_reason": "end_turn", "content": said}
+            status = 200
+            if hashlib.sha256(key.encode()).hexdigest() != a.key_sha256:
+                status = 401
+                answer = {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}
+            data = json.dumps(answer).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         def client_gone(self):
             """Whether the client closed its end: it sends nothing while it waits for the answer, so

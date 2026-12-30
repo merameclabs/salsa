@@ -169,8 +169,8 @@ test('a person starts three runs on three targets from the runs view, sees the o
   await page.locator('main h1').hover();
   await page.locator('main h1').focus();
   await expect(ended.locator(`[data-target="${working}"]`).getByTestId('app-runs-run-state')).toHaveText('Stopped.');
-  // All three ended, newest first.
-  expect(await ended.getByTestId('app-runs-run').evaluateAll((cards) => cards.map((c) => (c as HTMLElement).dataset['target']))).toEqual([quick, working, held]);
+  // All three ended, the last to end first, whenever each began.
+  expect(await ended.getByTestId('app-runs-run').evaluateAll((cards) => cards.map((c) => (c as HTMLElement).dataset['target']))).toEqual([working, held, quick]);
   expect(vendorRequests(vendors[0] as Vendor).every((r) => r.key_ok)).toBe(true);
 });
 
@@ -239,16 +239,19 @@ test('the runs view from the keyboard alone: two runs started, the one that need
   const stop = card(page, working).getByTestId('app-runs-run-stop');
   await tabTo(page, stop);
   await expect(stop).toHaveAccessibleName(`Stop the run “Type salsa in the window” on ${working}`);
+  // When a run ended is said to the second, and Ended is in that order: this one ends in a later one.
+  const first = Date.parse((await card(page, held).getByTestId('app-runs-run-ended').getAttribute('datetime'))!);
+  await expect.poll(() => Date.now()).toBeGreaterThanOrEqual(first + 1000);
   await page.keyboard.press('Enter');
   await expect(card(page, working).getByTestId('app-runs-run-state')).toHaveText('Stopped.');
   await expect(card(page, working).getByTestId('app-runs-run-task')).toBeFocused();
   await expect(page.getByTestId('app-runs-running').locator(`[data-target="${working}"]`)).toHaveCount(1);
 
-  // Off the lists, back to the header's New task: both move to the ended, newest first.
+  // Off the lists, back to the header's New task: both move to the ended, the last to end first.
   await tabTo(page, page.getByTestId('app-runs-new-open'), 30, 'Shift+Tab');
   await expect
     .poll(() => page.getByTestId('app-runs-ended').getByTestId('app-runs-run').evaluateAll((cards) => cards.map((c) => (c as HTMLElement).dataset['target'])), { timeout: 15_000 })
-    .toEqual([held, working]);
+    .toEqual([working, held]);
   // Nothing at work: said once, by At work's own line (Need you said it too).
   await expect(page.getByTestId('app-runs-needs-empty')).toHaveText('Nothing needs you now.');
   await expect(page.getByTestId('app-runs-running-empty')).toHaveText('No run is at work.');

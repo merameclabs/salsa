@@ -13,6 +13,13 @@
 //!   linked, for the kinds they chose. A held confirmation's says what is held, with Confirm and
 //!   Decline, which decide the linked person's own pending confirmation ([`decide`], `via` the
 //!   chat, audited as the page's is).
+//! - **Answered there** ([`Offer`]): a message says what the agent said (its question, its request's
+//!   reason, its result), and has Stop run while the run goes. One that waits for a reply takes it
+//!   there ([`reply`]): in the message's own field (Discord's Reply button opens one), or, in Teams
+//!   and Slack, written to the bot when one run alone waits ([`wrote`]). The message's field and
+//!   button answer the question they came with: once the run has moved on, nothing is sent.
+//! - **The agent's words kept out** ([`Chat::words`]): with `agent_words = false` in a chat's table,
+//!   its notifications say neither what the agent said nor what is held; their buttons stay.
 //! - **A run messages a person** ([`recipient`], [`message`]): `message_person` reaches a Salsa
 //!   user (by their verified email) in the chat they linked last, of those the server has; or,
 //!   on Teams alone, someone `[teams] other_recipients` allows.
@@ -86,6 +93,16 @@ impl Chat {
             Self::Teams => t.teams.is_some(),
             Self::Slack => t.slack.is_some(),
             Self::Discord => t.discord.is_some(),
+        }
+    }
+
+    /// Whether its notifications carry the agent's words (`agent_words` in its table).
+    pub(crate) fn words(self, state: &AppState) -> bool {
+        let t = &state.config.targets;
+        match self {
+            Self::Teams => t.teams.as_ref().is_some_and(|c| c.agent_words),
+            Self::Slack => t.slack.as_ref().is_some_and(|c| c.agent_words),
+            Self::Discord => t.discord.as_ref().is_some_and(|c| c.agent_words),
         }
     }
 
@@ -322,8 +339,9 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_ANSWER: usize = 256 * 1024;
 /// The largest request a chat's endpoint reads.
 pub(crate) const MAX_REQUEST: usize = 256 * 1024;
-/// The longest held command a confirmation's message shows, in characters.
-pub(crate) const MAX_HELD: usize = 500;
+/// The most characters of what is held that a confirmation's message shows; Confirm goes with the
+/// whole alone ([`Offer::cut`]).
+pub(crate) const MAX_HELD: usize = 2000;
 /// The longest message `message_person` sends, in characters.
 pub(crate) const MAX_MESSAGE: usize = 2000;
 /// The longest link `message_person` sends, in bytes.
@@ -510,12 +528,91 @@ pub(crate) fn held(
             a.status == crate::approvals::Status::Pending
                 && (a.approver == owner || (a.for_approver() && a.user() != owner))
         })
-        .map(|a| {
-            (
-                a.id.clone(),
-                event["text"].as_str().unwrap_or_default().to_owned(),
-            )
-        })
+        .map(|a| (a.id.clone(), crate::visible::visible(&a.whole())))
+}
+
+/// What a note's message has in a chat besides the note's words.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Offer {
+    /// The confirmation it decides.
+    pub(crate) decides: Option<String>,
+    /// What is held (its words), what hides in them written out. Untrusted text.
+    pub(crate) held: Option<String>,
+    /// Whether the message doesn't show all of what is held: it then has no Confirm, which Salsa's
+    /// page has beside the whole.
+    pub(crate) cut: bool,
+    /// What the agent said: its question, why it asks for a person, or its result. Untrusted text.
+    pub(crate) said: Option<String>,
+    /// The run, while it goes on: Stop run stops it.
+    pub(crate) run: Option<String>,
+    /// The question the run waits on, whose reply the message takes ([`answers`]).
+    pub(crate) reply: Option<String>,
+    /// Whether the chat's setting kept the agent's words out ([`WITHHELD`] says so).
+    pub(crate) withheld: bool,
+}
+
+/// What a message says in place of the agent's words, in a chat whose setting keeps them out.
+pub(crate) const WITHHELD: &str =
+    "This chat doesn't show what the agent says or does: read it in Salsa.";
+
+/// What a message says under what is held when it is cut.
+pub(crate) const CUT: &str =
+    "It is too long to show whole here: Open in Salsa shows all of it, and confirms it there.";
+
+/// The question `number` of `run`, as a message's button names it.
+fn answers(run: &str, number: u64) -> String {
+    format!("{run}:{number}")
+}
+
+impl Offer {
+    /// What `owner`'s message of `event` in `chat` offers, about the run `note` names (its tag) when it is
+    /// theirs.
+    pub(crate) fn of(
+        state: &AppState,
+        chat: Chat,
+        owner: &str,
+        kind: Kind,
+        note: &Note,
+        event: &Value,
+    ) -> Self {
+        let run = state.runs.get(owner, &note.tag);
+        // The question and its number are read together: the reply is to the words shown.
+        let asks = run
+            .as_ref()
+            .filter(|_| kind == Kind::Reply)
+            .and_then(|r| Some((r.id.clone(), r.question()?)));
+        let (reply, question) = match asks {
+            Some((id, (number, words))) => (Some(answers(&id, number)), words),
+            None => (None, None),
+        };
+        let said = match kind {
+            Kind::Reply => question,
+            Kind::Request => event["detail"]["request"]["reason"]
+                .as_str()
+                .map(str::to_owned),
+            Kind::Ended | Kind::Failed if event["detail"]["state"] == "done" => {
+                event["text"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        };
+        let run = run.filter(|r| !r.state().ended()).map(|r| r.id.clone());
+        let said = said
+            .map(|s| cut(s.trim(), MAX_MESSAGE))
+            .filter(|s| !s.is_empty());
+        let (decides, held) = held(state, owner, kind, event).unzip();
+        let words = chat.words(state);
+        Self {
+            cut: held
+                .as_ref()
+                .is_some_and(|h| !words || h.chars().count() > MAX_HELD),
+            withheld: !words && (said.is_some() || held.is_some()),
+            decides,
+            held: held.filter(|_| words),
+            said: said.filter(|_| words),
+            reply,
+            run,
+        }
+    }
 }
 
 /// Sends `note` to each chat `owner` linked, for the kinds their preferences choose (the caller
@@ -543,11 +640,10 @@ pub(crate) async fn notify(state: &AppState, owner: &str, kind: Kind, note: &Not
                 continue;
             }
         };
-        let held = held(state, owner, kind, event);
-        let held = held.as_ref().map(|(id, what)| (id.as_str(), what.as_str()));
+        let offer = Offer::of(state, chat, owner, kind, note, event);
         let sent = match chat {
-            Chat::Slack => slack::send_note(state, &link, note, held).await,
-            Chat::Discord => discord::send_note(state, &link, note, held).await,
+            Chat::Slack => slack::send_note(state, &link, note, &offer).await,
+            Chat::Discord => discord::send_note(state, &link, note, &offer).await,
             Chat::Teams => unreachable!("Teams is notified above"),
         };
         match sent {
@@ -618,6 +714,115 @@ pub(crate) async fn decide(
     }
 }
 
+/// What a bot says of a run that has ended, isn't the person's, or is on another of a cluster's
+/// nodes, whose own chat messages reach it.
+fn no_run(state: &AppState) -> String {
+    format!(
+        "That run has ended, or I can't reach it from here. Your runs are in Salsa: {}/app/runs",
+        state.public_url()
+    )
+}
+
+/// What a bot says of a reply to a question the run no longer waits on.
+fn moved_on(state: &AppState, run: &crate::runs::Run) -> String {
+    let now = if run.question().is_some() {
+        "It asks something else now: answer its newest message, or"
+    } else {
+        "To tell it something more,"
+    };
+    format!(
+        "That question of “{}” was answered already, so I sent nothing. {now} open the run in \
+         Salsa: {}/app/runs",
+        run.name(),
+        state.public_url()
+    )
+}
+
+/// The run and the question's number a message's button names ([`answers`]). One with no number
+/// (sent before Salsa numbered them) names no question.
+fn named(answers: &str) -> (&str, Option<u64>) {
+    match answers.split_once(':') {
+        Some((run, number)) => (run, number.parse().ok()),
+        None => (answers, None),
+    }
+}
+
+/// Why `principal` can't reply to the question `answers` names, when its run has moved on: said
+/// before they write the reply, where the chat asks first.
+pub(crate) fn late(state: &AppState, principal: &str, answers: &str) -> Option<String> {
+    let (id, number) = named(answers);
+    let run = state.runs.get(principal, id)?;
+    let asks = number.is_some_and(|n| run.asks(n));
+    (!asks && !run.state().ended()).then(|| moved_on(state, &run))
+}
+
+/// Sends `text` to `principal`'s run as the reply to the question `answers` names, as the run's
+/// page does ([`crate::runs::message`]): the bot's answer.
+pub(crate) fn reply(state: &AppState, principal: &str, answers: &str, text: &str) -> String {
+    use crate::runs::{MAX_MESSAGE, Unsaid};
+    let (id, number) = named(answers);
+    // An Ask is answered beside the screen it is about.
+    let Some(run) = state
+        .runs
+        .get(principal, id)
+        .filter(|r| r.spec.guide.is_none())
+    else {
+        return no_run(state);
+    };
+    // One with no number is of an old message, whose question nothing tells from today's.
+    let Some(number) = number else {
+        return moved_on(state, &run);
+    };
+    let text = text.trim();
+    if text.is_empty() || text.contains('\0') {
+        return "Write your reply first, then send it.".into();
+    }
+    if text.chars().count() > MAX_MESSAGE {
+        return format!("That is too long: a reply is at most {MAX_MESSAGE} characters.");
+    }
+    match crate::runs::message(state, &run, text, None, Some(number)) {
+        Ok(_) => format!("Sent to the agent of “{}”.", run.name()),
+        Err(Unsaid::Ended) => no_run(state),
+        Err(Unsaid::Answered) => moved_on(state, &run),
+        Err(Unsaid::Full) => {
+            "The agent hasn't read your last messages yet: wait for its next turn.".into()
+        }
+    }
+}
+
+/// Stops `principal`'s run `id`, as its page does: the bot's answer.
+pub(crate) fn stop(state: &AppState, principal: &str, id: &str) -> String {
+    match state.runs.get(principal, id) {
+        Some(run) if run.stop(principal) => {
+            tracing::info!(run = %run.id, "run stopped from a chat");
+            format!("Stopping “{}”.", run.name())
+        }
+        _ => no_run(state),
+    }
+}
+
+/// What `principal` wrote to the bot, neither a link nor a button: a reply to their one run that
+/// waits for one. With none waiting, it says who they are linked as; with several, how to say
+/// which.
+pub(crate) async fn wrote(state: &AppState, principal: &str, text: &str) -> String {
+    let waiting: Vec<_> = state
+        .runs
+        .of(principal)
+        .into_iter()
+        .filter(|r| r.spec.guide.is_none())
+        .filter_map(|r| Some(answers(&r.id, r.question()?.0)))
+        .collect();
+    match waiting.as_slice() {
+        [] => linked_as(state, principal).await,
+        [question] => reply(state, principal, question, text),
+        several => format!(
+            "{} runs wait for your reply, so I didn't send that: answer each in the field of its \
+             own message above.",
+            several.len()
+        ),
+    }
+}
+
 /// What a bot says of a confirmation it doesn't know as the sender's: another person's, or one
 /// Salsa forgot (long expired, or held before Salsa restarted, when the run holds its action again
 /// under a new confirmation).
@@ -637,7 +842,7 @@ pub(crate) fn welcome(state: &AppState, chat: Chat) -> String {
     };
     format!(
         "Hello: I'm Salsa's bot. I tell you here what your Salsa runs need, and you can confirm \
-         their held actions here. To link your account, open Preferences in Salsa \
+         their held actions, reply to them and stop them here. To link your account, open Preferences in Salsa \
          ({}/app/preferences), choose Link {}, and {send}.",
         state.public_url(),
         chat.name(),
@@ -646,7 +851,7 @@ pub(crate) fn welcome(state: &AppState, chat: Chat) -> String {
 
 /// What a bot says once linked.
 pub(crate) const LINKED: &str = "Linked: I'll tell you here what your Salsa runs need, and you \
-     can confirm their held actions here. Preferences in Salsa unlinks it.";
+     can confirm their held actions, reply to them and stop them here. Preferences in Salsa unlinks it.";
 /// What a bot says to a code it doesn't know.
 pub(crate) const NO_SUCH_CODE: &str =
     "That code isn't one Salsa gave, or it expired: ask Preferences in Salsa for a new one.";

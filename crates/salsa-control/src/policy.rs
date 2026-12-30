@@ -1429,6 +1429,45 @@ mod tests {
         );
     }
 
+    /// The admins' guide's policy for sign-in pages, as it is written there: it is valid, and on
+    /// such a page typing is denied and a press waits for the person, alone and beside the
+    /// built-in's permits.
+    #[test]
+    fn the_guide_s_sign_in_policy_holds_a_press_and_denies_typing() {
+        let guide = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/guides/admin.md"
+        ))
+        .unwrap();
+        let recipe = guide
+            .split_once("### Sign-in pages")
+            .and_then(|(_, rest)| rest.split_once("```cedar\n"))
+            .and_then(|(_, rest)| rest.split_once("```"))
+            .unwrap()
+            .0;
+        let policy = Policy::parse(with(recipe).as_bytes()).unwrap();
+        let a = agent("run");
+        let on = |action: Action, window: &str| {
+            let call = Call {
+                command: "click 640,500 left x1".into(),
+                window: window.into(),
+                ..Call::default()
+            };
+            decide(&policy, &a, action, &[], &call).0
+        };
+        for page in [
+            "Sign in · Stock - Chromium",
+            "Log in to Mail — Mozilla Firefox",
+        ] {
+            assert_eq!(on(Action::Keyboard, page), Verdict::Deny, "{page}");
+            assert_eq!(on(Action::Pointer, page), Verdict::Hold, "{page}");
+        }
+        for elsewhere in ["Items · Stock - Chromium", ""] {
+            assert_eq!(on(Action::Keyboard, elsewhere), Verdict::Allow);
+            assert_eq!(on(Action::Pointer, elsewhere), Verdict::Allow);
+        }
+    }
+
     #[test]
     fn policy_matrix_decides_by_class_tag_and_principal() {
         let built_in = Policy::built_in();

@@ -6,26 +6,19 @@
 // the view, forgets it.
 
 import type { AdminPrincipal } from '@salsa/api';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 import { type MadeKey, agentFile, fileNames, makeKey, roleInvalid, rolesOf, serverUrl } from '../agents.ts';
-import { api, fieldErrors, isCode, refusalOf, signedOut } from '../api.ts';
+import { api, isCode } from '../api.ts';
 import { setFlash } from '../admin/common.ts';
+import { useForm } from '../admin/form.tsx';
 import { saveAs } from '../download.ts';
 import { Button } from '../ds/button.tsx';
-import { Field } from '../ds/field.tsx';
-import { Form, type FormError } from '../ds/form.tsx';
+import { Form } from '../ds/form.tsx';
 import { t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
-import { User } from '../views/user.ts';
 import { AgentsNav } from './nav.tsx';
-
-/** The form's fields, by where an error is: their DOM ids and labels. */
-const PLACES = {
-  name: { id: 'app-agents-new-name', label: () => t('agents.new.name') },
-  roles: { id: 'app-agents-new-roles', label: () => t('agents.new.roles') },
-} as const;
 
 /** A principal just made, and its files, until Done. */
 interface Made {
@@ -35,16 +28,7 @@ interface Made {
 }
 
 export function NewPrincipal() {
-  const { signedOut: onSignedOut } = useContext(User);
-  const [name, setName] = useState('');
-  const [roles, setRoles] = useState('');
-  const [ca, setCa] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ readonly list: readonly FormError[]; readonly seq: number; readonly at: ReadonlyMap<string, string> }>({
-    list: [],
-    seq: 0,
-    at: new Map(),
-  });
+  const form = useForm('app-agents-new', { name: '', roles: '', ca: '' });
   const [made, setMade] = useState<Made | null>(null);
   const [said, setSaid] = useState('');
   const filesHeading = useRef<HTMLHeadingElement>(null);
@@ -54,55 +38,25 @@ export function NewPrincipal() {
     if (made !== null) filesHeading.current?.focus();
   }, [made]);
 
-  const fail = (list: FormError[], at: Map<string, string>) => setErrors((old) => ({ list, seq: old.seq + 1, at }));
-  const failAt = (where: 'name' | 'roles', detail: string) =>
-    fail([{ field: PLACES[where].id, text: t('admin.form.error', { label: PLACES[where].label(), detail }) }], new Map([[where, detail]]));
-
   const add = async () => {
-    const wanted = name.trim();
-    if (wanted === '') {
-      failAt('name', t('agents.new.name-required'));
-      return;
-    }
-    setBusy(true);
+    const { roles, ca } = form.values;
+    const name = form.values.name.trim();
+    if (name === '') return form.fail(['name', t('agents.new.name-required')]);
+    form.setBusy(true);
     let key: MadeKey;
     try {
       key = await makeKey();
     } catch {
-      setBusy(false);
-      fail([{ field: null, text: t('agents.new.key-failed') }], new Map());
-      return;
+      return form.fail([null, t('agents.new.key-failed')]);
     }
     try {
-      const principal = await api.adminPrincipalPut(wanted, { jwk: key.jwk, roles: rolesOf(roles) }, { ifNoneMatch: '*' });
-      setBusy(false);
+      const principal = await api.adminPrincipalPut(name, { jwk: key.jwk, roles: rolesOf(roles) }, { ifNoneMatch: '*' });
+      form.setBusy(false);
       setMade({ principal, key, agent: agentFile(serverUrl(location), principal.name, ca) });
     } catch (e: unknown) {
-      setBusy(false);
-      if (signedOut(e)) {
-        onSignedOut();
-        return;
-      }
-      if (isCode(e, 412, 'exists')) {
-        failAt('name', t('agents.new.exists', { name: wanted }));
-        return;
-      }
-      const at = new Map<string, string>();
-      const list: FormError[] = [];
-      for (const error of fieldErrors(e)) {
-        const where = error.in === 'path' ? 'name' : error.name.startsWith('/roles') ? 'roles' : error.name.startsWith('/jwk') ? 'jwk' : null;
-        if (where === null) {
-          list.push({ field: null, text: error.detail });
-          continue;
-        }
-        // The name's and a role's rules in words, not the server's pattern.
-        const detail = where === 'name' ? t('agents.new.name-invalid') : roleInvalid(error.name) ? t('agents.role-invalid') : error.detail;
-        if (where !== 'jwk' && !at.has(where)) at.set(where, detail);
-        list.push({ field: where === 'jwk' ? null : PLACES[where].id, text: where === 'jwk' ? detail : t('admin.form.error', { label: PLACES[where].label(), detail }) });
-      }
-      // A sysadmin's agent with a role that makes a kind of admin: the server's words, which name it.
-      if (list.length === 0) list.push({ field: null, text: refusalOf(e) });
-      fail(list, at);
+      if (isCode(e, 412, 'exists')) return form.fail(['name', t('agents.new.exists', { name })]);
+      // The name's and a role's rules in words, not the server's pattern.
+      form.refused(e, (error) => (error.in === 'path' ? ['name', t('agents.new.name-invalid')] : roleInvalid(error.name) ? ['roles', t('agents.role-invalid')] : undefined));
     }
   };
 
@@ -153,6 +107,9 @@ export function NewPrincipal() {
           <p class="agents-command" data-testid="app-agents-files-use">
             {t('agents.files.use', { file: files.agent })}
           </p>
+          <p class="agents-command" data-testid="app-agents-files-mcp">
+            {t('agents.files.mcp', { file: files.agent })}
+          </p>
           <p>
             <Button testId="app-agents-files-done" onClick={done}>
               {t('agents.files.done')}
@@ -168,11 +125,11 @@ export function NewPrincipal() {
       <AgentsNav current="principals" />
       <Form
         id="app-agents-new-form"
-        errors={errors.list}
-        errorsSeq={errors.seq}
+        errors={form.summary()}
+        errorsSeq={form.seq}
         onSubmit={() => void add()}
         submit={t('agents.new.save')}
-        busy={busy}
+        busy={form.busy}
         submitTestId="app-agents-new-save"
         summaryTestId="app-agents-new-errors"
         actions={
@@ -181,24 +138,9 @@ export function NewPrincipal() {
           </a>
         }
       >
-        <Field
-          id="app-agents-new-name"
-          label={t('agents.new.name')}
-          description={t('agents.new.name.help')}
-          value={name}
-          onInput={setName}
-          required
-          error={errors.at.get('name')}
-        />
-        <Field
-          id="app-agents-new-roles"
-          label={t('agents.new.roles')}
-          description={t('agents.new.roles.help')}
-          value={roles}
-          onInput={setRoles}
-          error={errors.at.get('roles')}
-        />
-        <Field id="app-agents-new-ca" label={t('agents.new.ca')} description={t('agents.new.ca.help')} value={ca} onInput={setCa} />
+        {form.field('name', t('agents.new.name'), { description: t('agents.new.name.help'), required: true })}
+        {form.field('roles', t('agents.new.roles'), { description: t('agents.new.roles.help') })}
+        {form.field('ca', t('agents.new.ca'), { description: t('agents.new.ca.help') })}
       </Form>
     </>
   );

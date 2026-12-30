@@ -117,6 +117,8 @@ test('an admin pins an rdp certificate fetched from the host, and the target ope
   await page.getByTestId('admin-fetch-rdp-button').click();
   await expect(page.getByTestId('admin-fetch-rdp-result')).toContainText(`127.0.0.1:${rdp.port} presented this certificate:`);
   await expect(page.getByTestId('admin-fetch-sha256')).toHaveText(rdp.cert_sha256);
+  // What prints it on a Windows host, to compare.
+  await expect(page.getByTestId('admin-fetch-command')).toContainText("'Cert:\\LocalMachine\\Remote Desktop'");
   await expect(page.getByTestId('admin-fetch-subject')).not.toBeEmpty();
   await expect(page.getByTestId('admin-fetch-issuer')).not.toBeEmpty();
   await expect(page.getByTestId('admin-fetch-validity')).toContainText(/^from \d{4}-\d\d-\d\dT.* to \d{4}-/);

@@ -5,6 +5,9 @@
 # - add refuses bad names and roles, JWKs that aren't exactly a P-256 public key, a name that
 #   exists and a key another principal has, and writes nothing then; --jwk - reads stdin.
 # - list (the table and --json), and remove.
+# - grant and revoke change its roles and keep its id; check names what it still needs to work on a
+#   target, in order, each with its own cause, exits 1 while something is missing, and changes
+#   nothing.
 # - A version 2 database is upgraded to version 3, its rows kept (and on to the build's version).
 # - With login mode running, a principal added gets a token at once, and once removed is
 #   invalid_client (reason client).
@@ -111,6 +114,44 @@ head -n 1 "$W/tbl.out" | grep -qE '^NAME +ID +ROLES +KEY$' || fail "the table's 
 grep -qE "^ci +$ID +lab,ops +$JKT\$" "$W/tbl.out" || fail "the table has no row for ci: $(cat "$W/tbl.out")"
 grep -qE '^bot +sp-[0-9a-f]{24} +- +[A-Za-z0-9_-]{43}$' "$W/tbl.out" || fail "the table has no row for bot: $(cat "$W/tbl.out")"
 
+# check: each gap by its own cause; grant closes the role's; revoke opens it again.
+says() { # NAME WHAT_IS_WRONG REGEX...: principal check ci --target desk-1 exits 1 and has each line
+  local name=$1 what=$2 want
+  shift 2
+  tcli "$name" principal check ci --target desk-1
+  want_rc "$name" 1
+  for want in "$@"; do
+    grep -qE "$want" "$W/$name.out" || fail "check with $what has no line $want: $(cat "$W/$name.out")"
+  done
+}
+says c1 "no target" '^principal +ok +ci,' '^target +missing +no target is named desk-1\.' '^provider +missing +no LLM provider is set up'
+desk=(target add desk-1 --host 192.0.2.1 --port 22 --user alice --host-key SHA256:R5rP/6FhSz8C0UPf7ZfNM2/KxLPVSQBgzSlJvvO4kIg)
+tcli d1 "${desk[@]}"
+want_rc d1 0
+says c2 "a target of no role" '^target +ok ' '^role +missing +ci has lab, ops, and desk-1 admits no role, so nobody may use it'
+tcli d2 "${desk[@]}" --role desks --replace
+want_rc d2 0
+says c3 "a target of another role" '^role +missing .*desk-1 admits desks\..*: salsa principal grant ci desks$'
+tcli g0 principal grant nobody desks
+want_rc g0 1
+grep -q 'no principal named nobody' "$W/g0.err" || fail "a grant to an unknown principal printed: $(cat "$W/g0.err")"
+tcli g1 principal grant ci desks
+want_rc g1 0
+grep -qx 'granted desks to ci' "$W/g1.out" || fail "grant printed $(cat "$W/g1.out")"
+says c4 "the role granted" '^role +ok +desks, which desk-1 admits$'
+plist
+jq -e --arg id "$ID" '.principals[1] | .id == $id and .roles == ["desks", "lab", "ops"]' "$W/plist.out" >/dev/null ||
+  fail "after grant: $(cat "$W/plist.out")"
+tcli g2 principal revoke ci desks
+want_rc g2 0
+says c5 "the role revoked" '^role +missing '
+plist
+jq -e --arg id "$ID" '.principals[1] | .id == $id and .roles == ["lab", "ops"]' "$W/plist.out" >/dev/null ||
+  fail "after revoke: $(cat "$W/plist.out")"
+tcli c6 principal check cd --target desk-1
+want_rc c6 1
+grep -qE '^principal +missing +no service principal is named cd\.' "$W/c6.out" || fail "check of an unknown principal printed $(cat "$W/c6.out")"
+
 # remove.
 tcli r0 principal remove nobody
 want_rc r0 1
@@ -186,6 +227,9 @@ INSERT INTO passkeys VALUES ('pk-1', 'u-000000000000000000000001', zeroblob(16),
 c.commit()
 c.close()
 PY
+# A command that writes upgrades it (a list leaves the store as it is: gate 11's store.sh).
+tcli v2write principal remove nobody
+want_rc v2write 1
 plist
 jq -e '.principals == []' "$W/plist.out" >/dev/null || fail "principal list on the upgraded store: $(cat "$W/plist.out")"
 python3 -I - "$STATE/salsa.db" <<'PY'

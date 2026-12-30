@@ -34,7 +34,9 @@
 //
 // Publishing is a maintainer's (`npm publish OUT_DIR/salsa-NAME-VERSION.tgz`): nothing here reaches
 // the network. The versions are the workspace manifests'; checks/embed/stability.py holds them
-// to what changed since the last release, and @salsa/api's to the API's (`info.version`).
+// to what changed since the last release, and @salsa/api's to the API's (`info.version`). But
+// @salsa/sdk has the version of the Salsa release it is in, $SALSA_VERSION (`stamped`), whatever its manifest says, as the
+// Python SDK's wheel does: npm then sees another release's as another version.
 
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -442,6 +444,16 @@ export function notices(name, works) {
   return text;
 }
 
+/**
+ * `text`, a built module that says the version `from` once, saying `to`. Throws when it says it
+ * never or more than once, since then which one is the package's isn't known.
+ */
+export function stamped(text, from, to) {
+  const parts = text.split(from);
+  if (parts.length !== 2) throw new Error(`the built module says the version ${from} ${parts.length - 1} times, not once`);
+  return parts.join(to);
+}
+
 /** Lays the package `which` out in `stage`: what its tarball has. */
 function stageOne(which, stage, versions) {
   const root = path.join(web, 'packages', which);
@@ -452,6 +464,7 @@ function stageOne(which, stage, versions) {
   }
   const bundled = BUNDLED[which].filter((entry) => entry.package !== undefined).map((entry) => entry.package);
   const published = manifest(which, pkg, versions, bundled);
+  if (which === 'sdk') published.version = process.env.SALSA_VERSION || pkg.version;
   const stray = bundled.filter((name) => pkg.dependencies?.[name] === undefined);
   if (stray.length > 0) throw new Error(`${which}: BUNDLED names ${stray.join(', ')}, which its package.json doesn't depend on`);
 
@@ -465,6 +478,10 @@ function stageOne(which, stage, versions) {
     const to = path.join(stage, 'dist', 'types', file);
     mkdirSync(path.dirname(to), { recursive: true });
     writeFileSync(to, text);
+  }
+  if (which === 'sdk' && published.version !== pkg.version) {
+    const module = path.join(stage, 'dist', 'salsa-sdk.js');
+    writeFileSync(module, stamped(readFileSync(module, 'utf8'), pkg.version, published.version));
   }
   cpSync(path.join(root, 'README.md'), path.join(stage, 'README.md'));
   cpSync(path.join(web, 'packages', 'LICENSE.md'), path.join(stage, 'LICENSE.md'));

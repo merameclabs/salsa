@@ -35,6 +35,137 @@ Salsa runs three ways. Choose the first unless it can't serve you:
   others](#for-others-a-name-and-a-certificate)).
 - **The targets:** SSH hosts, VNC servers and RDP hosts that Salsa's host can reach.
 
+## From the quick start to your other computers
+
+The quick start leaves Salsa on `http://localhost:8443`, which this machine alone reaches: no other
+computer can enrol, and a phone can't open it. To open it to them, keeping its people, connections
+and recordings, give it a **name** they find this machine by, and a **certificate** for it. An
+address won't do for the name: a passkey belongs to one.
+
+1. **Choose the name.** A DNS name of yours that leads to this machine; its name in a private
+   network such as a VPN's; or, on a home network, one your router's DNS gives, or `MACHINE.local`
+   where this machine announces it (Avahi does). Try it from the other computer: `ping NAME`.
+2. **Stop Salsa (Ctrl-C), and run the quick start again with the name:**
+
+   ```sh
+   curl -fsSL https://github.com/merameclabs/salsa/releases/latest/download/quick-start.sh |
+     SALSA_PUBLIC_URL=https://salsa.home.example:8443 sh
+   ```
+
+   It now listens on every address of this machine, over HTTPS alone, with a sign-in. Let port 8443
+   in, TCP and UDP, if this machine has a firewall. The certificate is, in this order:
+   - **Let's Encrypt's,** with `SALSA_ACME=letsencrypt` beside the URL, when port 443 of the name
+     reaches this machine's 8443 from the internet; the URL then has no port ([For
+     others](#for-others-a-name-and-a-certificate) has the details).
+   - **Yours,** named in `[tls]` of `~/.salsa/salsa.toml`: from your own CA, or a VPN that gives its
+     machines certificates.
+   - **One it makes for the name,** when there is neither. No browser knows who made it, so each phone
+     and computer you browse from is told once, in the next step.
+3. **With the certificate it made: trust `~/.salsa/tls/ca.pem`** on each phone and computer you
+   open Salsa from. Get the file there by a way you trust (a USB stick, `scp`, AirDrop), not from a
+   page the browser warns about. Passkeys work on no page with a certificate warning.
+   - Windows: double-click it (named `ca.crt`), Install Certificate, Trusted Root Certification
+     Authorities.
+   - macOS: open it in Keychain Access, and set it to Always Trust.
+   - iPhone and iPad: open it, install the profile in Settings, then turn it on in General, About,
+     Certificate Trust Settings.
+   - Android: Settings, search for "CA certificate", Install.
+   - Linux: Chrome's and Firefox's own settings, Certificates, Authorities, Import.
+
+   It vouches for this one server: the key that signed was thrown away once it had signed this
+   server's certificates for the next ten years, so nobody can make another with it. A Salsa client needs none of this: the command the app shows
+   has the certificate's pin.
+4. **Open the link it prints,** and make a passkey: your passkey was for `localhost`, and doesn't
+   work under the new name. The link signs you in to the account you have, once, within a day.
+   Others you had invited each need one: `salsa user link EMAIL`, as the quick start prints it.
+5. **Enrol the other computer:** the app's connection now has **Make an enrolment code** ([A
+   computer with no inbound port](#a-computer-with-no-inbound-port-the-salsa-client)).
+
+Later runs keep to the name, with nothing to say again. The certificate it made is renewed with
+nobody doing anything, while Salsa runs or as it starts: one lasts 825 days (Apple's most), and gives
+way in its last 30 to the next of those made with it. **Phones, browsers and Salsa clients have
+nothing to trust again** for ten years, as the authority stays the same; the quick start prints until
+when, and Admin → Operations says so from 14 days before. Then a run of the quick start makes another
+authority, to trust once more on each phone and computer you browse from; the Salsa clients follow
+by themselves ([When Salsa's certificate is replaced](#when-salsas-certificate-is-replaced)). If this
+machine was broken into, make a new one at once: delete `~/.salsa/tls`, run the quick start, and take
+the old authority out of each phone and computer, since whoever has its files can pose as this
+server, to those that trust it, for those ten years. To go back,
+`SALSA_PUBLIC_URL=http://localhost:8443` in front of `sh` serves this machine alone again, and your
+first passkey works there. Before you give anyone else an admin role, take `allow_loopback = true`
+out of `~/.salsa/salsa.toml`: with it, whoever adds connections reaches every service on this
+machine's own `127.0.0.1`.
+
+**With the container,** `docker rm -f salsa` (the volume keeps everything), run it again as [For
+others](#for-others-a-name-and-a-certificate) says, and make yourself the link:
+
+```sh
+docker exec salsa salsa user link
+```
+
+It is for the first admin, and `docker exec salsa salsa user link EMAIL` for anyone else. Where
+Let's Encrypt can't reach you, `salsa cert NAME --out DIR` makes `[tls]`'s `cert.pem` and `key.pem`
+and the `ca.pem` to trust, as the quick start's, with those that follow in `next/`: keep the directory
+whole, and Salsa goes on to each in its time. It only reads them, so the directory may be read-only:
+
+```sh
+sudo install -d -o 10001 -g 10001 -m 0755 /etc/salsa
+docker run --rm -v /etc/salsa:/out merameclabs/salsa cert salsa.home.example --out /out
+```
+
+### Keeping it running
+
+The quick start's Salsa ends with its terminal: closing the window or logging out stops it. Agents'
+runs aren't lost by that, but nothing happens until it runs again. To keep it running, make it a
+service of yours, on a machine with systemd:
+
+```sh
+curl -fsSL https://github.com/merameclabs/salsa/releases/latest/download/quick-start.sh |
+  SALSA_SERVICE=on sh
+```
+
+(Stop a Salsa that runs in a terminal first, with Ctrl-C.) It prints the same steps, and ends; Salsa
+runs on, as your user, from the same `~/.salsa`, and starts again if it fails. It needs no root.
+
+**When you log out, it stops, and it starts when you next log in,** unless your user *lingers*:
+systemd then runs your services from the machine's start, with nobody logged in. That is a setting
+of the machine's, for all your user's services, so the quick start only tells you the command. (Any
+login of yours counts, the `ssh -L` from another computer and Salsa's own sessions on this machine
+too: while a run works or waits here as you, Salsa stays up.)
+
+```sh
+sudo loginctl enable-linger "$USER"     # disable-linger takes it back
+```
+
+- **Update, or start it after a stop:** run the quick start again, as before. It downloads first, then
+  stops Salsa for the second or so it takes to put the new one in place. A run that fails leaves it
+  running as it was. (In a terminal, stop it first with Ctrl-C.)
+- **Go back,** when the newer one misbehaves: the quick start again, with `SALSA_BACK=on` before `sh`.
+  It puts back the program that the last update replaced, which it kept in `~/.salsa/before`, on
+  everything as it is now; run so again, it returns to the newer. If that isn't enough, [Going
+  back](#going-back) has the store as it was too.
+- **Stop, start, look:** `systemctl --user stop salsa-quick-start` (`start`, `status`). A stopped
+  one starts again with your next login, or the machine if you linger; `systemctl --user disable
+  salsa-quick-start` prevents that.
+- **The log:** `tail -F ~/.salsa/salsa.log`, and `salsa.log.1` for the one before: the start
+  before's, or, once the log reaches 10 MB, what it held until then. The two never take much more
+  than 20 MB.
+- **A name, or localhost again:** `SALSA_PUBLIC_URL` as above, with nothing to stop first.
+- **A changed `salsa.toml`:** `systemctl --user reload salsa-quick-start`, which ends nobody's
+  terminal ([The release binary](#the-release-binary) says what else it does).
+- **The certificate it made for a name** is renewed by itself, under the authority your phones and
+  computers trust already, for ten years.
+- **Back to a terminal:** `SALSA_SERVICE=off` in place of `on` takes the service away, and runs Salsa
+  until Ctrl-C.
+- **Remove it all:** `systemctl --user stop salsa-quick-start`, `systemctl --user disable
+  salsa-quick-start`, then `rm -rf ~/.salsa`, which deletes your connections and recordings too.
+
+**What a stop and a start do to agents' runs:** a run at work goes on from its last saved step, on a
+new session: the model is told that the call it was in may or may not have finished, and looks
+again. A run that waits keeps its wait and its deadline, and wakes when it would have; if that time
+passed while Salsa was down, it looks at once. People's open sessions end, and are opened again.
+Enrolled computers link again within a minute.
+
 ## Salsa in a container
 
 One container serves Salsa, with its state in a volume. The image is `merameclabs/salsa`, on Docker
@@ -45,7 +176,7 @@ package manager. It runs as the user `salsa` (uid and gid 10001), never root, an
 in `/var/lib/salsa`, a volume. Port 8443 is TCP (HTTP) and UDP (WebTransport).
 `/etc/salsa/salsa.toml` is a config with no table in it, which you can replace with your own. An
 image you build from a checkout carries the same name ([Build from source](#build-from-source)),
-so every command below runs it as it is.
+so every command below runs it as it is under Docker ([Podman](#with-podman) needs it tagged first).
 
 **Its tags.** `latest` is the newest release, and the commands below run it. A version,
 `merameclabs/salsa:0.2.0-dev.N`, is one release and only ever that one: name it in place of
@@ -58,7 +189,7 @@ Each release's [release binary](#the-release-binary) is from the same commit.
 with an illegal instruction. Build one for that CPU from source.
 
 It was walked on Docker Engine on Linux (Ubuntu 24.04, arm64 and amd64:
-[the walk](../reports/containers.md)), and under rootless Podman 5 and 6 on Fedora 44 and 45
+[the walk](../reports/containers.md); Debian 13, arm64), and under rootless Podman 5 and 6 on Fedora 44 and 45
 (arm64: [With Podman](#with-podman)). Docker Desktop on a Mac hasn't been tried yet.
 
 ### For yourself, on the Docker host
@@ -93,7 +224,7 @@ The last line waits for the first-run link, `http://localhost:8443/app/setup#cod
 it (Salsa writes it within a second; `timeout` ends the wait after 10 s). Open it in a
 browser on the Docker host, type your email and name, and make a passkey: you are the first admin.
 Then add a connection (Connections, Add a connection) and open it, as in the README's
-[quick start](../../README.md#quick-start), steps 2 and 3. From inside the container, the Docker
+[quick start](../../README.md#quick-start), steps 2 to 5, the last two for an agent. From inside the container, the Docker
 host is the container's gateway, `172.17.0.1` on Docker's default network. With the browser on
 another computer, reach Salsa through SSH and open the link there as it is
 (`ssh -N -L 8443:127.0.0.1:8443 DOCKER_HOST`).
@@ -187,7 +318,8 @@ docker run -d --name salsa --restart unless-stopped \
   it to.
 
 **Certificate files instead,** for a certificate from your own CA, or one another ACME client
-renews: put the config, the certificate and its key in a directory, the key readable by the
+renews (or `salsa cert`'s: [From the quick
+start](#from-the-quick-start-to-your-other-computers)): put the config, the certificate and its key in a directory, the key readable by the
 container's user alone:
 
 ```sh
@@ -215,7 +347,8 @@ docker run -d --name salsa --restart unless-stopped \
   -v salsa:/var/lib/salsa -v /etc/salsa:/etc/salsa:ro merameclabs/salsa
 ```
 
-A renewed certificate takes effect at the next restart (`docker restart salsa`). An `https` public
+A renewed certificate takes effect at the next restart (`docker restart salsa`), or by itself within
+the hour once the one before is in its last 30 days. An `https` public
 URL with neither `SALSA_ACME` nor `[tls]` is refused at the start: Salsa's own certificate is a
 self-signed one for `localhost`, which browsers refuse, and passkeys with it (`salsa serve:
 SALSA_PUBLIC_URL "https://…" is https, which in a container needs [tls]…`, exit 2).
@@ -303,7 +436,8 @@ Podman runs the same image rootless, as your own user, with no daemon: the comma
 
 - **The image by its full name,** `docker.io/merameclabs/salsa`. Podman asks which registry a
   short name means, and without a terminal to ask on it refuses (`short-name resolution enforced
-  but cannot prompt without a TTY`).
+  but cannot prompt without a TTY`). An image you built has another name once `podman load` has it:
+  `podman tag localhost/merameclabs/salsa docker.io/merameclabs/salsa`.
 - **Kept up by your user's systemd:** with no daemon, the container runs under your user's
   services, which systemd stops when your last session ends, unless lingering is on for your user
   (`sudo loginctl enable-linger "$USER"`, which most distributions leave off). With it on, the
@@ -457,6 +591,7 @@ backup isn't in it: take one before each change you may want to undo, and on a s
 ### Updating
 
 ```sh
+docker tag merameclabs/salsa merameclabs/salsa:before
 docker pull merameclabs/salsa
 (umask 077; docker run --rm -v salsa:/var/lib/salsa merameclabs/salsa store backup > before-update.tar)
 docker stop salsa && docker rm salsa
@@ -464,7 +599,9 @@ docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
 ```
 
 then the same `docker run` as before: the new container starts on the same volume, and everything
-is kept, the passkeys, the people, the connections, the recordings and the audit log. The backup is
+is kept, the passkeys, the people, the connections, the recordings and the audit log. The first line
+keeps the older image under a name of its own, `merameclabs/salsa:before`, to go back to: the pull
+takes its name away, and `docker image prune` would then delete it. The backup is
 taken by the newer image, from the volume, while the older one still runs: so it works with an
 image from before `salsa store backup` too. (`docker pull` of a version you pinned,
 `merameclabs/salsa:0.2.0-dev.N`, and that tag in `docker run`; for an image you built, `docker
@@ -472,23 +609,68 @@ load` it instead of the pull: it moves `merameclabs/salsa:latest` to it.) The pr
 again because a newer image can need a call more ([The full sandbox](#the-full-sandbox)).
 
 When the newer release changes the store's schema, its first start moves the store to the new one,
-in one transaction, before it serves. With Compose:
+in one transaction, before it serves. First it keeps a backup of the store as it was, by itself, in
+the state directory's `before-update/` ([Going back](#going-back)), which needs the size of
+`salsa.db` free, and keeps it.
+
+Nothing answers until then. The log says how large the store is before the copy begins, and every 5
+seconds how much of it is copied, so a slow start isn't taken for a stuck one. The quick start shows
+those lines and waits for as long as they go on; the image's health check stays `starting` for up to
+10 minutes, so `docker compose up -d --wait` waits too. How long it takes is the disk's to say: a
+store of 1.25 GB (two million audit entries) took 1 to 4 seconds on a virtual machine's SSD, the 4
+with none of it in memory yet, and 11 and 20 seconds there while the disk was still busy with other
+writes. By reckoning, not measured, 10 GB take 10 to 30 seconds on such a disk when it is idle, and
+over two minutes on one that reads and writes 150 MB a second. A store that another node or command
+has open is copied twice, which takes several times as long and twice the room; the log says how far
+each copy is.
+
+When the backup can't be kept (a full disk: `No space left on device`), it says so and doesn't start,
+with the store as it was: make room, or start the older one. With Compose:
 
 ```sh
+docker tag merameclabs/salsa merameclabs/salsa:before
 docker compose pull
 (umask 077; docker compose run --rm -T salsa store backup > before-update.tar)
-docker compose up -d
+docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
+docker compose up -d --wait
 ```
 
 ### Going back
 
+This holds for the quick start, the release binary and the image alike; the commands are the image's.
+
 The image you updated from runs on the volume the newer one moved, as it is: a store takes the
-version it was at before an update beside its own ("Upgrading a cluster"), so run it again, with
-its tag. An image older than that doesn't: it stops at the start, with the reason, before it
+version it was at before an update beside its own ("Upgrading a cluster"), so run it again, by the
+name [Updating](#updating) gave it. Nothing done since is lost:
+
+```sh
+docker stop salsa && docker rm salsa
+docker run --rm merameclabs/salsa:before seccomp-profile > salsa-seccomp.json
+```
+
+then the same `docker run` as before, with `merameclabs/salsa:before` in place of
+`merameclabs/salsa`. With Compose, give the older image its name back, and make the container again:
+
+```sh
+docker tag merameclabs/salsa:before merameclabs/salsa:latest
+docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
+docker compose up -d --wait
+```
+
+Salsa clients link to the older server as they are. With their updates on, they take the builds that
+came with it, as they took the newer ones ([Updating a fleet's
+clients](#updating-a-fleets-clients)); with updates off, they keep what they run.
+
+Two things to know first. An older image stops at the start on a setting it doesn't know (such as
+`[limits] runs`), and names it: take out of the config file what you added since the update. And a
+skill changed on an older image that keeps no earlier versions of skills loses the words it had:
+the newer image's list of its versions has a gap there.
+
+An image older than that doesn't: it stops at the start, with the reason, before it
 serves anything (`salsa.db has schema version 55; this salsa knows 53, and the store takes the
 salsa of schema versions 54 to 55: a newer salsa moved it, and this one can't run on it. Run a
 salsa the store takes: …; on one server, that salsa again, or restore the backup taken before the
-update`; an image from before two versions on
+update ("Going back"): before-update/ in the state directory holds the one Salsa kept`; an image from before two versions on
 one store says only `salsa.db has schema version 55; this salsa knows 54`, and refuses any newer
 store). Restore the backup taken before the update onto a new volume, and run the older image on
 that:
@@ -498,10 +680,71 @@ docker run --rm -i -v salsa-before:/var/lib/salsa merameclabs/salsa store restor
 docker stop salsa && docker rm salsa
 ```
 
-then the same `docker run` as before, with `-v salsa-before:/var/lib/salsa` and the older version's
-tag, `merameclabs/salsa:0.2.0-dev.N`, in place of `merameclabs/salsa`. Any image with `salsa store
+then the same `docker run` as before, with `-v salsa-before:/var/lib/salsa` and the older image,
+`merameclabs/salsa:before` or its version's tag (`merameclabs/salsa:0.2.0-dev.N`), in place of
+`merameclabs/salsa`. Any image with `salsa store
 restore` restores the backup, the newer too: a restore moves nothing to another schema. What was
 done on the newer image since is lost; keep its volume until you are sure.
+
+With Compose, restore onto the new volume with the same `docker run`, then name that volume in
+`compose.yaml`, in place of the `salsa:` at its end:
+
+```yaml
+volumes:
+  salsa:
+    name: salsa-before
+    external: true
+```
+
+and give the older image its name back and make the container again, by the two commands with
+Compose above. The newer volume stays, under the name `docker volume ls` shows (`DIRECTORY_salsa`).
+
+**With no backup of your own,** the state directory holds the one Salsa kept before it last moved the
+store: `before-update/schema-N.tar`, N being the schema version it was at. It is a `salsa store
+backup` without the recordings, which no update changes: copy those across after the restore. With
+the quick start, and Salsa stopped:
+
+```sh
+cd ~/.salsa && mv state state-newer
+bin/salsa store restore state-newer/before-update/schema-*.tar --state-dir state
+cp -a state-newer/spool state/
+```
+
+then the quick start with `SALSA_BACK=on`, for the program of that time. With the image, copy the
+backup out of the container (running or stopped), restore it onto a new volume, and stream the
+recordings across from one container to the other, which keeps them Salsa's own (copied to a folder
+of yours and back they would be yours, and Salsa couldn't read them):
+
+```sh
+docker cp salsa:/var/lib/salsa/before-update .
+docker run --rm -i -v salsa-before:/var/lib/salsa merameclabs/salsa store restore < before-update/schema-N.tar
+docker stop salsa && docker rename salsa salsa-newer
+docker create --name salsa-copy -v salsa-before:/var/lib/salsa merameclabs/salsa
+docker cp salsa-newer:/var/lib/salsa/spool - | docker cp -a - salsa-copy:/var/lib/salsa
+docker rm salsa-copy
+```
+
+then the `docker run` on `salsa-before`, as above, and `docker rm salsa-newer` once you are sure.
+With Compose, in the compose file's directory, where the container has a name of Compose's own:
+
+```sh
+docker compose stop
+docker cp "$(docker compose ps -aq salsa):/var/lib/salsa/before-update" .
+docker run --rm -i -v salsa-before:/var/lib/salsa merameclabs/salsa store restore < before-update/schema-N.tar
+docker create --name salsa-copy -v salsa-before:/var/lib/salsa merameclabs/salsa
+docker cp "$(docker compose ps -aq salsa):/var/lib/salsa/spool" - | docker cp -a - salsa-copy:/var/lib/salsa
+docker rm salsa-copy
+```
+
+then `salsa-before` in `compose.yaml`, and the older image, as above. What was done since the
+update isn't in it, and stays in `state-newer` until you delete that. Restore the backup whole, never `salsa.db` alone: the anchors beside a newer store say
+that an older one was cut short.
+
+**Reading a store moves nothing.** A list from a newer `salsa` than the store's (`salsa target list`)
+reads a copy of it, in memory, and leaves the store as it is. The copy is as big as `salsa.db`, audit
+log and all: one of 1 GB took 1 GB of memory and 3 s. A store at the same schema as the `salsa` that
+lists it is read where it is, with no copy. A command that changes something moves the store first,
+as a start does, keeps the same backup, and says so.
 
 ### The full sandbox
 
@@ -698,7 +941,7 @@ sudo chmod 0600 salsa-secrets.tar.gz
 
 Keep the dump apart from the other two: with the store, each opens the instance's keys. The
 recordings are in the nodes' volumes, not in these: keep them in a bucket (`[storage]`) to have
-them after a volume is lost. To restore, on new volumes (`docker compose down --volumes`, or another
+them after a volume is lost, or copy each node's out as "Going back" does, below. To restore, on new volumes (`docker compose down --volumes`, or another
 Docker host with `secrets/` put back): start Postgres alone, restore the dump into its new, empty
 database, then the rest. Each node joins from the file as a new node: remove the old ones, which
 `salsa node list` shows `gone`.
@@ -712,11 +955,15 @@ docker compose up -d
 **Upgrading:** one node at a time, with no session cut, whether or not the new release changes
 the store's schema ([Upgrading a cluster](#upgrading-a-cluster) says what holds meanwhile). Pull
 the new image first (for an image you built, `docker load` it instead: it moves
-`merameclabs/salsa:latest` to it). A node's container goes on running the image it was made from
-until it is made again, so nothing changes yet:
+`merameclabs/salsa:latest` to it), keeping the older one's name, and take the database's dump:
+Salsa keeps no copy of a store on Postgres. A node's container goes on running the image it was made
+from until it is made again, so nothing changes yet:
 
 ```sh
+docker tag merameclabs/salsa merameclabs/salsa:before
 docker compose pull node-1
+(umask 077; docker compose exec -T postgres pg_dump --username salsa --format custom salsa >before-update.dump)
+docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
 ```
 
 Then each node in turn, here `node-2`, by its name in `salsa node list` (`node-2-ac21`): drain it,
@@ -736,6 +983,58 @@ their turn (`salsa node list`'s `VERSION` shows the store version each node runs
 node is made again, name the node in each `docker compose up`: a plain `docker compose up -d` makes
 every node still on the old image again at once, undrained, and ends their sessions.
 
+**From a release before nodes of two versions on one store** (store version 65 or older in
+`VERSION`), an upgrade that changes the schema can't go node by node: `docker compose up` says the
+first node `is unhealthy`, and `docker compose logs node-2` names the older nodes it waits for.
+Sessions end, once: `docker compose stop node-1 node-3`, and the new node, which Docker keeps
+starting, moves the store and serves within a minute; then `docker compose up -d --wait` makes the
+others again, and undrain `node-2`.
+
+**Going back** needs no dump: give the older image its name back, then each node in turn by the
+same four commands.
+
+```sh
+docker tag merameclabs/salsa:before merameclabs/salsa:latest
+docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
+```
+
+**Going back to an image the store no longer takes** (one older than the one you updated from, or
+one of store version 65 or older; its node's log says so) takes the dump, and ends every session.
+Restore it on new volumes, never beside the nodes' old ones: their anchors are newer than the dump,
+and `salsa audit verify` would say for good that the audit log was changed. The recordings are in
+the old volumes, so bring each node's across, with the name and keys that make it the same node.
+First copy them out:
+
+```sh
+umask 077
+docker compose stop
+mkdir nodes
+for n in node-1 node-2 node-3; do for f in keys node spool; do
+  docker compose cp $n:/var/lib/salsa/$f - >nodes/$n-$f.tar || echo "$n $f: NOT COPIED"
+done; done
+ls -l nodes
+```
+
+`nodes/` now holds the instance's keys: keep it as you would `secrets/`. With nine files there and
+none `NOT COPIED`, remove the old volumes, with what was done since the update, and put it all back
+under the older image:
+
+```sh
+docker tag merameclabs/salsa:before merameclabs/salsa:latest
+docker run --rm merameclabs/salsa seccomp-profile > salsa-seccomp.json
+docker compose down --volumes
+docker compose create
+for n in node-1 node-2 node-3; do for f in keys node spool; do
+  docker compose cp -a - $n:/var/lib/salsa <nodes/$n-$f.tar
+done; done
+docker compose up -d --wait postgres
+docker compose exec -T postgres pg_restore --username salsa --dbname salsa --no-owner <before-update.dump
+docker compose up -d --wait
+```
+
+The nodes keep their names, and `salsa recording list` shows the recordings again (those made
+since the update too). A node that was drained when the dump was taken starts drained: undrain it.
+
 ## The release binary
 
 Choose it when the host can't run containers, or you want Salsa under your own service manager. It
@@ -746,8 +1045,9 @@ with AVX2.
 
 Each release of the image has one of the release binary, from the same commit, in [the
 repository's releases](https://github.com/merameclabs/salsa/releases) on GitHub:
-`salsa-linux-aarch64.tar.gz`, `salsa-linux-x86_64.tar.gz`, their `SHA256SUMS`, and the quick
-start's `quick-start.sh`. `releases/latest/download/` is the newest, the image's `latest`;
+`salsa-linux-aarch64.tar.gz`, `salsa-linux-x86_64.tar.gz`, the quick start's `quick-start.sh`, the
+SDKs and a web page's packages ([Agents and code of your own](agents.md), [Installing the
+packages](embedding.md#installing-the-packages)), and the `SHA256SUMS` of all but `quick-start.sh`. `releases/latest/download/` is the newest, the image's `latest`;
 `releases/download/v0.2.0-dev.N/` is that version's.
 
 Download it with its checksums, check it, and unpack it into `/opt/salsa`:
@@ -810,6 +1110,8 @@ HTTP to this host, as the quick start does:
 Description=Salsa
 After=network-online.target
 Wants=network-online.target
+# It starts again however often it fails, with nobody there to start it.
+StartLimitIntervalSec=0
 
 [Service]
 User=salsa
@@ -838,9 +1140,10 @@ The last line prints the first-run link ([First run](#first-run)). To run Salsa 
 of its own for each session's processes (`[compartments]`), see [Sandboxes, uids and
 cgroups](../homelab.md#sandboxes-uids-and-cgroups). **To update,** download and check the newer
 tarball as above, then `sudo rm -rf /opt/salsa`, unpack it again, and `sudo systemctl restart
-salsa`: the state directory and the config are kept. Take a backup first ([The state
+salsa`: the state directory and the config are kept. (`sudo mv /opt/salsa /opt/salsa-before` in
+place of the `rm` keeps the older release at hand.) Take a backup first ([The state
 directory](#the-state-directory)); the release you updated from runs on the store the newer one
-moved, and going back further is a restore of it, as in [Going back](#going-back).
+moved, and going back further is a restore, as in [Going back](#going-back).
 
 **To apply a changed `salsa.toml` without ending anyone's terminal,** `sudo systemctl reload
 salsa` (SIGHUP to `salsa serve`). A new edge starts beside the serving one and reads the config and
@@ -880,7 +1183,7 @@ line, `web client: built in (N files, B bytes)`. It links the Nix store of the m
 it, so run it there (or where that store path exists). For another host, build what the release
 publishes, from your commit:
 
-- **`just image`:** the image, `target/image/salsa-0.2.0-linux-arm64.tar.gz` (about 45 MB), for the
+- **`just image`:** the image, `target/image/salsa-0.2.0-linux-arm64.tar.gz` (about 52 MB), for the
   architecture of the machine that built it (`arm64` on aarch64, `amd64` on x86_64). Copy it to the
   Docker host and load it there (a host's `uname -m` of `aarch64` takes the `arm64` image, and
   `x86_64` the `amd64` one):
@@ -1134,6 +1437,10 @@ beside each download, and `salsa-client licences` prints the ones built into the
 downloads = "/opt/salsa/downloads"
 ```
 
+With no such table, Salsa offers the builds that came with it: the quick start and the container
+image carry the Linux build of their own architecture and the Windows one (in `share/salsa-client`,
+beside the binary's `bin`).
+
 In the app, an admin adds a target under **Connections** with **vnc** and **Connect over: Salsa
 client**. Saving it opens its editor at **Its computer**: **Make an enrolment code** shows the
 code, the download links, and the command to run on the computer, with Salsa's URL, the code and
@@ -1144,12 +1451,34 @@ connected** (or **Not enrolled**, or **Client offline**). The CLI does the same:
 
 ```sh
 salsa target add desk --kind vnc --client --role ops --state-dir /var/lib/salsa
-salsa target code desk --state-dir /var/lib/salsa   # the code, and the command with its --pin
+salsa target code desk --state-dir /var/lib/salsa   # the code, and the command to paste there
 # on the computer:
 curl -fLo salsa-client https://salsa.example.com/download/salsa-client-linux-x86_64
 chmod +x salsa-client
-./salsa-client enrol https://salsa.example.com CODE --pin SHA256
+./salsa-client enrol https://salsa.example.com CODE --pin SHA256 --service
 ```
+
+`salsa target code` prints the last line whole, with the address and the pin the server wrote in its
+state directory (`served.json`) as it started. A server that only `http://localhost` reaches, or a
+state directory no server has started on, is said in its place.
+
+(`curl` refuses a certificate that Salsa made, as the web's authorities don't know it: give it that
+server's `ca.pem` with `--cacert ca.pem`, or download the client in a browser and copy it over.)
+
+**On Linux, `--service` keeps the client running.** Without it, it ends with its terminal and doesn't
+come back when the computer restarts. On a computer that is enrolled already, `./salsa-client run
+--service` does the same, with no new code. It needs systemd, and copies itself to where it stays, so
+the download can be deleted:
+
+- **As yourself,** it is a service of yours, `salsa-client`, run from `~/.local/share/salsa-client/`.
+  It stops when you log out and starts when you log in, unless your user lingers (`sudo loginctl
+  enable-linger "$USER"`, which it tells you and doesn't do): then it runs from the computer's start.
+  `systemctl --user status salsa-client` shows it, and `journalctl --user -u salsa-client` its log.
+- **As root** (`sudo ./salsa-client enrol … --service`), it is a service of the computer's, run from
+  `/usr/local/bin/` at each start, whoever is logged in; the same commands without `--user`.
+
+It starts again whenever it fails. When the computer is removed in Salsa, the client stops and takes
+its service away. The VNC server it reaches is yours to start with the computer.
 
 On Windows, as the account whose desktop Salsa is to reach, in PowerShell:
 
@@ -1158,8 +1487,27 @@ curl.exe -fLo salsa-client-windows-x86_64.exe https://salsa.example.com/download
 .\salsa-client-windows-x86_64.exe enrol https://salsa.example.com CODE --pin SHA256
 ```
 
-`salsa target code` prints the pin of the self-signed certificate in the state directory; with
-`[tls]`, take the pin the app shows (or none, for a certificate the web's authorities sign).
+Or open the downloaded program: it asks for the command the app shows, to paste there.
+
+**What Windows says of the download.** The client isn't signed with a publisher's certificate, so
+Windows doesn't know it. `curl.exe`, as above, meets none of these; a browser's download does:
+
+- **Edge** says it "isn't commonly downloaded" and keeps it only when told to. Point at it in
+  Downloads, open its **...** menu, choose **Keep**, then the arrow beside **Delete**, and **Keep
+  anyway**. The dialog gives its publisher as Unknown. With Salsa's own certificate, Edge first
+  says "Your connection isn't private".
+- **Windows** may show "Windows protected your PC" when it is opened: **More info**, then **Run
+  anyway**. Microsoft Defender may hold it for a scan of some seconds first.
+- **Smart App Control**, on some Windows 11 computers, blocks programs it doesn't know however they
+  came, and has no exception for one program. Use RDP there, or turn it off for the whole computer
+  (Windows Security, App & browser control) if you accept that.
+
+Check that the file is the one your server gives before you allow it: `Get-FileHash
+salsa-client-windows-x86_64.exe` in PowerShell prints its SHA-256, to compare with `sha256sum` of
+the file in the server's `[client] downloads`.
+
+`salsa target code` prints the pin of the certificate the server has, `[tls]`'s too, as the app does.
+Leave `--pin` out for one that the web's authorities sign.
 
 The client keeps its enrolment in `~/.config/salsa-client/client.json` (0600), or on Windows in
 `%APPDATA%\Salsa\client.json`; `salsa-client run` connects with it again after a restart, and
@@ -1174,7 +1522,10 @@ policy, `LockWorkStation`) can't be undone through a client enrolled this way, s
 account's session and Windows' sign-in prompt is on a desktop it can't send input to: people see
 the lock screen, or, while a screen saver that locks runs (on a desktop of its own, which the client
 can't read either), the last picture a session had before it (black, when none was open), and
-someone unlocks it at the computer itself. `--vnc builtin` is Windows' alone:
+someone unlocks it at the computer itself. The same goes for the prompt that asks to allow a
+change (User Account Control): neither a person nor an agent sees it or can answer it. The picture
+says so over itself: that Windows shows a screen Salsa can't, and to answer it at the computer.
+Enrol with `--service` (below) where agents install programs or change the computer's settings. `--vnc builtin` is Windows' alone:
 elsewhere the client refuses it before it uses the code.
 
 **As a Windows service.** Add `--service` to the command and run it as an administrator (in a
@@ -1189,7 +1540,12 @@ It then serves whoever is at the computer's console, and the screens Windows kee
 account's programs: the sign-in screen before anyone has logged on, the lock screen, and a screen
 saver that locks. **Send Ctrl+Alt+Del** in the session's menu (or an agent's `key
 ctrl+alt+Delete`) reaches Windows as the real one, so a person or an agent unlocks a locked
-computer through Salsa: the lock screen, Ctrl+Alt+Del, the password, the desktop. To do that, the
+computer through Salsa: the lock screen, Ctrl+Alt+Del, the password, the desktop. The session
+follows the console: signing in to an account that is still signed in from elsewhere (over RDP,
+say) shows that account's desktop a second or two later, and when its person signs in over RDP
+again, Windows gives them the desktop and the session shows the sign-in screen. The client never
+moves anyone itself, but Windows gives an account one desktop, so signing in at the console as
+someone who is at work over RDP takes it from them. To send Ctrl+Alt+Del, the
 install sets the policy that lets services send Ctrl+Alt+Del (`SoftwareSASGeneration`, keeping any
 value that allows it already) and copies the client to `%ProgramFiles%\Salsa`, where only
 administrators write. The enrolment is kept in `%ProgramData%\Salsa\client.json`, which only the
@@ -1220,6 +1576,32 @@ salsa target add desk-sh --client-of desk --user alice --host-key SHA256:… --r
   --state-dir /var/lib/salsa
 ```
 
+### When Salsa's certificate is replaced
+
+An enrolled client trusts Salsa by the certificate it was enrolled with, its `--pin`, and follows it
+to the next one by itself:
+
+- **Salsa's own certificate** (with no `[tls]`) and `salsa cert`'s are renewed while it serves, and
+  your own is replaced by you: put the new files in place and restart Salsa, or reload it. Either way
+  the server tells each client over the link the client already trusts, and the client then trusts
+  the new one alone: `this client trusts … from now on, and no longer …`.
+- **A computer that was off** follows when it comes back, for 90 days after the change (or until 30
+  days past the old certificate's end, if that is sooner). Salsa keeps the old certificate that long,
+  in `tls/clients/`, and shows it to such a client alone.
+- **A computer that was off for longer** isn't let in and sends nothing. Its log says `the server
+  shows the certificate …, not the one this client trusts`. Make it a new code (its connection,
+  **Make an enrolment code**) and run the command there; it stays the same connection.
+- **Let's Encrypt's, or another public authority's,** is trusted as a browser does, and its renewals
+  need nothing. A client enrolled before with a pin moves to one by itself. From a public
+  authority's to one of your own, enrol again.
+- **If the certificate's key leaked,** replace it, and enrol again with a new code each computer that
+  was off since: until such a computer reaches Salsa again, whoever has the old key and controls its
+  network can pose as Salsa to it.
+
+A client older than this feature doesn't follow: let it [update](#updating-a-fleets-clients) before you
+replace the certificate, or enrol it again after. Replace a certificate before it ends; a client
+trusts it for 30 days more, and no longer.
+
 ### Enrolling many computers
 
 For a fleet, one **enrolment key** enrols every computer, with the same command on each, fit for a
@@ -1229,7 +1611,8 @@ computer that enrols with it becomes a client target named from its host name, i
 under the folder's grants. The key says
 what the computers offer (`--offers desktop`, `shell` or `both`, from one enrolment), how many it
 enrols (`--cap`, 100 unless given), how many a minute (`--per-minute`, 60), when it ends
-(`--expires`, `7d`), and whether each computer waits for an admin (`--admit`). It is shown once:
+(`--expires`, `7d`), and whether each computer waits for an admin (`--admit`). It is shown once,
+with the whole command for each computer, the server's address and pin in it, as a code's is:
 
 ```sh
 salsa target key add floor-3 --offers both --shell-user ops --cap 500 --state-dir /var/lib/salsa
@@ -1253,13 +1636,13 @@ curl -fLo /usr/local/bin/salsa-client https://salsa.example.com/download/salsa-c
 chmod +x /usr/local/bin/salsa-client
 mkdir -p /etc/ssh/salsa_principals
 salsa-client enrol https://salsa.example.com --key sek_… --pin SHA256 \
-  --principals /etc/ssh/salsa_principals/ops --no-run
-salsa-client run    # or a service that runs it at boot
+  --principals /etc/ssh/salsa_principals/ops --service
 ```
 
 The client sends the pin of the sshd's host key, from `/etc/ssh/ssh_host_ed25519_key.pub` unless
 `--host-key PIN|FILE` names another, and adds `pc-0417-shell/ops` to the `--principals` file.
-Without `--principals` it prints that line, for you to add.
+Without `--principals` it prints that line, for you to add. `--service` runs it from now on and at each
+start of the computer; the same command again keeps the enrolment, and leaves the service running.
 
 **On Windows**, in PowerShell as the account whose desktop Salsa is to reach (`--ssh off` unless
 the computer runs Windows' OpenSSH server, whose host key is in `%ProgramData%\ssh`). With
@@ -1316,26 +1699,35 @@ back within 5 s ([the scale report](../reports/scale.md) has the numbers).
 
 ### Updating a fleet's clients
 
-A computer's Salsa client updates itself from its server: put a new build in `[client]
-downloads`, sign it, and turn updates on. Each client learns over its link that the server offers
+A computer's Salsa client updates itself from its server once you turn updates on:
+
+```sh
+salsa target updates set on --state-dir /var/lib/salsa
+salsa target updates show --state-dir /var/lib/salsa
+```
+
+With the container image and the quick start that is all: the client's builds come with Salsa, which
+signs them itself, so each update of the server brings the fleet its clients. In a container it is
+`docker exec salsa salsa target updates set on`. A `[client] downloads` folder of your own takes the
+place of those, and you sign each build in it, as below. Each client learns over its link that the server offers
 another build, fetches it from the server (`/download/salsa-client-linux-x86_64`), checks that its
 SHA-256 is the one offered and that the server's key signed it, and, once no session of its is open,
 runs it on trial: the new build links, and only then takes the old one's place (the process goes on
 as the new program, the same process to systemd). Nobody visits a computer, and no open session is
 cut: a computer with one takes the build after it closes.
 
+**Builds of your own,** in `[client] downloads`:
+
 ```sh
 just client-downloads ~/salsa-builds                # or the folder the new builds are in
 salsa target updates sign ~/salsa-builds/salsa-client-linux-x86_64 --state-dir /var/lib/salsa
 cp ~/salsa-builds/salsa-client-linux-x86_64.sig /srv/salsa/downloads/
 cp ~/salsa-builds/salsa-client-linux-x86_64 /srv/salsa/downloads/
-salsa target updates set on --state-dir /var/lib/salsa
-salsa target updates show --state-dir /var/lib/salsa
 ```
 
 `sign` writes `salsa-client-linux-x86_64.sig` beside the build, with the instance's client build
 key (derived from its instance key, so every node of a cluster signs alike, and none keeps a file of
-it), and records that key's public half, which each client keeps from its first update. Sign each
+it), and records that key's public half, which each client keeps from its first link. Sign each
 build before it is in `[client] downloads`, and copy its `.sig` there before it: a build the key
 didn't sign (none, an old `.sig`, another server's) is refused by the clients offered it, which
 stay on their build and log why, and halts it. With updates on, a build copied there before its
@@ -1726,14 +2118,16 @@ certificate a private CA signed (a company's LLM gateway, a proxy that puts the 
 CA's certificate in the provider's **CA certificates** (PEM): it is trusted for that provider
 alone, beside the web PKI's roots, and changing it needs the key again too. The field takes at
 most 64 KiB: paste the private CA alone, not a system's whole bundle (which `salsa provider set
---ca-file`, below, takes, keeping what the web PKI lacks). Without it a run
-fails `UnknownIssuer`, and its message names the setting. A person then types a task
+--ca-file`, below, takes, keeping what the web PKI lacks). Saving a
+provider asks it for a short answer, and the page says whether it came, or why not (without the CA,
+`UnknownIssuer`, and the setting to change); its row's **Test** asks again. A person then types a task
 in the **Agent** panel beside a session (the session toolbar's Agent button), and an agent on that
 provider carries it out on that target: [Directing agents](agents.md#agents-salsa-starts-the-agent-panel).
 Each run is a process of its own (`salsa agent-run`) that reaches nothing but the server: the
 server sends its requests to the provider through the dialer, with the key, and runs its actions
 as the person's own agent, so the policy, confirmations, kills and recordings apply to it. A
-person has at most 16 runs going at once, and turning a user off stops theirs. A run that ends
+person has at most 16 runs going at once (`[limits] runs` sets another number, 1 to 1000; "What
+agents' runs take", below, says what one costs), and turning a user off stops theirs. A run that ends
 (stopped, above all) stops the command it was running on an SSH target. When a provider answers
 200 with something that isn't a Messages answer (a gateway's sign-in page, a wrong base URL), the
 run fails and says so, and the server logs `the provider's answer isn't a Messages answer` with
@@ -1798,6 +2192,11 @@ on waiting for the same thing: its agent asks again, and an action that was held
 as a new confirmation (a call's confirmation doesn't outlive the node it was held on). Its person has that notification
 already, so none is sent. A confirmation's notification from before the restart then opens a page
 that says the server restarted, with a link to the Inbox, where the confirmation held now is.
+
+Nor does a run notify again when nobody came in time, whether it stays put on an action nobody
+confirmed (`[limits] run_unanswered_s`) or its agent asks for the same thing again: a
+person who is away for hours gets one notification of it, and one when the run ends, which says that
+nobody came.
 
 **Notifications by e-mail.** A person with no browser that has notifications on (a phone without
 the app, a browser that refuses them, someone who never turned them on) gets the same news by
@@ -1878,14 +2277,21 @@ run sends (`person.messaged`: to whom, and its length). Salsa's host must reach
 `login.microsoftonline.com`, `login.botframework.com` and the Bot Framework's service URLs
 (`smba.trafficmanager.net`) over HTTPS, through the dialer, as it reaches push services; the bot's
 endpoint takes only requests the Bot Framework signed for this app id. A held confirmation's card
-says what is held (its action and command, cut at 500 characters), since a person confirms from
-it: unlike a browser notification, it goes to your organisation's Teams. The server logs `teams
+says all of what is held (its action, its command and what it runs with, what it writes), with
+what would show as nothing written out (`[U+202e]`, `[40 line breaks]`), since a person confirms
+from it. When that is over 2,000 characters the card says it is cut and has no **Confirm**: **Open
+in Salsa** shows the whole and confirms it there. A desktop act's screen is in Salsa alone. So, unlike a browser notification, it goes to your organisation's Teams. So does what the agent
+says when it asks a question, asks for a person or is done (cut at 2,000 characters), as a person
+answers from the card (**Send reply**) and can stop the run there (**Stop run**). No screenshot
+goes to a chat. To keep all of those words out of Teams, set `agent_words = false`
+([below](#keeping-the-agents-words-out-of-a-chat)). The server logs `teams
 notification sent` and `teams message sent` (or why not). `tools/harness/teams-service` is a
 stand-in of the Bot Framework for tests (`bot_framework = "http://127.0.0.1:PORT"`).
 
 **Slack and Discord.** The same bot, in Slack or Discord or both, beside Teams or instead of it:
 a person's runs' news reaches their direct messages with the bot, a held confirmation's message
-there has **Confirm** and **Decline**, and a run's `message_person` to a Salsa user goes to the
+there has **Confirm** and **Decline**, a run's question takes its reply there, **Stop run** stops
+it, and a run's `message_person` to a Salsa user goes to the
 chat they linked last (Slack's and Discord's reach Salsa's users alone; `other_recipients` is
 Teams'). Each person links their account from Preferences (**Link Slack**, **Link Discord**); a
 link, an unlink and each message are audited as Teams' are (`chat.linked`, `chat.unlinked`,
@@ -1923,6 +2329,33 @@ no one. The settings page shows both tables, their secrets never. The server log
 notification sent` and `chat message sent` (or why not), with the chat. `tools/harness/slack-service`
 and `tools/harness/discord-service` are stand-ins of each for tests (`api =
 "http://127.0.0.1:PORT"`).
+
+### Keeping the agent's words out of a chat
+
+Where your organisation doesn't want what an agent reads or writes to reach the chat's service, set
+`agent_words = false` in that chat's table (`[teams]`, `[slack]` or `[discord]`; each has its own,
+`true` by default) and restart Salsa:
+
+```toml
+[slack]
+# bot_token_file and signing_secret_file as above
+agent_words = false
+```
+
+Its messages then leave out what the agent said (its question, why it asks for a person, its
+result) and what is held (the action and its command), and say that they do. The run's task (its
+first line, the person's own words), its target and what it needs stay, as in a browser
+notification; so do **Decline**, **Stop run** and the reply field. **Confirm** doesn't: no one is
+asked to approve words the chat keeps from them, so **Open in Salsa** shows what is held and
+confirms it there. A message a run sends someone (`message_person`) is not a notification and still
+carries its words, once its person confirms it: to stop those too, deny them in the
+[policy](../homelab.md#agent-policy-and-confirmations).
+
+### Telling a program of your own
+
+A program that starts runs as a service principal can be told, by a signed request to its own
+address, when one needs a person and when one ended. You name the address, as nobody else can:
+[A program of a principal's, called back](../homelab.md#a-program-of-a-principals-called-back).
 
 ## Watching and taking over
 
@@ -2014,6 +2447,62 @@ the nodes give a silent node up), and carries on from the last batch the dead no
 SIEM may then see the batch the dead node was sending a second time, at most 256 entries, each with
 its `metadata.uid`. A node that stops cleanly hands the export over at once.
 
+### What recordings take
+
+Every session is recorded to `spool/` in the state directory, and Salsa never removes a recording:
+how long to keep them is yours to decide. What they take is what limits a small server that runs
+agents ([What agents' runs take](#what-agents-runs-take) has numbers), so give the state directory a
+disk that holds as many days as you keep. Salsa says [when it will be full](#before-the-disk-is-full).
+
+**What an agent's desktop records** is about two pictures a second while no one watches it and none
+of the agent's calls is under way, on RDP and on VNC: a video or an animation the agent isn't looking
+at then costs a fifteenth of what it would. Whoever opens the desktop to watch it gets every picture
+from then on. The agent hardly notices: on VNC each of its calls sees the screen as it is, for one
+round trip more to the desktop's server, and a tenth of a second more for an act that comes just after
+the screen changed; on RDP an `observe` that doesn't wait for the screen to settle may show it as it
+was up to half a second before. To record every picture the desktop draws, watched or not, say so in
+the config:
+
+```toml
+[recording]
+agent_rate = "full_rate"   # "paced" by default, but "full_rate" with mode = "fail_closed"
+```
+
+A person's own session is always recorded whole.
+
+**On a full disk** sessions under way go on, but what they do is no longer recorded (`recording
+write failed` in the log; a session whose recording policy is `fail_closed` freezes instead), and no
+new one opens: a run fails with `No space left on device`. Once there is room, new sessions open and
+are recorded again with no restart. To make room, move old `spool/ID.rec` files elsewhere, or remove
+them: each is then listed `missing`. With a [bucket](#recordings-in-a-bucket), `salsa recording
+uploads` says which are whole in it, and `salsa recording fetch` brings one back.
+
+**A recording that is gone fails the check of the anchors, from then on.** `salsa audit verify` still
+passes, but `salsa anchor verify` ends with exit code 1 and `recording ID is missing, but anchor N
+holds its segment K`, and so does `salsa recording verify ID`: Salsa can't tell your own clean-up
+from someone's tampering, and nothing in the audit log says who removed it. So move the files rather
+than remove them, keep a note of what you moved, when and why, and put them back in `spool/` before a
+check that has to pass.
+
+### Before the disk is full
+
+Salsa measures how fast the disk with `spool/` fills, and tells you when it will be full at that pace:
+**full within two days, or low** (less than a tenth free, and less than 20 GB), is news. It is told
+again when a quarter of the time last told is left, so at about 48, 12 and 3 hours and in the last one,
+and not in between. A disk that fills in hours is told of once there is an hour to measure.
+
+- **By e-mail**, to every admin and sysadmin with a verified email, when a mail server is set up
+  (`[smtp]`, or in the app under Admin), and in each browser where they turned notifications on. No
+  preference turns this one off.
+- **To a program of yours**, as `server.disk`, at a
+  [`[[webhook]]`](../homelab.md#a-program-of-a-principals-called-back) with `server = true`.
+- **On the [Operations page](#what-needs-you-the-operations-page)**, first of all, and in the log, once a
+  day while it lasts.
+
+The pace is the faster of two: the last hour's, taken by its slower half, so that one large copy
+doesn't count, and the last day's, so that a quiet night doesn't hide a busy day. In a cluster each node
+tells of its own disk.
+
 ### Recordings in a bucket
 
 Recordings are kept on the Salsa host, so whoever is root there could delete them. Name an
@@ -2080,15 +2569,21 @@ It holds everything Salsa keeps:
   (`instance.key`, which seals what the nodes of a cluster keep the same in the store) and the
   node key (`node.key`, this node's own, which the other nodes know it by), mode 0600 each, except
   the CA's public half, `ssh-user-ca.pub` (0644);
-- `tls/`: the self-signed certificate, when there is no `[tls]`, and `quic-secret` (0600), this
+- `tls/`: the self-signed certificate, when there is no `[tls]`; `clients/`, once there is
+  a `[tls]` or a certificate was replaced, a copy of the one Salsa serves and of those it replaced
+  lately, each with its private key (0600), for [the Salsa
+  clients that pinned them](#when-salsas-certificate-is-replaced); and `quic-secret` (0600), this
   node's own, from which its WebTransport derives its stateless-reset and token keys: an edge
   restarted in place has the same, and its WebTransport clients resume at once. A new one is made
   if it is deleted; the clients connected then wait for their idle timeout, once;
 - `spool/`: the recordings;
 - `anchors/`: the signed roots that bind the recordings and the audit log, where the SIEM
-  export has got to (`siem.json`), and the upload to `[storage]`'s bucket (`storage.json`, and
+  export has got to (`siem.json`), how fast the disk fills (`disk.json`), and the upload to `[storage]`'s bucket (`storage.json`, and
   `storage-done`, the recordings the bucket holds whole);
 - `flight/`: the flight records of sessions that failed, or that you asked for;
+- `before-update/`: a backup of the store as it was before an update last moved it, that one alone,
+  without the recordings ([Going back](#going-back)). It holds the keys, and the vault with its
+  passwords: mode 0600, in a 0700 directory. Delete it once you are sure of the update;
 - `node`: this server's name as a node of the instance, made at its first start, and
   `store-path`, where its store is when `[store] path` or `[store] url` puts it elsewhere
   (below): the file's path, or the database's URL and its password file's path (never the
@@ -2474,10 +2969,25 @@ store's schema (`salsa node list`'s `VERSION` column shows the store version eac
    first upgraded node brings the store to the new one, in one transaction, before it serves, and
    the nodes not yet upgraded run on beside it: the store takes two adjoining versions, the one it
    was at before the upgrade and the new one. Sessions, agent runs and client links go on across
-   the two, each node reaching the others' over the relay as before.
+   the two, each node reaching the others' over the relay as before. On a shared SQLite file, that
+   node first keeps a backup of the store in its own state directory's `before-update/`; on
+   Postgres it keeps none, and its log says that the store moved and how to go back: take one with
+   `pg_dump` before you begin. While the store moves, for well under a
+   second, the other nodes' writes wait for it.
 4. `salsa node undrain n2 --state-dir /var/lib/salsa`: it serves again, and its `/readyz` says
    `ok`.
 5. The next node, the same way. The CLIs of either release work on the store meanwhile.
+
+Change skills once every node is upgraded: a node not yet upgraded answers a newer page's request
+that it doesn't know with 401, which sends the page to the sign-in, and what was typed there is lost.
+
+A new node of the new release joins once one node runs it: until then, `salsa serve --join` refuses
+the older store and leaves it as it was.
+
+To go back, do the same with the older release, node by node: it still runs on the store. No dump is
+needed, and a dump goes back only with new state directories for the nodes: beside newer anchors,
+`salsa audit verify` fails for good. To keep a node's name and recordings, copy `keys/`, `node` and
+`spool/` from its old state directory into the new one before it starts, and nothing else.
 
 Finish one upgrade before you start the next: the store takes the release it was at before the
 upgrade and the new one, no older. A node of an older release refuses to start and says which
@@ -2612,6 +3122,11 @@ reads one snapshot), and one node's state directory's `keys/` and `tls/`, which 
 open what the store holds sealed. Each node's `node.key` is its own: a node that is lost joins
 again.
 
+**An update copies nothing here.** The backup that a first start on a newer release keeps in
+`before-update/` is of a SQLite store alone. A store on Postgres moves to the new schema with no copy
+of the database, the keys or anything else, and the start's log says so: take the two above before you
+update.
+
 ```sh
 pg_dump --format=custom --file salsa.dump "postgres://salsa@db.internal/salsa"
 tar -C /var/lib/salsa -czf salsa-keys.tar.gz keys tls
@@ -2653,6 +3168,38 @@ another process's long transaction on `salsa.db`, or a `salsa` command whose own
 stalled disk. What needed the store then is refused 503 `store_away` (a token request 503
 `temporarily_unavailable`), which says to try again, never 500; the audit's entries wait in their
 queue and are written when the lock is free; and the next request works.
+
+### What agents' runs take
+
+**A server of 2 CPUs and 4 GB carried 40 agent runs at once**, each a step every 5 s, on computers
+other than the server, with their recordings. Measured in December 2026 on an AWS `c7i.large` (2 vCPU
+of amd64, 3.8 GB, a 30 GB disk), with SQLite and a scripted model that took 5 s for each step; a
+model that takes longer asks less of the server ([the report](../reports/scale.md) has the rest):
+
+| Runs at once | CPU, of the whole machine | Salsa's memory | Recordings and store |
+|---|---|---|---|
+| 1 on SSH | under 1% | 70 MB | 10 to 20 MB an hour |
+| 16 on SSH | 3% | 190 MB | 0.3 GB an hour |
+| 40 on SSH | 15% | 390 MB | 0.7 GB an hour |
+| 1 on a desktop (VNC, 1280x800) | 1% | 200 MB | 0.15 GB an hour |
+| 14 on desktops | 11% | 750 MB | 2 GB an hour |
+| 20 on desktops | 16% | 1.2 GB | 3 GB an hour |
+| 40 on desktops | 32% | 1.9 GB, 0.7 GB of the machine's left | 6 GB an hour |
+
+- **The disk is what ends first:** at 40 desktop runs, a 30 GB disk is full in under five hours.
+  Size it by the last column and the days you keep ("What recordings take", above). A desktop that
+  changes more than these did (a terminal) records more. The store grew by 150 MB an hour of 30
+  runs, over a third of it the models' conversations, which are no longer kept once a run ends.
+  Its steps are kept. A store from before that update drops the old ones in the minutes after its start;
+  its file stays the size it was, and new runs fill the room.
+- **Memory** grows with the first 500 runs after a start, whose steps the server keeps at hand: by
+  260 to 360 MB for runs of about 50 steps, and little after that.
+- **Two limits come before the machine's**, and both are yours to raise: 16 runs going for each
+  person (`[limits] runs`), and the desktops this server opens at once (`[budget] desktops`, 14 on
+  this machine unless you set it). A run whose first desktop finds no place waits for one, and says
+  so.
+- **Not measured:** RDP desktops, larger screens, people watching many of them at once, and
+  desktops that play video.
 
 ### From one machine to several
 
@@ -2732,9 +3279,13 @@ sysadmin's) says first what needs you, a line each, or that nothing does, and th
   from the ACME server has come yet and browsers are shown the self-signed one.
 - **The store, from this node:** whether the node is fenced, how old its last good reading of the
   kill log is, and `[outage]`'s settings ([When the server can't read its revocations](#when-the-server-cant-read-its-revocations)).
+- **The node's disk:** what is free on the disk that holds its state directory, and when it is full
+  at today's pace. Once that is within two days, or less than a tenth of it is free, and less than
+  20 GB, the page says so first, the log says `the state directory's disk is nearly full` once a day,
+  and you are told ([Before the disk is full](#before-the-disk-is-full)).
 
-The certificate and the outage model are those of the node that answered; in a cluster, each node
-serves its own.
+The certificate, the outage model and the disk are those of the node that answered; in a cluster,
+each node has its own.
 
 ## Connections before sign-in
 
@@ -2944,6 +3495,33 @@ reaping …` with each one's name and pid, and exits 1. Each of them dies once i
 the edge is among them, it keeps the port until then, and a new `salsa serve` can't listen on it.
 What to do: look at the disk (`dmesg`, `iostat -x 1`). Start `salsa serve` again once `ps` no longer
 shows the processes it named.
+
+**One `salsa serve` runs on a state directory at a time.** A second refuses to start, says which
+directory it is and exits 1: `a salsa serve already runs on the state directory …`. Stop the first,
+or give the second a directory of its own (`--state-dir`, or a volume of its own for a container);
+nodes that share a store on Postgres each have their own. The lock goes with the process, so a
+server that was killed never keeps the next one out, and the `salsa` commands run beside the server
+as ever. On a file system without locks (some network ones) `salsa serve` says it can't tell, and
+starts.
+
+An older release started the second server too, and both wrote the anchor log. The next start then
+refuses with `anchor N: it is on line M: … it and the anchor on line N both follow anchor N-1, as
+when two servers ran on this state directory at once: the anchor log is damaged`. That is what two
+servers leave, but it proves nothing about who wrote the file: anyone who can write it can make it
+look so. So first see that it fits: two servers ran then (the service's log, `docker ps -a`), and
+if you have a witness, that its copy holds the anchors up to N-1. Then, with no `salsa serve`
+running:
+
+```sh
+cd /var/lib/salsa/anchors
+mv anchors.jsonl anchors.jsonl.two-servers   # keep it: it is the evidence up to anchor N-1
+```
+
+and start `salsa serve`. It begins a new anchor log, whose first anchors hold every recording still
+in the spool and the audit log's head as they are now. What that log can't show is that they were
+the same before it began: keep the old one for that. A witness that has the old anchors reports two
+different anchors with the same number from then on, so give a file witness a new path; and
+recordings uploaded to a bucket need a new `prefix` (`uploads` says so).
 
 **A start after a crash needs no clean-up by hand**, after any of these or a power loss. Started
 again on the same state directory, `salsa serve`:

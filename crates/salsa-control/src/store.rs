@@ -360,6 +360,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     migration!("two_versions"),
     migration!("people_pages"),
     migration!("client_updates"),
+    migration!("rdp_desks"),
+    migration!("skill_versions"),
+    migration!("run_keys"),
+    migration!("runs_ended"),
 ];
 
 /// The version that the migration `name` (`migration!("NAME")` in [`MIGRATIONS`]) brings a store
@@ -423,6 +427,23 @@ fn takes_from(at: i64) -> i64 {
     takes_from_after(
         at,
         (1..).zip(MIGRATIONS).map(|(to, sql)| breaks_below(to, sql)),
+    )
+}
+
+/// What [`Store::moved`] says of the store `name`, moved from version `at` to this schema, which
+/// takes the salsa of the versions from `from` on.
+fn moved_words(name: &str, at: i64, from: i64) -> String {
+    let back = if from <= at {
+        format!("the salsa of version {at} still runs on it, so to go back, run that one again")
+    } else {
+        format!(
+            "the salsa of version {at} no longer runs on it, so to go back, restore the dump \
+             taken before"
+        )
+    };
+    format!(
+        "{name} moved from schema version {at} to {SCHEMA_VERSION}. Salsa keeps no copy of a store \
+         on Postgres: {back} (the operator's guide, \"Going back\")"
     )
 }
 
@@ -1350,6 +1371,8 @@ pub struct Store {
     pub(crate) name: String,
     /// Who the CLIs' changes through this connection are audited as.
     pub(crate) actor: Option<String>,
+    /// What [`Store::moved`] says.
+    moved: Option<String>,
     /// The node whose connection this is: the rows it writes that are one node's
     /// own (an open session, a run, a sandbox target) say so. `None` for the CLIs'.
     pub(crate) node: Option<String>,
@@ -1600,6 +1623,7 @@ impl Store {
             conn,
             name: path.display().to_string(),
             actor: None,
+            moved: None,
             node: node.map(str::to_owned),
         };
         store.migrate_sqlite()?;
@@ -1635,6 +1659,32 @@ impl Store {
         Self::open_file_read_only(&store_file(state_dir)?)
     }
 
+    /// Opens `state_dir`'s store to read it, whatever salsa made it, and moves nothing: `None` when
+    /// there is none. A SQLite store at an older schema is copied into memory, and the copy brought
+    /// to this schema (so nothing of it is ever on a disk); one at this schema, or a newer one that
+    /// takes this salsa, is read as it is. An older one on Postgres is refused.
+    pub fn open_to_read(state_dir: &Path) -> Result<Option<Self>> {
+        if let Some((file, _)) = older_file(state_dir)? {
+            return Self::copy_to_read(&file).map(Some);
+        }
+        Self::open_read_only(state_dir)
+    }
+
+    /// The SQLite store at `file`, which an older salsa made, as a copy in memory at this schema:
+    /// what is written to it is gone with it.
+    pub fn copy_to_read(file: &Path) -> Result<Self> {
+        let conn = Connection::copy_in_memory(file, BUSY_TIMEOUT)
+            .with_context(|| format!("reading {}", file.display()))?;
+        migrate_from(&conn, version(&conn)?)?;
+        Ok(Self {
+            conn,
+            name: file.display().to_string(),
+            actor: None,
+            moved: None,
+            node: None,
+        })
+    }
+
     /// Opens the SQLite store at `path` read-only, as [`Self::open_read_only`] opens a state
     /// directory's: `None` when it doesn't exist.
     pub fn open_file_read_only(path: &Path) -> Result<Option<Self>> {
@@ -1648,6 +1698,7 @@ impl Store {
             conn,
             name: path.display().to_string(),
             actor: None,
+            moved: None,
             node: None,
         };
         match store.version()? {
@@ -1698,6 +1749,7 @@ impl Store {
             conn,
             name,
             actor: None,
+            moved: None,
             node: node.map(str::to_owned),
         };
         store.migrate_postgres(schema)?;
@@ -1717,6 +1769,7 @@ impl Store {
             conn,
             name,
             actor: None,
+            moved: None,
             node: None,
         };
         match store.version()? {
@@ -1724,6 +1777,12 @@ impl Store {
             _ if runs_on(&store.conn, &store.name)? => Ok(Some(store)),
             v => Err(newer(&store.name, v, v)),
         }
+    }
+
+    /// What to tell the person when opening this store moved it to this schema on Postgres, which
+    /// keeps no copy of it.
+    pub fn moved(&self) -> Option<&str> {
+        self.moved.as_deref()
     }
 
     /// Audits the changes made through this connection as `actor` (the CLIs: `cli:UID`):
@@ -1764,12 +1823,7 @@ impl Store {
         let version = version(&tx)?;
         let from = takes_from(version);
         refuse_under_older_nodes(&tx, &self.name, version, from, self.node.as_deref())?;
-        for (to, schema) in (version + 1..).zip(&MIGRATIONS[version as usize..]) {
-            tx.execute_batch(schema).context(migrating(to))?;
-            // A migration's version is its place in the list: none writes its own.
-            tx.execute_batch(&format!("PRAGMA user_version = {to}"))
-                .context(migrating(to))?;
-        }
+        migrate_from(&tx, version)?;
         set_takes_from(&tx, from)?;
         tx.commit()?;
         Ok(())
@@ -1796,8 +1850,24 @@ impl Store {
         refuse_under_older_nodes(&tx, &self.name, at, takes_from(at), self.node.as_deref())?;
         migrate_postgres(&tx, &self.name)?;
         tx.commit()?;
+        if at != 0 {
+            let moved = moved_words(&self.name, at, takes_from(at));
+            tracing::info!("{moved}");
+            self.moved = Some(moved);
+        }
         Ok(())
     }
+}
+
+/// Applies to the SQLite database `conn` is to, at `version`, each migration after it.
+fn migrate_from(conn: &Connection, version: i64) -> Result<()> {
+    for (to, schema) in (version + 1..).zip(&MIGRATIONS[version as usize..]) {
+        conn.execute_batch(schema).context(migrating(to))?;
+        // A migration's version is its place in the list: none writes its own.
+        conn.execute_batch(&format!("PRAGMA user_version = {to}"))
+            .context(migrating(to))?;
+    }
+    Ok(())
 }
 
 /// Brings the Postgres schema that `conn` (a transaction holding the writer lock) is on, empty or
@@ -1833,13 +1903,16 @@ fn migrate_postgres(conn: &Connection, name: &str) -> Result<()> {
     set_takes_from(conn, from)
 }
 
-/// What [`snapshot`] wrote: the store's schema version and its audit log's head, as the copy has
-/// them.
+/// What a copy of a store holds ([`snapshot`]'s, or [`Held`]'s): its schema version and its audit
+/// log's head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub version: i64,
     pub audit_head: (u64, crate::audit::Hash),
 }
+
+/// The version that brought the audit log ([`SCHEMA_V6`]).
+const AUDITED: i64 = 6;
 
 /// Writes a consistent copy of the SQLite store at `from` to the new file `to`:
 /// SQLite's `VACUUM INTO`, which reads the store in one read
@@ -1866,10 +1939,106 @@ pub fn snapshot(from: &Path, to: &Path) -> Result<Snapshot> {
     drop(conn);
     let copy = Connection::open_sqlite(to, Mode::ReadOnly, BUSY_TIMEOUT)
         .with_context(|| format!("opening {}", to.display()))?;
+    holds(&copy)
+}
+
+/// What the store `conn` is to holds.
+fn holds(conn: &Connection) -> Result<Snapshot> {
+    let version = version(conn)?;
     Ok(Snapshot {
-        version: version(&copy)?,
-        audit_head: crate::audit::head(&copy)?,
+        version,
+        // None from before the audit log.
+        audit_head: if version < AUDITED {
+            (0, crate::audit::ZERO)
+        } else {
+            crate::audit::head(conn)?
+        },
     })
+}
+
+/// A SQLite store held still: until this is dropped its file is the whole store, and no byte of it
+/// changes, so a plain read of [`Self::file`] is a copy of it.
+pub struct Held {
+    // Before `file`: closing any of this process's descriptors of a SQLite file drops the locks its
+    // connections hold on it (POSIX's rule), so the connection goes first.
+    _conn: Connection,
+    pub file: std::fs::File,
+    pub snapshot: Snapshot,
+}
+
+/// How long [`hold`] waits for others to close the store.
+const HOLD_WAIT: Duration = Duration::from_secs(1);
+
+/// Holds the SQLite store at `path` still, when nobody else has it open: it is locked for this
+/// connection alone, then what its write-ahead log has is moved into the file and synced, and the
+/// log emptied. `None` when another connection has it open, a node or a command: that one's writes
+/// would wait for as long as this holds it, so [`snapshot`] copies such a store.
+pub fn hold(path: &Path) -> Result<Option<Held>> {
+    let locking = || format!("locking {}", path.display());
+    let conn = Connection::open_sqlite(path, Mode::ReadWrite, HOLD_WAIT)
+        .with_context(|| format!("opening {}", path.display()))?;
+    // Before the file is first read: every connection to a store in WAL mode holds a shared lock on
+    // it while it is open, and with this pragma SQLite asks for the exclusive one, and keeps it.
+    conn.query_row("PRAGMA locking_mode = EXCLUSIVE", [], |_| Ok(()))
+        .with_context(locking)?;
+    match conn.execute_batch("BEGIN EXCLUSIVE; COMMIT") {
+        Err(e) if e.kind() == ErrorKind::Busy => return Ok(None),
+        locked => locked.with_context(locking)?,
+    }
+    // (busy, …): 0 once the log is in the file and empty.
+    let busy: i64 = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .with_context(|| format!("emptying the write-ahead log of {}", path.display()))?;
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    let left = match std::fs::metadata(&log) {
+        Ok(meta) => meta.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e).context("reading the write-ahead log's size"),
+    };
+    if busy != 0 || left != 0 {
+        return Ok(None);
+    }
+    let snapshot = holds(&conn)?;
+    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(Some(Held {
+        _conn: conn,
+        file,
+        snapshot,
+    }))
+}
+
+/// The SQLite store of `state_dir` that an older salsa made, and its schema version: opened to
+/// write, it moves to [`SCHEMA_VERSION`]. `None` for one at that schema or a newer one, one with no
+/// schema yet, none, and one on Postgres.
+pub fn older_file(state_dir: &Path) -> Result<Option<(std::path::PathBuf, i64)>> {
+    let location = store_location(state_dir)?;
+    let Location::File(file) = &location else {
+        return Ok(None);
+    };
+    Ok(older_at(&location)?.map(|version| (file.clone(), version)))
+}
+
+/// The schema version of the store at `location` when an older salsa made it: opened to write, it
+/// moves to [`SCHEMA_VERSION`]. `None` for one at that schema or a newer one, one with no schema
+/// yet, and none.
+pub fn older_at(location: &Location) -> Result<Option<i64>> {
+    let version = match location {
+        Location::File(file) if !file.is_file() => return Ok(None),
+        Location::File(file) => file_version(file)?,
+        Location::Postgres(pg) => version(
+            &Connection::open_postgres(
+                &pg.url,
+                pg.password.as_deref(),
+                pg.ca.as_ref(),
+                None,
+                true,
+                BUSY_TIMEOUT,
+            )
+            .with_context(|| format!("opening {}", location.label()))?,
+        )?,
+    };
+    Ok((1..SCHEMA_VERSION).contains(&version).then_some(version))
 }
 
 /// The schema version of the SQLite store at `path`, read-only and at any version: 0 with no
@@ -2047,7 +2216,12 @@ fn migrating(to: i64) -> String {
 const MOVED: &str = ": a newer salsa moved it, and this one can't run on it. Run a salsa the store \
                      takes: on a cluster, the release the other nodes run (the operator's guide, \
                      \"Upgrading a cluster\"); on one server, that salsa again, or restore the \
-                     backup taken before the update (\"Going back\")";
+                     backup taken before the update (\"Going back\"): before-update/ in the state directory \
+                     holds the one Salsa kept";
+
+/// What a reading says of a store that an older salsa made, which it moves nothing of.
+const OLDER: &str = ": an older salsa made it, and reading it doesn't move it. salsa serve of this \
+                     version does, as it starts; until then, read it with the salsa that runs on it";
 
 /// The refusal of a database with a schema version this build doesn't know. One a newer salsa
 /// moved (an update gone back from), which takes the salsa of schema versions `from` to `version`
@@ -2055,7 +2229,7 @@ const MOVED: &str = ": a newer salsa moved it, and this one can't run on it. Run
 fn newer(store: &str, version: i64, from: i64) -> anyhow::Error {
     if version <= SCHEMA_VERSION {
         return anyhow::anyhow!(
-            "{store} has schema version {version}; this salsa knows {SCHEMA_VERSION}"
+            "{store} has schema version {version}; this salsa knows {SCHEMA_VERSION}{OLDER}"
         );
     }
     anyhow::anyhow!(
@@ -2159,6 +2333,7 @@ mod tests {
         "provider_roles",
         "providers",
         "push_subscriptions",
+        "rdp_desks",
         "rdp_legacy",
         "rdp_readiness",
         "recent_targets",
@@ -2168,6 +2343,7 @@ mod tests {
         "role_grants",
         "run_events",
         "run_heads",
+        "run_keys",
         "runs",
         "sandbox_nodes",
         "service_principals",
@@ -2175,6 +2351,7 @@ mod tests {
         "siem_cursor",
         "signing_keys",
         "skill_roles",
+        "skill_versions",
         "skills",
         "speech",
         "spent_once",
@@ -2263,11 +2440,83 @@ mod tests {
         drop(store);
         let store = Store::open(&lowered).unwrap();
         assert_eq!(store.version().unwrap(), SCHEMA_VERSION);
+        // On Postgres, which keeps no copy, the move is said, once; a new store's making isn't.
+        let was = format!(
+            "moved from schema version {} to",
+            version_of("recordings") - 1
+        );
+        assert_eq!(
+            store.moved().is_some_and(|m| m.contains(&was)),
+            store.backend() == Backend::Postgres,
+            "{:?}",
+            store.moved()
+        );
+        assert_eq!(Store::open(&lowered).unwrap().moved(), None);
+        assert_eq!(Store::open(&dir.path().join("new")).unwrap().moved(), None);
         let rows: i64 = store
             .conn
             .query_row("SELECT count(*) FROM recordings", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    /// A move on Postgres names the way back: the older salsa, or the dump when that one can't run.
+    #[test]
+    fn a_move_on_postgres_says_how_to_go_back() {
+        let stays = moved_words("the store", 68, 68);
+        assert!(
+            stays.contains("the salsa of version 68 still runs on it"),
+            "{stays}"
+        );
+        let gone = moved_words("the store", 68, 69);
+        assert!(gone.contains("restore the dump taken before"), "{gone}");
+    }
+
+    /// A store an older salsa made is read as this schema has it, a server's committed writes in it
+    /// and the one under way not, and is left at its version, byte for byte; one at this schema is
+    /// read where it is.
+    #[test]
+    fn a_store_an_older_salsa_made_is_read_and_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(DB_FILE);
+        let old = version_of("rdp_desks") - 1;
+        let server = Connection::open(&file).unwrap();
+        sqlite_at(&server, old);
+        server
+            .execute_batch(
+                "PRAGMA journal_mode = WAL; \
+                 INSERT INTO role_grants (email, role, created_at) VALUES ('a@example.com', 'ops', 1); \
+                 BEGIN IMMEDIATE; \
+                 INSERT INTO role_grants (email, role, created_at) VALUES ('b@example.com', 'ops', 1);",
+            )
+            .unwrap();
+        let bytes = || {
+            let wal = std::fs::read(dir.path().join("salsa.db-wal")).unwrap();
+            (std::fs::read(&file).unwrap(), wal)
+        };
+        let before = bytes();
+        assert_eq!(older_file(dir.path()).unwrap(), Some((file.clone(), old)));
+        let read = Store::open_to_read(dir.path()).unwrap().unwrap();
+        assert_eq!(read.version().unwrap(), SCHEMA_VERSION);
+        let grants = read.list_grants().unwrap();
+        assert_eq!(grants.len(), 1, "{grants:?}");
+        assert!(bytes() == before, "reading it changed the store");
+        server.execute_batch("COMMIT").unwrap();
+        assert_eq!(file_version(&file).unwrap(), old);
+
+        // At this schema: read where it is, so a later write shows.
+        drop(Store::open_file(&file).unwrap());
+        assert_eq!(older_file(dir.path()).unwrap(), None);
+        let read = Store::open_to_read(dir.path()).unwrap().unwrap();
+        server
+            .execute_batch("DELETE FROM role_grants WHERE email = 'a@example.com'")
+            .unwrap();
+        assert_eq!(read.list_grants().unwrap().len(), 1);
+        assert!(
+            Store::open_to_read(&dir.path().join("none"))
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// A store an upgrade moves takes the salsa of the version it was
@@ -2418,6 +2667,8 @@ mod tests {
                 "recordings_target",
                 "role_grants_role",
                 "role_grants_role_email",
+                "run_keys_run",
+                "runs_ended",
                 "runs_owner",
                 "runs_state",
                 "target_group_members_path",
@@ -2678,7 +2929,7 @@ mod tests {
         assert_eq!(
             format!("{:#}", Store::open_sqlite_read_only(&v1).unwrap_err()),
             format!(
-                "{} has schema version 1; this salsa knows {SCHEMA_VERSION}",
+                "{} has schema version 1; this salsa knows {SCHEMA_VERSION}{OLDER}",
                 v1.join(DB_FILE).display()
             )
         );
@@ -3527,7 +3778,7 @@ mod tests {
         assert_eq!(
             format!("{:#}", Store::open_sqlite_read_only(&v10).unwrap_err()),
             format!(
-                "{} has schema version 10; this salsa knows {SCHEMA_VERSION}",
+                "{} has schema version 10; this salsa knows {SCHEMA_VERSION}{OLDER}",
                 v10.join(DB_FILE).display()
             )
         );
@@ -3605,7 +3856,7 @@ mod tests {
         assert_eq!(
             format!("{:#}", Store::open_sqlite_read_only(&v14).unwrap_err()),
             format!(
-                "{} has schema version 14; this salsa knows {SCHEMA_VERSION}",
+                "{} has schema version 14; this salsa knows {SCHEMA_VERSION}{OLDER}",
                 v14.join(DB_FILE).display()
             )
         );
@@ -3682,7 +3933,7 @@ mod tests {
         assert_eq!(
             format!("{:#}", Store::open_sqlite_read_only(&v15).unwrap_err()),
             format!(
-                "{} has schema version 15; this salsa knows {SCHEMA_VERSION}",
+                "{} has schema version 15; this salsa knows {SCHEMA_VERSION}{OLDER}",
                 v15.join(DB_FILE).display()
             )
         );

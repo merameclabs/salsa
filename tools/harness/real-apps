@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Two real, self-hosted web applications for an agent to work across: Forgejo (issues) and Vikunja (tasks).
+
+    real-apps --dir DIR [--forgejo BIN] [--vikunja BIN] [--json] [--parent PID]
+
+The other stand-ins are plain pages of ours; these two are other people's front ends, with their own
+editors, menus, pop-ups and saves, so what a walk finds on them isn't what we built the pages for.
+Neither is a part of Salsa or of its dev shell: `nix build --no-link --print-out-paths
+nixpkgs#forgejo nixpkgs#vikunja` gives both (some 250 MB), and --forgejo and --vikunja name the
+binaries (else they are looked for on PATH).
+
+Each is one process on a free loopback port, on SQLite in DIR, with mail, sign-up and every
+outside service off. Seeded: alice and bob (passwords made here, in the line below), Forgejo's
+`shop` organisation with a repository and a `bug` label for each of ledger, payments and billing,
+and Vikunja's projects Releases and Support, which both people share, Support with its reports.
+
+The first line on stdout says {"url", "forgejo", "vikunja", "users": {name: password}, "tokens":
+{"forgejo", "vikunja"}}: `url` is Forgejo's. Everything they hold is read with their own APIs
+under those tokens (alice's). SIGTERM or Ctrl-C, or --parent's end, stops both; DIR is the caller's
+to remove.
+"""
+
+import argparse
+import base64
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+PRODUCTS = ("ledger", "payments", "billing")
+# Support's reports: the product is in the words, as a person writes them.
+REPORTS = (
+    ("CSV export stops at 1,000 rows", "Dana from the finance team exports the year's entries in ledger and gets the first 1,000 rows only. No message. Seen with ledger 2.3.0, every time."),
+    ("Partial refund is one cent short", "Omar at the help desk refunds 33.33 of a 99.99 order in payments and the customer gets 33.32. Seen with payments 4.1.7, for amounts that end in 3."),
+    ("Invoice PDF has no page numbers", "Lena in billing prints invoices of three pages and more, and the pages have no numbers since billing 1.9.2."),
+)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def call(method, url, body=None, auth=None):
+    headers = {"accept": "application/json"}
+    if auth:
+        headers["authorization"] = auth
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["content-type"] = "application/json"
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=20) as r:
+            text = r.read()
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"real-apps: {method} {url}: {e.code} {e.read()[:400]!r}") from e
+    return json.loads(text) if text else None
+
+
+def up(url, child, name, log):
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        if child.poll() is not None:
+            break
+        try:
+            with urllib.request.urlopen(url, timeout=2):
+                return
+        except (urllib.error.URLError, OSError):
+            time.sleep(0.1)
+    with open(log, encoding="utf-8", errors="replace") as f:
+        raise SystemExit(f"real-apps: {name} didn't come up: {f.read()[-2000:]}")
+
+
+def quiet_env(home):
+    """None of the person's environment: these programs read HOME and their own variables."""
+    return {"PATH": os.environ["PATH"], "HOME": home, "USER": "real-apps", "TZ": "UTC"}
+
+
+def forgejo(binary, base, users, children):
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    work = os.path.join(base, "forgejo")
+    os.makedirs(work)
+    ini = os.path.join(work, "app.ini")
+    with open(ini, "w", encoding="utf-8") as f:
+        f.write(f"""APP_NAME = Forge
+RUN_MODE = prod
+WORK_PATH = {work}
+[server]
+HTTP_ADDR = 127.0.0.1
+HTTP_PORT = {port}
+ROOT_URL = {url}/
+OFFLINE_MODE = true
+DISABLE_SSH = true
+LFS_START_SERVER = false
+[database]
+DB_TYPE = sqlite3
+PATH = {work}/forgejo.db
+[security]
+INSTALL_LOCK = true
+[service]
+DISABLE_REGISTRATION = true
+[session]
+PROVIDER = db
+[log]
+LEVEL = Warn
+[actions]
+ENABLED = false
+[cron]
+ENABLED = false
+[indexer]
+ISSUE_INDEXER_TYPE = db
+""")
+    env = quiet_env(work)
+    log = os.path.join(base, "forgejo.log")
+
+    def cli(*args):
+        subprocess.run([binary, "--config", ini, *args], check=True, env=env, cwd=work, stdout=subprocess.DEVNULL)
+
+    cli("migrate")
+    for name, password in users.items():
+        flags = ["--admin"] if name == "alice" else []
+        cli("admin", "user", "create", "--username", name, "--password", password,
+            "--email", f"{name}@example.com", "--must-change-password=false", *flags)
+    with open(log, "w", encoding="utf-8") as f:
+        child = subprocess.Popen([binary, "--config", ini, "web"], env=env, cwd=work, stdout=f, stderr=f)
+    children.append(child)
+    up(f"{url}/api/healthz", child, "Forgejo", log)
+    basic = "Basic " + base64.b64encode(f"alice:{users['alice']}".encode()).decode()
+    token = call("POST", f"{url}/api/v1/users/alice/tokens", {"name": "state", "scopes": ["all"]}, basic)["sha1"]
+    auth = f"token {token}"
+    call("POST", f"{url}/api/v1/orgs", {"username": "shop", "visibility": "private"}, auth)
+    for product in PRODUCTS:
+        call("POST", f"{url}/api/v1/orgs/shop/repos", {"name": product, "auto_init": True, "private": True}, auth)
+        call("PUT", f"{url}/api/v1/repos/shop/{product}/collaborators/bob", {"permission": "write"}, auth)
+        for name, colour in (("bug", "#d73a4a"), ("question", "#8250df")):
+            call("POST", f"{url}/api/v1/repos/shop/{product}/labels", {"name": name, "color": colour}, auth)
+    return url, token
+
+
+def vikunja(binary, base, users, children):
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    work = os.path.join(base, "vikunja")
+    os.makedirs(os.path.join(work, "files"))
+    env = quiet_env(work) | {
+        "VIKUNJA_SERVICE_ROOTPATH": work,
+        "VIKUNJA_SERVICE_INTERFACE": f"127.0.0.1:{port}",
+        "VIKUNJA_SERVICE_PUBLICURL": f"{url}/",
+        "VIKUNJA_SERVICE_SECRET": secrets.token_hex(32),
+        "VIKUNJA_SERVICE_JWTSECRET": secrets.token_hex(32),
+        "VIKUNJA_SERVICE_ENABLEREGISTRATION": "false",
+        "VIKUNJA_SERVICE_JWTTTLSHORT": "86400",
+        "VIKUNJA_DATABASE_TYPE": "sqlite",
+        "VIKUNJA_DATABASE_PATH": os.path.join(work, "vikunja.db"),
+        "VIKUNJA_FILES_BASEPATH": os.path.join(work, "files"),
+        "VIKUNJA_MAILER_ENABLED": "false",
+        "VIKUNJA_LOG_PATH": work,
+    }
+    log = os.path.join(base, "vikunja.log")
+    for name, password in users.items():
+        with open(log, "a", encoding="utf-8") as f:
+            subprocess.run([binary, "user", "create", "-u", name, "-e", f"{name}@example.com", "-p", password],
+                           check=True, env=env, cwd=work, stdout=f, stderr=f)
+    with open(log, "a", encoding="utf-8") as f:
+        child = subprocess.Popen([binary, "web"], env=env, cwd=work, stdout=f, stderr=f)
+    children.append(child)
+    up(f"{url}/api/v1/info", child, "Vikunja", log)
+    token = call("POST", f"{url}/api/v1/login", {"username": "alice", "password": users["alice"], "long_token": True})["token"]
+    auth = f"Bearer {token}"
+    for title in ("Releases", "Support"):
+        project = call("PUT", f"{url}/api/v1/projects", {"title": title}, auth)
+        call("PUT", f"{url}/api/v1/projects/{project['id']}/users", {"username": "bob", "permission": 1}, auth)
+        if title == "Support":
+            for name, words in REPORTS:
+                call("PUT", f"{url}/api/v1/projects/{project['id']}/tasks", {"title": name, "description": f"<p>{words}</p>"}, auth)
+    return url, token
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--dir", required=True)
+    p.add_argument("--forgejo", default=shutil.which("forgejo"))
+    p.add_argument("--vikunja", default=shutil.which("vikunja"))
+    p.add_argument("--json", action="store_true", help="the first line as JSON (the only form)")
+    p.add_argument("--parent", type=int, help="stop when this process ends")
+    args = p.parse_args()
+    for name in ("forgejo", "vikunja"):
+        if not getattr(args, name):
+            p.error(f"no {name}: --{name} BIN (nix build --no-link --print-out-paths nixpkgs#{name})")
+    base = os.path.abspath(args.dir)
+    os.makedirs(base, exist_ok=True)
+    users = {name: f"{name}-{secrets.token_hex(6)}" for name in ("alice", "bob")}
+    children = []
+
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        forge, forge_token = forgejo(args.forgejo, base, users, children)
+        tasks, tasks_token = vikunja(args.vikunja, base, users, children)
+        print(json.dumps({"url": forge, "forgejo": forge, "vikunja": tasks, "users": users,
+                          "tokens": {"forgejo": forge_token, "vikunja": tasks_token}}), flush=True)
+        while all(c.poll() is None for c in children):
+            if args.parent and not os.path.exists(f"/proc/{args.parent}"):
+                break
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for c in children:
+            c.terminate()
+        for c in children:
+            try:
+                c.wait(10)
+            except subprocess.TimeoutExpired:
+                c.kill()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -12,6 +12,9 @@
 //!   its time changed). A build whose signature holds is offered at once; one whose signature
 //!   doesn't ([`settled`]) only once it read the same a [`ROLLOUT_EVERY`] before, so that a build
 //!   copied in after its `.sig` (or before it), or still being copied, isn't offered in between.
+//! - **The builds that came with this salsa** have no `.sig`: the keys process, which read them at
+//!   its start, signs those alone ([`sign_shipped`]), and the public key is kept in the store as
+//!   `salsa target updates sign` keeps it.
 //! - **The rollout** ([`Rollout`]), which each node works out again each [`ROLLOUT_EVERY`] from
 //!   the admin's choice and what the fleet's clients said: one store call for the node, whatever
 //!   its links. Off offers nothing. On, or a share, offers a system's build first to
@@ -288,6 +291,36 @@ fn settled(
         .collect()
 }
 
+/// Signs each of `found` that has no signature and came with this salsa, by the keys process, which
+/// refuses any other; `signed` keeps what it signed, by file and SHA-256. A signature beside a build
+/// is the admin's own and is left as it is, whether or not it holds. The key they are signed with,
+/// when there is one.
+async fn sign_shipped(
+    state: &AppState,
+    found: &mut [Build],
+    signed: &mut HashMap<(String, String), (String, String)>,
+) -> Option<String> {
+    let mut with = None;
+    for build in found.iter_mut().filter(|b| b.signature.is_none()) {
+        let id = (build.file.clone(), build.sha256.clone());
+        if !signed.contains_key(&id) {
+            match state.keys.sign_client_build(&id.0, &id.1).await {
+                Ok(answer) => {
+                    signed.insert(id.clone(), answer);
+                }
+                Err(why) => {
+                    tracing::debug!(file = build.file, why, "a client build stays unsigned");
+                }
+            }
+        }
+        if let Some((key, signature)) = signed.get(&id) {
+            build.signature = Some(signature.clone());
+            with = Some(key.clone());
+        }
+    }
+    with
+}
+
 /// The node's rollout, which each link watches.
 pub(crate) struct Updates {
     rollout: tokio::sync::watch::Sender<Arc<Rollout>>,
@@ -339,13 +372,15 @@ impl Updates {
 pub(crate) async fn run(state: AppState) {
     let mut tick = tokio::time::interval(ROLLOUT_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut signed = HashMap::new();
+    let mut key_kept = None;
     loop {
         tokio::select! {
             () = state.shutdown.cancelled() => return,
             _ = tick.tick() => {}
         }
         let updates = &state.salsa_clients.updates;
-        let found = match &state.config.targets.client_downloads {
+        let mut found = match &state.config.targets.client_downloads {
             Some(dir) => {
                 let files = crate::salsa_client::downloads(&state.config.targets);
                 let dir = dir.clone();
@@ -361,9 +396,16 @@ pub(crate) async fn run(state: AppState) {
             }
             None => Vec::new(),
         };
+        let signed_with = sign_shipped(&state, &mut found, &mut signed).await;
+        // Written once: it is the instance's, and doesn't change.
+        let to_keep = signed_with.filter(|k| key_kept.as_ref() != Some(k));
+        let keeping = to_keep.clone();
         let read = state
             .db
-            .run(|s| {
+            .run(move |s| {
+                if let Some(key) = to_keep {
+                    s.client_build_key_set(&key)?;
+                }
                 let updates = s.client_updates()?;
                 let fleet = if updates.mode == Mode::Off {
                     Vec::new()
@@ -375,6 +417,7 @@ pub(crate) async fn run(state: AppState) {
             .await;
         match read {
             Ok((choice, fleet)) => {
+                key_kept = keeping.or(key_kept);
                 let found = settled(
                     found,
                     choice.build_key.as_deref(),

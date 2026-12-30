@@ -93,7 +93,7 @@ ul.cards, ol.cards { display: grid; gap: var(--salsa-space-3, 0.75rem); margin: 
   border: 1px solid var(--_line); border-radius: var(--salsa-radius, 0.375rem);
   background: var(--salsa-color-surface, #ffffff); overflow-wrap: anywhere;
 }
-.card p { margin: 0; }
+.card p { margin: 0; white-space: pre-wrap; }
 .pill { display: inline-flex; align-items: center; gap: var(--salsa-space-2, 0.5rem); padding: 0.125rem var(--salsa-space-2, 0.5rem); border-radius: 999px;
   background: var(--_sunken); color: var(--salsa-color-text-muted, #52525b); font-size: 0.8125rem; font-weight: 500; line-height: 1.25; }
 .pill::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; }
@@ -174,31 +174,27 @@ export function arrange(parent: Element | ShadowRoot, nodes: ReadonlyArray<Eleme
 /** Which of `order`'s places (the places nodes are wanted at, in the order they are in) can stay
  * where they are: a longest increasing run of them, which has `pin` in it when `pin` isn't -1. */
 export function staying(order: readonly number[], pin: number): number[] {
-  if (pin < 0 || pin >= order.length) return longestIncreasing(order, order.map((_, k) => k));
-  const at = order[pin]!;
-  const before = order.map((_, k) => k).filter((k) => k < pin && order[k]! < at);
-  const after = order.map((_, k) => k).filter((k) => k > pin && order[k]! > at);
-  return [...longestIncreasing(order, before), pin, ...longestIncreasing(order, after)];
-}
-
-/** A longest run of `ks` (indexes into `order`, ascending) whose `order` values increase. */
-function longestIncreasing(order: readonly number[], ks: readonly number[]): number[] {
-  const tails: number[] = []; // tails[l]: the position in ks ending the best run of length l + 1
-  const prev: number[] = [];
-  ks.forEach((k, j) => {
-    let lo = 0;
-    let hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (order[ks[tails[mid]!]!]! < order[k]!) lo = mid + 1;
-      else hi = mid;
+  const pinned = order[pin];
+  // The longest run that ends at each place, as its last place, its length and the run before it.
+  type Run = { k: number; length: number; before: Run | null };
+  const runs: Run[] = [];
+  let longest: Run | null = null;
+  order.forEach((at, k) => {
+    // On the pin's other side: it would have the pin move.
+    if (pinned !== undefined && k !== pin && k < pin !== at < pinned) return;
+    let before: Run | null = null;
+    // Nodes in their order already find the longest at once.
+    for (let j = runs.length - 1; j >= 0 && before !== longest; j -= 1) {
+      const run = runs[j]!;
+      if (order[run.k]! < at && run.length > (before?.length ?? 0)) before = run;
     }
-    prev[j] = lo > 0 ? tails[lo - 1]! : -1;
-    tails[lo] = j;
+    const run: Run = { k, length: (before?.length ?? 0) + 1, before };
+    runs.push(run);
+    if (run.length > (longest?.length ?? 0)) longest = run;
   });
-  const run: number[] = [];
-  for (let j = tails.at(-1) ?? -1; j >= 0; j = prev[j]!) run.push(ks[j]!);
-  return run.reverse();
+  const stay: number[] = [];
+  for (let run = longest as Run | null; run !== null; run = run.before) stay.unshift(run.k);
+  return stay;
 }
 
 /**

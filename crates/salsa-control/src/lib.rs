@@ -35,6 +35,7 @@ pub mod keyring;
 pub mod kills;
 pub mod leases;
 pub mod mail;
+pub mod needs;
 pub mod nodes;
 pub mod oauth;
 pub mod oidc;

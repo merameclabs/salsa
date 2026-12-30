@@ -1,21 +1,40 @@
 # salsa-sdk: Salsa from Python
 
-`salsa-sdk` (module `salsa_sdk`) lets your own Python code use a Salsa server as an agent: run
-jobs and read and write files over Salsa's REST API, call its MCP tools, and drive a desktop with
-a vendor's computer-use model (Anthropic's, OpenAI's or Google's) while the person who directs the
+`salsa-sdk` (module `salsa_sdk`) lets your own Python code give a task to an agent that a Salsa
+server runs, answer it, and collect its result:
+
+```python
+from salsa_sdk import Salsa
+
+with Salsa() as salsa:
+    run = salsa.start_run("Which version of Firefox is installed here?", target="desk-1")
+    print(run.result(on_question=input))
+```
+
+It also lets your code be the agent: run jobs and read and write files over Salsa's REST API, call
+its MCP tools, and drive a desktop with a vendor's computer-use model (Anthropic's, OpenAI's or Google's) while the person who directs the
 agent watches it in Salsa's page, confirms what the model flags, and can pause it, take over and
 hand it back.
 
 ## Install
 
-From the repository (it isn't on PyPI), with the extra for the vendor you use:
+Each of Salsa's releases has it, as a wheel. Install it in a virtual environment (`python3 -m venv
+.venv`, then `. .venv/bin/activate`), with the extra for the vendor you use, if any:
 
 ```sh
-pip install "./sdk/python"               # REST, MCP and Desktop
-pip install "./sdk/python[anthropic]"    # + ClaudeComputer
-pip install "./sdk/python[openai]"       # + SalsaComputer, computer_tool, SalsaMCPServer
-pip install "./sdk/python[gemini]"       # + GeminiComputer
+v=$(curl -s https://salsa.home.example:8443/version | jq -r .version)   # your server's: 0.2.0-dev.25
+wheel=https://github.com/merameclabs/salsa/releases/download/v$v/salsa_sdk-${v/-dev./.dev}-py3-none-any.whl
+pip install "salsa-sdk @ $wheel"               # REST, MCP and Desktop
+pip install "salsa-sdk[anthropic] @ $wheel"    # + ClaudeComputer
+pip install "salsa-sdk[openai] @ $wheel"       # + SalsaComputer, computer_tool, SalsaMCPServer
+pip install "salsa-sdk[gemini] @ $wheel"       # + GeminiComputer
 ```
+
+The wheel has its release's version, `salsa_sdk.__version__` (0.2.0.dev25 for the release 0.2.0-dev.25),
+and the first line asks your server for its own, so the SDK is the one made with it. Once the server is
+updated, the same lines move you to its new one. The release's page lists the files, and `SHA256SUMS`
+has their digests. For a server built from the repository, install from there. It isn't on PyPI. From Salsa's repository, `pip install ./sdk/python` (or `"./sdk/python[anthropic]"`)
+installs the same.
 
 It needs Python 3.10 or later, `httpx` and `cryptography`. The adapters were tested with
 `anthropic` 1.8, `openai-agents` 0.20 (with `openai` 2.53) and `google-genai` 2.28. The extras
@@ -25,7 +44,7 @@ take ranges from those versions (`openai` from 2.45) to below the next major ver
 ## The agent file
 
 `Salsa()` signs in as a principal named by an agent file, the way `salsa exec` does: JSON with
-exactly `url` (`https://HOST:PORT`), `principal`, `key_file` (a P-256 PKCS#8 PEM key, mode 0600)
+exactly `url` (`https://HOST[:PORT]`, or `http://` for a server on this machine), `principal`, `key_file` (a P-256 PKCS#8 PEM key, mode 0600)
 and an optional `ca_file` (the only certificates trusted when given). Relative paths are the
 file's. It is found in this order:
 
@@ -36,15 +55,49 @@ file's. It is found in this order:
 5. `dev-agent.json` in `$XDG_STATE_HOME/salsa`;
 6. `dev-agent.json` in `~/.local/state/salsa`.
 
-`salsa serve --dev` writes `dev-agent.json` (the page's own dev agent) at each start; in login
-mode, a service principal's key comes from `salsa principal keygen`, it is registered with
-`salsa principal add`, and you write its agent file: step 7, **Agents**, of "Setting it up" in
-`docs/homelab.md` has the commands and the JSON. A missing or bad file raises
+An admin makes one in the app: **Agents**, then **Add a service principal**, downloads the key and
+its agent file. Give the principal a role that opens the target and, for `start_run`, one that may
+use an LLM provider. (`docs/homelab.md`, step 7, does the same from a shell.) `salsa serve --dev`
+writes `dev-agent.json`, the page's own dev agent, at each start. A missing or bad file raises
 `SalsaError("agent_file", …)` naming the file and the problem. `url=` overrides the file's URL.
 
 Every request carries an access token and a fresh DPoP proof. Tokens are renewed a minute before
 they expire, and the key is read again for each one, so a restarted `--dev` server is no problem.
 The key, the tokens and the proofs never appear in a log record, an exception or a `repr`.
+
+## `Run`: a task for an agent
+
+`salsa.start_run(task, target=…)` gives a task to an agent on the server, which works whatever
+becomes of your program. `target` is a target's name, or a list of them; `provider` names the LLM
+provider when you may use more than one; `skill` and `inputs` run a skill. `salsa.run(id)` finds a
+run again by its `run.id`.
+
+- **`run.result(…)`** waits for the end and returns what the agent says it did.
+  `on_question(text)` returns your reply when the agent speaks to you and waits, or None to take
+  what it said as the result: a task it can answer in words alone ends so. `on_confirmation(text)`
+  returns whether an action the policy holds may run, once; `text` is all that it does. `on_event(event)` hears each event.
+  `timeout_s` limits the wait, not the run.
+- **When it doesn't end in a result,** it raises `SalsaError`: `run_failed`, `run_stopped`,
+  `run_budget` or `run_killed`, with why. With no handler for what the agent waits for, it raises
+  `needs_reply` or `needs_decision`, with the words; after `timeout_s`, `timeout`. The run goes
+  on after these three: answer it, and call `result` again.
+- **`run.events()`** yields each event (`kind`, `text`, `detail`) as it happens, until the end, for
+  a loop of your own. `run.state`, `run.question` and `run.info` are the run as last read.
+- **`run.reply(text)`** answers it, or directs it at any time; **`confirm(shown)`** and
+  **`decline(shown)`** decide the held action you were shown, given its `confirmation` event or its
+  id (`needs_decision`'s `data["waiting"]`), and never another one that waits by then; **`done()`** takes what it said as the result; **`stop()`** stops it;
+  **`wake()`** ends its sleep.
+
+- **`run.info["sessions"]`** lists each session it opened, with its `recording`, an id for
+  `salsa.api.recording_get`, `recording_cast` (a terminal's, as an asciicast) and `recording_records`.
+
+A program that goes on with other work is told when a run needs a person, and when it ended, by a
+request to an address of its own: `read_webhook(body, headers, secret)` checks that Salsa sent it
+([how](../../docs/guides/agents.md#being-told-when-a-run-needs-a-person-or-ended);
+`examples/webhook.py`).
+
+A dropped connection, a restarting server or a rate limit is waited out, for up to five minutes.
+`examples/task.py` asks you the agent's questions on the terminal.
 
 ## `Salsa`
 
@@ -101,6 +154,8 @@ salsa.api.annotate(
 - **`salsa.mcp`** calls Salsa's MCP tools: `salsa.mcp.call("shell_run", {...})` returns a
   `ToolResult` (`structured`, `text`, `png`, `resumed`); `salsa.mcp.list_tools()` lists them.
 - **`salsa.open_desktop(target, …)`** opens a desktop session (below).
+- **`salsa.ticket(request, user=…, targets=…, watch=…, take_over=…)`** is the ticket a page of yours asks for, to show a
+  session ([the embedder's guide](../../docs/guides/embedding.md#the-smallest-page)).
 - **`salsa.http_seconds`** is the time spent inside HTTP requests to the server.
 
 Every failure is a `SalsaError` with `code` (the server's, such as `policy_denied`; `protocol`

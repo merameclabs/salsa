@@ -2489,6 +2489,66 @@ async fn the_audit_track_greys_what_the_agents_screens_greyed() {
     f.edge.send(&ToFrame::Shutdown).await.unwrap();
 }
 
+/// A frame that draws what was there already isn't a change to whoever has the frame before it: the
+/// answer is that frame, with no image. The frame of a look is the last that changed the picture.
+#[tokio::test]
+async fn a_frame_that_changes_nothing_leaves_a_picture_unchanged() {
+    let (_logs, _guard) = Captured::start();
+    let f = start();
+    let (w, h) = (100, 70);
+    let frame = |n: u64, seed: u32| {
+        [
+            DisplayMessage::FrameBegin { frame: n },
+            tile(seed, 0, 0, w, h),
+            DisplayMessage::FrameEnd { frame: n },
+        ]
+    };
+    let mut first = epoch(1, w, h).to_vec();
+    first.extend(frame(1, 1));
+    f.display(&first).await;
+    // (the frame drawn, its picture, what the asker has) and what it hears: a frame, and an image.
+    for (n, seed, has, want) in [
+        (2, 1, 1, (1, false)),
+        (3, 1, 2, (2, false)),
+        (4, 2, 3, (4, true)),
+        (5, 2, 4, (4, false)),
+        (6, 2, 3, (4, true)),
+    ] {
+        f.display(&frame(n, seed)).await;
+        let observe = ToFrame::Observe(salsa_ipc::frame::ObserveRequest {
+            id: n,
+            region: None,
+            box_width: 256,
+            box_height: 256,
+            cursor: None,
+            max_bytes: salsa_ipc::frame::MAX_OBSERVE_BYTES,
+            unless_frame: Some(has),
+            blank: Vec::new(),
+            inks: Vec::new(),
+        });
+        let mut done = false;
+        let o = loop {
+            let m = tokio::time::timeout(WAIT, f.edge.recv::<FromFrame>());
+            match m.await.expect("an answer in time").unwrap() {
+                // Asked once the frame is composed.
+                Some(FromFrame::Done { frame, .. }) if frame == n => {
+                    assert!(!std::mem::replace(&mut done, true));
+                    f.edge.send(&observe).await.unwrap();
+                }
+                Some(FromFrame::Observation(o)) => break o,
+                Some(_) => {}
+                None => panic!("the socket closed"),
+            }
+        };
+        assert_eq!(
+            (o.frame, o.image.is_some()),
+            want,
+            "frame {n}, asked with {has}"
+        );
+    }
+    f.edge.send(&ToFrame::Shutdown).await.unwrap();
+}
+
 /// Display checkpoints: once the edge asks for them, `salsa frame` sends a key of its first
 /// picture at once, which draws it; its stats count them.
 #[tokio::test]

@@ -9,6 +9,8 @@ import type { Ref } from 'preact';
 export interface FieldProps {
   readonly id: string;
   readonly label: string;
+  /** Its accessible name, where a list has several with the same label: it holds the label's words. */
+  readonly name?: string | undefined;
   readonly type?: 'text' | 'search' | 'number' | 'password' | 'date';
   readonly value: string;
   readonly onInput?: (value: string) => void;
@@ -72,6 +74,7 @@ export function Notes({
 export function Field({
   id,
   label,
+  name,
   type = 'text',
   value,
   onInput,
@@ -102,6 +105,7 @@ export function Field({
         disabled={disabled}
         readOnly={readOnly}
         list={list}
+        aria-label={name}
         aria-required={required ? 'true' : undefined}
         aria-describedby={notes === '' ? undefined : notes}
         aria-invalid={error !== undefined || invalid ? 'true' : undefined}

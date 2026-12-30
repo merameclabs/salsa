@@ -116,9 +116,13 @@ test('an admin invites a person, who joins with a passkey and sees the targets o
   await pat.reload();
   await expect(pat.getByTestId('app-invite-who')).toContainText(email);
   expect(pat.url()).not.toContain('code');
+  // Straight home, with no sign-in shown on the way.
+  const went: string[] = [];
+  pat.on('framenavigated', (frame) => went.push(new URL(frame.url()).pathname));
   await pat.getByTestId('app-invite-accept').click();
   await expect(pat.getByTestId('app-user-menu')).toHaveText(email);
-  expect(new URL(pat.url()).pathname).toBe('/app/');
+  await expect.poll(() => new URL(pat.url()).pathname).toBe('/app/');
+  expect(went).toEqual(['/app/']);
   await expect(pat.getByTestId('salsa-target-lab-ssh')).toBeVisible();
   expect(await meOf(pat)).toMatchObject({ kind: 'user', email, method: 'passkey', admin: false });
 

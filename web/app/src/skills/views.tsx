@@ -3,7 +3,13 @@
 // is shared with and its version; New skill (a dialog: its name, description, instructions in
 // Markdown, inputs and targets, and for an admin the roles it is shared with, `skill_put` with
 // `If-None-Match: *`); Change (the same dialog, by the tag the list read: its version counts up);
-// Remove (a dialog, Cancel focused: `skill_delete`). A skill the person may not change (shared with
+// Remove (a dialog, Cancel focused: `skill_delete`); Start a task (Runs' New task, with the skill
+// chosen). The dialog's first part has the provider's model write (`skill_draft`): the skill from the
+// person's own words, or again from what they say should change, from their answers to what the model
+// asked, and from a run of it that went wrong (an ended run's Improve the skill). What it changed is
+// listed, and Undo puts the words back; nothing is saved until they save. A skill changed before
+// has its earlier versions there (`skill_versions`): one chosen fills in the fields, what changes is
+// listed the same way, and saving it is a new version. A skill the person may not change (shared with
 // a role of theirs) has neither. A run starts from one in Runs' Start a run. A skill taught by
 // demonstration (a desktop's Teach a skill) comes here as the
 // model's draft (handoff.ts), and opens New skill with it, to read, edit and save.
@@ -17,23 +23,28 @@
 //   server would refuse (its messages are the API's: a rule as a regex), and a target the server
 //   says the person may not use is named under Targets.
 
-import type { Skill } from '@salsa/api';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { Skill, SkillVersion } from '@salsa/api';
+import { shown } from '@salsa/client';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, notFound, signedOut } from '../api.ts';
+import { api, fieldErrors, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog, Dialog } from '../ds/dialog.tsx';
 import { Field, TextArea } from '../ds/field.tsx';
+import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
+import { go } from '../navigate.ts';
+import { href } from '../routes.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { sentence } from '../workspace/agent-model.ts';
-import { type Drafted, takeDraft } from './handoff.ts';
-import { INPUT, LIMITS, NAME, firstOf, lengthOf, namesOf, wrongNames } from './model.ts';
+import { type Drafted, type Improving, type KeptEdit, handStart, heldEdit, keepEdit, takeDraft, takeImproving } from './handoff.ts';
+import { INPUT, LIMITS, NAME, aboutOf, firstOf, lineChanges, longOf, namesOf, wrongNames } from './model.ts';
+import { useWriter } from './provider.tsx';
 
 /** What the dialog edits: a new skill (a draft's, or empty), or one to change. */
-type Editing = { readonly skill: Skill | null; readonly draft?: Drafted };
+type Editing = { readonly skill: Skill | null; readonly draft?: Drafted | null; readonly after?: Improving | null; readonly kept?: KeptEdit };
 
 type Lists =
   | { readonly state: 'loading' }
@@ -45,7 +56,7 @@ function byTestId(id: string): HTMLElement | null {
 }
 
 export function SkillsView() {
-  const { user, signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const admin = user.state === 'ready' && user.me.admin;
   const me = user.state === 'ready' ? user.me.id : null;
   const [lists, setLists] = useState<Lists>({ state: 'loading' });
@@ -59,6 +70,24 @@ export function SkillsView() {
   });
   const [focusNext, setFocusNext] = useState<string | null>(null);
   const asked = useRef(0);
+  // A run's skill to improve: its dialog opens once the skills are read.
+  const [improving, setImproving] = useState<Improving | null>(takeImproving);
+  useEffect(() => {
+    if (improving === null || lists.state !== 'ready') return;
+    setImproving(null);
+    const skill = lists.skills.find((k) => k.name === improving.skill);
+    if (skill === undefined) setStatus(t('skills.gone', { name: improving.skill }));
+    else if (!skill.editable) setStatus(t('skills.improve.locked', { name: skill.name }));
+    else setEditing({ skill, after: improving });
+  }, [improving, lists]);
+
+  // Changes a sign-in came between: their dialog opens again with them, once the skills are read.
+  const [kept, setKept] = useState<KeptEdit | null>(heldEdit);
+  useEffect(() => {
+    if (kept === null || lists.state !== 'ready' || editing !== null) return;
+    setKept(null);
+    setEditing({ skill: lists.skills.find((k) => k.name === kept.skill && k.editable) ?? null, draft: kept.draft, after: kept.after, kept });
+  }, [kept, lists, editing]);
 
   const load = () => {
     const seq = ++asked.current;
@@ -68,8 +97,7 @@ export function SkillsView() {
       },
       (e: unknown) => {
         if (seq !== asked.current) return;
-        if (signedOut(e)) onSignedOut();
-        else setLists((shown) => (shown.state === 'ready' ? shown : { state: 'error', message: messageOf(e) }));
+        setLists((shown) => (shown.state === 'ready' ? shown : { state: 'error', message: messageOf(e) }));
       },
     );
   };
@@ -84,15 +112,17 @@ export function SkillsView() {
     }
   }, [focusNext, lists]);
 
+  /** A skill that is there no more: its card goes at once, and the button a dialog gave the focus
+   * back to with it, so the focus goes to New skill. */
+  const gone = (name: string, said: 'skills.gone' | 'skills.removed') => {
+    setStatus(t(said, { name }));
+    setLists((shown) => (shown.state !== 'ready' ? shown : { ...shown, skills: shown.skills.filter((x) => x.name !== name) }));
+    setFocusNext('app-skills-add');
+  };
+
   const failed = (name: string, e: unknown) => {
-    if (signedOut(e)) onSignedOut();
-    else if (notFound(e)) {
-      setStatus(t('skills.gone', { name }));
-      // Its card goes at once, and the button the dialog gave the focus back to with it: the focus
-      // goes to New skill, as after a removal.
-      setLists((shown) => (shown.state !== 'ready' ? shown : { ...shown, skills: shown.skills.filter((x) => x.name !== name) }));
-      setFocusNext('app-skills-add');
-    } else if (isCode(e, 412)) setStatus(t('skills.stale', { name }));
+    if (notFound(e)) gone(name, 'skills.gone');
+    else if (isCode(e, 412)) setStatus(t('skills.stale', { name }));
     else setStatus(messageOf(e));
     load();
   };
@@ -137,9 +167,7 @@ export function SkillsView() {
           api.skillDelete(s.name, { ifMatch: s.etag }).then(
             () => {
               setRemoving(null);
-              setLists((shown) => (shown.state !== 'ready' ? shown : { ...shown, skills: shown.skills.filter((x) => x.name !== s.name) }));
-              setStatus(t('skills.removed', { name: s.name }));
-              setFocusNext('app-skills-add');
+              gone(s.name, 'skills.removed');
               load();
             },
             (e: unknown) => {
@@ -163,7 +191,6 @@ export function SkillsView() {
           setEditing(null);
           failed(name, e);
         }}
-        onSignedOut={onSignedOut}
       />
     </>
   );
@@ -194,71 +221,154 @@ function SkillCard({ skill, mine, onChange, onRemove }: { readonly skill: Skill;
           {t('skills.owner', { name: skill.owner_name ?? skill.owner })}
         </p>
       )}
-      {skill.editable && (
-        <div class="confirm-buttons">
-          <Button testId={`app-skills-change-${skill.name}`} label={t('skills.change.label', { name: skill.name })} onClick={onChange}>
-            {t('skills.change')}
-          </Button>
-          <Button testId={`app-skills-remove-${skill.name}`} label={t('skills.remove.label', { name: skill.name })} onClick={onRemove}>
-            {t('skills.remove')}
-          </Button>
-        </div>
-      )}
+      <div class="confirm-buttons">
+        <Button
+          testId={`app-skills-start-${skill.name}`}
+          label={t('skills.start.label', { name: skill.name })}
+          onClick={() => {
+            handStart(skill.name);
+            go(href({ view: 'runs' }));
+          }}
+        >
+          {t('skills.start')}
+        </Button>
+        {skill.editable && (
+          <>
+            <Button testId={`app-skills-change-${skill.name}`} label={t('skills.change.label', { name: skill.name })} onClick={onChange}>
+              {t('skills.change')}
+            </Button>
+            <Button testId={`app-skills-remove-${skill.name}`} label={t('skills.remove.label', { name: skill.name })} onClick={onRemove}>
+              {t('skills.remove')}
+            </Button>
+          </>
+        )}
+      </div>
     </article>
   );
 }
 
 /** The dialog's fields, in its order: the focus goes to the first that is wrong. */
 const FIELDS = ['name', 'description', 'instructions', 'inputs', 'targets', 'roles'] as const;
-type Errors = Partial<Record<(typeof FIELDS)[number], string>>;
+type Key = (typeof FIELDS)[number];
+type Errors = Partial<Record<Key, string>>;
+/** The fields' texts, names with spaces between them. */
+type Texts = Readonly<Record<Key, string>>;
+/** The fields a rewrite writes, and with its targets those an earlier version has. */
+const WRITTEN = ['description', 'instructions', 'inputs'] as const;
+const KEPT = [...WRITTEN, 'targets'] as const;
+type Before = Pick<Texts, (typeof WRITTEN)[number]> & Partial<Texts>;
 
-/** What is wrong with a field's names, in words: `invalid` names the name the rule refuses. */
-function namesError(text: string, rule: RegExp, most: number, invalid: (name: string) => string): string | undefined {
-  const wrong = wrongNames(namesOf(text), rule, most);
-  if (wrong === null) return undefined;
-  return 'bad' in wrong ? invalid(wrong.bad) : t('skills.names.many', { most: wrong.most });
+function pick<K extends Key>(texts: Texts, keys: readonly K[]): Pick<Texts, K> {
+  return Object.fromEntries(keys.map((key) => [key, texts[key]])) as Pick<Texts, K>;
+}
+
+function textsOf(from: Partial<Skill> | SkillVersion | Drafted | null): Texts {
+  const texts = (key: Key) => [((from ?? {}) as Partial<Record<Key, string | readonly string[]>>)[key] ?? ''].flat().join(' ');
+  return Object.fromEntries(FIELDS.map((key) => [key, texts(key)])) as Texts;
 }
 
 /** A new skill, or a change to one: the first field has the focus. */
-function EditDialog({ editing, admin, onClose, onSaved, onFailed, onSignedOut }: {
+function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
   readonly editing: Editing | null;
   readonly admin: boolean;
   readonly onClose: () => void;
   readonly onSaved: (s: Skill, created: boolean) => void;
   readonly onFailed: (name: string, e: unknown) => void;
-  readonly onSignedOut: () => void;
 }) {
   const first = useRef<HTMLInputElement>(null);
+  const told = useRef<HTMLTextAreaElement>(null);
   const current = editing?.skill ?? null;
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [instructions, setInstructions] = useState('');
-  const [inputs, setInputs] = useState('');
-  const [targets, setTargets] = useState('');
-  const [roles, setRoles] = useState('');
+  const [texts, setTexts] = useState(() => textsOf(null));
+  const [name, description, instructions] = [texts.name.trim(), texts.description.trim(), texts.instructions.trim()];
+  const [inputs, targets, roles] = [namesOf(texts.inputs), namesOf(texts.targets), namesOf(texts.roles)];
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
-  /** Sets a field's value: what was wrong with it is no longer said once it is changed. */
-  const edit = (key: keyof Errors, set: (value: string) => void) => (value: string) => {
-    set(value);
-    setErrors((was) => {
-      if (was[key] === undefined) return was;
-      const { [key]: _, ...rest } = was;
-      return rest;
-    });
-  };
+  /** A field's own: what was wrong with it is no longer said once it is changed. */
+  const field = (key: Key) => ({
+    id: `app-skills-edit-${key}`,
+    value: texts[key],
+    onInput: (value: string) => {
+      setTexts((was) => ({ ...was, [key]: value }));
+      setErrors(({ [key]: _, ...rest }) => rest);
+    },
+    error: errors[key],
+    errorAlert: true,
+  });
   const draft = editing?.draft ?? null;
+  const after = editing?.after ?? null;
+  // What the person tells the model, what it asked them, and the words before its last rewrite.
+  const [words, setWords] = useState('');
+  const [questions, setQuestions] = useState<readonly string[]>([]);
+  const [answers, setAnswers] = useState<readonly string[]>([]);
+  const [said, setSaid] = useState('');
+  const [before, setBefore] = useState<Before | null>(null);
+  // What the skill said before its changes, and the version of it in the fields ('': none).
+  const [earlier, setEarlier] = useState<readonly SkillVersion[]>([]);
+  const [chosen, setChosen] = useState('');
+  const writer = useWriter(editing, 'app-skills-edit-provider', setSaid);
+  const writing = useRef(0);
   useLayoutEffect(() => {
-    const from = current ?? draft;
-    setName(from?.name ?? '');
-    setDescription(from?.description ?? '');
-    setInstructions(from?.instructions ?? '');
-    setInputs(from?.inputs.join(' ') ?? '');
-    setTargets(from?.targets.join(' ') ?? '');
-    setRoles(current?.roles.join(' ') ?? '');
+    writing.current++;
+    setWords('');
+    setQuestions(draft?.questions ?? []);
+    setAnswers([]);
+    setSaid(after !== null && after.version < current!.version ? t('skills.improve.newer', { had: after.version, version: current!.version }) : '');
+    setBefore(null);
+    setEarlier([]);
+    setChosen('');
+    setTexts(textsOf(current ?? draft));
     setErrors({});
     setBusy(false);
+    const kept = editing?.kept;
+    if (kept !== undefined) {
+      setWords(kept.words);
+      setQuestions(kept.questions);
+      setAnswers(kept.answers);
+      const now = textsOf(current);
+      // What they hadn't changed is as the skill has it now.
+      setTexts((current === null ? kept.texts : Object.fromEntries(FIELDS.map((key) => [key, kept.texts[key] === kept.from[key] ? now[key] : kept.texts[key]]))) as Texts);
+      if (current !== null) setBefore(pick(now, KEPT));
+      setSaid(
+        kept.skill !== null && current === null
+          ? t('skills.kept.gone', { name: kept.skill })
+          : current !== null && current.version !== kept.version
+            ? t('skills.kept.newer', { name: current.name, version: current.version })
+            : t('skills.kept'),
+      );
+    }
+    return () => {
+      if (editing !== null) keepEdit(null);
+    };
   }, [editing]);
+  // What a sign-in gives back (kept.ts), as it is typed.
+  useLayoutEffect(() => {
+    if (editing === null) return;
+    const from = textsOf(current ?? draft);
+    const typed = draft !== null || words !== '' || answers.some((a) => a !== '') || FIELDS.some((key) => texts[key] !== from[key]);
+    keepEdit(typed ? { skill: current?.name ?? null, version: current?.version ?? 0, from, texts, words, questions, answers, draft, after } : null);
+  });
+  useEffect(() => {
+    if (current === null || current.version === 1) return;
+    let live = true;
+    api.skillVersions(current.name).then(
+      ({ items }) => live && setEarlier(items),
+      (e: unknown) => live && setSaid(messageOf(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [editing]);
+
+  /** Fills the fields in with an earlier version, or with the skill as it is now (''). */
+  const bring = (version: string) => {
+    const now = textsOf(current);
+    const found = earlier.find((v) => String(v.version) === version);
+    setChosen(version);
+    setTexts((was) => ({ ...was, ...pick(found === undefined ? now : textsOf(found), KEPT) }));
+    setBefore(found === undefined ? null : pick(now, KEPT));
+    setErrors({});
+    setSaid(found === undefined ? '' : t('skills.earlier.back', { version }));
+  };
 
   /** Says what is wrong, with the focus on the first field that is. */
   const refuse = (found: Errors) => {
@@ -267,20 +377,87 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed, onSignedOut }:
     if (at !== null) document.getElementById(`app-skills-edit-${at}`)?.focus();
   };
 
+  const about = aboutOf(questions, answers, words);
+  const rewriting = instructions !== '';
+
+  /** Has the model write the skill, or write it again, from what the person says. */
+  const write = () => {
+    // A run tells by itself where it went wrong, when they say nothing.
+    if (about === '' && !(rewriting && after !== null)) {
+      setSaid(t('skills.say'));
+      document.getElementById(questions.length > 0 ? 'app-skills-edit-answer-0' : 'app-skills-edit-about')?.focus();
+      return;
+    }
+    const long = longOf(about, LIMITS.about);
+    if (long !== null) {
+      setSaid(long);
+      return;
+    }
+    const seq = ++writing.current;
+    setBusy(true);
+    setSaid(t('skills.writing'));
+    const skill = {
+      name,
+      description,
+      instructions,
+      inputs: inputs.filter((n) => INPUT.test(n)),
+      targets: targets.filter((n) => NAME.test(n)),
+    };
+    api.skillDraft({ ...(about === '' ? {} : { about }), ...writer.body, ...(rewriting ? { skill } : {}), ...(rewriting && after !== null ? { run: after.run } : {}) }).then(
+      (answer) => {
+        if (seq !== writing.current) return;
+        setBusy(false);
+        if (answer.draft === null) {
+          setSaid(t('skills.trouble', { why: sentence(answer.trouble ?? '') }));
+          return;
+        }
+        const d = answer.draft;
+        setTexts((was) => ({ ...textsOf(d), name: was.name.trim() || d.name, targets: was.targets, roles: was.roles }));
+        setErrors({});
+        setBefore(rewriting ? pick(texts, WRITTEN) : null);
+        setQuestions(answer.questions);
+        setAnswers([]);
+        setWords('');
+        setSaid(t('skills.written'));
+      },
+      (e: unknown) => {
+        if (seq !== writing.current) return;
+        setBusy(false);
+        setSaid(t('skills.trouble', { why: sentence(fieldErrors(e)[0]?.detail ?? messageOf(e)) }));
+      },
+    );
+  };
+  // What saving changes: of a saved skill, all that differs from it; of a new one, the rewrite's.
+  const base: Before = before === null ? texts : current === null ? before : textsOf(current);
+  const lines = useMemo(() => lineChanges(base.instructions, texts.instructions), [base.instructions, texts.instructions]);
+  const none = t('skills.changes.none');
+  const changed = [
+    ...([['description', 'skills.description'], ['inputs', 'skills.inputs.label'], ['targets', 'skills.targets.label'], ['roles', 'skills.roles']] as const).flatMap(([key, label]) => {
+      const [was, now] = [(base[key] ?? texts[key]).trim(), texts[key].trim()];
+      return was === now ? [] : [t('skills.changes.field', { field: t(label), was: was || none, now: now || none })];
+    }),
+    ...lines.map(({ kind, line }) => t(`skills.changes.${kind}`, { line })),
+  ];
+
   const save = () => {
+    if (about !== '') {
+      setSaid(t('skills.about.unused'));
+      byTestId('app-skills-edit-write')?.focus();
+      return;
+    }
     const found: Errors = {};
-    const named = name.trim();
-    if (current === null && !NAME.test(named)) found.name = t('skills.name.invalid');
-    if (description.trim() === '') found.description = t('skills.required');
-    else if (lengthOf(description.trim()) > LIMITS.description) found.description = t('skills.description.long', { count: lengthOf(description.trim()) });
-    if (instructions.trim() === '') found.instructions = t('skills.required');
-    else if (lengthOf(instructions.trim()) > LIMITS.instructions) found.instructions = t('skills.instructions.long', { count: lengthOf(instructions.trim()) });
-    const inputsError = namesError(inputs, INPUT, LIMITS.inputs, (bad) => t('skills.inputs.invalid', { name: bad }));
-    if (inputsError !== undefined) found.inputs = inputsError;
-    const targetsError = namesError(targets, NAME, LIMITS.targets, (bad) => t('skills.targets.invalid', { name: bad }));
-    if (targetsError !== undefined) found.targets = targetsError;
-    const rolesError = admin ? namesError(roles, NAME, LIMITS.roles, (bad) => t('skills.roles.invalid', { name: bad })) : undefined;
-    if (rolesError !== undefined) found.roles = rolesError;
+    if (current === null && !NAME.test(name)) found.name = t('skills.name.invalid');
+    for (const [key, text] of [['description', description], ['instructions', instructions]] as const) {
+      const wrong = text === '' ? t('skills.required') : longOf(text, LIMITS[key]);
+      if (wrong !== null) found[key] = wrong;
+    }
+    const names = (key: 'inputs' | 'targets' | 'roles', typed: readonly string[], rule: RegExp) => {
+      const wrong = wrongNames(typed, rule, LIMITS[key]);
+      if (wrong !== null) found[key] = 'bad' in wrong ? t(key === 'inputs' ? 'skills.inputs.invalid' : 'skills.names.invalid', { name: wrong.bad }) : t('skills.names.many', { most: wrong.most });
+    };
+    names('inputs', inputs, INPUT);
+    names('targets', targets, NAME);
+    if (admin) names('roles', roles, NAME);
     if (Object.keys(found).length > 0) {
       refuse(found);
       return;
@@ -288,22 +465,18 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed, onSignedOut }:
     setErrors({});
     setBusy(true);
     const body = {
-      description: description.trim(),
-      instructions: instructions.trim(),
-      inputs: namesOf(inputs),
-      targets: namesOf(targets),
+      description,
+      instructions,
+      inputs,
+      targets,
       // Only an admin shares a skill: a person's write leaves its roles as they are.
-      ...(admin ? { roles: namesOf(roles) } : {}),
+      ...(admin ? { roles } : {}),
     };
-    const target = current?.name ?? named;
+    const target = current?.name ?? name;
     api.skillPut(target, body, current === null ? { ifNoneMatch: '*' } : { ifMatch: current.etag }).then(
       (s) => onSaved(s, current === null),
       (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) {
-          onSignedOut();
-          return;
-        }
         if (current === null && isCode(e, 412)) {
           refuse({ name: t('skills.name.exists', { name: target }) });
           return;
@@ -315,19 +488,11 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed, onSignedOut }:
         const at: Errors = {};
         const fields = fieldErrors(e);
         // The targets the server says the person may not use (`/targets/N`), by their names.
-        const unusable = fields.flatMap((f) => {
-          const sent = /^\/targets\/(\d+)$/.exec(f.name);
-          const named = sent === null ? undefined : body.targets[Number(sent[1])];
-          return named === undefined ? [] : [named];
-        });
+        const unusable = fields.flatMap((f) => targets[Number(/^\/targets\/(\d+)$/.exec(f.name)?.[1])] ?? []);
         if (unusable.length > 0) at.targets = t('skills.targets.unusable', { names: unusable.join(', ') });
         for (const f of fields) {
-          if (f.name === 'name') at.name ??= t('skills.name.invalid');
-          else if (f.name === '/description') at.description ??= sentence(f.detail);
-          else if (f.name === '/instructions') at.instructions ??= sentence(f.detail);
-          else if (f.name.startsWith('/inputs')) at.inputs ??= sentence(f.detail);
-          else if (f.name.startsWith('/targets')) at.targets ??= sentence(f.detail);
-          else if (f.name.startsWith('/roles')) at.roles ??= sentence(f.detail);
+          const key = FIELDS.find((k) => f.name.startsWith(k === 'name' ? k : `/${k}`));
+          if (key !== undefined) at[key] ??= key === 'name' ? t('skills.name.invalid') : sentence(f.detail);
         }
         refuse(Object.keys(at).length > 0 ? at : { [current === null ? 'name' : 'description']: messageOf(e) });
       },
@@ -341,7 +506,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed, onSignedOut }:
       title={current === null ? t('skills.new.title') : t('skills.change.title', { name: current.name })}
       message={<p data-testid="app-skills-edit-text">{draft === null ? t('skills.new.text') : t('skills.new.drafted', { target: draft.targets.join(', ') })}</p>}
       onClose={onClose}
-      initialFocus={first}
+      initialFocus={after === null ? first : told}
       buttons={
         <>
           <Button variant="primary" type="submit" form="app-skills-edit-form" busy={busy} testId="app-skills-save">
@@ -361,67 +526,117 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed, onSignedOut }:
           if (!busy) save();
         }}
       >
+        {!writer.none && (
+          <div class="admin-section">
+            {questions.length > 0 && <p data-testid="app-skills-edit-questions">{t('skills.questions')}</p>}
+            {questions.map((q, i) => (
+              <TextArea
+                key={q}
+                id={`app-skills-edit-answer-${i}`}
+                testId="app-skills-edit-answer"
+                label={q}
+                value={answers[i] ?? ''}
+                onInput={(value) => setAnswers((was) => questions.map((_, k) => (k === i ? value : (was[k] ?? ''))))}
+                rows={2}
+              />
+            ))}
+            <TextArea
+              id="app-skills-edit-about"
+              label={t(after !== null ? 'skills.about.run' : rewriting ? 'skills.about.change' : 'skills.about.new')}
+              description={t('skills.about.help')}
+              value={words}
+              onInput={setWords}
+              inputRef={told}
+              rows={3}
+            />
+            {writer.select}
+            <div class="confirm-buttons">
+              <Button testId="app-skills-edit-write" busy={busy} onClick={write}>
+                {t(rewriting ? 'skills.rewrite' : 'skills.write')}
+              </Button>
+              {before !== null && (
+                <Button
+                  testId="app-skills-edit-undo"
+                  busy={busy}
+                  onClick={() => {
+                    setTexts({ ...texts, ...before });
+                    // Of a rewrite of an earlier version: that version is in the fields again, and what it changes.
+                    const back = before.targets === undefined && chosen !== '';
+                    setBefore(back ? pick(textsOf(current), KEPT) : null);
+                    setChosen(back ? chosen : '');
+                    setSaid(t('skills.undone'));
+                    document.getElementById('app-skills-edit-about')?.focus();
+                  }}
+                >
+                  {t('skills.undo')}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+        {earlier.length > 0 && (
+          <Select
+            id="app-skills-edit-earlier"
+            label={t('skills.earlier')}
+            value={chosen}
+            disabled={busy}
+            onChange={bring}
+            choices={[
+              { value: '', label: t('skills.earlier.now', { version: current!.version }) },
+              ...earlier.map((v) => ({ value: String(v.version), label: t('skills.version', { version: v.version, when: when(v.written_at) }) })),
+            ]}
+          />
+        )}
+        <p role="status" class="admin-status" data-testid="app-skills-edit-said">
+          {said}
+        </p>
+        {changed.length > 0 && (
+          <details open class="skill-changes" data-testid="app-skills-edit-changes">
+            <summary data-testid="app-skill-changes-show">{t('skills.changes')}</summary>
+            <ul>
+              {changed.map((line, i) => (
+                <li key={i}>{shown(line)}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         {current === null && (
           <Field
-            id="app-skills-edit-name"
+            {...field('name')}
             label={t('skills.name')}
             description={t('skills.name.help')}
-            value={name}
-            onInput={edit('name', setName)}
             inputRef={first}
-            error={errors.name}
-            errorAlert
             required
           />
         )}
         <Field
-          id="app-skills-edit-description"
+          {...field('description')}
           label={t('skills.description')}
           description={t('skills.description.help')}
-          value={description}
-          onInput={edit('description', setDescription)}
           {...(current === null ? {} : { inputRef: first })}
-          error={errors.description}
-          errorAlert
           required
         />
         <TextArea
-          id="app-skills-edit-instructions"
+          {...field('instructions')}
           label={t('skills.instructions')}
           description={t('skills.instructions.help')}
-          value={instructions}
-          onInput={edit('instructions', setInstructions)}
-          error={errors.instructions}
-          errorAlert
           rows={10}
         />
         <Field
-          id="app-skills-edit-inputs"
+          {...field('inputs')}
           label={t('skills.inputs.label')}
           description={t('skills.inputs.help')}
-          value={inputs}
-          onInput={edit('inputs', setInputs)}
-          error={errors.inputs}
-          errorAlert
         />
         <Field
-          id="app-skills-edit-targets"
+          {...field('targets')}
           label={t('skills.targets.label')}
           description={t('skills.targets.help')}
-          value={targets}
-          onInput={edit('targets', setTargets)}
-          error={errors.targets}
-          errorAlert
         />
         {admin && (
           <Field
-            id="app-skills-edit-roles"
+            {...field('roles')}
             label={t('skills.roles')}
             description={t('skills.roles.help')}
-            value={roles}
-            onInput={edit('roles', setRoles)}
-            error={errors.roles}
-            errorAlert
           />
         )}
       </form>

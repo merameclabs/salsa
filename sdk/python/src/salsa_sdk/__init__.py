@@ -1,18 +1,18 @@
-"""Salsa's Python SDK: the agent API as an agent file's principal, over REST
-(`Salsa.api`, generated from `api/openapi.json`) and MCP (`Salsa.mcp`), and `Desktop`, the
-desktop session the vendor adapters (`salsa_sdk.adapters`) drive.
+"""Salsa's Python SDK, as an agent file's principal: `Run`, a task for an agent Salsa runs;
+`Desktop`, the desktop session the vendor adapters (`salsa_sdk.adapters`) drive; and beneath them
+the whole API, over REST (`Salsa.api`, generated from `api/openapi.json`) and MCP (`Salsa.mcp`).
 
     from salsa_sdk import Salsa
 
     with Salsa() as salsa:          # $SALSA_AGENT_FILE, or salsa serve --dev's dev-agent.json
-        desk = salsa.open_desktop("dev-vnc")
+        print(salsa.start_run("Which kernel does this machine run?", target="dev-ssh").result())
 """
 
 from __future__ import annotations
 
 import os
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping, Sequence
 from types import TracebackType
 from typing import Any
 
@@ -21,9 +21,12 @@ import httpx
 from ._auth import load, locate
 from ._errors import SalsaError
 from ._http import Transport
-from .api import Api
+from .api import Api, EmbedTicket, RunRequest
 from .desktop import ActOutcome, Desktop, Screenshot
 from .mcp import Mcp, ToolResult
+from .run import WAIT_S, Run, start
+from .ticket import ticket_body
+from .webhook import read_webhook
 
 __version__ = "0.1.0"
 
@@ -32,11 +35,13 @@ __all__ = [
     "Api",
     "Desktop",
     "Mcp",
+    "Run",
     "Salsa",
     "SalsaError",
     "Screenshot",
     "ToolResult",
     "__version__",
+    "read_webhook",
 ]
 
 
@@ -65,6 +70,8 @@ class Salsa:
         )
         self.api = Api(self._transport)
         self.mcp = Mcp(self._transport, __version__)
+        # A read that waits for an event ends well within a request's timeout.
+        self._wait_s = min(WAIT_S, timeout_s / 2)
 
     def __repr__(self) -> str:
         return f"Salsa({self._transport!r})"
@@ -78,6 +85,44 @@ class Salsa:
     def http_seconds(self) -> float:
         """The wall time spent inside HTTP requests to the server, token requests included."""
         return self._transport.http_seconds
+
+    def start_run(
+        self,
+        task: str = "",
+        *,
+        target: str | Sequence[str],
+        provider: str | None = None,
+        skill: str | None = None,
+        inputs: Mapping[str, str] | None = None,
+        start_key: str | None = None,
+    ) -> Run:
+        """Gives an agent `task` on `target` (or on several), and returns its `Run`, started.
+        `provider` may be left out when you may use exactly one; `skill` and its `inputs` start
+        it from a skill, with or without a task.
+
+        A start whose answer doesn't come is sent again for half a minute, and never starts a
+        second run: each has a key. Give a `start_key` of your own (1 to 128 letters, digits,
+        `.`, `_`, `:` and `-`) for a program that may be stopped and run again: the same key with
+        the same arguments returns the run it started, whatever became of it."""
+        body: RunRequest = {}
+        if isinstance(target, str):
+            body["target"] = target
+        else:
+            body["targets"] = list(target)
+        if task or skill is None:
+            body["task"] = task
+        if provider is not None:
+            body["provider"] = provider
+        if skill is not None:
+            body["skill"] = skill
+        if inputs is not None:
+            body["inputs"] = dict(inputs)
+        return Run(self.api, start(self.api, body, start_key), wait_s=self._wait_s)
+
+    def run(self, id: str) -> Run:
+        """The run `id` of yours, going or ended, from its first event."""
+        newest = self.api.run_events(id, after=2**53 - 1)
+        return Run(self.api, newest["run"], wait_s=self._wait_s)
 
     def open_desktop(
         self,
@@ -111,6 +156,28 @@ class Salsa:
             on_lease_wait=on_lease_wait,
             lease_wait_s=lease_wait_s,
         )
+
+    def ticket(
+        self,
+        request: object,
+        *,
+        user: str,
+        targets: Collection[str],
+        watch: Collection[str] = (),
+        role: str | None = None,
+        take_over: Collection[str] = (),
+    ) -> EmbedTicket:
+        """The ticket a page of yours asked for, to show a session (the embedder's guide).
+
+        `request` is what `@salsa/client` or `@salsa/elements` gave the page's `tickets` function,
+        and the answer is what that function resolves to. `user` is your user, whom the audit log
+        and the recording name; `targets` are those they may open, `watch` the sessions of your
+        agents' runs they may watch, and `role`, one of the principal's, limits the ticket to what
+        it reaches. `take_over` are sessions they may watch and take over too: the page has the
+        keyboard and pointer once you call `api.agent_session_lease(session, {"op":
+        "take_over", "viewer": …})` for it. A target or a session not named raises
+        `SalsaError` `forbidden`, without asking Salsa."""
+        return self.api.embed_ticket(ticket_body(request, user, targets, watch, role, take_over))
 
     def close(self) -> None:
         self._transport.close()

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 import { type AdminTarget, type AdminTargetList, type ClientStatus, TargetSettingsSchema } from '@salsa/api';
 
-import { consoleFields, readUntil, refreshed } from './common.ts';
+import { consoleFields, readUntil, refreshed, withPort } from './common.ts';
 import { build, initial, toDocument } from './schema-form.ts';
 
 function target(name: string, client: ClientStatus | null, roles: string[] = []): AdminTarget {
@@ -176,4 +176,13 @@ test('a Proxmox console’s terminal has no SSH account: the form fixes its fiel
     [doc['user'], doc['password_ref'], doc['max_sessions'], doc['sudo_path'], doc['files'], doc['host_trust']],
     [null, null, 10, '/usr/bin/sudo', 'off', { type: 'none' }],
   );
+});
+
+test('the port follows the kind until it is typed', () => {
+  const port = (values: Record<string, string>, was?: string) => withPort(values, was)['/address/port'];
+  assert.equal(port({ '/kind': 'ssh', '/address/port': '' }), '22');
+  assert.equal(port({ '/kind': 'vnc', '/address/port': '22' }, 'ssh'), '5900');
+  assert.equal(port({ '/kind': 'rdp', '/address/port': '5901' }, 'vnc'), '5901');
+  // An address of another shape (a URL, a Salsa client) had none.
+  assert.equal(port({ '/kind': 'rdp' }, 'vnc'), '3389');
 });
