@@ -16,6 +16,7 @@ export type { KeyboardLayoutId } from './swp/index.ts';
 export { type CheckpointPicture, type NoCheckpoint, type Rgba, type PlayerEventMap, type PlayerOptions, type PlayerSpeed, type PlayerState, type PlayerStateDetail, type PlayerTimeDetail, type PlayerTimelineDetail, RecordingPlayer, type RecordingKind, type RecordingRequest, type RecordingSource, type TimelineEntry, } from './player/recording-player.ts';
 export { type PlaybackGrant, type PlaybackGrantSource, playbackSource } from './player/playback-source.ts';
 export { type FileDownloadRequest, type FileGrant, type FileGrantSource, type FileSource, type FileUploadRequest, type FileUploaded, fileGrantSource, } from './files.ts';
+export { shown } from './shown.ts';
 
 // src/net/tickets.d.ts
 /** The browser's public proof-of-possession key, as the ticket's `cnf` binds it. */
@@ -367,8 +368,9 @@ export interface SessionState {
      * `Error`'s message (SWP §7a). */
     unsupported?: 'legacy' | 'drawing';
     /** Why a `target_unreachable`'s target is: `waiting` (a computer an enrolment key enrolled waits
-     * for an admin to admit it), the `Error`'s message (SWP §7a). */
-    unreachable?: 'waiting';
+     * for an admin to admit it) or `offline` (a computer's Salsa client isn't connected), the
+     * `Error`'s message (SWP §7a). */
+    unreachable?: 'waiting' | 'offline';
     /** Why an RDS broker's redirect wasn't followed (the `Error`'s message, SWP §7a), each with its
      * own code: `no_session_hosts` and `unnamed_session_host` (`target_unsupported`: the target
      * lists no session hosts; an address without the host's FQDN), `unlisted_session_host`
@@ -1434,7 +1436,7 @@ export declare const MAX_ANSWER_BYTES = 1024;
 /** The longest AuthPrompt name and instruction, in bytes. */
 export declare const MAX_AUTH_NAME_BYTES = 256;
 export declare const MAX_AUTH_INSTRUCTION_BYTES = 4096;
-export declare const CLOSE_REASONS: readonly ['exit', 'client_closed', 'adapter_failed', 'target_closed', 'recording_failed', 'display_failed', 'display_lost', 'revoked', 'access_revoked', 'target_removed', 'ended_by_admin', 'store_lost', 'node_lost', 'error'];
+export declare const CLOSE_REASONS: readonly ['exit', 'client_closed', 'adapter_failed', 'target_closed', 'signed_in_elsewhere', 'recording_failed', 'display_failed', 'display_lost', 'revoked', 'access_revoked', 'target_removed', 'ended_by_admin', 'store_lost', 'node_lost', 'error'];
 export type CloseReason = (typeof CLOSE_REASONS)[number];
 /** How a desktop session's picture reaches a viewer: `v` on channel 17, the
  * default, `rects` on channel 16, `passthrough`, the target's own display stream on
@@ -2344,9 +2346,9 @@ export interface ErrorDetail {
     /** Why a `target_unsupported`'s target is, when the server said: `legacy` or `drawing`
      * (`SessionState.unsupported`; the message ends with it in words). */
     readonly unsupported?: 'legacy' | 'drawing';
-    /** Why a `target_unreachable`'s target is, when the server said: `waiting`
+    /** Why a `target_unreachable`'s target is, when the server said: `waiting` or `offline`
      * (`SessionState.unreachable`; the message ends with it in words). */
-    readonly unreachable?: 'waiting';
+    readonly unreachable?: 'waiting' | 'offline';
     /** Why an RDS broker's redirect wasn't followed, when the server said (`SessionState.redirect`). */
     readonly redirect?: Redirect;
     /** Why a Proxmox console didn't open, when the server said (`SessionState.proxmox`). */
@@ -2438,8 +2440,8 @@ export declare const INTERNAL: unique symbol;
 export declare function leaseDetail(state: SessionState): LeaseDetail | null;
 /** What `code` says; for a `certificate_mismatch`, the certificate the target presented (`detail`:
  * its SHA-256, which its connection's certificate pin would be); for a `target_unsupported`, why
- * (`detail`: `legacy` or `drawing`); and for a `target_unreachable`, why (`detail`: `waiting`). An RDS
- * broker's redirect's word, and a Proxmox console's, say nothing more here: the `error` event
+ * (`detail`: `legacy` or `drawing`); and for a `target_unreachable`, why (`detail`: `waiting` or
+ * `offline`). An RDS broker's redirect's word, and a Proxmox console's, say nothing more here: the `error` event
  * carries them (`redirect`, `proxmox`). Without the words (`WORDS`), the code alone. */
 export declare function messageFor(code: string, detail?: string): string;
 /** The `error` event's detail for a session that failed with `code`: what it says, and what the
@@ -3148,16 +3150,30 @@ export type ToDisplay =
     swpd: Uint8Array;
     lastRgb: boolean;
 }
-/** The surface's SHA-256 (hex) of its RGB bytes and its size, as `snapshot` with this id: the
+/** The surface's SHA-256 (hex) of its RGB bytes and its size, as `answer` with this id: the
  * display model's over rects, the canvas's over V. */
  | {
     type: 'snapshot';
     id: number;
 }
-/** What the canvas shows, as `rgb` with this id. */
+/** What the canvas shows, as `answer` with this id. */
  | {
     type: 'rgb';
     id: number;
+}
+/** A look at what the canvas shows, for the app's page: as `answer` with this id. */
+ | {
+    type: 'look';
+    id: number;
+    ask: LookAsk;
+    asked: number;
+}
+/** Where the looks of a demonstration (those with `typed`) show what was typed in `fields`, as
+ * `answer` with this id; null lets them go, and the next look begins another. */
+ | {
+    type: 'covers';
+    id: number;
+    fields: readonly number[] | null;
 }
 /** The page's lifecycle: whether pictures are drawn (off while hidden), draw the
  * current picture now (shown again), and close the video decoder (away). */
@@ -3211,6 +3227,34 @@ export type CanvasRgb = {
     height: number;
     rgb: string;
 } | null;
+/** What a look is asked for: `fit`, the most the picture measures; `at`, a point to show the part
+ * around; `typed`, how many characters were typed since the look before the typing began (`digit`: one, a digit); `goesOn`,
+ * that more of it may come, so that the next look is compared with that same one; `field`, what its
+ * covers are told by. */
+export interface LookAsk {
+    readonly fit: readonly [number, number];
+    readonly at?: readonly [number, number] | undefined;
+    readonly typed?: number | undefined;
+    readonly digit?: boolean | undefined;
+    readonly goesOn?: boolean | undefined;
+    readonly field?: number | undefined;
+}
+/** What the canvas shows, as PNGs in base64: scaled down to fit (`scale`, each way), and the part
+ * around the point; and whether the screen hid what was typed. */
+export interface Look {
+    readonly png: string;
+    readonly scale: readonly [number, number];
+    readonly part: string | null;
+    readonly hid: boolean;
+}
+/** A part of a look's picture that shows what was typed in `field`. */
+export interface Cover {
+    readonly field: number;
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+}
 /** The configured V stream, as the test hook reports it. */
 export interface VideoStream {
     codec: string;
@@ -3289,14 +3333,12 @@ export type FromDisplay = {
  | {
     type: 'invalid';
     reason: string;
-} | {
-    type: 'snapshot';
+}
+/** The answer to the ask with this id: a `snapshot`'s, an `rgb`'s, a `look`'s, a `covers`' or a `replay`'s. */
+ | {
+    type: 'answer';
     id: number;
-    snapshot: Snapshot;
-} | {
-    type: 'rgb';
-    id: number;
-    rgb: CanvasRgb;
+    answer: Snapshot | CanvasRgb | Look | readonly Cover[][] | ReplayResult;
 }
 /** The WebGL2 context, made at `init`: whether there is one, and its renderer. */
  | {
@@ -3314,10 +3356,6 @@ export type FromDisplay = {
  | {
     type: 'passthrough';
     stats: PassthroughStats | null;
-} | {
-    type: 'replay';
-    id: number;
-    result: ReplayResult;
 }
 /** Every payload `play` sent before the `drain` with this id is applied. */
  | {
@@ -3646,3 +3684,8 @@ export type FileGrantSource = (request: {
  * `code` and its `detail` as the message.
  */
 export declare function fileGrantSource(grants: FileGrantSource): FileSource;
+
+// src/shown.d.ts
+/** `text` with what a screen draws as nothing written out: for whoever shows a held act to the
+ * person who decides on it. */
+export declare const shown: (text: string) => string;

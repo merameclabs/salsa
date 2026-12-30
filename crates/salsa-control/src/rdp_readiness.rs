@@ -15,6 +15,11 @@
 //!   kept apart, in `rdp_legacy`: a probe learns it, and so does a lean session's open that met
 //!   such a host. A lean target whose host is legacy opens full, since only `salsa frame` draws
 //!   its bitmaps.
+//! - **The layout its Windows session was signed in with** is kept apart too, in `rdp_desks`. Windows
+//!   tells no client the layout, and keeps it for as long as the account stays signed in; but it
+//!   numbers its sessions, so the connection that first saw a session is the one that signed it in,
+//!   unless that was done outside Salsa. An agent connects with that layout, and its shortcuts
+//!   mean the letters they name.
 
 use crate::db::{OptionalExtension as _, params};
 use anyhow::Result;
@@ -189,6 +194,36 @@ impl Store {
         Ok(())
     }
 
+    /// The keyboard layout (its id) of the Windows session `target`'s account was last seen in at
+    /// its address now, if Salsa saw one.
+    pub fn rdp_keyboard(&self, target: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT d.keyboard FROM rdp_desks d JOIN targets t ON t.name = d.target
+                 WHERE d.target = ?1 AND d.host = t.host AND d.port = t.port",
+                params![target],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// `target`'s account is in Windows' session `logon`, through a connection that asked for
+    /// `keyboard`: that is the session's layout when it is one Salsa hasn't seen, and a session it
+    /// has seen keeps its own.
+    pub fn record_rdp_desk(&self, target: &str, logon: u32, keyboard: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO rdp_desks (target, host, port, logon, keyboard)
+             SELECT name, host, port, ?2, ?3 FROM targets WHERE name = ?1
+             ON CONFLICT (target) DO UPDATE SET host = excluded.host, port = excluded.port,
+               logon = excluded.logon, keyboard = excluded.keyboard
+             WHERE rdp_desks.logon <> excluded.logon OR rdp_desks.host <> excluded.host
+               OR rdp_desks.port <> excluded.port",
+            params![target, i64::from(logon), keyboard],
+        )?;
+        Ok(())
+    }
+
     /// `target`'s stored readiness data, if a probe stored any.
     pub fn rdp_readiness(&self, target: &str) -> Result<Option<Readiness>> {
         let flag = |v: Option<i64>| v.map(|n| n != 0);
@@ -354,6 +389,30 @@ mod tests {
         let mut store = store;
         assert!(store.remove_target("win").unwrap());
         assert_eq!(store.rdp_readiness("win").unwrap(), None);
+    }
+
+    #[test]
+    fn a_windows_session_keeps_the_layout_it_was_signed_in_with() {
+        let (_dir, store) = store_with("win");
+        let keyboard = || store.rdp_keyboard("win").unwrap();
+        assert_eq!(keyboard(), None);
+        store.record_rdp_desk("win", 2, "de").unwrap();
+        // An agent's connection, or another person's, to the same session.
+        store.record_rdp_desk("win", 2, "us").unwrap();
+        assert_eq!(keyboard().as_deref(), Some("de"));
+        // Signed out and in again: another session.
+        store.record_rdp_desk("win", 3, "fr").unwrap();
+        assert_eq!(keyboard().as_deref(), Some("fr"));
+        // The target names another computer.
+        store
+            .conn
+            .execute("UPDATE targets SET host = 'h2'", params![])
+            .unwrap();
+        assert_eq!(keyboard(), None);
+        store.record_rdp_desk("win", 3, "us").unwrap();
+        assert_eq!(keyboard().as_deref(), Some("us"));
+        store.record_rdp_desk("gone", 1, "us").unwrap();
+        assert_eq!(store.rdp_keyboard("gone").unwrap(), None);
     }
 
     /// xrdp hosts: whether the host draws without the graphics pipeline is kept for the address

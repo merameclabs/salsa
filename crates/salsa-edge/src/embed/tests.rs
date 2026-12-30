@@ -441,8 +441,36 @@ async fn an_embed_view_is_minted_only_for_a_desktop_the_principals_agent_drives(
         )
     );
 
+    // With control, of its run's desktop alone, and of a view's resume: the claim says it.
+    let with = |mut body: Value, control: Value| {
+        body["control"] = control;
+        body
+    };
+    for body in [view(&driven.handle), resume(&driven.handle)] {
+        let (status, given) = post(&state, &p, with(body.clone(), json!(true))).await;
+        assert_eq!(status, StatusCode::OK, "{given}");
+        let claims = claims_unverified(given["ticket"].as_str().unwrap());
+        let embed = json!({"user": "a@b.example", "control": true});
+        assert_eq!(claims["embed"], embed);
+        let (status, given) = post(&state, &p, with(body, json!(false))).await;
+        assert_eq!(status, StatusCode::OK, "{given}");
+        let claims = claims_unverified(given["ticket"].as_str().unwrap());
+        assert_eq!(claims["embed"], json!({"user": "a@b.example"}));
+    }
+    let (status, reply) = post(&state, &p, with(view(&own.handle), json!(true))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{reply}");
+    not_found(
+        &post(&state, &p, with(view(&their_desk.handle), json!(true))).await,
+        "no such session",
+    );
+
     // The shape: exactly {view, user, jwk}.
     for body in [
+        with(view(&driven.handle), json!("yes")),
+        with(
+            json!({"target": "desk", "user": "a", "jwk": key.jwk()}),
+            json!(true),
+        ),
         json!({"view": driven.handle, "jwk": key.jwk()}),
         json!({"view": driven.handle, "user": "a", "jwk": key.jwk(), "extra": 1}),
         json!({"view": driven.handle, "target": "desk", "user": "a", "jwk": key.jwk()}),

@@ -719,3 +719,83 @@ fn serve_takes_its_public_url_from_the_environment() {
         "{said}"
     );
 }
+
+/// One server at a time runs on a state directory: a second refuses at once, naming the directory
+/// and what to do, and the first serves on. Two would each append to the anchor log, and the next
+/// start would refuse it as damaged. The lock is the process's: once the first is killed the next
+/// starts, and meanwhile the commands that read and write the directory beside the server do.
+#[test]
+fn serve_refuses_a_state_directory_another_server_runs_on() {
+    let mut first = Server::start(&[]);
+    let state = first._state.path().join("state");
+    let serve = || {
+        Command::new(env!("CARGO_BIN_EXE_salsa"))
+            .args(["serve", "--dev", "--listen", "127.0.0.1:0", "--state-dir"])
+            .arg(&state)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+
+    let mut second = serve();
+    let started = Instant::now();
+    while second.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ran_on = second.try_wait().unwrap().is_none();
+    let _ = second.kill();
+    let out = second.wait_with_output().unwrap();
+    assert!(!ran_on, "a second server runs on {}", state.display());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!(
+            "salsa serve: a salsa serve already runs on the state directory {}",
+            state.display()
+        )) && said.contains("stop it first")
+            && said.contains("--state-dir"),
+        "{said}"
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "a refused start printed a startup line"
+    );
+    assert!(first.child.try_wait().unwrap().is_none(), "the first ended");
+
+    // What is run beside a server: a command that writes the directory, and a backup, which
+    // doesn't list the lock among what it leaves out.
+    let beside = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_salsa"))
+            .args(args)
+            .arg("--state-dir")
+            .arg(&state)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {said}");
+        said
+    };
+    beside(&["target", "list"]);
+    let backup = first._state.path().join("backup.tar");
+    let said = beside(&["store", "backup", "--out", backup.to_str().unwrap()]);
+    assert!(!said.contains(".serve.lock"), "{said}");
+
+    // Killed, with nothing to tidy up: the next start serves.
+    first.signal("KILL");
+    first.wait_exit(Duration::from_secs(5)).expect("killed");
+    let mut next = serve();
+    let mut line = String::new();
+    BufReader::new(next.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let _ = next.kill();
+    let out = next.wait_with_output().unwrap();
+    assert!(
+        line.contains("\"listening\""),
+        "{line} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

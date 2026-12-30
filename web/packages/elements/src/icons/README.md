@@ -2,8 +2,8 @@
 
 Each `.svg` here is an icon of [Lucide](https://lucide.dev) 1.84.0, copied unchanged from the npm
 package `lucide-static` (`icons/NAME.svg`), under the ISC licence in `LICENSE` (the package's own
-file): the same version as the app's set (`web/app/src/ds/icons/`), which the elements can't share,
-since `@salsa/elements` is a package an embedder loads without the app. Only the icons
+file): the same version as the app's set (`web/app/src/ds/icons/`), which the elements can't take from,
+since `@salsa/elements` is a package an embedder loads without the app (the app takes theirs). Only the icons
 `<salsa-agent>`, `<salsa-targets>` and `<salsa-recordings>` draw are here: no font, no CDN, no runtime dependency.
 
 `../icons.ts` is made from these files: `node web/scripts/icons.mjs elements` writes it, and its

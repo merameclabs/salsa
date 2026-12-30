@@ -408,7 +408,7 @@ async fn ask(
     let kind = provider.settings.kind.as_str();
     let request = request(kind, model, media, clip)
         .map_err(|why| format!("The provider {named} can't transcribe: {why}."))?;
-    let key = match state.keys.provider_key(named).await {
+    let key = match crate::runs::provider_key(state, provider).await {
         Ok(Some(key)) => key,
         Ok(None) => return Err(format!("The provider {named} has no key.")),
         Err(e) => return Err(format!("The provider {named}'s key couldn't be read: {e}")),

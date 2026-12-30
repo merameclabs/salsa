@@ -102,24 +102,25 @@ test("a person pauses a run's agent, takes over its desktop in the workspace, ha
   // run ended and what the agent said, and leads to its steps, with the keyboard; no Reopen, which
   // would join a session that is gone.
   const end = w.getByTestId('app-session-ended');
-  await expect(end.getByTestId('app-session-ended-title')).toHaveText(`Done: the agent finished its task on ${desk.target}.`, { timeout: 30_000 });
+  await expect(end.getByTestId('app-session-ended-title')).toHaveText(`The agent’s run on ${desk.target} has ended.`, { timeout: 30_000 });
   await expect(end.getByTestId('app-session-ended-said')).toHaveText('It said: Done.');
   await expect(end.getByTestId('app-session-reconnect')).toHaveCount(0);
   await expect(end.getByTestId('app-session-steps')).toBeFocused();
-  // See its steps: the target's tab, its agent panel on the run.
+  // See its steps: beside the session's recording, each with its time.
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId(`app-tab-${desk.target}`)).toHaveAttribute('aria-selected', 'true');
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
-  await expect(agent.getByTestId('salsa-agent-step-lease')).toHaveText([
-    'Control: Paused: no one acts on the session.',
-    'Control: A person took over: the agent waits for the hand-back.',
-    'Control: Handed back: the agent acts again.',
+  await expect(page).toHaveURL(/\/app\/recordings\/s-[0-9a-f]{24}\?run=ru-[0-9a-f]{24}$/);
+  const steps = page.getByTestId('app-recording-run');
+  await expect(steps.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
+  await expect(steps.getByTestId('salsa-agent-step-lease')).toHaveText([
+    /^\d.*Control: Paused: no one acts on the session\.\s*$/,
+    /^\d.*Control: A person took over: the agent waits for the hand-back\.\s*$/,
+    /^\d.*Control: Handed back: the agent acts again\.\s*$/,
   ]);
   // The call the take-over refused: a person decided, nothing failed, said in words with its code
   // on `data-code`.
-  const revoked = agent.locator('[data-testid="salsa-agent-step-result"][data-code="control_revoked"]');
+  const revoked = steps.locator('[data-testid="salsa-agent-step-result"][data-code="control_revoked"]');
   await expect(revoked).toHaveCount(1);
-  await expect(revoked).toHaveText(/^Not run: A person has the session, so the agent waits until it is handed back\. A person has taken over session /);
+  await expect(revoked).toHaveText(/Not run: A person has the session, so the agent waits until it is handed back\.\s*$/);
   // The model heard that a person took control, with the screen then.
   const asked = readFileSync(vendor.log, 'utf8').trim().split('\n');
   expect(asked.length).toBe(2);

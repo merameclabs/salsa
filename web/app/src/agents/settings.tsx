@@ -6,13 +6,12 @@
 // sends no secret, and a secret's key says it is set.
 
 import type { AdminSettings, SettingsSection } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
 import { BUDGETS, rangeText, sectionTitle, settingText } from './admin-views.ts';
 import { MailSection } from './mail.tsx';
 import { AgentsNav } from './nav.tsx';
@@ -29,7 +28,6 @@ function idOf(section: SettingsSection): string {
 }
 
 export function SettingsView() {
-  const { signedOut: onSignedOut } = useContext(User);
   const [read, setRead] = useState<Read>({ state: 'loading' });
 
   const load = () => {
@@ -37,8 +35,7 @@ export function SettingsView() {
     api.adminSettingsGet().then(
       (settings) => setRead({ state: 'ready', settings }),
       (e: unknown) => {
-        if (signedOut(e)) onSignedOut();
-        else setRead({ state: 'error', message: messageOf(e) });
+        setRead({ state: 'error', message: messageOf(e) });
       },
     );
   };
@@ -85,7 +82,7 @@ export function SettingsView() {
               />
             ))}
           </section>
-          <section data-testid="app-settings-rest" aria-labelledby="app-settings-rest-heading">
+          <section aria-labelledby="app-settings-rest-heading">
             <h2 id="app-settings-rest-heading">{t('settings.rest.title')}</h2>
             {rest.map((section) => (
               <Table

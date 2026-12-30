@@ -35,7 +35,6 @@ use salsa_control::audit::Event;
 use salsa_control::inventory::{Target, TargetKind};
 use salsa_control::rdp_login;
 use salsa_control::rdp_readiness::{Finding, Readiness};
-use salsa_control::store::Store;
 use salsa_control::validate;
 use salsa_frame::model::Model;
 use salsa_ipc::{FailCode, NamedSecret, RdpTarget};
@@ -214,7 +213,7 @@ fn store_finding(state: &Path, args: &ProbeArgs, report: &serde_json::Value) -> 
         return Ok(());
     };
     let legacy = finding.legacy == Some(true);
-    let stored = Store::open(state)?
+    let stored = crate::opened::to_write(state)?
         .record_rdp_finding(&args.name, host, port, finding, salsa_control::store::now())
         .context("storing what the probe found")?;
     if args.json {
@@ -270,7 +269,7 @@ impl Files {
 /// The target as a session's adapter gets it, and the vault secret its `password_ref` names,
 /// bound to it as a session's must be.
 fn target_and_secret(state: &Path, name: &str) -> Result<(Target, RdpTarget, NamedSecret)> {
-    let Some(target) = Store::open(state)?.target(name)? else {
+    let Some(target) = crate::opened::to_read(state)?.target(name)? else {
         bail!("no target named {name}");
     };
     if target.kind != TargetKind::Rdp {

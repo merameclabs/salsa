@@ -30,8 +30,8 @@ extension, `x-mcp-header`, and CIMD. Host behaviour is checked in S8.
 > **S8's note** (its record, `docs/reports/s8.json`, and `docs/reports/m3.md`).
 > - **Verified locally,** each through a tap that logged every line: Claude Code 2.1.308
 >   itself (over stdio `salsa mcp`, MCP 2026-07-28, driven by a scripted model in place of the
->   API: images reach its model intact, and it gives the model `structuredContent` as JSON text in
->   place of the text line); VS Code 1.142.0's handshake and the MCP TypeScript SDK 1.32.2's client
+>   API: images reach its model intact, and it gave the model `structuredContent` as JSON text in
+>   place of the text line, which is one reason why only who asks gets it now, §4); VS Code 1.142.0's handshake and the MCP TypeScript SDK 1.32.2's client
 >   (over `salsa mcp`'s 2025-11-25 front, below), as VS Code and Cursor speak to a stdio server;
 >   and the Agents SDK's `MCPServerStdio` (openai-agents 0.20.0 with Python `mcp` 2.2.0, which
 >   opens with `server/discover` at 2026-07-28, so the adapters' note above no longer holds for it; its
@@ -42,9 +42,16 @@ extension, `x-mcp-header`, and CIMD. Host behaviour is checked in S8.
 >   which answers `initialize` from an upstream `server/discover`, carries each request to the edge
 >   as a stateless 2026-07-28 request with only `elicitation` in its capabilities, and turns MRTR's
 >   `input_required` into the host's `elicitation/create`. MCP Apps doesn't pass through it.
-> - **HTTP stays 2026-07-28 only:** `/mcp` has no 2025-11-25, so ChatGPT developer mode and
->   OpenAI's hosted MCP, which call over it, aren't served (S8's fallback for those two; `salsa
->   exec` serves agents with a shell of their own).
+> - **HTTP serves the two older versions their tools** (it was 2026-07-28 only). The reason: VS Code
+>   1.142.0, run against `/mcp`, signs in by itself and then fails at `initialize` alone. It stays
+>   stateless: `initialize` keeps nothing and gives no `Mcp-Session-Id`, and what the client says of
+>   itself (its capabilities, its name) is dropped, so a held call answers `approval_required` and
+>   there is no live view. An older client sends none of the headers a call is carried between
+>   nodes by, so its token is checked first and its body read then, and the other node checks the
+>   token again: a bearer token alone, since a DPoP proof is good for one check. A request with no
+>   `MCP-Protocol-Version` is an older client's unless its `_meta` names a version, as VS Code never
+>   sends the header. ChatGPT developer mode and OpenAI's hosted MCP call over 2025-11-25 too, and
+>   haven't been tried since.
 > - **Waits:** a client named `mcp` (the Python `mcp` package's default name) is capped at 4 s,
 >   which `[[mcp.client]]` overrides (§5).
 > - **No host table gates desktop tools:** every host verified locally passes images to its model,
@@ -127,6 +134,10 @@ extension, `x-mcp-header`, and CIMD. Host behaviour is checked in S8.
     its target minus `ignore[]` and `active_regions`;
   - shell and fs calls are never stale-checked.
   - A stale call returns `stale_observation` **with a fresh observation**.
+  - An act's later presses are checked against **every** screen the lane was shown, since what an
+    earlier action brings up is expected to differ from the last: only a press on a page that is
+    none of them, at the place pressed and widely, stops the act there (`stopped`), with what ran
+    before it done.
 
 **Approvals and MRTR:**
 - `input_required` results are **never** cached.
@@ -151,11 +162,18 @@ each get their own step lane by `run_id`.
 **Results:**
 - `content` = the image, if any, plus **one text line**:
   `step=… frame=… image=1366x768 screen=1920x1080 events=…`.
-  Many hosts show only `content`.
-- `structuredContent` mirrors it.
+  All that a model needs is in `content`: many hosts show nothing else.
+- `structuredContent` mirrors it, only for a caller that asks: `"salsa/structuredContent": true`
+  in the request's `_meta`, or the header `Salsa-Structured-Content: true` (`salsa mcp
+  --structured` sends it); and, for a client that declares MCP Apps, in the results its live view reads (`session_open`,
+  `request_human` and the app-only tools). No tool declares an `outputSchema`, which would promise it to all.
+  - Why: hosts give it to their model in place of the text. For Claude Code and VS Code that
+    was two to four times the tokens. Codex 0.180.0, run with a scripted model on
+    29 December 2026, gave its model the JSON alone, so no agent in Codex saw a desktop's picture.
+  - The recording has the whole answer, asked for or not.
 
 **Errors:**
-- `isError: true`, with `code`, `retryable` and a hint in the text line, plus
+- `isError: true`, with `code`, `retryable` and what to do next in the text line, plus, for who asks,
   `structuredContent{code, retryable, retry_after?, observation?}`.
 - Codes:
   - `policy_denied`, `approval_required`, `control_revoked`, `paused`, `observer_required`;
@@ -195,7 +213,9 @@ each get their own step lane by `run_id`.
   busy cursor);
 - `events[]`;
 - `active_regions[{rect, hz}]`;
-- `unsolicited_change{rect}` events for changes not caused by the agent's own actions.
+- `unsolicited_change{rect}` events for changes not caused by the agent's own actions. A blinking
+  caret isn't one: its first two changes come before it counts as active, so what is active when the
+  next act begins is taken out again.
 
 **Token efficiency:**
 - `if_changed_since: frame_id` returns no image when nothing changed. It is opt-in, so a model
@@ -218,13 +238,18 @@ each get their own step lane by `run_id`.
 - The pre-act drain is bounded at ≤ 300 ms, excluding active regions.
 - Built as `settle` on `act` and `observe` (and at the open), with `active_regions`,
   `events` and `stale_observation`; the ack floor below came later.
+- A run's own models end nearly every step with a `wait`. After nothing but a scroll the runner makes
+  it the act's settle: it ends once the screen has moved and then held still for half the time asked
+  for, and the result says so. After any other input it is waited out as asked, since a button may
+  grey at once and bring its page after a rest. What it saves: `docs/reports/yardstick.md`, "What
+  Salsa itself costs an agent".
 
 **Pacing:**
 - an ack floor of about 2 fps;
 - full rate during act→settle and while viewers or full-rate recording are attached;
 - `act` releases acks first, then drains, then validates the step, then executes.
 
-> **Built** (`crates/salsa-edge/src/hub_floor.rs`): an agent's RDP desktop that no one
+> **Built** (`crates/salsa-session/src/hub_floor.rs`): an agent's RDP desktop that no one
 > watches, under `[recording] agent_rate = "paced"` (the default but under `fail_closed`), acks one
 > of its host's frames every 500 ms, so the host draws about 2 a second; the frames past 30 unacked
 > are acked at once (a host that draws on past its window). Full rate while a call holds it: an act
@@ -234,6 +259,14 @@ each get their own step lane by `run_id`.
 > stats' `video.pacing` says `floor`, and `video.floor` counts its acks. The agent profile also
 > advertises `SMALL_CACHE` in every set that can carry it (all but V10.3), and the adapter holds a
 > host that confirms one to 4,096 slots and 16 MB.
+>
+> On VNC the floor is on the adapter's requests, and every call, a plain `observe` too, waits for the
+> picture to catch up first ([`display-and-media.md`](display-and-media.md) §3). Two frames a second
+> can't say how fast something moves, so when a place changes for the second time within a second,
+> and every 10 s while it goes on, the server looks closely on its own, over time at most once in 5 s:
+> two requests with no wait between them on VNC, two acks at once on RDP. `active_regions`' `hz` is the
+> rate it saw last, or the changes counted, whichever is more; beside something quicker, a place that
+> changes a few times a second may be told as slow as 2. No call waits for it.
 
 **Actions:**
 - `move`, `click(button, count)`, `down`/`up`, `drag(path, dwell)`;
@@ -392,6 +425,13 @@ Visibility API plus a heartbeat).
 **Notifications:**
 - Phase 1: in-product.
 - Phase 2: signed webhooks, Slack and Teams.
+
+> **As built, the webhooks.** `[[webhook]]` in `salsa.toml` names an address for one service
+> principal; the API and the app can't, so nothing an agent or a page reaches chooses where Salsa
+> calls. It is told of `run.needs_person` and of a run's end, and of nothing else. The queue is the
+> principal's events in the store (`embed_events`), read from a cursor of the webhook's own under a
+> lease, as `[siem]`'s export reads the audit log. Messages are signed as Standard Webhooks has it,
+> `ev-SEQ` the id at every attempt, and hold ids, a state and a link alone.
 
 > **As built: `request_human` and take-over.**
 > - **`request_human` pauses a lease the agent holds** with a new op, `request` (the agent's own),
@@ -624,8 +664,8 @@ it.
 > turn's tool calls only when the model ended the turn itself (`tool_use`, `end_turn`,
 > `stop_sequence`). `max_tokens`, `refusal`, `model_context_window_exceeded` and any reason it
 > doesn't know end the run `failed`, saying which, with none of that turn's calls run: a call cut
-> off mid-input can parse as a whole one. A turn that ends with no words ends the run `done`,
-> and its end says that the model said nothing.
+> off mid-input can parse as a whole one. A turn that ends with no words and no call ends the run
+> `failed` too, as the model's end: nobody can tell from it that the task is done.
 ## 14. Recording and debugging
 
 **Agent recordings:**

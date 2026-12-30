@@ -13,7 +13,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 import { appUrl, focused, headingFocused, panel, panelOpen, ringed, tabTo } from './app-helpers.ts';
 import { holdAct } from './app-inbox-helpers.ts';
-import { devMcp } from './app-runs-helpers.ts';
+import { devMcp, onlyRunsOn } from './app-runs-helpers.ts';
 import { type Desktop, desktopFor, env } from './desktop-helpers.ts';
 import { salsaUrl } from './helpers.ts';
 
@@ -52,6 +52,8 @@ test('the inbox from the keyboard: Inbox, a held act confirmed, and a session wa
   const prod = await desktopFor(env('SALSA_E2E_STATE'), [], ['--tag', 'prod']);
   const plain = await desktopFor(env('SALSA_E2E_STATE'));
   desktops.push(prod, plain);
+  // This test's alone: each card and run other tests left on home is more stops before the banner.
+  await onlyRunsOn(page, new Set([prod.target, plain.target]), new Set());
   await page.goto(appUrl());
   await expect(page.getByTestId('app-home')).toBeVisible();
   const held = await holdAct(page, prod.target);
@@ -155,14 +157,15 @@ test('a card or a row that goes while it has the focus passes it on, and so do t
   await expect(page.locator(gone)).toHaveCount(0, { timeout: 10_000 });
   await expect.poll(() => focusIn(page, 'app-inbox-confirms')).toBe('app-confirm-yes');
 
-  // A session that ends while its Watch has the focus: another row's Watch, else the heading.
+  // A session that ends while its Watch has the focus: the next row's first control, else the
+  // heading. The next row may be another test's session, paused: its Hand back comes before its Watch.
   const row = `tr:has([data-testid="app-inbox-session-${watched}"])`;
   await expect(page.locator(row)).toBeVisible({ timeout: 10_000 });
   await tabToIn(page, row, 'app-inbox-session-watch');
   const closed = await devMcp(page, 'session_close', { handle: watched });
   expect(closed.isError, JSON.stringify(closed.sc)).toBe(false);
   await expect(page.locator(row)).toHaveCount(0, { timeout: 15_000 });
-  await expect.poll(() => focusIn(page, 'app-inbox-sessions')).toMatch(/^(app-inbox-session-watch|app-inbox-sessions-heading)$/);
+  await expect.poll(() => focusIn(page, 'app-inbox-sessions')).toMatch(/^(app-inbox-session-(watch|pause|hand-back)|app-inbox-sessions-heading)$/);
 
   // Its own page: decided elsewhere while its Confirm has the focus, the focus on its state.
   await page.goto(second.url);
@@ -171,4 +174,26 @@ test('a card or a row that goes while it has the focus passes it on, and so do t
   await declineElsewhere(page, second.id);
   await expect(page.getByTestId('app-confirm-state')).toHaveText('Declined: the agent was told.', { timeout: 10_000 });
   await expect(page.getByTestId('app-confirm-state')).toBeFocused();
+});
+
+test("home's last card, decided elsewhere while its Confirm has the focus, gives it to Needs you, which stays until the person leaves it @app", async ({ page }) => {
+  test.setTimeout(90_000);
+  const prod = await desktopFor(env('SALSA_E2E_STATE'), [], ['--tag', 'prod']);
+  desktops.push(prod);
+  await onlyRunsOn(page, new Set([prod.target]), new Set());
+  await page.goto(appUrl());
+  await expect(page.getByTestId('app-home')).toBeVisible();
+  const held = await holdAct(page, prod.target);
+  handles.push(held.handle);
+  const mine = `[data-testid="app-home-now"] [data-testid="app-confirm"][data-id="${held.id}"]`;
+  await expect(page.locator(mine)).toBeVisible({ timeout: 10_000 });
+  await tabToIn(page, mine, 'app-confirm-yes');
+  await declineElsewhere(page, held.id);
+  await expect(page.locator(mine)).toHaveCount(0, { timeout: 10_000 });
+  await expect.poll(() => focusIn(page, 'app-home-now')).toBe('app-home-now-heading');
+  await expect(page.getByTestId('app-home-now').getByTestId('app-home-needs-empty')).toBeVisible();
+  // Once they leave it, it goes, and the focus is where they sent it.
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('app-home-now')).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByTestId('app-user-menu')).toBeFocused();
 });

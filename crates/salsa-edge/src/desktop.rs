@@ -65,8 +65,6 @@ pub(crate) const OPEN_SETTLE: Duration = Duration::from_secs(10);
 pub(crate) const OBSERVE_WAIT: Duration = Duration::from_secs(5);
 /// The least `max_bytes`.
 pub(crate) const MIN_BYTES: u64 = 16_384;
-/// The longest summary of an act, in bytes.
-pub(crate) const MAX_SUMMARY: usize = 2000;
 /// The most coordinates any space takes: 0–8191 (the shape).
 const MAX_COORD: u64 = 8191;
 /// Follow along: while a watcher has it on, a pointer action that presses
@@ -235,6 +233,33 @@ pub(crate) fn within<T: PartialOrd + std::fmt::Display + Copy>(
 ) -> Result<T, ApiError> {
     api::range(name, Some(value), *range.start(), *range.end(), value)
 }
+
+/// An act on Windows whose triple click is for replacing text ([`over`]), refused before any of it
+/// goes. Windows' own fields (a Save As dialog's name, for one) select nothing on a third click, and
+/// nothing tells which field is under the pointer: a real model that was told so saved
+/// `budgetBudget-final.xlsx` all the same.
+const JOINS_TEXT: &str = "a triple click selects nothing in many Windows fields, so this would \
+     join the text that is there: after a click, press ctrl+a to select a whole field, or Home and \
+     then shift+End to select a line. Nothing of this act was done";
+
+/// Whether an action writes over what is selected.
+fn over(a: &Action) -> bool {
+    match a.kind {
+        ActionType::Type => true,
+        ActionType::Key => a
+            .keys
+            .as_deref()
+            .and_then(named_key)
+            .is_some_and(|k| matches!(k, 0xff08 | 0xffff)),
+        _ => false,
+    }
+}
+
+/// Between the clicks of a double or triple click. Chromium takes two presses of the same
+/// millisecond for one event told twice, and counts no second click: without a pause, 9 triple
+/// clicks of 13 selected less than the line (2 of 13 with 20 ms, since the target may read its
+/// input in bursts), and what was typed next joined the old text.
+const CLICK_GAP_MS: u64 = 50;
 
 /// A string's length as JSON Schema counts it: in code points.
 pub(crate) fn chars_within(
@@ -545,10 +570,16 @@ pub(crate) struct ActArgs {
 
 /// `act`'s body (REST's, and MCP's arguments but its own): its shape, with the defaults.
 pub(crate) fn act_request(body: &[u8]) -> Result<ActArgs, ApiError> {
-    let b: ActBody = parse(body)?;
+    let mut b: ActBody = parse(body)?;
     within("actions' length", b.actions.len() as u64, 1..=32)?;
     for (i, a) in b.actions.iter().enumerate() {
         a.shape(i)?;
+    }
+    // A key action's `key` alone is its `keys`, as models write it: the same act from here on.
+    for a in &mut b.actions {
+        if a.kind == ActionType::Key && a.keys.is_none() {
+            a.keys = a.key.take();
+        }
     }
     if let Some(j) = &b.justification {
         chars_within("justification", j, 0..=1000)?;
@@ -733,6 +764,13 @@ const SHIFT_L: u32 = 0xffe1;
 /// page 200 ms after the chord. A change on the screen comes only after the key arrived.
 pub(crate) const KEY_SEEN_MS: u64 = 1000;
 
+/// After a click, an act's next key waits the same way, for this long at most: the click gives the
+/// focus, and a program takes it a moment later. A key sent at once is lost or goes to the wrong
+/// place: in a Windows Save As dialog whose list of suggestions was open, 16 of 40 names typed
+/// straight after the click on the field were wrong (`Mnutes 2026-12-28.txt`), and none of 25
+/// typed 300 ms after it.
+pub(crate) const CLICK_SEEN_MS: u64 = 300;
+
 /// How long the screen holds still after a key's change before the act's next action goes
 /// ([`KEY_SEEN_MS`] bounds the whole wait). The first change after the key isn't always its
 /// effect: Chromium draws for about 750 ms on its own after a download starts (its icon flies
@@ -783,6 +821,22 @@ fn edits(syms: &[u32]) -> bool {
         })
 }
 
+/// The keysym a VNC server is sent for `sym`'s key while Shift is held: a letter's capital. A
+/// server types the character it is sent, whatever is held (RFC 6143, 7.5.4): for a small `s`
+/// x11vnc lifts Shift, so Ctrl+Shift+S, "Save As", came to the program as Ctrl+S and saved over
+/// the original. Digits and signs stay as they are: which character Shift makes of them is the
+/// host's layout's to say, which nobody here knows. An RDP host is sent the key, which is the
+/// same for both.
+fn under_shift(sym: u32) -> u32 {
+    let mut upper = layout::character(sym)
+        .into_iter()
+        .flat_map(char::to_uppercase);
+    match (upper.next(), upper.next()) {
+        (Some(upper), None) => layout::keysym(upper),
+        _ => sym,
+    }
+}
+
 /// Whether a keysym is a modifier: Shift, Control, Alt or Super, either side, or Meta.
 fn modifier(keysym: u32) -> bool {
     (0xffe1..=0xffee).contains(&keysym) && !matches!(keysym, 0xffe5 | 0xffe6)
@@ -815,8 +869,30 @@ pub(crate) fn text_keysyms(text: &str) -> Result<Vec<(char, u32)>, ApiError> {
     Ok(out)
 }
 
-/// How an act typed: `keysym` on VNC; on RDP `scancode` when every character was a
-/// US key (or Return or Tab), `unicode` when none was, `mixed` otherwise.
+/// On VNC, how long an act waits between naming a character's key and pressing it
+/// ([`unkeyed`]).
+pub(crate) const NEW_KEY_MS: u64 = 150;
+
+/// The characters of `syms` that a VNC server's keyboard may have no key for, each once: all but
+/// the US layout's. Such a server gives the character a key as it is first pressed, and the
+/// program may read that press before it has the new keys: the character is lost, without a word.
+/// Released first ([`NEW_KEY_MS`] ahead), a key that isn't down does nothing, but x11vnc makes
+/// it: in Chromium on a busy machine it lost 9 of 780 characters without this, and none of 780
+/// with it. TigerVNC makes the key at the press alone, and still loses one now and then.
+fn unkeyed(syms: impl Iterator<Item = u32>) -> Vec<u32> {
+    let mut out = Vec::new();
+    for sym in syms {
+        if layout::character(sym).is_some_and(|c| layout::us_key(c).is_none())
+            && !out.contains(&sym)
+        {
+            out.push(sym);
+        }
+    }
+    out
+}
+
+/// How an act typed: `keysym` on VNC; on RDP `scancode` when every character went as a
+/// US key (or Return or Tab), `unicode` when none did, `mixed` otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Method {
     Keysym,
@@ -824,6 +900,37 @@ pub(crate) enum Method {
     Unicode,
     Mixed,
 }
+
+/// How a session types an act's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keys {
+    /// VNC: each character's keysym.
+    Vnc,
+    /// RDP: a character the US layout has as its key, with Shift_L around a shifted one, and any
+    /// other as a Unicode event.
+    Rdp,
+    /// RDP to Windows: each character as a Unicode event, whatever the session's layout. Windows
+    /// keeps the layout an account signed in with, so where its person signed in with a German one,
+    /// US keys type `yebra` for `zebra`, and a password wrong.
+    Windows,
+}
+
+impl Keys {
+    /// The keysym that types `c` (`sym`), and whether Shift_L goes around it.
+    fn of(self, c: char, sym: u32) -> (u32, bool) {
+        match self {
+            Self::Vnc => (sym, false),
+            Self::Rdp => (sym, layout::us_key(c).is_some_and(|(_, s)| s)),
+            // Return and Tab stay keys.
+            Self::Windows if c.is_control() => (sym, false),
+            Self::Windows => (UNICODE_KEYSYM + c as u32, false),
+        }
+    }
+}
+
+/// A character as X's Unicode keysym, which the adapter types as the character it is, even one
+/// that has a key.
+const UNICODE_KEYSYM: u32 = 0x0100_0000;
 
 impl Method {
     pub(crate) fn name(self) -> &'static str {
@@ -975,9 +1082,19 @@ pub(crate) enum Op {
     /// Waits until the screen shows a change after the last input, at most this many ms: the
     /// focus a key moved has moved ([`KEY_SEEN_MS`]).
     Seen(u64),
-    /// Types the act's vault secret ([`Typed`]), with Shift_L around a shifted character when
-    /// it is true (RDP's, as `type`'s).
-    Secret(bool),
+    /// Types the act's vault secret ([`Typed`]), as `type` types text there.
+    Secret(Keys),
+}
+
+/// A press of a plan that may land on a page its agent never saw ([`unseen`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Press {
+    /// The first op of its action, before which the screen is looked at.
+    op: usize,
+    /// Its action, in the act's order.
+    action: usize,
+    /// Where it presses, in screen pixels.
+    at: (u16, u16),
 }
 
 /// The policy class of an act.
@@ -1012,10 +1129,9 @@ impl std::fmt::Debug for Typed {
 }
 
 impl Typed {
-    /// A secret's value as keys: as `type` types text, with Shift_L around a shifted US key
-    /// when `shift`. A value that holds a control character (a tab would move the focus) is
-    /// refused, without showing it.
-    pub(crate) fn of(name: &str, value: &[u8], shift: bool) -> Result<Self, ApiError> {
+    /// A secret's value as keys, as `type` types text ([`Keys::of`]). A value that holds a
+    /// control character (a tab would move the focus) is refused, without showing it.
+    pub(crate) fn of(name: &str, value: &[u8], how: Keys) -> Result<Self, ApiError> {
         let refused = || {
             ApiError::invalid(format!(
                 "the secret {name} holds a character type_secret can't type"
@@ -1027,8 +1143,7 @@ impl Typed {
             if c.is_control() {
                 return Err(refused());
             }
-            let sym = layout::keysym(c);
-            let shifted = shift && layout::us_key(c).is_some_and(|(_, s)| s);
+            let (sym, shifted) = how.of(c, layout::keysym(c));
             keys.push(if shifted { sym | SHIFTED } else { sym });
         }
         if keys.is_empty() {
@@ -1067,6 +1182,8 @@ pub(crate) struct Plan {
     /// Where the window the act is in may have changed since it was decided: before the op at
     /// `.0`, action `.1` and those after it are decided again in the window then ([`Redecide`]).
     pub(crate) points: Vec<(usize, usize)>,
+    /// Its presses after its first action, in their order.
+    pub(crate) presses: Vec<Press>,
     /// The field and the secret its `type_secret` types: then it is the act's only action.
     pub(crate) secret: Option<SecretField>,
     /// What its watchers are shown of it as it goes.
@@ -1154,14 +1271,14 @@ pub(crate) trait Redecide: Send {
 }
 
 /// Checks each action's meaning against the session as it is (its screen, its image, the
-/// pointer's position), and makes the plan. `rdp` types shifted characters with Shift_L. `cap`
-/// bounds the total wait.
+/// pointer's position), and makes the plan. `keys` is how it types text. `cap` bounds the
+/// total wait.
 pub(crate) fn compile(
     args: &ActArgs,
     screen: (u16, u16),
     profile: (u16, u16),
     pointer: Option<(u16, u16)>,
-    rdp: bool,
+    keys: Keys,
     cap: Duration,
 ) -> Result<Plan, ApiError> {
     let image = image_of(screen, profile);
@@ -1184,6 +1301,7 @@ pub(crate) fn compile(
     let mut keyed = false;
     let mut steps: Vec<Step> = Vec::with_capacity(args.actions.len());
     let mut points = Vec::new();
+    let mut presses = Vec::new();
     // Whether an action since the last point may have changed the window the act is in: a
     // click, a button, a drag, a key, or a typed Return or Tab, the page or the focus they move;
     // or a wait, while which a page an earlier act opened may load (the act after a click that
@@ -1246,15 +1364,30 @@ pub(crate) fn compile(
             ActionType::Click => {
                 let (x, y) = here(at, &mut ops)?;
                 let count = a.count.unwrap_or(1);
+                if count == 3 && keys == Keys::Windows && args.actions.get(i + 1).is_some_and(over)
+                {
+                    return Err(ApiError::invalid(JOINS_TEXT));
+                }
                 shown.targets.push((first, (x, y)));
                 shown.act(ops.len(), ActKind::Click, |s| {
                     s.at = Some((x, y));
                     s.button = Some(button.bit());
                     s.count = Some(count as u16);
                 });
-                for _ in 0..count {
+                for n in 0..count {
+                    if n > 0 {
+                        ops.push(Op::Wait(CLICK_GAP_MS));
+                        total_wait += CLICK_GAP_MS;
+                    }
                     ops.push(Op::Button(button.bit(), true));
                     ops.push(Op::Button(button.bit(), false));
+                }
+                let next = args.actions.get(i + 1).map(|n| n.kind);
+                if matches!(
+                    next,
+                    Some(ActionType::Key | ActionType::KeyDown | ActionType::Type)
+                ) {
+                    ops.push(Op::Seen(CLICK_SEEN_MS));
                 }
                 parts.push(format!("click {x},{y} {} x{count}", button.name()));
             }
@@ -1335,9 +1468,17 @@ pub(crate) fn compile(
                 parts.push(format!("scroll {x},{y} dx={dx} dy={dy}"));
             }
             ActionType::Key => {
+                let on_vnc = keys == Keys::Vnc;
                 let keys = a.keys.as_deref().unwrap_or_default();
                 required("keys", a.keys.is_some())?;
-                let syms = chord(keys)?;
+                let mut syms = chord(keys)?;
+                let mut shift = held.contains(&SHIFT_L);
+                for k in &mut syms {
+                    if shift && on_vnc {
+                        *k = under_shift(*k);
+                    }
+                    shift |= *k == SHIFT_L;
+                }
                 shown.act(ops.len(), ActKind::Key, |s| {
                     s.keys = Some(chord_label(keys))
                 });
@@ -1358,8 +1499,15 @@ pub(crate) fn compile(
             ActionType::KeyDown | ActionType::KeyUp => {
                 let key = a.key.as_deref().unwrap_or_default();
                 required("key", a.key.is_some())?;
-                let sym = key_name(key)?;
+                let mut sym = key_name(key)?;
                 let down = a.kind == ActionType::KeyDown;
+                if keys == Keys::Vnc {
+                    let shifted = under_shift(sym);
+                    // A release is the press's, whether or not Shift is still held.
+                    if (down && held.contains(&SHIFT_L)) || (!down && held.contains(&shifted)) {
+                        sym = shifted;
+                    }
+                }
                 let kind = if down {
                     ActKind::KeyDown
                 } else {
@@ -1378,18 +1526,33 @@ pub(crate) fn compile(
             ActionType::Type => {
                 let text = a.text.as_deref().unwrap_or_default();
                 required("text", a.text.is_some())?;
-                let shift = rdp && !held.iter().any(|&k| modifier(k));
+                // Under a held modifier each is the key it is on, as in a chord.
+                let chord = held.iter().any(|&k| modifier(k));
+                let keys = match keys {
+                    Keys::Windows if chord => Keys::Rdp,
+                    keys => keys,
+                };
                 // How many characters, never the text: the screen shows what it shows.
                 let count = text.chars().count() as u16;
                 shown.act(ops.len(), ActKind::Type, |s| s.count = Some(count));
-                for (c, sym) in text_keysyms(text)? {
-                    let key = layout::us_key(c);
-                    if key.is_some() || sym == RETURN || sym == TAB {
+                let syms = text_keysyms(text)?;
+                if keys == Keys::Vnc {
+                    let new = unkeyed(syms.iter().map(|&(_, sym)| sym));
+                    if !new.is_empty() {
+                        ops.extend(new.into_iter().map(|sym| Op::Key(sym, false)));
+                        ops.push(Op::Wait(NEW_KEY_MS));
+                        total_wait += NEW_KEY_MS;
+                    }
+                }
+                for (c, sym) in syms {
+                    let (sym, shifted) = keys.of(c, sym);
+                    let shifted = shifted && !chord;
+                    let key = keys != Keys::Windows && layout::us_key(c).is_some();
+                    if key || sym == RETURN || sym == TAB {
                         us += 1;
                     } else {
                         other += 1;
                     }
-                    let shifted = shift && key.is_some_and(|(_, s)| s);
                     if shifted {
                         ops.push(Op::Key(SHIFT_L, true));
                     }
@@ -1435,7 +1598,7 @@ pub(crate) fn compile(
                 ops.push(Op::Button(Button::Left.bit(), true));
                 ops.push(Op::Button(Button::Left.bit(), false));
                 shown.act(ops.len(), ActKind::TypeSecret, |_| {});
-                ops.push(Op::Secret(rdp));
+                ops.push(Op::Secret(keys));
                 class = Class::Secret;
                 parts.push(format!(
                     "type_secret {} into {},{} {}x{} (clicked at {x},{y})",
@@ -1486,6 +1649,18 @@ pub(crate) fn compile(
             ActionType::Wait => true,
             ActionType::Move | ActionType::Scroll => false,
         };
+        if i > 0
+            && matches!(
+                a.kind,
+                ActionType::Click | ActionType::Down | ActionType::Drag
+            )
+        {
+            presses.push(Press {
+                op: first,
+                action: i,
+                at: targets[before],
+            });
+        }
         steps.push(Step {
             part: parts.last().cloned().unwrap_or_default(),
             keyboard,
@@ -1510,10 +1685,10 @@ pub(crate) fn compile(
     } else {
         Duration::ZERO
     };
-    let method = match (typed, rdp) {
+    let method = match (typed, keys) {
         (false, _) => None,
-        (true, false) => Some(Method::Keysym),
-        (true, true) => Method::rdp(us, other),
+        (true, Keys::Vnc) => Some(Method::Keysym),
+        (true, _) => Method::rdp(us, other),
     };
     let ignore = ignore_to_screen(&args.settle.ignore, args.space, image, screen)?;
     Ok(Plan {
@@ -1530,23 +1705,18 @@ pub(crate) fn compile(
         start,
         steps,
         points,
+        presses,
         secret,
         shown,
     })
 }
 
-/// The parts joined by `; `, cut at a character to at most [`MAX_SUMMARY`] bytes, ending with
-/// `…` when cut.
+/// The parts joined by `; `, whole: a person confirms what they read here, and a policy matches it,
+/// so that nothing at an act's end goes unseen. A request bounds it: 32 texts of 4,096 characters,
+/// about 512 KiB (`the_longest_act_is_held_whole_and_recorded_in_every_place` says what each place
+/// it goes to makes of that).
 pub(crate) fn summary(parts: &[String]) -> String {
-    let all = parts.join("; ");
-    if all.len() <= MAX_SUMMARY {
-        return all;
-    }
-    let mut end = MAX_SUMMARY - '…'.len_utf8();
-    while !all.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &all[..end])
+    parts.join("; ")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1584,6 +1754,94 @@ impl Base {
     pub(crate) fn based_on(&self) -> Value {
         json!({"frame": self.frame, "sha256": self.sha256, "mime_type": self.mime_type})
     }
+}
+
+/// Why an act stopped before a press on a page its agent never saw ([`unseen`]).
+pub(crate) const UNSEEN: &str = "the screen became a page you haven't seen, and this would have \
+     pressed something on it";
+
+/// How long an act waits before a press for a page it never saw to become one it did.
+const PAGE_DRAWN: Duration = Duration::from_millis(500);
+
+/// A whole screen: its size, its tiles' hashes and how its cells look ([`salsa_ipc::frame::CELL`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Look {
+    pub(crate) screen: (u16, u16),
+    pub(crate) tiles: Tiles,
+    pub(crate) cells: Cells,
+}
+
+/// A picture's cell hashes, shared; its `Debug` gives their count.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Cells(pub(crate) Arc<Vec<u16>>);
+
+impl std::fmt::Debug for Cells {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Cells({})", self.0.len())
+    }
+}
+
+/// What an act's lane has seen, which the act is checked against.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sight<'a> {
+    pub(crate) base: &'a Base,
+    pub(crate) blinks: &'a Blinks,
+    /// The screens it was shown, the newest last.
+    pub(crate) looks: &'a [Look],
+}
+
+/// How many tiles a screen differs in, at least, from every one its agent was shown, to be
+/// another page ([`unseen`]).
+const ANOTHER_PAGE: usize = 8;
+
+/// How far from the point of a press, each way, is what it presses: a word of its label, without
+/// the line above or below.
+const PRESSED: (u16, u16) = (12, 6);
+
+/// How much lighter or darker half a cell may be, of 255, and look the same: Chromium smooths a
+/// page's text in greys instead of colours after a dialog over it closed. In 1,108 later presses of
+/// recorded runs, what was seen before was 13 off at most, a visited link's new colour among it,
+/// and what another page had there 22 at least.
+const LOOKS_SAME: u8 = 18;
+
+/// How unlike two cells ([`salsa_ipc::frame::Observation::cells`]) are: by their halves' lightness,
+/// the most.
+fn unlike(a: Option<&u16>, b: Option<&u16>) -> u8 {
+    let (Some(a), Some(b)) = (a, b) else {
+        return u8::MAX;
+    };
+    let ([a1, a2], [b1, b2]) = (a.to_be_bytes(), b.to_be_bytes());
+    a1.abs_diff(b1).max(a2.abs_diff(b2))
+}
+
+/// Whether a press at `at` on the screen `now` would land on a page none of `looks` showed. Each
+/// of them shows something else at the place itself ([`PRESSED`]), and differs in
+/// [`ANOTHER_PAGE`] tiles or more: so neither a page it was shown before is one, with a link's
+/// new colour, a typed field or a focus ring since, nor what a press itself changed there. The
+/// tiles of `moving` are no sign.
+pub(crate) fn unseen(looks: &[Look], now: &Look, at: (u16, u16), moving: &TileSet) -> bool {
+    if moving.tile_at(at).is_none_or(|i| moving.contains(i)) {
+        return false;
+    }
+    let place = Rect {
+        x: at.0.saturating_sub(PRESSED.0),
+        y: at.1.saturating_sub(PRESSED.1),
+        width: 2 * PRESSED.0,
+        height: 2 * PRESSED.1,
+    };
+    let (width, height) = now.screen;
+    let same_place = |look: &Look| {
+        salsa_ipc::frame::cells_of(place, width, height)
+            .all(|i| unlike(look.cells.0.get(i), now.cells.0.get(i)) <= LOOKS_SAME)
+    };
+    let same_page = |look: &Look| {
+        let differ = |&i: &usize| !moving.contains(i) && look.tiles.0.get(i) != now.tiles.0.get(i);
+        let tiles = 0..now.tiles.0.len();
+        tiles.filter(differ).nth(ANOTHER_PAGE - 1).is_none()
+    };
+    !looks
+        .iter()
+        .any(|look| look.screen == now.screen && (same_place(look) || same_page(look)))
 }
 
 /// The states each tile, by index, was seen blinking in: a caret's on and off.
@@ -1774,6 +2032,8 @@ pub(crate) struct Seen {
     /// The pointer on the whole-screen image.
     pub(crate) cursor: Option<(u32, u32)>,
     pub(crate) age_ms: u32,
+    /// How long a vnc desktop has left Salsa's question unanswered ([`crate::hub_alive`]), in ms.
+    pub(crate) silent_ms: Option<u64>,
     /// How it settled; `None` when it didn't.
     pub(crate) settle: Option<Settled>,
     /// The session's pending events it took, `display_changed` first.
@@ -1783,6 +2043,8 @@ pub(crate) struct Seen {
     pub(crate) profile: (u16, u16),
     /// The picture's tile hashes at `frame`: the lane's base.
     pub(crate) tiles: Tiles,
+    /// How the picture's cells look at `frame` ([`Look`]).
+    pub(crate) cells: Cells,
     /// The tiles active when it was taken, on its screen's grid ([`Base::active`]).
     pub(crate) active: TileSet,
     /// The image's SHA-256, in hex, hashed once when it came.
@@ -1813,6 +2075,15 @@ impl Event {
 }
 
 impl Seen {
+    /// The screen it showed, if it showed all of it.
+    pub(crate) fn look(&self) -> Option<Look> {
+        (self.region.is_none() && self.image.is_some()).then(|| Look {
+            screen: self.screen,
+            tiles: self.tiles.clone(),
+            cells: self.cells.clone(),
+        })
+    }
+
     /// The Observation (MCP's `structuredContent`; REST's body with `data`).
     pub(crate) fn json(&self, with_data: bool) -> Value {
         let image = self.image.as_ref().map(|i| {
@@ -1838,6 +2109,7 @@ impl Seen {
             "region": self.region,
             "cursor": self.cursor.map(|(x, y)| json!({"x": x, "y": y})),
             "age_ms": self.age_ms,
+            "silent_ms": self.silent_ms,
             "settle": self.settle.map(|s| s.json()),
             "events": self.events.iter().map(|e| e.json(self.profile)).collect::<Vec<_>>(),
             "active_regions": self.active_regions.iter().map(ActiveRegion::json).collect::<Vec<_>>(),
@@ -2825,6 +3097,8 @@ impl Desk {
                 // An observe's settle leaves out only its ignore tiles: what already animates
                 // holds it, unless the agent ignores it. It runs at full rate.
                 let _full_rate = self.screen.full_rate.hold();
+                // From the picture there is now: what it lacked isn't a change to settle on.
+                let _current = self.screen.full_rate.current().await;
                 let start = Instant::now();
                 let excluded = TileSet::of_rects(self.screen.size(), &ignore);
                 let watcher = self.screen.watch(start, excluded);
@@ -2871,6 +3145,8 @@ impl Desk {
                 () = self.ended.cancelled() => return Err(self.gone()),
             }
         }
+        // What blinks is watched at full rate.
+        let _full_rate = self.screen.full_rate.hold();
         let seen = self.take_as(None, &ObserveArgs::default(), false).await?;
         if seen.tiles.0.is_empty() || seen.screen.0 == 0 || seen.screen.1 == 0 {
             return Err(ApiError::new(
@@ -2954,6 +3230,16 @@ impl Desk {
         args: &ObserveArgs,
         events: bool,
     ) -> Result<Seen, ApiError> {
+        // Both before the picture is taken, which then holds what the answers brought; and at once,
+        // so that a look after a pause costs one round trip and not two.
+        let alive = async {
+            if events && !self.rdp {
+                self.screen.alive.look().await
+            } else {
+                None
+            }
+        };
+        let (silent, _current) = tokio::join!(alive, self.screen.full_rate.current());
         let typings = self.typings.load(Ordering::SeqCst);
         let Blanking { fields, inks } = self.blanking().await;
         let greyed = fields.clone();
@@ -2981,7 +3267,9 @@ impl Desk {
             let inks = o.inks.iter().take(salsa_ipc::frame::MAX_INKS_PAINTED);
             self.screen_greyed(fields, inks.copied().collect());
         }
-        Ok(self.seen(o, events))
+        let mut seen = self.seen(o, events);
+        seen.silent_ms = silent.map(|d| d.as_millis() as u64);
+        Ok(seen)
     }
 
     /// `salsa frame`'s answer to a hub query, within [`OBSERVE_WAIT`].
@@ -3039,11 +3327,13 @@ impl Desk {
             region: o.region,
             cursor,
             age_ms: o.age_ms,
+            silent_ms: None,
             settle: None,
             events,
             active_regions,
             profile: self.profile,
             tiles: Tiles(Arc::new(o.tiles)),
+            cells: Cells(Arc::new(o.cells)),
             active,
         }
     }
@@ -3053,7 +3343,12 @@ impl Desk {
         let State { screen, pointer } = *self.state();
         let screen =
             screen.ok_or_else(|| ApiError::new(Code::Internal, "the session has no screen yet"))?;
-        compile(args, screen, self.profile, pointer, self.rdp, cap)
+        let keys = match self.rdp {
+            false => Keys::Vnc,
+            true if self.screen.windows() => Keys::Windows,
+            true => Keys::Rdp,
+        };
+        compile(args, screen, self.profile, pointer, keys, cap)
     }
 
     /// The screen an act returns, without settling: the whole screen or the crop around the
@@ -3100,7 +3395,7 @@ impl Desk {
         self: &Arc<Self>,
         plan: Plan,
         ret: Return,
-        base: Option<(&Base, &Blinks)>,
+        sight: Option<Sight<'_>>,
         confirmed: Option<Confirmed<'_>>,
         template: Option<&crate::field_templates::FieldTemplate>,
         redecide: Option<Box<dyn Redecide>>,
@@ -3118,6 +3413,7 @@ impl Desk {
         // Full rate from its turn to the end of its settle, so that the host's frames
         // held back by the ack floor come before its drain.
         let full_rate = self.screen.full_rate.hold();
+        drop(self.screen.full_rate.current().await);
         // The lease, checked again once its turn came: an act that waited through a revoke runs
         // nothing.
         let revoke = {
@@ -3135,7 +3431,7 @@ impl Desk {
         // Then staleness, before any input and before `started`: a stale act is never
         // remembered. Its drain and tile check take time, during which a
         // revoke or a freeze stops the act as one before its turn does: nothing runs.
-        if let Some((base, blinks)) = base {
+        if let Some(Sight { base, blinks, .. }) = sight {
             tokio::select! {
                 checked = self.stale_check(base, blinks, &plan) => checked?,
                 () = self.ended.cancelled() => return Err(self.gone()),
@@ -3190,8 +3486,12 @@ impl Desk {
                     () = revoke.cancelled() => return Err(self.refusal()),
                     Ok(_) = frozen.wait_for(|f| *f) => return Err(self.behind()),
                 };
-                let shift = plan.ops.contains(&Op::Secret(true));
-                Some(Typed::of(&field.name, value.expose(), shift)?)
+                let secret = plan.ops.iter().find_map(|op| match op {
+                    Op::Secret(keys) => Some(*keys),
+                    _ => None,
+                });
+                let keys = secret.expect("a secret's plan types it");
+                Some(Typed::of(&field.name, value.expose(), keys)?)
             }
         };
         // The act runs in a task of its own, so that a call that goes away still releases.
@@ -3222,6 +3522,7 @@ impl Desk {
             })
         };
         let desk = self.clone();
+        let looks = sight.map(|s| s.looks.to_vec()).unwrap_or_default();
         let Plan {
             ops,
             mut actions,
@@ -3231,6 +3532,7 @@ impl Desk {
             seen,
             ignore,
             points,
+            presses,
             secret: field,
             shown,
             ..
@@ -3259,6 +3561,7 @@ impl Desk {
                     &stop,
                     seen,
                     &points,
+                    (&presses, &looks),
                     redecide.as_deref_mut(),
                     typed.as_ref(),
                     &shown,
@@ -3359,7 +3662,12 @@ impl Desk {
     /// lane is armed, the drain and the tile check on the act's targets, less the tiles `ignore`
     /// overlaps and those active at the turn, and those whose hash in the base and now are both
     /// states the lane saw them blinking in (`blinks`: a caret that stopped in its other state).
-    async fn stale_check(&self, base: &Base, blinks: &Blinks, plan: &Plan) -> Result<(), ApiError> {
+    pub(crate) async fn stale_check(
+        &self,
+        base: &Base,
+        blinks: &Blinks,
+        plan: &Plan,
+    ) -> Result<(), ApiError> {
         let stale = |message: &str| Err(ApiError::new(Code::StaleObservation, message));
         if self.screen.size() != base.screen {
             return stale(STALE_DISPLAY);
@@ -3506,6 +3814,7 @@ impl Desk {
         stop: &CancellationToken,
         seen: Duration,
         points: &[(usize, usize)],
+        (presses, looks): (&[Press], &[Look]),
         mut redecide: Option<&mut (dyn Redecide + '_)>,
         typed: Option<&Typed>,
         shown: &Shown,
@@ -3538,6 +3847,21 @@ impl Desk {
                 };
                 if let Some(why) = why {
                     halted = Some((from, why));
+                    break;
+                }
+            }
+            if buttons == 0
+                && let Some(&Press { action, at, .. }) = presses.iter().find(|p| p.op == n)
+            {
+                let strange = tokio::select! {
+                    strange = self.unseen_at(looks, at) => strange,
+                    () = stop.cancelled() => {
+                        stopped = true;
+                        break;
+                    }
+                };
+                if strange {
+                    halted = Some((action, UNSEEN.to_owned()));
                     break;
                 }
             }
@@ -3594,11 +3918,28 @@ impl Desk {
                         })
                         .await;
                 }
-                Op::Secret(_) => {
+                Op::Secret(how) => {
+                    let keys = typed.map_or(&[][..], |t| t.0.as_slice());
+                    let new = if how == Keys::Vnc {
+                        unkeyed(keys.iter().copied())
+                    } else {
+                        Vec::new()
+                    };
+                    for &keysym in &new {
+                        let up = ToAdapter::KeySym {
+                            keysym,
+                            down: false,
+                            code: None,
+                        };
+                        self.hub.input(up).await;
+                    }
+                    if !new.is_empty() {
+                        tokio::time::sleep(Duration::from_millis(NEW_KEY_MS)).await;
+                    }
                     // Each character pressed and released, Shift_L around a shifted one, as
                     // `type` types: nothing is held between them, so a stop between two
                     // releases nothing.
-                    for &k in typed.map_or(&[][..], |t| t.0.as_slice()) {
+                    for &k in keys {
                         if stop.is_cancelled() {
                             stopped = true;
                             break;
@@ -3692,6 +4033,55 @@ impl Desk {
             waited,
             halted,
         })
+    }
+
+    /// Whether the act is about to press at `at` on a page its agent was never shown
+    /// ([`unseen`]), once the screen holds still: a page half drawn is none it was shown either.
+    async fn unseen_at(&self, looks: &[Look], at: (u16, u16)) -> bool {
+        if looks.is_empty() {
+            return false;
+        }
+        let until = Instant::now() + PAGE_DRAWN;
+        loop {
+            let turn = Instant::now();
+            let moving = self.screen.excluded(turn, &[], true);
+            let mut composed = self.composed();
+            crate::settle::drain(&self.screen, &mut composed, &moving, turn).await;
+            // The hashes alone: no image fits in no bytes. No answer is no reason to stop: the
+            // press goes, as it did.
+            let request = ObserveRequest {
+                id: 0,
+                region: Some(Rect {
+                    x: at.0,
+                    y: at.1,
+                    width: 1,
+                    height: 1,
+                }),
+                box_width: 1,
+                box_height: 1,
+                cursor: None,
+                max_bytes: 0,
+                unless_frame: None,
+                blank: Vec::new(),
+                inks: Vec::new(),
+            };
+            let Ok(o) = self.frame_answer(self.hub.observe(request)).await else {
+                return false;
+            };
+            let now = Look {
+                screen: (o.width, o.height),
+                tiles: Tiles(Arc::new(o.tiles)),
+                cells: Cells(Arc::new(o.cells)),
+            };
+            // A picture half drawn after a resize has no hashes: not one to judge.
+            if now.tiles.0.is_empty() || !unseen(looks, &now, at, &moving) {
+                return false;
+            }
+            if Instant::now() >= until {
+                return true;
+            }
+            tokio::time::sleep(crate::settle::DRAIN_QUIET).await;
+        }
     }
 
     async fn pointer_input(&self, (x, y): (u16, u16), buttons: u8, wheel: Option<WheelStep>) {

@@ -29,7 +29,8 @@
 # Tags pushed: sha-SHORT-amd64 and sha-SHORT-arm64 (one architecture each), then sha-SHORT and
 # VERSION (both): each names its image forever, and a run of a version already published fails.
 # latest moves only when asked. The release is vVERSION, at the commit: salsa-linux-aarch64.tar.gz,
-# salsa-linux-x86_64.tar.gz, quick-start.sh and SHA256SUMS, GitHub's latest release when latest is
+# salsa-linux-x86_64.tar.gz, quick-start.sh, the SDKs and the page's packages (`just packages`: a
+# wheel and four npm tarballs, amd64's build of them, since each is the same on both) and SHA256SUMS, GitHub's latest release when latest is
 # asked (the README's command downloads from it). Docker Hub's page is tools/container/dockerhub.md,
 # sent when latest is asked.
 #
@@ -156,7 +157,7 @@ jobs:
           SALSA_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           nix develop -c just image bundle \
-            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$SALSA_VERSION"
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$SALSA_VERSION" packages
           target/release/salsa version | tee version.txt
           grep -qxF "salsa $SALSA_VERSION" version.txt && grep -qxF "commit: $SALSA_COMMIT" version.txt
 
@@ -198,6 +199,16 @@ jobs:
           path: |
             target/quick-start/salsa-linux-*.tar.gz
             target/quick-start/quick-start.sh
+          if-no-files-found: error
+          retention-days: 7
+
+      # The packages are for any architecture: one build's are released, so that `publish` and
+      # `attest` read the same files.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.arch == 'amd64'
+        with:
+          name: release-packages
+          path: target/packages/
           if-no-files-found: error
           retention-days: 7
 
@@ -323,8 +334,7 @@ jobs:
       # The release's files are the artifacts the release was made from. SHA256SUMS is written
       # again here, as tools/container/publish wrote it.
       - name: The release's files
-        working-directory: dist
-        run: sha256sum salsa-linux-aarch64.tar.gz salsa-linux-x86_64.tar.gz >SHA256SUMS
+        run: tools/container/publish sums dist
 
       - name: "Provenance: the release's files"
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -333,6 +343,8 @@ jobs:
             dist/salsa-linux-aarch64.tar.gz
             dist/salsa-linux-x86_64.tar.gz
             dist/quick-start.sh
+            dist/*.tgz
+            dist/*.whl
             dist/SHA256SUMS
 
       - name: "Provenance: the image, both architectures' list"

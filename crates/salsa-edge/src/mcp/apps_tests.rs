@@ -85,12 +85,12 @@ async fn rpc_with(
         params,
     };
     let headers = super::tests::headers(&request, changes);
-    match dispatch(state.clone(), principal, &headers, request) {
+    match dispatch(state.clone(), principal, &headers, request, false) {
         Ok(Answer::Result(result)) => (StatusCode::OK, rpc_result(json!(1), result)),
         Ok(Answer::Call(call)) => {
             // Boxed: a test's body awaits many of these, and a debug build keeps each call's
             // future in its stack frame, which overflowed the test thread's 2 MiB.
-            let response = Box::pin(call.respond(json!(1))).await;
+            let response = Box::pin(call.respond(json!(1), None)).await;
             let status = response.status();
             let body = response.into_body().collect().await.unwrap().to_bytes();
             (status, serde_json::from_slice(&body).unwrap())
@@ -143,6 +143,46 @@ fn names(list: &Value) -> Vec<String> {
 
 fn jwk() -> Value {
     salsa_devkit::ticket::PopKey::generate().jwk()
+}
+
+/// Who gets a result's `structuredContent`: a client that asks in its `_meta` or by the header,
+/// and a UI client for the results that its live view reads. No tool declares an `outputSchema`,
+/// which would promise it to every client.
+#[tokio::test]
+async fn structured_content_is_for_who_asks_and_for_the_live_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path(), Some(HTML)).await;
+    let kept = |tool: &str, caps: Value, meta: Value, header: Option<&str>| {
+        let mut params = json!({"name": tool, "arguments": {}, "_meta": {
+            "io.modelcontextprotocol/protocolVersion": VERSION,
+            "io.modelcontextprotocol/clientCapabilities": caps,
+        }});
+        params["_meta"]["salsa/structuredContent"] = meta;
+        let request = Request {
+            id: json!(1),
+            method: "tools/call".to_owned(),
+            params,
+        };
+        let headers = super::tests::headers(&request, &[("salsa-structured-content", header)]);
+        match dispatch(state.clone(), Principal::Dev, &headers, request, false) {
+            Ok(Answer::Call(call)) => call.structured,
+            _ => panic!("{tool} isn't a call"),
+        }
+    };
+    for tool in tools::NAMES {
+        assert!(!kept(tool, json!({}), Value::Null, None), "{tool}");
+        assert!(!kept(tool, json!({}), json!(false), Some("0")), "{tool}");
+        assert!(!kept(tool, json!({}), json!("true"), None), "{tool}");
+        assert!(kept(tool, json!({}), json!(true), None), "{tool}");
+        assert!(kept(tool, json!({}), Value::Null, Some("true")), "{tool}");
+        let linked = ["session_open", "request_human"].contains(&tool);
+        assert_eq!(kept(tool, ui_caps(), Value::Null, None), linked, "{tool}");
+    }
+    for tool in apps::APP_NAMES {
+        assert!(kept(tool, ui_caps(), Value::Null, None), "{tool}");
+    }
+    assert!(!TOOLS.contains("outputSchema"));
+    assert!(!apps::APP_TOOLS.contains("outputSchema"));
 }
 
 #[tokio::test]
@@ -1008,7 +1048,8 @@ async fn the_live_view_ticket_is_never_recorded() {
             params,
         };
         let headers = super::tests::headers(&request, &[]);
-        let Ok(Answer::Call(mut call)) = dispatch(state.clone(), Principal::Dev, &headers, request)
+        let Ok(Answer::Call(mut call)) =
+            dispatch(state.clone(), Principal::Dev, &headers, request, false)
         else {
             panic!("{tool}: not a call");
         };

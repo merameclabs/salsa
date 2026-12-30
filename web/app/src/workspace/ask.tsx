@@ -9,20 +9,16 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, fieldErrors, messageOf, signedOut } from '../api.ts';
+import { api, fieldErrors, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Dialog } from '../ds/dialog.tsx';
 import { TextArea } from '../ds/field.tsx';
 import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
 import { MicrophoneButton } from '../runs/microphone.tsx';
-import { screenOf, watched } from './screen.ts';
+import { FIT, watched } from './screen.ts';
 
-/** The largest picture sent: the size a run's screenshots are (the runner's IMAGE), so the model's
- * coordinates are in a picture it sees whole. */
-const FIT = [1366, 768] as const;
-
-export function AskDialog({ open, session, element, onAsked, onClose, onSignedOut, returnFocus }: {
+export function AskDialog({ open, session, element, onAsked, onClose, returnFocus }: {
   readonly open: boolean;
   /** The session's id. */
   readonly session: string;
@@ -30,7 +26,6 @@ export function AskDialog({ open, session, element, onAsked, onClose, onSignedOu
   /** The question went: the run that answers it. */
   readonly onAsked: (run: string) => void;
   readonly onClose: () => void;
-  readonly onSignedOut: () => void;
   readonly returnFocus: () => HTMLElement | null;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
@@ -57,7 +52,7 @@ export function AskDialog({ open, session, element, onAsked, onClose, onSignedOu
     setStatus('');
     setBusy(false);
     const s = watched(element.current);
-    if (s !== null) void screenOf(s, FIT).then(setPicture);
+    if (s !== null) void s.look({ fit: FIT }).then((l) => setPicture(l?.png ?? null));
     api.liveSessionAskGet(session).then((state) => setRun(state.run?.id ?? null), () => setRun(null));
     api.providerList().then(
       (list) => {
@@ -87,7 +82,6 @@ export function AskDialog({ open, session, element, onAsked, onClose, onSignedOu
       },
       (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) return onSignedOut();
         const about = fieldErrors(e).find((f) => f.name === '/question' || f.name === '/text');
         if (about !== undefined) setError(about.detail);
         else setStatus(fieldErrors(e)[0]?.detail ?? messageOf(e));

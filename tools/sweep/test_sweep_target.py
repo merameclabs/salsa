@@ -204,6 +204,15 @@ class SweepTarget(unittest.TestCase):
         self.assertFalse(self.target.exists())
         self.assertIn("the next build is a full one", said)
 
+    def test_the_gates_runs_stay_when_the_rest_goes(self):
+        lib = self.file("debug/deps/libbig-aaaaaaaaaaaaaaaa.rlib", 0, size=3_000_000)
+        note = self.file("CACHEDIR.TAG", 0)
+        log = self.file("gate/checks/20261229-1/logs/00.target.sweep.log", 0)
+        said = self.sweep("--cap-gb", "0.002")
+        self.assertIn("all of it: the next build is a full one", said)
+        self.assertTrue(log.exists())
+        self.assertFalse(lib.exists() or note.exists())
+
     def test_over_the_cap_what_the_newest_builds_dont_read_goes_first_and_nothing_is_built_again(self):
         # Two builds of the workspace, as a change to Cargo.lock leaves them: tokio with another
         # feature is a new hash for everything above it, and libc below it is the same unit in both.

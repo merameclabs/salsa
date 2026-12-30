@@ -4,10 +4,10 @@
 import type { ComponentChildren } from 'preact';
 
 import { Icon } from './icon.tsx';
-import type { Shapes } from './icons.ts';
+import type { Path } from './icons.ts';
 
 export interface EmptyStateProps {
-  readonly icon: Shapes;
+  readonly icon: Path;
   /** The sentence: what is empty. */
   readonly text: string;
   /** One more line: what would fill it. */

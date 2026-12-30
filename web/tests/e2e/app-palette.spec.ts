@@ -2,7 +2,7 @@
 // for targets, runs, the navigation's places and actions.
 //
 // - By keyboard alone, from home: Ctrl+K, a few letters of a target's name, Enter, and its session
-//   opens; the same with a run's task, and the run opens in its target's agent panel. Escape closes
+//   opens; the same with a run's task, and the run, ended, opens beside its recording. Escape closes
 //   the palette, the focus back where it was.
 // - As an admin (frank, on the login server), "invite" and Enter: Users, with Invite a person open.
 //   alice, no admin, has no such action.
@@ -91,14 +91,17 @@ test('from home, Ctrl+K and a few letters of a target’s name open its session,
   await expect(page).toHaveURL(appUrl(`targets/${host.target}`));
   await sessionOpen(page);
 
-  // From home again, a word of the run's task: the run opens in its target's agent panel.
+  // From home again, a word of the run's task: the run, which has ended, opens beside its recording.
+  await expect
+    .poll(async () => ((await (await page.request.get(`${salsaUrl()}/api/v1/runs`)).json()) as { items: { id: string; state: string }[] }).items.find((r) => r.id === run)?.state, { timeout: 30_000 })
+    .toBe('done');
   await page.goto(appUrl());
   await headingFocused(page);
   await search(page, word);
   await expect(option(page, task, `Run on ${host.target}`)).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(appUrl(`targets/${host.target}?focus=agent&run=${run}`));
-  const agent = panel(page, host.target).getByTestId('app-agent-panel');
+  await expect(page).toHaveURL(new RegExp(`/app/recordings/s-[0-9a-f]{24}\\?run=${run}$`));
+  const agent = page.getByTestId('app-recording-run');
   await expect(agent).toContainText(task);
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
 });

@@ -13,8 +13,9 @@
 //! - **Linking:** the person sends `link CODE` to the bot in its Messages tab; the link keeps their
 //!   user id, workspace, name (`users.info`) and that direct-message channel.
 //! - **Notified there:** Block Kit: the note's heading and words as `plain_text`, what is held as
-//!   a `rich_text` preformatted block (never mrkdwn), and Confirm, Decline and Open in Salsa
-//!   buttons. A button's `block_actions` decides the presser's own pending confirmation.
+//!   a `rich_text` preformatted block (never mrkdwn), and Confirm, Decline, Open in Salsa and
+//!   Stop run buttons. A button's `block_actions` decides the presser's own pending confirmation,
+//!   or replies to (with the message's input field, in the payload's `state`) or stops their run.
 
 use axum::body::Body;
 use axum::extract::State;
@@ -23,7 +24,7 @@ use axum::response::{IntoResponse, Response};
 use salsa_control::chats::ChatLink;
 use serde_json::{Value, json};
 
-use super::{Chat, MAX_HELD, Request, cut};
+use super::{Chat, MAX_HELD, Offer, Request, cut};
 use crate::AppState;
 use crate::config::Slack as Config;
 use crate::notify::Note;
@@ -33,6 +34,12 @@ pub(crate) const API: &str = "https://slack.com";
 /// A Confirm button's `action_id`; Decline's is [`DECLINE`].
 pub(crate) const CONFIRM: &str = "salsa-confirm";
 pub(crate) const DECLINE: &str = "salsa-decline";
+
+/// The `action_id`s of a run's message, whose `value` names the run (Send reply's, its question
+/// too), and its field's.
+pub(crate) const REPLY: &str = "salsa-reply";
+pub(crate) const REPLY_TEXT: &str = "salsa-reply-text";
+pub(crate) const STOP: &str = "salsa-stop";
 
 fn config(state: &AppState) -> Result<&Config, String> {
     state
@@ -143,6 +150,13 @@ pub(crate) fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// What a person typed, as Slack's events have it: [`escape`]'s three characters back.
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 /// Text Slack shows as it is.
 fn plain(text: &str) -> Value {
     json!({"type": "plain_text", "text": text, "emoji": false})
@@ -169,27 +183,53 @@ fn button(text: &str) -> Value {
 }
 
 /// The blocks of `note`, which `public` (Salsa's URL) opens; a held confirmation's say what is
-/// held (`held`: its id and words) and can be decided.
-pub(crate) fn note_blocks(note: &Note, public: &str, held: Option<(&str, &str)>) -> Value {
+/// held and can be decided.
+pub(crate) fn note_blocks(note: &Note, public: &str, offer: &Offer) -> Value {
     let mut blocks = vec![header(&note.title), section(&note.body)];
     let mut actions = Vec::new();
-    if let Some((approval, what)) = held {
-        blocks.push(preformatted(&cut(what, MAX_HELD)));
-        for (title, id, style) in [
-            ("Confirm", CONFIRM, "primary"),
-            ("Decline", DECLINE, "danger"),
-        ] {
-            let mut b = button(title);
-            b["action_id"] = json!(id);
-            b["value"] = json!(approval);
+    let act = |title: &str, id: &str, value: &str, style: Option<&str>| {
+        let mut b = button(title);
+        b["action_id"] = json!(id);
+        b["value"] = json!(value);
+        if let Some(style) = style {
             b["style"] = json!(style);
-            actions.push(b);
         }
+        b
+    };
+    if let Some(said) = &offer.said {
+        blocks.push(preformatted(said));
+    }
+    if let Some(what) = &offer.held {
+        blocks.push(preformatted(&cut(what, MAX_HELD)));
+    }
+    if offer.cut && !offer.withheld {
+        blocks.push(section(super::CUT));
+    }
+    if offer.withheld {
+        blocks.push(section(super::WITHHELD));
+    }
+    if let Some(approval) = &offer.decides {
+        if !offer.cut {
+            actions.push(act("Confirm", CONFIRM, approval, Some("primary")));
+        }
+        actions.push(act("Decline", DECLINE, approval, Some("danger")));
+    }
+    if let Some(question) = &offer.reply {
+        blocks.push(json!({
+            "type": "input",
+            "block_id": REPLY,
+            "label": plain("Your reply"),
+            "element": {"type": "plain_text_input", "action_id": REPLY_TEXT, "multiline": true},
+        }));
+        actions.push(act("Send reply", REPLY, question, Some("primary")));
     }
     let mut open = button("Open in Salsa");
     open["action_id"] = json!("salsa-open");
     open["url"] = json!(format!("{public}{}", note.url));
     actions.push(open);
+    if let Some(run) = &offer.run {
+        actions.push(act("Stop run", STOP, run, None));
+    }
     blocks.push(json!({"type": "actions", "elements": actions}));
     Value::Array(blocks)
 }
@@ -215,9 +255,9 @@ pub(crate) async fn send_note(
     state: &AppState,
     link: &ChatLink,
     note: &Note,
-    held: Option<(&str, &str)>,
+    offer: &Offer,
 ) -> Result<(), String> {
-    let blocks = note_blocks(note, state.public_url(), held);
+    let blocks = note_blocks(note, state.public_url(), offer);
     post(state, &link.channel, &note.title, blocks).await
 }
 
@@ -299,7 +339,7 @@ pub(crate) async fn answer(state: &AppState, body: &Value) -> Option<(String, St
         "block_actions" => {
             // A link's button opens it, and Slack tells of it too: nothing to say.
             let action = body["actions"][0]["action_id"].as_str()?;
-            if action != CONFIRM && action != DECLINE {
+            if ![CONFIRM, DECLINE, REPLY, STOP].contains(&action) {
                 return None;
             }
             let channel = body["channel"]["id"].as_str()?.to_owned();
@@ -326,7 +366,7 @@ pub(crate) async fn answer(state: &AppState, body: &Value) -> Option<(String, St
                     linked(state, user, team, &channel, code).await
                 }
                 _ => match super::link_of_user(state, Chat::Slack, user).await {
-                    Some(link) => super::linked_as(state, &link.principal).await,
+                    Some(link) => super::wrote(state, &link.principal, &unescape(text)).await,
                     None => super::welcome(state, Chat::Slack),
                 },
             };
@@ -388,16 +428,21 @@ async fn pressed(state: &AppState, body: &Value) -> String {
         });
     let Some(link) = link else {
         return format!(
-            "Your Slack account isn't linked to Salsa, so I can't decide for you. {}",
+            "Your Slack account isn't linked to Salsa, so I can't do that for you. {}",
             super::welcome(state, Chat::Slack)
         );
     };
     let action = &body["actions"][0];
+    let id = action["value"].as_str().unwrap_or_default();
     let confirm = match action["action_id"].as_str() {
         Some(CONFIRM) => true,
         Some(DECLINE) => false,
+        Some(REPLY) => {
+            let text = body["state"]["values"][REPLY][REPLY_TEXT]["value"].as_str();
+            return super::reply(state, &link.principal, id, text.unwrap_or_default());
+        }
+        Some(STOP) => return super::stop(state, &link.principal, id),
         _ => return "That button decides nothing.".into(),
     };
-    let id = action["value"].as_str().unwrap_or_default();
     super::decide(state, Chat::Slack, &link.principal, id, confirm).await
 }

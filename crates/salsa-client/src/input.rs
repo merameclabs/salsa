@@ -6,7 +6,7 @@
 //!   virtual key. A character is typed as itself (`KEYEVENTF_UNICODE`), whatever the layout and
 //!   whether or not Shift is held, so an agent's text arrives as it was sent; while Ctrl, Alt or
 //!   the Windows key is held a letter or digit is its virtual key instead ([`shortcut_vk`]), so
-//!   that Ctrl+C is a shortcut. A key is released as it was pressed, whatever was held between.
+//!   that Ctrl+C is a shortcut, and the same one on every layout. A key is released as it was pressed, whatever was held between.
 //!   Which virtual keys take `KEYEVENTF_EXTENDEDKEY` is `enigo`'s to say.
 //! - **The pointer:** buttons 1, 2 and 3 are left, middle and right; 4 and 5 a notch of the wheel
 //!   up and down, 6 and 7 left and right, on the press alone.
@@ -85,11 +85,19 @@ fn character(keysym: u32) -> Option<char> {
     }
 }
 
-/// A character's virtual key in a shortcut: a letter's or digit's is its upper-case ASCII code,
-/// on every layout (`VK_A`…`VK_Z`, `0`…`9`); any other character is typed as itself.
+/// A character's virtual key in a shortcut: a letter's or digit's is its upper-case ASCII code, on
+/// every layout (`VK_A`…`VK_Z`, `0`…`9`), and `+`, `-`, `,` and `.` have keys that Windows names on
+/// every layout too (a browser's zoom, an application's settings); any other character is typed as
+/// itself.
 pub fn shortcut_vk(c: char) -> Option<u8> {
-    c.is_ascii_alphanumeric()
-        .then(|| c.to_ascii_uppercase() as u8)
+    Some(match c {
+        '+' | '=' => 0xbb, // VK_OEM_PLUS
+        ',' => 0xbc,       // VK_OEM_COMMA
+        '-' => 0xbd,       // VK_OEM_MINUS
+        '.' => 0xbe,       // VK_OEM_PERIOD
+        c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u8,
+        _ => return None,
+    })
 }
 
 /// Whether the keysym is a modifier that makes a character a shortcut: Ctrl, the left Alt, or the
@@ -224,6 +232,13 @@ mod tests {
         assert_eq!(kb.event(0x63, true), Some(Sent::Vk(0x43)));
         assert_eq!(kb.event(0xffe3, false), Some(Sent::Vk(0xa2)));
         assert_eq!(kb.event(0x63, false), Some(Sent::Vk(0x43)));
+        // A browser's zoom.
+        kb.event(0xffe3, true);
+        assert_eq!(kb.event(0x2d, true), Some(Sent::Vk(0xbd)));
+        assert_eq!(kb.event(0x2d, false), Some(Sent::Vk(0xbd)));
+        assert_eq!(kb.event(0x3d, true), Some(Sent::Vk(0xbb)));
+        kb.event(0x3d, false);
+        kb.event(0xffe3, false);
         // A character the layout has no key for is typed as itself, even with Ctrl.
         kb.event(0xffe3, true);
         assert_eq!(kb.event(0xe9, true), Some(Sent::Unicode(vec![0xe9])));

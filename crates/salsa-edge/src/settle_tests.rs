@@ -467,6 +467,117 @@ async fn activity_and_events_count_only_changes_outside_acts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_caret_is_no_unsolicited_change() {
+    let tile = |i: u16| {
+        vec![Event::UnsolicitedChange(Rect {
+            x: i * 64,
+            y: 0,
+            width: 64,
+            height: 64,
+        })]
+    };
+    // A caret blinks from the last act on; the model thinks for 2.5 s, then acts for 2.5 s.
+    let mut hub = Hub::new();
+    hub.screen.take_events(SIZE);
+    for _ in 0..5 {
+        after(500).await;
+        hub.done(&[1]);
+    }
+    let window = hub.screen.window(Instant::now());
+    for _ in 0..5 {
+        after(500).await;
+        hub.done(&[1]);
+    }
+    assert!(hub.screen.take_events(SIZE).is_empty());
+    window.close(Instant::now());
+    // The same caret, and a bubble that opened beside it once: the bubble alone.
+    for i in 0..5 {
+        after(500).await;
+        hub.done(if i == 2 { &[1, 3] } else { &[1] });
+    }
+    drop(hub.screen.window(Instant::now()));
+    assert_eq!(hub.screen.take_events(SIZE), tile(3));
+    // One tile that changed right after an act (a tick box, a counter's step): told, whether the
+    // next act begins at once or later, and beside a caret that goes on.
+    for (rest, caret) in [(100, false), (900, false), (2500, false), (2500, true)] {
+        let mut hub = Hub::new();
+        hub.screen.take_events(SIZE);
+        hub.screen.window(Instant::now()).close(Instant::now());
+        after(50).await;
+        hub.done(&[3]);
+        for _ in 0..rest / 500 {
+            after(500).await;
+            if caret {
+                hub.done(&[1]);
+            }
+        }
+        after(rest % 500).await;
+        drop(hub.screen.window(Instant::now()));
+        assert_eq!(hub.screen.take_events(SIZE), tile(3), "{rest} {caret}");
+    }
+    // Something that changed three times and stopped (a page that filled in steps) is told.
+    let mut hub = Hub::new();
+    hub.screen.take_events(SIZE);
+    for _ in 0..3 {
+        after(200).await;
+        hub.done(&[2]);
+    }
+    after(1100).await;
+    drop(hub.screen.window(Instant::now()));
+    assert_eq!(hub.screen.take_events(SIZE), tile(2));
+    // Text that comes a few letters at a time within one tile is told at once, by an observation
+    // and past an act's start: a run's wait that began then would sleep past it.
+    for act in [false, true] {
+        let mut hub = Hub::new();
+        hub.screen.take_events(SIZE);
+        for _ in 0..6 {
+            after(40).await;
+            hub.done(&[2]);
+        }
+        if act {
+            drop(hub.screen.window(Instant::now()));
+        }
+        assert_eq!(hub.screen.take_events(SIZE), tile(2), "{act}");
+    }
+    // What comes as slowly as blinks (letters, a counter) looks like a caret while it comes. An
+    // observation right after its last change says nothing, and the next, once it has stopped, does.
+    // So does text that comes quickly from a desktop that is looked at only every 500 ms.
+    for every in [300, 400, 500, 600, 900] {
+        let mut hub = Hub::new();
+        hub.screen.take_events(SIZE);
+        for _ in 0..4 {
+            after(every).await;
+            hub.done(&[2]);
+        }
+        assert!(hub.screen.take_events(SIZE).is_empty(), "{every}");
+        // It goes on once more after that observation.
+        after(every).await;
+        hub.done(&[2]);
+        after(1100 - every).await;
+        assert!(hub.screen.take_events(SIZE).is_empty(), "{every}");
+        after(1100).await;
+        assert_eq!(hub.screen.take_events(SIZE), tile(2), "{every}");
+        assert!(hub.screen.take_events(SIZE).is_empty(), "{every}");
+        // An act that begins right after it drops it: the picture that the act returns shows it.
+        for _ in 0..4 {
+            after(every).await;
+            hub.done(&[2]);
+        }
+        hub.screen.window(Instant::now()).close(Instant::now());
+        after(1100).await;
+        assert!(hub.screen.take_events(SIZE).is_empty(), "{every}");
+    }
+    // Too few blinks to know a caret by: told, as any change.
+    let mut hub = Hub::new();
+    hub.screen.take_events(SIZE);
+    for _ in 0..2 {
+        after(500).await;
+        hub.done(&[1]);
+    }
+    assert_eq!(hub.screen.take_events(SIZE), tile(1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn events_are_reported_once() {
     let mut hub = Hub::new();
     // Before the open's observation: the first picture, a change. The open's takes none.
@@ -584,4 +695,154 @@ async fn changed_since_names_the_tiles_of_the_recent_dones() {
     // Another size's Dones say nothing of this grid.
     hub.done_sized((512, 128), &[9], 0);
     assert!(!hub.screen.changed_since(now).contains(1));
+}
+
+/// The press case: a button greys at once, nothing moves for a while, then the page comes, whole.
+/// However the runner carries out the wait a model sends after its click, the picture shows the
+/// new page for every page that waiting it out and then settling would have shown. (A wait that
+/// ended once the screen was still lost most of them: `docs/reports/yardstick.md`.)
+#[tokio::test(start_paused = true)]
+async fn a_page_that_comes_after_a_rest_is_waited_for() {
+    /// Whether the picture of a click, a wait of `wait` ms and a settle on `terms` shows a page
+    /// that comes `page` ms after the click.
+    async fn shows(wait: u64, terms: Terms, page: u64) -> bool {
+        let mut hub = Hub::new();
+        after(5000).await;
+        let clicked = Instant::now();
+        let watcher = hub.screen.watch(clicked, none());
+        let (screen, mut rx) = (hub.screen.clone(), hub.rx.clone());
+        let task = tokio::spawn(async move {
+            sleep_until(clicked + ms(wait)).await;
+            settle(&screen, &mut rx, &watcher, terms, clicked + ms(wait)).await;
+            clicked.elapsed()
+        });
+        sleep_until(clicked + ms(20)).await;
+        hub.done(&[1]);
+        sleep_until(clicked + ms(page)).await;
+        hub.done(&(0..8).collect::<Vec<_>>());
+        task.await.unwrap() > ms(page)
+    }
+    let waited_out = Hub::terms(Until::ChangeThenQuiet, 0, 300, 2000);
+    for wait in [1000, 2000, 3000] {
+        let (left, settle) = crate::runner::anthropic::a_press_and_a_wait(wait);
+        let terms = settle.map_or(waited_out, |s| {
+            let n = |k: &str| s[k].as_u64().unwrap();
+            let until = serde_json::from_value(s["until"].clone()).unwrap();
+            Hub::terms(until, n("min_ms"), n("quiet_ms"), n("timeout_ms"))
+        });
+        let mut shown = 0;
+        for page in (600..=3500).step_by(50) {
+            if shows(wait, waited_out, page).await {
+                shown += 1;
+                assert!(shows(left, terms, page).await, "{wait} ms, page at {page}");
+            }
+        }
+        assert!(shown >= (wait - 600) / 50, "{wait} ms: {shown}");
+    }
+}
+
+/// Under the floor two updates a second say at most 2 Hz of a video: its second change begins a
+/// closer look at the next two, and its rate is what lay between them. It is measured again every
+/// ten seconds, and what an act changes measures nothing.
+#[tokio::test(start_paused = true)]
+async fn a_closer_look_under_the_floor_says_how_fast_something_moves() {
+    let mut hub = Hub::new();
+    let look = |hub: &Hub| hub.screen.look_closer(Instant::now());
+    let hz = |hub: &Hub| -> Vec<f64> {
+        let regions = hub.screen.active_regions(Instant::now());
+        regions.iter().map(|r| r.hz).collect()
+    };
+    hub.done(&[7]);
+    assert!(!look(&hub), "one change moves nothing");
+    after(500).await;
+    hub.done(&[7]);
+    assert!(look(&hub));
+    for _ in 0..2 {
+        after(40).await;
+        hub.done(&[7]);
+        assert!(!look(&hub), "one look at a time");
+    }
+    assert_eq!(hz(&hub), [25.0]);
+    // Two a second from there: still told as fast as it is, until it is looked at again.
+    for i in 1..=19 {
+        after(500).await;
+        hub.done(&[7]);
+        assert!(!look(&hub), "{i}");
+        assert_eq!(hz(&hub), [25.0], "{i}");
+    }
+    after(500).await;
+    hub.done(&[7]);
+    assert!(look(&hub), "ten seconds later");
+    for _ in 0..2 {
+        after(100).await;
+        hub.done(&[7]);
+    }
+    assert_eq!(hz(&hub), [10.0]);
+    // It stops, and something slow comes there later: told by its own changes.
+    after(3000).await;
+    assert_eq!(hz(&hub), [] as [f64; 0]);
+    for _ in 0..4 {
+        after(900).await;
+        hub.done(&[7]);
+        look(&hub);
+    }
+    assert!(hz(&hub)[0] < 1.4, "{:?}", hz(&hub));
+
+    // An act ends a look: its own changes say nothing.
+    after(10_000).await;
+    hub.done(&[7]);
+    after(500).await;
+    hub.done(&[7]);
+    assert!(look(&hub));
+    let window = hub.screen.window(Instant::now());
+    for _ in 0..3 {
+        after(20).await;
+        hub.done(&[7]);
+    }
+    window.close(Instant::now());
+    after(1).await;
+    hub.done(&[7]);
+    assert_eq!(hz(&hub), [1.0]);
+}
+
+/// Something that begins to move just after another was looked at is looked at too, and a screen on
+/// which something new moves all the time is looked at once in five seconds.
+#[tokio::test(start_paused = true)]
+async fn closer_looks_are_for_what_is_new_and_are_few() {
+    let mut hub = Hub::new();
+    let mut looks = Vec::new();
+    for i in 0..80_usize {
+        after(500).await;
+        // A tile for a second and a half, then the next.
+        hub.done(&[i / 4 % 8]);
+        if hub.screen.look_closer(Instant::now()) {
+            looks.push(i);
+            for _ in 0..2 {
+                after(20).await;
+                hub.done(&[i / 4 % 8]);
+            }
+        }
+    }
+    assert_eq!(looks[..2], [1, 5], "the second thing at once");
+    // Forty seconds: one each five, and the spare one.
+    assert!((7..=9).contains(&looks.len()), "{looks:?}");
+}
+
+/// What is slow is told as it is, and a caret stays none of the news.
+#[tokio::test(start_paused = true)]
+async fn a_closer_look_tells_a_slow_change_as_slow() {
+    for (every, want) in [(530, 1.9), (900, 1.1)] {
+        let mut hub = Hub::new();
+        hub.screen.take_events(SIZE);
+        let mut looked = 0;
+        for _ in 0..8 {
+            after(every).await;
+            hub.done(&[7]);
+            looked += u32::from(hub.screen.look_closer(Instant::now()));
+        }
+        assert_eq!(looked, 1);
+        let hz = hub.screen.active_regions(Instant::now())[0].hz;
+        assert!((hz - want).abs() < 0.3, "{hz} Hz each {every} ms");
+        assert_eq!(hub.screen.take_events(SIZE), []);
+    }
 }

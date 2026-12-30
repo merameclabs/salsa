@@ -1,0 +1,34 @@
+[package]
+name = "salsa-config"
+description = "The --config file, checked, and the plain rules its tables hold"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+nix.workspace = true
+rustls.workspace = true
+salsa-control.workspace = true
+salsa-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+url.workspace = true
+zeroize.workspace = true
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[features]
+# Salsa's own H.264 (salsa-edge's `h264` feature): `[rdp] h264_decoder` is taken.
+h264 = []
+
+[dev-dependencies]
+rcgen.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

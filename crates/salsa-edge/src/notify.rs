@@ -10,17 +10,21 @@
 //!   ([`Told`]), so that a run a restart of the server resumed, which says what it waits for
 //!   again, doesn't notify of it again.
 //! - **What a message says** ([`Note`]): the run's name (its task's first line, clipped), its
-//!   target, what it needs, and the path in the app that answers it: the confirmation, or the run
-//!   beside its target. Never a held action's words, the agent's request's reason (untrusted text
+//!   target, what it needs, and the path in the app that answers it: the confirmation, the run
+//!   beside its target, or, once it ended, what came of it, beside its recording. Never a held
+//!   action's words, the agent's request's reason (untrusted text
 //!   that may hold anything), a secret or a screenshot. A failed run says why only when the edge
 //!   saw the reason itself (its `ended` event's `why`: its provider's refusal or trouble, or its
 //!   turns), as its first line clipped ([`MAX_REASON`]): never the model's or a target's words.
 //! - **Chats**: the same news goes to each chat the person
 //!   linked (Microsoft Teams, Slack, Discord: [`crate::chat::notify`]), for the kinds they chose,
-//!   with or without a browser subscribed.
+//!   with or without a browser subscribed. A chat's message can be answered there, so it says what
+//!   is held and what the agent said too ([`crate::chat::Offer`]).
 //! - **E-mail**: a person with no browser subscribed gets the same news by
 //!   e-mail, at their account's verified email, when `[smtp]` names a mail server
 //!   ([`crate::mail::notify`]). One with a browser gets none: the push reaches them.
+//! - **The server's own news** ([`server`]): its disk nears its end. It is no run's, and there is no
+//!   preference for it: every admin and sysadmin gets it by e-mail, and in each browser subscribed.
 //! - **A browser that is gone** (the push service's 404 or 410) is forgotten. Nothing is retried:
 //!   the push service keeps a message for the browser while it is away ([`crate::push::TTL_S`]).
 
@@ -69,6 +73,10 @@ const FOLLOW_WAIT: Duration = Duration::from_secs(300);
 /// under a new approval), or asks for a person again (a new `lease`). Each of those once, after
 /// the restart, is what the person already has a notification of.
 ///
+/// A need that lapsed (nobody came in time) isn't news either when the run says it again: its
+/// person has that notification, and hears nothing at each lapse. It stands until they come, by an
+/// answer to any need of the run or a message to it.
+///
 /// Each need keeps the `at` of the event that began it, said again or not: since when the person
 /// has been waited for, which the run's `since` says.
 #[derive(Debug, Default)]
@@ -86,9 +94,32 @@ pub(crate) struct Told {
     /// The kind of the request that was open when the server restarted: the next request of that
     /// kind isn't news (its reason is the model's words, which it may put differently).
     asked_before: Option<(String, Value)>,
+    /// What nobody came for in time, and since when each waited: until the person comes.
+    lapsed: Vec<(Need, Value)>,
+}
+
+/// What a run needed its person for, as it is told apart from its other needs.
+#[derive(Debug, PartialEq)]
+enum Need {
+    /// To confirm the held action of these words.
+    Confirm(String),
+    /// To step in: the request's kind and its target (its reason is the model's words, which it
+    /// may put differently).
+    Request(Value, Value),
 }
 
 impl Told {
+    /// Since when `need`, which lapsed, has waited, if it did: it stands again.
+    fn again(&mut self, need: &Need) -> Option<Value> {
+        let at = self.lapsed.iter().position(|(was, _)| was == need)?;
+        Some(self.lapsed.swap_remove(at).1)
+    }
+
+    /// Whether something the run needed its person for lapsed, and they haven't come since.
+    pub(crate) fn nobody_came(&self) -> bool {
+        !self.lapsed.is_empty()
+    }
+
     /// What `event` notifies of, if anything, and what stands after it.
     pub(crate) fn hears(&mut self, event: &Value) -> Option<Kind> {
         let detail = &event["detail"];
@@ -113,13 +144,20 @@ impl Told {
                     .held_before
                     .take()
                     .filter(|(before, _)| *before == text)
-                    .map(|(_, since)| since);
+                    .map(|(_, since)| since)
+                    .or_else(|| self.again(&Need::Confirm(text.clone())));
                 let again = before.is_some();
                 self.held = Some((text, before.unwrap_or_else(at)));
                 (!again).then_some(Kind::Confirm)
             }
             "decided" => {
-                self.held = None;
+                let held = self.held.take();
+                if detail["decision"] == "expired" {
+                    self.lapsed
+                        .extend(held.map(|(text, since)| (Need::Confirm(text), since)));
+                } else {
+                    self.lapsed.clear();
+                }
                 None
             }
             "asking" => {
@@ -129,12 +167,21 @@ impl Told {
             }
             "message" => {
                 self.reply = None;
+                self.lapsed.clear();
                 None
             }
             "lease" => {
                 let request = detail.get("request").filter(|r| !r.is_null()).cloned();
+                let need =
+                    |asked: &Value| Need::Request(asked["kind"].clone(), detail["target"].clone());
                 let Some(asked) = request else {
-                    self.asked = None;
+                    let was = self.asked.take();
+                    if detail["expired"] == true {
+                        self.lapsed
+                            .extend(was.map(|(asked, since)| (need(&asked), since)));
+                    } else if detail["state"] == "person" {
+                        self.lapsed.clear();
+                    }
                     return None;
                 };
                 let before = self
@@ -147,7 +194,7 @@ impl Told {
                     .take()
                     .filter(|(was, _)| *was == asked)
                     .map(|(_, since)| since);
-                let since = same.or(before);
+                let since = same.or(before).or_else(|| self.again(&need(&asked)));
                 let new = since.is_none();
                 self.asked = Some((asked, since.unwrap_or_else(at)));
                 new.then_some(Kind::Request)
@@ -165,9 +212,11 @@ impl Told {
         self.reply.as_ref()
     }
 
-    /// Since when the held action has waited for the person's confirmation, if one does.
+    /// Since when the held action has waited for the person's confirmation, if one does; or since
+    /// when what lapsed last has.
     pub(crate) fn held_since(&self) -> Option<&Value> {
-        self.held.as_ref().map(|(_, since)| since)
+        let lapsed = || self.lapsed.last().map(|(_, since)| since);
+        self.held.as_ref().map(|(_, since)| since).or_else(lapsed)
     }
 
     /// Since when the agent's request for a person has been open, if one is.
@@ -177,7 +226,7 @@ impl Told {
 }
 
 /// A run's name in a message: its task's first line, clipped to [`MAX_NAME`] characters.
-fn name_of(task: &str) -> String {
+pub(crate) fn name_of(task: &str) -> String {
     let line = task
         .lines()
         .map(str::trim)
@@ -233,6 +282,12 @@ pub(crate) fn segment(text: &str) -> String {
         .collect()
 }
 
+/// The page of what came of the ended run `id`, beside its session's `recording`: it opens no
+/// session, as the run beside its target would.
+fn result_url(recording: &str, id: &str) -> String {
+    format!("/app/recordings/{}?run={id}", segment(recording))
+}
+
 /// The note of `kind` for the run `id` of `task` on `target`, from its event `event`.
 pub(crate) fn note(kind: Kind, id: &str, task: &str, target: &str, event: &Value) -> Note {
     let name = name_of(task);
@@ -275,6 +330,12 @@ pub(crate) fn note(kind: Kind, id: &str, task: &str, target: &str, event: &Value
             let why = match detail["state"].as_str() {
                 Some("budget") => "it reached its token budget".to_owned(),
                 Some("killed") => "its agent was killed".to_owned(),
+                _ if detail["unanswered"] == "change" => {
+                    "nobody confirmed its last change in time, so it wasn't done".to_owned()
+                }
+                Some("done") => {
+                    "its last change failed, though its agent says it is done".to_owned()
+                }
                 // Why it failed, when Salsa's own words or its provider's say it (never the
                 // model's or the target's): its `ended_reason`.
                 _ => match detail["why"].as_str() {
@@ -288,6 +349,9 @@ pub(crate) fn note(kind: Kind, id: &str, task: &str, target: &str, event: &Value
                     // Their text holds the target's or the model's words: whose it is, alone.
                     Some(crate::runs::WHY_TARGET) => {
                         "it failed: a target wouldn't open a session for it".to_owned()
+                    }
+                    Some(crate::runs::WHY_UNANSWERED) => {
+                        "nobody confirmed its action in time, so it wasn't done".to_owned()
                     }
                     Some(crate::runs::WHY_MODEL) => {
                         "it failed: the model gave up on the task".to_owned()
@@ -304,7 +368,11 @@ pub(crate) fn note(kind: Kind, id: &str, task: &str, target: &str, event: &Value
         Kind::Ended => {
             let how = match event["detail"]["state"].as_str() {
                 Some("stopped") => "it was stopped",
-                _ => "it is done",
+                _ if event["detail"]["unanswered"] == "need" => {
+                    "nobody came in time when it asked, and it has ended. Open it to see what came of it"
+                }
+                // What Salsa knows is that it ended: whether it is done is its agent's word.
+                _ => "it has ended. Open it to see what came of it",
             };
             (
                 "A run ended",
@@ -320,6 +388,33 @@ pub(crate) fn note(kind: Kind, id: &str, task: &str, target: &str, event: &Value
         url,
         tag: id.to_owned(),
     }
+}
+
+/// What tells its person of `event` of `run`, news of `kind`: a run that is done though its last
+/// change failed ended unfinished, as its row says it did.
+pub(crate) fn end_of(run: &crate::runs::Run, kind: Kind, event: &Value) -> (Kind, Note) {
+    let kind = if kind == Kind::Ended && run.done_unfinished() {
+        Kind::Failed
+    } else {
+        kind
+    };
+    // What nobody came for in time is what its last note says, in place of the one that asked.
+    let mut event = event.clone();
+    if event["kind"] == "ended" {
+        let gave_up = event["detail"]["why"] == crate::runs::WHY_MODEL;
+        let unanswered = match kind {
+            Kind::Failed if event["detail"]["state"] == "done" || gave_up => {
+                run.last_change_lapsed().then_some("change")
+            }
+            Kind::Ended => run.nobody_came().then_some("need"),
+            _ => None,
+        };
+        event["detail"]["unanswered"] = unanswered.into();
+    }
+    (
+        kind,
+        note(kind, &run.id, &run.spec.task, &run.spec.target, &event),
+    )
 }
 
 /// Tells each approver but its user of `approval`, held for an approver (approver role): a
@@ -404,7 +499,11 @@ pub(crate) fn follow(
                 let news = told.hears(event);
                 let old = resumed.is_some_and(|seq| event["seq"].as_u64().is_none_or(|s| s <= seq));
                 if let (Some(kind), false) = (news, old) {
-                    let note = note(kind, &run.id, &run.spec.task, &run.spec.target, event);
+                    needs_person(&state, &run, kind, event);
+                    let (kind, mut note) = end_of(&run, kind, event);
+                    if ended && let Some(recording) = run.recording() {
+                        note.url = result_url(&recording, &run.id);
+                    }
                     send(&state, &run.owner, kind, &note, event).await;
                 }
             }
@@ -414,6 +513,105 @@ pub(crate) fn follow(
             after = Some(next);
         }
     })
+}
+
+/// `run.needs_person` on the events stream, for the principal's own program: an embedder's
+/// backend, or a webhook's receiver ([`salsa_ledger::webhooks`]). What it needs, and which: the
+/// words are its owner's to read (`run_events`). An end needs nobody, and the run's state says it.
+fn needs_person(state: &AppState, run: &Run, kind: Kind, event: &Value) {
+    let detail = &event["detail"];
+    let need = match kind {
+        Kind::Confirm if detail["hold"] == "approver" => "approver",
+        Kind::Confirm | Kind::Reply | Kind::Request => kind.as_str(),
+        Kind::Failed | Kind::Ended => return,
+    };
+    let (approval, handle) = match kind {
+        Kind::Confirm => (detail["approval"].clone(), Value::Null),
+        // A request pauses its session, which a take-over names.
+        Kind::Request => (Value::Null, detail["handle"].clone()),
+        _ => (Value::Null, Value::Null),
+    };
+    state.events.publish(
+        &run.owner,
+        "run.needs_person",
+        serde_json::json!({
+            "run": run.id,
+            "target": run.spec.target,
+            "need": need,
+            "approval": approval,
+            "handle": handle,
+        }),
+    );
+}
+
+/// Tells every admin and sysadmin of the server's disk ([`crate::disk`]): by e-mail, and in each of
+/// their browsers, whatever they chose to hear of their runs. And the program of each principal
+/// whose `[[webhook]]` has `server`: `disk` is `server.disk`'s members.
+pub(crate) async fn server(state: &AppState, title: String, body: String, mut disk: Value) {
+    let node = state.db.node().to_owned();
+    let config = &state.config.targets;
+    let roles: Vec<String> = config
+        .admin_roles
+        .iter()
+        .chain(&config.sysadmin_roles)
+        .cloned()
+        .collect();
+    let named: std::collections::BTreeSet<String> = config
+        .webhooks
+        .iter()
+        .filter(|w| w.server)
+        .map(|w| w.principal.clone())
+        .collect();
+    let dev = state.config.dev;
+    let read = state
+        .db
+        .run(move |s| {
+            let people = if dev {
+                vec!["dev".to_owned()]
+            } else {
+                s.holders_of(&roles)?
+            };
+            let mut subs = Vec::new();
+            for person in people {
+                let browsers = s.push_subscriptions(&person)?;
+                subs.push((person, browsers));
+            }
+            let mut programs = Vec::new();
+            for name in named {
+                if name == "dev" {
+                    programs.push(name);
+                } else if let Some(p) = s.principal_named(&name)? {
+                    programs.push(p.id);
+                }
+            }
+            Ok((subs, programs))
+        })
+        .await;
+    let (people, programs) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            tracing::warn!("notify: reading the admins: {e:#}");
+            return;
+        }
+    };
+    if let Some(members) = disk.as_object_mut() {
+        members.remove("low");
+        members.insert("node".to_owned(), node.clone().into());
+    }
+    for owner in &programs {
+        state.events.publish(owner, "server.disk", disk.clone());
+    }
+    let note = Note {
+        kind: "server",
+        title,
+        body,
+        url: "/app/admin/operations".to_owned(),
+        tag: format!("disk:{node}"),
+    };
+    for (person, subs) in people {
+        crate::mail::notify(state, &person, &note).await;
+        push_to(state, &person, subs, &note).await;
+    }
 }
 
 /// Sends `note` to each browser of `owner`'s, and to their Teams chat ([`crate::teams::notify`],
@@ -441,9 +639,19 @@ pub(crate) async fn send(state: &AppState, owner: &str, kind: Kind, note: &Note,
     crate::chat::notify(state, owner, kind, note, event).await;
     if subs.is_empty() {
         // No browser to push to, so their email, if [smtp] is set up.
-        crate::mail::notify(state, owner, kind, note).await;
+        crate::mail::notify(state, owner, note).await;
         return;
     }
+    push_to(state, owner, subs, note).await;
+}
+
+/// Sends `note` to each of `owner`'s browsers, `subs`.
+async fn push_to(
+    state: &AppState,
+    owner: &str,
+    subs: Vec<salsa_control::push::Subscription>,
+    note: &Note,
+) {
     let Some(egress) = state.runs.egress.clone() else {
         tracing::warn!(owner, "notify: this edge has no egress to send through");
         return;
@@ -468,7 +676,7 @@ pub(crate) async fn send(state: &AppState, owner: &str, kind: Kind, note: &Note,
         };
         match sent {
             Ok(Sent::Accepted(status)) => {
-                tracing::info!(owner, kind = kind.as_str(), subscription = %sub.id, %origin, status, "notification sent")
+                tracing::info!(owner, kind = note.kind, subscription = %sub.id, %origin, status, "notification sent")
             }
             Ok(Sent::Gone(status)) => {
                 tracing::info!(owner, subscription = %sub.id, %origin, status, "notify: the browser's subscription is gone; forgotten");
@@ -482,10 +690,10 @@ pub(crate) async fn send(state: &AppState, owner: &str, kind: Kind, note: &Note,
                 }
             }
             Ok(Sent::Refused(status)) => {
-                tracing::warn!(owner, kind = kind.as_str(), subscription = %sub.id, %origin, status, "notification refused by the push service")
+                tracing::warn!(owner, kind = note.kind, subscription = %sub.id, %origin, status, "notification refused by the push service")
             }
             Err(e) => {
-                tracing::warn!(owner, kind = kind.as_str(), subscription = %sub.id, %origin, "notification not sent: {e}")
+                tracing::warn!(owner, kind = note.kind, subscription = %sub.id, %origin, "notification not sent: {e}")
             }
         }
     }
@@ -987,6 +1195,61 @@ pub(crate) mod tests {
         );
     }
 
+    /// What lapsed because nobody came isn't news when the run asks for the same again, however
+    /// often; something else is, and so is the same once the person came.
+    #[test]
+    fn what_nobody_came_for_isn_t_news_again() {
+        let held = |text: &str| ev("confirmation", text, json!({"approval": "ap-1"}));
+        let decided = |how: &str| ev("decided", how, json!({"decision": how}));
+        let asks = |reason: &str| {
+            let request = json!({"kind": "login", "reason": reason});
+            ev(
+                "lease",
+                "",
+                json!({"state": "paused", "request": request, "target": "a"}),
+            )
+        };
+        let over = || {
+            let detail = json!({"state": "agent", "request": null, "target": "a", "expired": true});
+            ev("lease", "", detail)
+        };
+        let (confirm, request) = (Some(Kind::Confirm), Some(Kind::Request));
+
+        let mut told = Told::default();
+        let mut first = held("run rm x");
+        first["at"] = "2026-11-30T00:01:00.000Z".into();
+        assert_eq!(told.hears(&first), confirm);
+        for _ in 0..30 {
+            assert_eq!(told.hears(&decided("expired")), None);
+            assert!(told.nobody_came());
+            assert_eq!(told.hears(&held("run rm x")), None);
+            // It has waited for them since it first asked.
+            assert_eq!(told.held_since(), Some(&first["at"]));
+        }
+        told.hears(&decided("expired"));
+        assert_eq!(told.hears(&held("run rm y")), confirm);
+        told.hears(&decided("expired"));
+        // One lapsed before the other: neither is news.
+        assert_eq!(told.hears(&held("run rm x")), None);
+        told.hears(&decided("confirmed"));
+        assert!(!told.nobody_came());
+        assert_eq!(told.hears(&held("run rm x")), confirm);
+
+        // A request to step in, in other words each time.
+        let mut told = Told::default();
+        assert_eq!(
+            news(
+                &mut told,
+                &[asks("Sign in"), over(), asks("Please sign in"), over()]
+            ),
+            [request, None, None, None]
+        );
+        assert!(told.nobody_came());
+        assert_eq!(told.hears(&ev("message", "I'm here", json!({}))), None);
+        assert!(!told.nobody_came());
+        assert_eq!(told.hears(&asks("Sign in")), request);
+    }
+
     /// What a resumed run says again (and isn't news) waits since
     /// the event that began the wait before the restart; what is news waits since itself.
     #[test]
@@ -1124,6 +1387,13 @@ pub(crate) mod tests {
             &json!({"detail": {"state": "stopped"}}),
         );
         assert_eq!(n.body, "Tidy up, on t: it was stopped.");
+        let done = json!({"detail": {"state": "done"}, "text": "All is well"});
+        let n = note(Kind::Ended, "ru-4", "Tidy up", "t", &done);
+        assert_eq!(n.title, "A run ended");
+        assert_eq!(
+            n.body,
+            "Tidy up, on t: it has ended. Open it to see what came of it."
+        );
         // A provider's refusal says what it answered,
         // and whose it is to mend; a reason Salsa doesn't know (the model's words) isn't said.
         let refused = json!({"text": "the provider answered 400: You have reached your specified API usage limits.", "detail": {"state": "failed", "why": "provider", "provider": "claude"}});

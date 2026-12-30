@@ -76,7 +76,7 @@ pub(crate) async fn login_node(
 }
 
 /// [`login_state`]'s settings.
-pub(super) fn login_config(dir: &std::path::Path) -> EdgeConfig {
+pub(crate) fn login_config(dir: &std::path::Path) -> EdgeConfig {
     let settings = salsa_control::oidc::Settings {
         issuer: "https://127.0.0.1:9/dex".into(),
         client_id: "salsa".into(),
@@ -107,6 +107,12 @@ pub(super) async fn login_state(dir: &std::path::Path) -> (AppState, PopKey, Str
 pub(super) async fn login_state_with(config: EdgeConfig) -> (AppState, PopKey, String) {
     let supervisor = crate::supervisor::in_process("/nonexistent".into()).await;
     let state = crate::test_state(config, supervisor).await;
+    let (key, id) = furnish(&state).await;
+    (state, key, id)
+}
+
+/// ops-box and lab-box in `state`'s inventory, and the principal ci (role ops): its key and id.
+pub(super) async fn furnish(state: &AppState) -> (PopKey, String) {
     let key = PopKey::generate();
     let jwk = jwk_of(&key);
     let id = state
@@ -153,7 +159,7 @@ pub(super) async fn login_state_with(config: EdgeConfig) -> (AppState, PopKey, S
         })
         .await
         .unwrap();
-    (state, key, id)
+    (key, id)
 }
 
 pub(super) struct Answer {

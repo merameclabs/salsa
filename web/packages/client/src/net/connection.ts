@@ -181,10 +181,10 @@ export function unsupportedIn(code: string, message: string | undefined): 'legac
 }
 
 /** Why a refused `Open`'s target can't be reached: a `target_unreachable`'s message (SWP §7a),
- * `waiting` (a computer an enrolment key enrolled waits for an admin to admit it); null for any
- * other. */
-export function unreachableIn(code: string, message: string | undefined): 'waiting' | null {
-  return code === 'target_unreachable' && message === 'waiting' ? message : null;
+ * `waiting` (a computer an enrolment key enrolled waits for an admin to admit it) or `offline` (a
+ * computer's Salsa client isn't connected); null for any other. */
+export function unreachableIn(code: string, message: string | undefined): 'waiting' | 'offline' | null {
+  return code === 'target_unreachable' && (message === 'waiting' || message === 'offline') ? message : null;
 }
 
 /** Each word for why an RDS broker's redirect wasn't followed, with the one code it is said with. */

@@ -6,10 +6,10 @@
 // a line under it; each entry's time how long ago (its exact time on hover), its action a short
 // phrase with its family's icon (the action's name on hover), and who by their email.
 
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
 import { usePages } from '../admin/pages.ts';
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { type AuditFilter, NO_AUDIT_FILTER, auditBackwards, auditQuery, detailParts } from '../audit.ts';
 import { saveAs } from '../download.ts';
 import { Button } from '../ds/button.tsx';
@@ -17,7 +17,7 @@ import { EmptyState } from '../ds/empty-state.tsx';
 import { Field } from '../ds/field.tsx';
 import { Icon } from '../ds/icon.tsx';
 import {
-  type Shapes,
+  type Path,
   appWindow,
   bot,
   circle,
@@ -38,11 +38,10 @@ import { has, t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
 import { ago, when } from '../when.ts';
 
 /** Each family of actions' icon (an action's family is its name before the dot). */
-const FAMILY_ICONS: Readonly<Record<string, Shapes>> = {
+const FAMILY_ICONS: Readonly<Record<string, Path>> = {
   session: appWindow,
   clipboard: appWindow,
   recording: film,
@@ -72,7 +71,7 @@ const FAMILY_ICONS: Readonly<Record<string, Shapes>> = {
 };
 
 /** An action's icon: its family's, else a plain one (a family new to the app). */
-function actionIcon(action: string): Shapes {
+function actionIcon(action: string): Path {
   const family = action.split('.')[0] ?? '';
   return (Object.hasOwn(FAMILY_ICONS, family) ? FAMILY_ICONS[family] : undefined) ?? circle;
 }
@@ -87,7 +86,6 @@ function actionText(action: string): string {
 const AGO_MS = 30_000;
 
 export function AuditLog({ filter }: { readonly filter: AuditFilter }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const { list, busy, load, more } = usePages((f: AuditFilter, after) => api.auditList({ ...auditQuery(f), ...after }));
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState('');
@@ -128,8 +126,7 @@ export function AuditLog({ filter }: { readonly filter: AuditFilter }) {
         setSaid(t('audit.exported'));
       })
       .catch((e: unknown) => {
-        if (signedOut(e)) onSignedOut();
-        else setExportError(messageOf(e));
+        setExportError(messageOf(e));
       })
       .finally(() => setSaving(false));
   };

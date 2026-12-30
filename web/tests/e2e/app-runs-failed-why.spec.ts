@@ -1,8 +1,8 @@
 // A run that failed says why on its card, on the --dev server
 // with the fake provider: its provider answers 400 with a message, as a real one out of credit does.
 // Its Runs card says it failed because of its LLM provider, whose it is to mend (the --dev person is
-// an admin: a link to LLM providers), and what the provider answered; home's Ended unfinished says the
-// same (who mends it in words, the link being the card's); both at 1280 and at 390 px, with nothing
+// an admin: a link to LLM providers), and what the provider answered; home's Ended unfinished has
+// the same row; both at 1280 and at 390 px, with nothing
 // scrolling sideways.
 //
 // A run whose target refuses it (its session wouldn't open: the sshd refuses the sign-in) and one
@@ -95,17 +95,23 @@ test('a run whose provider refuses it says so on its Runs card and on home, nami
     await expect(card.getByTestId('app-runs-run-state')).toContainText(why);
     await expect(card.getByTestId('app-runs-run-why-mend')).toHaveAttribute('href', '/app/admin/providers');
     await expect(card.getByTestId('app-runs-run-summary')).toHaveText(said);
+    // Over the lists too, where a person back at the page looks first.
+    await expect(page.getByTestId('app-runs-unfinished')).toHaveText('1 run ended unfinished in the last day: Print the kernel version');
+    await expect(page.getByTestId('app-runs-unfinished-last')).toHaveAttribute('href', new RegExp(`[?&]run=${id}$`));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `Runs scrolls sideways at ${width} px`).toBe(true);
 
     await page.goto(appUrl());
-    const row = page.locator(`[data-testid="app-home-unfinished-run"][data-run="${id}"]`);
-    await expect(row.getByTestId('app-home-unfinished-link')).toHaveText('Print the kernel version');
-    await expect(row.getByTestId('app-home-unfinished-why')).toHaveText(`${why} An admin mends that under Agents, LLM providers.`);
+    // The person's only target, as the page has it, needs no choosing in the task box.
+    await expect(page.getByTestId('app-runs-new-target')).toHaveValue(t.target);
+    const row = page.locator(`[data-testid="app-home-unfinished"] [data-testid="app-runs-run"][data-run="${id}"]`);
+    await expect(row.getByTestId('app-runs-run-task')).toHaveText('Print the kernel version');
+    await expect(row.getByTestId('app-runs-run-state')).toContainText(why);
+    await expect(row.getByTestId('app-runs-run-why-mend')).toHaveAttribute('href', '/app/admin/providers');
     // Its first lines, the whole in its title.
-    await expect(row.getByTestId('app-home-unfinished-summary')).toHaveAttribute('title', said);
-    await expect(row.getByTestId('app-home-unfinished-summary')).toContainText('the provider answered 400: You have reached your specified API usage limits.');
+    await expect(row.getByTestId('app-runs-run-summary')).toHaveAttribute('title', said);
+    await expect(row.getByTestId('app-runs-run-summary')).toContainText('the provider answered 400: You have reached your specified API usage limits.');
     await row.scrollIntoViewIfNeeded();
-    await expect(row.getByTestId('app-home-unfinished-summary')).toBeInViewport();
+    await expect(row.getByTestId('app-runs-run-summary')).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `home scrolls sideways at ${width} px`).toBe(true);
   }
 });
@@ -152,9 +158,9 @@ test('a run whose target refuses its session, and one whose model declines, each
 
     await page.goto(appUrl());
     for (const c of cases) {
-      const row = page.locator(`[data-testid="app-home-unfinished-run"][data-run="${c.id}"]`);
-      await expect(row.getByTestId('app-home-unfinished-link')).toHaveText(c.task);
-      await expect(row.getByTestId('app-home-unfinished-why')).toHaveText(c.why);
+      const row = page.locator(`[data-testid="app-home-unfinished"] [data-testid="app-runs-run"][data-run="${c.id}"]`);
+      await expect(row.getByTestId('app-runs-run-task')).toHaveText(c.task);
+      await expect(row.getByTestId('app-runs-run-state')).toHaveText(c.why);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `home scrolls sideways at ${width} px`).toBe(true);
   }
@@ -285,7 +291,7 @@ test('home says how many more runs ended unfinished than the three it lists @app
     ids.push(id);
   }
   await page.goto(appUrl());
-  const rows = page.getByTestId('app-home-unfinished-run');
+  const rows = page.getByTestId('app-home-unfinished').getByTestId('app-runs-run');
   await expect(rows).toHaveCount(3);
   await expect(page.getByTestId('app-home-unfinished-more')).toHaveCount(0);
   // A fourth, and a fifth: the newest three, and how many more, on the open page.

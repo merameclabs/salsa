@@ -311,14 +311,19 @@ export const UNUSED_METHODS = [
   'getBgColorMode',
   'baseY',
   'registerLinkProvider',
+  'loadAddon',
 ] as const;
 
+/** Methods of its `Terminal`'s that nothing calls, each with the method of the same name of its
+ * `SelectionManager` that it alone calls. */
+export const UNUSED_PAIRS = ['selectAll', 'selectLines', 'getSelectionPosition'] as const;
+
 /**
- * ghostty-web's module without the class methods (and getters) named in `names`. Throws when a
- * name isn't one method's, or is written anywhere else in the module's code (its comments aside):
- * something may call it then.
+ * ghostty-web's module without the class methods (and getters) named in `names`, each the name of
+ * `each` methods. Throws when a name isn't of so many, or is written anywhere else in the module's
+ * code (its comments and those methods aside): something may call it then.
  */
-export function withoutMethods(code: string, names: readonly string[]): string {
+export function withoutMethods(code: string, names: readonly string[], each = 1): string {
   const { program, comments } = parse(code);
   const wanted = new Set(names);
   const found = new Map<string, Node[]>();
@@ -337,10 +342,10 @@ export function withoutMethods(code: string, names: readonly string[]): string {
   const cuts: Array<{ start: number; end: number; text: string }> = [];
   for (const name of names) {
     const methods = found.get(name) ?? [];
-    if (methods.length !== 1) throw new Error(`ghostty-web's module defines ${methods.length} methods named ${name}, not 1 (web/scripts/ghostty-wasm.ts)`);
-    const written = bare.match(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))?.length ?? 0;
-    if (written !== 1) throw new Error(`ghostty-web's module names ${name} ${written} times: something may call it (web/scripts/ghostty-wasm.ts)`);
-    cuts.push({ start: methods[0]!.start, end: methods[0]!.end, text: '' });
+    if (methods.length !== each) throw new Error(`ghostty-web's module defines ${methods.length} methods named ${name}, not ${each} (web/scripts/ghostty-wasm.ts)`);
+    const named = [...bare.matchAll(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'))];
+    if (named.some(({ index }) => !methods.some((m) => index >= m.start && index < m.end))) throw new Error(`ghostty-web's module names ${name} ${named.length} times: something may call it (web/scripts/ghostty-wasm.ts)`);
+    for (const m of methods) cuts.push({ start: m.start, end: m.end, text: '' });
   }
   return withCuts(code, cuts);
 }
@@ -563,7 +568,7 @@ export const SHORT_PROPERTIES = [
   'dirtySelectionRows', 'extractModifiers', 'fadeInScrollbar', 'fadeOutScrollbar', 'findLinkRange',
   'getCell', 'getChars', 'getCodepoint', 'getDimensions', 'getDirtySelectionRows', 'getGrapheme',
   'getHyperlinkId', 'getHyperlinkUri', 'getLinkAt', 'getModeCallback', 'getScrollbackGrapheme',
-  'getSelectionCoords', 'getSelectionPosition', 'getWasmTerm', 'getWordAtCell', 'graphemeBuffer',
+  'getSelectionCoords', 'getWasmTerm', 'getWordAtCell', 'graphemeBuffer',
   'graphemeBufferPtr', 'handleClick', 'handleCompositionEnd', 'handleCompositionStart',
   'handleCompositionUpdate', 'handleMouseDown', 'handleMouseLeave', 'handleMouseMove',
   'handleMouseUp', 'handleOptionChange', 'handlePaste', 'handleWheel', 'hasBracketedPaste',
@@ -582,7 +587,7 @@ export const SHORT_PROPERTIES = [
   'resizeEmitter', 'rgbToCSS', 'scanRow', 'scannedRows', 'scrollAnimationFrame',
   'scrollAnimationStartTime', 'scrollAnimationStartY', 'scrollEmitter', 'scrollLines',
   'scrollToBottom', 'scrollbarDragStart', 'scrollbarDragStartViewportY', 'scrollbarHideTimeout',
-  'scrollbarVisible', 'selectAll', 'selectLines', 'selectionChangeEmitter',
+  'scrollbarVisible', 'selectionChangeEmitter',
   'selectionChangedEmitter', 'setCustomKeyEventHandler', 'setSelectionManager', 'showScrollbar',
   'smoothScrollTo',
   'startAutoScroll', 'startCursorBlink', 'startRenderLoop', 'stopCursorBlink', 'targetViewportY',
@@ -674,12 +679,12 @@ export function withShortProperties(code: string, names: readonly string[]): str
 
 /** ghostty-web's module as the builds bundle it: `withoutEmbeddedWasm`, `withoutStubImport`,
  * `withoutEnumNames`, `withoutLoader`, `withoutKeyEncoding`, `withoutWasmConfig`, `withoutOptionChanges`,
- * `withoutMethods` (`UNUSED_METHODS`, `ENCODER_METHODS` and `LEFT_OUT_METHODS`), `withEnumReadsInlined`, then
+ * `withoutMethods` (`UNUSED_PAIRS`, `UNUSED_METHODS`, `ENCODER_METHODS` and `LEFT_OUT_METHODS`), `withEnumReadsInlined`, then
  * `withShortProperties` (`SHORT_PROPERTIES`). */
 export function asBundled(code: string): string {
   const named = withoutEnumNames(withoutStubImport(withoutEmbeddedWasm(code)));
   const trimmed = withoutOptionChanges(withoutWasmConfig(withoutKeyEncoding(withoutLoader(named.code))));
-  const inlined = withEnumReadsInlined(withoutMethods(trimmed, [...UNUSED_METHODS, ...ENCODER_METHODS, ...LEFT_OUT_METHODS]), named.members).code;
+  const inlined = withEnumReadsInlined(withoutMethods(withoutMethods(trimmed, UNUSED_PAIRS, 2), [...UNUSED_METHODS, ...ENCODER_METHODS, ...LEFT_OUT_METHODS]), named.members).code;
   return withShortProperties(inlined, SHORT_PROPERTIES);
 }
 

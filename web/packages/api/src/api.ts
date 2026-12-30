@@ -10,6 +10,31 @@ export interface AdminOperations {
   readonly certificate: ServedCertificate | null;
   /** This node's outage model; null before the edge starts it. */
   readonly outage: OutageState | null;
+  /**
+   * The room left on the disk that holds this node's state directory: its recordings, and a store
+   * on SQLite. Null when the system doesn't say.
+   */
+  readonly disk: DiskRoom | null;
+}
+
+/** A disk's room. */
+export interface DiskRoom {
+  /** What Salsa may still write, in bytes. */
+  readonly free_bytes: number;
+  /** The disk's size, in bytes. */
+  readonly total_bytes: number;
+  /**
+   * Whether an admin should make room: less than a tenth of the disk is free, and less than 20 GB,
+   * or it is full within two days at its pace. Once it is full no session opens, and what is under
+   * way is no longer recorded.
+   */
+  readonly low: boolean;
+  /**
+   * In how many whole hours the disk is full at its pace: the faster of its last hour's (the slower
+   * half of it, so that one large copy doesn't count) and its last day's. Null while there is no
+   * hour of it yet, when the disk doesn't fill, or when that is over a year away.
+   */
+  readonly full_in_hours: number | null;
 }
 
 /** An approver's confirmations waiting. */
@@ -464,6 +489,8 @@ export interface FileContent {
   readonly offset: number;
   /** Where the window ends, and where to read on from. */
   readonly next_offset: number;
+  /** Whether the file goes on past `next_offset`: `content` isn't the rest of it. */
+  readonly truncated: boolean;
   /**
    * `utf-8`: `content` is the window's text. `base64`: `content` is its bytes in standard base64.
    */
@@ -622,7 +649,7 @@ export interface ActRequest {
 
 /** The desktop's screen, seen. */
 export interface Observation {
-  /** The newest frame composed: `if_changed_since` takes it. */
+  /** The screen's frame, the newest that changed it: `if_changed_since` takes it. */
   readonly frame: number;
   /** The screen's size, in pixels. */
   readonly screen: {
@@ -660,6 +687,13 @@ export interface Observation {
   } | null;
   /** How long ago the frame was composed, in ms. */
   readonly age_ms: number;
+  /**
+   * How long a VNC desktop has left Salsa's question whether it still answers unanswered, in ms:
+   * the image is the last it sent, and may be old. An observation 10 s or more after the desktop's
+   * last answer waits up to 3 s for the next. Null while it answers, and for an RDP desktop, which
+   * Salsa can't ask.
+   */
+  readonly silent_ms: number | null;
   /** How it settled; null when it didn't settle. */
   readonly settle: Settled | null;
   /**
@@ -695,7 +729,9 @@ export interface ActResult {
   /**
    * Why the act stopped before its other actions: one of them may have changed the window the act
    * is in (a click, a key), and the rest, decided again in the window then, wasn't allowed there
-   * (`context.window`). Its rest didn't run; null when every action ran.
+   * (`context.window`). Over MCP, also a press that would land on a page none of the lane's
+   * screenshots showed, when an earlier action brought it up. Its rest didn't run; null when every
+   * action ran.
    */
   readonly stopped: string | null;
 }
@@ -932,8 +968,8 @@ export interface EmbedEvents {
 }
 
 /**
- * One event, by its `type`: a session started or ended, a confirmation pending, or a run's new
- * state.
+ * One event, by its `type`: a session started or ended, a confirmation pending, a run that needs a
+ * person, or a run's new state.
  */
 export type EmbedEvent =
   | {
@@ -968,7 +1004,18 @@ export type EmbedEvent =
     readonly target: string;
     readonly action: string;
     readonly command: string | null;
+    readonly cut: boolean;
     readonly expires_at: string;
+  }
+  | {
+    readonly seq: number;
+    readonly at: string;
+    readonly type: "run.needs_person";
+    readonly run: string;
+    readonly target: string;
+    readonly need: "confirm" | "approver" | "reply" | "request";
+    readonly approval: string | null;
+    readonly handle: string | null;
   }
   | {
     readonly seq: number;
@@ -988,12 +1035,23 @@ export type EmbedEvent =
       | "budget"
       | "killed";
     readonly target: string;
+    readonly unfinished: boolean;
+  }
+  | {
+    readonly seq: number;
+    readonly at: string;
+    readonly type: "server.disk";
+    readonly node: string;
+    readonly free_bytes: number;
+    readonly total_bytes: number;
+    readonly full_in_hours: number | null;
   };
 
 /**
- * Exactly one of the three shapes, each with a `role` or not, and no other field: a ticket to open
- * a target, to resume a slot of the principal's embed session after the page's connection dropped,
- * or to watch a desktop session the principal's agent drives.
+ * Exactly one of the three shapes, each with a `role` or not, a resume or a view with a `control`
+ * or not, and no other field: a ticket to open a target, to resume a slot of the principal's embed
+ * session after the page's connection dropped, or to watch a desktop session the principal's agent
+ * drives, with `control` to take it over.
  */
 export type EmbedTicketRequest =
   | {
@@ -1012,6 +1070,7 @@ export type EmbedTicketRequest =
     readonly viewer: string;
     readonly user: string;
     readonly role?: string;
+    readonly control?: boolean;
     readonly jwk: {
       readonly kty: "EC";
       readonly crv: "P-256";
@@ -1023,6 +1082,7 @@ export type EmbedTicketRequest =
     readonly view: string;
     readonly user: string;
     readonly role?: string;
+    readonly control?: boolean;
     readonly jwk: {
       readonly kty: "EC";
       readonly crv: "P-256";
@@ -2781,6 +2841,38 @@ export interface AdminPrincipalList {
   readonly next_cursor: string | null;
 }
 
+/** What a service principal needs to work on a target. */
+export interface AdminPrincipalNeeds {
+  /** Whether it has all of it. */
+  readonly met: boolean;
+  /** A line for each thing, in the order to do it. */
+  readonly needs: ReadonlyArray<AdminPrincipalNeed>;
+}
+
+/** One thing a service principal needs. */
+export interface AdminPrincipalNeed {
+  /**
+   * The principal itself, the target, a role that both have, or an LLM provider that one of its
+   * roles may use, which only the tasks it gives Salsa's agents need. A target that isn't there has
+   * no `role` line.
+   */
+  readonly what: "principal" | "target" | "role" | "provider";
+  /** How it is met, or why it isn't, in words for a person. */
+  readonly text: string;
+  /** What to do about it, or null when it is met. */
+  readonly mend: {
+    readonly do:
+      | "add_principal"
+      | "add_target"
+      | "grant_role"
+      | "target_roles"
+      | "add_provider"
+      | "provider_key"
+      | "provider_roles";
+    readonly with: string | null;
+  } | null;
+}
+
 /** A policy's text: the request of `admin_policy_put` and `admin_policy_check`. */
 export interface PolicyWrite {
   /**
@@ -3514,6 +3606,14 @@ export interface AdminProviderList {
   readonly items: ReadonlyArray<AdminProvider>;
 }
 
+/** Whether an LLM provider answered (`admin_provider_test`). */
+export interface ProviderTest {
+  /** Whether it answered as an LLM's API does. */
+  readonly ok: boolean;
+  /** What came of it, in a sentence: when `ok` is false, why, with the provider's own words. */
+  readonly message: string;
+}
+
 export interface ProviderList {
   /** The providers you may use, by name. */
   readonly items: ReadonlyArray<{
@@ -3592,6 +3692,11 @@ export interface RunRequest {
    * (`errors` names `/inputs/NAME`).
    */
   readonly inputs?: Readonly<Record<string, unknown>>;
+  /**
+   * A key of your own for this start: sent again with the same body, it is answered with the run it
+   * began (200), and starts no other.
+   */
+  readonly start_key?: string;
 }
 
 /** An agent run (Agents in the app). */
@@ -3658,8 +3763,17 @@ export interface Run {
    * each wait. Each one's recording is its session's.
    */
   readonly sessions: ReadonlyArray<RunSession>;
-  /** The confirmation (`ap-…`) it waits for, decided with `run_decide`. */
+  /**
+   * The confirmation (`ap-…`) it waits for, decided with `run_decide`. Null once nobody answered it
+   * in time (`lapsed`).
+   */
   readonly waiting: string | null;
+  /**
+   * While it is `waiting` on an action that nobody confirmed in time, that action: the run stays
+   * put, asks its model nothing, and goes on once you ask again (`run_ask_again`), decline it or
+   * write to it. Else null, and always for a service principal's run, which goes on at once.
+   */
+  readonly lapsed: RunLapse | null;
   /** While it is `sleeping`, the wait: else null. */
   readonly wait: RunWait | null;
   /** The tokens it used so far. */
@@ -3681,7 +3795,8 @@ export interface Run {
    * began its wait for you, its newest `sleeping` event's, or the first `retrying` event's of its
    * provider's newest trouble (RFC 3339, UTC). Else null. A wait for you that a restart of the
    * server broke, and that the resumed run takes up again (the reply it still waits for, the same
-   * action held again, a request of the same kind), counts from before the restart.
+   * action held again, a request of the same kind), counts from before the restart; one that nobody
+   * answered in time, and that its agent asks for again, counts from the first time.
    */
   readonly since: string | null;
   /** What its agent did last (its newest `action` event), or null before it acted. */
@@ -3705,10 +3820,22 @@ export interface Run {
    * the provider answered); `turns`, the model used its turns before it finished; `target`, a
    * target refused it: its session wouldn't open (whoever looks after the target mends that;
    * `summary` says what it answered); `model`, the model gave up: it declined, its answer was cut
-   * off or the task outgrew its context window (`summary` says which). Null otherwise: while it
-   * goes on, once it ended in another state, and when only `summary` says why.
+   * off or the task outgrew its context window (`summary` says which); `unanswered`, nobody
+   * answered for an action it held (`summary` says which). Null otherwise: while it goes on, once
+   * it ended in another state, and when only `summary` says why.
    */
-  readonly ended_reason: "provider" | "turns" | "target" | "model" | null;
+  readonly ended_reason: "provider" | "turns" | "target" | "model" | "unanswered" | null;
+  /**
+   * Once it is `done`, the last of its actions that may have changed something, if it failed (it
+   * answered an error, or its command exited with another code than 0): the run says it is done all
+   * the same. Null when it worked, so a failure on the way that a later change made good isn't
+   * here. An action that only looked (`looks` in its event) isn't a change, a command that ends in
+   * one (`…; diff a b`) answers with its exit code, and one that policy or a person kept from
+   * running didn't fail. One that nobody confirmed in time counts as failed (`unanswered`): it
+   * wasn't done. Null while it goes on, once it ended in another state, and for a run that ended
+   * before Salsa kept it.
+   */
+  readonly failed_step: RunFailedStep | null;
 }
 
 /** A session an agent run opened. */
@@ -3726,6 +3853,36 @@ export interface RunSession {
   readonly recording: string;
 }
 
+/** An action of a run's that nobody confirmed in time. */
+export interface RunLapse {
+  /** Its confirmation (`ap-…`), expired: it can only be declined (`run_decide`). */
+  readonly approval: string;
+  /** What was held, in words, as its `confirmation` event has it: untrusted text. */
+  readonly text: string;
+  /** When its confirmation expired (RFC 3339, UTC, to the millisecond). */
+  readonly at: string;
+  /**
+   * When the run stops waiting and ends `failed` (RFC 3339, UTC): `[limits] run_unanswered_s` after
+   * `at`, a day unless an admin set another.
+   */
+  readonly until: string;
+}
+
+/** A done run's last change, which failed, or which nobody confirmed in time. */
+export interface RunFailedStep {
+  /** What the agent did, in words, as its `action` event has it. */
+  readonly text: string;
+  /** When (RFC 3339, UTC, to the millisecond). */
+  readonly at: string;
+  /** The target it was on. */
+  readonly target: string;
+  /**
+   * True when it was held for a confirmation that nobody gave or refused in time, so it never ran;
+   * false when it ran and failed.
+   */
+  readonly unanswered: boolean;
+}
+
 /** A run's newest step: what its agent did, in words. */
 export interface RunStep {
   /**
@@ -3735,6 +3892,36 @@ export interface RunStep {
   readonly text: string;
   /** When (RFC 3339, UTC, to the millisecond). */
   readonly at: string;
+  /**
+   * Since when a run at work has taken no step (RFC 3339, UTC, to the millisecond): `at`, or later
+   * when it could go on after a wait: the person's reply, a decision, a session handed back, a
+   * change it waited for, its provider's last failure or a restart.
+   */
+  readonly still_from: string;
+  /**
+   * How many times in a row it did just this and was answered by the very same screen, output or
+   * refusal, from the fifth on; null before. A look at the screen in between doesn't count, and
+   * `text` still says the act. A run that repeats an act on screens that change (scrolling a list)
+   * has null.
+   */
+  readonly again: number | null;
+}
+
+/** A part of a desktop's screen. */
+export interface RunWaitRegion {
+  /** Its left edge. */
+  readonly x: number;
+  /** Its top edge. */
+  readonly y: number;
+  /** Its width. */
+  readonly width: number;
+  /** Its height. */
+  readonly height: number;
+  /**
+   * What it is measured in, as the `observe` tool's `space`: `image`, the picture the model was
+   * sent, or a grid of the screen.
+   */
+  readonly space: string;
 }
 
 /** What a sleeping run waits for. */
@@ -3755,10 +3942,30 @@ export interface RunWait {
    * came due. Null when it didn't wait.
    */
   readonly turn_waited_s: number | null;
+  /**
+   * The part of a desktop's screen its checks look at, as the model gave it; null for the whole
+   * screen, and for a terminal's.
+   */
+  readonly region: RunWaitRegion | null;
+  /** When its last check ended (RFC 3339, UTC); null before the first. */
+  readonly last_check: string | null;
+  /**
+   * How many checks failed one after another, up to the last: each saw nothing, neither a change
+   * nor that there is none. 0 when the last one looked.
+   */
+  readonly failed_checks: number;
+  /** What failed in the last check, as `code: message`; null when it looked. */
+  readonly last_failure: string | null;
+  /**
+   * When the first of those failed checks ended (RFC 3339, UTC); null when the last one looked.
+   * After three of them and three minutes the wait ends: the model hears that Salsa doesn't know
+   * whether it came.
+   */
+  readonly failing_since: string | null;
 }
 
 export interface RunList {
-  /** Your runs, newest first. */
+  /** Your runs, newest first, or with `ended=true` the last to end first. */
   readonly items: ReadonlyArray<Run>;
   /** The cursor of the next page, older runs; null on the last. */
   readonly next_cursor: string | null;
@@ -3771,35 +3978,49 @@ export interface RunList {
  * the model picked one of your skills in a chat (`use_skill`, with its inputs filled from what you
  * said) and was told its instructions; `action` (what the agent did, in words, such as `click at
  * (683, 384), type “salsa”, press Return`; a held call is said once, not again when it runs after
- * your decision) `{tool}`; `session` `{handle, desktop}`; `result` (what came back: `done`, an
- * error's code and message, or a command's `exit N` and output, as plain text with no terminal
- * escape sequence) `{tool, ok}`, and `watch` for a terminal the agent opened for you to take over
- * (its request for a person on an SSH host): the id a watch of it joins, `HANDLE/JOB`, or `ended`
- * with that id once its shell has ended (nothing is left to watch or take over); `model` (what the
- * model said: untrusted text) `{}`; `confirmation` (what is held) `{approval, expires_at}`, a held
- * call waiting for you; `decided` `{approval, decision}`; `lease` (who acts on its session now, in
- * words) `{state, request}`, at each change of its session's lease (`agent_session_lease`): `state`
- * `agent`, `paused` or `person`, and `request` the agent's open request for a person (`{kind,
- * reason}`, its reason untrusted text) or null; `message` (your words, as you sent them with
- * `run_message`: the model hears them at its next turn) `{}`; `asking` (the model answered in words
- * with no tool call, and waits for your reply) `{}`; `sleeping` (what it waits for, in the model's
- * words: untrusted text; in a run over several targets, then ` on TARGET`) `{until, check_every,
- * command, target}`, as its wait begins (`command` a terminal's check; `target`, in a run over
- * several targets, the one its check is on); `woke` (why the wait ended, in words) `{why, checks,
- * waited_s}`, `why` `came`, `over`, `woken`, `message` or `refused` (policy holds or denies a
- * terminal's check command, so no check can run it); `resumed` `{}`, when the server started again
- * and the run went on from where it was; `retrying` (what its provider answered, or why no answer
- * came, and when Salsa asks it again) `{status, tries, next_at, until}`, at each pause while the
- * run is `retrying`: `status` the provider's (`429`, `529`…) or null when no answer came, `tries`
- * how many it has had, `next_at` when it is asked again and `until` when Salsa stops asking (RFC
- * 3339, UTC); `usage` `{tokens, budget, cached}`, after each answer of the model's: `tokens` what
- * the run used so far, of its `budget`, and `cached` those of them its provider read from its
- * prompt cache (a run caches its prompt, so that each turn reads the turns before it at a fraction
- * of their price; the budget counts a cached token as any other. A turn reads nothing after a wait
- * longer than its provider keeps the cache, or while the prompt is shorter than its provider
- * caches: otherwise a `cached` that stops growing between a run's turns means the cache no longer
- * works); `ended` (why it ended, or what the model said the task came to: its `task_done` summary)
- * `{state}`, last.
+ * your decision) `{tool}`, and `looks` (true) when it only looked: a file read, a look at the
+ * screen, a scroll, or a command of programs known to change nothing that writes to no file
+ * (Salsa's reading of the command, for a person's eye: not a guarantee); `session` `{handle,
+ * desktop}`; `result` (what came back: `done`, an error's code and message, or a command's `exit N`
+ * and output, as plain text with no terminal escape sequence) `{tool, ok}`, and `watch` for a
+ * terminal the agent opened for you to take over (its request for a person on an SSH host): the id
+ * a watch of it joins, `HANDLE/JOB`, or `ended` with that id once its shell has ended (nothing is
+ * left to watch or take over); `model` (what the model said: untrusted text) `{}`; `confirmation`
+ * (what is held) `{approval, expires_at}`, a held call waiting for you, with `more` (what the
+ * action's words don't say of it: a command's setup, a window, the model's safety checks: untrusted
+ * text) when there is more, and `cut` (true) when that isn't all of it, for its length or since a
+ * file's contents and an environment's values are left out: the person confirms it where Salsa
+ * shows its `Approval`; `decided` `{approval, decision}`, `decision` `confirmed`, `declined` or
+ * `expired` (nobody answered in time), then with `until` when the run stays put on it
+ * (`Run.lapsed`), and `by_who` when someone else decided it (an approver): their name, for a run of
+ * a person who signs in; `lease` (who acts on its session now, in words) `{state, request}`, at
+ * each change of its session's lease (`agent_session_lease`): `state` `agent`, `paused` or
+ * `person`, and `request` the agent's open request for a person (`{kind, reason}`, its reason
+ * untrusted text) or null, with `expired` (true) when it ran out with nobody coming; `message`
+ * (your words, as you sent them with `run_message`: the model hears them at its next turn) `{}`;
+ * `asking` (the model answered in words with no tool call, and waits for your reply) `{}`;
+ * `sleeping` (what it waits for, in the model's words: untrusted text; in a run over several
+ * targets, then ` on TARGET`) `{until, check_every, command, target}`, as its wait begins
+ * (`command` a terminal's check; `target`, in a run over several targets, the one its check is on);
+ * `woke` (why the wait ended, in words) `{why, checks, waited_s}`, `why` `came`, `over`, `woken`,
+ * `message`, `unchanged` (a desktop's wait saw no change for 15 minutes, twice as long for each
+ * such wait before it, at most a day: the model sees the whole screen and says whether to wait on),
+ * `blind` (its checks failed three times or more, one after another, for three minutes, or longer
+ * in the same way: Salsa doesn't know whether it came) or `refused` (policy holds or denies a
+ * terminal's check command, so no check can run it); `resumed` `{held?}`, when the server started
+ * again and the run went on from where it was, `held` `true` when an action waited for the person's
+ * confirmation then: it never ran, its confirmation is gone, and the agent asks again if it still
+ * needs it; `retrying` (what its provider answered, or why no answer came, and when Salsa asks it
+ * again) `{status, tries, next_at, until}`, at each pause while the run is `retrying`: `status` the
+ * provider's (`429`, `529`…) or null when no answer came, `tries` how many it has had, `next_at`
+ * when it is asked again and `until` when Salsa stops asking (RFC 3339, UTC); `usage` `{tokens,
+ * budget, cached}`, after each answer of the model's: `tokens` what the run used so far, of its
+ * `budget`, and `cached` those of them its provider read from its prompt cache (a run caches its
+ * prompt, so that each turn reads the turns before it at a fraction of their price; the budget
+ * counts a cached token as any other. A turn reads nothing after a wait longer than its provider
+ * keeps the cache, or while the prompt is shorter than its provider caches: otherwise a `cached`
+ * that stops growing between a run's turns means the cache no longer works); `ended` (why it ended,
+ * or what the model said the task came to: its `task_done` summary) `{state}`, last.
  */
 export interface RunEvent {
   /** Its number, from 0, in order. */
@@ -3846,6 +4067,22 @@ export interface RunEvents {
 export interface RunDecision {
   /** `confirm` lets the held call run, once; `decline` refuses it. */
   readonly decision: "confirm" | "decline";
+}
+
+/** All that a held action does, for who decides it. */
+export interface RunConfirmation {
+  /** The confirmation's id. */
+  readonly approval: string;
+  /** As `Approval.status` says it: only a `pending` one can be decided. */
+  readonly status: "pending" | "confirmed" | "declined" | "used" | "stale" | "expired";
+  /**
+   * The action and its target, and on lines of their own what else it does, its texts whole; a
+   * character that a screen draws as nothing is written out (`[U+202e]`). The agent's words, which
+   * may hold a secret: show them as text, never as markup, to who decides alone.
+   */
+  readonly text: string;
+  /** When it expires undecided. */
+  readonly expires_at: string;
 }
 
 export interface RunDecided {
@@ -4004,6 +4241,17 @@ export interface Approval {
   readonly decided_at: string | null;
   /** A desktop act's screen; null for every other call. */
   readonly screen: ApprovalScreen | null;
+  /**
+   * For a call that writes, else null: what `shell.write` types, or the text `file.write` puts in
+   * the file. No policy reads it; the person who decides must see it. Untrusted text, which may
+   * hold a secret.
+   */
+  readonly writes: {
+    readonly bytes: number;
+    readonly text: string | null;
+    readonly replaces: string | null;
+    readonly every: boolean;
+  } | null;
   /** A desktop act's model safety checks, as the agent gave them; null without. */
   readonly safety_checks: ReadonlyArray<ApprovalSafetyCheck> | null;
   /**
@@ -4166,15 +4414,15 @@ export interface Waiting {
    */
   readonly sessions: ReadonlyArray<AgentSession> | null;
   /**
-   * Your runs, newest first: every one going, and the newest 50 that ended. Without `after` (or
-   * with a version this server didn't make), every one. With `after`, the runs that are new or
-   * changed since that version, and `run_ids` says where each goes; null when the runs and
-   * `ended_cursor` are as that version has them.
+   * Your runs, newest first: every one going, and the last 50 to end. Without `after` (or with a
+   * version this server didn't make), every one. With `after`, the runs that are new or changed
+   * since that version, and `run_ids` says where each goes; null when the runs and `ended_cursor`
+   * are as that version has them.
    */
   readonly runs: ReadonlyArray<Run> | null;
   /**
-   * When more of your runs ended than `runs` holds: `run_list`'s cursor (with `ended=true`) of the
-   * older ones. Null when the runs hold them all, or when `runs` is null.
+   * When more of your runs ended than `runs` holds: `run_list`'s cursor (with `ended=true`) of
+   * those that ended before them. Null when the runs hold them all, or when `runs` is null.
    */
   readonly ended_cursor: string | null;
   /**
@@ -4458,25 +4706,52 @@ export interface EmailGrant {
   readonly roles: ReadonlyArray<string>;
 }
 
-/** `skill_draft`'s body: a demonstration. */
+/**
+ * `skill_draft`'s body: what a person taught. It holds `steps` (with `target`), `about`, or both;
+ * `skill` comes with `about`, `run` or both, and `run` with `skill`.
+ */
 export interface SkillDraftRequest {
   /**
    * The provider whose model writes the draft: one you may use (`provider_list`). Left out or null:
    * your only one.
    */
   readonly provider?: string | null;
-  /** The target the task was done on: one you may use. It is the draft's one target. */
-  readonly target: string;
   /**
-   * What the person did, in order: 1 to 30 steps. A value marked as an input on two steps is the
+   * The target the task was done on: one you may use, and the draft's one target. Required with
+   * `steps`.
+   */
+  readonly target?: string | null;
+  /**
+   * What the person did, in order: 1 to 90 steps. A value marked as an input on two steps is the
    * same text on both.
    */
-  readonly steps: ReadonlyArray<DemonstrationStep>;
+  readonly steps?: ReadonlyArray<DemonstrationStep> | null;
   /**
    * A PNG image in base64 (standard alphabet, with padding) of at most 2 MiB (2,097,152 bytes): the
    * desktop's screen. The screen once the person was done.
    */
   readonly end?: string | null;
+  /**
+   * The person's own words, 1 to 4,000 characters with no NUL: what the task is for and what an
+   * agent should know; or, with `skill`, what to change in it.
+   */
+  readonly about?: string | null;
+  /**
+   * The skill to rewrite, as the person has it: a saved one, or a draft not saved yet, which may
+   * lack a name or a description.
+   */
+  readonly skill?: {
+    readonly name?: string;
+    readonly description?: string;
+    readonly instructions: string;
+    readonly inputs?: ReadonlyArray<string>;
+    readonly targets?: ReadonlyArray<string>;
+  } | null;
+  /**
+   * A run of yours that started from the skill (`Run.id`): the model reads its inputs and what
+   * happened in it, step by step, as `run_events` tells it.
+   */
+  readonly run?: string | null;
 }
 
 /**
@@ -4497,20 +4772,27 @@ export interface DemonstrationStep {
   readonly to_x?: number;
   /** The drag's end: pixels from the top, less than the height. */
   readonly to_y?: number;
-  /** `type`'s: the text typed, 1 to 1,000 characters with no NUL. */
+  /** `type`'s: the text typed, 1 to 1,000 characters with no NUL. Required, unless `secret`. */
   readonly text?: string;
   /**
    * `type`'s: the input the person marked the text as (`service`), which a run fills in; null or
    * left out: the text is part of the task.
    */
   readonly input?: string | null;
+  /**
+   * `type`'s: the text typed was a password, a code or another secret. It is sent without `text`
+   * and `input`. The screens are sent as they come: cover the value on them first, as the app does
+   * where it finds it.
+   */
+  readonly secret?: boolean | null;
   /** `key`'s: the keys pressed together, as xdotool names them (`Return`, `ctrl+l`, `alt+F4`). */
   readonly keys?: string;
   /**
    * A PNG image in base64 (standard alphabet, with padding) of at most 2 MiB (2,097,152 bytes): the
-   * desktop's screen.
+   * desktop's screen. Required but for `type` and `key`, which may leave it out when they go on
+   * from the step before.
    */
-  readonly screen: string;
+  readonly screen?: string | null;
 }
 
 /** `skill_draft`'s answer: the draft, or why there is none. */
@@ -4526,6 +4808,11 @@ export interface SkillDraft {
     readonly inputs: ReadonlyArray<string>;
     readonly targets: ReadonlyArray<string>;
   } | null;
+  /**
+   * What the model couldn't tell and would ask the person, in words for them: how they choose where
+   * they made a choice, say. Empty when nothing is left to ask, or with no draft.
+   */
+  readonly questions: ReadonlyArray<string>;
   /**
    * Why no draft came, in words for the person: the provider couldn't be reached or refused (its
    * status and error), or the model answered without a skill (its words). Null with a draft.
@@ -4602,6 +4889,27 @@ export interface SkillList {
   readonly items: ReadonlyArray<Skill>;
 }
 
+/** What a skill said before a change of it. Its roles aren't kept. */
+export interface SkillVersion {
+  /** Its version then. */
+  readonly version: number;
+  /** What it does, in a line. */
+  readonly description: string;
+  /** How to do it, in Markdown: what the model is told. */
+  readonly instructions: string;
+  /** The targets a run from it may use; none: any the person may. */
+  readonly targets: ReadonlyArray<string>;
+  /** Its inputs' names, which a run fills in. */
+  readonly inputs: ReadonlyArray<string>;
+  /** When it was written (RFC 3339, UTC). */
+  readonly written_at: string;
+}
+
+export interface SkillVersionList {
+  /** Its earlier versions, newest first. */
+  readonly items: ReadonlyArray<SkillVersion>;
+}
+
 /**
  * The skill a run was started from, as it started; or, for a run started with none, the one its
  * model picked last in a chat (its newest `skill` event's).
@@ -4613,6 +4921,13 @@ export interface RunSkill {
   readonly version: number;
   /** Its inputs, as the person filled them in (trimmed). */
   readonly inputs: Readonly<Record<string, unknown>>;
+  /**
+   * Once the run has ended: whether its person put it right, so that the skill could learn it
+   * (`skill_draft` with the run). They told its agent something unasked, or acted on its computer
+   * for more than a sign-in, a code, a captcha or an approval it asked for. A reply to its
+   * question, or a note on handing back what it asked for, isn't it. False while it goes on.
+   */
+  readonly corrected: boolean;
 }
 
 /**
@@ -5001,7 +5316,7 @@ export const FsWriteRequestSchema = {"$schema": "https://json-schema.org/draft/2
 export const ObserveRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:ObserveRequest", "type": "object", "description": "What to observe. Every member is optional; an empty body is `{}`.", "properties": {"region": {"type": ["object", "null"], "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its left edge, in `space`."}, "y": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its top edge, in `space`."}, "width": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its width, in `space`."}, "height": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its height, in `space`."}}, "required": ["x", "y", "width", "height"], "additionalProperties": false, "description": "Part of the screen, in `space`: it must lie within the space (`out_of_bounds` otherwise). Its image has its own pixels, which `act` never takes. Default: the whole screen."}, "space": {"enum": ["image", "screen", "norm1000", null], "description": "What `x`, `y`, `width` and `height` count: `image` (the default), the session's whole-screen image's pixels; `screen`, the desktop's pixels; `norm1000`, 0 to 999 on each axis."}, "if_changed_since": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991, "description": "A frame, as an earlier observation gave it: when the newest frame is that one, no image (`omitted: \"unchanged\"`)."}, "max_bytes": {"type": ["integer", "null"], "minimum": 16384, "maximum": 3145728, "description": "The most bytes of the image: a PNG over it comes as a JPEG, and an image over it as a JPEG too is left out (`omitted: \"max_bytes\"`): 16,384 to 3,145,728. Default 3,145,728."}, "draw_cursor": {"type": ["boolean", "null"], "description": "Draw the pointer's last position as a 12 x 19 arrow. Default false."}, "settle": {"type": ["object", "null"], "description": "Settle first (`until` `quiet` by default): what already animates holds it unless it is in `ignore` (`active_regions` show where). Default: no settle. Settled is the condition `until` names; the change detection is on 64 x 64 tiles of the decoded screen, and a Progressive tile that is still being refined holds `quiet`.", "properties": {"until": {"enum": ["change_then_quiet", "quiet", "change", null], "description": "`change_then_quiet`: a change, then `quiet_ms` without one (an act's default); `quiet`: `quiet_ms` without a change, and no Progressive tile refining (`observe`'s default); `change`: the first change."}, "min_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Wait at least this long after the last input (`observe`: after the call's checks): 0 to 10,000. Default 0."}, "quiet_ms": {"type": ["integer", "null"], "minimum": 50, "maximum": 5000, "description": "How long without a change is quiet: 50 to 5,000. Default 300."}, "timeout_ms": {"type": ["integer", "null"], "minimum": 100, "maximum": 25000, "description": "Take the screen anyway this long after the last input, with `settled: false`: 100 to 25,000, clamped to the call's wait cap less the act's own waits. Default 2,000. `min_ms` over `timeout_ms` is 400 `invalid_request`."}, "ignore": {"type": ["array", "null"], "maxItems": 16, "items": {"type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its left edge, in `space`."}, "y": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its top edge, in `space`."}, "width": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its width, in `space`."}, "height": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its height, in `space`."}}, "required": ["x", "y", "width", "height"], "additionalProperties": false, "description": "A rectangle in `space` whose changes don't count; it must lie within the space (`out_of_bounds` otherwise)."}, "description": "0 to 16 rectangles whose changes don't count, such as a clock or a video."}}, "additionalProperties": false}}, "additionalProperties": false} as const;
 
 /** ActRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const ActRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:ActRequest", "type": "object", "description": "An act: its actions, in order.", "properties": {"actions": {"type": "array", "minItems": 1, "maxItems": 32, "description": "Required. 1 to 32 actions, run in order; see the operation's description for what each `type` takes.", "items": {"type": "object", "properties": {"type": {"type": "string", "enum": ["move", "click", "down", "up", "drag", "scroll", "key", "key_down", "key_up", "type", "type_secret", "wait"], "description": "Required. What the action does. `type_secret` is MCP's alone: it types only once a person confirms it, which REST can't ask for, so it is 403 `policy_denied` here."}, "x": {"type": ["integer", "null"], "description": "With `y`: where, in `space`.", "minimum": 0, "maximum": 8191}, "y": {"type": ["integer", "null"], "description": "With `x`: where, in `space`.", "minimum": 0, "maximum": 8191}, "button": {"enum": ["left", "middle", "right", null], "description": "`click`, `down`, `up`, `drag`: the button. Default `left`."}, "count": {"type": ["integer", "null"], "description": "`click`: how many clicks, 1 to 3. Default 1.", "minimum": 1, "maximum": 3}, "path": {"type": ["array", "null"], "minItems": 2, "maxItems": 64, "description": "`drag`: 2 to 64 points, in `space`.", "items": {"type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required."}, "y": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required."}}, "required": ["x", "y"], "additionalProperties": false}}, "dwell_ms": {"type": ["integer", "null"], "description": "`drag`: the pause at each point, 0 to 1,000 ms. Default 50.", "minimum": 0, "maximum": 1000}, "dx": {"type": ["integer", "null"], "description": "`scroll`: wheel notches right (negative: left), -20 to 20. Default 0.", "minimum": -20, "maximum": 20}, "dy": {"type": ["integer", "null"], "description": "`scroll`: wheel notches down (negative: up), -20 to 20. Default 0.", "minimum": -20, "maximum": 20}, "keys": {"type": ["string", "null"], "description": "`key`: a chord, 1 to 8 key names joined by `+`.", "minLength": 1, "maxLength": 64}, "key": {"type": ["string", "null"], "description": "`key_down`, `key_up`: one key name.", "minLength": 1, "maxLength": 16}, "text": {"type": ["string", "null"], "description": "`type`: the text, 1 to 4,096 characters.", "minLength": 1, "maxLength": 4096}, "ms": {"type": ["integer", "null"], "description": "`wait`: how long, 0 to 10,000 ms.", "minimum": 0, "maximum": 10000}, "ref": {"type": ["string", "null"], "description": "`type_secret` (MCP's alone): a typeable vault secret's name, bound to the session's target."}, "region": {"type": ["object", "null"], "description": "`type_secret` (MCP's alone): the field, in `space`.", "properties": {"x": {"type": "integer", "description": "Required. Its left edge."}, "y": {"type": "integer", "description": "Required. Its top edge."}, "width": {"type": "integer", "description": "Required. Its width."}, "height": {"type": "integer", "description": "Required. Its height."}}, "required": ["x", "y", "width", "height"], "additionalProperties": false}}, "required": ["type"], "additionalProperties": false}}, "space": {"enum": ["image", "screen", "norm1000", null], "description": "What `x`, `y`, `width` and `height` count: `image` (the default), the session's whole-screen image's pixels; `screen`, the desktop's pixels; `norm1000`, 0 to 999 on each axis."}, "return": {"enum": ["screenshot", "crop", "none", null], "description": "What the act returns: `screenshot` (the default), the whole screen once it settles (`settle`); `crop`, half the screen's width and height around the pointer; `none`, no observation."}, "justification": {"type": ["string", "null"], "description": "Why, in a sentence: approvers see it, as untrusted text. At most 1,000 characters.", "maxLength": 1000}, "model_safety": {"type": ["array", "null"], "description": "A model's safety checks on this act (such as OpenAI's `pending_safety_checks`), 1 to 8: they hold it for a person's confirmation whatever the policy allows, which only MCP can ask for, so a REST act that carries them is 403 `policy_denied`.", "minItems": 1, "maxItems": 8, "items": {"type": "object", "description": "One of a model's safety checks, as it gave it.", "properties": {"id": {"type": "string", "description": "The check's id.", "minLength": 1, "maxLength": 128}, "code": {"type": "string", "description": "Optional: its code, such as `malicious_instructions`.", "minLength": 1, "maxLength": 64}, "message": {"type": "string", "description": "What it says; approvers see it, as untrusted text.", "minLength": 1, "maxLength": 1000}}, "required": ["id", "message"], "additionalProperties": false}}, "settle": {"type": ["object", "null"], "description": "How the returned screen settles (`until` `change_then_quiet` by default): animations running before the act don't hold it. With `return: none`, only `ignore` is used. Settled is the condition `until` names; the change detection is on 64 x 64 tiles of the decoded screen, and a Progressive tile that is still being refined holds `quiet`.", "properties": {"until": {"enum": ["change_then_quiet", "quiet", "change", null], "description": "`change_then_quiet`: a change, then `quiet_ms` without one (an act's default); `quiet`: `quiet_ms` without a change, and no Progressive tile refining (`observe`'s default); `change`: the first change."}, "min_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Wait at least this long after the last input (`observe`: after the call's checks): 0 to 10,000. Default 0."}, "quiet_ms": {"type": ["integer", "null"], "minimum": 50, "maximum": 5000, "description": "How long without a change is quiet: 50 to 5,000. Default 300."}, "timeout_ms": {"type": ["integer", "null"], "minimum": 100, "maximum": 25000, "description": "Take the screen anyway this long after the last input, with `settled: false`: 100 to 25,000, clamped to the call's wait cap less the act's own waits. Default 2,000. `min_ms` over `timeout_ms` is 400 `invalid_request`."}, "ignore": {"type": ["array", "null"], "maxItems": 16, "items": {"type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its left edge, in `space`."}, "y": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its top edge, in `space`."}, "width": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its width, in `space`."}, "height": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its height, in `space`."}}, "required": ["x", "y", "width", "height"], "additionalProperties": false, "description": "A rectangle in `space` whose changes don't count; it must lie within the space (`out_of_bounds` otherwise)."}, "description": "0 to 16 rectangles whose changes don't count, such as a clock or a video."}}, "additionalProperties": false}}, "required": ["actions"], "additionalProperties": false} as const;
+export const ActRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:ActRequest", "type": "object", "description": "An act: its actions, in order.", "properties": {"actions": {"type": "array", "minItems": 1, "maxItems": 32, "description": "Required. 1 to 32 actions, run in order; see the operation's description for what each `type` takes.", "items": {"type": "object", "properties": {"type": {"type": "string", "enum": ["move", "click", "down", "up", "drag", "scroll", "key", "key_down", "key_up", "type", "type_secret", "wait"], "description": "Required. What the action does. `type_secret` is MCP's alone: it types only once a person confirms it, which REST can't ask for, so it is 403 `policy_denied` here."}, "x": {"type": ["integer", "null"], "description": "With `y`: where, in `space`.", "minimum": 0, "maximum": 8191}, "y": {"type": ["integer", "null"], "description": "With `x`: where, in `space`.", "minimum": 0, "maximum": 8191}, "button": {"enum": ["left", "middle", "right", null], "description": "`click`, `down`, `up`, `drag`: the button. Default `left`."}, "count": {"type": ["integer", "null"], "description": "`click`: how many clicks, 1 to 3. Default 1.", "minimum": 1, "maximum": 3}, "path": {"type": ["array", "null"], "minItems": 2, "maxItems": 64, "description": "`drag`: 2 to 64 points, in `space`.", "items": {"type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required."}, "y": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required."}}, "required": ["x", "y"], "additionalProperties": false}}, "dwell_ms": {"type": ["integer", "null"], "description": "`drag`: the pause at each point, 0 to 1,000 ms. Default 50.", "minimum": 0, "maximum": 1000}, "dx": {"type": ["integer", "null"], "description": "`scroll`: wheel notches right (negative: left), -20 to 20. Default 0.", "minimum": -20, "maximum": 20}, "dy": {"type": ["integer", "null"], "description": "`scroll`: wheel notches down (negative: up), -20 to 20. Default 0.", "minimum": -20, "maximum": 20}, "keys": {"type": ["string", "null"], "description": "`key`: a chord, 1 to 8 key names joined by `+`.", "minLength": 1, "maxLength": 64}, "key": {"type": ["string", "null"], "description": "`key_down`, `key_up`: one key name. `key` takes it in place of `keys`, as a chord.", "minLength": 1, "maxLength": 16}, "text": {"type": ["string", "null"], "description": "`type`: the text, 1 to 4,096 characters.", "minLength": 1, "maxLength": 4096}, "ms": {"type": ["integer", "null"], "description": "`wait`: how long, 0 to 10,000 ms.", "minimum": 0, "maximum": 10000}, "ref": {"type": ["string", "null"], "description": "`type_secret` (MCP's alone): a typeable vault secret's name, bound to the session's target."}, "region": {"type": ["object", "null"], "description": "`type_secret` (MCP's alone): the field, in `space`.", "properties": {"x": {"type": "integer", "description": "Required. Its left edge."}, "y": {"type": "integer", "description": "Required. Its top edge."}, "width": {"type": "integer", "description": "Required. Its width."}, "height": {"type": "integer", "description": "Required. Its height."}}, "required": ["x", "y", "width", "height"], "additionalProperties": false}}, "required": ["type"], "additionalProperties": false}}, "space": {"enum": ["image", "screen", "norm1000", null], "description": "What `x`, `y`, `width` and `height` count: `image` (the default), the session's whole-screen image's pixels; `screen`, the desktop's pixels; `norm1000`, 0 to 999 on each axis."}, "return": {"enum": ["screenshot", "crop", "none", null], "description": "What the act returns: `screenshot` (the default), the whole screen once it settles (`settle`); `crop`, half the screen's width and height around the pointer; `none`, no observation."}, "justification": {"type": ["string", "null"], "description": "Why, in a sentence: approvers see it, as untrusted text. At most 1,000 characters.", "maxLength": 1000}, "model_safety": {"type": ["array", "null"], "description": "A model's safety checks on this act (such as OpenAI's `pending_safety_checks`), 1 to 8: they hold it for a person's confirmation whatever the policy allows, which only MCP can ask for, so a REST act that carries them is 403 `policy_denied`.", "minItems": 1, "maxItems": 8, "items": {"type": "object", "description": "One of a model's safety checks, as it gave it.", "properties": {"id": {"type": "string", "description": "The check's id.", "minLength": 1, "maxLength": 128}, "code": {"type": "string", "description": "Optional: its code, such as `malicious_instructions`.", "minLength": 1, "maxLength": 64}, "message": {"type": "string", "description": "What it says; approvers see it, as untrusted text.", "minLength": 1, "maxLength": 1000}}, "required": ["id", "message"], "additionalProperties": false}}, "settle": {"type": ["object", "null"], "description": "How the returned screen settles (`until` `change_then_quiet` by default): animations running before the act don't hold it. With `return: none`, only `ignore` is used. Settled is the condition `until` names; the change detection is on 64 x 64 tiles of the decoded screen, and a Progressive tile that is still being refined holds `quiet`.", "properties": {"until": {"enum": ["change_then_quiet", "quiet", "change", null], "description": "`change_then_quiet`: a change, then `quiet_ms` without one (an act's default); `quiet`: `quiet_ms` without a change, and no Progressive tile refining (`observe`'s default); `change`: the first change."}, "min_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Wait at least this long after the last input (`observe`: after the call's checks): 0 to 10,000. Default 0."}, "quiet_ms": {"type": ["integer", "null"], "minimum": 50, "maximum": 5000, "description": "How long without a change is quiet: 50 to 5,000. Default 300."}, "timeout_ms": {"type": ["integer", "null"], "minimum": 100, "maximum": 25000, "description": "Take the screen anyway this long after the last input, with `settled: false`: 100 to 25,000, clamped to the call's wait cap less the act's own waits. Default 2,000. `min_ms` over `timeout_ms` is 400 `invalid_request`."}, "ignore": {"type": ["array", "null"], "maxItems": 16, "items": {"type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its left edge, in `space`."}, "y": {"type": "integer", "minimum": 0, "maximum": 8191, "description": "Required. Its top edge, in `space`."}, "width": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its width, in `space`."}, "height": {"type": "integer", "minimum": 1, "maximum": 8192, "description": "Required. Its height, in `space`."}}, "required": ["x", "y", "width", "height"], "additionalProperties": false, "description": "A rectangle in `space` whose changes don't count; it must lie within the space (`out_of_bounds` otherwise)."}, "description": "0 to 16 rectangles whose changes don't count, such as a clock or a video."}}, "additionalProperties": false}}, "required": ["actions"], "additionalProperties": false} as const;
 
 /** WaitEventRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const WaitEventRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:WaitEventRequest", "type": "object", "additionalProperties": false, "description": "How long to wait. Every member is optional; an empty body is `{}`.", "properties": {"timeout_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 300000, "default": 10000, "description": "How long to wait for the lease to come back, in milliseconds: 0 to 300,000, capped at 25,000. Default 10,000."}}} as const;
@@ -5022,7 +5337,7 @@ export const EmbedFilesRequestSchema = {"$schema": "https://json-schema.org/draf
 export const EmbedPlaybackRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:EmbedPlaybackRequest", "type": "object", "additionalProperties": false, "required": ["recording"], "properties": {"recording": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The recording's id (`s-` and 24 lowercase hex digits), as `recording_list` lists it."}}} as const;
 
 /** EmbedTicketRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const EmbedTicketRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:EmbedTicketRequest", "description": "Exactly one of the three shapes, each with a `role` or not, and no other field: a ticket to open a target, to resume a slot of the principal's embed session after the page's connection dropped, or to watch a desktop session the principal's agent drives.", "oneOf": [{"title": "Open", "type": "object", "additionalProperties": false, "required": ["target", "user", "jwk"], "properties": {"target": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The target to open: one the principal may use (its roles, or its own sandbox targets)."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "description": "The embedder's user, for whom the page attaches: 1\u2013128 bytes of UTF-8 with no control character (U+0000\u2013U+001F, U+007F\u2013U+009F). The session's audit (`session.opened`'s `detail.user`) and its recording (the header's `user`, and `recording_list`'s `who`, \"NAME for USER\") keep it. Salsa doesn't log it."}, "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The embedder's user's role, one of the principal's own roles: the ticket then reaches only a target that has it. Absent, the ticket reaches what the principal may use."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, exactly as `/api/ticket` takes it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`): only a connection that proves this key's possession may use it.", "properties": {"kty": {"type": "string", "const": "EC"}, "crv": {"type": "string", "const": "P-256"}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}, {"title": "Resume", "type": "object", "additionalProperties": false, "required": ["resume", "viewer", "user", "jwk"], "properties": {"resume": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The session to resume: one this principal opened with an embed ticket for the same `user`, or a desktop session it may `view` (whose slot went with its connection: the resume joins it again as a new live view, checked as a view is, whatever `viewer` it names)."}, "viewer": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The slot to resume, as the page's session reported it (its viewer id)."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "description": "The embedder's user, for whom the page attaches: 1\u2013128 bytes of UTF-8 with no control character (U+0000\u2013U+001F, U+007F\u2013U+009F). The session's audit (`session.opened`'s `detail.user`) and its recording (the header's `user`, and `recording_list`'s `who`, \"NAME for USER\") keep it. Salsa doesn't log it."}, "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The embedder's user's role, one of the principal's own roles: the ticket then reaches only a target that has it. Absent, the ticket reaches what the principal may use."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, exactly as `/api/ticket` takes it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`): only a connection that proves this key's possession may use it.", "properties": {"kty": {"type": "string", "const": "EC"}, "crv": {"type": "string", "const": "P-256"}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}, {"title": "View", "type": "object", "additionalProperties": false, "required": ["view", "user", "jwk"], "properties": {"view": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The agent desktop session to watch, by its handle (`sh-\u2026`, a run's `session`): one the principal's agent drives, as one of its runs (`run_create`) or as the principal itself. The page's connection joins it as a live view: it sees the desktop and its lease (`Lease`), and its input is never the desktop's. Its slot goes with its connection: after a drop the page's resume joins it again as a new live view, with a new viewer id."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "description": "The embedder's user, for whom the page attaches: 1\u2013128 bytes of UTF-8 with no control character (U+0000\u2013U+001F, U+007F\u2013U+009F). The session's audit (`session.opened`'s `detail.user`) and its recording (the header's `user`, and `recording_list`'s `who`, \"NAME for USER\") keep it. Salsa doesn't log it."}, "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The embedder's user's role, one of the principal's own roles: the ticket then reaches only a target that has it. Absent, the ticket reaches what the principal may use."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, exactly as `/api/ticket` takes it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`): only a connection that proves this key's possession may use it.", "properties": {"kty": {"type": "string", "const": "EC"}, "crv": {"type": "string", "const": "P-256"}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}]} as const;
+export const EmbedTicketRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:EmbedTicketRequest", "description": "Exactly one of the three shapes, each with a `role` or not, a resume or a view with a `control` or not, and no other field: a ticket to open a target, to resume a slot of the principal's embed session after the page's connection dropped, or to watch a desktop session the principal's agent drives, with `control` to take it over.", "oneOf": [{"title": "Open", "type": "object", "additionalProperties": false, "required": ["target", "user", "jwk"], "properties": {"target": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The target to open: one the principal may use (its roles, or its own sandbox targets)."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "description": "The embedder's user, for whom the page attaches: 1\u2013128 bytes of UTF-8 with no control character (U+0000\u2013U+001F, U+007F\u2013U+009F). The session's audit (`session.opened`'s `detail.user`) and its recording (the header's `user`, and `recording_list`'s `who`, \"NAME for USER\") keep it. Salsa doesn't log it."}, "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The embedder's user's role, one of the principal's own roles: the ticket then reaches only a target that has it. Absent, the ticket reaches what the principal may use."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, exactly as `/api/ticket` takes it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`): only a connection that proves this key's possession may use it.", "properties": {"kty": {"type": "string", "const": "EC"}, "crv": {"type": "string", "const": "P-256"}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}, {"title": "Resume", "type": "object", "additionalProperties": false, "required": ["resume", "viewer", "user", "jwk"], "properties": {"resume": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The session to resume: one this principal opened with an embed ticket for the same `user`, or a desktop session it may `view` (whose slot went with its connection: the resume joins it again as a new live view, checked as a view is, whatever `viewer` it names; a view with `control` keeps its slot a while, as an open's does)."}, "viewer": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The slot to resume, as the page's session reported it (its viewer id)."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "description": "The embedder's user, for whom the page attaches: 1\u2013128 bytes of UTF-8 with no control character (U+0000\u2013U+001F, U+007F\u2013U+009F). The session's audit (`session.opened`'s `detail.user`) and its recording (the header's `user`, and `recording_list`'s `who`, \"NAME for USER\") keep it. Salsa doesn't log it."}, "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The embedder's user's role, one of the principal's own roles: the ticket then reaches only a target that has it. Absent, the ticket reaches what the principal may use."}, "control": {"type": "boolean", "description": "As the view's that this resumes: with it, the page has its slot back, and the session's control if it held it; without it, the page only watches again. It says nothing of a session an open made."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, exactly as `/api/ticket` takes it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`): only a connection that proves this key's possession may use it.", "properties": {"kty": {"type": "string", "const": "EC"}, "crv": {"type": "string", "const": "P-256"}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}, {"title": "View", "type": "object", "additionalProperties": false, "required": ["view", "user", "jwk"], "properties": {"view": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The agent desktop session to watch, by its handle (`sh-\u2026`, a run's `session`): one the principal's agent drives, as one of its runs (`run_create`) or as the principal itself. The page's connection joins it as a live view: it sees the desktop and its lease (`Lease`), and its input is never the desktop's. Its slot goes with its connection: after a drop the page's resume joins it again as a new live view, with a new viewer id."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$", "description": "The embedder's user, for whom the page attaches: 1\u2013128 bytes of UTF-8 with no control character (U+0000\u2013U+001F, U+007F\u2013U+009F). The session's audit (`session.opened`'s `detail.user`) and its recording (the header's `user`, and `recording_list`'s `who`, \"NAME for USER\") keep it. Salsa doesn't log it."}, "role": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The embedder's user's role, one of the principal's own roles: the ticket then reaches only a target that has it. Absent, the ticket reaches what the principal may use."}, "control": {"type": "boolean", "description": "Whether the page may take the session over, once this backend asks for it (`agent_session_lease`'s `take_over`, naming the page's viewer id). Only for the session of a run this principal started, else `forbidden`. False by default: the page only watches."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, exactly as `/api/ticket` takes it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`): only a connection that proves this key's possession may use it.", "properties": {"kty": {"type": "string", "const": "EC"}, "crv": {"type": "string", "const": "P-256"}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}}]} as const;
 
 /** Preferences as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const PreferencesSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:Preferences", "type": "object", "additionalProperties": false, "required": ["escape_chord", "keyboard_layout", "cmd_as_ctrl", "muted", "screen_reader", "recent_targets", "notify", "palette_key", "input_takes_over"], "description": "A person's preferences: the body `preferences_put` takes, every member given (the wire has no defaults), and `UserPreferences.preferences`. Each member's `default` is the server's, until the first write.", "properties": {"escape_chord": {"type": "string", "pattern": "^(?:Ctrl\\+Alt\\+(?:Shift\\+)?(?:Meta\\+)?|Ctrl\\+Shift\\+(?:Meta\\+)?|Ctrl\\+Meta\\+|Alt\\+Shift\\+(?:Meta\\+)?|Alt\\+Meta\\+|Shift\\+Meta\\+)(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Enter|Space|Backspace|Insert|Delete|Home|End|PageUp|PageDown|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash)$", "default": "Ctrl+Alt+Shift+Enter", "description": "The chord that takes the keyboard back from a session (and ends its own full screen): two or more of `Ctrl`, `Alt`, `Shift` and `Meta`, in that order, each followed by `+`, then one key by its `KeyboardEvent.code` (`KeyA`\u2013`KeyZ`, `Digit0`\u2013`Digit9`, `F1`\u2013`F12`, `Enter`, `Space`, the arrows, the punctuation keys, \u2026). A key event matches when its `code` is the key and each of Ctrl, Alt, Shift and Meta is held exactly when the chord names it. Tab and Escape are never a chord's key, so the keyboard is never trapped. Ctrl+Alt with a letter is AltGr on many keyboards: add Shift or Meta."}, "keyboard_layout": {"enum": ["auto", "translated", "us", "gb", "de", "fr", "es", "it", "se", "jp"], "default": "auto", "description": "The keyboard layout an rdp desktop opens with: `auto` detects the browser's layout (physical keys when it is one of the eight, else translated), `translated` sends characters whatever the layout, and `us`, `gb`, `de`, `fr`, `es`, `it`, `se` or `jp` send physical keys as that layout. Applies to desktops opened afterwards."}, "cmd_as_ctrl": {"enum": ["auto", "on", "off"], "default": "auto", "description": "Whether Cmd acts as Ctrl in a desktop: `auto` is on for an Apple platform and off elsewhere. Applies to open desktops at once."}, "muted": {"type": "boolean", "default": false, "description": "Whether new desktops start muted."}, "screen_reader": {"type": "boolean", "default": false, "description": "Whether new terminals start in screen-reader mode."}, "recent_targets": {"type": "boolean", "default": true, "description": "Whether the web application's home shows the targets the person opened last (`recent_target_list`)."}, "notify": {"type": "array", "uniqueItems": true, "items": {"enum": ["confirm", "reply", "request", "failed", "ended"]}, "default": ["confirm", "reply", "request", "failed", "ended"], "description": "The kinds of news of the person's agent runs that notify them, on each browser they turned notifications on in (`push_subscription_create`): `confirm`, a confirmation held for them; `reply`, the agent waits for their reply; `request`, the agent asks for a person; `failed`, a run ended unfinished (it failed, reached its budget, or its agent was killed); `ended`, a run ended (done, or stopped). Answered in that order, whatever the body's. A notification says the run's name (its task's first line), its target, what it needs and a link: never a held action's words, the agent's reason, a secret or a screenshot."}, "palette_key": {"type": "boolean", "default": true, "description": "Whether Ctrl+K (Cmd+K on an Apple platform) opens the web application's command palette, on every page but a session that has the keyboard. Off, the key is the browser's everywhere, and the navigation's Search button still opens the palette."}, "input_takes_over": {"type": "boolean", "default": true, "description": "Whether the person's own input wins over an agent's on an agent's desktop they watch in the web application and may take over: a pointer press or a key on the desktop takes it over at once, as `agent_session_lease`'s `take_over` does (the press or key itself isn't sent), and Escape twice within a second pauses it. Moving the pointer never does. Off, only the session's Take over and Pause buttons do."}}} as const;
@@ -5091,7 +5406,7 @@ export const AuthorizationDecisionSchema = {"$schema": "https://json-schema.org/
 export const ProviderWriteSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:ProviderWrite", "type": "object", "additionalProperties": false, "required": ["kind", "model", "base_url", "roles"], "description": "`admin_provider_put`'s body: `ProviderSettings` (`run_tokens` optional), and the key.", "properties": {"kind": {"type": "string", "enum": ["anthropic", "openai", "gemini"], "description": "The provider's API: `anthropic` (the Messages API), `openai` (the Responses API) or `gemini` (the Interactions API)."}, "model": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\s\\x00-\\x1f]+$", "description": "The model, such as `claude-opus-5-5`."}, "base_url": {"type": "string", "minLength": 1, "maxLength": 512, "description": "`https://HOST[:PORT][/PATH]`, or `http://` to a loopback host (127.0.0.1, ::1, localhost), with no query, fragment or user: the API's paths follow it, so that a gateway or a compatible endpoint works. Anthropic's is `https://api.anthropic.com`; OpenAI's `https://api.openai.com/v1`, with the version, as OpenAI's own tools take it; Gemini's `https://generativelanguage.googleapis.com`, without one, as Google's take it."}, "roles": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles whose users may run tasks on it, sorted. With --dev, the dev user may use every provider."}, "run_tokens": {"type": "integer", "minimum": 1000, "maximum": 100000000, "default": 2000000, "description": "A run's token budget: the input and output tokens the provider says each answer used, summed; a run that reaches it ends `budget`."}, "ca_certificates": {"type": ["string", "null"], "maxLength": 65536, "description": "CA certificates its connection trusts beside the web PKI's roots, in PEM, as `ProviderSettings` has them; empty, null or left out for none. A change of them needs `key` again, as a new base URL does."}, "key": {"type": "string", "minLength": 1, "maxLength": 1024, "writeOnly": true, "pattern": "^[^\\x00\\r\\n]+$", "description": "The provider's API key: 8\u20131,024 bytes of UTF-8, with no NUL, CR or LF. Required to set up a provider; with `If-Match`, a new key, or none to keep the key. Never answered, logged or audited."}}} as const;
 
 /** RunRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const RunRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:RunRequest", "type": "object", "additionalProperties": false, "description": "`run_create`'s body: a `task`, or a `skill` and its `inputs` (with words of yours too, if you like).", "properties": {"task": {"type": "string", "minLength": 0, "maxLength": 4000, "description": "What the agent should do, in your words: 1\u20134,000 characters, trimmed. Required unless you name a `skill`; with one, your words follow the skill's instructions, and may be empty."}, "target": {"type": "string", "description": "A target you may use: the run's one target."}, "targets": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string"}, "description": "Or 1 to 8 targets you may use, each once: the first is the run's `target`."}, "provider": {"type": "string", "description": "A provider you may use (`provider_list`); optional when you may use exactly one."}, "skill": {"type": "string", "description": "A skill you see (`skill_list`), to start the run from: the model is told its instructions, and its inputs as `inputs` fills them in. The run's targets must be among the skill's, when it names some."}, "inputs": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 1000}, "description": "With `skill`: each of its inputs, by name, 1\u20131,000 characters (trimmed, no NUL), and no other (`errors` names `/inputs/NAME`)."}}, "oneOf": [{"required": ["target"]}, {"required": ["targets"]}]} as const;
+export const RunRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:RunRequest", "type": "object", "additionalProperties": false, "description": "`run_create`'s body: a `task`, or a `skill` and its `inputs` (with words of yours too, if you like).", "properties": {"task": {"type": "string", "minLength": 0, "maxLength": 4000, "description": "What the agent should do, in your words: 1\u20134,000 characters, trimmed. Required unless you name a `skill`; with one, your words follow the skill's instructions, and may be empty."}, "target": {"type": "string", "description": "A target you may use: the run's one target."}, "targets": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string"}, "description": "Or 1 to 8 targets you may use, each once: the first is the run's `target`."}, "provider": {"type": "string", "description": "A provider you may use (`provider_list`); optional when you may use exactly one."}, "skill": {"type": "string", "description": "A skill you see (`skill_list`), to start the run from: the model is told its instructions, and its inputs as `inputs` fills them in. The run's targets must be among the skill's, when it names some."}, "inputs": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 1000}, "description": "With `skill`: each of its inputs, by name, 1\u20131,000 characters (trimmed, no NUL), and no other (`errors` names `/inputs/NAME`)."}, "start_key": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "A key of your own for this start: sent again with the same body, it is answered with the run it began (200), and starts no other."}}, "oneOf": [{"required": ["target"]}, {"required": ["targets"]}]} as const;
 
 /** RunDecision as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const RunDecisionSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:RunDecision", "type": "object", "additionalProperties": false, "required": ["decision"], "properties": {"decision": {"type": "string", "enum": ["confirm", "decline"], "description": "`confirm` lets the held call run, once; `decline` refuses it."}}} as const;
@@ -5112,7 +5427,7 @@ export const NewInvitationSchema = {"$schema": "https://json-schema.org/draft/20
 export const EmailGrantSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:EmailGrant", "type": "object", "additionalProperties": false, "required": ["email", "roles"], "description": "Roles and the email they are granted to: the request of `admin_email_grant` (one role at least), and its answer (every role the email holds).", "properties": {"email": {"type": "string", "minLength": 3, "maxLength": 254, "description": "The email: 3\u2013254 bytes with exactly one `@`, lowercased."}, "roles": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "maxLength": 63}, "description": "Role names, each once: 1\u201364 in a request; answered sorted."}}} as const;
 
 /** SkillDraftRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const SkillDraftRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:SkillDraftRequest", "type": "object", "additionalProperties": false, "required": ["target", "steps"], "description": "`skill_draft`'s body: a demonstration.", "properties": {"provider": {"type": ["string", "null"], "description": "The provider whose model writes the draft: one you may use (`provider_list`). Left out or null: your only one."}, "target": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The target the task was done on: one you may use. It is the draft's one target."}, "steps": {"type": "array", "minItems": 1, "maxItems": 30, "items": {"$ref": "#/$defs/DemonstrationStep"}, "description": "What the person did, in order: 1 to 30 steps. A value marked as an input on two steps is the same text on both."}, "end": {"type": ["string", "null"], "description": "A PNG image in base64 (standard alphabet, with padding) of at most 2 MiB (2,097,152 bytes): the desktop's screen. The screen once the person was done."}}, "$defs": {"DemonstrationStep": {"type": "object", "additionalProperties": false, "required": ["action", "screen"], "description": "A step of a demonstration: what the person did, and the screen they did it on, before it. `x` and `y` (and a drag's `to_x` and `to_y`) are desktop pixels on that screen, from its top left.", "properties": {"action": {"type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "key"], "description": "A left click, a double click or a right click at (`x`, `y`); a drag with the left button from (`x`, `y`) to (`to_x`, `to_y`); `text` typed; or `keys` pressed."}, "x": {"type": "integer", "minimum": 0, "description": "The click's or the drag's start: pixels from the screen's left edge, less than its width."}, "y": {"type": "integer", "minimum": 0, "description": "The click's or the drag's start: pixels from the screen's top edge, less than its height."}, "to_x": {"type": "integer", "minimum": 0, "description": "The drag's end: pixels from the left, less than the width."}, "to_y": {"type": "integer", "minimum": 0, "description": "The drag's end: pixels from the top, less than the height."}, "text": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "`type`'s: the text typed, 1 to 1,000 characters with no NUL."}, "input": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "`type`'s: the input the person marked the text as (`service`), which a run fills in; null or left out: the text is part of the task."}, "keys": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[!-~]+$", "description": "`key`'s: the keys pressed together, as xdotool names them (`Return`, `ctrl+l`, `alt+F4`)."}, "screen": {"type": "string", "description": "A PNG image in base64 (standard alphabet, with padding) of at most 2 MiB (2,097,152 bytes): the desktop's screen."}}}}} as const;
+export const SkillDraftRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:SkillDraftRequest", "type": "object", "additionalProperties": false, "description": "`skill_draft`'s body: what a person taught. It holds `steps` (with `target`), `about`, or both; `skill` comes with `about`, `run` or both, and `run` with `skill`.", "properties": {"provider": {"type": ["string", "null"], "description": "The provider whose model writes the draft: one you may use (`provider_list`). Left out or null: your only one."}, "target": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The target the task was done on: one you may use, and the draft's one target. Required with `steps`."}, "steps": {"type": ["array", "null"], "minItems": 1, "maxItems": 90, "items": {"$ref": "#/$defs/DemonstrationStep"}, "description": "What the person did, in order: 1 to 90 steps. A value marked as an input on two steps is the same text on both."}, "end": {"type": ["string", "null"], "description": "A PNG image in base64 (standard alphabet, with padding) of at most 2 MiB (2,097,152 bytes): the desktop's screen. The screen once the person was done."}, "about": {"type": ["string", "null"], "minLength": 1, "maxLength": 4000, "description": "The person's own words, 1 to 4,000 characters with no NUL: what the task is for and what an agent should know; or, with `skill`, what to change in it."}, "skill": {"type": ["object", "null"], "additionalProperties": false, "required": ["instructions"], "description": "The skill to rewrite, as the person has it: a saved one, or a draft not saved yet, which may lack a name or a description.", "properties": {"name": {"type": "string", "maxLength": 280, "description": "Its name, which the draft keeps when it is one (`^[a-z0-9][a-z0-9-]{0,62}$`)."}, "description": {"type": "string", "maxLength": 280, "description": "What it does, in one line."}, "instructions": {"type": "string", "minLength": 1, "maxLength": 20000, "description": "How to do it, in Markdown."}, "inputs": {"type": "array", "maxItems": 16, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}, "description": "Its inputs' names."}, "targets": {"type": "array", "maxItems": 8, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The targets it names, which the draft keeps."}}}, "run": {"type": ["string", "null"], "maxLength": 64, "description": "A run of yours that started from the skill (`Run.id`): the model reads its inputs and what happened in it, step by step, as `run_events` tells it."}}, "$defs": {"DemonstrationStep": {"type": "object", "additionalProperties": false, "required": ["action"], "description": "A step of a demonstration: what the person did, and the screen they did it on, before it. `x` and `y` (and a drag's `to_x` and `to_y`) are desktop pixels on that screen, from its top left.", "properties": {"action": {"type": "string", "enum": ["click", "double_click", "right_click", "drag", "type", "key"], "description": "A left click, a double click or a right click at (`x`, `y`); a drag with the left button from (`x`, `y`) to (`to_x`, `to_y`); `text` typed; or `keys` pressed."}, "x": {"type": "integer", "minimum": 0, "description": "The click's or the drag's start: pixels from the screen's left edge, less than its width."}, "y": {"type": "integer", "minimum": 0, "description": "The click's or the drag's start: pixels from the screen's top edge, less than its height."}, "to_x": {"type": "integer", "minimum": 0, "description": "The drag's end: pixels from the left, less than the width."}, "to_y": {"type": "integer", "minimum": 0, "description": "The drag's end: pixels from the top, less than the height."}, "text": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "`type`'s: the text typed, 1 to 1,000 characters with no NUL. Required, unless `secret`."}, "input": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "`type`'s: the input the person marked the text as (`service`), which a run fills in; null or left out: the text is part of the task."}, "secret": {"type": ["boolean", "null"], "description": "`type`'s: the text typed was a password, a code or another secret. It is sent without `text` and `input`. The screens are sent as they come: cover the value on them first, as the app does where it finds it."}, "keys": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[!-~]+$", "description": "`key`'s: the keys pressed together, as xdotool names them (`Return`, `ctrl+l`, `alt+F4`)."}, "screen": {"type": ["string", "null"], "description": "A PNG image in base64 (standard alphabet, with padding) of at most 2 MiB (2,097,152 bytes): the desktop's screen. Required but for `type` and `key`, which may leave it out when they go on from the step before."}}}}} as const;
 
 /** SkillWrite as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const SkillWriteSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:SkillWrite", "type": "object", "additionalProperties": false, "required": ["description", "instructions"], "description": "`skill_put`'s body.", "properties": {"description": {"type": "string", "minLength": 1, "maxLength": 280, "description": "What it does, in a line: 1\u2013280 characters, trimmed, with no newline or other control character. A run started from it with no task of yours has this as its `task`."}, "instructions": {"type": "string", "minLength": 1, "maxLength": 20000, "description": "How to do it, in Markdown: 1\u201320,000 characters, trimmed, with no NUL. The model is told them, with the inputs as the person filled them in, when a run starts from the skill."}, "targets": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The targets a run from it may use, in your order, each once (at most 8); none or left out: any you may use. One the skill didn't name before must be a target you may use (for an admin: one that exists): any other is 400 at `/targets/N`, so that a mistyped name isn't saved. A run's targets must be among them."}, "inputs": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}, "description": "Its inputs' names (`change_id`, `service`), in your order, each once (at most 16): a run from it fills in each."}, "roles": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles it is shared with: whoever holds one sees it and runs from it. An admin's to set; left out, they stay as they are (none for a new skill)."}}} as const;
@@ -5217,6 +5532,7 @@ export const OPERATIONS = {
   admin_principal_get: { method: "GET", path: "/admin/principals/{name}", security: ["dpop", "session"] },
   admin_principal_put: { method: "PUT", path: "/admin/principals/{name}", security: ["dpop", "session"] },
   admin_principal_delete: { method: "DELETE", path: "/admin/principals/{name}", security: ["dpop", "session"] },
+  admin_principal_needs: { method: "GET", path: "/admin/principals/{name}/needs", security: ["dpop", "session"] },
   admin_policy_get: { method: "GET", path: "/admin/policy", security: ["dpop", "session"] },
   admin_policy_put: { method: "PUT", path: "/admin/policy", security: ["dpop", "session"] },
   admin_policy_check: { method: "POST", path: "/admin/policy/check", security: ["dpop", "session"] },
@@ -5243,15 +5559,18 @@ export const OPERATIONS = {
   admin_provider_list: { method: "GET", path: "/admin/providers", security: ["dpop", "session"] },
   admin_provider_put: { method: "PUT", path: "/admin/providers/{name}", security: ["dpop", "session"] },
   admin_provider_delete: { method: "DELETE", path: "/admin/providers/{name}", security: ["dpop", "session"] },
+  admin_provider_test: { method: "POST", path: "/admin/providers/{name}/test", security: ["dpop", "session"] },
   provider_list: { method: "GET", path: "/providers", security: ["dpop", "session"] },
   speech_transcribe: { method: "POST", path: "/speech/transcriptions", security: ["dpop", "session"] },
   run_list: { method: "GET", path: "/runs", security: ["dpop", "session"] },
   run_create: { method: "POST", path: "/runs", security: ["dpop", "session"] },
   run_events: { method: "GET", path: "/runs/{id}/events", security: ["dpop", "session"] },
   run_stop: { method: "POST", path: "/runs/{id}/stop", security: ["dpop", "session"] },
+  run_confirmation: { method: "GET", path: "/runs/{id}/confirmations/{approval}", security: ["dpop", "session"] },
   run_decide: { method: "POST", path: "/runs/{id}/confirmations/{approval}", security: ["dpop", "session"] },
   run_message: { method: "POST", path: "/runs/{id}/messages", security: ["dpop", "session"] },
   run_wake: { method: "POST", path: "/runs/{id}/wake", security: ["dpop", "session"] },
+  run_ask_again: { method: "POST", path: "/runs/{id}/ask-again", security: ["dpop", "session"] },
   run_done: { method: "POST", path: "/runs/{id}/done", security: ["dpop", "session"] },
   approval_list: { method: "GET", path: "/me/approvals", security: ["session"] },
   approval_get: { method: "GET", path: "/me/approvals/{id}", security: ["session"] },
@@ -5269,6 +5588,7 @@ export const OPERATIONS = {
   skill_get: { method: "GET", path: "/skills/{name}", security: ["dpop", "session"] },
   skill_put: { method: "PUT", path: "/skills/{name}", security: ["dpop", "session"] },
   skill_delete: { method: "DELETE", path: "/skills/{name}", security: ["dpop", "session"] },
+  skill_versions: { method: "GET", path: "/skills/{name}/versions", security: ["dpop", "session"] },
   push_subscription_list: { method: "GET", path: "/me/push-subscriptions", security: ["session"] },
   push_subscription_create: { method: "POST", path: "/me/push-subscriptions", security: ["session"] },
   push_subscription_delete: { method: "DELETE", path: "/me/push-subscriptions/{id}", security: ["session"] },
@@ -5690,6 +6010,14 @@ export type AdminPrincipalListQuery = {
   readonly cursor?: string;
 };
 
+/** admin_principal_needs's query parameters. */
+export type AdminPrincipalNeedsQuery = {
+  /** The target it is to work on, by its name. */
+  readonly target: string;
+  /** The LLM provider its tasks are to name. Without it, any it may use will do. */
+  readonly provider?: string;
+};
+
 /** admin_kill_list's query parameters. */
 export type AdminKillListQuery = {
   /** The most items a page holds: 1–200, 50 by default. */
@@ -5732,7 +6060,10 @@ export type ConnectorTokenListQuery = {
 
 /** run_list's query parameters. */
 export type RunListQuery = {
-  /** `true`: only the runs that ended; `false`: only those going. Both without it. */
+  /**
+   * `true`: only the runs that ended, the last to end first; `false`: only those going. Both
+   * without it.
+   */
   readonly ended?: boolean;
   /** The most runs a page holds: 1–200, 50 by default. */
   readonly limit?: number;
@@ -6880,6 +7211,21 @@ export class Api {
     }) as Promise<void>;
   }
 
+  /** What a service principal still needs */
+  adminPrincipalNeeds(
+    name: string,
+    query: AdminPrincipalNeedsQuery,
+    options?: CallOptions,
+  ): Promise<AdminPrincipalNeeds> {
+    return this.#transport.call({
+      operation: "admin_principal_needs",
+      method: "GET",
+      path: `/admin/principals/${encodeURIComponent(name)}/needs`,
+      query,
+      signal: options?.signal,
+    }) as Promise<AdminPrincipalNeeds>;
+  }
+
   /** The per-action policy in force */
   adminPolicyGet(options?: CallOptions): Promise<AdminPolicy> {
     return this.#transport.call({
@@ -7216,6 +7562,16 @@ export class Api {
     }) as Promise<void>;
   }
 
+  /** Test an LLM provider */
+  adminProviderTest(name: string, options?: CallOptions): Promise<ProviderTest> {
+    return this.#transport.call({
+      operation: "admin_provider_test",
+      method: "POST",
+      path: `/admin/providers/${encodeURIComponent(name)}/test`,
+      signal: options?.signal,
+    }) as Promise<ProviderTest>;
+  }
+
   /** The LLM providers you may run tasks on */
   providerList(options?: CallOptions): Promise<ProviderList> {
     return this.#transport.call({
@@ -7281,6 +7637,16 @@ export class Api {
     }) as Promise<Run>;
   }
 
+  /** All that a held action does, for who decides it */
+  runConfirmation(id: string, approval: string, options?: CallOptions): Promise<RunConfirmation> {
+    return this.#transport.call({
+      operation: "run_confirmation",
+      method: "GET",
+      path: `/runs/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(approval)}`,
+      signal: options?.signal,
+    }) as Promise<RunConfirmation>;
+  }
+
   /** Confirm or decline what a run waits for */
   runDecide(
     id: string,
@@ -7314,6 +7680,16 @@ export class Api {
       operation: "run_wake",
       method: "POST",
       path: `/runs/${encodeURIComponent(id)}/wake`,
+      signal: options?.signal,
+    }) as Promise<Run>;
+  }
+
+  /** Ask again for an action nobody confirmed in time */
+  runAskAgain(id: string, options?: CallOptions): Promise<Run> {
+    return this.#transport.call({
+      operation: "run_ask_again",
+      method: "POST",
+      path: `/runs/${encodeURIComponent(id)}/ask-again`,
       signal: options?.signal,
     }) as Promise<Run>;
   }
@@ -7468,7 +7844,7 @@ export class Api {
     }) as Promise<SkillList>;
   }
 
-  /** Draft a skill from a demonstration */
+  /** Draft a skill from what a person taught */
   skillDraft(body: SkillDraftRequest, options?: CallOptions): Promise<SkillDraft> {
     return this.#transport.call({
       operation: "skill_draft",
@@ -7519,6 +7895,16 @@ export class Api {
       headers: { "If-Match": headers.ifMatch },
       signal: options?.signal,
     }) as Promise<void>;
+  }
+
+  /** A skill's earlier versions */
+  skillVersions(name: string, options?: CallOptions): Promise<SkillVersionList> {
+    return this.#transport.call({
+      operation: "skill_versions",
+      method: "GET",
+      path: `/skills/${encodeURIComponent(name)}/versions`,
+      signal: options?.signal,
+    }) as Promise<SkillVersionList>;
   }
 
   /** Your browsers that notifications reach */

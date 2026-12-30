@@ -1,4 +1,4 @@
-// The chunks' exports named as their own bindings (export-names.ts).
+// The chunks' exports named as their own bindings, and given by position (export-names.ts).
 
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 import type { Plugin } from 'vite';
 
-import { type BuiltFile, type ChunkCode, localExportNames, renamedByContent, withLocalExportNames } from './export-names.ts';
+import { type BuiltFile, type ChunkCode, localExportNames, renamedByContent, withExportsByPosition, withLocalExportNames } from './export-names.ts';
 
 function chunk(fileName: string, code: string, imports: string[] = [], dynamicImports: string[] = []): ChunkCode {
   const exports = [...(/export\{([^}]*)\}/.exec(code)?.[1] ?? '').matchAll(/(?:\w+ as )?([\w$]+)(?:,|$)/g)].map((m) => m[1]!);
@@ -105,6 +105,56 @@ test('a chunk the renaming changed is named anew, and so is each chunk and page 
   );
 });
 
+test("a chunk's exports go to its importers by position: those both take first, then the fewer taken alone", async () => {
+  const ds = chunk('assets/ds-1.js', 'const gs=1,zn=s=>s+`!`,pv=2,vw=3;function q(){return 4}export{gs,zn,q,pv,vw};');
+  // The person's views take four, one of them alone; the admin's three, one alone.
+  const person = chunk('assets/person-2.js', 'import{gs as e,zn as t,q as n,pv as r}from"./ds-1.js";export const out=[e,t(`a`),n(),r];', ['assets/ds-1.js']);
+  const views = chunk('assets/views-3.js', 'import{zn as e,gs as t,vw as n}from"./ds-1.js";export const out=[e(`b`),t,n];', ['assets/ds-1.js']);
+  const all = [ds, person, views];
+  const before = [await run(all, 'assets/person-2.js'), await run(all, 'assets/views-3.js')];
+  assert.deepEqual(withExportsByPosition(all), ['assets/ds-1.js', 'assets/person-2.js', 'assets/views-3.js']);
+  assert.equal(ds.code, 'const gs=1,zn=s=>s+`!`,pv=2,vw=3;function q(){return 4}export const $a=[gs,zn,vw,q,pv];');
+  assert.deepEqual(ds.exports, ['$a']);
+  assert.equal(person.code, 'import{$a}from"./ds-1.js";const[e,t,,n,r]=$a;export const out=[e,t(`a`),n(),r];');
+  assert.equal(views.code, 'import{$a}from"./ds-1.js";const[t,e,n]=$a;export const out=[e(`b`),t,n];');
+  assert.deepEqual([await run(all, 'assets/person-2.js'), await run(all, 'assets/views-3.js')], before);
+});
+
+test('a binding that is assigned stays an export by name, and the names of the lists are no names of the chunks', async () => {
+  // `n` counts up as `more` is called: a list would hold what it was when the chunk had run.
+  const ds = chunk('assets/ds-1.js', 'let n=0,$a=7;const more=()=>++n,six=6,ten=10,two=2;export{n,more,six,ten,two,$a};');
+  const view = chunk('assets/view-2.js', 'import{n as e,more as t,six as r,ten as i,two as a,$a as o}from"./ds-1.js";const $b=[e,t(),e,r+i+a+o];export{$b as out};', ['assets/ds-1.js']);
+  const before = await run([ds, view], 'assets/view-2.js');
+  assert.deepEqual(before, [0, 1, 1, 25]);
+  assert.deepEqual(withExportsByPosition([ds, view]), ['assets/ds-1.js', 'assets/view-2.js']);
+  assert.equal(ds.code, 'let n=0,$a=7;const more=()=>++n,six=6,ten=10,two=2;export{n};export const $b=[more,six,ten,two,$a];');
+  assert.deepEqual(ds.exports, ['n', '$b']);
+  assert.equal(view.code, 'import{$b as $c,n as e}from"./ds-1.js";const[t,r,i,a,o]=$c;const $b=[e,t(),e,r+i+a+o];export{$b as out};');
+  assert.deepEqual(await run([ds, view], 'assets/view-2.js'), before);
+});
+
+test('a chunk is left as it was when an importer would be no shorter, loads it in a cycle, or reads it as a module', () => {
+  const left = (chunks: ChunkCode[]) => {
+    const before = chunks.map((c) => c.code);
+    assert.deepEqual(withExportsByPosition(chunks), []);
+    assert.deepEqual(chunks.map((c) => c.code), before);
+  };
+  const ds = () => chunk('assets/ds-1.js', 'const a=1,b=2,c=3,d=4;export{a,b,c,d};');
+  const all = () => chunk('assets/all-2.js', 'import{a as e,b as t,c as n,d as r}from"./ds-1.js";export const out=e+t+n+r;', ['assets/ds-1.js']);
+  // The iframe page takes one of four: `import{$a}…;const[,,,e]=$a;` is longer than its import.
+  left([ds(), all(), chunk('assets/frame-3.js', 'import{d as e}from"./ds-1.js";export const out=e;', ['assets/ds-1.js'])]);
+  // The exporter imports its importer (through another chunk): the importer may run first.
+  const cyclic = chunk('assets/ds-1.js', 'import"./mid-4.js";const a=1,b=2,c=3,d=4;export{a,b,c,d};', ['assets/mid-4.js']);
+  left([cyclic, all(), chunk('assets/mid-4.js', 'import"./all-2.js";', ['assets/all-2.js'])]);
+  // Loaded with import(), its exports are its module's properties.
+  left([ds(), all(), chunk('assets/shell-5.js', 'import("./ds-1.js").then(m=>m.a);', [], ['assets/ds-1.js'])]);
+  // More than a list of names.
+  left([chunk('assets/ds-1.js', 'const a=1,b=2,c=3,d=4;export{a,b,c,d};export*from"./z.js";'), all()]);
+  left([ds(), chunk('assets/all-2.js', 'import*as m from"./ds-1.js";export const out=m.a+m.b+m.c+m.d;', ['assets/ds-1.js'])]);
+  // Every binding assigned somewhere: nothing to list.
+  left([chunk('assets/ds-1.js', 'let a=1,b=2,c=3,d=4;a=b=c=d=0;export{a,b,c,d};'), all()]);
+});
+
 test('two builds name a chunk alike only when its bytes are alike', () => {
   // The bundler named both builds' chunks alike (their code before the renaming was), and the
   // renaming made one of them differently (another rule, another chunk loaded with import()).
@@ -161,6 +211,27 @@ test("the plugin's build names no file as the build without it names other bytes
     const out = (globalThis as unknown as { out: { main: string; lazy: () => Promise<string> } }).out;
     assert.equal(out.main, 'hello main42');
     assert.equal(await out.lazy(), 'hello view');
+    // A second page that takes four of a shared chunk's exports gets them by position, and runs.
+    writeFileSync(path.join(dir, 'lib.js'), 'export const one = () => 1;\nexport const two = () => 2;\nexport const three = () => 3;\nexport const four = () => 4;\n');
+    writeFileSync(path.join(dir, 'a.js'), "import { one, two, three, four } from './lib.js';\nglobalThis.sums = [...(globalThis.sums ?? []), one() + two() + three() + four()];\n");
+    writeFileSync(path.join(dir, 'b.js'), "import { four, three, two, one } from './lib.js';\nglobalThis.sums = [...(globalThis.sums ?? []), one() * two() * three() * four()];\n");
+    const pages = async (plugins: Plugin[], outDir: string) => {
+      await build({
+        root: dir,
+        configFile: false,
+        logLevel: 'silent',
+        plugins,
+        build: { outDir, emptyOutDir: true, modulePreload: false, minify: true, rolldownOptions: { input: { a: path.join(dir, 'a.js'), b: path.join(dir, 'b.js') } } },
+      });
+      return new Map(readdirSync(path.join(outDir, 'assets')).map((f) => [f, readFileSync(path.join(outDir, 'assets', f), 'utf8')] as const));
+    };
+    const [named, listed] = [await pages([], path.join(dir, 'named')), await pages([localExportNames()], path.join(dir, 'listed'))];
+    const of = (files: Map<string, string>, page: string) => [...files].find(([n]) => n.startsWith(`${page}-`))!;
+    assert.match(of(listed, 'a')[1], /^import\{[\w$]+\}from"\.\/[^"]+";const\[[\w$,]+\]=/, 'the page takes the list apart');
+    for (const [name, code] of listed) assert.ok(!named.has(name) || named.get(name) === code, `${name} stands for two contents`);
+    await import(pathToFileURL(path.join(dir, 'listed', 'assets', of(listed, 'a')[0])).href);
+    await import(pathToFileURL(path.join(dir, 'listed', 'assets', of(listed, 'b')[0])).href);
+    assert.deepEqual((globalThis as unknown as { sums: number[] }).sums, [10, 24]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

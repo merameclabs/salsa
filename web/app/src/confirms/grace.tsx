@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from '../ds/button.tsx';
 import { useFocusKept } from '../ds/focus-kept.ts';
 import { t } from '../messages/index.ts';
-import { decideListed } from './decide.ts';
+import { decideListed, useAnswers } from './decide.ts';
 import { graceLabel, graceLeft, graceText } from './model.ts';
 
 /** How often a countdown reads the clock. */
@@ -63,8 +63,8 @@ export function GraceButtons({ approval: a, busy = false, onDecide, task = null 
 export interface GraceBarProps {
   /** The grace holds that wait on the session (`gracesOf`). */
   readonly graces: readonly Approval[];
-  /** Says how a Stop or a Go now went (null: the sign-in ended). */
-  readonly onSaid: (text: string | null) => void;
+  /** Says how a Stop or a Go now went ('' as it is sent). */
+  readonly onSaid: (text: string) => void;
   /** Where the focus goes when the last hold goes with it (stopped, let go, run out). */
   readonly fallback: () => HTMLElement | null;
 }
@@ -74,16 +74,10 @@ export interface GraceBarProps {
  * now, its grace run out) gives it to the next one's Stop, else to `fallback`, never to the page's
  * body: the bar's box stays, empty, so that the focus can be followed out of it. */
 export function GraceBar({ graces, onSaid, fallback }: GraceBarProps) {
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, answer] = useAnswers(onSaid);
   const box = useRef<HTMLDivElement>(null);
   useFocusKept({ root: () => box.current, item: '.grace-item', control: '[data-testid="app-confirm-no"]', fallback }, [graces]);
-  const onDecide = (a: Approval, decision: 'confirm' | 'decline') => {
-    setBusy(a.id);
-    decideListed(a, decision, (said) => {
-      setBusy(null);
-      onSaid(said);
-    });
-  };
+  const onDecide = (a: Approval, decision: 'confirm' | 'decline') => answer(a.id, (said) => decideListed(a, decision, said));
   return (
     <div class="grace-bars" ref={box}>
       {graces.length > 0 && (

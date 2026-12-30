@@ -11,8 +11,10 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discover  # noqa: E402
@@ -247,7 +249,13 @@ class Tiers(unittest.TestCase):
         gate = (discover.ROOT / "checks/00-walking-skeleton/gate.sh").read_text()
         release = re.search(r"\ncheck build\.release .*", gate).group(0)
         perf = re.search(r"\ncheck build\.perf .*", gate).group(0)
-        self.assertIn("release_args=(--config 'profile.release.package.salsa-edge.codegen-units=256')", gate)
+        # Every crate that ships in one unit is split there, and no other.
+        profile = tomllib.loads((discover.ROOT / "Cargo.toml").read_text())["profile"]["release"]["package"]
+        one_unit = {name for name, p in profile.items() if p.get("codegen-units") == 1}
+        self.assertIn("salsa-edge", one_unit)
+        loop = re.search(r"\n  for crate in ([^;]+); do\n    release_args\+=\(--config "
+                         r'"profile\.release\.package\.\$crate\.codegen-units=256"\)\n  done\n', gate)
+        self.assertEqual(set(loop.group(1).split()), one_unit)
         self.assertIn('"${release_args[@]}"', release)
         self.assertNotIn("release_args", perf)
         self.assertIn('env "${release_env[@]}" cargo build --release --locked -p salsa', perf)
@@ -943,12 +951,12 @@ class TheMap(unittest.TestCase):
             if (discover.ROOT / path).exists():
                 self.assertTrue(set(self.areas_of(path)) - whole, path)
         self.assertEqual(set(self.areas_of("tools/checks/a-new-file.py")), whole)
-        new = discover.ROOT / "tools/checks/a-new-file.py"
-        new.write_text("")
-        try:
+        # Shown to the linter, never written: `map.lint` may be reading the same tree right now.
+        name = "tools/checks/a-new-file.py"
+        tracked, exists = discover.tracked, Path.exists
+        with mock.patch.object(discover, "tracked", lambda *paths: tracked(*paths) + [name]), \
+                mock.patch.object(Path, "exists", lambda path, **kw: path == discover.ROOT / name or exists(path, **kw)):
             problems = discover.discover(lint=True, pins=False)["problems"]
-        finally:
-            new.unlink()
         self.assertEqual([p for p in problems if "a-new-file" in p],
                          ["tools/checks/a-new-file.py: in no area of tools/checks/areas.toml but `tools`: give it one "
                           "whose checks run it (`core`, if it decides which checks run and how)"])

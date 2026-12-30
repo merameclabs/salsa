@@ -16,6 +16,8 @@
 //!   404, saying whether it was used, withdrawn or has expired; so is a live one that is blocked
 //!   (its email has an account now, or its author is no longer an admin), at start, before the
 //!   browser makes a passkey. The list says which are blocked, and who made each.
+//! - **A sign-in link** (`salsa user link`) is used by the same two routes: its passkey is added
+//!   to the account it names, which is then signed in.
 //!
 //! [`Store::accept_invitation`]: salsa_control::Store::accept_invitation
 
@@ -27,6 +29,7 @@ use axum::response::{IntoResponse, Response};
 use salsa_control::first_run::{self, Code as InviteCode};
 use salsa_control::invitations::{
     Blocked, Invitation, NewInvitation, NotAccepted, NotInvited, NotWithdrawn, Pending, Standing,
+    link,
 };
 use salsa_control::sessions::Method;
 use salsa_control::{store, validate};
@@ -62,6 +65,8 @@ fn blocked_member(blocked: Option<Blocked>) -> Value {
         None => Value::Null,
         Some(Blocked::Taken) => json!("taken"),
         Some(Blocked::InviterNotAdmin) => json!("inviter"),
+        // A sign-in link's alone, which the list leaves out.
+        Some(Blocked::AccountOff) => Value::Null,
     }
 }
 
@@ -188,15 +193,6 @@ fn login_mode(state: &AppState) -> Result<&auth::Login, ApiError> {
             "this server runs with --dev, which signs no one in: invitations need login mode",
         )
     })
-}
-
-/// The link an invitation's code makes.
-fn link(public_url: &str, code: &InviteCode) -> Zeroizing<String> {
-    Zeroizing::new(format!(
-        "{}/app/invite#code={}",
-        public_url.trim_end_matches('/'),
-        code.display().as_str()
-    ))
 }
 
 /// Why no invitation was made, in the admin's words, naming the person and no id.
@@ -379,6 +375,7 @@ fn blocked(why: Blocked) -> Response {
         Blocked::InviterNotAdmin => {
             "the admin who invited you is no longer an admin: ask an admin for a new invitation"
         }
+        Blocked::AccountOff => "an admin turned off the account this link is for",
     };
     ApiError::new(Code::NotFound, message).into_response()
 }
@@ -420,15 +417,24 @@ pub(crate) async fn start(
             let Some(invitation) = s.invitation_by_code(&digest)? else {
                 return Ok(None);
             };
+            // A sign-in link's passkey takes its account's handle.
+            let handle = match invitation.link_for().map(str::to_owned) {
+                Some(user) => s.passkey_handle(&user)?,
+                None => None,
+            };
             // Whether it is blocked, if it is live, and its author's name.
-            s.listed(invitation, &admins, now).map(Some)
+            let found = s.listed(invitation, &admins, now)?;
+            Ok(Some((found, handle)))
         })
         .await;
-    let Pending {
-        invitation,
-        blocked: why,
-        created_by_name,
-    } = match found {
+    let (
+        Pending {
+            invitation,
+            blocked: why,
+            created_by_name,
+        },
+        handle,
+    ) = match found {
         Ok(Some(found)) => found,
         Ok(None) => return gone(None),
         Err(e) => return auth::internal(e),
@@ -444,7 +450,7 @@ pub(crate) async fn start(
     let login = auth::login(&state);
     match login
         .passkeys
-        .start_invite(&invitation.id, &invitation.email, &invitation.name)
+        .start_invite(&invitation.id, &invitation.email, &invitation.name, handle)
     {
         Ok(Ok(started)) => axum::Json(json!({
             "ceremony": *started.ceremony,
@@ -500,7 +506,7 @@ pub(crate) async fn finish(
         .db
         .run(move |s| {
             let now = store::now();
-            let id = match s.accept_invitation(&invitation, &passkey, &admins, now)? {
+            let id = match s.accept_invitation(&invitation, &passkey, &admins, &address, now)? {
                 Ok(id) => id,
                 Err(not) => return Ok(Err(not)),
             };

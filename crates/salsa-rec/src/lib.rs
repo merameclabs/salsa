@@ -31,6 +31,7 @@ mod list;
 pub mod marks;
 pub mod mp4;
 mod read;
+mod told;
 mod trajectory;
 
 pub use agent::{CallHead, ReplyEnd, data_payload, job_output_payload, valid_job_id};

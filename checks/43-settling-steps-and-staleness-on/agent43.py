@@ -367,7 +367,8 @@ def sc_modes(a, o):
          f"session_open's settle: {s}")
     want(obs["events"] == [] and obs["active_regions"] == [], f"session_open: events {obs['events']}, "
          f"active_regions {obs['active_regions']}")
-    want(r.line and r.line.endswith(" omitted=null settled=true events=null"), f"session_open's line: {r.line}")
+    want(r.line and r.line.endswith(f" omitted=null settled=true waited_ms={s['waited_ms']} events=null"),
+         f"session_open's line: {r.line}")
     say(f"the open settles (until quiet, {s['waited_ms']} ms), with no events and no active regions")
 
     # The default: change_then_quiet.

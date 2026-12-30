@@ -5,7 +5,8 @@
 #
 #   bash checks/sdk/package.sh          (after `npm --prefix web run build`)
 #
-# 1. `web/scripts/pack-packages.mjs OUT api sdk` makes the two tarballs from the built dist/.
+# 1. `web/scripts/pack-packages.mjs OUT api sdk` makes the two tarballs from the built dist/, the
+#    SDK's with the version of the release it is in ($SALSA_VERSION).
 # 2. An empty project (checks/sdk/package/) gets them with `npm install --offline` and a cache of
 #    its own, which starts empty: a dependency the tarballs don't bring fails the install. Its
 #    node_modules then holds @salsa/api and @salsa/sdk and nothing else.
@@ -38,13 +39,19 @@ tarballs=$tmp/tarballs
 host=$tmp/agent
 
 # 1. The tarballs.
-node "$repo/web/scripts/pack-packages.mjs" "$tarballs" api sdk >"$tmp/pack.log" 2>&1 ||
+release=0.2.0-dev.25
+SALSA_VERSION=$release node "$repo/web/scripts/pack-packages.mjs" "$tarballs" api sdk >"$tmp/pack.log" 2>&1 ||
   { cat "$tmp/pack.log" >&2; fail "the packages didn't pack (is web/ built? npm --prefix web run build)"; }
 shopt -s nullglob
 api=("$tarballs"/salsa-api-*.tgz)
 sdk=("$tarballs"/salsa-sdk-*.tgz)
 shopt -u nullglob
 [[ ${#api[@]} -eq 1 && ${#sdk[@]} -eq 1 ]] || fail "$tarballs doesn't hold one tarball of each package: $(ls "$tarballs")"
+# The README's install line names the files a release has.
+line=$(grep '^npm install "\$base' "$repo/web/packages/sdk/README.md") || fail "web/packages/sdk/README.md has no install line"
+named=$(v=$release base=B bash -c "npm() { shift; echo \"\$*\"; }; $line")
+[[ $named == "B/${api[0]##*/} B/${sdk[0]##*/}" ]] ||
+  fail "web/packages/sdk/README.md's install line names $named, not ${api[0]##*/} and ${sdk[0]##*/}"
 
 # 2. The empty project, and the install.
 mkdir -p "$host"
@@ -61,15 +68,14 @@ dir=node_modules/@salsa/sdk
 for file in package.json README.md LICENSE.md THIRD-PARTY-NOTICES.md dist/salsa-sdk.js dist/types/index.d.ts; do
   [[ -s $dir/$file ]] || fail "@salsa/sdk has no $file"
 done
-node - "$dir" "$repo" <<'EOF' || fail "@salsa/sdk's manifest isn't a published one"
-const [dir, repo] = process.argv.slice(2);
+node - "$dir" "$repo" "$release" <<'EOF' || fail "@salsa/sdk's manifest isn't a published one"
+const [dir, repo, release] = process.argv.slice(2);
 const fs = require('node:fs');
 const path = require('node:path');
 const m = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-const workspace = JSON.parse(fs.readFileSync(path.join(repo, 'web/packages/sdk/package.json'), 'utf8'));
 const api = JSON.parse(fs.readFileSync(path.join(repo, 'api/openapi.json'), 'utf8')).info.version;
 const wrong = [];
-if (m.name !== '@salsa/sdk' || m.version !== workspace.version) wrong.push(`it is ${m.name} ${m.version}, not @salsa/sdk ${workspace.version}`);
+if (m.name !== '@salsa/sdk' || m.version !== release) wrong.push(`it is ${m.name} ${m.version}, not @salsa/sdk ${release}`);
 for (const key of ['private', 'scripts', 'devDependencies']) if (key in m) wrong.push(`it has ${key}`);
 if (JSON.stringify(m.dependencies) !== JSON.stringify({ '@salsa/api': api })) wrong.push(`its dependencies are ${JSON.stringify(m.dependencies)}, not @salsa/api ${api} (the API's version)`);
 if (JSON.stringify(m.exports) !== JSON.stringify({ '.': { types: './dist/types/index.d.ts', import: './dist/salsa-sdk.js' } })) wrong.push(`its exports are ${JSON.stringify(m.exports)}`);
@@ -78,7 +84,10 @@ process.exit(wrong.length > 0 ? 1 : 0);
 EOF
 extra=$(find "$dir" \( -name '*.test.*' -o -name 'fake-salsa*' -o -name '*.ts' ! -name '*.d.ts' -o -path "$dir/src" -o -path "$dir/examples" \) | head -5)
 [[ -z $extra ]] || fail "@salsa/sdk carries sources, tests or examples: $extra"
-cmp -s "$repo/web/packages/sdk/dist/salsa-sdk.js" "$dir/dist/salsa-sdk.js" || fail "@salsa/sdk's dist/salsa-sdk.js isn't the built file"
+# The built file, but for the version it says, once.
+[[ $(grep -oF "$release" "$dir/dist/salsa-sdk.js" | wc -l) == 1 ]] || fail "dist/salsa-sdk.js doesn't say its version $release once"
+tree=$(jq -r .version "$repo/web/packages/sdk/package.json")
+sed "s/$release/$tree/" "$dir/dist/salsa-sdk.js" | cmp -s "$repo/web/packages/sdk/dist/salsa-sdk.js" - || fail "@salsa/sdk's dist/salsa-sdk.js isn't the built file"
 imports=$(grep -oE '(^|[;}])import[^;]*from"[^"]+"' "$dir/dist/salsa-sdk.js" | sed -E 's/.*from"([^"]+)"/\1/' | sort -u | tr '\n' ' ')
 for spec in $imports; do
   [[ $spec == @salsa/api || $spec == node:* ]] || fail "dist/salsa-sdk.js imports $spec: only @salsa/api and node: modules are installed"

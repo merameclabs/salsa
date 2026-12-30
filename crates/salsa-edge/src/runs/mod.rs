@@ -61,12 +61,15 @@
 //! - **Its person's rights** are read again at each provider request and tool call: a run whose
 //!   person may no longer use its provider or one of its targets ends `failed` ([`may_go_on`]).
 
+mod again;
+mod looks;
 pub(crate) mod provider;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use salsa_control::runs::{Claimed, Keyed, StartKey};
 use salsa_control::{Principal, RunPrincipal};
 use salsa_ipc::runner::{FromRunner, Head, MAX_REQUEST, Outcome, Start, ToRunner, parts};
 use salsa_ipc::{Channel, IpcSocket};
@@ -79,12 +82,13 @@ use crate::mcp::tools;
 use crate::oauth::cimd::Egress;
 
 /// The tools a runner may call: the agent surface's, and its own (`message_person`).
-pub(crate) const TOOLS: [&str; 11] = [
+pub(crate) const TOOLS: [&str; 12] = [
     "session_open",
     "session_close",
     "observe",
     "act",
     "shell_run",
+    "shell_write",
     "fs_read",
     "fs_write",
     "wait_event",
@@ -99,9 +103,6 @@ pub(crate) const MAX_TASK: usize = 4000;
 /// The most runs the edge holds in memory: the oldest ended ones go first. The store keeps every
 /// one, where a list or a follower reads those that aren't here.
 pub(crate) const KEEP_RUNS: usize = 500;
-/// The most runs of one person's going at once: each is a process of its own, and holds a
-/// conversation in the edge's memory.
-pub(crate) const MAX_ACTIVE: usize = 16;
 /// The most events a run keeps: the oldest go first, and `after` still counts them.
 pub(crate) const KEEP_EVENTS: usize = 2000;
 /// The longest text an event carries, in characters.
@@ -313,6 +314,13 @@ pub(crate) struct SkillUse {
     pub(crate) asked: bool,
 }
 
+/// What the model is told of every skill's instructions, whoever wrote them: what was so when they
+/// were written (a file's name, a row's place) may not be so now, and a model follows them before
+/// what it sees.
+const FROM_BEFORE: &str = "It was written from an earlier time: where the screen differs from it, \
+     the screen is right. Before you submit or send anything, check on the screen that each thing \
+     you attached or named is this time's, not one left from before.";
+
 impl SkillUse {
     /// `{name, version, inputs}`: the RUN's `skill`, and its `started` event's.
     pub(crate) fn json(&self) -> Value {
@@ -324,11 +332,12 @@ impl SkillUse {
         json!({"name": self.name, "version": self.version, "inputs": inputs})
     }
 
-    /// What the model is told of it: its name and version, its instructions and its inputs.
+    /// What the model is told of it: its name and version, its instructions, that they are from an
+    /// earlier time ([`FROM_BEFORE`]), and its inputs.
     pub(crate) fn told(&self) -> String {
         let mut text = format!(
             "Carry out the skill \"{}\" (version {}), which a person wrote to teach you this \
-             task. Its instructions, in Markdown:\n\n<instructions>\n{}\n</instructions>",
+             task. Its instructions, in Markdown:\n\n<instructions>\n{}\n</instructions>\n\n{FROM_BEFORE}",
             self.name,
             self.version,
             self.instructions.trim_end()
@@ -439,6 +448,14 @@ struct Inner {
     waiting: Option<String>,
     /// The held call, as its `action` event said it: sent again once decided, it isn't said twice.
     held: Option<(&'static str, String)>,
+    /// The held action that nobody confirmed in time, while the run stays put on it; and what the
+    /// person answered, until its driver hears it.
+    lapse: Option<Lapse>,
+    lapse_answer: Option<LapseAnswer>,
+    /// The person declined what was held when the server restarted: said to the resumed runner.
+    declined: bool,
+    /// Its newest act's answers, when each was the one before ([`again`]).
+    again: Option<again::Again>,
     ended_at: Option<i64>,
     /// Who stopped it.
     stopped_by: Option<String>,
@@ -460,6 +477,8 @@ struct Inner {
     /// Its changes so far ([`Run::notify_changed`]), and how many of them the store has
     /// ([`Run::write`]): [`keep`] writes only when it lacks some.
     changes: u64,
+    /// The ended run's RUN, and its changes and next event when it was made ([`Run::json`]).
+    shown: Option<((u64, u64), Value)>,
     written: u64,
     /// Its row as this node last wrote it to the store, its card aside: a write while it is
     /// the same writes only the run's head and events ([`salsa_control::Store::write_run`]).
@@ -468,6 +487,8 @@ struct Inner {
     /// notifications' memory): a wait a restart broke and the
     /// resumed run took up again counts from before the restart.
     told: crate::notify::Told,
+    /// Since when it has taken no step: said with its newest one.
+    still: Still,
     /// Why it would end failed, as the edge saw it last:
     /// its provider refused its newest request or couldn't be reached ([`WHY_PROVIDER`]), or the
     /// model used its turns ([`WHY_TURNS`]), a target refused it ([`WHY_TARGET`]) or the model gave
@@ -491,6 +512,66 @@ pub(crate) const WHY_TARGET: &str = "target";
 /// A failed run's reason: the model gave up (it declined, its answer was cut off, the task outgrew
 /// its context window), which another try, put another way, may not meet. The runner says it.
 pub(crate) const WHY_MODEL: &str = "model";
+/// A failed run's reason: nobody answered for an action it held, in the time an admin lets a run
+/// stay put on one (`[limits] run_unanswered_s`).
+pub(crate) const WHY_UNANSWERED: &str = "unanswered";
+
+/// A held action that nobody confirmed in time, on which the run stays put: it asks its model
+/// nothing until the person answers ([`Run::answer_lapse`]) or writes to it, or its time is over.
+/// Its approval is expired for good. Read back from the run's events, so that a restart or another
+/// node finds it ([`Lapse::of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Lapse {
+    pub(crate) approval: String,
+    /// The action, as its `confirmation` event said it.
+    text: String,
+    /// When its approval ran out, and when the run stops waiting (RFC 3339, UTC).
+    at: String,
+    until: String,
+}
+
+impl Lapse {
+    /// The lapse that `events` end in, for a run that waits.
+    fn of(events: &VecDeque<Value>) -> Option<Self> {
+        let of = |e: &Value, k: &str| e["detail"][k].as_str().map(str::to_owned);
+        let mut last = events
+            .iter()
+            .rev()
+            .filter(|e| e["kind"] == "decided" || e["kind"] == "confirmation");
+        let decided = last.next().filter(|e| e["kind"] == "decided")?;
+        Some(Self {
+            approval: of(decided, "approval")?,
+            text: last.next()?["text"].as_str()?.to_owned(),
+            at: decided["at"].as_str()?.to_owned(),
+            // A `decided` event has it only when the run stays put.
+            until: of(decided, "until")?,
+        })
+    }
+
+    /// How long the run still waits.
+    fn left(&self) -> Duration {
+        let until = salsa_ipc::time::parse_rfc3339(&self.until).unwrap_or(0);
+        Duration::from_secs(until.saturating_sub(salsa_control::store::now()).max(0) as u64)
+    }
+}
+
+/// What the person answered to a [`Lapse`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LapseAnswer {
+    /// The call is sent again: policy decides it afresh, under an approval of its own.
+    AskAgain,
+    Decline,
+}
+
+impl LapseAnswer {
+    /// Its word, in the audit and for the runner.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::AskAgain => "ask_again",
+            Self::Decline => "decline",
+        }
+    }
+}
 
 /// A run's wait (the model's `wait_for`), as the edge holds it and keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -501,6 +582,14 @@ pub(crate) struct Wait {
     pub(crate) target: Option<String>,
     /// A terminal's check: the command that exits 0 once it has come.
     pub(crate) command: Option<String>,
+    /// A desktop's check: the part of the screen it looks at (`observe`'s `region` and `space`);
+    /// none for the whole screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) region: Option<Value>,
+    /// Keys a desktop's check presses before it looks (F5, for a page that doesn't change by
+    /// itself).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) press: Option<String>,
     pub(crate) every_s: u64,
     /// When it began, and when it runs out: Unix seconds.
     pub(crate) started: i64,
@@ -512,10 +601,123 @@ pub(crate) struct Wait {
     /// the instance's checks a second (`[limits] run_checks_per_s`) were taken when it came due.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) turn_waited_s: Option<u64>,
-    /// A desktop's first look: its screen's SHA-256, which a change differs from.
+    /// When its last check ended, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last: Option<i64>,
+    /// How many checks saw nothing, one after another up to now, as something failed, and what
+    /// failed in the last.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) failed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) failure: Option<String>,
+    /// When the first of them ended, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) failing: Option<i64>,
+    /// How many waits before it, one after another, ended with nothing seen (`unchanged` or
+    /// `blind`): each makes the next more patient ([`patience`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) calm: u64,
+    /// What a desktop's change differs from: the SHA-256 of what the runner saw there just before
+    /// the wait (`saw`), or, where it didn't say, of the first look. With `press`, that is taken
+    /// before any key.
     pub(crate) first: Option<String>,
     /// Its end, as the runner was answered: given again to a runner that resumes before saving.
     pub(crate) answer: Option<Value>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Wait {
+    /// The part of the screen that a desktop's checks look at, and the space it is in: `{x, y,
+    /// width, height, space}`.
+    fn watched(&self) -> Option<Value> {
+        let region = self.region.as_ref()?;
+        let mut watched = region.get("region")?.clone();
+        watched["space"] = region.get("space").cloned().unwrap_or_default();
+        Some(watched)
+    }
+
+    /// Takes in what a check that ended at `now` saw: whether its checks began to fail with it,
+    /// fail for another reason, or see again.
+    fn looked(&mut self, look: &Look, now: i64) -> bool {
+        self.last = Some(now);
+        if look.failed.is_some() {
+            self.failed += 1;
+            self.failing.get_or_insert(now);
+        } else {
+            self.failed = 0;
+            self.failing = None;
+        }
+        std::mem::replace(&mut self.failure, look.failed.clone()) != look.failed
+    }
+
+    /// Whether the wait ends at `now` though nothing came, its last check taken in: `blind`, as
+    /// Salsa hasn't been able to look for a while, or `unchanged`, as nothing changed for so long
+    /// that the model should see whether it waits in the right place (a desktop's: a terminal's
+    /// command says what it looks for).
+    fn gives_up(&self, now: i64) -> Option<&'static str> {
+        if let Some(failing) = self.failing {
+            let blind = self.failed >= BLIND_CHECKS
+                && now.saturating_sub(failing) >= patience(BLIND_AFTER_S, self.calm);
+            return blind.then_some("blind");
+        }
+        (self.command.is_none() && now >= self.shown_at()).then_some("unchanged")
+    }
+
+    /// When a desktop's wait shows its model the screen though nothing changed, Unix seconds.
+    fn shown_at(&self) -> i64 {
+        self.started
+            .saturating_add(patience(UNCHANGED_AFTER_S, self.calm))
+    }
+
+    /// When it checks next, its last check ended at `now`: in `check_every`, or sooner once one
+    /// failed, and in time for its ends.
+    fn next_check(&self, now: i64) -> i64 {
+        let every = self.every_s as i64;
+        let next = if self.failing.is_some() {
+            now.saturating_add(every.min(FAILED_AGAIN_S))
+        } else if self.command.is_none() {
+            now.saturating_add(every).min(self.shown_at())
+        } else {
+            now.saturating_add(every)
+        };
+        next.min(self.deadline).max(now)
+    }
+}
+
+/// How soon a wait checks again after a check that failed, in seconds, at the latest.
+const FAILED_AGAIN_S: i64 = 60;
+/// A wait ends once this many checks failed one after another, and for this long: Salsa can't
+/// see whether what it waits for has come, which its model hears.
+const BLIND_CHECKS: u64 = 3;
+const BLIND_AFTER_S: i64 = 180;
+/// How long nothing changes before a desktop's wait shows its model the whole screen.
+const UNCHANGED_AFTER_S: i64 = 15 * 60;
+/// The longest either grows to.
+const MOST_PATIENCE_S: i64 = 24 * 3600;
+/// How long one check of a desktop's wait may take before it counts as failed; a terminal's has
+/// its command's time ([`CHECK_TIMEOUT_MS`]) besides.
+const CHECK_TAKES: Duration = Duration::from_secs(60);
+
+/// How long a desktop leaves Salsa's question unanswered before a wait's check of it counts as
+/// failed: a busy one may take a while.
+const SILENT_MS: u64 = 10_000;
+
+/// `first` seconds, doubled for each of the `calm` waits before this one that saw nothing: a week
+/// of a wait asked again each time is some 12 turns.
+fn patience(first: i64, calm: u64) -> i64 {
+    let doubled = 1_i64 << calm.min(20);
+    first.saturating_mul(doubled).min(MOST_PATIENCE_S)
+}
+
+/// How many of a run's newest waits, one after another, ended with nothing seen.
+fn calm_waits(events: &VecDeque<Value>) -> u64 {
+    let ends = events.iter().rev().filter(|e| e["kind"] == "woke");
+    ends.take_while(|e| e["detail"]["why"] == "unchanged" || e["detail"]["why"] == "blind")
+        .count() as u64
 }
 
 /// One run.
@@ -544,8 +746,13 @@ pub(crate) struct Run {
     writes: Arc<tokio::sync::Mutex<()>>,
     /// What its next write does before it writes, for tests that hold a write back.
     #[cfg(test)]
-    stall: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    stall: Mutex<Option<Stall>>,
 }
+
+/// What a test does in a run's write, after its snapshot and before it goes to the store; what it
+/// gives back is dropped once the write has committed.
+#[cfg(test)]
+type Stall = Box<dyn FnOnce() -> tokio::sync::oneshot::Sender<()> + Send>;
 
 impl Run {
     /// A new run of `owner`'s, not yet driven.
@@ -569,6 +776,10 @@ impl Run {
                 sessions: Vec::new(),
                 waiting: None,
                 held: None,
+                lapse: None,
+                lapse_answer: None,
+                declined: false,
+                again: None,
                 ended_at: None,
                 stopped_by: None,
                 finished: None,
@@ -579,9 +790,11 @@ impl Run {
                 said: None,
                 kept: 0,
                 changes: 0,
+                shown: None,
                 written: 0,
                 kept_row: None,
                 told: crate::notify::Told::default(),
+                still: Still::default(),
                 why: None,
                 rights: None,
                 provider: None,
@@ -620,9 +833,14 @@ impl Run {
             opened(&mut sessions, &spec, &event["detail"]);
         }
         let mut told = crate::notify::Told::default();
+        let mut still = Still::default();
         for event in &events {
             told.hears(event);
+            still.hears(event);
         }
+        let lapse = (state == State::Waiting)
+            .then(|| Lapse::of(&events))
+            .flatten();
         let (changed, _) = watch::channel(next);
         let unread: VecDeque<Heard> = serde_json::from_str::<Vec<String>>(&row.unread)
             .unwrap_or_default()
@@ -659,6 +877,10 @@ impl Run {
                 sessions,
                 waiting: None,
                 held: None,
+                lapse,
+                lapse_answer: None,
+                declined: false,
+                again: None,
                 ended_at: row.ended_at,
                 stopped_by: row.stopped_by,
                 finished: None,
@@ -669,9 +891,11 @@ impl Run {
                 said: None,
                 kept: next,
                 changes: 0,
+                shown: None,
                 written: 0,
                 kept_row: None,
                 told,
+                still,
                 why: None,
                 rights: None,
                 provider: None,
@@ -756,9 +980,7 @@ impl Run {
             .run(move |s| {
                 let _turn = turn;
                 #[cfg(test)]
-                if let Some(stall) = stall {
-                    stall();
-                }
+                let _stalled = stall.map(|stall| stall());
                 s.write_run(&row, &events, first, saved.as_deref(), same_row)
             })
             .await;
@@ -782,17 +1004,22 @@ impl Run {
         inner.changes > inner.written
     }
 
-    /// Writes it to the store as a new run, unless its owner has [`MAX_ACTIVE`]
-    /// runs going already, on any node ([`salsa_control::Store::claim_run`]): whether it was
+    /// Writes it to the store as a new run, unless its owner has `most` (`[limits] runs`)
+    /// going already, on any node ([`salsa_control::Store::claim_run`]): whether it was
     /// written.
-    async fn claim(&self, db: &crate::db::Db) -> anyhow::Result<bool> {
+    async fn claim(
+        &self,
+        db: &crate::db::Db,
+        most: u32,
+        key: Option<StartKey>,
+    ) -> anyhow::Result<Claimed> {
         let _turn = self.writes.clone().lock_owned().await;
         let (row, events, first, upto) = self.row();
         let bare = bare(&row);
         let claimed = db
-            .run(move |s| s.claim_run(&row, &events, first, MAX_ACTIVE))
+            .run(move |s| s.claim_run(&row, &events, first, most as usize, key.as_ref()))
             .await?;
-        if claimed {
+        if claimed == Claimed::New {
             self.wrote(upto, bare);
         }
         Ok(claimed)
@@ -827,6 +1054,14 @@ impl Run {
 
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The recording of its last session on its first target, if it had one: what the page of what
+    /// came of it is beside.
+    pub(crate) fn recording(&self) -> Option<String> {
+        let inner = self.inner();
+        let on = |o: &&Opened| o.target == self.spec.target && !o.recording.is_empty();
+        inner.sessions.iter().rfind(on).map(|o| o.recording.clone())
     }
 
     /// The lane its calls run in.
@@ -876,12 +1111,11 @@ impl Run {
             return;
         }
         inner.said = Some(state);
+        let said = json!({"run": self.id, "state": state.as_str(), "target": self.spec.target,
+            // A flag, for a webhook carries it: the step's own text is a command.
+            "unfinished": self.failed_step_of(&inner).is_some()});
         // Read and said under the run's lock, so that a state read earlier is never said later.
-        stream.publish(
-            &self.owner,
-            "run.state",
-            json!({"run": self.id, "state": state.as_str(), "target": self.spec.target}),
-        );
+        stream.publish(&self.owner, "run.state", said);
     }
 
     /// Its states go to `stream` from now on: a run that goes on says the one it is in.
@@ -893,9 +1127,39 @@ impl Run {
     }
 
     /// The API's RUN: exactly its members, in order.
+    ///
+    /// An ended run's is made once and kept: it reads through all the run's events, and an open
+    /// page has each of the person's newest runs read again at every change of any of them.
     pub(crate) fn json(&self) -> Value {
-        let inner = self.inner();
-        self.json_of(&inner)
+        let mut inner = self.inner();
+        if !inner.state.ended() {
+            return self.json_of(&inner);
+        }
+        let at = (inner.changes, inner.first + inner.events.len() as u64);
+        match &inner.shown {
+            Some((then, json)) if *then == at => json.clone(),
+            _ => {
+                let json = self.json_of(&inner);
+                inner.shown = Some((at, json.clone()));
+                json
+            }
+        }
+    }
+
+    /// The RUN's `skill`: what [`SkillUse::json`] says of the one it was started from, or of the
+    /// newest it picked in a chat; and, once it has ended, whether its person put it right
+    /// ([`corrected`]), which the skill could learn.
+    fn skill_json(&self, inner: &Inner) -> Value {
+        let (mut skill, since) = if let Some(skill) = &self.spec.skill {
+            (skill.json(), 0)
+        } else if let Some(at) = inner.events.iter().rposition(|e| e["kind"] == "skill") {
+            (inner.events[at]["detail"].clone(), at)
+        } else {
+            return Value::Null;
+        };
+        let ended = inner.state.ended();
+        skill["corrected"] = (ended && corrected(inner.events.iter().skip(since))).into();
+        skill
     }
 
     /// [`Run::json`], of `inner`, its state now.
@@ -947,6 +1211,10 @@ impl Run {
                 "recording": o.recording,
             })).collect::<Vec<_>>(),
             "waiting": inner.waiting,
+            // An action nobody confirmed in time, on which it stays put.
+            "lapsed": inner.lapse.as_ref().map(|l| json!({
+                "approval": l.approval, "text": l.text, "at": l.at, "until": l.until,
+            })),
             "wait": inner.wait.as_ref().filter(|_| inner.state == State::Sleeping).map(|w| json!({
                 "what": w.what,
                 "check_every": w.every_s,
@@ -954,19 +1222,31 @@ impl Run {
                 "next_check": salsa_control::store::rfc3339(w.next),
                 "checks": w.checks,
                 "turn_waited_s": w.turn_waited_s,
+                "region": w.watched(),
+                "last_check": w.last.map(salsa_control::store::rfc3339),
+                "failed_checks": w.failed,
+                "last_failure": w.failure,
+                "failing_since": w.failing.map(salsa_control::store::rfc3339),
             })),
             "tokens": inner.tokens,
             "budget": self.spec.budget,
             // Started from a skill, or the newest one it picked in a chat.
-            "skill": self.spec.skill.as_ref().map(SkillUse::json)
-                .or_else(|| newest("skill").map(|e| e["detail"].clone())),
+            "skill": self.skill_json(inner),
             "created_at": salsa_control::store::rfc3339(self.created_at),
             "ended_at": inner.ended_at.map(salsa_control::store::rfc3339),
             "since": match inner.state {
                 State::Retrying => retrying().map(at),
                 _ => waited,
             },
-            "step": newest("action").map(|e| json!({"text": e["text"], "at": e["at"]})),
+            "step": newest("action").map(|e| {
+                let text = e["text"].as_str().unwrap_or_default();
+                let tool = e["detail"]["tool"].as_str().unwrap_or_default();
+                let (text, again) = match again::said(inner.again.as_ref(), tool, text) {
+                    Some((act, times)) => (json!(act), json!(times)),
+                    None => (json!(text), Value::Null),
+                };
+                json!({"text": text, "at": e["at"], "still_from": inner.still.from, "again": again})
+            }),
             // What the model answered in words, which waits for the person:
             // a run's card shows it, so that an answer reads
             // as one.
@@ -987,7 +1267,72 @@ impl Run {
                 .flatten()
                 .and_then(|e| e["detail"]["why"].as_str())
                 .map(str::to_owned),
+            // A run that says it is done, whose word a person takes from its card.
+            "failed_step": self.failed_step_of(inner),
         })
+    }
+
+    /// The last change that failed of a run that is done, its agent says: such a run ended
+    /// unfinished. Its row, what tells its person of its end (`crate::notify`) and its last
+    /// `run.state` event (`unfinished`) all go by this.
+    fn failed_step_of(&self, inner: &Inner) -> Option<Value> {
+        (inner.state == State::Done)
+            .then(|| failed_step(&inner.events, &self.spec.target))
+            .flatten()
+    }
+
+    /// Whether it stays put on an action nobody confirmed in time.
+    pub(crate) fn lapsed(&self) -> Option<Lapse> {
+        self.inner().lapse.clone()
+    }
+
+    /// Answers its lapsed action, as its person (`by`) asks: whether it still stayed put on one.
+    /// A decline is a step of the run; asked again, the call's own steps say so.
+    pub(crate) fn answer_lapse(&self, state: &AppState, by: &str, answer: LapseAnswer) -> bool {
+        let (lapse, seq) = {
+            let mut inner = self.inner();
+            if inner.state != State::Waiting {
+                return false;
+            }
+            let Some(lapse) = inner.lapse.take() else {
+                return false;
+            };
+            inner.lapse_answer = Some(answer);
+            inner.state = State::Running;
+            let seq = (answer == LapseAnswer::Decline).then(|| {
+                let detail = json!({"approval": lapse.approval, "decision": "declined"});
+                push(&mut inner, "decided", "declined", detail).0
+            });
+            (lapse, seq)
+        };
+        self.notify_changed(seq);
+        self.woken.notify_one();
+        state.audit.append(
+            by,
+            &self.id,
+            salsa_control::audit::Event::RunLapseAnswered {
+                approval: lapse.approval,
+                answer: answer.as_str().to_owned(),
+            },
+        );
+        tracing::info!(run = %self.id, answer = answer.as_str(), "a lapsed action answered");
+        true
+    }
+
+    /// Whether its last change is one that nobody confirmed in time.
+    pub(crate) fn last_change_lapsed(&self) -> bool {
+        failed_step(&self.inner().events, &self.spec.target)
+            .is_some_and(|step| step["unanswered"] == true)
+    }
+
+    /// Whether nobody came in time for something it needed its person for, nor since.
+    pub(crate) fn nobody_came(&self) -> bool {
+        self.inner().told.nobody_came()
+    }
+
+    /// Whether it is done, its agent says, though its last change failed.
+    pub(crate) fn done_unfinished(&self) -> bool {
+        self.failed_step_of(&self.inner()).is_some()
     }
 
     /// The events after `after` (a sequence number, or none for all), waiting up to `wait` for
@@ -1049,18 +1394,36 @@ impl Run {
         {
             return false;
         }
-        let answer = inner
-            .events
-            .iter()
-            .rev()
-            .find(|e| e["kind"] == "model")
-            .and_then(|e| e["text"].as_str())
-            .unwrap_or_default()
-            .to_owned();
-        inner.finished = Some(answer);
+        let answer = newest_words(&inner);
+        inner.finished = Some(answer.unwrap_or_default());
         drop(inner);
         self.stop.cancel();
         true
+    }
+
+    /// What it asks its person, while it waits for their reply: the question's number and words.
+    pub(crate) fn question(&self) -> Option<(u64, Option<String>)> {
+        let inner = self.inner();
+        (inner.state == State::Asking)
+            .then(|| Some((question(&inner)?, newest_words(&inner))))
+            .flatten()
+    }
+
+    /// The model says `question`, and the run waits for the reply.
+    #[cfg(test)]
+    pub(crate) fn asks_for_test(&self, question: &str) {
+        self.event("model", question, json!({}));
+        self.set_state(State::Asking);
+    }
+
+    /// Whether it still waits for the reply to its question `number`.
+    pub(crate) fn asks(&self, number: u64) -> bool {
+        self.question().is_some_and(|(n, _)| n == number)
+    }
+
+    /// Its name in a message: its task's first line, clipped.
+    pub(crate) fn name(&self) -> String {
+        crate::notify::name_of(&self.spec.task)
     }
 
     /// Waits until the run has ended, for at most `wait`.
@@ -1214,6 +1577,24 @@ impl Runs {
             .collect()
     }
 
+    /// The run on this node that has `target`'s desktop before `run`: one with a session on it, or
+    /// one started earlier that opens it first.
+    fn on_desk(&self, run: &Run, target: &str) -> Option<Arc<Run>> {
+        let all: Vec<Arc<Run>> = self.all().iter().cloned().collect();
+        let mine = all.iter().position(|r| r.id == run.id);
+        all.iter()
+            .enumerate()
+            .filter(|(_, r)| r.id != run.id && r.spec.guide.is_none())
+            .find(|(at, r)| {
+                let inner = r.inner();
+                let next = inner.sessions.is_empty() && r.spec.target == target;
+                !inner.state.ended()
+                    && (inner.sessions.iter().any(|o| o.target == target)
+                        || (next && Some(*at) < mine))
+            })
+            .map(|(_, r)| r.clone())
+    }
+
     /// Whether this node holds the run `id`, whoever's it is.
     pub(crate) fn holds(&self, id: &str) -> bool {
         self.all().iter().any(|r| r.id == id)
@@ -1245,23 +1626,45 @@ impl Runs {
     }
 
     /// Starts a run for `owner` (`u-…` or `dev`): it, already driven. Refused while
-    /// [`MAX_ACTIVE`] of theirs are going, on any node: the store counts them as
+    /// `[limits] runs` of theirs are going, on any node: the store counts them as
     /// it writes the run.
     pub(crate) async fn start(
         &self,
         state: &AppState,
         owner: &str,
         spec: Spec,
+        key: Option<StartKey>,
     ) -> Result<Arc<Run>, NotStarted> {
-        self.begin(state, Arc::new(Run::new(owner, spec))).await
+        self.begin(state, Arc::new(Run::new(owner, spec)), key)
+            .await
     }
 
     /// Starts `run`, made with [`Run::new`] and not yet driven: [`Runs::start`]'s, for a caller
-    /// that needs its principal first (an Ask's decision).
+    /// that needs its principal first (an Ask's decision). In a task of its own: a caller that
+    /// goes while the store writes the run (its connection cut) leaves a run that is driven, which
+    /// a start with the same `key` then finds.
     pub(crate) async fn begin(
         &self,
         state: &AppState,
         run: Arc<Run>,
+        key: Option<StartKey>,
+    ) -> Result<Arc<Run>, NotStarted> {
+        let state = state.clone();
+        let held = crate::placement::held_now();
+        let begun = crate::placement::with_held(held, async move {
+            state.runs.begin_here(&state, run, key).await
+        });
+        tokio::spawn(begun)
+            .await
+            .unwrap_or_else(|e| Err(NotStarted::Store(anyhow::anyhow!("the run's start: {e}"))))
+    }
+
+    /// [`Runs::begin`], in its task.
+    async fn begin_here(
+        &self,
+        state: &AppState,
+        run: Arc<Run>,
+        key: Option<StartKey>,
     ) -> Result<Arc<Run>, NotStarted> {
         let owner = run.owner.as_str();
         let mut detail = json!({
@@ -1286,9 +1689,11 @@ impl Runs {
             detail["guide"] = json!({"session": guide.session, "picture": picture});
         }
         run.event("started", &run.spec.task, detail);
-        match run.claim(&state.db).await {
-            Ok(true) => {}
-            Ok(false) => return Err(NotStarted::TooMany),
+        let most = state.config.targets.limits.runs;
+        match run.claim(&state.db, most, key).await {
+            Ok(Claimed::New) => {}
+            Ok(Claimed::TooMany) => return Err(NotStarted::TooMany(most)),
+            Ok(Claimed::Before(keyed)) => return Err(NotStarted::Before(keyed)),
             Err(e) => return Err(NotStarted::Store(e)),
         }
         self.add(&run);
@@ -1430,10 +1835,11 @@ pub(crate) async fn flush(state: &AppState, deadline: tokio::time::Instant) {
 /// Reads the runs the store kept, before the edge serves: each of this node's
 /// that hadn't ended goes on, however many, on the runner a dead edge kept, adopted
 /// ([`Runs::adopt`]), or else on its runner started again with `resume` (a `resumed` event says
-/// so). Two reads, whatever their number: the ended ones stay in the store, where a
+/// so). Two reads, whatever their number, and one more for each that waited for a confirmation
+/// ([`held`]): the ended ones stay in the store, where a
 /// list or a follower reads them. A run that waited for a confirmation goes on running: the
-/// node's start forgot the approvals of the calls parked on it, so the runner hears that the held
-/// call may not have run, and calls it again if it should. An adopted runner whose run doesn't go
+/// node's start forgot the approvals of the calls parked on it, so its model hears that the held
+/// call didn't run, and calls it again if it should; an adopted runner calls it again itself. An adopted runner whose run doesn't go
 /// on is killed.
 pub(crate) async fn restore(state: &AppState) {
     let kept = match state.db.run(|s| s.going_runs()).await {
@@ -1443,7 +1849,11 @@ pub(crate) async fn restore(state: &AppState) {
             Vec::new()
         }
     };
-    let going = kept.into_iter().filter(|k| go_on(state, k.clone())).count();
+    let mut going = 0;
+    for kept in kept {
+        let held = held(state, &kept).await;
+        going += usize::from(go_on(state, kept, held));
+    }
     if going > 0 {
         tracing::info!(count = going, "runs resumed");
     }
@@ -1470,7 +1880,8 @@ pub(crate) async fn take_over(state: &AppState, ids: &[String]) {
         let read = id.clone();
         match state.db.run(move |s| s.kept_run(&read)).await {
             Ok(Some(kept)) if salsa_control::runs::GOING.contains(&kept.row.state.as_str()) => {
-                if go_on(state, kept) {
+                let held = held(state, &kept).await;
+                if go_on(state, kept, held) {
                     going += 1;
                 }
             }
@@ -1483,9 +1894,28 @@ pub(crate) async fn take_over(state: &AppState, ids: &[String]) {
     }
 }
 
+/// Whether `kept` waited for its person's confirmation of a call that never ran, as its runner kept
+/// it with its conversation ([`crate::runner::HELD`]): the run's state alone doesn't say so, since
+/// a call confirmed and run a moment before a crash may leave it as it was.
+async fn held(state: &AppState, kept: &salsa_control::runs::KeptRun) -> bool {
+    if kept.row.state != State::Waiting.as_str() {
+        return false;
+    }
+    let id = kept.row.id.clone();
+    let saved = match state.db.run(move |s| s.conversation(&id)).await {
+        Ok(saved) => saved.unwrap_or_default(),
+        Err(e) => {
+            tracing::warn!(run = %kept.row.id, "reading the run's conversation: {e:#}");
+            return false;
+        }
+    };
+    serde_json::from_slice::<Value>(&saved)
+        .is_ok_and(|saved| saved.get(crate::runner::HELD).is_some())
+}
+
 /// Goes on with `kept`, a run of this node's read from the store that hadn't ended: whether it
-/// could be read.
-fn go_on(state: &AppState, kept: salsa_control::runs::KeptRun) -> bool {
+/// could be read. `held`: whether a call of its waited for a confirmation, and never ran.
+fn go_on(state: &AppState, kept: salsa_control::runs::KeptRun, held: bool) -> bool {
     let id = kept.row.id.clone();
     let Some(run) = Run::from_kept(kept) else {
         tracing::warn!(run = %id, "a kept run the edge can't read: left as it is");
@@ -1504,7 +1934,7 @@ fn go_on(state: &AppState, kept: salsa_control::runs::KeptRun) -> bool {
             crate::notify::follow(state, &run, next.checked_sub(1));
         }
         None => {
-            resume(state, &run);
+            resume(state, &run, held);
         }
     }
     run.tell(&state.events);
@@ -1531,15 +1961,22 @@ pub(crate) fn json_of_kept(kept: salsa_control::runs::KeptRun) -> Option<Value> 
 
 /// Marks `run`, read from the store unended, as going on: a `resumed` event, from which its
 /// notifications go on. What it said before isn't news, and neither is what it
-/// waited for then and says again once its runner has started again: the follower's task.
-fn resume(state: &AppState, run: &Arc<Run>) -> tokio::task::JoinHandle<()> {
+/// waited for then and says again once its runner has started again: the follower's task. The event
+/// says whether what waited for the person's confirmation is gone, and didn't run (`held`).
+fn resume(state: &AppState, run: &Arc<Run>, held: bool) -> tokio::task::JoinHandle<()> {
     {
         let mut inner = run.inner();
-        if inner.state != State::Sleeping {
+        // Nor does one that stays put on a lapsed action start before its person answers.
+        if inner.state != State::Sleeping && inner.lapse.is_none() {
             inner.state = State::Starting;
         }
     }
-    let seq = run.event("resumed", "", json!({}));
+    let detail = if held {
+        json!({"held": true})
+    } else {
+        json!({})
+    };
+    let seq = run.event("resumed", "", detail);
     crate::notify::follow(state, run, Some(seq))
 }
 
@@ -1549,6 +1986,30 @@ impl Runs {
     /// a person's runs. Who asked it to stop, if anyone, is [`Run::stop_asked_by`].
     pub(crate) fn keep_for_test(&self, owner: &str, spec: Spec) -> Arc<Run> {
         let run = Arc::new(Run::new(owner, spec));
+        self.add(&run);
+        run
+    }
+
+    /// A run of `owner`'s that said `question` and waits for the reply, that nothing drives.
+    pub(crate) fn asking_for_test(&self, owner: &str, question: &str) -> Arc<Run> {
+        let run = Arc::new(Run::new(
+            owner,
+            Spec {
+                task: "Look at the host".into(),
+                target: "dev-ssh".into(),
+                desktop: false,
+                about: String::new(),
+                also: Vec::new(),
+                provider: "claude".into(),
+                kind: "anthropic".into(),
+                model: "claude-opus-5-5".into(),
+                budget: 1000,
+                skill: None,
+                guide: None,
+            },
+        ));
+        run.event("model", question, json!({}));
+        run.set_state(State::Asking);
         self.add(&run);
         run
     }
@@ -1566,7 +2027,8 @@ impl Runs {
         let run = Arc::new(Run::new(owner, spec));
         run.event("started", &run.spec.task, json!({}));
         run.inner().state = now;
-        assert!(run.claim(&state.db).await.unwrap(), "under the most");
+        let claimed = run.claim(&state.db, 16, None).await.unwrap();
+        assert_eq!(claimed, Claimed::New, "under the most");
         self.add(&run);
         keep(state, &run);
         run
@@ -1581,6 +2043,7 @@ impl Run {
 
     /// Ends it `done`, as its driver would.
     pub(crate) fn end_for_test(&self) {
+        self.inner().ended_at = Some(salsa_control::store::now());
         self.set_state(State::Done);
     }
 
@@ -1593,8 +2056,10 @@ impl Run {
 /// Why [`Runs::start`] started nothing.
 #[derive(Debug)]
 pub(crate) enum NotStarted {
-    /// The person has [`MAX_ACTIVE`] runs going, on any node.
-    TooMany,
+    /// The person has this many runs going (`[limits] runs`), on any node.
+    TooMany(u32),
+    /// An earlier start of theirs, on any node, came with the same key.
+    Before(Keyed),
     /// The store couldn't count them, or write the run.
     Store(anyhow::Error),
 }
@@ -1610,6 +2075,7 @@ fn push(inner: &mut Inner, kind: &str, text: &str, detail: Value) -> (u64, Value
         "detail": detail,
     });
     inner.told.hears(&event);
+    inner.still.hears(&event);
     inner.events.push_back(event.clone());
     if inner.events.len() > KEEP_EVENTS {
         inner.events.pop_front();
@@ -1625,17 +2091,34 @@ pub(crate) enum Unsaid {
     Ended,
     /// [`MAX_UNREAD`] messages wait for the model already.
     Full,
+    /// It was the reply to a question that has been answered since.
+    Answered,
+}
+
+/// The number of the question a run that asks waits on: the sequence number of the newest thing
+/// said, by the model or its person. A restart asks the same question again under the same number.
+fn question(inner: &Inner) -> Option<u64> {
+    let said = |e: &&Value| e["kind"] == "model" || e["kind"] == "message";
+    inner.events.iter().rev().find(said)?["seq"].as_u64()
+}
+
+/// The model's newest words among a run's kept events.
+fn newest_words(inner: &Inner) -> Option<String> {
+    let said = inner.events.iter().rev().find(|e| e["kind"] == "model")?;
+    said["text"].as_str().map(str::to_owned)
 }
 
 /// The person's message `text` to `run`: it waits for the model's next turn, as a `message`
 /// event (which is the answer), audited and recorded. A run that waits for the person's reply
 /// goes on with it. An Ask's may come with a `picture` of their screen,
-/// which its event names by its size and digest.
+/// which its event names by its size and digest. One that is the reply `to` a question
+/// ([`Run::question`]) is taken while the run waits on that question alone.
 pub(crate) fn message(
     state: &AppState,
     run: &Arc<Run>,
     text: &str,
     picture: Option<Picture>,
+    to: Option<u64>,
 ) -> Result<Value, Unsaid> {
     let detail = match &picture {
         Some(p) => json!({"picture": p.json()}),
@@ -1650,6 +2133,9 @@ pub(crate) fn message(
         let mut inner = run.inner();
         if inner.state.ended() || inner.stopped_by.is_some() || inner.finished.is_some() {
             return Err(Unsaid::Ended);
+        }
+        if to.is_some() && (inner.state != State::Asking || question(&inner) != to) {
+            return Err(Unsaid::Answered);
         }
         if inner.unread.len() >= MAX_UNREAD {
             return Err(Unsaid::Full);
@@ -1768,7 +2254,17 @@ async fn save(state: &AppState, run: &Arc<Run>, data: Vec<u8>) -> Result<Vec<u8>
 async fn load(state: &AppState, run: &Arc<Run>) -> Result<Vec<u8>, End> {
     let id = run.id.clone();
     match state.db.run(move |s| s.conversation(&id)).await {
-        Ok(saved) => Ok(saved.unwrap_or_default()),
+        Ok(saved) => {
+            let mut saved = saved.unwrap_or_default();
+            // What was held when the server restarted, its person has declined since.
+            if std::mem::take(&mut run.inner().declined)
+                && let Ok(mut kept) = serde_json::from_slice::<Map<String, Value>>(&saved)
+            {
+                kept.insert(crate::runner::DECLINED.into(), true.into());
+                saved = serde_json::to_vec(&kept).unwrap_or(saved);
+            }
+            Ok(saved)
+        }
         Err(e) => Err((
             State::Failed,
             format!("reading the run's conversation: {e:#}"),
@@ -1838,8 +2334,9 @@ fn wait_of(args: &Value, spec: &Spec, max_wait_s: u64) -> Result<WaitArgs, Strin
 /// The runner's [`Head::Wait`]: the model's `wait_for`, held here. The run's sessions close and
 /// it sleeps; at each check it looks ([`check`]) and sleeps again, until the change comes, the
 /// wait runs out, or the person wakes it or writes to it. The answer is the wait's end:
-/// `{why, checks, waited_s, exit_code, output, check}` (`why`: `came`, `over`, `woken`,
-/// `message`, or `refused`: policy holds or denies a terminal's command, so no check can run it),
+/// `{why, checks, waited_s, exit_code, output, check, …}` (`why`: `came`, `over`, `woken`,
+/// `message`, `unchanged` or `blind` ([`Wait::gives_up`]), or `refused`: policy holds or denies a
+/// terminal's command, so no check can run it),
 /// or `{error}` for arguments that aren't a wait's. A wait already kept with the
 /// same `what` and `command` (a resumed runner's) goes on, or gives its end again.
 async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, End> {
@@ -1865,13 +2362,23 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
                     what,
                     target,
                     command,
+                    region: args
+                        .get("region")
+                        .map(|r| json!({"region": r, "space": args.get("space")})),
+                    press: args.get("press").and_then(Value::as_str).map(str::to_owned),
                     every_s: every,
                     started: now,
                     deadline: now.saturating_add(until as i64),
                     next: now,
                     checks: 0,
                     turn_waited_s: None,
-                    first: None,
+                    last: None,
+                    failed: 0,
+                    failure: None,
+                    failing: None,
+                    calm: calm_waits(&inner.events),
+                    // A change since the runner's own look ends the wait at its first.
+                    first: args.get("saw").and_then(Value::as_str).map(str::to_owned),
                     answer: None,
                 };
                 inner.wait = Some(made.clone());
@@ -1897,6 +2404,12 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
         });
         if let Some(command) = &wait.command {
             detail["command"] = command.clone().into();
+        }
+        if let Some(press) = &wait.press {
+            detail["press"] = press.clone().into();
+        }
+        if let Some(region) = wait.watched() {
+            detail["region"] = region;
         }
         // In a run over several targets, where it checks, as its actions say where they act.
         let text = match &wait.target {
@@ -1932,8 +2445,33 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
         let turn = state.runs.turns.take(per_s).await;
         let turn_waited_s = (turn >= Duration::from_secs(1)).then_some(turn.as_secs());
         let said = std::mem::replace(&mut wait.turn_waited_s, turn_waited_s) != turn_waited_s;
-        look = check(state, run, &wait, &mut held).await?;
+        let mut eyes = Session {
+            state,
+            run,
+            held: &mut held,
+        };
+        let takes = if wait.command.is_some() {
+            CHECK_TAKES + Duration::from_millis(CHECK_TIMEOUT_MS)
+        } else {
+            CHECK_TAKES
+        };
+        look = match tokio::time::timeout(takes, look_with_keys(&mut wait, &mut eyes)).await {
+            Ok(look) => look?,
+            Err(_) => {
+                // Its session, wherever the check left it.
+                end_sessions(state, &principal).await;
+                held = None;
+                Look {
+                    failed: Some(format!(
+                        "timeout: a check took more than {} s",
+                        takes.as_secs()
+                    )),
+                    ..Look::default()
+                }
+            }
+        };
         wait.checks += 1;
+        let said = wait.looked(&look, salsa_control::store::now()) || said;
         let came = match (&look.screen, &wait.first) {
             (Some(screen), Some(first)) => screen != first,
             (Some(screen), None) => {
@@ -1952,9 +2490,10 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
             break why;
         }
         let now = salsa_control::store::now();
-        wait.next = now
-            .saturating_add(wait.every_s as i64)
-            .min(wait.deadline.max(now));
+        if let Some(why) = wait.gives_up(now) {
+            break why;
+        }
+        wait.next = wait.next_check(now);
         run.inner().wait = Some(wait.clone());
         if said || kept_at.elapsed() >= KEEP_CHECKS_EVERY {
             kept_at = tokio::time::Instant::now();
@@ -1965,9 +2504,8 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
         close_check(state, run, &handle).await?;
     }
     forget_ended(state).await;
-    let waited = salsa_control::store::now()
-        .saturating_sub(wait.started)
-        .max(0);
+    let now = salsa_control::store::now();
+    let waited = now.saturating_sub(wait.started).max(0);
     let ended = json!({
         "why": why,
         "checks": wait.checks,
@@ -1975,6 +2513,11 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
         "exit_code": look.exit_code,
         "output": look.output,
         "check": look.failed,
+        "region": wait.region.is_some(),
+        "pressed": wait.press.is_some(),
+        "left_s": wait.deadline.saturating_sub(now).max(0),
+        "failed_checks": wait.failed,
+        "failing_s": wait.failing.map(|since| now.saturating_sub(since).max(0)),
     });
     wait.answer = Some(ended.clone());
     run.inner().wait = Some(wait.clone());
@@ -1983,6 +2526,10 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
         "came" if wait.command.is_none() => "The screen changed: the agent goes on.",
         "came" => "It came: the agent goes on.",
         "over" => "The wait ran out: the agent goes on.",
+        "unchanged" => {
+            "Nothing changed for a while: the agent looks whether it waits in the right place."
+        }
+        "blind" => "Salsa couldn't look: the agent hears that it doesn't know whether it came.",
         "woken" => "You woke it: the agent looks now.",
         "refused" => "Your policy holds or denies its check's command: the agent goes on.",
         _ => "Your message woke it.",
@@ -1994,6 +2541,63 @@ async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, 
     );
     tracing::info!(run = %run.id, why, checks = wait.checks, waited_s = waited, "run woke");
     answer(&ended)
+}
+
+/// Stays put on the run's lapsed action ([`Lapse`]), if it has one, until the person answers it:
+/// their answer; or none once they wrote to the run instead, which its model then hears with what
+/// lapsed. Past its time the run ends.
+async fn unanswered(state: &AppState, run: &Run) -> Result<Option<LapseAnswer>, End> {
+    loop {
+        let lapse = {
+            let mut inner = run.inner();
+            if let Some(answer) = inner.lapse_answer.take() {
+                return Ok(Some(answer));
+            }
+            inner.lapse.clone()
+        };
+        let Some(lapse) = lapse else {
+            return Ok(None);
+        };
+        tokio::select! {
+            biased;
+            () = run.woken.notified() => {}
+            () = written_to(run) => {
+                let mut inner = run.inner();
+                // An answer that came with it goes first.
+                if inner.lapse_answer.is_none() && inner.lapse.take().is_some() {
+                    inner.state = State::Running;
+                }
+                drop(inner);
+                run.notify_changed(None);
+            }
+            () = tokio::time::sleep(lapse.left()) => {
+                // Answered in this very moment: that stands.
+                let mut inner = run.inner();
+                if inner.lapse.take().is_none() {
+                    continue;
+                }
+                inner.why = Some(WHY_UNANSWERED);
+                let waited = u64::from(state.config.targets.limits.run_unanswered_s);
+                return Err((
+                    State::Failed,
+                    clip(&format!(
+                        "Nobody answered for {}: {} wasn't done",
+                        crate::runner::anthropic::span(waited),
+                        lapse.text
+                    )),
+                ));
+            }
+        }
+    }
+}
+
+/// The act its runner sends next on the desktop `args` name is asked for again: it is held only on
+/// the screen its model saw. Said of no other call: the next act would be checked in its place.
+fn check_again(state: &AppState, run: &Run, args: &Map<String, Value>) {
+    let handle = args.get("handle").and_then(Value::as_str);
+    if let Some(agent) = handle.and_then(|h| state.agents.by_handle(h)) {
+        agent.mcp.asked_again(Some(&run.lane()));
+    }
 }
 
 /// Resolves once the person has written to the run something the model hasn't had.
@@ -2019,6 +2623,69 @@ struct Look {
     failed: Option<String>,
     /// Policy held or denied the command: no check will run it, so the wait ends.
     refused: bool,
+}
+
+/// How long after a look that differs a check that pressed keys looks again.
+const PRESSED_AGAIN: Duration = Duration::from_secs(3);
+
+/// What a wait's check looks with: its session, or a test's page.
+trait Eyes {
+    /// A look, `wait`'s keys pressed before it if `press`.
+    async fn look(&mut self, wait: &Wait, press: bool) -> Result<Look, End>;
+    /// Keeps `wait` in the store, now.
+    async fn keep(&mut self, wait: &Wait);
+}
+
+struct Session<'a> {
+    state: &'a AppState,
+    run: &'a Arc<Run>,
+    held: &'a mut Option<String>,
+}
+
+impl Eyes for Session<'_> {
+    async fn look(&mut self, wait: &Wait, press: bool) -> Result<Look, End> {
+        if press || wait.press.is_none() {
+            return check(self.state, self.run, wait, self.held).await;
+        }
+        let only = Wait {
+            press: None,
+            ..wait.clone()
+        };
+        check(self.state, self.run, &only, self.held).await
+    }
+
+    async fn keep(&mut self, wait: &Wait) {
+        self.run.inner().wait = Some(wait.clone());
+        if let Err(e) = self.run.write(&self.state.db, None).await {
+            tracing::warn!(run = %self.run.id, "keeping the wait's first look: {e:#}");
+        }
+    }
+}
+
+/// One check's look, with `wait`'s keys if it presses any. A wait that does compares with the
+/// screen as its model left it, looked at before any key: a page the model loaded minutes ago may
+/// show at the first reload what is waited for, and as the first look that would never change
+/// again. That look is kept in the store before the first key, so that a restart between the two
+/// doesn't take the reloaded page for it. A page still loading, its keys just pressed, is no
+/// change: one that differs is looked at again, with nothing pressed.
+async fn look_with_keys(wait: &mut Wait, eyes: &mut impl Eyes) -> Result<Look, End> {
+    if wait.press.is_none() {
+        return eyes.look(wait, false).await;
+    }
+    if wait.first.is_none() {
+        let look = eyes.look(wait, false).await?;
+        if look.screen.is_none() {
+            return Ok(look);
+        }
+        wait.first = look.screen;
+        eyes.keep(wait).await;
+    }
+    let look = eyes.look(wait, true).await?;
+    if look.screen.is_none() || look.screen == wait.first {
+        return Ok(look);
+    }
+    tokio::time::sleep(PRESSED_AGAIN).await;
+    eyes.look(wait, false).await
 }
 
 /// One check of `wait`: a look (the screen, or the command) on its session, as the run. The
@@ -2086,13 +2753,42 @@ async fn look_on(
     let lane = run.lane();
     let mut look = Look::default();
     let ran = if desktop {
-        quiet(
-            state,
-            run,
-            "observe",
-            json!({"handle": handle, "run_id": lane}),
-        )
-        .await?
+        let mut look = wait.region.clone().unwrap_or(json!({}));
+        look["handle"] = handle.into();
+        look["run_id"] = lane.clone().into();
+        let pressed = match &wait.press {
+            Some(keys) => {
+                // What the keys do shows before the look: a page's reload, to its end.
+                let act = json!({"handle": handle, "run_id": lane, "return": "none",
+                    "actions": [{"type": "key", "keys": keys}, {"type": "wait", "ms": 1000}]});
+                look["settle"] = json!({"until": "quiet", "quiet_ms": 500, "timeout_ms": 10_000});
+                Some(quiet(state, run, "act", act).await?).filter(is_error)
+            }
+            None => None,
+        };
+        match pressed {
+            Some(refused) => refused,
+            // A look that a desktop left without an answer says nothing of it: again, until it
+            // answers, or has been silent for long enough to count as a check that failed.
+            None => loop {
+                let seen = quiet(state, run, "observe", look.clone()).await?;
+                match sc(&seen, "silent_ms").and_then(|ms| ms.as_u64()) {
+                    Some(ms) if ms < SILENT_MS => {}
+                    Some(ms) => {
+                        let look = Look {
+                            failed: Some(format!(
+                                "desktop_silent: {} hasn't answered for {} s, though its connection is open",
+                                wait.target.as_deref().unwrap_or(&run.spec.target),
+                                ms / 1000
+                            )),
+                            ..Look::default()
+                        };
+                        return Ok((look, None));
+                    }
+                    None => break seen,
+                }
+            },
+        }
     } else if let Some(command) = &wait.command {
         let yield_ms = tools::MAX_WAIT.as_millis() as u64;
         let mut ran = quiet(
@@ -2137,11 +2833,15 @@ async fn look_on(
         {
             crate::approvals::record(state, &held, None, None);
         }
+        // The screen is another size now, and the region isn't on it: a change, not a failure.
+        if desktop && code.as_deref() == Some("out_of_bounds") {
+            look.screen = code;
+            return Ok((look, None));
+        }
         look.failed = Some(failed(&ran));
         return Ok((look, code));
     }
     if desktop {
-        use sha2::Digest;
         look.screen = ran
             .get("content")
             .and_then(Value::as_array)
@@ -2149,7 +2849,7 @@ async fn look_on(
             .flatten()
             .find(|c| c.get("type").and_then(Value::as_str) == Some("image"))
             .and_then(|c| c.get("data").and_then(Value::as_str))
-            .map(|png| salsa_ipc::hex(&sha2::Sha256::digest(png.as_bytes())));
+            .map(crate::runner::anthropic::screen_hash);
         if look.screen.is_none() {
             look.failed = Some("the session showed no screen".into());
         }
@@ -2361,6 +3061,7 @@ async fn drive(state: AppState, run: Arc<Run>, runner: Runner) {
         let mut inner = run.inner();
         inner.state = end;
         inner.waiting = None;
+        inner.lapse = None;
         inner.wait = None;
         inner.ended_at = Some(salsa_control::store::now());
         (inner.tokens, inner.why.filter(|_| end == State::Failed))
@@ -2553,6 +3254,15 @@ enum Runner {
 
 /// Starts the runner, or takes on the one a dead edge kept, and answers it until the run ends.
 async fn conduct(state: &AppState, run: &Arc<Run>, runner: Runner) -> End {
+    // One read from the store that stayed put on a lapsed action does so with no runner: started
+    // before the person answered, its model would be asked what to do. An adopted runner sends the
+    // call again by itself, which waits in its turn ([`call_value`]).
+    if matches!(runner, Runner::Resumed) {
+        match unanswered(state, run).await {
+            Ok(answer) => run.inner().declined = answer == Some(LapseAnswer::Decline),
+            Err(end) => return end,
+        }
+    }
     let (socket, adopted) = match runner {
         Runner::Adopted(socket) => {
             // No hello and no Start: the dead edge's were. What the runner sent before its answer
@@ -2570,7 +3280,8 @@ async fn conduct(state: &AppState, run: &Arc<Run>, runner: Runner) -> End {
         }
     };
     // A run resumed in its wait stays sleeping until its runner waits again.
-    if run.state() != State::Sleeping {
+    // One that stays put on a lapsed action waits on.
+    if run.state() != State::Sleeping && run.lapsed().is_none() {
         run.set_state(State::Running);
     }
     let socket = Arc::new(socket);
@@ -2818,6 +3529,17 @@ async fn call_value(
             ));
         }
     };
+    // Its held call lapsed, and the edge that answered its runner's wait died: the call it sends
+    // again waits for the person's answer.
+    if !quiet {
+        match unanswered(state, run).await? {
+            Some(LapseAnswer::Decline) => {
+                return Ok(tool_error(Code::PolicyDenied, "the person declined it"));
+            }
+            Some(LapseAnswer::AskAgain) if tool == "act" => check_again(state, run, &args),
+            Some(LapseAnswer::AskAgain) | None => {}
+        }
+    }
     // The run's own lane, target and open key: never the runner's to choose.
     let lane = run.lane();
     args.insert("run_id".into(), lane.clone().into());
@@ -2851,15 +3573,17 @@ async fn call_value(
             "open_key".into(),
             run.spec.open_key(&run.id, &target).into(),
         );
+        if let Some(refused) = desk_free(state, run, &target).await? {
+            return Ok(refused);
+        }
         args.insert("target".into(), target.into());
         args.remove("ephemeral");
     }
     // The read before a write asks only for the file's hash: it is the write's, and shows nothing
     // unless it fails for another reason than the file not being there yet.
     let probe = tool == "fs_read" && args.get("limit").and_then(Value::as_u64) == Some(0);
-    // A call on the terminal the runner opens for a person: its open,
-    // and the runner's reads of its screen (`view: screen`), which the model's own commands,
-    // with no terminal, never make.
+    // A call on a terminal the runner opened, the person's or the model's program's: its open,
+    // and the runner's reads of its screen (`view: screen`), which a plain command never makes.
     let terminal = match tool {
         "shell_run" => args.get("tty") == Some(&Value::Bool(true)),
         "wait_event" => args.get("view").and_then(Value::as_str) == Some("screen"),
@@ -2891,6 +3615,9 @@ async fn call_value(
             if let Some(target) = &on {
                 detail["target"] = target.clone().into();
             }
+            if looks::call(tool, &args) {
+                detail["looks"] = true.into();
+            }
             run.event("action", text, detail);
         }
     }
@@ -2898,17 +3625,36 @@ async fn call_value(
     // nodes) waits for the link, as long as the client's backoff takes, then is sent again:
     // an open, or a call whose session was suspended,
     // which the failed resume kept from running.
+    // A computer the run was on and that can't be reached now (it restarts, its network dropped)
+    // is waited for too, at most `AWAY_WAIT`: told at once, a model asks again at every turn. So is
+    // a desktop that goes away under the call, which meets it a moment sooner ([`invoke`]).
     // Its events say that it waits, and that the session it lost was connected again.
-    let deadline = tokio::time::Instant::now() + LINK_WAIT;
+    let since = tokio::time::Instant::now();
+    let mut deadline = since + LINK_WAIT;
+    let mut pause = Duration::from_secs(1);
     let mut waited = false;
-    let (value, lost) = loop {
+    // Whether an act's desktop went away under it: some of its inputs may have arrived.
+    let mut cut = false;
+    let (mut value, lost) = loop {
         let (value, lost) = invoke(state, run, tool, &args, &lane, !quiet).await;
+        cut |= tool == "act" && lost == Lost::Under;
+        let code = value
+            .pointer("/structuredContent/code")
+            .and_then(Value::as_str);
+        if tool == "session_open" && !quiet && no_place(&value) {
+            // One at work on another computer is told instead: runs that each hold a desktop and
+            // want one more could wait for each other.
+            if !run.inner().sessions.is_empty() {
+                break (value, lost);
+            }
+            wait_for_a_place(state, run, &value).await?;
+            deadline = tokio::time::Instant::now() + LINK_WAIT;
+            continue;
+        }
+        // `internal` too: a computer that is starting closes the connection in the handshake.
         if quiet
-            || value
-                .pointer("/structuredContent/code")
-                .and_then(Value::as_str)
-                != Some("target_unavailable")
-            || !(tool == "session_open" || lost == Lost::Still)
+            || !matches!(code, Some("target_unavailable" | "internal"))
+            || !(tool == "session_open" || matches!(lost, Lost::Still | Lost::Under))
         {
             break (value, lost);
         }
@@ -2923,7 +3669,27 @@ async fn call_value(
             break (value, lost);
         };
         let Some(computer) = linking(state, &target, &value).await else {
-            break (value, lost);
+            let was_on = matches!(lost, Lost::Still | Lost::Under)
+                || run.inner().sessions.iter().any(|o| o.target == target);
+            if !was_on || since.elapsed() + pause > AWAY_WAIT {
+                break (value, lost);
+            }
+            if !waited {
+                waited = true;
+                run.event(
+                    "result",
+                    &format!(
+                        "target_unavailable: {target} can't be reached: the run waits for it, at \
+                         most {} s",
+                        AWAY_WAIT.as_secs()
+                    ),
+                    json!({"tool": tool, "ok": false}),
+                );
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_secs(8));
+            may_go_on(state, run).await?;
+            continue;
         };
         if !waited {
             waited = true;
@@ -2944,6 +3710,23 @@ async fn call_value(
         may_go_on(state, run).await?;
         tracing::info!(run = %run.id, tool, computer, "a run's computer linked again: its call is sent again");
     };
+    // Sent again, it ran nothing: its step is from before the connection closed. But that is no
+    // answer to whether it ran the first time.
+    if cut
+        && value.get("isError") == Some(&Value::Bool(true))
+        && let Some(sc) = value
+            .get_mut("structuredContent")
+            .and_then(Value::as_object_mut)
+    {
+        sc.insert("cut".into(), true.into());
+        let why = sc.get("message").and_then(Value::as_str).unwrap_or("");
+        let message = if sc.get("code").and_then(Value::as_str) == Some("stale_observation") {
+            CUT.to_owned()
+        } else {
+            format!("{CUT}; {why}")
+        };
+        sc.insert("message".into(), message.into());
+    }
     if !quiet
         && lost == Lost::Resumed
         && let Some(target) = on_target(run, &args)
@@ -3010,6 +3793,10 @@ async fn call_value(
             );
         }
     }
+    if let Some(text) = &said {
+        again::count(&mut run.inner().again, tool, text, &value);
+    }
+    let held_act = matches!(run.inner().held, Some(("act", _)));
     after_call(
         state,
         run,
@@ -3023,6 +3810,15 @@ async fn call_value(
         .pointer("/structuredContent/code")
         .and_then(Value::as_str)
         == Some("approval_required");
+    // Nobody confirmed it in time: the runner's wait goes on until the person answers.
+    if tool == "wait_event"
+        && let Some(answer) = unanswered(state, run).await?
+    {
+        if answer == LapseAnswer::AskAgain && held_act {
+            check_again(state, run, &args);
+        }
+        value["structuredContent"]["lapsed"] = answer.as_str().into();
+    }
     if let (true, Some(text)) = (holds, said) {
         let mut inner = run.inner();
         if inner.waiting.is_some() {
@@ -3175,9 +3971,104 @@ async fn link_back(state: &AppState, computer: &str, deadline: tokio::time::Inst
     }
 }
 
+/// Holds a run's open of an RDP desktop while another run on this node has it: a Windows computer
+/// gives an account one desktop at a time, so the second sign-in would end the first run's session.
+/// A run that has opened nothing yet waits its turn, in the order they were started, and its steps
+/// say for which; one at work on another computer is told instead (the answer), since the two could
+/// wait for each other.
+async fn desk_free(state: &AppState, run: &Arc<Run>, target: &str) -> Result<Option<Value>, End> {
+    let (first, again) = {
+        let inner = run.inner();
+        (
+            inner.sessions.is_empty(),
+            inner.sessions.iter().any(|o| o.target == target),
+        )
+    };
+    if again || !run.spec.desktop_of(target).unwrap_or(false) {
+        return Ok(None);
+    }
+    let mut said = false;
+    while let Some(other) = state.runs.on_desk(run, target) {
+        if !said {
+            let name = target.to_owned();
+            let kind = state.db.run(move |s| Ok(s.target(&name)?.map(|t| t.kind)));
+            if !matches!(
+                kind.await,
+                Ok(Some(salsa_control::inventory::TargetKind::Rdp))
+            ) {
+                return Ok(None);
+            }
+        }
+        let whose = if other.owner == run.owner {
+            format!("your run “{}”", other.name())
+        } else {
+            "another person's run".to_owned()
+        };
+        if !first {
+            let busy = format!(
+                "{target} is in use by {whose}, and Windows gives an account one desktop at a time"
+            );
+            return Ok(Some(tool_error(crate::api::Code::TargetUnavailable, &busy)));
+        }
+        if !said {
+            said = true;
+            // Its newest step while it waits, which its row shows.
+            let wait = format!(
+                "wait for {whose} to end: it has {target}, and Windows gives an account one \
+                 desktop at a time"
+            );
+            run.event("action", &wait, json!({"tool": "session_open"}));
+        }
+        other.ended(Duration::from_secs(10)).await;
+        may_go_on(state, run).await?;
+    }
+    Ok(None)
+}
+
+/// Whether an open was refused because the server runs its most desktops (`[budget] desktops`).
+fn no_place(value: &Value) -> bool {
+    let said = |key: &str| {
+        value
+            .pointer(&format!("/structuredContent/{key}"))
+            .and_then(Value::as_str)
+    };
+    said("code") == Some("rate_limited") && said("limit") == Some("desktops")
+}
+
+/// Holds a run whose first open found every desktop's place taken (`refused`, the open's answer)
+/// until this node has one: its steps say what it waits for, once, and the ledger is read, so that
+/// the wait asks the policy nothing. A stop ends it, as it ends any call.
+async fn wait_for_a_place(state: &AppState, run: &Arc<Run>, refused: &Value) -> Result<(), End> {
+    let message = refused
+        .pointer("/structuredContent/message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let why = message.split("; retry after").next().unwrap_or(message);
+    let wait = clip(&format!("wait for another desktop session to end: {why}"));
+    let said = run
+        .inner()
+        .events
+        .iter()
+        .any(|e| e["kind"] == "action" && e["text"] == wait.as_str());
+    if !said {
+        run.event("action", &wait, json!({"tool": "session_open"}));
+    }
+    loop {
+        tokio::time::sleep(Duration::from_secs(crate::budget::RETRY_AFTER_S)).await;
+        may_go_on(state, run).await?;
+        if crate::placement::room_here(state) {
+            return Ok(());
+        }
+    }
+}
+
 /// How long a run's call waits for a computer whose Salsa client is linking again: the client's
 /// backoff, whose waits from a drop (1 s, doubling to 30 s) sum to about 90 s.
 pub(crate) const LINK_WAIT: Duration = Duration::from_secs(90);
+
+/// How long a run's call waits for a computer it was on and that can't be reached now: a restart
+/// of most, and a network's short drop.
+const AWAY_WAIT: Duration = Duration::from_secs(60);
 
 /// One send of a run's tool call through the agent surface, recorded on its session as an MCP
 /// host's `tools/call` is: its result, and what came of its session when it was suspended (its
@@ -3227,6 +4118,8 @@ async fn invoke(
     // The call's record, as MCP keeps it: on the session the handle names, or for an open, on the
     // session it opens.
     let mut suspended = None;
+    // The desktop's session, connected as the call begins.
+    let mut connected = None;
     let recorded = if tool == "session_open" {
         let opened = crate::calls::Opened::default();
         ctx.opened = Some(opened.clone());
@@ -3241,7 +4134,11 @@ async fn invoke(
             .get(&run.principal, crate::agent::run_of(Some(lane)), handle)
         {
             Some(agent) => {
-                suspended = agent.suspended().then(|| agent.clone());
+                if agent.suspended() {
+                    suspended = Some(agent.clone());
+                } else if matches!(tool, "act" | "observe") {
+                    connected = Some(agent.clone());
+                }
                 let call = crate::calls::Call::start(&agent, head, Some(&request));
                 ctx.call = Some(call.number());
                 Recorded::Call(call)
@@ -3269,6 +4166,11 @@ async fn invoke(
         Recorded::None => {}
     }
     let lost = match suspended {
+        None if value.pointer("/structuredContent/code") == Some(&json!("target_unavailable"))
+            && connected.as_ref().is_some_and(|agent| agent.suspended()) =>
+        {
+            Lost::Under
+        }
         None => Lost::No,
         Some(agent)
             if !agent.suspended()
@@ -3281,13 +4183,18 @@ async fn invoke(
     (value, lost)
 }
 
+/// What a person reads of an act whose desktop went away under it.
+const CUT: &str = "the connection to the desktop closed while this ran, so some of it may have \
+     reached the desktop";
+
 /// What a run's call found of its session: whether it had lost its target (suspended), and then
-/// whether the call's resume connected it again.
+/// whether the call's resume connected it again; or whether it lost its desktop under the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lost {
     No,
     Resumed,
     Still,
+    Under,
 }
 
 /// The words of a `lease` event: who acts on the run's session now. `expired`: the agent's
@@ -3315,6 +4222,33 @@ fn lease_detail(view: &crate::lease::View, agent: &crate::agent::Agent) -> Value
         "handle": agent.handle,
         "target": agent.target,
     })
+}
+
+/// Whether the person changed what a run was doing, by its events: who began tells it. They wrote
+/// to its agent or took its computer over unasked. What the agent asked for is an answer: a reply
+/// to its question, a sign-in, a code, a captcha, an approval, and the note on handing back. But
+/// what it asked for as `other` it couldn't do itself: the person who took over then did.
+fn corrected<'a>(events: impl Iterator<Item = &'a Value>) -> bool {
+    // The agent asked for what is a person's each time; and it hasn't gone on since it asked.
+    let (mut routine, mut asked) = (false, false);
+    for e in events {
+        match e["kind"].as_str() {
+            Some("asking") => asked = true,
+            Some("action" | "model") => asked = false,
+            Some("message") if !asked => return true,
+            Some("lease") => match e["detail"]["state"].as_str() {
+                Some("person") if !routine => return true,
+                Some("person") => {}
+                _ => {
+                    let kind = e["detail"]["request"]["kind"].as_str();
+                    routine = kind.is_some_and(|kind| kind != "other");
+                    asked |= kind.is_some();
+                }
+            },
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Follows the lease of the run's session until the run ends: each change of who acts on it (or
@@ -3365,7 +4299,11 @@ fn follow_lease(
                         } else {
                             format!("On {}: {text}", agent.target)
                         };
-                        run.event("lease", &text, lease_detail(&view, &agent));
+                        let mut detail = lease_detail(&view, &agent);
+                        if expired && view.asked.is_none() {
+                            detail["expired"] = true.into();
+                        }
+                        run.event("lease", &text, detail);
                     }
                     last = view;
                 }
@@ -3379,10 +4317,10 @@ fn follow_lease(
     })
 }
 
-/// A terminal run's terminals whose shells ended: each ends as its
-/// command's result does, `your terminal's shell has ended`, with its watch id in `ended`, so the
-/// panel no longer offers to watch or take over a terminal that takes no input. The run's
-/// session's tty jobs are the runner's own, each a terminal it opened for the person.
+/// A terminal run's terminals that ended: each ends as its command's result does, `your terminal's
+/// shell has ended` (`the program in its terminal has ended`, for one the model started), with its
+/// watch id in `ended`, so the panel no longer offers to watch or take over a terminal that takes no
+/// input. The run's session's tty jobs are the runner's own.
 ///
 /// The edge's shutdown (`shutdown`) ends it, as it does [`follow_lease`]: what the sessions' end
 /// with the edge does to the run's terminals is no step of the run.
@@ -3415,7 +4353,11 @@ fn follow_terminals(
                         if said.insert(job.job.clone()) {
                             run.event(
                                 "result",
-                                "your terminal's shell has ended",
+                                if job.command == crate::runner::anthropic::PERSON_SHELL {
+                                    "your terminal's shell has ended"
+                                } else {
+                                    "the program in its terminal has ended"
+                                },
                                 json!({"tool": "shell_run", "ok": true,
                                     "ended": format!("{}/{}", agent.handle, job.job)}),
                             );
@@ -3508,12 +4450,18 @@ fn after_call(
             .unwrap_or_default()
             .to_owned();
         let held = state.approvals.get(&id);
-        let text = held
-            .as_ref()
-            .map_or_else(|| message.to_owned(), |a| held_text(&a.item()));
+        let (text, mut detail) = match &held {
+            Some(a) => held_event(a),
+            None => (message.to_owned(), json!({})),
+        };
         run.inner().waiting = Some(id.clone());
         run.set_state(State::Waiting);
-        let mut detail = json!({"approval": id, "expires_at": sc.get("approval").and_then(|a| a.get("expires_at"))});
+        detail["approval"] = id.into();
+        detail["expires_at"] = sc
+            .get("approval")
+            .and_then(|a| a.get("expires_at"))
+            .cloned()
+            .unwrap_or_default();
         // Held for an approver (approver role): what tells the run's person says so.
         if held
             .as_ref()
@@ -3537,12 +4485,44 @@ fn after_call(
                 .and_then(Value::as_str)
                 .unwrap_or("decided");
             let waiting = run.inner().waiting.take();
-            run.set_state(State::Running);
-            run.event(
-                "decided",
-                decision,
-                json!({"approval": waiting.unwrap_or_else(|| id.to_owned()), "decision": decision}),
-            );
+            let mut detail =
+                json!({"approval": waiting.unwrap_or_else(|| id.to_owned()), "decision": decision});
+            if decision == "expired" {
+                state.audit.append(
+                    run.principal.id(),
+                    &run.id,
+                    salsa_control::audit::Event::RunLapsed {
+                        approval: detail["approval"].as_str().unwrap_or_default().to_owned(),
+                    },
+                );
+            }
+            // An embedder's run goes on at once, whatever the limit: the agent panel loses its
+            // buttons with the confirmation and has none to ask again with (its size limit), so
+            // nobody there would learn that the run waits. Once the panel has one, it can wait too.
+            let stays_s = if run.owner.starts_with("sp-") {
+                0
+            } else {
+                state.config.targets.limits.run_unanswered_s
+            };
+            if decision == "expired" && stays_s > 0 {
+                let until = salsa_control::store::now().saturating_add(i64::from(stays_s));
+                detail["until"] = salsa_control::store::rfc3339(until).into();
+            }
+            // In one step, so that no write of the run finds it at work between the two.
+            let seq = {
+                let mut inner = run.inner();
+                let seq = push(&mut inner, "decided", decision, detail).0;
+                if decision == "expired" {
+                    // The same call after this is a step of its own.
+                    inner.held = None;
+                    inner.lapse = Lapse::of(&inner.events);
+                }
+                if inner.lapse.is_none() && !inner.state.ended() {
+                    inner.state = State::Running;
+                }
+                seq
+            };
+            run.notify_changed(Some(seq));
         } else if sc.get("job").is_some_and(Value::is_string)
             && sc.get("status").and_then(Value::as_str) != Some("running")
             && !error
@@ -3562,7 +4542,14 @@ fn after_call(
     }
     if matches!(
         tool,
-        "act" | "shell_run" | "fs_read" | "fs_write" | "observe" | "message_person" | "annotate"
+        "act"
+            | "shell_run"
+            | "shell_write"
+            | "fs_read"
+            | "fs_write"
+            | "observe"
+            | "message_person"
+            | "annotate"
     ) {
         let text = if error && tool == "act" && code == "precondition_failed" {
             // Its step is from before a take-over and hand-back: the edge's words are the
@@ -3582,14 +4569,120 @@ fn after_call(
         {
             detail["watch"] = format!("{handle}/{job}").into();
         }
-        // A look and a draw show their result only when they fail: the
-        // draw's step says what the person sees.
-        let quiet = matches!(tool, "observe" | "annotate");
+        // A look, a draw and typing in a terminal show their result only when they fail: the
+        // step says what the person sees.
+        let quiet = matches!(tool, "observe" | "annotate" | "shell_write");
         if (!quiet || error) && (shown || tool != "annotate") {
             run.event("result", &text, detail);
         }
     }
     Ok(())
+}
+
+/// Since when a run has taken no step, as its events have said it: its newest action, or what let
+/// it go on after a wait since. A message counts only as the reply to a question: one to a run at
+/// work is no answer, and one that hangs still hangs.
+#[derive(Default)]
+struct Still {
+    from: Value,
+    asked: bool,
+}
+
+impl Still {
+    fn hears(&mut self, event: &Value) {
+        match event["kind"].as_str() {
+            Some("asking") => self.asked = true,
+            Some("message") if !self.asked => {}
+            Some("action" | "decided" | "lease" | "woke" | "retrying" | "resumed" | "message") => {
+                *self = Self {
+                    from: event["at"].clone(),
+                    asked: false,
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Of a run's `events`, the last action that may have changed something, if it failed: `{text, at,
+/// target, unanswered}`, `target` the run's first, `first`, when the action names none. One that
+/// nobody confirmed in time (`unanswered`) wasn't done, so it counts as failed, unless the person
+/// declines the same later. One that failed before
+/// it was made good: of 81 real runs that ended right, 17 had a step that failed on the way, and
+/// none a last change that failed (docs/reports/yardstick.md). What only looked isn't a change
+/// (`looks`), and a command whose last part looks (`…; diff a b`) answers with its exit code. An
+/// act that policy or a person kept from running (`REFUSALS`) didn't fail: whoever decided that knows.
+fn failed_step<'a>(events: impl IntoIterator<Item = &'a Value>, first: &str) -> Option<Value> {
+    const REFUSALS: [&str; 4] = [
+        "policy_denied",
+        "paused",
+        "control_revoked",
+        "observer_required",
+    ];
+    // `failed` has the lapse's `decided` event with a change that nobody confirmed in time.
+    let mut change: Option<&Value> = None;
+    let mut failed: Option<(&Value, Option<&Value>)> = None;
+    for e in events {
+        if e["kind"] == "action" {
+            change = Some(e).filter(|e| e["detail"]["looks"] != true);
+        }
+        if e["kind"] == "decided" {
+            match e["detail"]["decision"].as_str() {
+                // No result comes of it; the next result is another call's.
+                Some("expired") => failed = change.take().map(|of| (of, Some(e))).or(failed),
+                Some("declined") => {
+                    // The lapsed action itself, or the same asked for again.
+                    failed = failed.filter(|(of, lapse)| {
+                        lapse.is_none_or(|lapse| {
+                            lapse["detail"]["approval"] != e["detail"]["approval"]
+                                && change.is_none_or(|c| c["text"] != of["text"])
+                        })
+                    });
+                }
+                _ => {}
+            }
+        }
+        let (Some(of), true) = (change, e["kind"] == "result") else {
+            continue;
+        };
+        let text = e["text"].as_str().unwrap_or("");
+        let bad = if e["detail"]["ok"] == false {
+            if REFUSALS.contains(&text.split(':').next().unwrap_or("")) {
+                continue;
+            }
+            true
+        } else {
+            let command = of["text"].as_str().and_then(|t| t.strip_prefix("run "));
+            text.strip_prefix("exit ")
+                .is_some_and(|code| !code.starts_with('0'))
+                && command.is_some_and(|c| !looks::ends_looking(c))
+        };
+        failed = bad.then_some((of, None));
+    }
+    let (of, lapse) = failed?;
+    Some(json!({
+        "text": of["text"],
+        "at": of["at"],
+        "target": of["detail"]["target"].as_str().unwrap_or(first),
+        "unanswered": lapse.is_some(),
+    }))
+}
+
+/// A held call's `confirmation` event: its text, and what its detail says of it besides. A run's
+/// events are kept with the run and read by whoever follows it (its person's panel, an embedder's
+/// backend and the pages it gives a view ticket), so the values a command's environment has and
+/// what a file gets, which no event said before, stay out: `cut` then says that the event isn't
+/// all of it, as it does for one too long, and the panel leaves Confirm to where the whole shows.
+pub(crate) fn held_event(a: &crate::approvals::Approval) -> (String, Value) {
+    let (more, left_out) = a.more_in_events();
+    let mut detail = json!({});
+    if let Some(more) = more {
+        detail["more"] = crate::policy::cut(&more, MAX_EVENT_TEXT).into();
+    }
+    if left_out || a.whole().chars().count() > MAX_EVENT_TEXT - 200 {
+        detail["cut"] = true.into();
+    }
+    (held_text(&a.item()), detail)
 }
 
 /// What a held call does, in words, from its approval's item.
@@ -3624,8 +4717,17 @@ fn describe(tool: &str, args: &Map<String, Value>) -> Option<String> {
         "observe" if args.get("region").is_some() => "look closer at part of the screen".into(),
         "observe" => "look at the screen".into(),
         "shell_run" if args.get("tty") == Some(&Value::Bool(true)) => {
-            format!("open a terminal for you: {}", s("cmd"))
+            let what = if s("cmd") == crate::runner::anthropic::PERSON_SHELL {
+                "open a terminal for you"
+            } else {
+                "run in a terminal"
+            };
+            format!("{what}: {}", s("cmd"))
         }
+        "shell_write" => format!(
+            "type {} in its terminal",
+            crate::runner::terminal::typed(s("chars"))
+        ),
         "shell_run" => format!("run {}", s("cmd")),
         "fs_read" => format!("read {}", s("path")),
         "message_person" => format!("message {} in their chat: {}", s("to"), s("text")),
@@ -4138,7 +5240,7 @@ pub(crate) fn cached_tokens(body: &Value) -> u64 {
 /// (`key_updated_at`) but the vault doesn't yet is waited for up to three
 /// [`crate::cluster::VAULT_POLL`]s while this node's vault takes it (a run
 /// started on the node with room right after its provider's key was set on another).
-async fn provider_key(
+pub(crate) async fn provider_key(
     state: &AppState,
     provider: &salsa_control::providers::Provider,
 ) -> Result<Option<salsa_ipc::Secret>, String> {
@@ -4509,6 +5611,9 @@ mod bound_tests {
             from.model_task(),
             "Carry out the skill \"restart\" (version 3), which a person wrote to teach you this \
              task. Its instructions, in Markdown:\n\n<instructions>\nRestart it.\n</instructions>\
+             \n\nIt was written from an earlier time: where the screen differs from it, the \
+             screen is right. Before you submit or send anything, check on the screen that each \
+             thing you attached or named is this time's, not one left from before.\
              \n\nIts inputs, as the person filled them in:\n- service: nginx"
         );
         let mut old: Value = serde_json::to_value(spec("dev-ssh")).unwrap();
@@ -4580,6 +5685,7 @@ mod bound_tests {
                 assert_eq!(e["type"], "run.state");
                 assert_eq!(e["run"], run.id.as_str());
                 assert_eq!(e["target"], "box");
+                assert_eq!(e["unfinished"], false);
                 e["state"].as_str().unwrap()
             })
             .collect();
@@ -4594,7 +5700,7 @@ mod bound_tests {
         );
     }
 
-    /// A person has at most [`MAX_ACTIVE`] runs going, counted in the store as each starts
+    /// A person has at most `[limits] runs` going, counted in the store as each starts
     /// (on every node; the store's own test, a_person_s_runs_going_are_counted_on_every_node,
     /// has two nodes); and every run of theirs going here is asked to stop, once.
     #[tokio::test]
@@ -4606,32 +5712,101 @@ mod bound_tests {
             async move {
                 let run = Arc::new(Run::new(owner, spec("box")));
                 run.event("started", "", json!({}));
-                let claimed = run.claim(&state.db).await.unwrap();
-                claimed.then(|| {
+                let claimed = run.claim(&state.db, 3, None).await.unwrap();
+                (claimed == Claimed::New).then(|| {
                     state.runs.add(&run);
                     run
                 })
             }
         };
         let mut mine = Vec::new();
-        for _ in 0..MAX_ACTIVE {
+        for _ in 0..3 {
             mine.push(claim("u-a").await.expect("under the most"));
         }
         assert!(claim("u-a").await.is_none(), "one more than the most");
         // Another person's runs don't count, and a run that ended makes room.
         let theirs = claim("u-b").await.unwrap();
-        mine[3].set_state(State::Done);
-        mine[3].write(&state.db, None).await.unwrap();
+        mine[2].end_for_test();
+        mine[2].write(&state.db, None).await.unwrap();
         claim("u-a").await.unwrap();
         assert!(claim("u-a").await.is_none());
-        assert_eq!(state.runs.of("u-a").len(), MAX_ACTIVE + 1);
+        assert_eq!(state.runs.of("u-a").len(), 4);
 
         // Every run of a person's that is going is asked to stop, once; nobody else's.
-        assert_eq!(state.runs.stop_all_of("u-a", "an admin"), MAX_ACTIVE);
-        assert!(mine[0].stop.is_cancelled() && !mine[3].stop.is_cancelled());
+        assert_eq!(state.runs.stop_all_of("u-a", "an admin"), 3);
+        assert!(mine[0].stop.is_cancelled() && !mine[2].stop.is_cancelled());
         assert_eq!(mine[0].stop_asked_by().as_deref(), Some("an admin"));
         assert!(!theirs.stop.is_cancelled());
         assert_eq!(state.runs.stop_all_of("u-a", "an admin"), 0);
+    }
+
+    /// A run's person put it right when they told its agent something unasked, or acted on its
+    /// computer for more than what is a person's each time (a sign-in); not when they answered it.
+    /// It is said once the run has ended, and of a skill picked in a chat, for what came after it was.
+    #[test]
+    fn a_run_says_whether_its_person_put_its_skill_right() {
+        let lease = |state: &str, kind: Option<&str>| {
+            let request = kind.map(|k| json!({"kind": k, "reason": "Please."}));
+            json!({"kind": "lease", "detail": {"state": state, "request": request}})
+        };
+        let person = [lease("person", None)];
+        let back = lease("agent", None);
+        let message = json!({"kind": "message", "text": "Press Send."});
+        let of = |events: &[Value]| corrected(events.iter());
+        assert!(!of(&[json!({"kind": "action", "text": "click"})]));
+        assert!(of(std::slice::from_ref(&message)));
+        assert!(of(&person));
+        let login = [lease("paused", Some("login")), person[0].clone(), back];
+        assert!(!of(&login));
+        assert!(of(&[&login[..], &person].concat()));
+        assert!(of(&[lease("paused", Some("other")), person[0].clone()]));
+        // An answer, however many messages it takes, and the note on handing back, are none; what
+        // is said once the agent went on is.
+        let step = |kind: &str| json!({"kind": kind, "text": "On it."});
+        let answered = [
+            step("model"),
+            step("asking"),
+            message.clone(),
+            message.clone(),
+        ];
+        assert!(!of(&answered));
+        assert!(of(
+            &[&answered[..], &[step("action"), message.clone()]].concat()
+        ));
+        assert!(of(
+            &[&answered[..], &[step("model"), message.clone()]].concat()
+        ));
+        assert!(!of(&[&login[..], std::slice::from_ref(&message)].concat()));
+        assert!(of(
+            &[&login[..], &[step("action"), message.clone()]].concat()
+        ));
+        assert!(!of(&[lease("paused", Some("other")), message.clone()]));
+
+        let runs = Runs::new(None, Spawner::InProcess);
+        let run = runs.asking_for_test("dev", "Which button?");
+        assert_eq!(run.json()["skill"], Value::Null);
+        run.event("message", "Look around.", json!({}));
+        run.event(
+            "skill",
+            "",
+            json!({"name": "file", "version": 2, "inputs": {}}),
+        );
+        let said = |run: &Run| run.json()["skill"]["corrected"].clone();
+        run.set_state(State::Running);
+        assert_eq!(said(&run), false);
+        run.set_state(State::Done);
+        assert_eq!(said(&run), false, "it was told before it picked the skill");
+
+        let run = runs.asking_for_test("dev", "Which button?");
+        run.event(
+            "skill",
+            "",
+            json!({"name": "file", "version": 2, "inputs": {}}),
+        );
+        run.event("message", "Press Send.", json!({}));
+        assert_eq!(said(&run), false, "it goes on");
+        run.set_state(State::Done);
+        assert_eq!(said(&run), true);
     }
 
     /// A pause, a take-over, a hand-back and the agent's request for a person
@@ -4815,8 +5990,8 @@ mod bound_tests {
             cols: 100,
             rows: 30,
         };
-        agent.note_tty_job("j-1", "exec sh -l", size);
-        agent.note_tty_job("j-2", "exec sh -l", size);
+        agent.note_tty_job("j-1", crate::runner::anthropic::PERSON_SHELL, size);
+        agent.note_tty_job("j-2", "./setup", size);
         drop(follow_terminals(
             run.clone(),
             &agent,
@@ -4853,6 +6028,7 @@ mod bound_tests {
         }
         let said = ends(&run);
         assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[1].0, "the program in its terminal has ended");
         assert_eq!(said[1].1["ended"], format!("{}/j-2", agent.handle));
     }
 
@@ -5173,12 +6349,171 @@ mod run_tests {
         (dir, state)
     }
 
+    /// Windows gives an account one desktop at a time: a run's first open of an RDP desktop waits
+    /// for the run that has it, and says so; one at work on another computer is refused instead,
+    /// and nothing waits on another kind of target.
+    #[tokio::test(start_paused = true)]
+    async fn runs_take_turns_on_one_rdp_desktop() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::EdgeConfig {
+            web_root: Some(dir.path().to_path_buf()),
+            state_dir: dir.path().join("state"),
+            targets: crate::config::Config::parse(
+                &format!(
+                    "[[target]]\nname = \"win\"\nkind = \"rdp\"\nhost = \"10.0.0.6\"\nport = 3389\n\
+                     cert_sha256 = \"{}\"\nuser = \"salsa\"\npassword_ref = \"x-pw\"\nauth = \"ntlm\"\n\
+                     [[target]]\nname = \"screen\"\nkind = \"vnc\"\nhost = \"127.0.0.1\"\nport = 5999\n",
+                    "01".repeat(32)
+                ),
+                dir.path(),
+            )
+            .unwrap(),
+            dev: true,
+            ..crate::EdgeConfig::default()
+        };
+        let supervisor = crate::supervisor::in_process("/nonexistent".into()).await;
+        let state = crate::test_state(config, supervisor).await;
+        let on = |target: &str| {
+            let spec = Spec {
+                desktop: true,
+                ..spec(target, 1000)
+            };
+            state.runs.keep_for_test("dev", spec)
+        };
+        let said = |run: &Run| {
+            let inner = run.inner();
+            let events = inner.events.iter().filter(|e| e["kind"] == "action");
+            events
+                .map(|e| e["text"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let (first, second) = (on("win"), on("win"));
+        assert!(desk_free(&state, &first, "win").await.unwrap().is_none());
+        let waiting = tokio::spawn({
+            let (state, second) = (state.clone(), second.clone());
+            async move { desk_free(&state, &second, "win").await.unwrap() }
+        });
+        while said(&second).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            said(&second)[0].starts_with("wait for your run “Print salsa” to end: it has win,")
+        );
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(!waiting.is_finished());
+
+        // One at work elsewhere already is told.
+        let mut both = spec("screen", 1000);
+        both.also = vec![salsa_ipc::runner::Target {
+            name: "win".into(),
+            desktop: true,
+            about: String::new(),
+        }];
+        let third = state.runs.keep_for_test("dev", both);
+        third.inner().sessions.push(Opened {
+            target: "screen".into(),
+            desktop: true,
+            handle: "sh-1".into(),
+            recording: String::new(),
+        });
+        let refused = desk_free(&state, &third, "win").await.unwrap().unwrap();
+        assert!(
+            refused.to_string().contains("target_unavailable"),
+            "{refused}"
+        );
+
+        first.end_for_test();
+        assert!(waiting.await.unwrap().is_none());
+        assert_eq!(said(&second).len(), 1);
+        let (_, screen) = (on("screen"), on("screen"));
+        assert!(
+            desk_free(&state, &screen, "screen")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// A run whose desktop finds every place of the frame budget taken waits for one, saying so
+    /// once, and asks the policy nothing meanwhile; it opens its desktop when one is free. A stop
+    /// ends the wait.
+    #[tokio::test]
+    async fn a_run_waits_for_a_desktop_s_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::EdgeConfig {
+            web_root: Some(dir.path().to_path_buf()),
+            state_dir: dir.path().join("state"),
+            targets: crate::config::Config::parse(
+                "[[target]]\nname = \"screen\"\nkind = \"vnc\"\nhost = \"127.0.0.1\"\n\
+                 port = 5999\n\n[budget]\ndesktops = 1\n",
+                dir.path(),
+            )
+            .unwrap(),
+            dev: true,
+            ..crate::EdgeConfig::default()
+        };
+        // No adapter can start: an open that found a place fails.
+        let supervisor = crate::supervisor::in_process("/nonexistent".into()).await;
+        let mut state = crate::test_state(config, supervisor).await;
+        state.runs = Arc::new(Runs::new(None, Spawner::InProcess));
+        let held = state.budget.admit("u-1").unwrap();
+        let screen = || Spec {
+            desktop: true,
+            ..spec("screen", 1000)
+        };
+        let texts = |run: &Run| {
+            let inner = run.inner();
+            let texts = inner.events.iter().filter_map(|e| e["text"].as_str());
+            texts.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let run = state
+            .runs
+            .start(&state, "dev", screen(), None)
+            .await
+            .unwrap();
+        let stopped = state
+            .runs
+            .start(&state, "dev", screen(), None)
+            .await
+            .unwrap();
+        let wait = "wait for another desktop session to end: the server runs its most desktop \
+                    sessions at once ([budget] desktops = 1)";
+        let waits = |run: &Run| texts(run).iter().filter(|t| *t == wait).count();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while waits(&run) + waits(&stopped) < 2 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("both wait");
+        // Past a look at the ledger, they wait still, having said it once and asked nothing more.
+        tokio::time::sleep(Duration::from_secs(crate::budget::RETRY_AFTER_S + 1)).await;
+        assert!(!run.state().ended() && !stopped.state().ended());
+        assert_eq!((waits(&run), waits(&stopped)), (1, 1));
+        state.audit.written().await;
+        let decided = state.db.run(|s| s.audit_entries(0)).await.unwrap();
+        let decided = decided.iter().filter(|e| e.action == "policy.decided");
+        assert_eq!(decided.count(), 2, "one for each run's open");
+
+        stopped.stop("dev");
+        assert!(stopped.ended(Duration::from_secs(5)).await, "stopped");
+        assert_eq!(stopped.state(), State::Stopped);
+
+        drop(held);
+        assert!(run.ended(Duration::from_secs(20)).await, "the run ended");
+        let end = texts(&run).pop().unwrap();
+        assert!(
+            end.starts_with("Salsa couldn't open screen: internal"),
+            "it went on, to an open that can't spawn: {end}"
+        );
+    }
+
     #[tokio::test]
     async fn a_run_that_can_t_open_its_target_fails_and_says_why() {
         let (_dir, state) = state_with(None).await;
         let run = state
             .runs
-            .start(&state, "dev", spec("nope", 1000))
+            .start(&state, "dev", spec("nope", 1000), None)
             .await
             .unwrap();
         assert!(run.ended(Duration::from_secs(20)).await, "the run ended");
@@ -5235,12 +6570,286 @@ mod run_tests {
         assert_eq!(api["since"], at("shell_run: rm x"));
         assert_eq!(
             api["step"],
-            json!({"text": "run rm x", "at": at("run rm x")})
+            json!({"text": "run rm x", "at": at("run rm x"), "still_from": at("run rm x"), "again": null})
         );
         // At work again, it waits for nothing; its step stays.
         run.set_state(State::Running);
         assert_eq!(run.json()["since"], Value::Null);
         assert_eq!(run.json()["step"]["text"], "run rm x");
+    }
+
+    #[tokio::test]
+    async fn a_run_is_still_since_the_answer_it_waited_for() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        // Each event at its own millisecond; whether the run's stillness counts from it.
+        for (kind, counts) in [
+            ("action", true),
+            ("result", false),
+            // A word to a run at work is no answer: one that hangs still says so.
+            ("message", false),
+            ("model", false),
+            ("asking", false),
+            ("message", true),
+            ("message", false),
+            ("confirmation", false),
+            ("decided", true),
+            ("lease", true),
+            ("sleeping", false),
+            ("woke", true),
+            ("retrying", true),
+            ("resumed", true),
+            ("model", false),
+            ("action", true),
+        ] {
+            tokio::time::sleep(Duration::from_millis(3)).await;
+            let before = run.json()["step"]["still_from"].clone();
+            run.event(kind, kind, json!({}));
+            let (events, _) = run.events_after(None, Duration::ZERO).await;
+            let newest = events.last().unwrap()["at"].clone();
+            let now = run.json()["step"]["still_from"].clone();
+            assert_eq!(now, if counts { newest } else { before }, "after {kind}");
+            // Read from the store, by this node after a restart or by another, it says the same.
+            let (row, events, ..) = run.row();
+            let kept = Run::from_kept(salsa_control::runs::KeptRun { row, events }).unwrap();
+            assert_eq!(kept.json()["step"]["still_from"], now, "kept after {kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_done_run_says_that_its_last_change_failed() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        let events = tempfile::tempdir().unwrap();
+        let stream = Arc::new(crate::events::test_node(events.path(), "n1").await);
+        run.tell(&stream);
+        let step = |what: &str, detail: Value, result: &str, ok: bool| {
+            run.event("action", what, detail);
+            run.event("result", result, json!({"tool": "shell_run", "ok": ok}));
+        };
+        let failed = || failed_step(&run.inner().events, "dev-ssh").map(|f| f["text"].clone());
+        let looks = || json!({"looks": true});
+        // A look that found nothing changed nothing, and so did a change whose last part looks.
+        step("run grep x y", looks(), "exit 1", true);
+        step("run cp a b; diff a b", json!({}), "exit 1\n< x", true);
+        assert_eq!(failed(), None);
+        // A change that failed is news until one works: a look doesn't make it good, nor does one
+        // that policy refused.
+        step("run make", json!({}), "exit 12\nno", true);
+        step("run date", looks(), "exit 0", true);
+        step("run rm x", json!({}), "policy_denied: no", false);
+        assert_eq!(failed(), Some("run make".into()));
+        step("run make clean all", json!({}), "exit 0\nexit 1", true);
+        assert_eq!(failed(), None);
+
+        step(
+            "write /x (3 bytes) on dev-2",
+            json!({"target": "dev-2"}),
+            "not_found: no directory",
+            false,
+        );
+        // It is for a run that says it is done.
+        assert_eq!(run.json()["failed_step"], Value::Null);
+        assert!(!run.done_unfinished());
+        run.set_state(State::Done);
+        // Its row and its notice go by the same: neither says that it is done.
+        assert!(run.done_unfinished());
+        // So does its owner's stream, whose `state` is still the run's, and names no command.
+        let said = stream.after("dev", None, Duration::ZERO).await.unwrap();
+        let mut last = said.events.last().unwrap().clone();
+        for its_own in ["seq", "at"] {
+            last.as_object_mut().unwrap().remove(its_own);
+        }
+        assert_eq!(
+            last,
+            json!({"type": "run.state", "run": run.id, "state": "done", "target": "dev-ssh",
+                "unfinished": true})
+        );
+        let ended = json!({"kind": "ended", "text": "All is well", "detail": {"state": "done"}});
+        let (kind, note) = crate::notify::end_of(&run, crate::notify::Kind::Ended, &ended);
+        assert_eq!(kind, crate::notify::Kind::Failed);
+        assert_eq!(note.title, "A run ended unfinished");
+        assert!(
+            note.body.ends_with(
+                ", on dev-ssh: its last change failed, though its agent says it is done."
+            ),
+            "{}",
+            note.body
+        );
+        let (events, _) = run.events_after(None, Duration::ZERO).await;
+        let write = events.iter().rfind(|e| e["kind"] == "action").unwrap();
+        assert_eq!(
+            run.json()["failed_step"],
+            json!({"text": write["text"], "at": write["at"], "target": "dev-2", "unanswered": false})
+        );
+    }
+
+    /// A held action that nobody confirmed in time keeps its run where it is: read back from the
+    /// store it still stays put on the same, until its person asks again, declines it or writes to
+    /// it, or its time is over. Where an admin wants no such wait, it goes on at once.
+    #[tokio::test]
+    async fn a_run_stays_put_on_an_action_nobody_confirmed_in_time() {
+        let (_dir, mut state) = state_with(None).await;
+        let lapse_of = |state: &AppState, owner: &str| {
+            let run = state.runs.keep_for_test(owner, spec("dev-ssh", 1000));
+            run.event("action", "run rm x", json!({}));
+            run.inner().waiting = Some("ap-1".into());
+            run.set_state(State::Waiting);
+            run.event(
+                "confirmation",
+                "rm x on dev-ssh",
+                json!({"approval": "ap-1"}),
+            );
+            let decided = json!({"structuredContent": {"event": "approval_decided",
+                "approval": {"id": "ap-1", "status": "expired"}}});
+            after_call(state, &run, "wait_event", &decided, false, false, None).unwrap();
+            run
+        };
+        let lapse = |state: &AppState| lapse_of(state, "dev");
+        let again = |run: &Run, answer| run.answer_lapse(&state, "dev", answer);
+
+        let run = lapse(&state);
+        let shown = run.json();
+        assert_eq!(
+            (&shown["state"], &shown["waiting"]),
+            (&json!("waiting"), &Value::Null)
+        );
+        assert_eq!(shown["lapsed"]["approval"], "ap-1");
+        assert_eq!(shown["lapsed"]["text"], "rm x on dev-ssh");
+        let (row, events, ..) = run.row();
+        let kept = Run::from_kept(salsa_control::runs::KeptRun { row, events }).unwrap();
+        assert_eq!(
+            kept.json()["lapsed"],
+            shown["lapsed"],
+            "read back, the same"
+        );
+        assert_eq!(kept.json()["since"], shown["since"]);
+
+        // It waits until the person asks again: once, and at work again from then on.
+        let waits = tokio::time::timeout(Duration::from_millis(50), unanswered(&state, &run));
+        assert!(waits.await.is_err(), "nobody answered");
+        assert!(again(&run, LapseAnswer::AskAgain));
+        assert!(!again(&run, LapseAnswer::AskAgain));
+        assert_eq!(run.json()["state"], "running");
+        assert_eq!(run.json()["lapsed"], Value::Null);
+        assert_eq!(
+            unanswered(&state, &run).await,
+            Ok(Some(LapseAnswer::AskAgain))
+        );
+        assert_eq!(unanswered(&state, &run).await, Ok(None));
+
+        // Declined: a step of the run, which then didn't fail at it.
+        let run = lapse(&state);
+        assert!(again(&run, LapseAnswer::Decline));
+        assert_eq!(
+            unanswered(&state, &run).await,
+            Ok(Some(LapseAnswer::Decline))
+        );
+        run.set_state(State::Done);
+        assert_eq!(run.json()["failed_step"], Value::Null);
+
+        // Written to instead: its model hears both.
+        let run = lapse(&state);
+        message(&state, &run, "Leave it", None, None).unwrap();
+        assert_eq!(unanswered(&state, &run).await, Ok(None));
+        assert_eq!(run.json()["state"], "running");
+
+        // Its time over, it ends, and says what wasn't done; its notice says no action.
+        let run = lapse(&state);
+        run.inner().lapse.as_mut().unwrap().until = "2026-01-01T00:00:00Z".into();
+        let (end, text) = unanswered(&state, &run).await.unwrap_err();
+        assert_eq!(end, State::Failed);
+        assert_eq!(text, "Nobody answered for 1 d: rm x on dev-ssh wasn't done");
+        assert_eq!(run.inner().why, Some(WHY_UNANSWERED));
+
+        // An embedder's run goes on at once, whatever the limit: there is nothing to ask again.
+        let owner = "sp-0123456789abcdef01234567";
+        let run = lapse_of(&state, owner);
+        assert_eq!(run.json()["state"], "running");
+        assert_eq!(run.json()["lapsed"], Value::Null);
+        assert_eq!(unanswered(&state, &run).await, Ok(None));
+        assert!(!run.answer_lapse(&state, owner, LapseAnswer::AskAgain));
+
+        let mut config = (*state.config).clone();
+        config.targets.limits.run_unanswered_s = 0;
+        state.config = Arc::new(config);
+        let run = lapse(&state);
+        assert_eq!(run.json()["state"], "running");
+        assert_eq!(run.json()["lapsed"], Value::Null);
+        assert_eq!(unanswered(&state, &run).await, Ok(None));
+    }
+
+    /// A change that nobody confirmed in time wasn't done, so a run that then says it is done
+    /// ended unfinished; one that found another way, and did it, didn't.
+    #[tokio::test]
+    async fn a_change_nobody_confirmed_in_time_is_a_done_run_s_failed_step() {
+        let (_dir, state) = state_with(None).await;
+        let new = || state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        let action = |run: &Run, what: &str| run.event("action", what, json!({}));
+        let held = |run: &Run, what: &str, decision: &str| {
+            action(run, what);
+            run.event("confirmation", what, json!({"approval": "ap-1"}));
+            let detail = json!({"approval": "ap-1", "decision": decision});
+            run.event("decided", decision, detail);
+        };
+        let result = |run: &Run, text: &str| {
+            run.event("result", text, json!({"tool": "shell_run", "ok": true}));
+        };
+        let ended = |run: &Run| {
+            run.event("ended", "Over.", json!({"state": "done"}));
+            run.set_state(State::Done);
+            let event = run.inner().events.back().unwrap().clone();
+            crate::notify::end_of(run, crate::notify::Kind::Ended, &event)
+        };
+
+        // It gave up: unfinished, in its row, its state's event and its notice.
+        let run = new();
+        held(&run, "run rm x", "expired");
+        run.event("action", "run ls", json!({"looks": true}));
+        result(&run, "exit 0");
+        let (kind, note) = ended(&run);
+        assert!(run.done_unfinished());
+        let step = run.json()["failed_step"].clone();
+        assert_eq!(step["text"], "run rm x");
+        assert_eq!(step["unanswered"], true);
+        assert_eq!(kind, crate::notify::Kind::Failed);
+        let said = ", on dev-ssh: nobody confirmed its last change in time, so it wasn't done.";
+        assert!(note.body.ends_with(said), "{}", note.body);
+
+        // It found another way that needed nobody, and that worked: done, and its last note says
+        // that nobody came.
+        let run = new();
+        held(&run, "run rm x", "expired");
+        action(&run, "run mv x old");
+        result(&run, "exit 0");
+        let (kind, note) = ended(&run);
+        assert!(!run.done_unfinished());
+        assert_eq!(kind, crate::notify::Kind::Ended);
+        assert!(note.body.contains("nobody came in time"), "{}", note.body);
+
+        // The same asked again, and confirmed: done, and the person came.
+        let run = new();
+        held(&run, "run rm x", "expired");
+        held(&run, "run rm x", "confirmed");
+        result(&run, "exit 0");
+        let (kind, note) = ended(&run);
+        assert!(!run.done_unfinished());
+        assert_eq!(kind, crate::notify::Kind::Ended);
+        assert!(!note.body.contains("nobody came"), "{}", note.body);
+
+        // Declined when it was asked again: whoever declined it knows.
+        let run = new();
+        held(&run, "run rm x", "expired");
+        held(&run, "run rm x", "declined");
+        ended(&run);
+        assert!(!run.done_unfinished());
+
+        // A look that nobody confirmed changed nothing.
+        let run = new();
+        run.event("action", "run cat x", json!({"looks": true}));
+        run.event("decided", "expired", json!({"decision": "expired"}));
+        ended(&run);
+        assert!(!run.done_unfinished());
     }
 
     /// A run that waited for its person when the server stopped,
@@ -5278,7 +6887,7 @@ mod run_tests {
                     .collect();
                 let read = Run::from_kept(salsa_control::runs::KeptRun { row, events }).unwrap();
                 kept = Arc::new(read);
-                drop(resume(state, &kept));
+                drop(resume(state, &kept, false));
                 kept.event("session", "", json!({"handle": "sh-2"}));
                 for (kind, text, detail) in again {
                     kept.event(kind, text, detail.clone());
@@ -5387,7 +6996,10 @@ mod run_tests {
             .unwrap();
         state
             .keys
-            .put_provider_key("claude", salsa_ipc::Secret::new(b"sk-ant-test".to_vec()))
+            .put_provider_key(
+                "claude",
+                salsa_ipc::Secret::new(b"sk-ant-test-0123456789".to_vec()),
+            )
             .await
             .unwrap();
     }
@@ -5421,10 +7033,11 @@ mod run_tests {
         assert_eq!(
             draft(wrote).await,
             json!({"draft": {
-                "name": "restart", "description": "Restarts a service",
+                "name": "restart",
+                "description": "Restarts a service (service: such as \"nginx\")",
                 "instructions": "1. Type the input `service`, then press Return.",
                 "inputs": ["service"], "targets": ["dev-ssh"],
-            }, "trouble": null})
+            }, "questions": [], "trouble": null})
         );
         let refused = answering(
             "400 Bad Request",
@@ -5434,7 +7047,7 @@ mod run_tests {
         .await;
         assert_eq!(
             draft(refused).await,
-            json!({"draft": null, "trouble": "The provider claude answered 400 (invalid_request_error: too many images)."})
+            json!({"draft": null, "questions": [], "trouble": "The provider claude answered 400 (invalid_request_error: too many images)."})
         );
         let worded = answering(
             "200 OK",
@@ -5449,12 +7062,19 @@ mod run_tests {
         // A target the caller may not use is the body's error.
         let (_dir, state) = state_with(None).await;
         let mut elsewhere = demo.clone();
-        elsewhere.target = "no-such-target".into();
+        elsewhere.target = Some("no-such-target".into());
         let refused =
             crate::skills_draft::draft_of_demonstration(&state, &Principal::Dev, elsewhere)
                 .await
                 .unwrap_err();
         assert!(format!("{refused:?}").contains("/target"), "{refused:?}");
+        // So is a run that isn't theirs.
+        let mut ran = demo.clone();
+        ran.run = Some("ru-000000000000000000000000".into());
+        let refused = crate::skills_draft::draft_of_demonstration(&state, &Principal::Dev, ran)
+            .await
+            .unwrap_err();
+        assert!(format!("{refused:?}").contains("/run"), "{refused:?}");
     }
 
     /// The person's messages wait for the runner's next `Hear`, each a
@@ -5470,10 +7090,10 @@ mod run_tests {
             serde_json::from_value(v["messages"].clone()).unwrap()
         };
         assert!(heard(hear(&run, false).await).is_empty());
-        let event = message(&state, &run, "Use /tmp instead.", None).unwrap();
+        let event = message(&state, &run, "Use /tmp instead.", None, None).unwrap();
         assert_eq!(event["kind"], "message");
         assert_eq!(event["text"], "Use /tmp instead.");
-        message(&state, &run, "And be quick.", None).unwrap();
+        message(&state, &run, "And be quick.", None, None).unwrap();
         assert_eq!(
             heard(hear(&run, false).await),
             ["Use /tmp instead.", "And be quick."]
@@ -5497,7 +7117,7 @@ mod run_tests {
         let (asked, _) = run.events_after(None, Duration::ZERO).await;
         assert_eq!(run.json()["since"], asked[2]["at"]);
         assert_eq!(run.json()["step"], Value::Null);
-        let reply = message(&state, &run, "The blue one.", None).unwrap();
+        let reply = message(&state, &run, "The blue one.", None, None).unwrap();
         // The reply's event comes with the run going again, not still asking.
         assert_eq!(run.state(), State::Running);
         assert_eq!(heard(waiting.await.unwrap()), ["The blue one."]);
@@ -5524,12 +7144,18 @@ mod run_tests {
 
         // At most MAX_UNREAD wait; an ended or stopping run takes none.
         for n in 0..MAX_UNREAD {
-            message(&state, &run, &format!("m{n}"), None).unwrap();
+            message(&state, &run, &format!("m{n}"), None, None).unwrap();
         }
-        assert_eq!(message(&state, &run, "one more", None), Err(Unsaid::Full));
+        assert_eq!(
+            message(&state, &run, "one more", None, None),
+            Err(Unsaid::Full)
+        );
         assert_eq!(heard(hear(&run, false).await).len(), MAX_UNREAD);
         assert!(run.stop("dev"));
-        assert_eq!(message(&state, &run, "too late", None), Err(Unsaid::Ended));
+        assert_eq!(
+            message(&state, &run, "too late", None, None),
+            Err(Unsaid::Ended)
+        );
     }
 
     /// A run with no skill is told the skills its owner may use on its targets;
@@ -5640,6 +7266,9 @@ mod run_tests {
             text,
             "Carry out the skill \"restart\" (version 1), which a person wrote to teach you this \
              task. Its instructions, in Markdown:\n\n<instructions>\nDo restart.\n</instructions>\
+             \n\nIt was written from an earlier time: where the screen differs from it, the \
+             screen is right. Before you submit or send anything, check on the screen that each \
+             thing you attached or named is this time's, not one left from before.\
              \n\nIts inputs, as the person filled them in:\n- service: nginx\n- host: web-1"
         );
         let (events, _) = run.events_after(None, Duration::ZERO).await;
@@ -5648,7 +7277,33 @@ mod run_tests {
         assert_eq!(events[0]["kind"], "skill");
         assert_eq!(events[0]["text"], "restart, version 1");
         assert_eq!(events[0]["detail"], named);
-        assert_eq!(run.json()["skill"], named);
+        let mut of_run = named.clone();
+        of_run["corrected"] = false.into();
+        assert_eq!(run.json()["skill"], of_run);
+    }
+
+    /// An ended run's RUN is kept from one read to the next, and made again when the run changed;
+    /// a run that is going has none kept.
+    #[tokio::test]
+    async fn an_ended_run_s_json_is_made_once_a_change() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        run.set_state(State::Running);
+        run.event("action", "run date", json!({"tool": "shell_run"}));
+        assert_eq!(run.json()["step"]["text"], "run date");
+        assert!(run.inner().shown.is_none(), "going: nothing kept");
+
+        run.event("ended", "It is Tuesday.", json!({}));
+        run.set_state(State::Done);
+        let first = run.json();
+        assert_eq!(first["summary"], "It is Tuesday.");
+        // A second read is the kept one: a change nobody told of isn't seen.
+        run.inner().tokens = 7;
+        assert_eq!(run.json(), first);
+        run.notify_changed(None);
+        assert_eq!(run.json()["tokens"], 7);
+        run.event("ended", "It is Wednesday.", json!({}));
+        assert_eq!(run.json()["summary"], "It is Wednesday.");
     }
 
     /// A run that answered in words shows the answer while it
@@ -5676,7 +7331,7 @@ mod run_tests {
         }
         assert_eq!(run.json()["answer"], "The kernel is **7.0.0**.");
         // A reply waiting: the run goes on with it, so it isn't ended.
-        message(&state, &run, "And the uptime?", None).unwrap();
+        message(&state, &run, "And the uptime?", None, None).unwrap();
         assert!(!run.finish());
         assert_eq!(run.json()["answer"], Value::Null, "running again");
         waiting.await.unwrap();
@@ -5694,7 +7349,10 @@ mod run_tests {
         assert!(run.finish());
         assert!(!run.finish(), "once");
         assert!(!run.stop("dev"));
-        assert_eq!(message(&state, &run, "too late", None), Err(Unsaid::Ended));
+        assert_eq!(
+            message(&state, &run, "too late", None, None),
+            Err(Unsaid::Ended)
+        );
         tokio::spawn(drive(state.clone(), run.clone(), Runner::New));
         assert!(run.ended(Duration::from_secs(20)).await);
         waiting.abort();
@@ -6007,8 +7665,14 @@ mod run_tests {
         let kept = got.clone();
         tokio::spawn(async move {
             while let Ok((mut tcp, _)) = listener.accept().await {
-                let mut buf = vec![0u8; 65536];
-                let n = tcp.read(&mut buf).await.unwrap_or(0);
+                // Its head and its body may come one after the other.
+                let (mut buf, mut n) = (vec![0u8; 65536], 0);
+                while !buf[..n].ends_with(b"\"messages\":[]}") {
+                    match tcp.read(&mut buf[n..]).await {
+                        Ok(more) if more > 0 => n += more,
+                        _ => break,
+                    }
+                }
                 *kept.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).into_owned();
                 // Most of its prompt read from the provider's cache:
                 // 750 tokens all the same.
@@ -6184,12 +7848,19 @@ mod run_tests {
             what: "the file".into(),
             target: None,
             command: Some("test -e /tmp/x".into()),
+            region: None,
+            press: None,
             every_s: 2,
             started: 1,
             deadline: 9_999_999_999,
             next: 1,
             checks: 0,
             turn_waited_s: None,
+            last: None,
+            failed: 0,
+            failure: None,
+            failing: None,
+            calm: 0,
             first: None,
             answer: None,
         };
@@ -6419,12 +8090,19 @@ mod run_tests {
             what: "the file".into(),
             target: None,
             command: Some("test -e /tmp/x".into()),
+            region: None,
+            press: None,
             every_s: 2,
             started: now,
             deadline: now + 3600,
             next: now,
             checks: 0,
             turn_waited_s: None,
+            last: None,
+            failed: 0,
+            failure: None,
+            failing: None,
+            calm: 0,
             first: None,
             answer: None,
         };
@@ -6542,7 +8220,7 @@ mod run_tests {
         // A message wakes it.
         let written = waiting(args.clone());
         asleep().await;
-        message(&state, &run, "Go on now.", None).unwrap();
+        message(&state, &run, "Go on now.", None, None).unwrap();
         assert_eq!(written.await.unwrap()["why"], "message");
         save(&state, &run, b"{}".to_vec()).await.unwrap();
         // A message the model hasn't had yet wakes a wait at once: the model hears it first.
@@ -6570,6 +8248,200 @@ mod run_tests {
         assert_eq!(events[1]["text"], "You woke it: the agent looks now.");
     }
 
+    /// A wait whose checks have failed three times and for three minutes ends, and its model hears
+    /// that Salsa doesn't know; the next one is twice as patient. Here the wait is one kept from
+    /// before a restart, dev-ssh can't open, and its third failure is the first check.
+    #[tokio::test]
+    async fn a_wait_that_cannot_look_ends_and_says_so() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        run.set_state(State::Running);
+        let args =
+            json!({"what": "the file", "check_every": 600, "until": 7200, "command": "true"});
+        let blind_since = |ago: i64, calm: u64| {
+            let now = salsa_control::store::now();
+            run.inner().wait = Some(Wait {
+                what: "the file".into(),
+                command: Some("true".into()),
+                press: None,
+                every_s: 600,
+                started: now - 1000,
+                deadline: now + 6200,
+                next: now,
+                failed: 2,
+                failing: Some(now - ago),
+                calm,
+                ..reloading(None)
+            });
+        };
+        let data = serde_json::to_vec(&args).unwrap();
+        blind_since(200, 0);
+        let answer: Value =
+            serde_json::from_slice(&wait(&state, &run, &data).await.unwrap()).unwrap();
+        assert_eq!(answer["why"], "blind", "{answer}");
+        assert_eq!(answer["failed_checks"], 3);
+        let (said, error) =
+            crate::runner::anthropic::wait_words(answer.as_object().unwrap(), false);
+        assert!(
+            !error && said.starts_with("Salsa couldn't look: its last 3 checks failed, for 3 min"),
+            "{said}"
+        );
+        assert!(
+            said.contains("it doesn't know whether what you wait for has come"),
+            "{said}"
+        );
+        // The wait after it knows that the one before saw nothing.
+        assert_eq!(calm_waits(&run.inner().events), 1);
+        save(&state, &run, b"{}".to_vec()).await.unwrap();
+        // Not so long, or more patient: it goes on, and looks again within a minute.
+        for (ago, calm) in [(100, 0), (200, 1)] {
+            blind_since(ago, calm);
+            let going = {
+                let (state, run, data) = (state.clone(), run.clone(), data.clone());
+                tokio::spawn(async move { wait(&state, &run, &data).await })
+            };
+            for _ in 0..500 {
+                if run.json()["wait"]["failed_checks"] == 3 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let kept = run.inner().wait.clone().unwrap();
+            assert_eq!((kept.failed, &kept.answer), (3, &None));
+            assert!(kept.next <= salsa_control::store::now() + FAILED_AGAIN_S);
+            going.abort();
+            run.set_state(State::Running);
+        }
+    }
+
+    /// The times of a wait's ends when nothing comes, on a clock of the test's own: for each check,
+    /// how long it takes and whether it sees. Gives its end, when, and the checks it took.
+    fn ends_at(
+        wait: &mut Wait,
+        mut check: impl FnMut(u64) -> (i64, bool),
+    ) -> (&'static str, i64, u64) {
+        let mut now = wait.started;
+        loop {
+            now = now.max(wait.next);
+            if now >= wait.deadline {
+                return ("over", now, wait.checks);
+            }
+            let (takes, sees) = check(wait.checks);
+            now += takes;
+            let look = Look {
+                screen: sees.then(|| "same".into()),
+                failed: (!sees).then(|| "target_unreachable: down".into()),
+                ..Look::default()
+            };
+            wait.checks += 1;
+            wait.looked(&look, now);
+            if let Some(why) = wait.gives_up(now) {
+                return (why, now, wait.checks);
+            }
+            wait.next = wait.next_check(now);
+            assert!(wait.next >= now);
+        }
+    }
+
+    #[test]
+    fn a_wait_that_sees_no_change_shows_its_model_the_screen() {
+        const WEEK: i64 = 7 * 24 * 3600;
+        let waits = |every_s, calm| Wait {
+            every_s,
+            calm,
+            deadline: WEEK,
+            ..reloading(Some("same"))
+        };
+        let sees = |_| (1, true);
+        // After 15 minutes, however seldom it checks; then after twice as long each time.
+        assert_eq!(ends_at(&mut waits(60, 0), sees), ("unchanged", 901, 16));
+        assert_eq!(ends_at(&mut waits(86_400, 0), sees), ("unchanged", 901, 2));
+        assert_eq!(ends_at(&mut waits(3600, 1), sees), ("unchanged", 1801, 2));
+        // A week of one wait asked again each time.
+        let (mut at, mut turns) = (0, 0);
+        while at < WEEK {
+            at += ends_at(&mut waits(3600, turns), sees).1;
+            turns += 1;
+        }
+        assert_eq!(turns, 13);
+        // Its own end comes first, and a terminal's command says what it looks for.
+        let mut short = Wait {
+            deadline: 600,
+            ..waits(60, 0)
+        };
+        assert_eq!(ends_at(&mut short, sees).0, "over");
+        let mut command = Wait {
+            command: Some("test -e x".into()),
+            press: None,
+            ..waits(3600, 0)
+        };
+        assert_eq!(ends_at(&mut command, sees).0, "over");
+    }
+
+    #[test]
+    fn a_wait_whose_checks_fail_ends_and_a_slow_one_does_not() {
+        let waits = |every_s| Wait {
+            every_s,
+            ..reloading(Some("same"))
+        };
+        // Down from the first check: tried again each minute at the latest, three minutes long.
+        assert_eq!(ends_at(&mut waits(3600), |_| (0, false)), ("blind", 180, 4));
+        assert_eq!(ends_at(&mut waits(2), |_| (0, false)), ("blind", 180, 91));
+        // Each check hangs to its limit.
+        assert_eq!(ends_at(&mut waits(60), |_| (60, false)), ("blind", 300, 3));
+        // Away for two minutes, or for every other check: seen again, it isn't blind.
+        let away = |n| (0, !(2..4).contains(&n));
+        assert_eq!(ends_at(&mut waits(60), away).0, "unchanged");
+        assert_eq!(ends_at(&mut waits(60), |n| (0, n % 2 == 0)).0, "unchanged");
+        // Slow, 9 s for each look: a look all the same.
+        assert_eq!(ends_at(&mut waits(60), |_| (9, true)).0, "unchanged");
+    }
+
+    /// A start whose caller goes while the store writes its run (its connection cut) is driven all
+    /// the same, and another with its key is that run.
+    #[tokio::test]
+    async fn a_start_whose_caller_goes_is_driven_and_its_key_finds_it() {
+        let (_dir, state) = state_with(None).await;
+        let key = |body: &str| {
+            Some(StartKey {
+                key: "k1".into(),
+                body: body.into(),
+            })
+        };
+        let start = state
+            .runs
+            .start(&state, "dev", spec("nope", 1000), key("h1"));
+        // Asked once, and gone: a timeout of zero is rounded up to the timer's next tick, by which a
+        // quick store has answered.
+        tokio::select! {
+            biased;
+            _ = start => panic!("its caller went before the answer"),
+            () = std::future::ready(()) => {}
+        }
+        let keyed = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let found = state.db.run(|s| s.run_keyed("dev", "k1")).await.unwrap();
+                match found {
+                    Some(keyed) => break keyed,
+                    None => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("the store has the run");
+        let again = state
+            .runs
+            .start(&state, "dev", spec("nope", 1000), key("h2"))
+            .await
+            .map(|run| run.id.clone());
+        assert!(
+            matches!(&again, Err(NotStarted::Before(k)) if *k == keyed),
+            "{again:?}"
+        );
+        let run = state.runs.get("dev", &keyed.run).expect("it is held here");
+        assert!(run.ended(Duration::from_secs(20)).await, "it was driven");
+    }
+
     /// A run is kept as it changes, its events with it, and read back at the
     /// next start: one that ended stays ended; one that went on goes on, with a `resumed` event.
     #[tokio::test]
@@ -6577,7 +8449,7 @@ mod run_tests {
         let (_dir, state) = state_with(None).await;
         let ended = state
             .runs
-            .start(&state, "dev", spec("nope", 1000))
+            .start(&state, "dev", spec("nope", 1000), None)
             .await
             .unwrap();
         assert!(ended.ended(Duration::from_secs(20)).await);
@@ -6684,9 +8556,12 @@ mod run_tests {
         // The runner saves; its write is held up after its snapshot, the run running.
         let (reached, held) = tokio::sync::oneshot::channel();
         let (go, gone) = std::sync::mpsc::channel::<()>();
+        // Dropped once the save has committed.
+        let (written, saved) = tokio::sync::oneshot::channel::<()>();
         *run.stall.lock().unwrap() = Some(Box::new(move || {
             let _ = reached.send(());
             let _ = gone.recv_timeout(Duration::from_secs(20));
+            written
         }));
         let saving = {
             let (state, run) = (state.clone(), run.clone());
@@ -6713,7 +8588,8 @@ mod run_tests {
         }
         // The save's write commits now, late.
         go.send(()).unwrap();
-        while run.inner().kept < next || stored().await.1.is_none() {
+        assert!(saved.await.is_err());
+        while run.inner().kept < next {
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "{:?}",
@@ -6721,10 +8597,8 @@ mod run_tests {
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(
-            stored().await,
-            (Some("stopped".into()), Some(b"{}".to_vec()))
-        );
+        // The end was written last: the run is stopped, and its conversation gone with it.
+        assert_eq!(stored().await, (Some("stopped".into()), None));
 
         // The next start leaves it stopped.
         let mut again = state.clone();
@@ -6748,6 +8622,40 @@ mod run_tests {
             .filter_map(|e| e["kind"].as_str().map(str::to_owned))
             .collect();
         assert_eq!(kinds, ["model", "ended"]);
+    }
+
+    /// Tidying ended runs leaves a run that waits for a confirmation its conversation, with what
+    /// says that its call never ran: a restart finds both. An ended run's, as a node of an older
+    /// version beside this one leaves it, goes.
+    #[tokio::test]
+    async fn tidying_ended_runs_leaves_a_waiting_one_what_a_restart_reads() {
+        let (_dir, state) = state_with(None).await;
+        let kept = json!({"messages": [], crate::runner::HELD: ["toolu_9"]});
+        let kept = serde_json::to_vec(&kept).unwrap();
+        let waits = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        waits.set_state(State::Waiting);
+        waits.write(&state.db, Some(kept.clone())).await.unwrap();
+        // The older version's end left the conversation: written here while the run goes, its
+        // state set after.
+        let ended = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        ended.set_state(State::Running);
+        ended.write(&state.db, Some(kept.clone())).await.unwrap();
+        let older = format!("UPDATE runs SET state = 'done' WHERE id = '{}'", ended.id);
+        let wrote = state.db.run(move |s| s.execute_batch(&older)).await;
+        wrote.unwrap();
+
+        let stop = CancellationToken::new();
+        crate::tidy_runs(&state.db, &stop).await.unwrap();
+        let read = |id: &str| {
+            let (db, id) = (state.db.clone(), id.to_owned());
+            async move { db.run(move |s| s.conversation(&id)).await.unwrap() }
+        };
+        assert_eq!(read(&ended.id).await, None);
+        assert_eq!(read(&waits.id).await, Some(kept.clone()));
+        assert_eq!(load(&state, &waits).await.ok(), Some(kept));
+        let going = state.db.run(|s| s.going_runs()).await.unwrap();
+        assert_eq!(going.len(), 1);
+        assert!(held(&state, &going[0]).await, "its call never ran");
     }
 
     /// An agent run's runner survives an edge restart: a new edge adopts the runner a dead one
@@ -6894,6 +8802,126 @@ mod run_tests {
         run
     }
 
+    /// A page as a browser shows it: what it is `now` shows once it is loaded again, after
+    /// `loading` looks.
+    #[derive(Default)]
+    struct Page {
+        now: &'static str,
+        shown: &'static str,
+        loading: u32,
+        gone: bool,
+        /// What was done, in order: `look`, `press`, `keep FIRST`.
+        done: Vec<String>,
+    }
+
+    impl Eyes for Page {
+        async fn look(&mut self, _: &Wait, press: bool) -> Result<Look, End> {
+            self.done.push(if press { "press" } else { "look" }.into());
+            if self.gone {
+                return Ok(Look {
+                    failed: Some("target_unreachable: down".into()),
+                    ..Look::default()
+                });
+            }
+            if press {
+                self.shown = self.now;
+            }
+            let loading = press && self.loading > 0;
+            self.loading -= u32::from(loading);
+            let screen = if loading { "loading" } else { self.shown };
+            Ok(Look {
+                screen: Some(screen.into()),
+                ..Look::default()
+            })
+        }
+
+        async fn keep(&mut self, wait: &Wait) {
+            let first = wait.first.as_deref().unwrap_or("none");
+            self.done.push(format!("keep {first}"));
+        }
+    }
+
+    /// A desktop's wait that presses F5, as made, or kept with its `first` look.
+    fn reloading(first: Option<&str>) -> Wait {
+        Wait {
+            what: "the approval".into(),
+            target: None,
+            command: None,
+            region: None,
+            press: Some("F5".into()),
+            every_s: 60,
+            started: 0,
+            deadline: 3600,
+            next: 0,
+            checks: 0,
+            turn_waited_s: None,
+            last: None,
+            failed: 0,
+            failure: None,
+            failing: None,
+            calm: 0,
+            first: first.map(str::to_owned),
+            answer: None,
+        }
+    }
+
+    /// Whether a check of `wait` on `page` sees a change, as [`wait`] tells it.
+    async fn sees_a_change(wait: &mut Wait, page: &mut Page) -> bool {
+        let look = look_with_keys(wait, page).await.unwrap_or_default();
+        look.screen.is_some() && look.screen != wait.first
+    }
+
+    /// What came after the model's page was loaded and before the first check wakes the agent: the
+    /// first look is the page as the model left it, kept before any key is pressed.
+    #[tokio::test(start_paused = true)]
+    async fn a_change_before_a_reloading_wait_s_first_check_wakes_it() {
+        let mut page = Page {
+            now: "approved",
+            shown: "waiting",
+            ..Page::default()
+        };
+        let mut wait = reloading(None);
+        assert!(sees_a_change(&mut wait, &mut page).await);
+        assert_eq!(page.done, ["look", "keep waiting", "press", "look"]);
+        // Restored after a restart, its first look not kept yet: the same.
+        let mut page = Page {
+            now: "approved",
+            shown: "waiting",
+            gone: true,
+            ..Page::default()
+        };
+        let mut wait = reloading(None);
+        assert!(!sees_a_change(&mut wait, &mut page).await);
+        assert_eq!(page.done, ["look"], "no key on a desktop that isn't seen");
+        page.gone = false;
+        assert!(sees_a_change(&mut wait, &mut page).await);
+    }
+
+    /// Checks of a page that is the same see no change, one still loading included, and a wait
+    /// restored with its first look goes on from it.
+    #[tokio::test(start_paused = true)]
+    async fn a_reloading_wait_sees_a_change_and_no_page_still_loading() {
+        let mut page = Page {
+            now: "waiting",
+            shown: "waiting",
+            loading: 1,
+            ..Page::default()
+        };
+        let mut wait = reloading(None);
+        assert!(!sees_a_change(&mut wait, &mut page).await);
+        assert!(!sees_a_change(&mut wait, &mut page).await);
+        assert_eq!(
+            page.done,
+            ["look", "keep waiting", "press", "look", "press"]
+        );
+        page.now = "approved";
+        // As kept, after a restart: compared with the first look it had.
+        let mut kept = reloading(wait.first.as_deref());
+        page.done.clear();
+        assert!(sees_a_change(&mut kept, &mut page).await);
+        assert_eq!(page.done, ["press", "look"]);
+    }
+
     /// A run's driver reaches a tool call through
     /// async fns that each hold the one below (its runner's answers, its wait, the wait's check
     /// and look, the call), and a debug build gives the frame that polls each a slot for every
@@ -6906,6 +8934,8 @@ mod run_tests {
         let (_dir, state) = state_with(None).await;
         let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
         let wait_for = Wait {
+            region: None,
+            press: None,
             what: "the file".into(),
             target: None,
             command: Some("test -e /tmp/x".into()),
@@ -6915,6 +8945,11 @@ mod run_tests {
             next: 0,
             checks: 0,
             turn_waited_s: None,
+            last: None,
+            failed: 0,
+            failure: None,
+            failing: None,
+            calm: 0,
             first: None,
             answer: None,
         };
@@ -7171,7 +9206,7 @@ mod run_tests {
                     }
                     panic!("the run doesn't ask: {}", run.json());
                 }
-                "message" => drop(message(state, run, text, None).unwrap()),
+                "message" => drop(message(state, run, text, None, None).unwrap()),
                 _ => drop(run.event(kind, text, detail)),
             }
         }
@@ -7191,7 +9226,7 @@ mod run_tests {
             let (row, events, _, _) = run.row();
             let kept = Run::from_kept(salsa_control::runs::KeptRun { row, events }).unwrap();
             let kept = Arc::new(kept);
-            let following = resume(state, &kept);
+            let following = resume(state, &kept, false);
             for event in after {
                 say(state, &kept, event).await;
             }

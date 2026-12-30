@@ -90,7 +90,7 @@ export function Roles() {
       <p role="status" data-testid="app-admin-roles-status" class="admin-status">
         {status}
       </p>
-      <p role="status" data-testid="app-admin-roles-count" class="view-text">
+      <p role="status" class="view-text">
         {list.state === 'ready' ? t('roles.count', { count: list.items.length }) : ''}
       </p>
       {list.state === 'loading' && <Loading />}
@@ -120,7 +120,7 @@ export function Roles() {
           )}
           {list.next !== null && (
             <p>
-              <Button testId="app-admin-roles-more" busy={busy} onClick={more}>
+              <Button busy={busy} onClick={more} testId="app-roles-more">
                 {t('roles.more')}
               </Button>
             </p>

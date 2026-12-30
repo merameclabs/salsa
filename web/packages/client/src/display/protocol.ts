@@ -102,11 +102,16 @@ export type ToDisplay =
   | { type: 'codecs'; module: WebAssembly.Module | null }
   /** The test hook's replay of a `.swpd` file's messages, as an attachment of its own. */
   | { type: 'replay'; id: number; swpd: Uint8Array; lastRgb: boolean }
-  /** The surface's SHA-256 (hex) of its RGB bytes and its size, as `snapshot` with this id: the
+  /** The surface's SHA-256 (hex) of its RGB bytes and its size, as `answer` with this id: the
    * display model's over rects, the canvas's over V. */
   | { type: 'snapshot'; id: number }
-  /** What the canvas shows, as `rgb` with this id. */
+  /** What the canvas shows, as `answer` with this id. */
   | { type: 'rgb'; id: number }
+  /** A look at what the canvas shows, for the app's page: as `answer` with this id. */
+  | { type: 'look'; id: number; ask: LookAsk; asked: number }
+  /** Where the looks of a demonstration (those with `typed`) show what was typed in `fields`, as
+   * `answer` with this id; null lets them go, and the next look begins another. */
+  | { type: 'covers'; id: number; fields: readonly number[] | null }
   /** The page's lifecycle: whether pictures are drawn (off while hidden), draw the
    * current picture now (shown again), and close the video decoder (away). */
   | { type: 'presenting'; on: boolean }
@@ -133,6 +138,37 @@ export type Snapshot = { width: number; height: number; rgbSha256: string } | nu
 
 /** The canvas's pixels: RGB bytes, rows top to bottom, base64; null before anything was drawn. */
 export type CanvasRgb = { width: number; height: number; rgb: string } | null;
+
+/** What a look is asked for: `fit`, the most the picture measures; `at`, a point to show the part
+ * around; `typed`, how many characters were typed since the look before the typing began (`digit`: one, a digit); `goesOn`,
+ * that more of it may come, so that the next look is compared with that same one; `field`, what its
+ * covers are told by. */
+export interface LookAsk {
+  readonly fit: readonly [number, number];
+  readonly at?: readonly [number, number] | undefined;
+  readonly typed?: number | undefined;
+  readonly digit?: boolean | undefined;
+  readonly goesOn?: boolean | undefined;
+  readonly field?: number | undefined;
+}
+
+/** What the canvas shows, as PNGs in base64: scaled down to fit (`scale`, each way), and the part
+ * around the point; and whether the screen hid what was typed. */
+export interface Look {
+  readonly png: string;
+  readonly scale: readonly [number, number];
+  readonly part: string | null;
+  readonly hid: boolean;
+}
+
+/** A part of a look's picture that shows what was typed in `field`. */
+export interface Cover {
+  readonly field: number;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 /** The configured V stream, as the test hook reports it. */
 export interface VideoStream {
@@ -174,15 +210,14 @@ export type FromDisplay =
   | { type: 'screen'; at: number }
   /** A message broke a display or video rule: the page has the connection closed with 4000. */
   | { type: 'invalid'; reason: string }
-  | { type: 'snapshot'; id: number; snapshot: Snapshot }
-  | { type: 'rgb'; id: number; rgb: CanvasRgb }
+  /** The answer to the ask with this id: a `snapshot`'s, an `rgb`'s, a `look`'s, a `covers`' or a `replay`'s. */
+  | { type: 'answer'; id: number; answer: Snapshot | CanvasRgb | Look | readonly Cover[][] | ReplayResult }
   /** The WebGL2 context, made at `init`: whether there is one, and its renderer. */
   | { type: 'gl'; webgl2: boolean; renderer: string | null }
   /** The codecs module was instantiated (or not), and the pool's size. */
   | { type: 'codecs'; wasm: boolean; pool: number }
   /** A passthrough present's stats. */
   | { type: 'passthrough'; stats: PassthroughStats | null }
-  | { type: 'replay'; id: number; result: ReplayResult }
   /** Every payload `play` sent before the `drain` with this id is applied. */
   | { type: 'drained'; id: number }
   /** The checkpoint asked for with this id: its picture (whose pixels are transferred), or none,

@@ -47,6 +47,7 @@ async function mcp(page: Page, token: string, method: string, params: Record<str
         _meta: {
           'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
           'io.modelcontextprotocol/clientCapabilities': {},
+          'salsa/structuredContent': true,
           'io.modelcontextprotocol/clientInfo': { name: 'salsa-e2e-mine', version: '1' },
         },
       },
@@ -106,6 +107,7 @@ test('a connector token made in the app is shown once, works at /mcp, and is ref
   await expectTitle(page, 'Your agents · Salsa');
   await headingFocused(page);
   await expect(page.getByTestId('app-mine-apps')).toBeVisible();
+  await expect(page.getByTestId('app-mine-connect')).toHaveText(`claude mcp add --transport http salsa ${loginUrl()}/mcp`);
   await expect(page.getByTestId('app-mine-tokens')).toBeVisible();
 
   // The dialog: a modal, five tools, dave's targets; Make with nothing chosen names what it lacks.

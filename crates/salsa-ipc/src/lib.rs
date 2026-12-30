@@ -33,6 +33,7 @@
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 use std::sync::Arc;
+use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
@@ -113,7 +114,11 @@ pub use tags::tag;
 /// Version 46 (per-target audio off) added `OpenRdp.audio`.
 /// Version 47 (a VNC target's CA) replaced `VncTarget.cert_sha256` with `VncTarget.cert`
 /// ([`VncCert`]).
-pub const IPC_VERSION: u32 = 47;
+/// Version 48 (a Windows session's layout) added `FromAdapter::Desk`.
+/// Version 49 (the ack floor on VNC) added `ToAdapter::Paced` and `FromAdapter::CaughtUp`.
+/// Version 50 (whether a VNC desktop still answers) added `ToAdapter::Alive` and
+/// `FromAdapter::Alive`.
+pub const IPC_VERSION: u32 = 50;
 /// The supervisor ⇄ edge channel's version. Version 2 added `Spawn.recording`, with the
 /// recording's fd. Version 3 added `Spawn.class`. Version 4 added
 /// `SessionClass::Full`, `Spawned.display` with its two fds, and `Exited.process`. Version 5
@@ -161,6 +166,16 @@ pub const FLAG_CONT: u8 = 2;
 /// A viewer's outgoing queue at the edge is congested at this size: the edge reports
 /// crossings with `ToAdapter::ViewerBackpressure`, and the adapter's pacing slows down above it.
 pub const VIEWER_BACKPRESSURE_BYTES: u64 = 64 * 1024;
+/// The pace of an agent's desktop that no one watches, under `[recording] agent_rate = "paced"`:
+/// one of its host's frames per this long. The edge paces an rdp desktop's acks by it, and the vnc
+/// adapter its requests ([`ToAdapter::Paced`]).
+pub const PACED_EVERY: Duration = Duration::from_millis(500);
+/// The updates a closer look at what moves under that pace takes, as the host draws them.
+pub const LOOK_UPDATES: u8 = 2;
+/// The longest a call waits for a vnc desktop's picture to catch up once that pace is lifted
+/// (`FromAdapter::CaughtUp`). A request its server has had for longer is one it had nothing to
+/// answer with.
+pub const CATCH_UP: Duration = Duration::from_millis(300);
 
 /// A channel between two of Salsa's processes, and its version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1289,8 +1304,8 @@ pub enum ToAdapter {
         agent: bool,
         /// The session's GFX profile: an agent's is always [`GfxProfile::Text`].
         profile: GfxProfile,
-        /// The keyboard layout to connect with: `Open.keyboard`. `None`, and every
-        /// agent's session, connects with US.
+        /// The keyboard layout to connect with: `Open.keyboard`, or for an agent's session the one
+        /// the target's Windows session has ([`FromAdapter::Desk`]). `None` connects with US.
         keyboard: Option<layout::KeyboardLayout>,
         /// The desktop scale factor to connect with, in percent: `Open.scale`, with
         /// `width` and `height` in device pixels. `None`, and every agent's session, connects
@@ -1430,6 +1445,17 @@ pub enum ToAdapter {
     /// viewer takes rects, and sends it at each change, to a person's vnc session alone; an
     /// agent's never asks, and the RDP and SSH adapters ignore it.
     Jpeg { on: bool },
+    /// The ack floor on VNC (`docs/design/display-and-media.md` §3): whether an agent's vnc
+    /// session asks its server for at most one update every [`PACED_EVERY`]. The edge sends it at
+    /// each change, to an agent's vnc session alone. `on: false` asks for the next at once, and
+    /// is answered with `FromAdapter::CaughtUp` and its `seq`, unless another `Paced` came first.
+    /// `on: true` while it paces already is a closer look: the next [`LOOK_UPDATES`] requests don't
+    /// wait.
+    Paced { on: bool, seq: u32 },
+    /// Whether an agent's vnc desktop still answers (`docs/design/display-and-media.md` §6): asks
+    /// its server for a pixel, whatever request it has already, and is answered with
+    /// `FromAdapter::Alive` and its `seq` once an update has come. To an agent's vnc session alone.
+    Alive { seq: u32 },
 }
 
 /// The most bytes of one piece of a file transfer: a `Write`'s data, a `Data` answer's.
@@ -1681,6 +1707,13 @@ pub enum FromAdapter {
     /// `complete: true` when that notification comes. An agent's settles wait for it: Windows
     /// draws its logon screens before it.
     Logon { complete: bool },
+    /// The Windows session an rdp session is in (its Auto-Reconnect Cookie's logon id), and the
+    /// keyboard layout this connection asked for. Windows gives a session the layout of the
+    /// connection that signed it in, and keeps it whatever a later one asks for.
+    Desk {
+        logon: u32,
+        keyboard: layout::KeyboardLayout,
+    },
     /// The answer to `ToAdapter::Fetch`: what the host presented.
     Fetched(HostIdentity),
     /// An agent session's job `job` ended: its stream saw its end, or
@@ -1704,6 +1737,13 @@ pub enum FromAdapter {
     /// `Opened`. Its display stream carries `bitmap` codecs, which only `salsa frame` draws: the
     /// session is served as V (`design/display-and-media.md` §2.7).
     Legacy,
+    /// The answer to `ToAdapter::Paced { on: false, seq }`: the display stream now holds what the
+    /// server had to show when it was asked, up to frame `frame` (the last `FrameEnd`'s; 0 before
+    /// the first). It follows the batch that holds that frame.
+    CaughtUp { seq: u32, frame: u64 },
+    /// The answer to `ToAdapter::Alive`: the server has sent an update since, of any kind. It
+    /// follows that update's batch.
+    Alive { seq: u32 },
 }
 
 /// One encoded frame of a desktop session's sound, numbered from 1 with no gap: an Opus
@@ -1803,6 +1843,8 @@ pub enum FailCode {
     TargetProtocol,
     /// The RDP server's TLS certificate isn't the target's pin.
     CertificateMismatch,
+    /// The RDP server ended the open session because its account signed in from somewhere else.
+    SignedInElsewhere,
 }
 
 impl FailCode {
@@ -1820,6 +1862,7 @@ impl FailCode {
             Self::TargetUnsupported => "target_unsupported",
             Self::TargetProtocol => "target_protocol",
             Self::CertificateMismatch => "certificate_mismatch",
+            Self::SignedInElsewhere => "signed_in_elsewhere",
         }
     }
 }
@@ -2167,8 +2210,8 @@ pub fn unsupported_why(message: &str) -> Option<&'static str> {
 
 /// Why a `target_unreachable` failure is, when a person can be told more than its code: as a
 /// `target_unsupported`'s ([`unsupported`]), a word its message starts with, followed by `: ` and
-/// the detail, which a failed open's `Error` carries alone (SWP §7a). The one word is
-/// [`UNREACHABLE_WAITING`].
+/// the detail, which a failed open's `Error` carries alone (SWP §7a). The words are
+/// [`UNREACHABLE_WAITING`] and [`UNREACHABLE_OFFLINE`].
 pub fn unreachable(why: &'static str, detail: &str) -> String {
     format!("{why}: {detail}")
 }
@@ -2177,13 +2220,20 @@ pub fn unreachable(why: &'static str, detail: &str) -> String {
 /// it opens for nobody until then.
 pub const UNREACHABLE_WAITING: &str = "waiting";
 
+/// The target is a computer whose Salsa client isn't connected: it is off, the client isn't
+/// running, or no computer has enrolled yet.
+pub const UNREACHABLE_OFFLINE: &str = "offline";
+
 /// The word a `target_unreachable`'s message starts with ([`unreachable`]), if it is one of those
 /// a person is told.
 pub fn unreachable_why(message: &str) -> Option<&'static str> {
-    message
-        .strip_prefix(UNREACHABLE_WAITING)
-        .is_some_and(|rest| rest.starts_with(": "))
-        .then_some(UNREACHABLE_WAITING)
+    [UNREACHABLE_WAITING, UNREACHABLE_OFFLINE]
+        .into_iter()
+        .find(|why| {
+            message
+                .strip_prefix(why)
+                .is_some_and(|rest| rest.starts_with(": "))
+        })
 }
 
 /// Why an RDS broker's redirect wasn't followed, when a person can be told:
@@ -3097,6 +3147,8 @@ mod tests {
         let waiting = unreachable(UNREACHABLE_WAITING, "pc-1 waits for an admin");
         assert_eq!(waiting, "waiting: pc-1 waits for an admin");
         assert_eq!(unreachable_why(&waiting), Some("waiting"));
+        let offline = unreachable(UNREACHABLE_OFFLINE, "pc-1's client isn't connected");
+        assert_eq!(unreachable_why(&offline), Some("offline"));
         // Only the whole word at the start: a dial's own failure says nothing more.
         assert_eq!(unreachable_why("pc-1: connect: waiting: x"), None);
         assert_eq!(unreachable_why("waitingx: y"), None);
@@ -3887,8 +3939,10 @@ mod tests {
         // terminal: JobRequest::Resize. VNC pacing: ToAdapter::LinkFull. RDP QoE frame acks:
         // FramesDone.render_ms. RemoteFX and NSCodec: OpenRdp.lean. ARC reconnect:
         // OpenRdp.reconnect. Tight's JPEG: ToAdapter::Jpeg. Per-target audio off: OpenRdp.audio.
-        // A VNC target's CA: VncTarget.cert.
-        assert_eq!(IPC_VERSION, 47);
+        // A VNC target's CA: VncTarget.cert. A Windows session's layout: FromAdapter::Desk.
+        // The ack floor on VNC: ToAdapter::Paced and FromAdapter::CaughtUp.
+        // Whether a VNC desktop still answers: ToAdapter::Alive and FromAdapter::Alive.
+        assert_eq!(IPC_VERSION, 50);
         // DialRequest::Kdc. RDS deployments: DialRequest::SessionHost.
         assert_eq!(DIAL_IPC_VERSION, 3);
         // Spawn gained the session's class. The full class, Spawned.display
@@ -3918,7 +3972,8 @@ mod tests {
         // FromFrame::Whole: the frame a picture stands on, for a held open (19).
         // ToFrame::Exact.zstd and .have: exact parts as zstd frames, none of what the viewer
         // has (20).
-        assert_eq!(frame::FRAME_IPC_VERSION, 20);
+        // Observation.cells: what is at the place an act presses (21).
+        assert_eq!(frame::FRAME_IPC_VERSION, 21);
         // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
         // Config.color. Frame.droppable and ToEncode::Codec (7).
         // Frame.coded and FromEncode::Settled. ToEncode::Exact and ToEncode::Sharpen (9).
@@ -3944,7 +3999,8 @@ mod tests {
         // EdgeKey. AnchorKey.
         // UnbindTarget and TargetUnbound.
         // RenameTarget and TargetRenamed.
-        assert_eq!(keys::KEYS_IPC_VERSION, 15);
+        // SignClientCertificate. SignClientBuild.
+        assert_eq!(keys::KEYS_IPC_VERSION, 17);
         // Agents in the app: the runner's channel. Head::Hear.
         // Start.resume and Start.max_wait_s, Head::Save, Head::Load, Head::Wait.
         // Start.about and Start.also. Start.skills
@@ -4432,6 +4488,12 @@ mod tests {
             let logon = FromAdapter::Logon { complete };
             b.send(&logon).await.unwrap();
             assert_eq!(a.recv::<FromAdapter>().await.unwrap(), Some(logon));
+            let desk = FromAdapter::Desk {
+                logon: 3,
+                keyboard: layout::KeyboardLayout::De,
+            };
+            b.send(&desk).await.unwrap();
+            assert_eq!(a.recv::<FromAdapter>().await.unwrap(), Some(desk));
         }
         assert_eq!(
             FailCode::CertificateMismatch.as_str(),

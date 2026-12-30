@@ -3,6 +3,8 @@
 
 import type { RunRequest, Skill } from '@salsa/api';
 
+import { t } from '../messages/index.ts';
+
 /** Names typed with spaces or commas between them, once each, in the order typed. */
 export function namesOf(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).filter((n) => n !== ''))];
@@ -12,13 +14,79 @@ export function namesOf(text: string): string[] {
 export const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** The rule of an input's name (the server's). */
 export const INPUT = /^[a-z][a-z0-9_]{0,31}$/;
-/** The server's limits: the most characters of a description, of instructions and of a run's
- * input, and the most inputs, targets and roles a skill names. */
-export const LIMITS = { description: 280, instructions: 20_000, input: 1000, inputs: 16, targets: 8, roles: 64 } as const;
+/** The server's limits: the most characters of a description, of instructions, of what a
+ * person says of a task and of a run's input, and the most inputs, targets and roles a skill names. */
+export const LIMITS = { description: 280, instructions: 20_000, about: 4000, input: 1000, inputs: 16, targets: 8, roles: 64 } as const;
+
+/** An input's name from the words a person gave it (`Change number`: `change_number`): what the
+ * rule allows of them, which is nothing when they hold no letter. */
+export function inputName(words: string): string {
+  return words
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^[^a-z]+|_+$/g, '');
+}
+
+/** A line a change adds, takes away, or puts elsewhere. */
+export interface LineChange {
+  readonly kind: 'added' | 'removed' | 'moved';
+  readonly line: string;
+}
+
+/** The most steps compared of two texts, each line of one with each of the other: past it (a text
+ * of thousands of lines) every line that isn't at their same start or end counts as changed. */
+const COMPARED = 4_000_000;
+
+/** What changes from the instructions `was` to `now`, in their order: a line that went at one
+ * place and came at another is moved, and one said twice now is added once. A step's number is no
+ * part of its line: one more step renumbers those after it. */
+export function lineChanges(was: string, now: string): LineChange[] {
+  const lines = (text: string) => text.split('\n').map((l) => l.trim().replace(/^\d+\.\s+/, '')).filter((l) => l !== '');
+  const [a, b] = [lines(was), lines(now)];
+  while (a.length > 0 && a[0] === b[0]) [a, b].forEach((l) => l.shift());
+  while (a.length > 0 && a.at(-1) === b.at(-1)) [a, b].forEach((l) => l.pop());
+  // How many lines both have in the same order, from each place on: those stay.
+  const kept: Uint16Array[] = [];
+  const same = (i: number, j: number) => kept[i]?.[j] ?? 0;
+  if (a.length * b.length <= COMPARED)
+    for (let i = a.length; i-- > 0; ) {
+      const row = (kept[i] = new Uint16Array(b.length));
+      for (let j = b.length; j-- > 0; ) row[j] = a[i] === b[j] ? same(i + 1, j + 1) + 1 : Math.max(same(i + 1, j), same(i, j + 1));
+    }
+  const changes: { kind: LineChange['kind'] | null; line: string }[] = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length; ) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+    } else if (i < a.length && same(i + 1, j) >= same(i, j + 1)) changes.push({ kind: 'removed', line: a[i++]! });
+    else changes.push({ kind: 'added', line: b[j++]! });
+  }
+  // One that went and came again is moved, said where it is now.
+  for (const c of changes) {
+    const from = c.kind === 'added' && changes.find((g) => g.kind === 'removed' && g.line === c.line);
+    if (from) [c.kind, from.kind] = ['moved', null];
+  }
+  return changes.filter((c): c is LineChange => c.kind !== null);
+}
+
+/** What the person says to the model that rewrites a skill: each question it asked that they
+ * answered, with the answer, then their own words. Empty when they said nothing. */
+export function aboutOf(questions: readonly string[], answers: readonly string[], words: string): string {
+  const said = questions.flatMap((q, i) => ((answers[i] ?? '').trim() === '' ? [] : [t('skills.answered', { question: q, answer: answers[i]!.trim() })]));
+  return [...said, words.trim()].filter((x) => x !== '').join('\n\n');
+}
 
 /** The characters of `text`, as the server counts them (code points). */
 export function lengthOf(text: string): number {
   return [...text].length;
+}
+
+/** What is wrong with a text of more than `most` characters; null: nothing. */
+export function longOf(text: string, most: number): string | null {
+  const count = lengthOf(text);
+  return count > most ? t('skills.long', { most, count }) : null;
 }
 
 /** What is wrong with a list of names, so that the dialog says it in its own words before the

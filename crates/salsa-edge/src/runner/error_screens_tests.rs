@@ -25,8 +25,16 @@ pub(in crate::runner) enum Act {
     Revoked,
     /// It stopped after its first action (a policy on the window held the rest).
     Stopped,
+    /// The desktop went away under it: sent again, its step is stale, with the screen now.
+    Cut,
     /// Its session had ended under the run: nothing ran, and the run opens it again.
     Expired,
+    /// Policy holds it for the person, who decides at once.
+    Held,
+    /// Policy holds it for the person, and nobody answers in time.
+    Lapsed,
+    /// The same, and the person asks again later.
+    LapsedAskedAgain,
 }
 
 /// The edge, scripted: what it answers, and what the runner sent.
@@ -35,6 +43,8 @@ pub(in crate::runner) struct Edge {
     /// The model's answers, in its vendor's own form, in order.
     pub(in crate::runner) answers: VecDeque<Value>,
     pub(in crate::runner) acts: VecDeque<Act>,
+    /// The answer's `lapsed`, when the call that is held now lapses rather than being decided.
+    pub(in crate::runner) lapses: Option<&'static str>,
     /// What the edge's wait answers.
     pub(in crate::runner) wait: Option<Value>,
     /// The person's replies to the model's words, in order.
@@ -55,6 +65,8 @@ pub(in crate::runner) struct Edge {
     pub(in crate::runner) asked: Vec<(String, Value)>,
     /// The runner's tool calls, in order: each one's tool and arguments.
     pub(in crate::runner) calls: Vec<(String, Value)>,
+    /// As each came, the model's calls that the kept conversation said were held.
+    pub(in crate::runner) held: Vec<Option<Value>>,
 }
 
 impl Edge {
@@ -77,6 +89,8 @@ impl Edge {
 
     fn tool(&mut self, tool: &str, args: &Value) -> Value {
         self.calls.push((tool.to_owned(), args.clone()));
+        let held = self.kept.as_ref().and_then(|k| k.get(HELD)).cloned();
+        self.held.push(held);
         match tool {
             "session_open" if args.get("image").is_some() => {
                 let screen = self.screen();
@@ -90,15 +104,28 @@ impl Edge {
                     let screen = self.screen();
                     json!({"structuredContent": self.seen(), "content": [screen]})
                 }
-                Act::Stale => {
+                act @ (Act::Stale | Act::Cut) => {
                     let screen = self.screen();
                     let mut sc = self.seen();
+                    if matches!(act, Act::Cut) {
+                        sc["cut"] = true.into();
+                    }
                     sc["code"] = "stale_observation".into();
                     sc["message"] = "the screen changed under the act's target".into();
                     json!({"isError": true, "structuredContent": sc, "content": [screen]})
                 }
                 Act::Revoked => self.refused("control_revoked"),
                 Act::Expired => self.refused("session_expired"),
+                act @ (Act::Held | Act::Lapsed | Act::LapsedAskedAgain) => {
+                    self.lapses = match act {
+                        Act::Lapsed => Some(""),
+                        Act::LapsedAskedAgain => Some("ask_again"),
+                        _ => None,
+                    };
+                    let mut held = self.refused("approval_required");
+                    held["structuredContent"]["approval"] = json!({"id": "ap-1"});
+                    held
+                }
                 Act::Stopped => {
                     let screen = self.screen();
                     let mut sc = self.seen();
@@ -107,6 +134,16 @@ impl Edge {
                     json!({"structuredContent": sc, "content": [screen]})
                 }
             },
+            "wait_event" if args.get("approval_id").is_some() => {
+                let status = if self.lapses.is_some() {
+                    "expired"
+                } else {
+                    "confirmed"
+                };
+                json!({"structuredContent": {"event": "approval_decided",
+                    "lapsed": self.lapses,
+                    "approval": {"id": "ap-1", "status": status}}, "content": []})
+            }
             // The lease's wait: the person hands the desktop back.
             "wait_event" => {
                 let screen = self.screen();
@@ -169,7 +206,10 @@ impl Edge {
                 let reply = self.replies.pop_front().expect("a reply the script has");
                 json(json!({"messages": [reply]}))
             }
-            Head::Save => Vec::new(),
+            Head::Save => {
+                self.kept = Some(serde_json::from_slice(data).unwrap());
+                Vec::new()
+            }
             Head::Load => self
                 .kept
                 .as_ref()

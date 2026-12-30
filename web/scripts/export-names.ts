@@ -15,6 +15,20 @@
 // that writes source maps is left as it is too, as the import's new names would move what follows
 // them on the line.
 //
+// Then a chunk's exports go to the chunks that import them by position (`withExportsByPosition`).
+// Named, each import says two names that have nothing to do with each other, the exporter's
+// binding and the importer's own (`import{gs as e,zn as t,…}`, 300 pairs in the two chunks of
+// views that import the design system's). By position the exporter exports one list of its
+// bindings (`export const $_=[gs,zn,…]`) and each importer takes it apart into its own
+// (`import{$_ as $a}from"./ds.js";const[e,t,…]=$a`): the exporter's names are said once, in the
+// exporter. 0.7 kB of app_js_kb, gzipped.
+// A list is what its bindings were when the chunk had run, where an import is the binding itself,
+// so only a binding that is never assigned goes into it (any other stays an export by name), and
+// only when the exporter doesn't itself load an importer before it has run (a cycle of imports).
+// The bindings both importers take come first, so each importer's pattern skips few: and a chunk
+// is left as it was unless every importer's code is shorter for it (one that takes a single
+// function from a chunk of many isn't).
+//
 // The renaming changes the chunks' bytes after the bundler has named each file by its content's
 // hash (the minifier, whose names it reads, runs after the last hook that could change a chunk
 // before that). The edge serves the assets as `immutable`, so a file name must never stand for two
@@ -135,6 +149,136 @@ export function withLocalExportNames(chunks: readonly ChunkCode[]): number {
   return renamed;
 }
 
+function walk(node: unknown, visit: (node: Node) => void): void {
+  if (Array.isArray(node)) {
+    for (const n of node) walk(n, visit);
+  } else if (typeof node === 'object' && node !== null && typeof (node as Node).type === 'string') {
+    visit(node as Node);
+    for (const value of Object.values(node)) if (typeof value === 'object') walk(value, visit);
+  }
+}
+
+/** The names `nodes` assign to, in any scope: `a = 1`, `a++`, `[a, { b }] = c`, `for (a of c)`. A
+ * binding of one of these names may change after its chunk has run. */
+function assigned(nodes: readonly Node[]): Set<string> {
+  const names = new Set<string>();
+  const target = (node: unknown): void => {
+    const n = node as Node | null | undefined;
+    if (n === null || n === undefined) return;
+    if (n.type === 'Identifier') names.add(n['name'] as string);
+    else if (n.type === 'ArrayPattern') for (const e of n['elements'] as unknown[]) target(e);
+    else if (n.type === 'ObjectPattern') for (const p of n['properties'] as Node[]) target(p.type === 'RestElement' ? p['argument'] : p['value']);
+    else if (n.type === 'AssignmentPattern') target(n['left']);
+    else if (n.type === 'RestElement') target(n['argument']);
+  };
+  walk(nodes, (n) => {
+    if (n.type === 'AssignmentExpression') target(n['left']);
+    else if (n.type === 'UpdateExpression') target(n['argument']);
+    else if ((n.type === 'ForOfStatement' || n.type === 'ForInStatement') && (n['left'] as Node).type !== 'VariableDeclaration') target(n['left']);
+  });
+  return names;
+}
+
+/** A name no identifier of `code` has: `$a`, `$b`… */
+function fresh(code: string, taken: ReadonlySet<string> = new Set()): string {
+  for (const c of 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    const name = `$${c}`;
+    if (!taken.has(name) && !new RegExp(`(?<![\\w$])\\$${c}(?![\\w$])`).test(code)) return name;
+  }
+  throw new Error('no name is free for a list of exports (web/scripts/export-names.ts)');
+}
+
+/**
+ * Gives each chunk's exports to the chunks that import them by position, where it is safe and
+ * shorter (see the top of this file). Returns the chunks it changed, by their file names.
+ * Changes `chunks`' code and exports in place.
+ */
+export function withExportsByPosition(chunks: readonly ChunkCode[]): string[] {
+  const lazy = new Set(chunks.flatMap((c) => c.dynamicImports));
+  const byName = new Map(chunks.map((c) => [c.fileName, c]));
+  // Whether `from` loads `to` before it has run: by its imports, and theirs.
+  const loads = (from: ChunkCode, to: ChunkCode): boolean => {
+    const seen = new Set<string>();
+    const todo = [...from.imports];
+    while (todo.length > 0) {
+      const file = todo.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      if (file === to.fileName) return true;
+      todo.push(...(byName.get(file)?.imports ?? []));
+    }
+    return false;
+  };
+  const changed: string[] = [];
+  for (const chunk of chunks) {
+    if (lazy.has(chunk.fileName) || chunk.exports.length === 0) continue;
+    const nodes = body(chunk);
+    const exports = nodes.filter((n) => n.type === 'ExportNamedDeclaration' || n.type === 'ExportAllDeclaration' || n.type === 'ExportDefaultDeclaration');
+    if (exports.length !== 1 || exports[0]!.type !== 'ExportNamedDeclaration' || exports[0]!['source'] !== null || exports[0]!['declaration'] !== null) continue;
+    const statement = exports[0]!;
+    // Each export's binding, by its name.
+    const local = new Map<string, string>();
+    let plain = true;
+    for (const s of statement['specifiers'] as Node[]) {
+      const [binding, exported] = [nameOf(s['local']), nameOf(s['exported'])];
+      if (binding === null || exported === null || exported === 'default' || local.has(exported)) plain = false;
+      else local.set(exported, binding);
+    }
+    if (!plain) continue;
+    const changes = assigned(nodes);
+    // Each importer's import of this chunk: its statement, and its own name for each export.
+    const importers: Array<{ chunk: ChunkCode; statement: Node; names: Map<string, string> }> = [];
+    for (const other of chunks) {
+      if (other === chunk || !other.imports.includes(chunk.fileName)) continue;
+      const from = importPath(other.fileName, chunk.fileName);
+      const found = body(other).filter((n) => (n['source'] as { value?: unknown } | null | undefined)?.value === from);
+      const names = new Map<string, string>();
+      if (found.length !== 1 || found[0]!.type !== 'ImportDeclaration' || loads(chunk, other)) plain = false;
+      for (const s of (found[0]?.['specifiers'] as Node[] | undefined) ?? []) {
+        const [imported, own] = [nameOf(s['imported']), nameOf(s['local'])];
+        if (s.type !== 'ImportSpecifier' || imported === null || own === null || !local.has(imported) || names.has(imported)) plain = false;
+        else names.set(imported, own);
+      }
+      importers.push({ chunk: other, statement: found[0]!, names });
+    }
+    if (!plain || importers.length === 0) continue;
+    // The list: what an importer takes and nothing assigns, those most importers take first, then
+    // those of the importer that takes fewest alone (the others skip them).
+    const takers = (name: string) => importers.filter((i) => i.names.has(name));
+    const alone = new Map(importers.map((i) => [i, [...i.names.keys()].filter((n) => takers(n).length === 1).length]));
+    const weight = (name: string) => Math.min(...takers(name).map((i) => alone.get(i)!));
+    const who = (name: string) => takers(name).map((i) => i.chunk.fileName).join(' ');
+    const listed = [...local.keys()]
+      .filter((name) => takers(name).length > 0 && !changes.has(local.get(name)!))
+      .sort((a, b) => takers(b).length - takers(a).length || weight(a) - weight(b) || (who(a) < who(b) ? -1 : who(a) > who(b) ? 1 : 0));
+    if (listed.length === 0) continue;
+    const list = fresh(chunk.code);
+    const named = [...local].filter(([name]) => !listed.includes(name));
+    const spec = ([name, binding]: readonly [string, string]) => (name === binding ? name : `${binding} as ${name}`);
+    const edits = importers.map((importer) => {
+      const from = importPath(importer.chunk.fileName, chunk.fileName);
+      const own = fresh(importer.chunk.code);
+      const last = Math.max(...listed.map((name, at) => (importer.names.has(name) ? at : -1)));
+      const kept = [...importer.names].filter(([name]) => !listed.includes(name)).map(([name, mine]) => (name === mine ? name : `${name} as ${mine}`));
+      const pattern = listed.slice(0, last + 1).map((name) => importer.names.get(name) ?? '');
+      const text = last === -1 ? null : `import{${[own === list ? list : `${list} as ${own}`, ...kept].join(',')}}from${JSON.stringify(from)};const[${pattern.join(',')}]=${own};`;
+      return { importer, text };
+    });
+    const shorter = edits.every(({ importer, text }) => text === null || text.length < importer.statement.end - importer.statement.start);
+    if (!shorter) continue;
+    const tail = chunk.code.slice(statement.end);
+    chunk.code = `${chunk.code.slice(0, statement.start)}${named.length > 0 ? `export{${named.map(spec).join(',')}};` : ''}${tail}${/[;}\s]$/.test(tail) || tail === '' ? '' : ';'}export const ${list}=[${listed.map((name) => local.get(name)!).join(',')}];`;
+    chunk.exports = [...named.map(([name]) => name), list];
+    changed.push(chunk.fileName);
+    for (const { importer, text } of edits) {
+      if (text === null) continue;
+      importer.chunk.code = spliced(importer.chunk.code, [[importer.statement.start, importer.statement.end, text]]);
+      changed.push(importer.chunk.fileName);
+    }
+  }
+  return [...new Set(changed)];
+}
+
 /** A file of the build, as `renamedByContent` reads and changes it. */
 export interface BuiltFile {
   fileName: string;
@@ -187,8 +331,8 @@ export function renamedByContent(files: readonly BuiltFile[], changed: ReadonlyS
   return renames;
 }
 
-/** The Vite plugin: `withLocalExportNames` on the app's chunks, once they are minified, and the
- * files it changed named anew (`renamedByContent`). */
+/** The Vite plugin: `withLocalExportNames`, then `withExportsByPosition`, on the app's chunks, once
+ * they are minified, and the files they changed named anew (`renamedByContent`). */
 export function localExportNames(): Plugin {
   return {
     name: 'salsa-app-local-export-names',
@@ -203,6 +347,7 @@ export function localExportNames(): Plugin {
         try {
           const before = new Map(chunks.map((c) => [c.fileName, c.code]));
           withLocalExportNames(chunks as unknown as ChunkCode[]);
+          withExportsByPosition(chunks as unknown as ChunkCode[]);
           const changed = new Set(chunks.filter((c) => c.code !== before.get(c.fileName)).map((c) => c.fileName));
           const outputs = Object.values(bundle);
           const files: BuiltFile[] = outputs.map((o) => ({

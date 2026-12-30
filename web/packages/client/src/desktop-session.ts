@@ -26,7 +26,7 @@ import { DesktopView, PASTE_KEYS, applePlatform } from './desktop.ts';
 import { type DesktopRequest, desktopRequest } from './desktop-size.ts';
 import { poolSize } from './display/pool.ts';
 import { sessionWorker } from './workers.ts';
-import type { CanvasRgb, FromDisplay, ReplayOptions, ReplayResult, Snapshot, ToDisplay } from './display/protocol.ts';
+import type { Cover, FromDisplay, Look, LookAsk, ToDisplay } from './display/protocol.ts';
 import { type DecoderHost, chooseEgress, decodableCodecs, desktopMode, joinEgress, openEgress } from './egress.ts';
 import { isLayoutSetting, type KeyboardChoice, type LayoutSetting, type SettingsStorage, keyboardMode, loadSettings } from './keyboard.ts';
 import { browserLayout } from './layouts.ts';
@@ -164,10 +164,9 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   #lostSent = 0;
   /** The display worker's newest `presenting` taken, and the presents counted when it said so. */
   #presentingTaken: { on: boolean; frames: number } | null = null;
-  #replays = 0;
-  readonly #replayReplies = new Map<number, (result: ReplayResult) => void>();
   #asks = 0;
-  readonly #displayReplies = new Map<number, (answer: Snapshot | CanvasRgb) => void>();
+  /** What waits for the display worker's `answer`, by its ask's id. */
+  readonly #displayReplies = new Map<number, (answer: never) => void>();
   #player: DesktopPlayerLink | null = null;
   /** The size an rdp open last asked for (`Open.size`); null before one. */
   #requestedDesktop: [number, number] | null = null;
@@ -672,32 +671,21 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#display?.postMessage(message, transfer);
   }
 
-  /** @internal The test hook's replay of a `.swpd` file: on the display worker, which
-   * sends nothing. `lastRgb` also returns the last composite's RGB. */
-  replayDisplay(swpd: string, options?: ReplayOptions): Promise<ReplayResult> {
-    const id = ++this.#replays;
-    const bytes = Uint8Array.from(atob(swpd), (c) => c.charCodeAt(0));
-    return new Promise((resolve) => {
-      this.#replayReplies.set(id, resolve);
-      const ask: ToDisplay = { type: 'replay', id, swpd: bytes, lastRgb: options?.lastRgb === true };
-      this.#display?.postMessage(ask, [bytes.buffer]);
-    });
+  /** @internal A look at what the canvas shows, for the app's page (display/look.ts). */
+  look(ask: LookAsk): Promise<Look | null> {
+    return this.askDisplay((id) => ({ type: 'look', id, ask, asked: Date.now() }));
   }
 
-  /** @internal What the canvas shows: its RGB bytes, base64. */
-  rgb(): Promise<CanvasRgb> {
-    return this.#askDisplay('rgb');
+  /** @internal Where the looks of a demonstration so far, in order, show what was typed in
+   * `fields`; null lets them go. */
+  covers(fields: readonly number[] | null): Promise<readonly Cover[][]> {
+    return this.askDisplay((id) => ({ type: 'covers', id, fields }));
   }
 
   /** @internal A demonstration's tap: while set, it is told each
    * pointer state and keysym the page sends the desktop, as it is sent (a scancode as the keysym
    * its key means). */
   tap: ((input: TappedInput) => void) | null = null;
-
-  /** @internal The display worker's snapshot. */
-  snapshot(): Promise<Snapshot> {
-    return this.#askDisplay('snapshot');
-  }
 
   /** @internal Whether this session controls an open desktop: what full screen and a paste need. */
   controlled(): boolean {
@@ -1066,13 +1054,12 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     return desktopMode(this.#mode);
   }
 
-  /** Asks the display worker for a `snapshot` or `rgb`. */
-  #askDisplay<T extends Snapshot | CanvasRgb>(type: 'snapshot' | 'rgb'): Promise<T> {
-    const id = ++this.#asks;
-    return new Promise((resolve) => {
-      this.#displayReplies.set(id, resolve as (answer: Snapshot | CanvasRgb) => void);
-      const ask: ToDisplay = { type, id };
-      this.#display?.postMessage(ask);
+  /** @internal Asks the display worker what it answers with `answer`: a look, or the test hook's
+   * `snapshot`, `rgb` and `replay`. */
+  askDisplay<T>(ask: (id: number) => ToDisplay, transfer?: Transferable[]): Promise<T> {
+    return new Promise<T>((resolve) => {
+      this.#displayReplies.set(++this.#asks, resolve);
+      this.toDisplay(ask(this.#asks), transfer);
     });
   }
 
@@ -1157,16 +1144,12 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         // A V stream that starts again: a later loss sends Lost again.
         this.#lifecycle.recovered();
         break;
-      case 'rgb':
-        this.#displayReplies.get(m.id)?.(m.rgb);
+      case 'answer':
+        this.#displayReplies.get(m.id)?.(m.answer as never);
         this.#displayReplies.delete(m.id);
         break;
       case 'invalid':
         this.link?.post({ type: 'badDisplay', reason: m.reason });
-        break;
-      case 'snapshot':
-        this.#displayReplies.get(m.id)?.(m.snapshot);
-        this.#displayReplies.delete(m.id);
         break;
       case 'gl':
         this.#mode.webgl2 = m.webgl2;
@@ -1183,10 +1166,6 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         break;
       case 'lost':
         this.#lifecycle.lost();
-        break;
-      case 'replay':
-        this.#replayReplies.get(m.id)?.(m.result);
-        this.#replayReplies.delete(m.id);
         break;
     }
   }

@@ -16,8 +16,8 @@
 //! and each format's bytes.
 //!
 //! With `--egress passthrough` the probe is a passthrough client. It applies
-//! every channel-16 message to `salsa frame`'s model in its own process, and after each `FrameEnd`
-//! it applied sends `Presented{frame}` (unless `--no-present`). Its JSON gains `composite` (the
+//! every channel-16 message to `salsa frame`'s model, on a thread of its own ([`crate::drawing`]),
+//! and after each `FrameEnd` it applied sends `Presented{frame}` (unless `--no-present`). Its JSON gains `composite` (the
 //! model's picture) and `presented` (the count sent); `egress` is `passthrough` for a layout
 //! epoch. A broken display rule ends it with an error naming the rule.
 //!
@@ -95,6 +95,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::client::{Client, Event, Transport};
+use crate::drawing::Drawing;
 use crate::ticket::Launch;
 
 /// How long `Opened` or `Error` may take after `Open`.
@@ -531,8 +532,8 @@ struct Seen {
     stills_egress: bool,
     watchers: Vec<u64>,
     last_video_frame: u64,
-    /// A passthrough probe's composite: `salsa frame`'s model.
-    model: Option<salsa_frame::model::Model>,
+    /// A passthrough probe's composite: `salsa frame`'s model, on a thread of its own.
+    model: Option<Drawing>,
     /// Whether the epoch is a layout epoch: an `Epoch` then a `Layout`.
     layout: bool,
     /// `Presented`s sent, and whether to send them; with a delay, those waiting, and when each
@@ -646,7 +647,7 @@ impl Seen {
             "refines": self.refines,
             "stills": self.stills,
             "watchers": self.watchers,
-            "composite": self.model.as_ref().map_or(Value::Null, salsa_frame::picture_json),
+            "composite": self.model.as_ref().map_or(Value::Null, Drawing::json),
             "presented": self.presented,
             "received": self.received,
             "display_seq": self.display_seq,
@@ -889,7 +890,7 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
     seen.ping_every = o.ping_every;
     seen.key_every = o.key_every;
     if o.egress == Some(Egress::Passthrough) {
-        seen.model = Some(salsa_frame::model::Model::default());
+        seen.model = Some(Drawing::default());
         seen.present = !o.no_present;
         seen.receive = !o.no_received;
         seen.present_delay = o.present_delay;
@@ -1128,7 +1129,10 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
         if let Some(at) = attend_at {
             until = until.min(at);
         }
-        match next(&mut client, until, opened_at, &mut seen, &enough).await {
+        // On a slow link (`--link-kbps`) the next message is always there to read, and a wait looks
+        // at its deadline only when none is: what is due here would wait for as long as it is so.
+        let due_here = |seen: &Seen| enough(seen) || Instant::now() >= until;
+        match next(&mut client, until, opened_at, &mut seen, due_here).await {
             Ok(Some(m)) => bail!("unexpected {} while holding", m.name()),
             Ok(None) => {}
             Err(lost) if o.resume_on_loss && seen.session_id.is_some() => {
@@ -1142,6 +1146,7 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
         return Ok((seen.report(&client), o.expect_error.is_none()));
     }
     if seen.closed.is_none() {
+        settle(&mut client, &mut seen).await?;
         client.send(&ControlMessage::Close).await?;
         let mut deadline = Deadline::after(CLOSE_TIMEOUT);
         while seen.closed.is_none() && !deadline.passed() {
@@ -1151,6 +1156,10 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
                 bail!("unexpected {} after Close", m.name());
             }
         }
+    }
+    // The report's picture is that of everything that arrived.
+    if let Some(model) = &mut seen.model {
+        model.settle().await?;
     }
     // A session that opened when an error was expected fails the probe, and so does one that
     // didn't close with the code expected.
@@ -1214,7 +1223,7 @@ async fn act_now(
 /// picture; a V one is followed as V; an `Error` is noted, and nothing is attached.
 async fn drop_and_resume(
     d: Drop,
-    client: Client,
+    mut client: Client,
     o: &Options,
     viewer_id: &str,
     opened_at: Instant,
@@ -1222,13 +1231,11 @@ async fn drop_and_resume(
 ) -> Result<Client> {
     let session_id = seen.session_id.clone().context("no session to resume")?;
     let dropped_at = Instant::now();
+    settle(&mut client, seen).await?;
     client.drop_connection();
     if d.fresh {
         // A page without its picture.
-        seen.model = seen
-            .model
-            .take()
-            .map(|_| salsa_frame::model::Model::default());
+        seen.model = seen.model.take().map(|_| Drawing::default());
     }
     tokio::time::sleep(Duration::from_millis(d.for_ms)).await;
     let what = Launch::Resume {
@@ -1270,7 +1277,7 @@ async fn drop_and_resume(
             // `Epoch` at once, though `egress` says v here too:
             // `egresses` tells them apart. A fresh model composes it then.
             let egress = if o.egress == Some(Egress::Passthrough) {
-                seen.model = Some(salsa_frame::model::Model::default());
+                seen.model = Some(Drawing::default());
                 "v"
             } else {
                 o.egress.map_or("v", Egress::as_str)
@@ -1357,7 +1364,7 @@ async fn resume_after_loss(
                 seen.last_video_frame = 0;
                 seen.display_seq = 0;
                 if o.egress == Some(Egress::Passthrough) {
-                    seen.model = Some(salsa_frame::model::Model::default());
+                    seen.model = Some(Drawing::default());
                 }
                 return Ok(client);
             }
@@ -1400,6 +1407,33 @@ async fn next_by(
             return Ok(None);
         }
     }
+}
+
+/// Frame `frame` is drawn: its `Presented`, now or after `--present-delay-ms`.
+async fn drew(client: &mut Client, frame: u64, seen: &mut Seen) -> Result<()> {
+    if !seen.present {
+        return Ok(());
+    }
+    if seen.present_delay.is_zero() {
+        client
+            .send_feedback(&FeedbackMessage::Presented { frame })
+            .await?;
+        seen.presented += 1;
+    } else {
+        let due = Instant::now() + seen.present_delay;
+        seen.presents.push_back((due, frame));
+    }
+    Ok(())
+}
+
+/// Waits for the picture of everything that arrived, and sends its frames' `Presented`s.
+async fn settle(client: &mut Client, seen: &mut Seen) -> Result<()> {
+    if let Some(model) = &mut seen.model {
+        for frame in model.settle().await? {
+            drew(client, frame, seen).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Reads until `deadline`, or until `done` holds: counts the desktop's messages, answers pings,
@@ -1458,10 +1492,23 @@ async fn next(
             .chain(seen.next_ping)
             .chain(seen.next_key)
             .fold(deadline, Instant::min);
-        let event = match tokio::time::timeout_at(wake, client.recv()).await {
-            Err(_) if wake < deadline => continue,
-            Err(_) => return Ok(None),
-            Ok(event) => event.context("the server broke SWP")?,
+        let drawn = async {
+            match &mut seen.model {
+                Some(model) => model.next().await,
+                None => std::future::pending().await,
+            }
+        };
+        let event = tokio::select! {
+            biased;
+            frame = drawn => {
+                drew(client, frame?, seen).await?;
+                continue;
+            }
+            event = tokio::time::timeout_at(wake, client.recv()) => match event {
+                Err(_) if wake < deadline => continue,
+                Err(_) => return Ok(None),
+                Ok(event) => event.context("the server broke SWP")?,
+            },
         };
         // What the link carried of the picture before this event, chunks of a message not yet
         // whole included (`--link-kbps`).
@@ -1507,10 +1554,8 @@ async fn next(
                         .await?;
                     seen.received += 1;
                 }
-                if let Some(model) = &mut seen.model
-                    && let Err(e) = model.apply(&m)
-                {
-                    bail!("bad display stream: {e}");
+                if let Some(model) = &seen.model {
+                    model.apply(m.clone());
                 }
                 match m {
                     DisplayMessage::Epoch { .. } => {
@@ -1526,20 +1571,9 @@ async fn next(
                     DisplayMessage::CreateSurface { width, height, .. } if !seen.layout => {
                         seen.surface = Some((width, height));
                     }
-                    DisplayMessage::FrameEnd { frame } => {
+                    DisplayMessage::FrameEnd { .. } => {
                         let egress = if seen.layout { "passthrough" } else { "rects" };
                         seen.picture_frame(opened_at, egress);
-                        if seen.model.is_some() && seen.present {
-                            if seen.present_delay.is_zero() {
-                                client
-                                    .send_feedback(&FeedbackMessage::Presented { frame })
-                                    .await?;
-                                seen.presented += 1;
-                            } else {
-                                let due = Instant::now() + seen.present_delay;
-                                seen.presents.push_back((due, frame));
-                            }
-                        }
                     }
                     _ => {}
                 }

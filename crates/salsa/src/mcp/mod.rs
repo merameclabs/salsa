@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use http_body_util::BodyExt;
 use hyper::body::Bytes;
-use salsa_edge::mcp::{encode_header, header_text};
+use salsa_edge::mcp::{STRUCTURED_HEADER, encode_header, header_text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -101,6 +101,11 @@ pub struct McpArgs {
     /// named [default: $SALSA_STATE_DIR, else salsa serve's default].
     #[arg(long, value_name = "DIR")]
     pub state_dir: Option<PathBuf>,
+    /// Ask for each tool result's structuredContent, the text's members as JSON, for a program that
+    /// reads them. Leave it out for a model: hosts give it the JSON in place of the text, and some
+    /// in place of a desktop's picture too.
+    #[arg(long)]
+    pub structured: bool,
 }
 
 /// Runs the proxy until stdin ends.
@@ -118,7 +123,7 @@ pub fn mcp(args: McpArgs, default_state: fn() -> Result<PathBuf>) -> ExitCode {
         url: args.url,
         state_dir: args.state_dir,
     });
-    let code = runtime.block_on(proxy(server, default_state));
+    let code = runtime.block_on(proxy(server, default_state, args.structured));
     // Nothing is left to wait for: requests in flight were dropped at EOF.
     runtime.shutdown_timeout(std::time::Duration::from_millis(100));
     code
@@ -135,11 +140,15 @@ fn is_request(message: &Value) -> bool {
 }
 
 /// The front's upstream: each message POSTed as the proxy POSTs a line.
-fn upstream(server: Arc<ServerArgs>, default_state: fn() -> Result<PathBuf>) -> front::Upstream {
+fn upstream(
+    server: Arc<ServerArgs>,
+    default_state: fn() -> Result<PathBuf>,
+    structured: bool,
+) -> front::Upstream {
     Arc::new(move |message: Value, out: Out| {
         let server = server.clone();
         Box::pin(async move {
-            let headers = headers(Some(&message));
+            let headers = asking(headers(Some(&message)), structured);
             let id = message.get("id").cloned();
             let body = Bytes::from(message.to_string());
             forward(&server, default_state, headers, body, id.as_ref(), &out).await;
@@ -147,7 +156,11 @@ fn upstream(server: Arc<ServerArgs>, default_state: fn() -> Result<PathBuf>) -> 
     })
 }
 
-async fn proxy(server: Arc<ServerArgs>, default_state: fn() -> Result<PathBuf>) -> ExitCode {
+async fn proxy(
+    server: Arc<ServerArgs>,
+    default_state: fn() -> Result<PathBuf>,
+    structured: bool,
+) -> ExitCode {
     let (out, mut lines) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
@@ -185,7 +198,7 @@ async fn proxy(server: Arc<ServerArgs>, default_state: fn() -> Result<PathBuf>) 
         {
             mode = if m.get("method").and_then(Value::as_str) == Some("initialize") {
                 Mode::Front(front::Front::new(
-                    upstream(server.clone(), default_state),
+                    upstream(server.clone(), default_state, structured),
                     out.clone(),
                 ))
             } else {
@@ -207,7 +220,7 @@ async fn proxy(server: Arc<ServerArgs>, default_state: fn() -> Result<PathBuf>) 
             handle.abort();
             continue;
         }
-        let headers = headers(message.as_ref());
+        let headers = asking(headers(message.as_ref()), structured);
         let body = Bytes::from(std::mem::take(&mut line));
         let (server, out, flights) = (server.clone(), out.clone(), in_flight.clone());
         let key = id.as_ref().map(id_key);
@@ -280,6 +293,17 @@ pub(crate) fn headers(message: Option<&Value>) -> Vec<(&'static str, String)> {
         }
     }
     h
+}
+
+/// `headers`, with the one that asks for `structuredContent` when `--structured` was given.
+fn asking(
+    mut headers: Vec<(&'static str, String)>,
+    structured: bool,
+) -> Vec<(&'static str, String)> {
+    if structured {
+        headers.push((STRUCTURED_HEADER, "true".to_owned()));
+    }
+    headers
 }
 
 /// A `-32603` error line from the proxy itself.
@@ -563,6 +587,12 @@ mod tests {
         }
         // No MCP headers for a line that doesn't parse.
         assert!(headers(parsed("{not json").as_ref()).is_empty());
+        // --structured asks with every request, and nothing else does.
+        assert!(asking(Vec::new(), false).is_empty());
+        assert_eq!(
+            asking(Vec::new(), true),
+            [("salsa-structured-content", "true".to_owned())]
+        );
 
         // Every POST to /mcp also carries the run's access token and a fresh proof by the
         // principal's key, over POST, the URL and the token.
@@ -571,7 +601,8 @@ mod tests {
         let key = ClientKey::from_pkcs8(&ClientKey::generate_pkcs8()).unwrap();
         let token = "v4.public.a-token";
         let now = salsa_control::store::now();
-        let auth = crate::cli::auth_headers(&key, token, "127.0.0.1:8443", "POST", "/mcp", now);
+        let auth =
+            crate::cli::auth_headers(&key, token, "https://127.0.0.1:8443", "POST", "/mcp", now);
         let names: Vec<&str> = auth.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["host", "authorization", "dpop"]);
         assert_eq!(auth[0].1.as_str(), "127.0.0.1:8443");
@@ -594,7 +625,8 @@ mod tests {
                 .is_ok()
         );
         // A fresh proof for each request: the next one is another.
-        let again = crate::cli::auth_headers(&key, token, "127.0.0.1:8443", "POST", "/mcp", now);
+        let again =
+            crate::cli::auth_headers(&key, token, "https://127.0.0.1:8443", "POST", "/mcp", now);
         assert_ne!(again[2].1, auth[2].1);
         assert!(
             proofs

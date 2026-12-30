@@ -44,6 +44,12 @@ pub(crate) const APP_NAMES: [&str; 2] = ["live_view_ticket", "lease"];
 /// The model-visible tools a UI client sees linked to the live view.
 const LINKED: [&str; 2] = ["session_open", "request_human"];
 
+/// Whether the live view reads `tool`'s result, which then keeps its `structuredContent` for a UI
+/// client.
+pub(crate) fn reads_result(tool: &str) -> bool {
+    LINKED.contains(&tool) || APP_NAMES.contains(&tool)
+}
+
 /// JSON-RPC's code for an unknown resource.
 const RESOURCE_NOT_FOUND: i64 = -32002;
 

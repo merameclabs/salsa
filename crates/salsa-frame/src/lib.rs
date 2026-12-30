@@ -159,6 +159,9 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
     let mut direct = direct::Direct::default();
     // The newest frame composed, and when (an observation's frame and age).
     let mut composed: (u64, Option<Instant>) = (0, None);
+    // The newest frame that changed the picture: a server may send again what it had shown, as a
+    // vnc one does when Salsa asks whether it answers.
+    let mut shown = (0u64, (0u16, 0u16));
     let mut stills = still::StillStats::default();
     // The picture before a type_secret's first key, which what it drew is told from.
     let mut kept: Option<model::Surface> = None;
@@ -328,11 +331,15 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                         // The tiles the batch changed, the picture's size, and the
                         // Progressive tiles still refining.
                         let (width, height) = model.tiles.size();
+                        let changed = model.tiles.take_changed();
+                        if !changed.is_empty() || shown.1 != (width, height) {
+                            shown = (frame, (width, height));
+                        }
                         let done = FromFrame::Done {
                             frame,
                             width,
                             height,
-                            changed: model.tiles.take_changed(),
+                            changed,
                             refining: model.refining.count(Instant::now()),
                             blank: model.tiles.blank(),
                         };
@@ -379,17 +386,24 @@ pub async fn serve(edge: IpcSocket, picture: IpcSocket) -> Result<(), Fatal> {
                     // In the loop: one at a time, and the picture can't change under it.
                     let age = composed.1.map_or(0, |at| at.elapsed().as_millis());
                     let picture = model.picture().filter(|_| !model.half_drawn());
+                    // The picture's frame is the one that last changed it, so two looks at a still
+                    // screen say the same frame.
+                    let frame = request
+                        .unless_frame
+                        .filter(|f| (shown.0..=composed.0).contains(f))
+                        .unwrap_or(shown.0);
                     let mut answer = observe::observe(
                         picture,
-                        composed.0,
+                        frame,
                         u32::try_from(age).unwrap_or(u32::MAX),
                         &request,
                     );
                     // The picture's tile hashes at its frame. Between a Layout that
                     // resized it and its FrameEnd they are still the old size's: none then, so
                     // that no base pairs this size with another's grid.
-                    if picture.is_some_and(|p| model.tiles.size() == (p.width, p.height)) {
+                    if let Some(p) = picture.filter(|p| model.tiles.size() == (p.width, p.height)) {
                         answer.tiles = model.tiles.hashes().to_vec();
+                        answer.cells = tiles::cells(&p.pixels, p.width, p.height);
                     }
                     // What this screen greyed is greyed from now on.
                     if answer.image.is_some() {

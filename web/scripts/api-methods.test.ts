@@ -1,14 +1,16 @@
 // The app's build of @salsa/api's `Api` without the methods it never calls (api-methods.ts).
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
+import { toldByName } from '../app/src/api-by-name.ts';
 import { API_LEFT_OUT } from '../app/src/api-left-out.ts';
 import { transformSync } from 'rolldown/utils';
 
-import { apiAsTable, apiMethodsLeftOut, apiWithoutMethods, apiWithoutOperationIds, readsOperation } from './api-methods.ts';
+import { apiAsTable, apiMethodNames, apiMethodsLeftOut, apiWithoutMethods, apiWithoutOperationIds, nameUses, readsOperation, shortNames, withShortCalls } from './api-methods.ts';
 
 const CLASS = `export class Api {
   readonly #transport: Transport;
@@ -228,9 +230,96 @@ test("@salsa/api's own module as a table: each method asks the transport for wha
   // Each argument something every parameter reads differently: a path's text, a query, a body, the
   // bytes and their type, the preconditions, the options.
   const arg = (i: number) => ({ i, type: i === 1 ? '' : `type/${i}`, ifMatch: `"m${i}"`, ifNoneMatch: '*', signal: `signal ${i}`, progress: `progress ${i}`, toString: () => `a b/${i}` });
+  // Named short, all but the ones the app tells by name: the same requests, by the short names.
+  const short = shortNames(names, new Map(names.map((n, i) => [n, 1 + (i % 7)])), new Set(['me']), toldByName);
+  assert.ok(short.size > 100 && !short.has('me') && !short.has('launchCreate') && !short.has('recordingCast'), String(short.size));
+  const brief = (await moduleOf(apiAsTable(generated, short)))['Api'] as Made;
+  assert.deepEqual(Object.getOwnPropertyNames(brief.prototype).filter((n) => n !== 'constructor').sort(), names.map((n) => short.get(n) ?? n).sort());
   for (const name of names) {
     for (const args of [[0, 1, 2, 3, 4, 5].map(arg), [], [arg(0)], [arg(1)], [arg(0), arg(1)], [arg(0), undefined, arg(2)]]) {
       assert.deepStrictEqual(asked(after!, name, args), asked(before!, name, args), `${name}(${args.length} arguments)`);
+      assert.deepStrictEqual(asked(brief, short.get(name) ?? name, args), asked(before!, name, args), `${name} as ${short.get(name)}(${args.length} arguments)`);
     }
+  }
+});
+
+test("a method's name is short when only calls say it: the most called a letter, none a method's own name", () => {
+  assert.deepEqual(apiMethodNames(`const X = 1;\n${TABLE_CLASS}`), ['targetGet', 'adminFieldTemplatePut', 'recordingBody', 'speechTranscribe']);
+  assert.throws(() => apiMethodNames('export class Other {}'), /no Api class/);
+  const names = ['a', 'targetGet', 'targetList', 'me', 'launchCreate', 'recordingCast', 'adminPolicyPut', 'neverCalled'];
+  const calls = new Map([['targetGet', 2], ['targetList', 5], ['me', 9], ['launchCreate', 3], ['recordingCast', 4], ['adminPolicyPut', 5], ['a', 1]]);
+  // `me` is said another way, the launch and the recording's are told by name, one is never called,
+  // and `a` is a method's name already: the first letter free is `b`.
+  assert.deepEqual([...shortNames(names, calls, new Set(['me']), toldByName)], [['targetList', 'b'], ['adminPolicyPut', 'c'], ['targetGet', 'd'], ['a', 'e']]);
+  const many = Array.from({ length: 60 }, (_, i) => `method${i}`);
+  const all = shortNames(many, new Map(many.map((n) => [n, 1])), new Set(), () => false);
+  assert.deepEqual([all.get('method0'), all.get('method51'), all.get('method52'), all.get('method59')], ['a', 'Z', 'aa', 'ah']);
+});
+
+test('nameUses tells a call of a name from every other way a module says it', () => {
+  const names = new Set(['targetGet', 'targetList', 'me', 'runStop', 'skillPut', 'chatLinkGet', 'adminMailGet', 'passkeyList', 'launchCreate', 'runList', 'approvalGet']);
+  const code = [
+    "import { api } from './api.ts';",
+    'api.targetGet(name).then((t) => api?.targetList({ q: t.name }));',
+    'const { me } = props;',
+    "const calls = { runStop: () => api.runStop(id) };",
+    "type Launch = Pick<Api, 'launchCreate'>;",
+    'function f(a: LaunchApi) { return a.launchCreate(body); }',
+    "api['skillPut'](name); const text = `the chatLinkGet call`; /adminMailGet/.test(x);",
+    'class C { passkeyList() {} }',
+    '// approvalGet in a comment says nothing',
+    'const el = <List runList={rows} />;',
+  ].join('\n');
+  const uses = nameUses('/app/m.tsx', code, names);
+  assert.deepEqual(uses.calls.map((c) => [c.name, code.slice(c.start, c.end)]), [['targetGet', 'targetGet'], ['targetList', 'targetList'], ['runStop', 'runStop'], ['launchCreate', 'launchCreate']]);
+  assert.deepEqual([...uses.other].sort(), ['adminMailGet', 'chatLinkGet', 'launchCreate', 'me', 'passkeyList', 'runList', 'runStop', 'skillPut']);
+  assert.equal(
+    withShortCalls(code, uses.calls, new Map([['targetGet', 'a'], ['targetList', 'b']])).split('\n')[1],
+    'api.a(name).then((t) => api?.b({ q: t.name }));',
+  );
+  assert.throws(() => nameUses('/app/m.ts', 'const = ;', names), /\/app\/m\.ts: /);
+});
+
+test("the plugin names the methods short in the table and at their calls, and fails a bundle that still says one's name", () => {
+  type Hooks = {
+    buildStart(this: { error(message: string): never }): void;
+    transform(this: { error(message: string): never }, code: string, id: string): { code: string } | null;
+    generateBundle(this: { error(message: string): never }, options: unknown, bundle: Record<string, { type: string; fileName: string; code?: string }>): void;
+  };
+  const dir = mkdtempSync(path.join(tmpdir(), 'api-methods-'));
+  try {
+    const [app, api] = [path.join(dir, 'app', 'src'), path.join(dir, 'packages', 'api', 'src')];
+    mkdirSync(app, { recursive: true });
+    mkdirSync(api, { recursive: true });
+    const generated = `const X = 1;\n${TABLE_CLASS}`;
+    const view = "api.targetGet(name);\napi.speechTranscribe(clip).then(() => api.targetGet(other));\napi.recordingBody(id);\nconst source = { adminFieldTemplatePut: () => api.adminFieldTemplatePut(a, b, c) };\n";
+    writeFileSync(path.join(api, 'api.ts'), generated);
+    writeFileSync(path.join(app, 'view.ts'), view);
+    // A test's own calls are no module of the build.
+    writeFileSync(path.join(app, 'view.test.ts'), 'const speechTranscribe = 1;\n');
+    const build = { error: (message: string): never => { throw new Error(message); } };
+    const plugin = apiMethodsLeftOut([], { sources: [app, api], named: toldByName }) as unknown as Hooks;
+    plugin.buildStart.call(build);
+    // targetGet has two calls, speechTranscribe one; the recording's is told by name, and the
+    // template's is a key of an object too.
+    const table = plugin.transform.call(build, generated, path.join(api, 'api.ts'))!.code;
+    assert.ok(table.includes('"a GET /targets/{} -|adminFieldTemplatePut PUT /admin/targets/{}/templates/{} bH|recordingBody GET /recordings/{}/body q application/vnd.salsa.records, video/mp4|b POST /speech/transcriptions D audio/webm"'), table);
+    assert.equal(
+      plugin.transform.call(build, view, path.join(app, 'view.ts'))!.code,
+      'api.a(name);\napi.b(clip).then(() => api.a(other));\napi.recordingBody(id);\nconst source = { adminFieldTemplatePut: () => api.adminFieldTemplatePut(a, b, c) };\n',
+    );
+    // A module that says none of them, and one outside the sources, are left alone.
+    assert.equal(plugin.transform.call(build, 'export const x = 1;', path.join(app, 'other.ts')), null);
+    assert.equal(plugin.transform.call(build, 'api.targetGet(name);', path.join(dir, 'elsewhere', 'm.ts')), null);
+    // One that says a short method's name another way since the sources were read fails the build.
+    assert.throws(() => plugin.transform.call(build, 'const targetGet = 1;', path.join(app, 'new.ts')), /says targetGet, which the build names short, and not as a call/);
+    const chunk = (code: string) => ({ 'assets/ds.js': { type: 'chunk', fileName: 'assets/ds.js', code }, 'index.html': { type: 'asset', fileName: 'index.html' } });
+    plugin.generateBundle.call(build, {}, chunk('x.a(1);x.targetGetter;x.recordingBody(2);'));
+    assert.throws(() => plugin.generateBundle.call(build, {}, chunk('x.a(1);y.speechTranscribe(2);')), /assets\/ds\.js says speechTranscribe: the build named the method short/);
+    // Sources with no generated module are refused.
+    const none = apiMethodsLeftOut([], { sources: [app], named: toldByName }) as unknown as Hooks;
+    assert.throws(() => none.buildStart.call(build), /hold no packages\/api\/src\/api\.ts/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -107,6 +107,98 @@ table isn't rewritten for them yet.
   per second per 10,000 sessions, that is well within KMS limits.
 - **Vault integrations:** LAPS, OpenBao/Vault and CyberArk. No homegrown rotation engine.
 
+### The Salsa client's trust in its server
+
+A Salsa client runs unattended on a computer nobody visits, and holds a token that opens it. It
+trusts one certificate by its SHA-256, the pin its enrolment gave it, or else a public
+authority's word for the URL's name, as a browser does. A pin alone makes a renewal cut off every
+computer; this is how a client follows one.
+
+**The rule:** only the server a client already trusts names the next certificate, over a connection
+the client already authenticated.
+
+1. **Named on the link.** The edge sends `{"certificate": {"sha256", "key", "signature"}}` as each
+   link opens, and again when the certificate is replaced while it serves. The signature is the
+   client build key's (derived from the instance key; the one that signs the client's updates),
+   over a context of its own and the SHA-256. The keys process makes it and composes what it signs,
+   so the edge can have nothing else signed this way.
+2. **Checked.** The client keeps that key from the first signature it takes, for certificates and
+   updates alike, and refuses another from then on.
+   **What the key signs of builds:** those an admin signs (`salsa target updates sign`), and, with no
+   admin, the builds that came with this Salsa: `share/salsa-client` beside the `bin` it runs from,
+   and nowhere else (not the state directory, not a `[client] downloads` folder). The keys process
+   reads their names and SHA-256s at its start, before its sandbox and before the edge serves, and
+   signs those alone when the edge asks: the edge can't read the instance key, nor have another build
+   signed. So whoever can change that folder chooses what the fleet runs, as whoever can change the
+   `salsa` beside it does: in the container image it is the read-only image; with the quick start it
+   is `~/.salsa`, the person's own, whom Salsa runs as. A service of your own should run from a
+   folder its user can't write. An admin's `.sig` beside a build is never replaced, and nothing is offered while updates
+   are off, the default.
+3. **Seen, then moved.** It connects once more, trusting the named certificate alone. Only when
+   the server shows it does the pin move, in memory and in its file, and the old one is trusted no
+   more; otherwise it looks again every 10 minutes while the link is up.
+4. **When the files were replaced already,** which is how an operator does it, the old certificate
+   must still authenticate the connection that names the new one. So a start copies the certificate
+   it serves from `[tls]`, with its key, to `tls/clients/` in the state directory (0600). Salsa's own
+   is copied as Salsa replaces it, or as one in `[tls]` takes its place: until something is replaced,
+   the state directory holds its key once. A replaced one is kept 90 days, or until 30 days past
+   its end if that is sooner. A client offers its pin in the handshake's ALPN (`salsa-pin/SHA256`,
+   beside `http/1.1`, which is what is agreed on), and the server shows it that certificate. Nobody
+   else is ever shown a replaced one. A certificate that a public authority vouches for isn't
+   copied: its successor needs no naming.
+5. **A public authority's certificate** (`--acme`, or one in `[tls]`) in place of a pinned one is
+   trusted by the URL's name, and the client drops its pin. From there back to a certificate of
+   one's own is a new enrolment.
+
+**What each attacker gets:**
+
+| Who | Against a client that has followed | Against one that hasn't yet |
+|---|---|---|
+| In the middle, with no key | Nothing: the handshake fails before anything is sent | The same. Asking the server for an old certificate gives its public half |
+| With a replaced certificate's key | Nothing: the client no longer trusts it | Can pose as the server to that client and take its token, but not name another certificate: it lacks the build key. It ends when the client reaches the real server, or 30 days past that certificate's end, when the client stops trusting it |
+| With the key of the certificate now served | Poses as the server, as with any TLS server, until it is replaced; it can't move the pin, so replacing the certificate shuts it out | The same |
+| With the instance key too | Everything: that is the server (section 2) | The same |
+
+Two limits of the second row. A signed statement has no date, so a thief who also has the key of a
+later certificate, replaced since, can show the statement that named it; that gains them no longer
+than that certificate's end and the 30 days. And a client that never linked to the real server since
+it learnt to follow (just enrolled, or just updated) keeps no build key yet, and takes the first it
+is shown: a thief who gets in before that can keep it.
+
+After a key leaked, replace the certificate, and enrol again with a new code any computer that
+may have been reached through it: a new enrolment voids the old token.
+
+**Fails closed.** A client off through the whole change is shown a certificate it doesn't know. It
+sends nothing, says which it was shown and which it trusts, and says to enrol again with a new code;
+it keeps its target. A pinned certificate past its end has 30 days of grace, so that an operator a
+little late loses no fleet, and so that no pin is trusted for ever.
+
+**Not chosen:**
+- **Pinning the key, and keeping it at each renewal,** needs no protocol. But the key could then
+  never change: one that leaked would be a way in for as long as the client lived, and an
+  operator's own authority often makes a new key each time.
+- **A statement anyone can carry** (the new certificate, signed by the build key, taken over a
+  connection that isn't trusted yet) would bring back a client that was off for years. It would
+  also let a statement signed long ago, for a certificate whose key has leaked since, bring one to
+  the thief.
+- **Naming the next certificate before it is in place** leaves the operator a step to forget, and
+  cuts off every client when they do.
+
+**The authority `salsa cert` makes** (the quick start's, for a name) signs all of a server's
+certificates for ten years at once, five of 825 days, each for a time of its own, and its key is
+dropped there and then. So a renewal needs no signature, the authority that phones and browsers were
+told to trust stays the same, and no key that could sign for another name is ever kept. The other
+way, a kept key, would let whoever took it pose as any site to those devices. What it costs: a thief
+of the server's files has its certificates to come as well as the one it serves, for the one name;
+nothing revokes them but taking the authority out of the devices. Salsa serves the next one in the
+last 30 days of the one before, while it runs or as it starts, and only while `cert_file` still holds
+one of the same authority's.
+
+**Not covered:** in a cluster with no `[tls]`, each node renews its self-signed certificate on its
+own, and a client that followed one node's doesn't know another's (the operator's guide says to use
+`[tls]` there). A client from before this ignores the message, and is cut off by a renewal unless it
+updated first.
+
 ## 4. Tickets, PoP, resume
 
 This is detailed in `transport.md` §4–5 and summarized here:

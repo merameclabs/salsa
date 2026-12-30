@@ -33,7 +33,8 @@ BIN = os.environ["SALSA_BIN"]
 STATE = os.environ["SALSA_STATE"]
 PROD = os.environ["S8_PROD_EVENTS"]
 SERVE_LOG = os.environ["SERVE_LOG"]
-META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": {}}
+ASK = {"salsa/structuredContent": True}  # a client of the front asks as any other
 UNSERVED = ("salsa mcp serves initialize, ping, tools/list and tools/call to MCP 2025-11-25 clients, "
             "and resources/list and resources/read to those that declare MCP Apps")
 
@@ -165,13 +166,13 @@ def main():
     px = Mcp("form-2025-06-18")
     initialize(px, "2025-06-18", {"elicitation": {}})
     px.send({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-             "params": {"name": "session_open", "arguments": {"target": "s8-prod", "open_key": f"front-{os.getpid()}"}}})
+             "params": {"_meta": ASK, "name": "session_open", "arguments": {"target": "s8-prod", "open_key": f"front-{os.getpid()}"}}})
     opened = px.answer(4)[0]["result"]
     want(not opened.get("isError") and "resultType" not in opened, f"session_open: {short(opened)}")
     h, step = opened["structuredContent"]["handle"], opened["structuredContent"]["step"]
     start = len(pathlib.Path(PROD).read_text().splitlines()) + 1
     px.send({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-             "params": {"name": "act", "arguments": {"handle": h, "step": step, "space": "screen", "return": "none",
+             "params": {"_meta": ASK, "name": "act", "arguments": {"handle": h, "step": step, "space": "screen", "return": "none",
                                                      "actions": [{"type": "click", "x": 320, "y": 200}]}}})
     ask = px.next()
     want(ask.get("method") == "elicitation/create" and ask.get("id") == "salsa-front-1", f"the ask: {short(ask)}")

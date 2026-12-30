@@ -581,6 +581,7 @@ async fn serve(
             Ok(tee(
                 response,
                 For::Call(Call::start(&agent, head, Some(&body))),
+                None,
             ))
         }
         (&Method::DELETE, ["sessions", handle]) => {
@@ -712,7 +713,7 @@ fn recorded(answer: Result<Response, ApiError>, call: Option<Call>) -> Response 
         .map_err(rest_words)
         .unwrap_or_else(IntoResponse::into_response);
     match call {
-        Some(call) => tee(response, For::Call(call)),
+        Some(call) => tee(response, For::Call(call), None),
         None => response,
     }
 }
@@ -918,7 +919,8 @@ pub(crate) fn open_request(body: &[u8]) -> Result<OpenRequest, ApiError> {
 pub(crate) const UNNAMED: &str = "";
 
 /// The target named `name`, if `principal` may use it: one outside its rights (its roles,
-/// narrowed by a grant's or a token's targets) is as if it didn't exist.
+/// narrowed by a grant's or a token's targets) is as if it didn't exist. The refusal names those it
+/// may open: over MCP an agent has no other way to learn them.
 pub(crate) async fn usable_target(
     state: &AppState,
     principal: &Principal,
@@ -935,7 +937,183 @@ pub(crate) async fn usable_target(
                 ApiError::new(Code::Internal, "reading the target inventory failed")
             })
         })?;
-    target.ok_or_else(|| ApiError::new(Code::NotFound, format!("no target is named {name:?}")))
+    if let Some(target) = target {
+        return Ok(target);
+    }
+    let yours = usable_targets(state, principal).await?;
+    let yours = if name.is_empty() {
+        named(&yours)
+    } else {
+        nearest_named(name, &yours)
+    };
+    let hint = what_to_ask(state, principal, name)
+        .await?
+        .unwrap_or_default();
+    Err(ApiError::new(
+        Code::NotFound,
+        format!("no target is named {name:?}. {yours}{hint}"),
+    ))
+}
+
+/// How many targets a refusal names, at most.
+const NAMED: usize = 40;
+
+/// How many a refusal of a wrong name shows, when there are more: a model that guesses again pays
+/// for each answer, so it gets those its guess was nearest to, and asks with no target for the rest.
+const NEAREST: usize = 8;
+
+/// [`named`], of the targets `principal` may use.
+pub(crate) async fn targets_named(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<String, ApiError> {
+    Ok(named(&usable_targets(state, principal).await?))
+}
+
+type NamedTarget = (String, salsa_control::inventory::TargetKind);
+
+/// The targets `principal` may use, by name, each with its kind.
+async fn usable_targets(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<Vec<NamedTarget>, ApiError> {
+    let who = principal.clone();
+    state
+        .db
+        .run(move |s| s.usable_targets(&who))
+        .await
+        .map_err(ApiError::store_failed)
+}
+
+/// [`named`] when `targets` are few; else the [`NEAREST`] to `wrong`, nearest first, of how many.
+fn nearest_named(wrong: &str, targets: &[NamedTarget]) -> String {
+    if targets.len() <= NEAREST + 2 {
+        return named(targets);
+    }
+    let mut near: Vec<_> = targets.iter().collect();
+    // Stable: names as near as each other stay in their order.
+    near.sort_by_key(|(name, _)| std::cmp::Reverse(likeness(wrong, name)));
+    format!(
+        "The nearest of the {} you may open: {}",
+        targets.len(),
+        listed(near.into_iter().take(NEAREST))
+    )
+}
+
+/// How alike two names are, 0 to 1000: the pairs of characters they share, of all they have, with
+/// each name's start counted as one (Dice's coefficient).
+fn likeness(a: &str, b: &str) -> usize {
+    let pairs = |s: &str| -> Vec<(char, char)> {
+        let s: Vec<char> = std::iter::once(' ')
+            .chain(s.chars().take(128))
+            .flat_map(char::to_lowercase)
+            .collect();
+        s.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let (a, mut b) = (pairs(a), pairs(b));
+    let all = a.len() + b.len();
+    let shared = a
+        .iter()
+        .filter(|p| {
+            b.iter()
+                .position(|q| q == *p)
+                .map(|i| b.swap_remove(i))
+                .is_some()
+        })
+        .count();
+    (2000 * shared).checked_div(all).unwrap_or(0)
+}
+
+/// `web-1 (ssh), desk (vnc)`.
+fn listed<'a>(targets: impl Iterator<Item = &'a NamedTarget>) -> String {
+    let names: Vec<String> = targets
+        .map(|(name, kind)| format!("{name} ({})", kind.as_str()))
+        .collect();
+    names.join(", ")
+}
+
+/// `You may open: web-1 (ssh), desk (vnc)`: `targets` by name, and past [`NAMED`] how many more.
+fn named(targets: &[NamedTarget]) -> String {
+    if targets.is_empty() {
+        return "You may open no target".to_owned();
+    }
+    let more = match targets.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(", and {n} more of {}", targets.len()),
+    };
+    format!("You may open: {}{more}", listed(targets.iter().take(NAMED)))
+}
+
+/// A wrong name's refusal is short however many targets there are, finds those past the fortieth,
+/// and names all of a few.
+#[test]
+fn a_wrong_name_is_answered_with_the_nearest() {
+    use salsa_control::inventory::TargetKind::{Ssh, Vnc};
+    let mut all: Vec<_> = (1..=60).map(|i| (format!("build-{i:02}"), Ssh)).collect();
+    all.push(("web-prod-1".to_owned(), Ssh));
+    all.push(("web-prod-2".to_owned(), Vnc));
+    let said = nearest_named("webprod1", &all);
+    assert!(
+        said.starts_with(
+            "The nearest of the 62 you may open: web-prod-1 (ssh), web-prod-2 (vnc), build-01"
+        ),
+        "{said}"
+    );
+    assert_eq!(said.matches('(').count(), NEAREST);
+    assert!(
+        4 * said.len() < named(&all).len(),
+        "{} of {}",
+        said.len(),
+        named(&all).len()
+    );
+    assert_eq!(nearest_named("x", &all[..10]), named(&all[..10]));
+    assert_eq!(likeness("Desk", "desk"), 1000);
+    assert_eq!((likeness("", ""), likeness("a", "zz")), (0, 0));
+}
+
+#[test]
+fn a_refusal_names_forty_targets_and_counts_the_rest() {
+    use salsa_control::inventory::TargetKind::{Ssh, Vnc};
+    let of = |n: usize| -> Vec<_> { (0..n).map(|i| (format!("t{i}"), Ssh)).collect() };
+    assert_eq!(named(&[]), "You may open no target");
+    let two = [("desk".to_owned(), Vnc), ("web-1".to_owned(), Ssh)];
+    assert_eq!(named(&two), "You may open: desk (vnc), web-1 (ssh)");
+    assert!(named(&of(NAMED)).ends_with(", t39 (ssh)"));
+    assert!(named(&of(43)).ends_with(", t39 (ssh), and 3 more of 43"));
+}
+
+/// What a refusal over `target` adds for a service principal: its roles, and what its admin runs
+/// to see what is missing. It says only what the caller knows or gave, whether the target is there
+/// or not, so an outsider learns nothing from it. `None` for anyone else, and for a target's name
+/// that can't be one, which has no place in a command someone copies.
+pub(crate) async fn what_to_ask(
+    state: &AppState,
+    principal: &Principal,
+    target: &str,
+) -> Result<Option<String>, ApiError> {
+    let Principal::Service(id) = principal else {
+        return Ok(None);
+    };
+    if salsa_control::principals::check_name(target).is_err() {
+        return Ok(None);
+    }
+    let id = id.clone();
+    let (name, roles) = state
+        .db
+        .run(move |s| Ok((s.principal_name(&id)?, s.principal_roles(&id)?)))
+        .await
+        .map_err(ApiError::store_failed)?;
+    Ok(name.map(|name| {
+        let roles = if roles.is_empty() {
+            "you have no role".to_owned()
+        } else {
+            format!("your roles: {}", roles.join(", "))
+        };
+        format!(
+            " ({roles}). An admin sees what is missing on the server with: salsa principal check \
+             {name} --target {target}"
+        )
+    }))
 }
 
 /// The target an agent session opens, as [`usable_target`]: ssh, vnc or rdp.
@@ -1202,6 +1380,10 @@ pub(crate) async fn live_agent(
         && let Some(fenced) = state.node.fenced()
     {
         return Err(fenced.api());
+    }
+    // Reconnecting may put out whoever is on the desktop: not while a person has the session.
+    if agent.suspended() {
+        agent.lease.admit(true)?;
     }
     let hold = agent.live().await?;
     Ok((agent, hold))
@@ -1479,7 +1661,7 @@ pub(crate) async fn resolve_secret(
     let Some(name) = &run.sudo_secret_ref else {
         return Ok(());
     };
-    let secrets = state.keys.secrets(&agent.target).await.map_err(|reason| {
+    let secrets = state.keys.secrets_with(&agent.target, &[name]).await.map_err(|reason| {
         tracing::warn!(target = %agent.target, sudo_secret_ref = %name, %reason, "sudo secret unavailable");
         ApiError::new(
             Code::Internal,
@@ -1718,8 +1900,11 @@ async fn write(
 // ---------------------------------------------------------------------------------------------
 // Files
 
-/// `fs_read`'s default and largest `limit`.
+/// `fs_read`'s default and largest `limit`. At `/mcp`, where a model reads the answer, the default
+/// is [`MODEL_READ_LIMIT`].
 const DEFAULT_READ_LIMIT: u64 = 256 * 1024;
+/// As much as a command's output has by default: about 5,000 tokens.
+pub(crate) const MODEL_READ_LIMIT: u64 = 20_000;
 const MAX_READ_LIMIT: u64 = 1024 * 1024;
 /// The most bytes `fs_write`'s `content` may decode to.
 const MAX_CONTENT: usize = 3 * 1024 * 1024;
@@ -1887,6 +2072,7 @@ pub(crate) fn file_content_json(path: &str, c: &FileContent) -> Value {
         "sha256": c.sha256.map(|h| hex(&h)),
         "offset": c.offset,
         "next_offset": c.next_offset,
+        "truncated": c.next_offset < c.size,
         "encoding": encoding,
         "content": content,
     })
@@ -2536,7 +2722,7 @@ mod tests {
     ) -> (String, axum::response::Response) {
         let mut meta = json!({
             "io.modelcontextprotocol/protocolVersion": crate::mcp::VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
+            "salsa/structuredContent": true, "io.modelcontextprotocol/clientCapabilities": {},
         });
         for (key, value) in more.as_object().unwrap() {
             meta[key] = value.clone();
@@ -2621,6 +2807,60 @@ mod tests {
             }
         }
         calls
+    }
+
+    /// A client that doesn't ask for `structuredContent` gets the text alone, as JSON and as a
+    /// stream, and the recording has the whole answer.
+    #[tokio::test]
+    async fn an_mcp_answer_has_its_structured_part_only_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, agent, log) = exec_app(dir.path()).await;
+        let mut sent = Vec::new();
+        for (n, asks, progress) in [
+            (1, true, false),
+            (2, false, false),
+            (3, false, true),
+            (4, true, true),
+        ] {
+            let mut more = json!({"salsa/structuredContent": asks});
+            if progress {
+                more["progressToken"] = "p".into();
+            }
+            let open = json!({"target": "dev-ssh", "open_key": "k"});
+            let (_, response) =
+                mcp_call_with(&app, &agent, json!(n), "session_open", open, more).await;
+            let reply = response.into_body().collect().await.unwrap().to_bytes();
+            sent.push((asks, message_of(&reply)));
+        }
+        let start = std::time::Instant::now();
+        let calls = loop {
+            let calls = recorded_calls(&received(&log).await);
+            if calls.len() == sent.len() && calls.iter().all(|(_, c)| !c.end.is_null()) {
+                break calls;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        for ((asks, got), (_, call)) in sent.iter().zip(&calls) {
+            let mut whole = message_of(&call.reply);
+            assert_eq!(call.end["bytes"], call.reply.len());
+            let handle = whole["result"]["structuredContent"]["handle"].clone();
+            assert!(handle.is_string(), "{whole}");
+            let line = got["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(line.starts_with(&format!("handle={} ", handle.as_str().unwrap())));
+            if !asks {
+                let result = whole["result"].as_object_mut().unwrap();
+                result.shift_remove("structuredContent");
+            }
+            assert_eq!(got, &whole);
+        }
+    }
+
+    /// The JSON-RPC response in a reply: its body, or its stream's last event.
+    fn message_of(reply: &[u8]) -> Value {
+        let text = std::str::from_utf8(reply).unwrap();
+        let last = text.trim_end().rsplit("data: ").next().unwrap();
+        serde_json::from_str(last).unwrap()
     }
 
     #[tokio::test]
@@ -3438,6 +3678,7 @@ mod tests {
                 audio_queued: Default::default(),
                 name: "dev".into(),
                 live: false,
+                embed: None,
                 unlisted: false,
                 owner: false,
                 video_received: false,
@@ -3865,8 +4106,11 @@ mod tests {
         // agent's marks on the watcher's view, one on one. A person's
         // Ask about their own desktop's screen, two on one. A target's
         // rename, one on one. Salsa's SSH user CA, one on one.
-        // The Salsa clients' updates, one on one.
-        assert_eq!(paths.len(), 123, "{:?}", paths.keys());
+        // The Salsa clients' updates, one on one. An LLM provider's test, one on one.
+        // A skill's earlier versions, one on one.
+        // What a service principal still needs for a target, one on one.
+        // A run's action that nobody confirmed in time, asked for again, one on one.
+        assert_eq!(paths.len(), 127, "{:?}", paths.keys());
         let mut documented = 0;
         for (template, item) in paths {
             let path = format!(
@@ -3915,7 +4159,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(documented, 157, "the hundred and fifty-seven operations");
+        assert_eq!(documented, 162, "the hundred and sixty-two operations");
         // The document itself, byte for byte, as JSON.
         let response = send(&app, "GET", "/api/v1/openapi.json", Auth::Agent(&agent), "").await;
         assert_eq!(response.status(), StatusCode::OK);

@@ -60,7 +60,7 @@ fake = _load("fake_desktop", HERE / "fake_desktop.py")
 
 BOX = (1366, 768)
 # settle, events and active_regions are gate 43's.
-OBS_KEYS = {"frame", "screen", "image", "omitted", "region", "cursor", "age_ms", "settle", "events", "active_regions"}
+OBS_KEYS = {"frame", "screen", "image", "omitted", "region", "cursor", "age_ms", "silent_ms", "settle", "events", "active_regions"}
 SSH_OPEN_KEYS = {"handle", "target", "open_key", "idle_ttl_ms", "created", "run_id", "step"}
 STEP_RE = re.compile(r"0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
@@ -314,7 +314,7 @@ def check_image_item(r, obs, what):
 
 
 def tail(obs):
-    """The line's observation part, with gate 43's settled and events."""
+    """The line's observation part, with gate 43's settled, how long it waited, and events."""
     if obs is None:
         return "frame=null image=null screen=null region=null cursor=null omitted=null settled=null events=null"
     img = obs["image"]
@@ -329,7 +329,7 @@ def tail(obs):
         f"region={reg['x']},{reg['y']},{reg['width']}x{reg['height']}" if reg else "region=null",
         f"cursor={cur['x']},{cur['y']}" if cur else "cursor=null",
         f"omitted={obs['omitted'] if obs['omitted'] else 'null'}",
-        f"settled={'null' if settle is None else str(settle['settled']).lower()}",
+        "settled=null" if settle is None else f"settled={str(settle['settled']).lower()} waited_ms={settle['waited_ms']}",
         f"events={events or 'null'}",
     ])
 
@@ -511,8 +511,9 @@ def sc_open(a, o):
 
     encs = [e for e in ev.new() if e["type"] == "encodings"]
     # VNC server coverage added ZRLE, which is lossless, first (lossless encodings only),
-    # and the Extended Clipboard (-1063131698, 0xC0A1E5CE) last: UTF-8 cut text, which draws nothing.
-    want(encs and all(e["list"] == [16, 1, 0, -239, -223, -1063131698] for e in encs),
+    # and the Extended Clipboard (-1063131698, 0xC0A1E5CE: UTF-8 cut text) and ServerIdentity (-131069,
+    # 0xFFFE0003: what the server is), last: neither draws anything.
+    want(encs and all(e["list"] == [16, 1, 0, -239, -223, -1063131698, -131069] for e in encs),
          f"the fake desktop's encodings: {encs}")
     say("the VNC adapter asked the fake desktop for ZRLE, CopyRect, Raw, Cursor and DesktopSize only, and the Extended Clipboard")
     if o.handle_file:
@@ -684,7 +685,7 @@ def sc_act(a, o):
     say("click, right double click, down/up, drag (with its dwell) and scroll reach the desktop as documented")
 
     act([{"type": "key", "keys": "ctrl+shift+t"}], "a chord")
-    key_seq_ok(ev.input(), press(0xFFE3, 0xFFE1, 0x74), "ctrl+shift+t")
+    key_seq_ok(ev.input(), press(0xFFE3, 0xFFE1, 0x54), "ctrl+shift+t: the T Shift makes")
     act([{"type": "key", "keys": "CTRL+Page_Down"}, {"type": "key", "keys": "plus"}, {"type": "key", "keys": "é"}],
         "names in any case, plus, a character")
     key_seq_ok(ev.input(), press(0xFFE3, 0xFF56) + press(0x2B) + press(0xE9), "names, plus and é")
@@ -692,7 +693,10 @@ def sc_act(a, o):
     key_seq_ok(ev.input(), [K(0xFFE1), P(330, 330), P(330, 330, 1), P(330, 330), K(0xFFE1, False)], "a held shift")
     _, t = act([{"type": "type", "text": "Hi é😀\n\t"}], "type")
     want(t["method_used"] == "keysym", f"type's method_used: {t['method_used']}")
-    key_seq_ok(ev.input(), typed(0x48, 0x69, 0x20, 0xE9, 0x0101F600, 0xFF0D, 0xFF09), "type")
+    # First the characters no US key types, released: a VNC server gives each a key then, before
+    # its press (desktop.rs, `unkeyed`).
+    new = [K(0xE9, False), K(0x0101F600, False)]
+    key_seq_ok(ev.input(), new + typed(0x48, 0x69, 0x20, 0xE9, 0x0101F600, 0xFF0D, 0xFF09), "type")
     r, _ = act([{"type": "wait", "ms": 300}], "wait")
     want(r.ms >= 300, f"a wait of 300 ms answered in {r.ms} ms")
     say("chords, key names, a held shift released at the end, typed text (method_used keysym) and wait")
@@ -835,6 +839,25 @@ def sc_typing(a, o):
     if o.kind == "vnc":
         typed_into("typed-vnc.txt", "agent-vnc-OK é😀", "keysym", "agent-vnc-OK é😀\n")
         say(f"{o.target}: typed text, é and 😀 included, reached the xterm's shell (method_used keysym)")
+        # What a program is told of a chord: a real server lifts Shift for a small letter.
+        told = d / "keys.txt"
+        must(a.call("act", {"handle": hd, "space": "screen", "return": "none", "actions": [
+            {"type": "type", "text": f"stdbuf -oL xev -event keyboard -geometry 300x200+600+400 > {told.name}\n"},
+            {"type": "wait", "ms": 1500}]}), "starting xev")
+        must(a.call("observe", {"handle": hd}), "a look at xev's window")
+        on = must(a.call("act", {"handle": hd, "space": "screen", "return": "none", "actions": [
+            {"type": "click", "x": 700, "y": 500}]}), "a click on xev")
+        want(on.get("stopped") is None, f"the click on xev: {on}")
+        for keys, state, name in (("ctrl+shift+s", 5, "S"), ("ctrl+s", 4, "s"), ("shift+Left", 1, "Left"), ("ctrl+shift+Z", 5, "Z"),
+                                  ("shift+Tab", 1, "ISO_Left_Tab"), ("ctrl+shift+Tab", 5, "ISO_Left_Tab"), ("Tab", 0, "Tab")):
+            at = len(told.read_text())
+            must(a.call("act", {"handle": hd, "return": "none", "actions": [{"type": "key", "keys": keys}]}), keys)
+            want_line = re.compile(rf"KeyPress event.*\n.*\n.*state {state:#x}, keycode \d+ \(keysym \w+, {name}\)")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not want_line.search(told.read_text()[at:]):
+                time.sleep(0.1)
+            want(want_line.search(told.read_text()[at:]), f"{keys} reached xev as {told.read_text()[at:]!r}")
+        say(f"{o.target}: ctrl+shift+s and shift+Tab reached a program with their Shift, and ctrl+s without")
     else:
         typed_into("typed-rdp.txt", "Agent-RDP_ok:42 +X", "scancode", "Agent-RDP_ok:42 +X\n")
         r = a.call("act", {"handle": hd, "return": "none", "actions": [{"type": "type", "text": "é"}]})

@@ -167,6 +167,7 @@ OPERATIONS = {
     # Agents' access, an admin's: service principals, the policy and the kill switch.
     ("get", "/admin/principals"): ("admin_principal_list", {200, 400, 401, 403, 429, 500}),
     ("get", "/admin/principals/{name}"): ("admin_principal_get", {200, 400, 401, 403, 404, 429, 500}),
+    ("get", "/admin/principals/{name}/needs"): ("admin_principal_needs", {200, 400, 401, 403, 404, 429, 500}),
     ("put", "/admin/principals/{name}"): ("admin_principal_put", {200, 201, 400, 401, 403, 404, 412, 413, 428, 429, 500}),
     ("delete", "/admin/principals/{name}"): ("admin_principal_delete", {204, 400, 401, 403, 404, 412, 428, 429, 500}),
     ("get", "/admin/policy"): ("admin_policy_get", {200, 400, 401, 403, 429, 500}),
@@ -207,6 +208,7 @@ OPERATIONS = {
     ("get", "/admin/providers"): ("admin_provider_list", {200, 400, 401, 403, 429, 500}),
     ("put", "/admin/providers/{name}"): ("admin_provider_put", {200, 201, 400, 401, 403, 404, 412, 413, 428, 429, 500}),
     ("delete", "/admin/providers/{name}"): ("admin_provider_delete", {204, 400, 401, 403, 404, 412, 428, 429, 500}),
+    ("post", "/admin/providers/{name}/test"): ("admin_provider_test", {200, 400, 401, 403, 404, 429, 500}),
     # The mail server, an admin's, and a test mail.
     ("get", "/admin/mail"): ("admin_mail_get", {200, 400, 401, 403, 429, 500}),
     ("put", "/admin/mail"): ("admin_mail_put", {200, 201, 400, 401, 403, 404, 412, 413, 428, 429, 500}),
@@ -250,14 +252,16 @@ OPERATIONS = {
     ("post", "/admin/targets/{name}/client/refuse"): ("admin_client_refuse", {204, 400, 401, 403, 404, 429, 500}),
     ("get", "/providers"): ("provider_list", {200, 400, 401, 403, 429, 500}),
     ("get", "/runs"): ("run_list", {200, 400, 401, 403, 429, 500}),
-    ("post", "/runs"): ("run_create", {201, 400, 401, 403, 413, 429, 500}),
+    ("post", "/runs"): ("run_create", {200, 201, 400, 401, 403, 409, 413, 429, 500}),
     ("get", "/runs/{id}/events"): ("run_events", {200, 400, 401, 403, 404, 429, 500}),
     # A command to a run going on another node that didn't answer is 503 busy.
     ("post", "/runs/{id}/stop"): ("run_stop", {200, 400, 401, 403, 404, 429, 500, 503}),
+    ("get", "/runs/{id}/confirmations/{approval}"): ("run_confirmation", {200, 400, 401, 403, 404, 429, 500, 503}),
     ("post", "/runs/{id}/confirmations/{approval}"): ("run_decide", {200, 400, 401, 403, 404, 412, 413, 429, 500, 503}),
     # A person's message to their run.
     ("post", "/runs/{id}/messages"): ("run_message", {200, 400, 401, 403, 404, 412, 413, 429, 500, 503}),
     # A person's wake of their run's wait.
+    ("post", "/runs/{id}/ask-again"): ("run_ask_again", {200, 400, 401, 403, 404, 412, 429, 500, 503}),
     ("post", "/runs/{id}/wake"): ("run_wake", {200, 400, 401, 403, 404, 412, 429, 500, 503}),
     ("post", "/runs/{id}/done"): ("run_done", {200, 400, 401, 403, 404, 412, 429, 500, 503}),
     # The lease of a person's agents' sessions, or an embedder's backend's runs',
@@ -274,6 +278,7 @@ OPERATIONS = {
     # A person's skills, which runs start from.
     ("get", "/skills"): ("skill_list", {200, 400, 401, 403, 429, 500}),
     ("get", "/skills/{name}"): ("skill_get", {200, 400, 401, 403, 404, 429, 500}),
+    ("get", "/skills/{name}/versions"): ("skill_versions", {200, 400, 401, 403, 404, 429, 500}),
     ("put", "/skills/{name}"): ("skill_put", {200, 201, 400, 401, 403, 404, 412, 413, 428, 429, 500}),
     ("delete", "/skills/{name}"): ("skill_delete", {204, 400, 401, 403, 404, 412, 428, 429, 500}),
     # A skill's draft from a demonstration.
@@ -359,6 +364,7 @@ BODIES = {
     "audit_export": (None, False, {}),
     "admin_principal_list": (None, False, {200: "AdminPrincipalList"}),
     "admin_principal_get": (None, False, {200: "AdminPrincipal"}),
+    "admin_principal_needs": (None, False, {200: "AdminPrincipalNeeds"}),
     "admin_principal_put": ("PrincipalSettings", True, {200: "AdminPrincipal", 201: "AdminPrincipal"}),
     "admin_principal_delete": (None, False, {}),
     "admin_policy_get": (None, False, {200: "AdminPolicy"}),
@@ -391,6 +397,7 @@ BODIES = {
     "admin_provider_list": (None, False, {200: "AdminProviderList"}),
     "admin_provider_put": ("ProviderWrite", True, {200: "AdminProvider", 201: "AdminProvider"}),
     "admin_provider_delete": (None, False, {}),
+    "admin_provider_test": (None, False, {200: "ProviderTest"}),
     "admin_mail_get": (None, False, {200: "AdminMail"}),
     "admin_mail_put": ("MailWrite", True, {200: "AdminMail", 201: "AdminMail"}),
     "admin_mail_delete": (None, False, {}),
@@ -424,11 +431,13 @@ BODIES = {
     "admin_client_refuse": (None, False, {}),
     "provider_list": (None, False, {200: "ProviderList"}),
     "run_list": (None, False, {200: "RunList"}),
-    "run_create": ("RunRequest", True, {201: "Run"}),
+    "run_create": ("RunRequest", True, {200: "Run", 201: "Run"}),
     "run_events": (None, False, {200: "RunEvents"}),
     "run_stop": (None, False, {200: "Run"}),
+    "run_confirmation": (None, False, {200: "RunConfirmation"}),
     "run_decide": ("RunDecision", True, {200: "RunDecided"}),
     "run_message": ("RunMessage", True, {200: "RunEvent"}),
+    "run_ask_again": (None, False, {200: "Run"}),
     "run_wake": (None, False, {200: "Run"}),
     "run_done": (None, False, {200: "Run"}),
     "agent_session_lease": ("LeaseChange", True, {200: "AgentSessionLease"}),
@@ -440,6 +449,7 @@ BODIES = {
     "waiting_get": (None, False, {200: "Waiting"}),
     "skill_list": (None, False, {200: "SkillList"}),
     "skill_get": (None, False, {200: "Skill"}),
+    "skill_versions": (None, False, {200: "SkillVersionList"}),
     "skill_put": ("SkillWrite", True, {200: "Skill", 201: "Skill"}),
     "skill_delete": (None, False, {}),
     "skill_draft": ("SkillDraftRequest", True, {200: "SkillDraft"}),
@@ -515,9 +525,9 @@ RESPONSE_SCHEMAS = {"Error", "Session", "SessionOpened", "SessionList", "JobResu
                     "AdminConnectorTokenList", "AdminSettings", "SettingsSection", "SettingsKey",
                     "SshUserCa",
                     # Agents in the app.
-                    "ProviderSettings", "AdminProvider", "AdminProviderList", "ProviderList", "Run",
+                    "ProviderSettings", "AdminProvider", "AdminProviderList", "ProviderTest", "ProviderList", "Run",
                     "RunList", "RunEvent", "RunEvents", "RunDecided",
-                    "RunWait",
+                    "RunLapse", "RunWait",
                     "RunStep",
                     "Approval", "ApprovalList", "ApprovalScreen", "ApprovalSafetyCheck", "AgentSession",
                     "AgentSessionList",
@@ -611,7 +621,8 @@ PROBLEM = {"me", "target_list", "target_get", "launch_create", "ticket_redeem",
            "live_session_share",
            "live_session_ask_get", "live_session_ask",
            # Agents' access, an admin's.
-           "admin_principal_list", "admin_principal_get", "admin_principal_put", "admin_principal_delete",
+           "admin_principal_list", "admin_principal_get", "admin_principal_needs", "admin_principal_put",
+           "admin_principal_delete",
            "admin_policy_get", "admin_policy_put", "admin_policy_check", "admin_kill_list", "admin_agent_kill",
            "admin_agent_lift",
            # A person's own agents' access.
@@ -623,12 +634,14 @@ PROBLEM = {"me", "target_list", "target_get", "launch_create", "ticket_redeem",
            # The consent page's two.
            "authorization_request_get", "authorization_request_decide",
            # Agents in the app: LLM providers and a person's runs.
-           "admin_provider_list", "admin_provider_put", "admin_provider_delete", "provider_list",
-           "run_list", "run_create", "run_events", "run_stop", "run_decide",
+           "admin_provider_list", "admin_provider_put", "admin_provider_delete", "admin_provider_test", "provider_list",
+           "run_list", "run_create", "run_events", "run_stop", "run_confirmation", "run_decide",
            # A person's message to their run.
            "run_message",
            # A person's wake of their run's wait.
            "run_wake",
+           # A person asks again for what nobody confirmed in time.
+           "run_ask_again",
            # A person ends a run that answered in words, done.
            "run_done",
            # The lease of a person's agents' sessions.
@@ -645,7 +658,7 @@ PROBLEM = {"me", "target_list", "target_get", "launch_create", "ticket_redeem",
            # Home's recent targets.
            "recent_target_list",
            # A person's skills.
-           "skill_list", "skill_get", "skill_put", "skill_delete",
+           "skill_list", "skill_get", "skill_versions", "skill_put", "skill_delete",
            # A skill's draft.
            "skill_draft",
            # A person's browsers that notifications reach.
@@ -728,7 +741,8 @@ SECURITY = {
     "live_session_ask": [{"session": []}],
     # Agents' access, an admin's, by DPoP (an admin's backend) or a browser's session.
     **{op: [{"dpop": []}, {"session": []}] for op in (
-        "admin_principal_list", "admin_principal_get", "admin_principal_put", "admin_principal_delete",
+        "admin_principal_list", "admin_principal_get", "admin_principal_needs", "admin_principal_put",
+        "admin_principal_delete",
         "admin_policy_get", "admin_policy_put", "admin_policy_check", "admin_kill_list", "admin_agent_kill",
         "admin_agent_lift")},
     # As those above.
@@ -745,10 +759,10 @@ SECURITY = {
     # Agents in the app: providers are an admin's, by DPoP or a browser's session; runs are a person's, by a
     # browser's sign-in, or an embedder's backend's, by DPoP (the embed kit).
     **{op: [{"dpop": []}, {"session": []}] for op in (
-        "admin_provider_list", "admin_provider_put", "admin_provider_delete")},
+        "admin_provider_list", "admin_provider_put", "admin_provider_delete", "admin_provider_test")},
     **{op: [{"dpop": []}, {"session": []}] for op in (
-        "provider_list", "run_list", "run_create", "run_events", "run_stop", "run_decide",
-        "run_message", "run_wake", "run_done")},
+        "provider_list", "run_list", "run_create", "run_events", "run_stop", "run_confirmation", "run_decide",
+        "run_message", "run_ask_again", "run_wake", "run_done")},
     # Who acts on a person's agents' sessions is the person's, by a browser's sign-in; on an
     # embedder's runs' sessions, its backend's, by DPoP.
     "agent_session_lease": [{"dpop": []}, {"session": []}],
@@ -762,7 +776,7 @@ SECURITY = {
     **{op: [{"dpop": []}, {"session": []}] for op in (
         "admin_invitation_list", "admin_invitation_create", "admin_invitation_withdraw", "admin_email_grant")},
     # A person's, by a browser's sign-in, or a service principal's, by DPoP, as runs.
-    **{op: [{"dpop": []}, {"session": []}] for op in ("skill_list", "skill_get", "skill_put", "skill_delete", "skill_draft")},
+    **{op: [{"dpop": []}, {"session": []}] for op in ("skill_list", "skill_get", "skill_versions", "skill_put", "skill_delete", "skill_draft")},
     # A browser's push subscription is its own, by a browser's sign-in alone.
     **{op: [{"session": []}] for op in (
         "push_subscription_list", "push_subscription_create", "push_subscription_delete")},
@@ -841,7 +855,7 @@ NO_TOKEN = {op for op, sec in SECURITY.items() if {"dpop": []} not in sec}
 # Discord's (app-chats.spec.ts with their stand-ins, chat_api.rs's and chat/tests.rs's).
 UNEXERCISED = {("embed_events", 404), ("embed_files", 200), ("live_session_share", 204), ("teams_link_code", 201), ("teams_link_delete", 204), ("teams_link_delete", 412),
                ("chat_link_code", 201), ("chat_link_delete", 204), ("chat_link_delete", 412),
-               ("run_decide", 200), ("run_decide", 412), ("run_message", 200), ("run_wake", 200), ("run_done", 200), ("admin_invitation_create", 201),
+               ("run_confirmation", 200), ("run_decide", 200), ("run_decide", 412), ("run_message", 200), ("run_ask_again", 200), ("run_wake", 200), ("run_done", 200), ("admin_invitation_create", 201),
                ("approval_get", 200), ("approval_decide", 200), ("approval_decide", 412),
                ("approval_screen", 200),
                ("admin_connector_token_revoke", 204), ("admin_connector_token_revoke", 412),
@@ -2381,6 +2395,21 @@ def flip_seal(path):
     path.write_bytes(bytes(b))
 
 
+def recording_ended(s, rid):
+    """Waits for the recording `rid`'s end: a session's DELETE can answer before its last segment is
+    in the spool's file, and flip_seal, which writes the whole file back, would tear that segment."""
+    until = time.monotonic() + 10
+    while True:
+        db = sqlite3.connect(s.state / "salsa.db", timeout=5)
+        row = db.execute("SELECT ended FROM recordings WHERE id = ?", (rid,)).fetchone()
+        db.close()
+        if row and row[0]:
+            return
+        if time.monotonic() > until:
+            raise FlowError(f"recording {rid} hasn't ended 10 s after its session's DELETE")
+        time.sleep(0.02)
+
+
 def recording_flows(s):
     """Every status of the recordings' operations but recording_lines' 200 (UNEXERCISED), as the dev
     principal, which reads every recording in --dev, and of embed_playback, with its grant's reads.
@@ -2392,6 +2421,7 @@ def recording_flows(s):
     expect(s.call("post", f"/sessions/{h}/jobs", {"cmd": "printf REC57", "login": False}), 201)
     expect(s.call("delete", f"/sessions/{h}"), 204)
     rid = recording_of(s, h)
+    recording_ended(s, rid)
     r = f"/recordings/{rid}"
     expect(s.call("get", "/recordings?kind=agent&limit=1"), 200)
     expect(s.call("get", "/recordings?kind=nope"), 400)
@@ -2481,7 +2511,9 @@ def video_flows(s, terminal):
     d = expect(s.call("post", "/sessions", {"target": "dev-vnc", "open_key": "video73:1"}), 201)["handle"]
     expect(s.call("post", f"/sessions/{d}/observe", {}), 200)
     expect(s.call("delete", f"/sessions/{d}"), 204)
-    v = f"/recordings/{recording_of(s, d)}/video"
+    rid = recording_of(s, d)
+    recording_ended(s, rid)
+    v = f"/recordings/{rid}/video"
     spool = s.state / "spool" / f"{v.split('/')[2]}.rec"
     flip_seal(spool)
     try:
@@ -2663,6 +2695,11 @@ def agents_flows(s):
     expect(s.call("get", p), 200)
     expect(s.call("get", p + "?bogus=1"), 400)
     expect(s.call("get", "/admin/principals/no-such-bot"), 404)
+    needs = expect(s.call("get", p + "/needs?target=no-such-target"), 200)
+    if needs["met"] or "target" not in [n["what"] for n in needs["needs"]]:
+        raise FlowError(f"admin_principal_needs answered {short(needs)} for a target that isn't there")
+    expect(s.call("get", p + "/needs"), 400)
+    expect(s.call("get", "/admin/principals/no-such-bot/needs?target=no-such-target"), 404)
     expect(s.call("get", "/admin/principals?limit=1"), 200)
     expect(s.call("get", "/admin/principals?bogus=1"), 400)
     agent = urllib.parse.quote(made["id"], safe="")
@@ -2995,6 +3032,12 @@ def runs_flows(s):
     if made.get("key") != {"set": True, "updated_at": made.get("updated_at")} or "sk-openapi" in json.dumps(made):
         raise FlowError(f"admin_provider_put answered {short(made)}")
     expect(s.call("put", p, keyed, headers=none_match), 412)
+    # Nothing listens at its base URL: the test says so, naming the provider.
+    expect(s.call("post", p + "/test?bogus=1"), 400)
+    expect(s.call("post", "/admin/providers/no-such-llm/test"), 404)
+    tested = expect(s.call("post", p + "/test"), 200)
+    if tested["ok"] or "openapi-llm" not in tested["message"]:
+        raise FlowError(f"admin_provider_test answered {short(tested)}")
     # A new base URL needs the key again: the kept one is never sent to a new address.
     moved = expect(s.call("put", p, {**body, "base_url": "http://127.0.0.1:10"}, headers={"If-Match": made["etag"]}), 400)
     if [e.get("name") for e in moved.get("errors", [])] != ["/key"]:
@@ -3013,7 +3056,16 @@ def runs_flows(s):
     expect(s.call("post", "/runs?bogus=1", run_body, auth=None), 400)
     expect(s.call("post", "/runs", {**run_body, "task": ""}, auth=None), 400)
     expect(s.call("post", "/runs", {**run_body, "pad": "a" * 17_000}, auth=None), 413)
-    run = expect(s.call("post", "/runs", run_body, auth=None), 201)
+    # A start's key: the same start again is its run, and another with it is refused.
+    keyed = {**run_body, "start_key": "openapi-1"}
+    expect(s.call("post", "/runs", {**run_body, "start_key": "no spaces"}, auth=None), 400)
+    run = expect(s.call("post", "/runs", keyed, auth=None), 201)
+    again = expect(s.call("post", "/runs", keyed, auth=None), 200)
+    if again["id"] != run["id"]:
+        raise FlowError(f"a start sent again with its key answered {short(again)}")
+    other = expect(s.call("post", "/runs", {**keyed, "task": "another"}, auth=None), 409)
+    if run["id"] not in other.get("detail", ""):
+        raise FlowError(f"a key given to another start answered {short(other)}")
     r, none = f"/runs/{run['id']}", "/runs/ru-000000000000000000000000"
     expect(s.call("get", r + "/events?wait_ms=99999", auth=None), 400)
     expect(s.call("get", none + "/events", auth=None), 404)
@@ -3024,6 +3076,8 @@ def runs_flows(s):
     if stopped.get("state") not in ("failed", "stopped"):
         raise FlowError(f"run_stop answered {short(stopped)}")
     d = r + "/confirmations/ap-000000000000000000000000"
+    expect(s.call("get", d + "?bogus=1", auth=None), 400)
+    expect(s.call("get", d, auth=None), 404)
     expect(s.call("post", d + "?bogus=1", {"decision": "confirm"}, auth=None), 400)
     expect(s.call("post", d, {"decision": "maybe"}, auth=None), 400)
     expect(s.call("post", d, {"decision": "confirm", "x": "a" * 17_000}, auth=None), 413)
@@ -3039,6 +3093,10 @@ def runs_flows(s):
     expect(s.call("post", r + "/wake?bogus=1", auth=None), 400)
     expect(s.call("post", none + "/wake", auth=None), 404)
     expect(s.call("post", r + "/wake", auth=None), 412)
+    # Nor does it stay put on an action nobody confirmed.
+    expect(s.call("post", r + "/ask-again?bogus=1", auth=None), 400)
+    expect(s.call("post", none + "/ask-again", auth=None), 404)
+    expect(s.call("post", r + "/ask-again", auth=None), 412)
     # An ended run doesn't wait for a reply, so its end is stale.
     expect(s.call("post", r + "/done?bogus=1", auth=None), 400)
     expect(s.call("post", none + "/done", auth=None), 404)
@@ -3059,7 +3117,7 @@ def elsewhere_flows(s, ended):
     the store, as that node would: the run `ended`'s row and card copied under a new id, going
     (`running`), and its head (`run_heads`) naming as its driver a node the store doesn't know (a
     node that is gone). Its stop,
-    decision, message, wake and end each answer 503, and the rows are removed."""
+    confirmation, decision, message, wake and end each answer 503, and the rows are removed."""
     gone, rid = "openapi-gone-node", "ru-0000000000000000000000f1"
     db = sqlite3.connect(s.state / "salsa.db", timeout=5)
     with db:
@@ -3070,8 +3128,10 @@ def elsewhere_flows(s, ended):
     try:
         r = f"/runs/{rid}"
         for answer in (s.call("post", r + "/stop", auth=None),
+                       s.call("get", r + "/confirmations/ap-000000000000000000000000", auth=None),
                        s.call("post", r + "/confirmations/ap-000000000000000000000000", {"decision": "confirm"}, auth=None),
                        s.call("post", r + "/messages", {"text": "hello"}, auth=None),
+                       s.call("post", r + "/ask-again", auth=None),
                        s.call("post", r + "/wake", auth=None),
                        s.call("post", r + "/done", auth=None)):
             busy = expect(answer, 503)
@@ -3113,10 +3173,15 @@ def skills_flows(s):
     if changed.get("version") != 2:
         raise FlowError(f"a changed skill answered {short(changed)}")
     expect(s.call("put", p, body, headers={"If-Match": made["etag"]}, auth=None), 412)
+    kept = expect(s.call("get", p + "/versions", auth=None), 200)["items"]
+    if [(v["version"], v["description"]) for v in kept] != [(1, body["description"])]:
+        raise FlowError(f"skill_versions answered {short(kept)}")
+    expect(s.call("get", p + "/versions?bogus=1", auth=None), 400)
+    expect(s.call("get", "/skills/no-such-skill/versions", auth=None), 404)
     run_body = {"skill": "openapi-skill", "target": "closed-port", "inputs": {"where": "here"}, "provider": "openapi-llm"}
     expect(s.call("post", "/runs", {**run_body, "inputs": {}}, auth=None), 400)
     run = expect(s.call("post", "/runs", run_body, auth=None), 201)
-    if run.get("skill") != {"name": "openapi-skill", "version": 2, "inputs": {"where": "here"}}:
+    if run.get("skill") != {"name": "openapi-skill", "version": 2, "inputs": {"where": "here"}, "corrected": False}:
         raise FlowError(f"a run from a skill answered {short(run)}")
     expect(s.call("post", f"/runs/{run['id']}/stop", auth=None), 200)
     # A draft from a step on a 1 x 1 screen. The provider (port 9) can't answer, so the draft is
@@ -3133,6 +3198,19 @@ def skills_flows(s):
     drafted = expect(s.call("post", d, demo, auth=None), 200)
     if drafted.get("draft") is not None or not drafted.get("trouble"):
         raise FlowError(f"skill_draft with a provider that can't answer answered {short(drafted)}")
+    # Words alone, or a skill with what to change in it, are enough; a secret comes without its text,
+    # and a run read for it is the caller's own.
+    current = {k: body[k] for k in ("description", "instructions", "inputs", "targets")} | {"name": "openapi-skill"}
+    for taught in ({"about": "Say where you are."}, {"about": "Say it twice.", "skill": current, "run": run["id"]},
+                   {**demo, "steps": [{"action": "type", "secret": True, "screen": dot}, {"action": "key", "keys": "Return"}]}):
+        told = expect(s.call("post", d, {"provider": "openapi-llm", **taught}, auth=None), 200)
+        if told.get("draft") is not None or told.get("questions") != [] or not told.get("trouble"):
+            raise FlowError(f"skill_draft with a provider that can't answer answered {short(told)}")
+    for taught, at in (({}, "/steps"), ({"skill": current}, "/about"), ({"about": "x", "skill": current, "run": "ru-0"}, "/run"),
+                       ({**demo, "steps": [{"action": "type", "secret": True, "text": "x"}]}, "/steps/0/text")):
+        bad = expect(s.call("post", d, taught, auth=None), 400)
+        if [e.get("name") for e in bad.get("errors", [])] != [at]:
+            raise FlowError(f"skill_draft of {short(taught)} answered {short(bad)}")
     expect(s.call("delete", p, auth=None), 428)
     expect(s.call("delete", p, headers={"If-Match": made["etag"]}, auth=None), 412)
     expect(s.call("delete", p + "?bogus=1", headers=any_match, auth=None), 400)
@@ -3316,6 +3394,7 @@ def limited(server):
         # Agents' access, an admin's, by DPoP (the dev principal).
         "admin_principal_list": ("get", "/admin/principals", None),
         "admin_principal_get": ("get", "/admin/principals/no-such-bot", None),
+        "admin_principal_needs": ("get", "/admin/principals/no-such-bot/needs?target=t", None),
         "admin_principal_put": ("put", "/admin/principals/no-such-bot", {}),
         "admin_principal_delete": ("delete", "/admin/principals/no-such-bot", None),
         "admin_policy_get": ("get", "/admin/policy", None),
@@ -3341,6 +3420,7 @@ def limited(server):
         "admin_provider_list": ("get", "/admin/providers", None),
         "admin_provider_put": ("put", "/admin/providers/no-such-llm", {}),
         "admin_provider_delete": ("delete", "/admin/providers/no-such-llm", None),
+        "admin_provider_test": ("post", "/admin/providers/no-such-llm/test", None),
         # By DPoP (the dev principal).
         "admin_mail_get": ("get", "/admin/mail", None),
         "admin_mail_put": ("put", "/admin/mail", {}),
@@ -3387,8 +3467,10 @@ def limited(server):
         "run_create": ("post", "/runs", {}),
         "run_events": ("get", "/runs/ru-000000000000000000000000/events", None),
         "run_stop": ("post", "/runs/ru-000000000000000000000000/stop", None),
+        "run_confirmation": ("get", "/runs/ru-000000000000000000000000/confirmations/ap-000000000000000000000000", None),
         "run_decide": ("post", "/runs/ru-000000000000000000000000/confirmations/ap-000000000000000000000000", {}),
         "run_message": ("post", "/runs/ru-000000000000000000000000/messages", {}),
+        "run_ask_again": ("post", "/runs/ru-000000000000000000000000/ask-again", None),
         "run_wake": ("post", "/runs/ru-000000000000000000000000/wake", None),
         "run_done": ("post", "/runs/ru-000000000000000000000000/done", None),
         # An embedder's backend's lease of its runs' sessions, by DPoP.
@@ -3396,6 +3478,7 @@ def limited(server):
         # By DPoP (the dev principal).
         "skill_list": ("get", "/skills", None),
         "skill_get": ("get", "/skills/no-such-skill", None),
+        "skill_versions": ("get", "/skills/no-such-skill/versions", None),
         "skill_put": ("put", "/skills/no-such-skill", {}),
         "skill_delete": ("delete", "/skills/no-such-skill", None),
         "skill_draft": ("post", "/skill-drafts", {}),

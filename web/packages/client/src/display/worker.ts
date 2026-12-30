@@ -49,7 +49,7 @@
 
 import { readCheckpoint } from '../player/checkpoint.ts';
 import { initSync, screen as screenPixels } from './codecs/salsa_codecs.js';
-import { Compositor, type Presenter } from './compositor.ts';
+import { type Composite, Compositor, type Presenter } from './compositor.ts';
 import { Compositor2d } from './compositor2d.ts';
 import { decodeJpeg } from './jpeg.ts';
 import { DisplayError, DisplayModel, type Present, rgbBytes } from './model.ts';
@@ -61,7 +61,9 @@ import { unpackParts } from './tiles.ts';
 import { UnpackError, Unpacker, isPacked } from './unpack.ts';
 import { warmUp } from './warm.ts';
 import { decompressExact } from './zstd.ts';
-import type { CanvasRgb, FromDisplay, FromNet, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
+import { Pictures } from './kept.ts';
+import { type Seen, UNSEEN, covers, lookAt } from './look.ts';
+import type { CanvasRgb, FromDisplay, FromNet, Look, LookAsk, ReplayResult, Snapshot, ToDisplay, ToNet } from './protocol.ts';
 import {
   Lateness,
   codedBox,
@@ -225,6 +227,7 @@ function now(): number {
 /** The attachment's pictures come over `e`, on the WebGL canvas when `gl`: posted at its first
  * present, and when it changes. */
 function presentedOver(e: Egress, gl = false): void {
+  keepShown(gl);
   drawn = true;
   if (egress !== e || onGl !== gl) {
     egress = e;
@@ -363,6 +366,9 @@ function startAgain(hooks: Hooks): void {
   broken = false;
   egress = null;
   onGl = false;
+  // Nothing kept is shown any more, until the attachment's first picture is.
+  shown?.clear();
+  changedAt = Date.now();
   model.begin();
   rules.begin(stillsAttachment);
   route = null;
@@ -487,6 +493,7 @@ function draw(frame: VideoFrame, expected: number): void {
 /** Draws the `Exact` parts whose turn has come, in order, then the frames that waited for them. */
 function drawExacts(): void {
   let fresh = false;
+  const drawnBefore = exactDrawn;
   for (let e = exacts[0]; e !== undefined && lastDrawn >= e.after && (e.bitmap !== null || e.failed); e = exacts[0]) {
     exacts.shift();
     if (e.bitmap === null) continue;
@@ -505,6 +512,7 @@ function drawExacts(): void {
   }
   // A change of the screen that came as it is, with no frame of it: the picture after the last
   // frame drawn, presented now.
+  if (exactDrawn !== drawnBefore) keepShown(false);
   if (fresh) post({ type: 'present', frame: lastDrawn, at: now(), refine: false, key: false });
   if (heldFrames.length === 0) return;
   const held = heldFrames;
@@ -980,6 +988,79 @@ async function rgb(): Promise<CanvasRgb> {
   return c === null ? null : { width: c.width, height: c.height, rgb: base64(c.rgb) };
 }
 
+/** The pictures shown last, while a demonstration goes on (null: none does), and when the canvas
+ * last changed. */
+let shown: Pictures<OffscreenCanvas | Composite> | null = null;
+let changedAt = 0;
+
+/** A demonstration begins: what is shown is kept from now on, first of all what is shown already,
+ * since a still screen changes first with what the person does. */
+function watchShown(): void {
+  if (shown !== null) return;
+  const mine = new Pictures<OffscreenCanvas | Composite>((picture) => {
+    // Its pixels go now, not when it is collected.
+    if (picture instanceof OffscreenCanvas) [picture.width, picture.height] = [0, 0];
+  });
+  shown = mine;
+  if (!drawn) return;
+  if (!onGl) {
+    copyShown(false);
+    return;
+  }
+  // The WebGL canvas's is read between two frames: not kept if it is another by then.
+  const at = changedAt;
+  void passthrough?.composite().then((c) => {
+    if (c !== null && shown === mine && changedAt === at) mine.keep(at, c, c.pixels.length);
+  });
+}
+
+/** The demonstration's end. */
+function unwatchShown(): void {
+  shown?.clear();
+  [shown, looked] = [null, UNSEEN];
+}
+
+/** What is shown changed, just now, on the WebGL canvas when `gl`. */
+function keepShown(gl: boolean): void {
+  changedAt = Date.now();
+  copyShown(gl);
+}
+
+function copyShown(gl: boolean): void {
+  if (shown === null) return;
+  if (gl) {
+    const c = passthrough?.compositeNow() ?? null;
+    if (c !== null) shown.keep(changedAt, c, c.pixels.length);
+  } else if (canvas !== undefined) {
+    const { width, height } = canvas;
+    const picture = new OffscreenCanvas(width, height);
+    picture.getContext('2d')!.drawImage(canvas, 0, 0);
+    shown.keep(changedAt, picture, width * height * 4);
+  }
+}
+
+/** What was shown at `asked` (`Date.now()`, the page's clock too); or, `sure` being false, what is
+ * shown now, when that isn't kept. */
+function canvasAsOf(asked: number): Seen {
+  const was = shown?.asOf(asked) ?? null;
+  if (was === null) return { read: canvasRgb(), sure: false };
+  const { width, height } = was;
+  const pixels = was instanceof OffscreenCanvas ? was.getContext('2d')!.getImageData(0, 0, width, height).data : was.pixels;
+  return { read: Promise.resolve({ width, height, rgb: rgbBytes({ width, height, pixels }) }), sure: true };
+}
+
+/** The canvas as it was before the typing going on, kept only while looks are asked what was
+ * typed. */
+let looked: Seen = UNSEEN;
+
+function look(ask: LookAsk, asked: number): Promise<Look | null> {
+  const before = looked;
+  const now = canvasAsOf(asked);
+  if (ask.typed !== undefined) watchShown();
+  if (ask.goesOn !== true) looked = ask.typed === undefined ? UNSEEN : now;
+  return lookAt(now, before, ask, base64);
+}
+
 /** The `.swpd` file's messages: the line `salsa-display 1`, then each message as a 4-byte
  * little-endian length and its bytes. */
 function swpdMessages(file: Uint8Array): Uint8Array[] {
@@ -1178,7 +1259,7 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
       }
       break;
     case 'replay':
-      void replayDisplay(message.swpd, message.lastRgb).then((result) => post({ type: 'replay', id: message.id, result }));
+      void replayDisplay(message.swpd, message.lastRgb).then((answer) => post({ type: 'answer', id: message.id, answer }));
       break;
     case 'presenting':
       presenting = message.on;
@@ -1227,10 +1308,20 @@ self.addEventListener('message', (e: MessageEvent<ToDisplay>) => {
       break;
     }
     case 'snapshot':
-      void snapshot().then((s) => post({ type: 'snapshot', id: message.id, snapshot: s }));
+      void snapshot().then((answer) => post({ type: 'answer', id: message.id, answer }));
+      break;
+    case 'look':
+      // One that can't be made is none.
+      void look(message.ask, message.asked).catch(() => null).then((answer) => post({ type: 'answer', id: message.id, answer }));
+      break;
+    case 'covers':
+      // Asked for none as a demonstration begins, and with null at its end.
+      if (message.fields === null) unwatchShown();
+      else watchShown();
+      void covers(message.fields).catch(() => []).then((answer) => post({ type: 'answer', id: message.id, answer }));
       break;
     case 'rgb':
-      void rgb().then((r) => post({ type: 'rgb', id: message.id, rgb: r }));
+      void rgb().then((answer) => post({ type: 'answer', id: message.id, answer }));
       break;
     case 'checkpoint':
       try {

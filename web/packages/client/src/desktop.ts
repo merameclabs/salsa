@@ -12,7 +12,10 @@
 // - Zoom: that k is the desktop's 100%. Fitted (the default), a surface larger
 //   than its box (the container's, in CSS px) is shown at the larger k that fits it whole, its
 //   aspect kept; one that fits shows at 100%, never larger (`shownFactor`). The pointer maps
-//   through the canvas's box, so a click lands on the desktop pixel under it at either zoom.
+//   through the canvas's box and the size of the picture in it, so a click lands on the desktop pixel
+//   seen under it at either zoom, and while a new size's first picture is still on its way: the box
+//   keeps the picture before until then. What is aimed at a place a smaller desktop no longer has
+//   isn't sent.
 // - The cursor is the host's own shape, as a CSS cursor from a PNG (cursor.ts's `cursorCss`): a
 //   `url()` at k = 1, an `image-set()` at k otherwise; the previous blob URL is revoked. No shape
 //   (0 × 0) is `none`.
@@ -205,6 +208,11 @@ export class DesktopView {
   #keyMode: KeyMode = 'keysym';
   readonly #pointer: PointerSender;
   #surface: [number, number] | null = null;
+  /** The size of the picture the canvas shows: the surface's as of the last present, so the size
+   * before while a new surface's first picture is on its way. */
+  #picture: [number, number] | null = null;
+  /** The size the canvas's CSS box holds: a click is mapped by it, by what is seen under it. */
+  #laid: [number, number] | null = null;
   /** The size the desktop last had, until its first surface is known (`sizeAhead`). */
   #ahead: [number, number] | null = null;
   #cursor: CursorState | null = null;
@@ -588,6 +596,11 @@ export class DesktopView {
   surface(width: number, height: number, gl = false): void {
     const first = this.#surface === null;
     this.#surface = [width, height];
+    // A locked pointer's cursor stays on a desktop that became smaller: a press goes where it is.
+    const at = this.#localAt;
+    if (this.#locked && at !== null && !this.#exists(at)) {
+      this.#local({ x: Math.min(at.x, width - 1), y: Math.min(at.y, height - 1) });
+    }
     if (!first) return;
     // A layout's pictures come on the WebGL canvas, which is the one shown from its first
     // present (`egress`): shown now, with nothing on either yet, that present waits for no
@@ -619,8 +632,7 @@ export class DesktopView {
    * are a V frame's flags. */
   present(frame: number, at: number, refine: boolean, key: boolean): void {
     this.#tally.present(refine, key);
-    this.#presented = true;
-    this.#sizeCanvas();
+    this.#pictured();
     this.presents.push({ frame, at, refine });
     if (this.presents.length > KEEP) this.presents.shift();
   }
@@ -628,16 +640,14 @@ export class DesktopView {
   /** A still went onto the canvas; it isn't a present. */
   still(source: number, reason: StillReason, width: number, height: number): void {
     this.#tally.still(source, reason, width, height);
-    this.#presented = true;
-    this.#sizeCanvas();
+    this.#pictured();
   }
 
   /** A `Screen` went onto the canvas, which now shows the surface at its size; it isn't a
    * present. */
   screen(): void {
     this.#tally.screens += 1;
-    this.#presented = true;
-    this.#sizeCanvas();
+    this.#pictured();
   }
 
   /** A still that didn't decode, dropped. */
@@ -655,10 +665,18 @@ export class DesktopView {
     return this.#tally.egress;
   }
 
-  /** The shown canvas's CSS box: the surface at the shown factor, and
+  /** The canvas shows the surface at its size. */
+  #pictured(): void {
+    this.#presented = true;
+    this.#picture = this.#surface;
+    this.#sizeCanvas();
+  }
+
+  /** The shown canvas's CSS box: the picture (before the first, the surface) at the shown factor, and
    * the cursor and the remote pointer at it when it changes. */
   #sizeCanvas(): void {
-    const surface = this.#surface ?? this.#ahead;
+    const surface = this.#picture ?? this.#surface ?? this.#ahead;
+    this.#laid = surface;
     const k = shownFactor(this.#k, this.#fit ? this.#box : null, surface);
     if (k !== this.#shown) {
       this.#shown = k;
@@ -689,7 +707,7 @@ export class DesktopView {
   /** A surface pixel's centre, in page CSS px (for `page.mouse`). */
   point(x: number, y: number): { x: number; y: number } {
     const rect = this.#canvas.getBoundingClientRect();
-    const [w, h] = this.#surface ?? [rect.width || 1, rect.height || 1];
+    const [w, h] = this.#laid ?? [rect.width || 1, rect.height || 1];
     return { x: rect.left + ((x + 0.5) * rect.width) / w, y: rect.top + ((y + 0.5) * rect.height) / h };
   }
 
@@ -738,9 +756,18 @@ export class DesktopView {
     this.#gl.style.cursor = css;
   }
 
+  /** The desktop's pixel under an event, by the picture that is shown: until a new size's first
+   * picture, the one before, whose pixels are where they were. */
   #at(e: MouseEvent): { x: number; y: number } {
-    const [w, h] = this.#surface ?? [1, 1];
+    const [w, h] = this.#laid ?? [1, 1];
     return surfacePoint(e.clientX, e.clientY, this.#canvas.getBoundingClientRect(), w, h);
+  }
+
+  /** Whether `p`, on the picture shown, is a place the desktop has: one that became smaller may
+   * not, and what was aimed there goes nowhere rather than to its edge. */
+  #exists(p: { x: number; y: number }): boolean {
+    const [w, h] = this.#surface ?? [1, 1];
+    return p.x < w && p.y < h;
   }
 
   /** Where an event is on the desktop: under pointer lock, the drawn cursor's position. */
@@ -752,9 +779,10 @@ export class DesktopView {
    * desktop, and goes as relative motion, the fractions carried to the next. */
   #lockedMotion(e: PointerEvent): void {
     const [w, h] = this.#surface ?? [1, 1];
+    const [shownW, shownH] = this.#laid ?? [w, h];
     const rect = this.#canvas.getBoundingClientRect();
-    const fx = this.#rest.x + (rect.width > 0 ? (e.movementX * w) / rect.width : 0);
-    const fy = this.#rest.y + (rect.height > 0 ? (e.movementY * h) / rect.height : 0);
+    const fx = this.#rest.x + (rect.width > 0 ? (e.movementX * shownW) / rect.width : 0);
+    const fy = this.#rest.y + (rect.height > 0 ? (e.movementY * shownH) / rect.height : 0);
     const dx = Math.trunc(fx);
     const dy = Math.trunc(fy);
     this.#rest = { x: fx - dx, y: fy - dy };
@@ -839,6 +867,7 @@ export class DesktopView {
         return;
       }
       const p = this.#at(e as PointerEvent);
+      if (!this.#exists(p)) return;
       this.#local(p);
       this.#pointer.move(p.x, p.y);
     });
@@ -850,6 +879,8 @@ export class DesktopView {
       sync.before(e);
       this.#filter.beforePointer();
       const p = this.#pointAt(e);
+      // A release always goes: its button is held on the desktop.
+      if (e.type !== 'pointerup' && !this.#exists(p)) return;
       this.#local(p);
       this.#pointer.buttonsAt(p.x, p.y, swpButtons(e.buttons));
     };
@@ -875,6 +906,7 @@ export class DesktopView {
         sync.before(e);
         this.#filter.beforePointer();
         const p = this.#pointAt(e);
+        if (!this.#exists(p)) return;
         const { dx, dy } = wheelPixels(e.deltaX, e.deltaY, e.deltaMode, c.getBoundingClientRect());
         this.#pointer.wheel(p.x, p.y, dx, dy);
       },

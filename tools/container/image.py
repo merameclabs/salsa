@@ -63,6 +63,8 @@ NAME = "merameclabs/salsa"
 UID = GID = 10001
 STATE = "var/lib/salsa"
 BIN = "usr/local/bin/salsa"
+# Where the binary finds the Salsa client's builds it offers for download.
+CLIENTS = "usr/local/share/salsa-client"
 PORT = 8443
 # Salsa's licence and its notices of the works of others, from the repository's root, in the
 # image, and the directory there of the licence texts of the image's libraries.
@@ -203,6 +205,10 @@ def main() -> None:
     p.add_argument(
         "--out", required=True, help="the directory the image's file is written to"
     )
+    p.add_argument(
+        "--clients",
+        help="a directory of the Salsa client's builds (just client-downloads)",
+    )
     p.add_argument("--revision", default="", help="the commit, for the image's labels")
     p.add_argument("--epoch", type=int, default=0, help="every file's time (seconds)")
     a = p.parse_args()
@@ -270,6 +276,13 @@ def main() -> None:
     base_tar = base.close()
     app = Layer(epoch)
     app.file(BIN, binary, 0o755)
+    if a.clients:
+        builds = [n for n in sorted(os.listdir(a.clients)) if n.startswith("salsa-client-")]
+        if not builds:
+            die(f"{a.clients} has no build of the client")
+        for name in builds:
+            with open(os.path.join(a.clients, name), "rb") as f:
+                app.file(f"{CLIENTS}/{name}", f.read())
     app_tar = app.close()
 
     created = datetime.datetime.fromtimestamp(epoch, datetime.UTC).strftime(
@@ -308,7 +321,9 @@ def main() -> None:
                 "Test": ["CMD", f"/{BIN}", "healthcheck"],
                 "Interval": 30 * seconds,
                 "Timeout": 10 * seconds,
-                "StartPeriod": 30 * seconds,
+                # An update's first start keeps a backup of the store before it serves, minutes for a
+                # large one. The first good answer ends it, asked for each second.
+                "StartPeriod": 600 * seconds,
                 "StartInterval": 1 * seconds,
                 "Retries": 3,
             },

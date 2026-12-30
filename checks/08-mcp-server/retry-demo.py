@@ -25,7 +25,7 @@ from pathlib import Path
 
 META = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-    "io.modelcontextprotocol/clientCapabilities": {},
+    "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": {},
 }
 START = time.monotonic()
 

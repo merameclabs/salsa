@@ -16,7 +16,7 @@ import {
   pixelsEqualXwd,
   sessionId,
 } from './desktop-app-helpers.ts';
-import { type Desktop, desktopFor, env, fileHolds, pointerAt, presses, x11, xEnv } from './desktop-helpers.ts';
+import { type Desktop, desktopFor, env, fileHolds, keyEvents, pointerAt, presses, startXev, x11, xEnv } from './desktop-helpers.ts';
 
 // VNC desktops: a `vnc` target opens as a desktop in the app, whose pixels equal the X
 // server's, and whose pointer and keys reach it. They open over rects, `?egress=rects`:
@@ -98,14 +98,101 @@ test("typing reaches the desktop's shell, and keys held when the page loses focu
   await fileHolds(v, 'typed.txt', 'Typed-In-Salsa');
 
   // Shift held as the desktop's text field loses focus (the keys are its): the page
-  // releases it, so the X server's Shift is up.
-  await page.keyboard.down('Shift');
-  await desktopElement(page).getByTestId('desktop-input').evaluate((el) => el.blur());
-  await page.keyboard.up('Shift');
+  // releases it, so the X server's Shift is up. That takes a moment to get there, which xev says,
+  // in a window at the screen's lower right: text typed before it would come in capitals.
+  const xev = startXev(v, ['-geometry', '300x200+650+450', '-event', 'keyboard']);
+  try {
+    const shift = () => keyEvents(xev.out()).filter((e) => e.endsWith(' Shift_L'));
+    const over = await desktopPoint(page, 800, 550);
+    await page.mouse.click(over.x, over.y);
+    // xev has no ready signal: Ctrl is pressed until its first line appears.
+    await expect
+      .poll(async () => (await page.keyboard.press('Control'), keyEvents(xev.out()).length), { timeout: 5000 })
+      .toBeGreaterThan(0);
+    await page.keyboard.down('Shift');
+    await expect.poll(shift, { timeout: 3000 }).toEqual(['press Shift_L']);
+    await desktopElement(page).getByTestId('desktop-input').evaluate((el) => el.blur());
+    await expect.poll(shift, { timeout: 3000 }).toEqual(['press Shift_L', 'release Shift_L']);
+    await page.keyboard.up('Shift');
+  } finally {
+    xev.child.kill();
+  }
+  // Keys go to the window under the X server's pointer: the xterm again.
+  x11(v, 'xdotool', ['mousemove', '200', '100']);
   x11(v, 'xdotool', ['type', 'echo held-check > held.txt']);
   x11(v, 'xdotool', ['key', 'Return']);
   await fileHolds(v, 'held.txt', 'held-check');
 });
+
+// What a program gets, as xev names it, for a person's keys and an embedder's `sendKeys`. x11vnc lifts
+// Shift for a Tab it is sent, and both servers for a small letter.
+for (const [server, args] of [['x11vnc', []], ['TigerVNC', ['--server', 'tigervnc']]] as const) {
+  test(`a shifted Tab and a shortcut's letter keep their Shift on ${server}`, async ({ page }) => {
+    desktop = await desktopFor(env('SALSA_E2E_STATE'), [...args]);
+    const { vnc } = desktop;
+    const xev = spawn('stdbuf', ['-oL', 'xev', '-event', 'keyboard'], { env: xEnv(vnc.display) });
+    let out = '';
+    xev.stdout.on('data', (d: Buffer) => {
+      out += d.toString();
+    });
+    try {
+      await openDesktop(page, desktop.target, 'rects');
+      // xev has the X server's own word that the keys are its, wherever the pointer is. That a click
+      // lands where it was aimed after TigerVNC took the page's size isn't tried here.
+      const id = () => Number(/Outer window is (0x\w+)/.exec(out)?.[1] ?? 0);
+      await expect
+        .poll(
+          () => {
+            if (id() === 0) return false;
+            x11(vnc, 'xdotool', ['windowfocus', String(id())], true);
+            return Number(x11(vnc, 'xdotool', ['getwindowfocus', '-f'], true).toString()) === id();
+          },
+          { message: 'xev has the focus', timeout: 10_000 },
+        )
+        .toBe(true);
+      await desktopElement(page).getByTestId('desktop-input').focus();
+      // One key, once: keys come in the order they were sent, so after it only those below count.
+      await page.keyboard.press('y');
+      await expect.poll(() => keyEvents(out), { message: 'the first key', timeout: 10_000 }).toEqual(['press y', 'release y']);
+      const send = (chord: string) =>
+        page.evaluate((c) => {
+          const all = [...document.querySelectorAll('*')] as unknown as { sendKeys?(chord: string): void }[];
+          all.find((e) => typeof e.sendKeys === 'function')!.sendKeys!(c);
+        }, chord);
+      // xev's state: 1 is Shift, 4 Control.
+      const keys: [string, () => Promise<unknown>, string][] = [
+        ['Tab', () => page.keyboard.press('Tab'), '0x0 Tab'],
+        ['Shift+Tab', () => page.keyboard.press('Shift+Tab'), '0x1 ISO_Left_Tab'],
+        ['Ctrl+Shift+Tab', () => page.keyboard.press('Control+Shift+Tab'), '0x5 ISO_Left_Tab'],
+        ['Ctrl+Shift+S', () => page.keyboard.press('Control+Shift+KeyS'), '0x5 S'],
+        // As a browser names it with Caps Lock on.
+        ['Ctrl+Shift+S, Caps Lock on', () => page.keyboard.press('Control+Shift+s'), '0x5 S'],
+        ['sendKeys Shift+Tab', () => send('Shift+Tab'), '0x1 ISO_Left_Tab'],
+        ['sendKeys Ctrl+Shift+s', () => send('Ctrl+Shift+s'), '0x5 S'],
+        ['sendKeys Shift+s', () => send('Shift+s'), '0x1 S'],
+        ['sendKeys Ctrl+s', () => send('Ctrl+s'), '0x4 s'],
+      ];
+      for (const [name, act, want] of keys) {
+        const from = out.length;
+        await act();
+        await expect
+          .poll(
+            () =>
+              out
+                .slice(from)
+                .split(/\n\s*\n/)
+                .filter((b) => b.includes('KeyPress'))
+                .map((b) => /state (0x\w+), [^\n]*keysym \w+, (\S+)\)/.exec(b)?.slice(1).join(' ') ?? '')
+                .filter((b) => !/ (Shift|Control)_L$/.test(b)),
+            { message: name, timeout: 5000 },
+          )
+          .toEqual([want]);
+      }
+    } finally {
+      xev.kill();
+    }
+  });
+}
 
 test("the desktop follows the server's resize", async ({ page }) => {
   desktop = await desktopFor(env('SALSA_E2E_STATE'));

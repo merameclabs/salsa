@@ -927,6 +927,34 @@ fn over_http(file: &std::path::Path, args: &[&str], input: Option<&str>) -> (i32
     )
 }
 
+/// `salsa target code` prints the command whole, with the address the server is at and the
+/// SHA-256 of the certificate it serves: before any server ran on the directory, it says it can't.
+#[test]
+fn a_code_comes_with_the_servers_own_address_and_pin() {
+    let code = |state: &std::path::Path| {
+        salsa(
+            state,
+            &[
+                "target", "add", "desk", "--kind", "vnc", "--client", "--role", "ops",
+            ],
+        );
+        salsa(state, &["target", "code", "desk"])
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let none = code(&dir.path().join("state"));
+    assert!(none.contains("address isn't known here"), "{none}");
+
+    let served = Served::start();
+    let printed = code(&served.state);
+    let cert = salsa_edge::tls::read_cert_info(&served.state.join("tls/cert.pem")).unwrap();
+    let first = printed.lines().next().unwrap();
+    let command = format!(
+        "\n  ./salsa-client enrol {} {first} --pin {}\n",
+        served.url, cert.sha256
+    );
+    assert!(printed.contains(&command), "{printed}");
+}
+
 /// `salsa target` and `salsa secret` with `--agent-file` work on a running
 /// server through the admin API, as an admin service principal from anywhere: `target list
 /// --json` is `admin_target_list` with every page, its table the state directory's; an add, a

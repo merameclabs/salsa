@@ -64,12 +64,12 @@ export function targetOfSession(run: Run, handle: string): string {
   return run.sessions.find((s) => s.handle === handle)?.target ?? run.target;
 }
 
-/** What a session of `run` says once the run ended, in a sentence ("Done: the agent finished its
- * task on dev-vnc."); null while it goes on. */
+/** What a session of `run` says once the run ended, in a sentence ("The agent’s run on dev-vnc has
+ * ended."): what Salsa knows, since that its task is done is the agent's word; null while it goes on. */
 export function endKey(run: Run): MessageKey | null {
   switch (run.state) {
     case 'done':
-      return 'session.ended.run.done';
+      return run.failed_step != null ? 'session.ended.run.unfinished' : 'session.ended.run.done';
     case 'failed':
       return 'session.ended.run.failed';
     case 'stopped':
@@ -97,6 +97,7 @@ export interface Watch {
 
 /** The status line's message for a run's state. */
 export function stateKey(run: Run): MessageKey {
+  if (run.state === 'done' && run.failed_step != null) return 'agent.state.unfinished';
   return run.state === 'sleeping' && run.wait === null ? 'agent.state.running' : `agent.state.${run.state}`;
 }
 

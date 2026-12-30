@@ -44,10 +44,12 @@ pub(crate) fn locate(
 /// Where the server is: its URL's authority and path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Server {
-    /// `https://HOST:PORT` and the path, without a trailing `/`: what requests' paths follow, in
+    /// The scheme, authority and path, without a trailing `/`: what requests' paths follow, in
     /// proofs' `htu` and the assertion's `aud`.
     pub(crate) url: String,
-    /// `HOST:PORT`, as the URL has it: the `Host` header.
+    /// Whether it is `https`: else plain HTTP, to this machine alone.
+    pub(crate) tls: bool,
+    /// `HOST` or `HOST:PORT`, as the URL has it: the `Host` header.
     pub(crate) authority: String,
     pub(crate) host: String,
     pub(crate) port: u16,
@@ -55,11 +57,29 @@ pub(crate) struct Server {
     pub(crate) base_path: String,
 }
 
-/// Parses a server URL: `https://HOST:PORT`, with an optional path, and no query, fragment or
-/// userinfo.
+impl Server {
+    /// Its scheme and authority: what a request's whole path follows in its proof's `htu`.
+    pub(crate) fn origin(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}", self.authority)
+    }
+}
+
+/// Parses a server URL: `https://HOST[:PORT]`, with an optional path, and no query, fragment or
+/// userinfo. `http://` is taken for this machine alone (`localhost`, or a loopback address), where
+/// the quick start serves it: a token never crosses a network in the clear.
 pub(crate) fn server(url: &str) -> Result<Server> {
-    let bad = || anyhow!("the server URL {url:?} must be https://HOST:PORT, with an optional path");
-    let rest = url.strip_prefix("https://").ok_or_else(bad)?;
+    let bad = || {
+        anyhow!(
+            "the server URL {url:?} must be https://HOST[:PORT], with an optional path (http:// \
+             only for this machine: localhost or 127.0.0.1)"
+        )
+    };
+    let (tls, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => return Err(bad()),
+    };
     if rest.contains(['?', '#', '@']) {
         return Err(bad());
     }
@@ -67,10 +87,15 @@ pub(crate) fn server(url: &str) -> Result<Server> {
     if authority.is_empty() {
         return Err(bad());
     }
-    let (host, port) = split_authority(authority)?;
+    let (host, port) = split_authority(authority, if tls { 443 } else { 80 })?;
+    if !tls && !loopback(&host) {
+        return Err(bad());
+    }
+    let scheme = if tls { "https" } else { "http" };
     let base_path = rest[authority.len()..].trim_end_matches('/').to_owned();
     Ok(Server {
-        url: format!("https://{authority}{base_path}"),
+        url: format!("{scheme}://{authority}{base_path}"),
+        tls,
         authority: authority.to_owned(),
         host,
         port,
@@ -78,11 +103,21 @@ pub(crate) fn server(url: &str) -> Result<Server> {
     })
 }
 
-/// `host:port` or `[v6]:port`.
-pub(crate) fn split_authority(authority: &str) -> Result<(String, u16)> {
-    let (host, port) = authority
-        .rsplit_once(':')
-        .ok_or_else(|| anyhow!("the server URL needs a port: {authority:?}"))?;
+/// Whether `host` is this machine: `localhost`, or a loopback address.
+fn loopback(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// `host[:port]` or `[v6][:port]`, the port `default` when it isn't given.
+pub(crate) fn split_authority(authority: &str, default: u16) -> Result<(String, u16)> {
+    let default = default.to_string();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, port),
+        _ => (authority, default.as_str()),
+    };
     let host = host
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
@@ -308,6 +343,7 @@ mod tests {
             agent.server,
             Server {
                 url: "https://localhost:8444".into(),
+                tls: true,
                 authority: "localhost:8444".into(),
                 host: "localhost".into(),
                 port: 8444,
@@ -336,6 +372,23 @@ mod tests {
             ("https://[::1]:9/base", "::1", 9, "/base")
         );
 
+        // The app's agent file has the page's origin: no port on 443, and plain HTTP on a quick
+        // start's localhost.
+        for (url, tls, port) in [
+            ("https://salsa.example.com", true, 443),
+            ("https://[2001:db8::1]", true, 443),
+            ("http://localhost:8443", false, 8443),
+            ("http://127.0.0.1", false, 80),
+            ("http://[::1]:9", false, 9),
+        ] {
+            let server = load(&file, false, Some(url)).unwrap().server;
+            assert_eq!(
+                (server.url.as_str(), server.tls, server.port),
+                (url, tls, port)
+            );
+            assert_eq!(server.origin(), url);
+        }
+
         // No ca_file, or a null one: the web PKI.
         for ca in ["", r#","ca_file":null"#] {
             write(
@@ -357,8 +410,7 @@ mod tests {
             r#"{"principal":"ci","key_file":"keys/ci.pem"}"#,
             r#"{"url":"https://localhost:8444","principal":7,"key_file":"keys/ci.pem"}"#,
             r#"{"url":"https://localhost:8444","principal":"ci","key_file":"keys/ci.pem","ca_file":5}"#,
-            r#"{"url":"http://localhost:8444","principal":"ci","key_file":"keys/ci.pem"}"#,
-            r#"{"url":"https://localhost","principal":"ci","key_file":"keys/ci.pem"}"#,
+            r#"{"url":"http://salsa.example.com:8444","principal":"ci","key_file":"keys/ci.pem"}"#,
             r#"{"url":"https://localhost:8444/?q","principal":"ci","key_file":"keys/ci.pem"}"#,
             r#"{"url":"https://u@localhost:8444","principal":"ci","key_file":"keys/ci.pem"}"#,
             r#"["not an object"]"#,

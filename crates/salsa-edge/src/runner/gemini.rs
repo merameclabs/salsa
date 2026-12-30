@@ -37,9 +37,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::anthropic::{After, Call, IMAGE_LEFT_OUT, TOOLSET, seconds};
+use super::anthropic::{After, Call, IMAGE_LEFT_OUT, TOOLSET, scrolls, seconds};
 use super::keys::{chord, salsa_key, split_chord};
-use super::openai::{SCREEN_LEFT_OUT, notches};
+use super::openai::{SCREEN_LEFT_OUT, notches, scroll_note};
 use super::screens::{self, Screens};
 
 /// The Interactions API's path, after the base URL (Google's
@@ -49,6 +49,8 @@ pub(crate) const PATH: &str = "/v1beta/interactions";
 pub(crate) const MEMBER: &str = "gemini:";
 /// The space of the desktop environment's coordinates: 0–999 on each axis.
 pub(crate) const SPACE: &str = "norm1000";
+/// That grid's size.
+pub(crate) const GRID: (u32, u32) = (1000, 1000);
 /// What a call the model's safety system blocked hears.
 pub(crate) const BLOCKED: &str = "Not run: blocked by the model's safety system.";
 /// The longest id and message of a safety check (the act's `model_safety`).
@@ -505,8 +507,8 @@ pub(crate) fn translate(member: &str, call: &mut Call) -> Result<(), String> {
                 Some(v) => v.as_f64().ok_or("magnitude_in_pixels must be a number")?,
             };
             let n = notches(px).abs().max(1);
-            call.actions =
-                vec![json!({"type": "scroll", "x": x, "y": y, "dx": sx * n, "dy": sy * n})];
+            call.actions = scrolls(Some((x, y)), sx * n, sy * n);
+            call.note = scroll_note(px);
         }
         other => return Err(format!("Salsa's desktop has no function {other:?}")),
     }
@@ -1052,6 +1054,9 @@ mod tests {
             ),
             [json!({"type": "scroll", "x": 5, "y": 6, "dx": 1, "dy": 0})]
         );
+        let far = json!({"x": 5, "y": 6, "direction": "down", "magnitude_in_pixels": 30_000});
+        let note = one("scroll", far).unwrap().note.unwrap();
+        assert!(note.starts_with("OK, but cut short"), "{note}");
         assert_eq!(
             one("take_screenshot", json!({})).unwrap().after,
             After::Screenshot

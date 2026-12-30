@@ -162,7 +162,11 @@ fn a_confirmation_s_card_can_be_decided_and_its_words_are_text() {
     let card = card_of(
         &note,
         "https://salsa.test",
-        Some(("ap-1", "shell.run: [x](https://evil.test) on prod-ssh")),
+        &Offer {
+            decides: Some("ap-1".into()),
+            held: Some("shell.run: [x](https://evil.test) on prod-ssh".into()),
+            ..Offer::default()
+        },
     );
     let content = &card["attachments"][0]["content"];
     assert_eq!(card["summary"], "A confirmation waits for you");
@@ -187,13 +191,32 @@ fn a_confirmation_s_card_can_be_decided_and_its_words_are_text() {
         "prod-ssh",
         &json!({"detail": {"state": "done"}}),
     );
-    let card = card_of(&ended, "https://salsa.test", None);
+    let card = card_of(&ended, "https://salsa.test", &Offer::default());
     assert_eq!(
         card["attachments"][0]["content"]["actions"]
             .as_array()
             .unwrap()
             .len(),
         1
+    );
+    // One that waits for a reply: the agent's words, a field, and Stop run.
+    let asks = Offer {
+        said: Some("Which **one**?".into()),
+        run: Some("ru-1".into()),
+        reply: Some("ru-1:7".into()),
+        ..Offer::default()
+    };
+    let card = card_of(&ended, "https://salsa.test", &asks);
+    let content = &card["attachments"][0]["content"];
+    assert_eq!(content["body"][2]["inlines"][0]["text"], "Which **one**?");
+    assert_eq!(content["body"][3]["type"], "Input.Text");
+    assert_eq!(
+        content["actions"][0]["data"],
+        json!({"salsa": "reply", "question": "ru-1:7"})
+    );
+    assert_eq!(
+        content["actions"][2]["data"],
+        json!({"salsa": "stop", "run": "ru-1"})
     );
     // A run's message: the agent's words as text, its link a button.
     let card = message_card(
@@ -342,6 +365,7 @@ async fn with_bot(dir: &std::path::Path) -> (AppState, Arc<ToStandIn>, SocketAdd
         ))),
         tenant: "botframework.com".into(),
         other_recipients: Vec::new(),
+        agent_words: true,
         bot_framework: Some(PushService {
             tls: false,
             host: "127.0.0.1".into(),

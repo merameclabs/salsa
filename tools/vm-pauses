@@ -94,7 +94,11 @@ import signal
 import sys
 
 # A recorder that is told to end while it writes a pause's line ends once the line is written: the
-# check whose end stops it may well be one that failed for that pause.
+# check whose end stops it may well be one that failed for that pause. Before it holds the log it has
+# nothing to write, and ends at once: a SystemExit raised where Python can't pass it on (a weakref
+# callback, of which an import runs many) is printed and dropped, and the recorder then waited for
+# the log for as long as another held it. Once it records, its loop reads _stop at every tick.
+_recording = False
 _busy = False
 _stop = False
 
@@ -102,6 +106,8 @@ _stop = False
 def _on_stop(*_):
     global _stop
     _stop = True
+    if not _recording:
+        os._exit(0)
     if not _busy:
         raise SystemExit(0)
 
@@ -504,7 +510,7 @@ def stamp(t: float) -> str:
 
 def record(log: str, gap: float, tick: float, proc: str = "/proc", every: float = 1.0, slow: float = 6.0,
            slow_for: float = 10.0, chunk: float = 30.0, timed: bool = True, sleeps: float = 0.0) -> int:
-    global _busy
+    global _busy, _recording
     parent = os.getppid()
     fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     fcntl.flock(fd, fcntl.LOCK_EX)  # the others wait here, asleep, until this one ends
@@ -528,6 +534,7 @@ def record(log: str, gap: float, tick: float, proc: str = "/proc", every: float 
             os.write(fd, stretch.line(mono).encode())
 
     try:
+        _recording = True
         while not _stop and os.getppid() == parent:
             time.sleep(tick)
             mono, real = time.monotonic(), time.time()

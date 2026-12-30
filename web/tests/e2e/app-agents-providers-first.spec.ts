@@ -38,13 +38,13 @@ test('while the server has no LLM provider, an admin is one click from Set up a 
     await page.goto(appUrl());
     await page.getByTestId('app-nav-agents').click();
     await expect(page).toHaveURL(appUrl('admin/agents'));
-    await expect(none).toContainText('No LLM provider is set up yet: until one is, no one can give an agent a task in Salsa.');
+    await expect(none).toContainText('No LLM provider is set up yet: Salsa’s own agents need one. An agent of your own doesn’t.');
     const add = none.getByRole('link', { name: 'Set up a provider' });
     await add.click();
     await expect(page).toHaveURL(appUrl('admin/providers'));
     await expect(page.getByTestId('app-agents-nav-providers')).toHaveAttribute('aria-current', 'page');
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId('app-providers-edit-name')).toBeFocused();
+    await expect(dialog.getByTestId('app-providers-edit-key')).toBeFocused();
     // Closed, the focus is on the page, not lost (its opener was on Agents).
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
@@ -56,7 +56,7 @@ test('while the server has no LLM provider, an admin is one click from Set up a 
     await expect(why).toContainText('No LLM provider is set up yet');
     await why.getByRole('link', { name: 'Add a provider' }).click();
     await expect(page).toHaveURL(appUrl('admin/providers'));
-    await expect(dialog.getByTestId('app-providers-edit-name')).toBeFocused();
+    await expect(dialog.getByTestId('app-providers-edit-key')).toBeFocused();
     await dialog.getByTestId('app-providers-edit-name').fill(provider);
     await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
     await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);

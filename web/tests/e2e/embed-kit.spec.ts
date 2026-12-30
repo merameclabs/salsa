@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { type Page, expect, test } from '@playwright/test';
 
 import { appUrl, axeViolations, sessionLines } from './app-helpers.ts';
-import { type Desktop, type SshTarget, desktopFor, env, sshTargetFor } from './desktop-helpers.ts';
+import { type Desktop, type SshTarget, desktopFor, env, keyEvents, sshTargetFor, startXev } from './desktop-helpers.ts';
 import { salsaUrl } from './helpers.ts';
 import { type Vendor, leaseAs, providerName, removeProvider, setUpProvider, startVendor, vendorRequests } from './app-runs-helpers.ts';
 
@@ -31,11 +31,14 @@ let providers: string[] = [];
 const files: string[] = [];
 let backends: ChildProcess[] = [];
 let sshTargets: SshTarget[] = [];
+let children: ChildProcess[] = [];
 test.afterEach(async ({ page }) => {
   for (const t of sshTargets) t.done();
   sshTargets = [];
   for (const b of backends) b.kill('SIGKILL');
   backends = [];
+  for (const c of children) c.kill();
+  children = [];
   await Promise.all(desktops.map((d) => d.done()));
   for (const v of vendors) v.stop();
   for (const p of providers) await removeProvider(page, p);
@@ -65,6 +68,18 @@ async function startRun(page: Page, target: string, name: string, task: string):
   await page.getByTestId('host-agent-start').click();
   await expect(page.getByTestId('host-agent-state')).toHaveText(/^ru-[0-9a-f]{24} (starting|running)/, { timeout: 15_000 });
 }
+
+test("the guide's smallest page shows a terminal, and offers no other target @embed", async ({ page }) => {
+  await page.goto(env('SALSA_EMBED_MINIMAL_URL'));
+  const terminal = page.locator('salsa-terminal');
+  await expect.poll(() => terminal.evaluate((e) => (e as any).status.status)).toBe('open');
+  await terminal.evaluate((e) => {
+    (e as any).close();
+    (e as any).target = 'lab-ssh';
+    (e as any).connect();
+  });
+  await expect(page.getByRole('status')).toHaveText('The ticket source refused this target');
+});
 
 test('a host lists its targets, opens one, and plays the recording of what was typed in it @embed', async ({ page }) => {
   test.setTimeout(90_000);
@@ -544,3 +559,62 @@ test.describe('axe', () => {
     expect(await axeViolations(page)).toEqual([]);
   });
 });
+
+// Each of the example's pages, with how it shows a run's session and who acts on it.
+const TAKE_OVERS = [
+  { page: 'the plain page', path: '/', desktop: 'host-agent-watch', takeOver: 'host-agent-take-over', handBack: 'host-agent-hand-back', start: startRun },
+  { page: "the page of Salsa's elements", path: '/elements', desktop: 'els-desktop', takeOver: 'salsa-agent-take-over', handBack: 'salsa-agent-hand-back', start: startElementsRun },
+];
+
+/** As `startRun`, from the elements page's <salsa-agent>. */
+async function startElementsRun(page: Page, target: string, name: string, task: string): Promise<void> {
+  await page.getByTestId('els-agent-target').selectOption(target);
+  await page.getByTestId('salsa-agent-provider').selectOption(name);
+  await page.getByTestId('salsa-agent-task').fill(task);
+  await page.getByTestId('salsa-agent-start').click();
+}
+
+for (const how of TAKE_OVERS) {
+  test(`a host's user takes the desktop over from ${how.page}, types on it and hands it back @embed`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const held = mkdtempSync(path.join(tmpdir(), 'salsa-e2e-take-'));
+    files.push(held);
+    const hold = path.join(held, 'go');
+    const vendor = await startVendor(undefined, [`0:${hold}`]);
+    vendors.push(vendor);
+    const name = providerName();
+    providers.push(name);
+    await setUpProvider(page, name, vendor);
+    const desk = await desktopFor(env('SALSA_E2E_STATE'));
+    desktops.push(desk);
+    const v = desk.vnc;
+    const xev = startXev(v, ['-geometry', `400x300+${Math.round(v.width / 2) - 200}+${Math.round(v.height / 2) - 150}`, '-event', 'keyboard']);
+    children.push(xev.child);
+
+    await page.goto(new URL(how.path, env('SALSA_EMBED_TAKE_OVER_URL')).href);
+    await how.start(page, desk.target, name, 'Type salsa in the window');
+    const desktop = page.getByTestId(how.desktop);
+    await page.getByTestId(how.takeOver).click({ timeout: 30_000 });
+    await expect.poll(() => desktop.evaluate((e) => (e as any).status.role), { timeout: 15_000 }).toBe('controller');
+    await expect.poll(() => desktop.evaluate((e) => (e as any).lease?.state)).toBe('person');
+    // What the person types reaches the desktop.
+    await page.keyboard.press('q');
+    await expect.poll(() => keyEvents(xev.out()), { timeout: 10_000 }).toContain('press q');
+
+    // A drop doesn't cost them the desktop: the view asks for a ticket again, and types on.
+    const resumed = page.waitForResponse((r) => r.url().endsWith('/tickets') && r.request().postDataJSON().kind === 'resume');
+    await desktop.evaluate((e) => (e as any).session.link.post({ type: 'drop', fresh: false }));
+    expect((await resumed).status()).toBe(200);
+    await expect.poll(() => desktop.evaluate((e) => [(e as any).status.status, (e as any).status.role, (e as any).lease?.state]), { timeout: 15_000 }).toEqual(['open', 'controller', 'person']);
+    await desktop.evaluate((e) => (e as HTMLElement).focus());
+    await page.keyboard.press('w');
+    await expect.poll(() => keyEvents(xev.out()), { timeout: 10_000 }).toContain('press w');
+
+    // Handed back, the agent acts, and its run goes on to its end.
+    await page.getByTestId(how.handBack).click();
+    await expect.poll(() => desktop.evaluate((e) => (e as any).lease?.state), { timeout: 10_000 }).toBe('agent');
+    await expect.poll(() => desktop.evaluate((e) => (e as any).status.role)).toBe('viewer');
+    writeFileSync(hold, '');
+    await expect.poll(() => desktop.evaluate((e) => (e as any).status.status), { timeout: 60_000 }).toBe('closed');
+  });
+}

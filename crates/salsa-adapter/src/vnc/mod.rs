@@ -34,6 +34,15 @@
 //!   of a viewer holds as many bytes in flight as it carries, its bandwidth-delay product
 //!   (`ToAdapter::LinkFull`: the opener's, measured by the edge's rate control). No request goes
 //!   while one is full, as while a viewer is congested; on a link that never fills, none waits.
+//! - **The floor** (`docs/design/display-and-media.md` §3): while the edge says so
+//!   (`ToAdapter::Paced`: an agent's desktop that no one watches, between the agent's calls), an
+//!   incremental request waits until [`ipc::PACED_EVERY`] after the last update. A still screen's
+//!   request is with the server all the same, so its first change comes at once. When the edge
+//!   lifts it, a request that waited goes at once, and with it one for a single pixel, not
+//!   incremental, which a server answers though nothing changed: that update holds whatever
+//!   changed meanwhile, and `CaughtUp` follows it. So does a request sent less than
+//!   [`ipc::CATCH_UP`] before: its answer may be on its way. Told again while it holds, the next
+//!   [`ipc::LOOK_UPDATES`] requests don't wait: the edge measures how fast something moves.
 //! - **Continuous updates** ([`Continuous`]): a person's session asks for ContinuousUpdates and
 //!   Fence (TigerVNC's and TurboVNC's). A server that has the first says so
 //!   (EndOfContinuousUpdates), and from then on the session enables them where its next
@@ -147,6 +156,8 @@ pub enum Event {
     Sync(u8),
     /// The server confirmed QEMU's Extended Key Event, from the reader.
     QemuKeys,
+    /// The server said that it is built on LibVNCServer, from the reader.
+    LibVncServer,
     /// The server's LED state, from the reader.
     Leds(u8),
     /// The controller's clipboard text, which the edge allowed.
@@ -165,6 +176,13 @@ pub enum Event {
     Extended,
     AddViewer(String),
     Resume(String),
+    /// The floor holds the requests, or lets them go (`ToAdapter::Paced`).
+    Paced {
+        on: bool,
+        seq: u32,
+    },
+    /// Whether the server still answers (`ToAdapter::Alive`).
+    Alive(u32),
     /// The edge's `NewEpoch`: a refresh, answered `EpochAnswer{started:
     /// true}` once its `Epoch` has gone.
     NewEpoch,
@@ -230,6 +248,8 @@ pub struct PacingStats {
     pub continuous_starts: AtomicU64,
     /// The server's fence requests answered.
     pub fences: AtomicU64,
+    /// The floor holds the requests now.
+    pub paced: AtomicBool,
 }
 
 /// The stats' `keyboard`: `{"qemu_keys", "leds", "lock_toggles", "qemu_key_events"}`.
@@ -317,6 +337,7 @@ impl Stats {
             "pacing": {
                 "requests": self.pacing.requests.load(Ordering::Relaxed),
                 "link_holds": self.pacing.link_holds.load(Ordering::Relaxed),
+                "paced": self.pacing.paced.load(Ordering::Relaxed),
                 "continuous": self.pacing.continuous.load(Ordering::Relaxed),
                 "continuous_starts": self.pacing.continuous_starts.load(Ordering::Relaxed),
                 "fences": self.pacing.fences.load(Ordering::Relaxed),
@@ -718,6 +739,8 @@ fn ipc_reader(
                 full,
             }),
             Ok(Some(ToAdapter::Jpeg { on })) => to_pacer(Event::Jpeg(on)),
+            Ok(Some(ToAdapter::Paced { on, seq })) => to_pacer(Event::Paced { on, seq }),
+            Ok(Some(ToAdapter::Alive { seq })) => to_pacer(Event::Alive(seq)),
             // An RDP session's own messages, dropped without a line (`rdp_only`).
             Ok(Some(m)) if rdp_only(&m) => true,
             // An agent's call records.
@@ -871,6 +894,13 @@ struct State {
     in_update: bool,
     /// The server owes an update, since this request.
     in_flight: Option<Instant>,
+    /// When the last update ended, and the last frame it closed.
+    updated: Option<Instant>,
+    frame: u64,
+    /// The next update that draws is followed by `CaughtUp`, with this `seq`.
+    catching_up: Option<u32>,
+    /// The next update, of any kind, is followed by `Alive`, with this `seq`.
+    alive: Option<u32>,
     /// The next request is non-incremental: after a DesktopSize.
     next_full: bool,
     /// The server's first screen, once it has sent an ExtendedDesktopSize: it takes
@@ -894,6 +924,13 @@ pub(crate) struct Emit<S = Stats> {
     pub(crate) out: Sender<FromAdapter>,
     pub(crate) recorder: Option<Recorder>,
     pub(crate) stats: Arc<S>,
+}
+
+impl<S> Emit<S> {
+    /// Answers the lift of the floor `seq`: the stream holds what there was, up to `frame`.
+    fn caught_up(&self, seq: u32, frame: u64) {
+        let _ = self.out.send(FromAdapter::CaughtUp { seq, frame });
+    }
 }
 
 impl<S> Clone for Emit<S> {
@@ -1006,6 +1043,10 @@ impl Serve {
             cursor: None,
             in_update: false,
             in_flight: None,
+            updated: None,
+            frame: 0,
+            catching_up: None,
+            alive: None,
             next_full: true,
             screen: None,
             answered: None,
@@ -1030,6 +1071,10 @@ impl Serve {
             refresh: false,
             nudged: false,
             epoch_asked: false,
+            paced: false,
+            looks: 0,
+            look_asked: false,
+            catch_up: None,
             held: Vec::new(),
             keyboard: keyboard::Keyboard::default(),
             at: None,
@@ -1358,6 +1403,7 @@ impl Updates {
         };
         let mut batch = Batch::new();
         let mut frame_open = false;
+        let before = self.frame;
         for _ in 0..count {
             let mut header = [0u8; 12];
             self.reader.exact(&mut header)?;
@@ -1506,6 +1552,23 @@ impl Updates {
                         }
                     }
                 }
+                encoding::SERVER_IDENTITY => {
+                    if rect.width > rfb::MAX_IDENTITY || rect.height != 0 {
+                        return Err(Broken::Violation(format!(
+                            "a ServerIdentity of {} × {}",
+                            rect.width, rect.height
+                        )));
+                    }
+                    // The target's own words: looked into, and never logged or kept.
+                    let mut name = vec![0u8; usize::from(rect.width)];
+                    self.reader.exact(&mut name)?;
+                    if name
+                        .windows(rfb::LIBVNCSERVER.len())
+                        .any(|w| w == rfb::LIBVNCSERVER)
+                    {
+                        let _ = self.pacer.send(Event::LibVncServer);
+                    }
+                }
                 other => {
                     return Err(Broken::Violation(format!(
                         "a rect of encoding {other}, which wasn't asked for"
@@ -1519,6 +1582,18 @@ impl Updates {
             self.emit.send(batch.take());
             st.in_update = false;
             st.in_flight = None;
+            st.updated = Some(Instant::now());
+            st.frame = self.frame;
+            // A cursor alone isn't the answer, nor a new size whose picture is still to come.
+            if self.frame != before
+                && !st.next_full
+                && let Some(seq) = st.catching_up.take()
+            {
+                self.emit.caught_up(seq, st.frame);
+            }
+            if let Some(seq) = st.alive.take() {
+                let _ = self.emit.out.send(FromAdapter::Alive { seq });
+            }
         }
         let _ = self.pacer.send(Event::UpdateDone);
         Ok(())
@@ -1628,6 +1703,14 @@ struct Pacer {
     nudged: bool,
     /// The edge's `NewEpoch` waits for the refresh's `Epoch`, and its answer after it.
     epoch_asked: bool,
+    /// The floor holds the incremental requests ([`ToAdapter::Paced`]).
+    paced: bool,
+    /// The requests of a closer look that are still to go, which the floor doesn't hold.
+    looks: u8,
+    /// The last request sent was one of them.
+    look_asked: bool,
+    /// The floor was lifted, and its `CaughtUp`, with this `seq`, isn't yet on its way.
+    catch_up: Option<u32>,
     /// Keysyms pressed and not released, oldest first, with their scancodes.
     held: Vec<(u32, Option<u16>)>,
     /// The keyboard extensions: what the server confirmed, and the lock states.
@@ -1650,7 +1733,7 @@ impl Pacer {
             let wait = if self.refresh || self.held() {
                 PACE_CHECK
             } else {
-                PACE_IDLE
+                self.floor_left().unwrap_or(PACE_IDLE)
             };
             let handled = match events.recv_timeout(wait) {
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => {
@@ -1713,6 +1796,10 @@ impl Pacer {
                 stats.qemu_keys.store(true, Ordering::Relaxed);
                 Ok(())
             }
+            Event::LibVncServer => {
+                self.keyboard.libvncserver();
+                Ok(())
+            }
             Event::Leds(state) => {
                 self.keyboard.leds(state);
                 self.keyboard_sent(&[])
@@ -1749,6 +1836,30 @@ impl Pacer {
             Event::AddViewer(_) | Event::Resume(_) => {
                 self.refresh = true;
                 Ok(())
+            }
+            Event::Paced { on, seq } => {
+                self.looks = if on && self.paced {
+                    ipc::LOOK_UPDATES
+                } else {
+                    0
+                };
+                self.paced = on;
+                self.catch_up = (!on).then_some(seq);
+                lock(&self.shared).catching_up = None;
+                let paced = &self.emit.stats.pacing.paced;
+                paced.store(on, Ordering::Relaxed);
+                Ok(())
+            }
+            Event::Alive(seq) => {
+                let mut st = lock(&self.shared);
+                st.alive = Some(seq);
+                // The pixel's answer takes the request that waits with it: a closer look asks again.
+                if st.in_flight.is_some() && self.look_asked {
+                    self.look_asked = false;
+                    self.looks += 1;
+                }
+                drop(st);
+                self.request_a_pixel()
             }
             Event::NewEpoch => {
                 self.refresh = true;
@@ -2027,13 +2138,58 @@ impl Pacer {
                 .is_some_and(|r| r.pending_bytes() >= RECORDER_HOLD)
     }
 
+    /// How long the floor still holds the next request, if it is what holds it.
+    fn floor_left(&self) -> Option<Duration> {
+        if !self.paced || self.looks > 0 {
+            return None;
+        }
+        let st = lock(&self.shared);
+        if st.in_update || st.in_flight.is_some() || st.next_full {
+            return None;
+        }
+        let left = ipc::PACED_EVERY.checked_sub(st.updated?.elapsed())?;
+        (!left.is_zero()).then_some(left)
+    }
+
+    /// Asks for a pixel the server answers with whatever changed, or with itself: after the request
+    /// for the whole screen, so that no update leaves a change out.
+    fn request_a_pixel(&mut self) -> std::io::Result<()> {
+        let requests = &self.emit.stats.pacing.requests;
+        requests.fetch_add(1, Ordering::Relaxed);
+        self.send(&rfb::update_request(false, 1, 1))
+    }
+
     /// Sends the next request if nothing holds it; with a server that has continuous updates,
     /// enables them where an incremental request would go, and ends them first for anything
     /// else: a hold, a refresh, a new size's full update.
     fn pace(&mut self) -> std::io::Result<()> {
         let held = self.held();
+        let floor = !self.refresh && self.floor_left().is_some();
         let mut st = lock(&self.shared);
         let (width, height) = (st.width, st.height);
+        // The floor lifted: an update under way is all there is. A request the server has had for
+        // longer than a call waits had nothing to answer it; a newer one's answer may be on its
+        // way, and the pixel asked for below has it come. With neither, the request below brings
+        // what changed meanwhile.
+        let mut nudge = false;
+        if let Some(seq) = self.catch_up {
+            if st.in_update {
+                st.catching_up = Some(seq);
+                self.catch_up = None;
+            } else if let Some(since) = st.in_flight {
+                if since.elapsed() >= ipc::CATCH_UP {
+                    self.emit.caught_up(seq, st.frame);
+                } else {
+                    st.catching_up = Some(seq);
+                    nudge = true;
+                }
+                self.catch_up = None;
+            }
+        }
+        if nudge {
+            drop(st);
+            return self.request_a_pixel();
+        }
         match self.continuous {
             Continuous::On if held || self.refresh || st.next_full => {
                 drop(st);
@@ -2044,9 +2200,10 @@ impl Pacer {
             Continuous::On | Continuous::Ending => return Ok(()),
             Continuous::Unknown | Continuous::Off | Continuous::Never => {}
         }
-        if st.in_update || held {
+        if st.in_update || held || floor {
             return Ok(());
         }
+        let catch_up = self.catch_up.take().or(st.catching_up);
         let incremental = match st.in_flight {
             None => {
                 let incremental = if self.refresh {
@@ -2072,6 +2229,9 @@ impl Pacer {
                     return self.send(&rfb::enable_continuous_updates(true, width, height));
                 }
                 st.in_flight = Some(Instant::now());
+                st.catching_up = catch_up;
+                self.look_asked = self.looks > 0;
+                self.looks = self.looks.saturating_sub(1);
                 incremental
             }
             // A refresh waiting on an idle server's held request asks for a full update.
@@ -2084,7 +2244,11 @@ impl Pacer {
         drop(st);
         let requests = &self.emit.stats.pacing.requests;
         requests.fetch_add(1, Ordering::Relaxed);
-        self.send(&rfb::update_request(incremental, width, height))
+        self.send(&rfb::update_request(incremental, width, height))?;
+        if incremental && catch_up.is_some() {
+            self.request_a_pixel()?;
+        }
+        Ok(())
     }
 }
 

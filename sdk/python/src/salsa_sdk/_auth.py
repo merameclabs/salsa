@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -83,7 +84,7 @@ def locate(
 
 @dataclass(frozen=True)
 class Server:
-    """Where the server is: `url` is `https://AUTHORITY` and the path, without a trailing `/`."""
+    """Where the server is: `url` is its scheme, authority and path, without a trailing `/`."""
 
     url: str
     authority: str
@@ -93,27 +94,43 @@ class Server:
 
 
 def parse_server(url: str) -> Server:
-    """`https://HOST:PORT`, with an optional path, and no query, fragment or userinfo."""
-    problem = f"the server URL {url!r} must be https://HOST:PORT, with an optional path"
-    if not url.startswith("https://"):
+    """`https://HOST[:PORT]`, with an optional path, and no query, fragment or userinfo. `http://`
+    is taken for this machine alone (`localhost`, or a loopback address), where the quick start
+    serves it: a token never crosses a network in the clear."""
+    problem = (
+        f"the server URL {url!r} must be https://HOST[:PORT], with an optional path (http:// "
+        "only for this machine: localhost or 127.0.0.1)"
+    )
+    scheme, _, rest = url.partition("://")
+    if scheme not in ("https", "http"):
         raise ValueError(problem)
-    rest = url[len("https://") :]
     if any(c in rest for c in "?#@"):
         raise ValueError(problem)
     authority = rest.split("/", 1)[0]
     if not authority:
         raise ValueError(problem)
     host, sep, port = authority.rpartition(":")
-    if not sep:
-        raise ValueError(f"the server URL needs a port: {authority!r}")
+    if not sep or port.endswith("]"):
+        host, port = authority, "443" if scheme == "https" else "80"
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     if not port.isdigit() or not 0 < int(port) < 65536:
         raise ValueError(f"the server URL's port {port!r} isn't a number")
     if not host:
         raise ValueError(f"the server URL has no host: {authority!r}")
+    if scheme == "http" and not _loopback(host):
+        raise ValueError(problem)
     base_path = rest[len(authority) :].rstrip("/")
-    return Server(f"https://{authority}{base_path}", authority, host, int(port), base_path)
+    return Server(f"{scheme}://{authority}{base_path}", authority, host, int(port), base_path)
+
+
+def _loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class Key:

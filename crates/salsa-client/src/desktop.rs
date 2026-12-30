@@ -9,6 +9,7 @@
 
 use std::io;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::input::{Keyboard, Mouse, Sent, mouse_changes};
 
@@ -59,6 +60,10 @@ pub fn open(name: &str) -> Result<Box<dyn Screen>, String> {
 
 #[cfg(windows)]
 fn builtin() -> Result<Box<dyn Screen>, String> {
+    // The service's client has no screen in its own session: its helper has.
+    if let Some(helper) = crate::winservice::helper() {
+        return Ok(Box::new(helper.screen()));
+    }
     crate::windows::OwnScreen::new()
         .map(|s| Box::new(s) as Box<dyn Screen>)
         .map_err(|e| format!("this computer's screen can't be captured: {e}"))
@@ -96,6 +101,36 @@ pub fn available(vnc: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{vnc} isn't a screen of the client's own"))
+    }
+}
+
+/// What a picture says over itself while the screen can't be read, so that nobody (an agent, or
+/// who watches) takes it for the screen: that Windows shows something else, and where to answer it.
+/// A bitmap (a PBM, a bit a pixel, 1 for the letters), since the client has no font of its own.
+const NOTICE: &[u8] = include_bytes!("unread-notice.pbm");
+const NOTICE_WIDTH: usize = 600;
+const NOTICE_HEIGHT: usize = 96;
+
+/// How long the screen can't be read before the picture says so: Windows fails a read now and then
+/// as it changes desktops.
+const NOTICE_AFTER: Duration = Duration::from_secs(1);
+
+/// Draws [`NOTICE`] over the middle of `frame`, or nothing over one too small for it.
+fn notice(frame: &mut Frame) {
+    let (width, height) = (usize::from(frame.width), usize::from(frame.height));
+    if width < NOTICE_WIDTH || height < NOTICE_HEIGHT {
+        return;
+    }
+    let bits = &NOTICE[NOTICE.len() - NOTICE_WIDTH / 8 * NOTICE_HEIGHT..];
+    let (left, top) = ((width - NOTICE_WIDTH) / 2, (height - NOTICE_HEIGHT) / 2);
+    for y in 0..NOTICE_HEIGHT {
+        for x in 0..NOTICE_WIDTH {
+            let edge = x < 2 || y < 2 || x >= NOTICE_WIDTH - 2 || y >= NOTICE_HEIGHT - 2;
+            let at = y * NOTICE_WIDTH + x;
+            let letter = bits[at / 8] >> (7 - at % 8) & 1 == 1;
+            frame.pixels[(top + y) * width + left + x] =
+                if edge || letter { 0xff_ffff } else { 0x28_2828 };
+        }
     }
 }
 
@@ -146,12 +181,15 @@ impl Held {
 /// A screen that can stop being readable for a while (Windows' secure desktop): what a session of
 /// it is offered meanwhile. A session that has a picture keeps it, and leaves it in the [`Held`];
 /// a session with none yet (its first capture, whatever the screen's earlier sessions had) starts
-/// from the held picture, or black at the monitor's size.
+/// from the held picture, or black at the monitor's size. Either says over itself that it isn't the
+/// screen ([`notice`]).
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 #[derive(Debug, Default)]
 pub struct Steady {
     size: (u16, u16),
     warned: bool,
+    /// Since when it can't be read, and whether the picture says so yet.
+    unread: Option<(Instant, bool)>,
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -176,6 +214,7 @@ impl Steady {
             Ok(()) if frame.width > 0 && frame.height > 0 => {
                 held.read();
                 self.warned = false;
+                self.unread = None;
                 self.size = (frame.width, frame.height);
                 return Ok(());
             }
@@ -185,6 +224,11 @@ impl Steady {
         if frame.width > 0 && frame.height > 0 {
             // This session's last picture stands, for the sessions opened meanwhile too.
             held.hold(frame);
+            let (since, said) = self.unread.get_or_insert((Instant::now(), false));
+            if !*said && since.elapsed() >= NOTICE_AFTER {
+                *said = true;
+                notice(frame);
+            }
             if !self.warned {
                 eprintln!(
                     "salsa-client: the screen can't be read now ({e}); the last picture stands"
@@ -195,7 +239,7 @@ impl Steady {
         }
         // A session opened while it can't be read: the picture a session left, or black.
         let known = Some(self.size).filter(|(w, h)| *w > 0 && *h > 0);
-        let Some(stand_in) = held.stand_in(monitor().or(known)) else {
+        let Some(mut stand_in) = held.stand_in(monitor().or(known)) else {
             return Err(e);
         };
         if !self.warned {
@@ -209,6 +253,8 @@ impl Steady {
             );
             self.warned = true;
         }
+        notice(&mut stand_in);
+        self.unread = Some((Instant::now(), true));
         self.size = (stand_in.width, stand_in.height);
         *frame = stand_in;
         Ok(())
@@ -346,5 +392,46 @@ mod tests {
         assert_eq!(held.stand_in(None), None);
         held.hold(&Frame::default());
         assert_eq!(held.stand_in(None), None);
+    }
+
+    #[test]
+    fn a_picture_says_that_it_isnt_the_screen() {
+        assert_eq!(
+            &NOTICE[..NOTICE.len() - NOTICE_WIDTH / 8 * NOTICE_HEIGHT],
+            format!("P4\n{NOTICE_WIDTH} {NOTICE_HEIGHT}\n").as_bytes()
+        );
+        let held = Held::new();
+        let screen = |colour| Frame {
+            width: 800,
+            height: 600,
+            pixels: vec![colour; 800 * 600],
+        };
+        let read = |frame: &mut Frame| {
+            *frame = screen(0x12_3456);
+            Ok(())
+        };
+        let fail = |_: &mut Frame| Err(io::Error::other("the secure desktop"));
+        let middle = |frame: &Frame| frame.pixels[300 * 800 + 105];
+        let (mut steady, mut frame) = (Steady::default(), Frame::default());
+        steady.capture(&held, &mut frame, read, || None).unwrap();
+        // A read that fails once changes nothing.
+        steady.capture(&held, &mut frame, fail, || None).unwrap();
+        assert_eq!(frame, screen(0x12_3456));
+        // One that goes on does, once it has for a while; the rest of the picture stays.
+        steady.unread = Some((Instant::now() - NOTICE_AFTER, false));
+        steady.capture(&held, &mut frame, fail, || None).unwrap();
+        assert_eq!(middle(&frame), 0x28_2828);
+        assert_eq!(
+            (frame.pixels[0], frame.pixels[300 * 800]),
+            (0x12_3456, 0x12_3456)
+        );
+        // A session opened meanwhile says so from its first picture.
+        let mut late = Frame::default();
+        let mut second = Steady::default();
+        second.capture(&held, &mut late, fail, || None).unwrap();
+        assert_eq!(late, frame);
+        // Read again, the screen is as it is.
+        steady.capture(&held, &mut frame, read, || None).unwrap();
+        assert_eq!(frame, screen(0x12_3456));
     }
 }

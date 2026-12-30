@@ -9,38 +9,23 @@
 //   in the dialog, and the list is read again.
 
 import type { FieldTemplate } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { api, isCode, messageOf, notFound, signedOut } from '../api.ts';
+import { api, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
-import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
+import { Unread } from '../views/states.tsx';
 import { when } from '../when.ts';
-
-type Listed =
-  | { readonly state: 'loading' }
-  | { readonly state: 'error'; readonly message: string }
-  | { readonly state: 'ready'; readonly items: readonly FieldTemplate[] };
+import { useRead } from './pages.ts';
 
 /** The field templates of the stored desktop target `target`. */
 export function FieldTemplates({ target }: { readonly target: string }) {
-  const { signedOut: onSignedOut } = useContext(User);
-  const [listed, setListed] = useState<Listed>({ state: 'loading' });
+  const [listed, , load] = useRead(() => api.adminFieldTemplateList(target).then(({ items }) => ({ items })));
   const [removing, setRemoving] = useState<FieldTemplate | null>(null);
   const [status, setStatus] = useState('');
 
-  const load = () => {
-    api.adminFieldTemplateList(target).then(
-      (answer) => setListed({ state: 'ready', items: answer.items }),
-      (e: unknown) => {
-        if (signedOut(e)) onSignedOut();
-        else setListed({ state: 'error', message: messageOf(e) });
-      },
-    );
-  };
   useEffect(load, [target]);
 
   const removed = (name: string, gone: boolean) => {
@@ -50,7 +35,7 @@ export function FieldTemplates({ target }: { readonly target: string }) {
   };
 
   return (
-    <section class="admin-section" aria-labelledby="admin-templates-title" data-testid="admin-templates">
+    <section class="admin-section" aria-labelledby="admin-templates-title">
       <div class="admin-section-head">
         <h2 id="admin-templates-title">{t('admin.templates.title')}</h2>
         <p>{t('admin.templates.text')}</p>
@@ -58,8 +43,7 @@ export function FieldTemplates({ target }: { readonly target: string }) {
       <p role="status" class="admin-status" data-testid="admin-templates-status">
         {status}
       </p>
-      {listed.state === 'loading' && <Loading />}
-      {listed.state === 'error' && <ErrorState message={listed.message} onRetry={load} />}
+      <Unread read={listed} onRetry={load} />
       {listed.state === 'ready' && listed.items.length === 0 && (
         <p class="admin-note" data-testid="admin-templates-none">
           {t('admin.templates.none')}
@@ -105,8 +89,7 @@ export function FieldTemplates({ target }: { readonly target: string }) {
           api.adminFieldTemplateDelete(target, template.name, { ifMatch: template.etag }).then(
             () => removed(template.name, false),
             (e: unknown) => {
-              if (signedOut(e)) onSignedOut();
-              else if (notFound(e)) removed(template.name, true);
+              if (notFound(e)) removed(template.name, true);
               else {
                 fail(isCode(e, 412) ? t('admin.templates.stale', { name: template.name }) : messageOf(e));
                 if (isCode(e, 412)) load();

@@ -405,6 +405,86 @@ async fn an_admin_may_launch_a_watch_of_anothers_session() {
 }
 
 /// Appends `event` by `actor` about `subject` at Unix seconds `at`.
+#[tokio::test]
+async fn a_runs_steps_name_who_else_decided_to_its_person() {
+    let (state, _root, sp) = login().await;
+    let (alice, alice_id) = signed_in(&state, "alice", &["ops"]).await;
+    let (carol, _) = signed_in(&state, "carol", &["ops"]).await;
+    let (_, bob_id) = signed_in(&state, "bob", &["approve"]).await;
+    let run = |id: &str, owner: &str| salsa_control::runs::RunRow {
+        id: id.into(),
+        owner: owner.into(),
+        spec: "{}".into(),
+        state: "done".into(),
+        tokens: 0,
+        created_at: 1_000,
+        ended_at: Some(2_000),
+        stopped_by: None,
+        unread: "[]".into(),
+        wait: None,
+        card: Some(serde_json::json!({"id": id, "task": "t", "state": "done"}).to_string()),
+    };
+    // Who decided each: bob, alice herself, alice through her agent's client, and nobody whom
+    // the log names.
+    let client = format!("cl-0123456789abcdef01234567/for:{alice_id}");
+    let deciders = [Some(bob_id), Some(alice_id.clone()), Some(client), None];
+    let events: Vec<(u64, String)> = (0..deciders.len() as u64)
+        .map(|n| {
+            let event = serde_json::json!({
+                "seq": n, "at": "2026-12-01T00:00:00.000Z", "kind": "decided", "text": "declined",
+                "detail": {"approval": format!("ap-{n}"), "decision": "declined"},
+            });
+            (n, event.to_string())
+        })
+        .collect();
+    let rows = [run("ru-a", &alice_id), run("ru-s", &sp)];
+    state
+        .db
+        .run(move |s| {
+            for row in &rows {
+                s.put_run(row, &events, 0)?;
+            }
+            for (n, by) in deciders.iter().enumerate() {
+                let Some(by) = by else { continue };
+                let event = salsa_control::audit::Event::ApprovalDecided {
+                    decision: "declined",
+                    via: "page",
+                    action: "shell.run",
+                    target: "dev-ssh".into(),
+                    policy: "second-person".into(),
+                };
+                s.audit_append(by, &format!("ap-{n}"), &event, 1_500)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let app = crate::http::router(state.clone());
+    let a = get(&app, "/api/v1/runs/ru-a/events", &alice).await;
+    let by: Vec<Value> = ok(&a)["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["detail"]["by_who"].clone())
+        .collect();
+    assert_eq!(
+        by,
+        ["bob@example.test".into(), Value::Null, Value::Null, Value::Null]
+    );
+    // Its card, kept before Salsa said which step failed, says none did.
+    assert_eq!(ok(&a)["run"]["failed_step"], Value::Null);
+    assert!(ok(&a)["run"].as_object().unwrap().contains_key("failed_step"));
+    // Another person reads no run of hers.
+    let a = get(&app, "/api/v1/runs/ru-a/events", &carol).await;
+    assert_eq!(a.status, 404, "{a:?}");
+    // A service principal is given no one's name.
+    let mut events = vec![serde_json::json!({"kind": "decided", "detail": {"approval": "ap-0"}})];
+    crate::runs_api::name_deciders(&state, &sp, &mut events)
+        .await
+        .unwrap();
+    assert_eq!(events[0]["detail"], serde_json::json!({"approval": "ap-0"}));
+}
+
 async fn append(state: &AppState, actor: &str, subject: &str, action: &'static str, at: i64) {
     let (actor, subject) = (actor.to_owned(), subject.to_owned());
     let event = match action {

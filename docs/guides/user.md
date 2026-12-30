@@ -34,6 +34,15 @@ gave that role to `alice@example.test`.
   your administrator set another time). Sign in again, with the session's **Sign in in a new tab**
   or in any other tab, and each paused session goes on where it was, if you are back within a
   minute. Sessions in another browser, signed in on its own, go on.
+- **What you were typing** is there again after a sign-in that ran out: a task you hadn't started,
+  and changes to a skill you hadn't saved. However late you come back to the page, sign in on it as
+  the same person. Your identity provider's page takes the place of Salsa's in the tab, so from your
+  press of the button until you are back the browser keeps your words for that tab, for at most 30
+  minutes. On a computer you share, know that someone at that tab could dig them out until then.
+  The values you typed for a skill's inputs are never kept that way, as any may be a secret: fill
+  them in again. A password written into the task's own words is kept like any other word, so don't
+  write one there. A sign-out, in any tab, ends all of it, and nobody else who signs in finds it. A
+  reply to a run, the steps of **Teach a skill** and an administrator's forms aren't kept.
 - **Third-party notices**, in the same menu, opens the copyright notices and licences of the
   open-source software Salsa is built from, as text, in a new tab.
 
@@ -67,7 +76,7 @@ connection and Invite a person). Type a few letters, move with the arrow keys, a
 open the one marked; Escape closes it. In a session that has the keyboard, Ctrl+K is the
 computer's: use **Search**, or the escape chord first.
 
-![Home: What should an agent do?, Needs you, and the targets web-1 (SSH) and desk-1 (VNC), each with its host, under the search field](images/user-home.png)
+![Home: What should an agent do?, a line that says nothing needs you now, and the targets web-1 (SSH) and desk-1 (VNC), each with its host, under the search field](images/user-home.png)
 
 "You have no targets yet" means no role of yours has a target: an administrator gives you targets
 through your roles. (An administrator's own home offers **Add a connection** there.)
@@ -75,15 +84,27 @@ through your roles. (An administrator's own home offers **Add a connection** the
 Above the targets, home gives an agent a task and shows what it is doing (see [Directing an
 agent](#directing-an-agent) for what a run is):
 
+- **Needs you** comes first while something waits for you: the first few runs that do, each the row
+  the Runs page has, answered right there: **Confirm** or **Decline** a held action, type a reply,
+  **Watch** a desktop to take over (see [Many runs at once](#many-runs-at-once-runs)). While you
+  write a task below, nothing new pushes the box down; the navigation counts it at once.
+  On a phone, whose navigation is in its menu, the bar at the top of every page says what waits
+  (**2 runs need you**): press it to get here.
 - **What should an agent do?** starts a run as **New task** on the Runs page does: choose the
-  target (and the provider, if you may use several), type the task, and press **Start**. Each
+  target (your only one is chosen already) and the provider, if you may use several, type the task,
+  and press **Start**. Each
   target's **Give a task** chooses it there and puts you in the task. Without an LLM provider it
-  says who sets one up.
-- **Needs you** lists the first few things that wait for you, newest first: a confirmation, with
-  **Confirm** and **Decline** right there (and the task of the run it holds), or a run that waits
-  for your reply or holds its desktop for you, with the one button that answers it. **Running
-  now** links to each run at work and to each session you have open. **See all runs** and **See
-  the Inbox** go to the rest.
+  says who sets one up. What you typed and didn't start stays while the page is open, here and under
+  **New task**, until a run starts from it. If the server can't start it once you have gone on to
+  something else, a notice says so on the page you are on: **Back to the task** takes you to it.
+  When no answer came at all (the connection broke), the task may have started or not: press
+  **Start** again, and it is the same task, never a second one. If you change its words first, that
+  is another task, and a notice says that the earlier one may be running too, with the way to Runs.
+- **Running now** links to each run at work and to each session you have open.
+- **Done** names the last day's runs that say they are done (the newest eight), with the first lines
+  of what the agent says, more of them on a phone, where a line is short. Read them to the end: an
+  agent often says last what went otherwise. Each links to what came of it. **See all runs** and
+  **See the Inbox** go to the rest.
 
 Once you have opened targets, **Recent**, below the search and above the list, shows the ones you
 opened last, newest first (up to six). The server keeps them, so they are there in another browser
@@ -110,7 +131,10 @@ session's buttons; the session has the rest of the window. Each tab shows the se
 (terminal or desktop) and a dot for its state: hollow while it connects, green when open, amber
 while it reconnects, grey once closed, red if it failed. The **×** on a tab closes it, as does
 the Delete key on a focused tab. While a session connects, its screen shows its name; when it
-ends, its screen says so, with **Reopen**.
+ends, its screen says so, with **Reopen**. Windows gives an account one desktop at a time: when an
+agent of yours signs in to a computer with the account your tab uses, your tab ends and offers
+**Watch the agent** too, where you can take over. **Reopen** takes the desktop from the agent, which
+then waits until you hand it back.
 
 The buttons at the bar's end:
 
@@ -187,7 +211,8 @@ with its controls in one bar under the screen:
 **Play** and **Pause**; the position, which you drag or move with the arrow keys, Home and End,
 with the time beside it; **Speed** (up to 16×); and **Download**, which saves a terminal's
 recording as an asciicast file. A desktop's recording plays its screen. An agent's recording
-lists the agent's calls beside it, and clicking one goes to its moment.
+lists the agent's calls beside it, and clicking one goes to its moment. An agent's commands on a
+server open all at once, at the recording's end; **Play** starts from the first.
 
 ## Preferences
 
@@ -217,11 +242,15 @@ browser.
 
 Under **Notifications**, **Turn on in this browser** asks the browser to let Salsa notify you
 (allow it), and from then on your runs' news shows as the browser's notifications, with Salsa's tab
-closed too, as long as the browser runs. Clicking one opens what it is about: the confirmation, or
-the run beside its target. A notification says the run's task (its first line), its target and
-what it needs; never the action it holds, the agent's words or a screenshot. Turn it on in each
+closed too, as long as the browser runs. Clicking one opens what it is about: the confirmation, the
+run beside its target, or, once the run ended, what came of it. A notification says the run's task
+(its first line), its target and
+what it needs, or that it ended (unfinished, when it failed or its last change did, or when nobody confirmed that
+in time); never the action it holds, the agent's words or a screenshot. Turn it on in each
 browser you want notified; **Turn off in this browser** stops them there, and so does signing out
-in it (turn them on again after you sign in). A browser that blocks
+in it (turn them on again after you sign in). An agent that asks again
+for the same thing after nobody came doesn't notify you again: its last notification says that
+nobody came, once its run ends. A browser that blocks
 Salsa's notifications says so: allow them in its settings for this site, then turn them on again.
 The server sends them through your browser's push service (Google's for Chrome, Mozilla's for
 Firefox, Apple's for Safari), which only your browser can read.
@@ -232,10 +261,22 @@ When your administrator has set up Salsa's Teams bot, **Microsoft Teams** in Pre
 Teams account: press **Link Microsoft Teams**, and send what it shows (`link` and a code of eight
 letters and digits) to Salsa's bot in your chat with it in Teams, within ten minutes. Preferences
 says **Linked to Microsoft Teams** once the bot has it. From then on your runs' news (the kinds
-under **Notify me when**) reaches that chat too, each with **Open in Salsa**; a confirmation's card
-says what the agent wants to do, and **Confirm** or **Decline** there decides it, as the Inbox's
-buttons do. A run's message to someone (below) waits for your confirmation the same way. **Unlink
-Microsoft Teams** stops all of it.
+under **Notify me when**) reaches that chat too, each with **Open in Salsa**:
+
+- **A confirmation** says what the agent wants to do, and **Confirm** or **Decline** there decides
+  it, as the Inbox's buttons do.
+- **An agent that waits for your reply** says its question. Write the answer in the card and press
+  **Send reply**. When only that one run waits, you can also just write it to the bot. A card
+  answers the question it shows: once that is answered (in Salsa, say), a reply from it isn't sent,
+  and the bot says so.
+- **An agent that asks for a person** says why, and **a run that is done** says its result.
+- **Stop run**, while the run goes on, stops it at once.
+
+To see the target's screen, press **Open in Salsa**: no picture of it goes to a chat. Your
+administrator may keep the agent's words out of the chat: the messages then say so, and you read
+the question or the action in Salsa. A run's
+message to someone (below) waits for your confirmation the same way. **Unlink Microsoft Teams**
+stops all of it.
 
 ### Slack and Discord
 
@@ -244,7 +285,8 @@ When your administrator has set up Salsa's bot in Slack or Discord, Preferences 
 send what it shows (`link` and the code) to Salsa's app in its Messages tab. In Discord, press
 **Link Discord** and run what it shows (`/link` and the code) in your direct messages with Salsa's
 bot. From then on your runs' news reaches those direct messages too, and **Confirm** or
-**Decline** there decides a confirmation. Each chat you link gets the news; **Unlink** in its
+**Decline** there decides a confirmation. The messages say and do what the Teams cards do (above);
+Discord's **Reply** button opens a box for your answer, as its bots hear no plain messages. Each chat you link gets the news; **Unlink** in its
 section stops it there.
 
 ## Directing an agent
@@ -280,8 +322,9 @@ line). It shows on your side of the conversation at once, and the agent reads it
 
 When the agent needs something from you, it asks in words and waits: the panel's head says
 **Waiting for you**, the box becomes **Your reply to the agent**, and **Inbox** and **Runs** list the
-run as waiting for you, with **Reply**, which opens this panel with the cursor in the reply box
-(not in the session beside it). Type your answer and press Enter, and it goes on with it. So you can start a task with a sentence and let the agent ask for the rest.
+run as waiting for you, with what it said and a field for your reply, so you can answer from there
+too; **Steps** there opens this panel with the cursor in the reply box (not in the session beside
+it). Type your answer and press Enter, and it goes on with it. So you can start a task with a sentence and let the agent ask for the rest.
 
 ### A task that waits
 
@@ -323,22 +366,37 @@ you scroll back through the steps:
 ![An agent on desk-1: its task, and the action it wants to take, waiting for Confirm or Decline](images/user-agent.png)
 
 **Confirm** lets that one action run. **Decline** refuses it, and the agent is told. A
-confirmation that waits too long expires.
+confirmation that waits too long expires, after 5 minutes unless an admin chose another time: the
+action isn't done, and can't be confirmed any more. The run waits where it is, and spends nothing.
+Its row under **Need you** says what waits, since when, and how long the run still waits (a day,
+unless an admin chose another time). **Ask again** has the action held anew, as things are now, and
+you confirm it as any other; when the desktop's screen has changed or its session has closed, the
+agent looks at it first and may propose something else. **Decline** refuses it, and the agent goes
+on. If you write to the run instead, the agent hears your words, and that nobody confirmed the
+action: neither a no nor a yes. When nobody comes at all the run ends, and says what wasn't done.
+
+Wherever you can confirm an action, you can read all of it first: the whole command or message, what
+it runs with, and what it types or writes into a file. A long one in **Runs** and on home shows its
+first lines, says **Cut here.**, and shows the rest at a press. Where the whole isn't there (a long
+message in a chat, or the panel when it can't read the rest), there is no **Confirm**: open it in
+Salsa. What a file gets and an environment's values may be secrets: only who decides sees them, and
+the run's steps leave them out. What would show as nothing is written out: `[U+202e]` for a character that turns or hides text, `[40 line breaks]` for a
+gap that would push the last line out of sight, `[3 blank]` for spaces at a line's end.
 
 Some actions wait for another person: an **approver**, whom your administrator names, confirms
 them, so that a risky act has two people behind it. Yours says **Waits for an approver** and has no
-buttons: your agent goes on once an approver confirms it. If you are an approver, other people's
-agents' actions wait in your Inbox too, each saying whose agent asks, and you are told of them as
-of your own; never your own agents'.
+buttons: your agent goes on once an approver confirms it, and a run's steps name who confirmed or
+declined it. If you are an approver, other people's agents' actions wait in your Inbox too, each
+saying whose agent asks, and you are told of them as of your own; never your own agents'.
 
 The **Inbox**, in the navigation, counts what waits for you wherever you are in the app. It lists
 each confirmation as a card: what the agent wants to do, in plain words and in detail, on which
-target, for which run and task, since when, a desktop action's screen with a mark where it acts,
+target, for which run and task, since when, a desktop action's screen with a mark where it acts (a press on it opens it at its full size),
 and the agent's reason, in its own words; with **Confirm** and **Decline** in place, and **Open
 the session** to see it first. Deciding one puts the keyboard on the next. Then the runs whose
-agent waits for your reply (**Waiting for your reply**, each with **Reply**), and your agents'
-open sessions. With nothing to confirm, it points you to **Runs** and **Recordings** for what
-ran. An
+agent waits for your reply, and those that wait for a change, each the row **Runs** has (below), and
+your agents' open sessions. With nothing to confirm, it points you to **Runs** and **Recordings** for what
+ran, and with no session of your agents open, an admin to **Live sessions**, which has everyone's. An
 agent you connected yourself (below) asks there, or sends you a link to its confirmation.
 
 ### Watching, taking over and handing back
@@ -368,13 +426,24 @@ While an agent works on a desktop, the panel's head has an icon for each of thes
   drag or scroll its pointer glides to the spot, which is marked, and the action goes about half a
   second later. It holds while any tab that watches the session has it on, and ends when you turn
   it off or close the tab. The agent isn't refused anything; it only takes longer.
-- **Hand back** (in that tab, or in the panel) gives it back: the bar says "The agent is in
-  control.", and the agent looks at the screen again and goes on. Each change is one of the run's
-  steps.
+- **Hand back** (in that tab, in the panel, or on the run's row in **Runs**) gives it back: the bar
+  says "The agent is in control.", and the agent looks at the screen again and goes on. It hears how
+  many keys and clicks you used, not which. To say more, write it in **Tell the agent** beside
+  **Hand back** ("I signed in as alice; use the second account"): it reads that as it goes on. When
+  it asked for you and you hand back without taking over, it hears that you may have done it another
+  way or decided not to, and looks for itself: say which there, since it can't see what you did
+  elsewhere. Nor does it see what a terminal showed while you signed in or gave a code there: tell it
+  what came of it. Each change is one of the run's steps. If you reload the page while you have the
+  session, you still have it.
+
+The bar also shows the run's last step, with **Steps** (its agent panel) and **Stop**. When the run
+waits for your confirmation or your reply, the bar has it too, over the screen it is about: answer
+there. While another run needs you, **Next** at the top of the page opens it, and the one after that
+from there, so you can go through them without going back to the list.
 
 When the run ends, its session ends with it, and a tab you watch it in says how the run ended
-("Done: the agent finished its task on dev-vnc.", or that it failed or was stopped), then what the
-agent said it did, or why it ended. **See its steps** opens the run in its target's agent panel.
+("The agent's run on dev-vnc has ended.", or that it ended unfinished, failed or was stopped), then what the
+agent said it did, or why it ended. **See its steps** opens the run's steps beside its recording.
 There is no **Reopen** there, since the agent's session is gone. A session of your own that ends
 still offers **Reopen**.
 
@@ -382,9 +451,11 @@ An agent can also ask for you, for a CAPTCHA, a second factor or a sign-in: its 
 you", and the bar says what it asks. Take over, do it, and hand back.
 
 On an SSH target, an agent that needs you (a `sudo` password, a second factor, a decision only you
-can make) opens a terminal on the host for you, and the panel says what it asks. **Take over**
-opens that terminal in a tab of its own: type there (the agent's own commands don't run in it),
-then **Hand back**, and the agent reads the terminal's screen and goes on. If you end its shell
+can make) opens a terminal on the host for you, and the panel says what it asks; when a program it runs
+in a terminal of its own is what asks (an `ssh` that wants a passphrase), you get that terminal. **Take over**
+opens it in a tab of its own: type there, then **Hand back**, and the agent reads the terminal's
+screen and goes on. After a sign-in or a second factor it isn't shown what the terminal said while you had it,
+since that may hold what you typed: if it needs something from there, tell it in words. If you end its shell
 (`exit`), its tab ends; hand back from the panel, and the agent's next request opens a new
 terminal. If nobody comes before
 its request runs out, the agent acts again without you.
@@ -396,23 +467,43 @@ run waiting for you to confirm an action, one waiting for your reply, one whose 
 one whose desktop you hold: the agent waits for you to hand it back), then **At work**, then
 **Ended** (a run that used its token budget is ended: it says so there). Its badge counts the runs
 that need you, and the browser tab's title starts with how many things wait for you, so it shows
-from another tab. Ended shows the newest ten, with a button under them (**Show 20 older runs**)
-that shows the rest; its heading counts them all. Salsa keeps every run you started: past the newest
-50 that ended, the heading says **50+**, and once those are shown **Show older runs** reads the next
+from another tab. Ended shows the last ten to end, the latest first, with a button under them (**Show 20 older runs**)
+that shows the rest; its heading counts them all. Salsa keeps every run you started: past the last
+50 to end, the heading says **50+**, and once those are shown **Show older runs** reads the next
 page, and the next, back to your first. On a cluster, the page lists your runs whichever server
 drives each, and follows each, stops it and sends it your reply from whichever server the page is on.
 
-Each run is a row: its state in a word (**Needs you**, **Working**, **Done**…), its task on one
+Each run is a row: its state in a word (**Needs you** and what for,
+**Working**, **Done**, **Unfinished**…; Done is what its agent says, which Salsa doesn't check), its task on one
 line (the whole of it when you point at it), its targets with their kinds, its provider, its last
-step in a few words, and how long it has run, or waited for you. A run that needs you says what it
-needs: for a confirmation, what is held, in plain words and in detail. Each offers:
+step in a few words, and how long it has run, or waited for you, or since it ended. A run that
+needs you says what it needs: for a confirmation, what is held, in plain words and in detail, and
+how soon it expires, or that nobody answered in time, with **Ask again**; for a reply, what the agent said, with **Your reply** under it: type it and
+press Enter, and the agent goes on while you stay on the list. A run whose agent says it is done though
+its last change failed (a command that ended with an error, say) is **Unfinished**, here, on the home page and
+in its panel, and names that change: a link to
+that moment in its recording (a row you just answered says so at once, and has the link once you
+leave the list). So is one whose last change nobody confirmed in time, and the row says that it wasn't done.
+A step that failed on the way isn't named once a later change worked,
+nor is a command that only looked. One at work that has taken no step for two minutes (since your
+answer, when it waited for one) says for how long, here and on the home page: its command may hang. So does one that has taken the same step
+five times or more and got the very same screen or output each time. When runs failed, used their budget
+or were killed in the last day, a line above the lists counts them and links to the last. Each run
+offers:
 
 - **Confirm** or **Decline** a waiting confirmation in place, or **Details**: its own page, with
   the screen it was held on.
 - **Watch** a desktop's run: its session opens in a tab of its own, watching, with **Pause**,
   **Take over** and **Hand back**.
-- **Steps** opens its target with the agent panel beside it and the keyboard on its steps
-  (**Reply**, when the agent waits for your reply, puts it in the reply box).
+- **Hand back** a session that is paused or that you hold.
+- **Steps** opens its target with the agent panel beside it and the keyboard on its steps (in the
+  reply box, when the agent waits for your reply). Once the run ended, it opens what came of it: what
+  you asked, all the agent says it did (or why it ended, when it isn't done), and each form it sent, with what it typed and the screen it
+  got back (on a host, each command that may have changed something, with its output). Look at those
+  before you take the agent's word: they may show what it leaves out. Click a screen to see it whole.
+  Salsa judges from the clicks and keys what was sent, so a change made by clicks alone may be
+  missing there, all but the last. Under them are the steps (what was confirmed or declined and by
+  whom, and how it ended) beside the run's recording, at its end. Each step has its time: click it, and the recording shows that moment.
 - **Stop** ends it at once.
 
 While your pointer is on the lists or your keyboard is in them, nothing moves under you: a run

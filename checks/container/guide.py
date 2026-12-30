@@ -14,7 +14,8 @@
   directory, gives the container the image's seccomp profile (--security-opt SECCOMP), which
   the commands write first (WRITE_PROFILE), and hardens it (HARDENED: a read-only root, every
   capability dropped, no new privileges), as each compose file's Salsa service does; one that runs
-  a CLI command (`--rm`, no `serve`) runs `salsa`. None is privileged, adds a capability or goes
+  a CLI command (`--rm`, no `serve`) runs `salsa`, of that image or of the older one that a `docker
+  tag` before it named NAME:before. None is privileged, adds a capability or goes
   unconfined.
 - The README's quick start holds the same of its commands, which are the guide's "For yourself"
   commands, as written.
@@ -22,6 +23,8 @@
   README's quick start's, as written, the first of them the README's first; its links are
   absolute (Docker Hub has no repository to resolve a relative one against); and it is within
   Docker Hub's 25,000 characters.
+- Each block that moves the image Compose runs (`docker compose pull`, or the older image given its
+  name back) writes that image's profile after it (WRITE_PROFILE).
 - "Several containers as one instance" names tools/container/cluster/compose.yaml, whose nodes take
   the profile its commands write, and its fourth node is that file's node-3 with its number
   changed.
@@ -92,8 +95,24 @@ WRITE_PROFILE = f"docker run --rm {NAME} seccomp-profile > salsa-seccomp.json"
 PODMAN_NAME = f"docker.io/{NAME}"
 # Each runtime's run command, and the image's name as it gives it.
 RUNTIMES = {"docker run ": NAME, "podman run ": PODMAN_NAME}
+# The tag "Updating" gives the older image before the pull, for a one-off run of it in "Going back".
+BEFORE = "before"
 # What keeps a rootless container, which runs under its user's systemd, up past their logout.
 LINGER = 'sudo loginctl enable-linger "$USER"'
+
+
+def profiles(text: str) -> list[str]:
+    """Each block of the guide's that moves the image Compose runs (a pull, or the older image given
+    its name back) writes that image's seccomp profile after it, as `docker run`'s update does."""
+    errors, moves = [], 0
+    for block in sh_blocks(text):
+        lines = [line.strip() for line in block.splitlines()]
+        for i, line in enumerate(lines):
+            if line.startswith("docker compose pull") or line == f"docker tag {NAME}:before {NAME}:latest":
+                moves += 1
+                if WRITE_PROFILE not in lines[i + 1 :]:
+                    errors.append(f"the guide's `{line}` isn't followed by {WRITE_PROFILE}")
+    return errors if moves else ["the guide moves Compose to no other image"]
 
 
 def section(text: str, heading: str) -> str:
@@ -118,8 +137,11 @@ def runs(blocks: list[str], where: str) -> tuple[list[str], int]:
         if looser in "".join(blocks):
             errors.append(f"{where}: a command has {looser}")
     served = 0
+    tagged = set()
     for block in blocks:
         for line in block.replace("\\\n", " ").splitlines():
+            if line.startswith("docker tag "):
+                tagged.add(line)
             run = next((r for r in RUNTIMES if line.startswith(r)), None)
             if run is None:
                 continue
@@ -128,7 +150,10 @@ def runs(blocks: list[str], where: str) -> tuple[list[str], int]:
             # A run of one CLI command (`docker run --rm … NAME node file …`) serves nothing:
             # it takes the image's user and the volume or directory it writes, and no port.
             if "--rm" in words and "serve" not in words:
-                cli = words[words.index(name, 2) :] if name in words[2:] else []
+                image = next((w for w in words[2:] if w in (name, f"{name}:{BEFORE}")), None)
+                cli = words[words.index(image, 2) :] if image else []
+                if image not in (None, name) and f"docker tag {name} {name}:{BEFORE}" not in tagged:
+                    errors.append(f"{where}: no command before it makes {name}:{BEFORE}: {line}")
                 if len(cli) < 2:
                     errors.append(
                         f"{where}: a one-off {run}that runs no salsa command of {name}: {line}"
@@ -454,6 +479,7 @@ def main() -> None:
         if looser in COMPOSE.read_text():
             errors.append(f"{COMPOSE.relative_to(ROOT)} has {looser}")
     errors += compose_settings(COMPOSE) + compose_settings(CLUSTER)
+    errors += profiles(text)
     service = re.search(
         r"^  salsa:\n(?:    .*\n|\s*\n)+", COMPOSE.read_text(), re.MULTILINE
     )

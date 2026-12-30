@@ -29,6 +29,13 @@ import { parseArgs } from 'node:util';
 
 export type EmbedHostName = 'plain' | 'react' | 'iframe';
 
+/** The guide's smallest page (web/examples/minimal), a Node server that offers dev-ssh alone: the
+ * e2e suite's, not `just dev-embed`'s. */
+export const MINIMAL = 'minimal';
+
+/** The plain example whose user may take its runs' desktops over (`--take-over`): the e2e suite's. */
+export const TAKE_OVER = 'take_over';
+
 /** Each host's port: each is another origin, which `[embed] origins` lists. */
 export type EmbedPorts = Record<EmbedHostName, number>;
 
@@ -46,9 +53,10 @@ export function embedUrl(port: number): string {
   return `http://localhost:${port}/`;
 }
 
-/** The `[embed]` table that lets the three hosts embed Salsa, as `principals`. */
-export function embedToml(ports: EmbedPorts, principals: readonly string[] = ['dev']): string {
-  const origins = EMBED_HOSTS.map((h) => JSON.stringify(`http://localhost:${ports[h.name]}`));
+/** The `[embed]` table that lets the three hosts, and any on `more` ports, embed Salsa, as
+ * `principals`. */
+export function embedToml(ports: EmbedPorts, principals: readonly string[] = ['dev'], more: readonly number[] = []): string {
+  const origins = [...EMBED_HOSTS.map((h) => ports[h.name]), ...more].map((port) => JSON.stringify(`http://localhost:${port}`));
   return `[embed]\norigins = [${origins.join(', ')}]\nprincipals = ${JSON.stringify(principals)}\n`;
 }
 
@@ -71,7 +79,7 @@ export function buildReactExample(webDir: string, env: NodeJS.ProcessEnv): void 
 /** A host being started: its process at once (to stop it, whatever happens next), and `ready`,
  * which resolves with its URL once it has printed its first line. */
 export interface EmbedHost {
-  name: EmbedHostName;
+  name: EmbedHostName | typeof MINIMAL | typeof TAKE_OVER;
   child: ChildProcess;
   log: string;
   ready: Promise<string>;
@@ -82,26 +90,34 @@ export interface EmbedHost {
  * this process's stderr. */
 export function spawnEmbedHost(
   webDir: string,
-  name: EmbedHostName,
+  name: EmbedHostName | typeof MINIMAL | typeof TAKE_OVER,
   opts: { port: number; agentFile: string; targets: readonly string[]; log: string; env: NodeJS.ProcessEnv },
 ): EmbedHost {
-  const host = EMBED_HOSTS.find((h) => h.name === name)!;
+  const known = name === TAKE_OVER ? { args: ['plain/serve.py', '--take-over'], line: 'plain' } : EMBED_HOSTS.find((h) => h.name === name);
+  const line = known?.line ?? name;
   const examples = path.join(webDir, 'examples');
-  const args = host.args.map((a) => (a.includes('/') ? path.join(examples, a) : a));
+  const args = (known?.args ?? []).map((a) => (a.includes('/') ? path.join(examples, a) : a));
   const targets = opts.targets.flatMap((t) => ['--target', t]);
   const out = openSync(opts.log, 'a');
   const start = readFileSync(opts.log, 'utf8').length;
-  const child = spawn('python3', ['-I', ...args, '--agent-file', opts.agentFile, ...targets, '--port', String(opts.port)], {
-    stdio: ['ignore', out, 'inherit'],
-    env: opts.env,
-  });
+  const child =
+    name === MINIMAL
+      ? spawn('node', [path.join(examples, 'minimal/server.ts')], {
+          cwd: webDir,
+          stdio: ['ignore', out, 'inherit'],
+          env: { ...opts.env, SALSA_AGENT_FILE: opts.agentFile, PORT: String(opts.port) },
+        })
+      : spawn('python3', ['-I', ...args, '--agent-file', opts.agentFile, ...targets, '--port', String(opts.port)], {
+          stdio: ['ignore', out, 'inherit'],
+          env: opts.env,
+        });
   closeSync(out);
   // A host that can't be started (no python3) is an 'error' event, which would end this process
   // with its hosts left running: `ready` rejects instead.
   let failed: Error | undefined;
   child.once('error', (e) => (failed = e));
   const url = embedUrl(opts.port);
-  const want = `${host.line}: ${url}`;
+  const want = `${line}: ${url}`;
   const ready = (async () => {
     const deadline = Date.now() + 15_000;
     // Its first line since it started (the log may hold an earlier run's).

@@ -15,14 +15,14 @@
 import type { LiveSession, LiveSessionListQuery } from '@salsa/api';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, notFound, signedOut } from '../api.ts';
+import { api, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
 import { Field } from '../ds/field.tsx';
 import { useFocusKept } from '../ds/focus-kept.ts';
 import { Icon } from '../ds/icon.tsx';
-import { type Shapes, bot, monitor, squareTerminal } from '../ds/icons.ts';
+import { type Path, bot, monitor, squareTerminal } from '../ds/icons.ts';
 import { RadioGroup } from '../ds/radio-group.tsx';
 import { Select } from '../ds/select.tsx';
 import { Table } from '../ds/table.tsx';
@@ -111,7 +111,7 @@ function kindText(s: LiveSession): string {
 }
 
 /** A session's kind as an icon: an agent's, a desktop or a terminal. */
-function kindIcon(s: LiveSession): Shapes {
+function kindIcon(s: LiveSession): Path {
   if (s.handle !== null) return bot;
   return s.kind === 'desktop' ? monitor : squareTerminal;
 }
@@ -154,7 +154,7 @@ function People({ s }: { readonly s: LiveSession }) {
 }
 
 export function LiveSessions() {
-  const { user, signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const admin = user.state === 'ready' && user.me.admin;
   // Admin roles: only an admin watches another's session. A sysadmin who is an auditor too reads
   // this list and ends a session, and the server refuses their watch.
@@ -212,8 +212,7 @@ export function LiveSessions() {
       },
       (e: unknown) => {
         if (!alive.current || seq !== asked.current) return;
-        if (signedOut(e)) onSignedOut();
-        else setList({ state: 'error', message: messageOf(e) });
+        setList({ state: 'error', message: messageOf(e) });
       },
     );
   };
@@ -456,8 +455,7 @@ export function LiveSessions() {
           api.adminLiveSessionEnd(s.id).then(
             () => ended(s, t('live.ended', { who: s.who, target: s.target })),
             (e: unknown) => {
-              if (signedOut(e)) onSignedOut();
-              else if (notFound(e)) ended(s, t('live.gone'));
+              if (notFound(e)) ended(s, t('live.gone'));
               else fail(messageOf(e));
             },
           )

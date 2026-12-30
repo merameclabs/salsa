@@ -14,18 +14,27 @@ use salsa_adapter::script::{self, Control};
 use salsa_ipc::{JobSignal, JobStatus, JobView, RunJob, TtySize};
 
 thread_local! {
-    /// The shell `spawn` runs scripts under: `/bin/sh`, or dash in `scripts_run_under_dash`.
+    /// The shell `spawn` runs scripts under, and a job's wrapper with them: `/bin/sh`, or dash in
+    /// `scripts_run_under_dash`.
     static SH: RefCell<PathBuf> = RefCell::new(PathBuf::from("/bin/sh"));
 }
 
 /// Starts `script` under `SH -s` in a clean environment, with SIGINT and SIGQUIT at their
 /// defaults (as sshd starts a session), and closes its stdin after the script.
 fn spawn(home: &Path, script: &str) -> Child {
+    spawn_with(home, script, &std::env::var("PATH").unwrap())
+}
+
+/// [`spawn`], with `path` as the script's `PATH`.
+fn spawn_with(home: &Path, script: &str, path: &str) -> Child {
+    let sh = SH.with_borrow(Clone::clone);
+    let wrapper = r#"/bin/sh "$D/run""#;
+    let script = script.replace(wrapper, &wrapper.replace("/bin/sh", &sh.to_string_lossy()));
     let mut child = Command::new("env")
         .args(["-i", "--default-signal=INT,QUIT"])
         .arg(format!("HOME={}", home.display()))
-        .arg(format!("PATH={}", std::env::var("PATH").unwrap()))
-        .arg(SH.with_borrow(Clone::clone))
+        .arg(format!("PATH={path}"))
+        .arg(sh)
         .arg("-s")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -337,11 +346,12 @@ fn tty_resize_script_resizes_the_job_s_terminal() {
 }
 
 /// A job's timeout: the watchdog in its wrapper sends its process group TERM, and the job ends
-/// timed out. A watchdog that never fires lets the job run its 8 s.
+/// timed out. A watchdog that never fires lets the job run its 8 s. Its output is what the command
+/// wrote, on stdout and stderr: not the wrapper's word that a signal ended it.
 #[test]
 fn job_script_times_out() {
     let home = tempfile::tempdir().unwrap();
-    let mut slow = job("sleep 8");
+    let mut slow = job("echo a; echo b >&2; exec sleep 8");
     slow.timeout_ms = Some(1000);
     let t0 = Instant::now();
     let (_, controls) = run(home.path(), &script::launch(ID, &slow, 86_400, None));
@@ -351,6 +361,8 @@ fn job_script_times_out() {
         (JobStatus::Exited, Some(143), true)
     );
     assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    let out = std::fs::read_to_string(spool(home.path(), ID).join("out")).unwrap();
+    assert_eq!(out, "a\nb\n");
 }
 
 /// The processes whose process group is `pgid`.
@@ -459,6 +471,79 @@ fn job_script_starts_with_default_signals() {
             .contains("after")
     );
     assert!(group(pid).is_empty(), "the job's processes are gone");
+}
+
+/// The cleanup every job's start runs looks at each finished job the target keeps, which may be
+/// thousands: it does so without starting a process for each. Here the only programs are `date`
+/// and `rm`, which it runs once, and once for a job it removes.
+#[test]
+fn job_spool_cleanup_starts_no_process_for_a_kept_job() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let ran = bin.path().join("ran");
+    for tool in ["date", "rm"] {
+        let real = salsa_devkit::testenv::which(tool).unwrap();
+        let file = bin.path().join(tool);
+        let text = format!(
+            "#!/bin/sh\necho {tool} >>'{}'\nexec '{}' \"$@\"\n",
+            ran.display(),
+            real.display()
+        );
+        std::fs::write(&file, text).unwrap();
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let make = |n: u32, name: &str, at: u64| {
+        let dir = spool(home.path(), &format!("j-{n:024x}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), format!("{at}\n")).unwrap();
+        dir
+    };
+    for n in 0..200 {
+        let dir = make(n, "ended", now);
+        std::fs::write(dir.join("exit"), "0\n").unwrap();
+    }
+    let old = make(1000, "ended", now - 100);
+    std::fs::write(old.join("exit"), "0\n").unwrap();
+    // Lost or running, started within the TTL: kept, whichever it is.
+    let new = make(1001, "started", now);
+
+    let path = bin.path().to_str().unwrap();
+    let out = spawn_with(home.path(), &script::cleanup(10), path)
+        .wait_with_output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "date\nrm\n");
+    assert!(!old.exists() && new.exists());
+    let kept = std::fs::read_dir(old.parent().unwrap()).unwrap().count();
+    // The 201 kept, and `cleaned`.
+    assert_eq!(kept, 202);
+
+    // Again within the TTL (a minute, for a longer one): it looks at no job.
+    let late = make(1002, "ended", now - 100);
+    std::fs::write(late.join("exit"), "0\n").unwrap();
+    let again = || {
+        let out = spawn_with(home.path(), &script::cleanup(10), path)
+            .wait_with_output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    };
+    let cleaned = old.with_file_name("cleaned");
+    again();
+    assert!(late.exists());
+    // After it, and when the clock was set back since: it does.
+    for at in [now - 10, now + 1000] {
+        std::fs::create_dir_all(&late).unwrap();
+        std::fs::write(late.join("ended"), format!("{}\n", now - 100)).unwrap();
+        std::fs::write(late.join("exit"), "0\n").unwrap();
+        std::fs::write(&cleaned, format!("{at}\n")).unwrap();
+        again();
+        assert!(!late.exists(), "last cleaned at {at}, now {now}");
+    }
 }
 
 #[test]
@@ -1020,6 +1105,7 @@ fn scripts_run_under_dash() {
     job_script_starts_with_default_signals();
     job_script_times_out();
     job_spool_cleanup_rules();
+    job_spool_cleanup_starts_no_process_for_a_kept_job();
     write_and_read_scripts();
     sudo_script_builds_the_command_line();
     kill_script_stops_process_groups();

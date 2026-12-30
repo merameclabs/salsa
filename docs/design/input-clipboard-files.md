@@ -7,7 +7,11 @@ Part of Salsa's design (`../PLAN.md` §6).
 ### RDP
 
 The layout is fixed at connect time: `keyboardLayout` plus the type and subtype (JIS keyboards
-are type 7). A reconnect keeps the original layout.
+are type 7). A reconnect keeps the original layout:
+Windows keeps, for a desktop's whole life, that of the connection that signed it in. The adapter
+tells the edge the desktop's logon id (the auto-reconnect cookie's) and the layout it asked for
+(`FromAdapter::Desk`); the store keeps the pair for each target (`rdp_desks`), so an agent that
+reaches a desktop still signed in places its shortcuts on that desktop's own layout.
 
 Two modes:
 1. **Physical.** Scancodes from `KeyboardEvent.code`. This is the default when the layout is

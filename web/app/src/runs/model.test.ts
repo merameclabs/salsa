@@ -4,12 +4,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { AgentSession, Approval, Run } from '@salsa/api';
+import type { AgentSession, Run } from '@salsa/api';
 
 import { t } from '../messages/index.ts';
 import { agentOf, appTitle, inboxCount, ownJoined, pendingCount, runsWords, sessionSays, waitingCount, waitingWords } from '../confirms/waiting.ts';
-import { arrived, blockedCount, endedWords, keptSummary, lists, needKey, needOf, needingCount, neededKey, needsOf, openOf, replies, type Row, sessionOf, sleeping, unfinishedOf, waitedFrom } from './model.ts';
-import { sessionsOf, watchOf } from './sessions.ts';
+import { blockedCount, doneOf, endedWords, keptSummary, lists, needKey, needOf, needingCount, openOf, replies, type Row, sessionOf, unfinishedOf, waitedFrom } from './model.ts';
+import { nextNeed, sessionsOf, watchOf } from './sessions.ts';
 
 const run = (id: string, more: Partial<Run> = {}): Run => ({
   id,
@@ -22,6 +22,7 @@ const run = (id: string, more: Partial<Run> = {}): Run => ({
   session: `sh-${id}`,
   sessions: [{ target: `desk-${id}`, kind: 'desktop', handle: `sh-${id}`, recording: `s-${id}` }],
   waiting: null,
+  lapsed: null,
   wait: null,
   tokens: 0,
   budget: 1000,
@@ -33,6 +34,7 @@ const run = (id: string, more: Partial<Run> = {}): Run => ({
   answer: null,
   summary: null,
   ended_reason: null,
+  failed_step: null,
   ...more,
   targets: more.targets ?? [more.target ?? `desk-${id}`],
 });
@@ -60,6 +62,11 @@ test('a run needs the person for a confirmation, a request, a pause or their hol
   assert.deepEqual(needOf(waits, []), { kind: 'confirm', approval: 'ap-1' });
   // A confirmation comes first, whatever its session says.
   assert.deepEqual(needOf(waits, [session('sh-a', { lease: { state: 'paused', epoch: 1 }, request })]), { kind: 'confirm', approval: 'ap-1' });
+  // Nobody answered in time: it still needs them, to ask again.
+  const lapsed = { approval: 'ap-1', text: 'rm x on desk', at: '2026-11-29T10:05:00Z', until: '2026-11-30T10:05:00Z' };
+  assert.deepEqual(needOf(run('l', { state: 'waiting', lapsed }), []), { kind: 'confirm', approval: 'ap-1' });
+  // The Inbox doesn't list it, so the title counts it as a run.
+  assert.equal(blockedCount([run('l', { state: 'waiting', lapsed })], []), 1);
   const going = run('b');
   assert.equal(needOf(going, []), null);
   assert.equal(needOf(going, [session('sh-b')]), null);
@@ -168,8 +175,8 @@ test("a terminal's run is watched by the terminal its runner opened for the pers
   assert.equal(needKey({ kind: 'paused' }, 'terminal'), 'runs.need.paused');
 });
 
-test('agent-tasks-long: a sleeping run needs no one and is at work; the Inbox lists it among those waiting for a change', () => {
-  const wait = { what: 'the file', check_every: 60, until: '2026-11-30T10:00:00Z', next_check: '2026-11-30T09:01:00Z', checks: 1, turn_waited_s: null };
+test('agent-tasks-long: a sleeping run needs no one and is at work', () => {
+  const wait = { what: 'the file', check_every: 60, until: '2026-11-30T10:00:00Z', next_check: '2026-11-30T09:01:00Z', checks: 1, turn_waited_s: null, region: null, last_check: null, failed_checks: 0, last_failure: null, failing_since: null };
   const asleep = run('a', { state: 'sleeping', wait, session: null });
   const going = run('b');
   assert.equal(needOf(asleep, []), null);
@@ -179,10 +186,6 @@ test('agent-tasks-long: a sleeping run needs no one and is at work; the Inbox li
     ['a', 'b'],
   );
   assert.equal(watchOf(asleep), null, 'nothing to watch while it waits');
-  assert.deepEqual(
-    sleeping([asleep, going]).map((r) => r.id),
-    ['a'],
-  );
   assert.equal(needingCount([asleep], []), 0);
   assert.equal(inboxCount({ confirms: 0, requests: 0, replies: replies([asleep]).length }), 0);
 });
@@ -222,22 +225,6 @@ test('a run over several targets lists each session, with its watch and its reco
   );
 });
 
-test("home's Needs you: the confirmations first, each with its run's task, then the runs that need the person otherwise, each once", () => {
-  const approval = (id: string) => ({ id, target: 'desk' }) as unknown as Approval;
-  const held = run('a', { state: 'waiting', waiting: 'ap-1', task: 'Click OK', since: '2026-11-29T09:00:00Z' });
-  // Its confirmation not read yet: the run is listed, with its Answer.
-  const unread = run('b', { state: 'waiting', waiting: 'ap-9' });
-  const asking = run('c', { state: 'asking' });
-  const going = run('d');
-  const done = run('e', { state: 'done', ended_at: '2026-11-29T10:05:00Z' });
-  const needs = needsOf({ items: [approval('ap-2'), approval('ap-1')], runs: [held, unread, asking, going, done], sessions: [] });
-  assert.deepEqual(
-    needs.map((n) => (n.kind === 'confirm' ? `${n.approval.id}:${n.task}:${n.since}` : n.row.run.id)),
-    ['ap-2:null:null', 'ap-1:Click OK:2026-11-29T09:00:00Z', 'b', 'c'],
-  );
-  assert.deepEqual(needsOf({ items: [], runs: [going, done], sessions: [] }), []);
-});
-
 test('since when a run has waited for the person: its `since` (which outlives a restart), else a request\'s own time', () => {
   const row = (r: Run): Row => ({ run: r, need: needOf(r, []), session: null, open: [] });
   // A reply and a confirmation: the run's `since`, the one time the Runs card, Needs you and the Inbox say.
@@ -251,22 +238,6 @@ test('since when a run has waited for the person: its `since` (which outlives a 
   // Paused, or at work: Salsa doesn't say since when.
   assert.equal(waitedFrom({ ...row(run('d')), need: { kind: 'paused' } }), null);
   assert.equal(waitedFrom(row(run('e'))), null);
-});
-
-test("home's Needs you: what arrived since an answer was given, by what names each item", () => {
-  const approval = (id: string) => ({ id, target: 'desk' }) as unknown as Approval;
-  const asking = run('c', { state: 'asking' });
-  const read = (items: string[], runs: Run[]) => needsOf({ items: items.map(approval), runs, sessions: [] });
-  const before = new Set(read(['ap-1', 'ap-2'], [asking]).map(neededKey));
-  assert.deepEqual([...before], ['confirm:ap-1', 'confirm:ap-2', 'run:c']);
-  // One answered and gone, another run done: nothing new.
-  assert.equal(arrived(before, read(['ap-2'], [])), false);
-  assert.equal(arrived(before, []), false);
-  // The run held by ap-1, read before the confirmations caught up with its answer: not new.
-  assert.equal(arrived(before, read([], [run('a', { state: 'waiting', waiting: 'ap-1' })])), false);
-  // A confirmation that came since, or a run that needs the person since.
-  assert.equal(arrived(before, read(['ap-2', 'ap-3'], [asking])), true);
-  assert.equal(arrived(before, read(['ap-2'], [run('d', { state: 'asking' })])), true);
 });
 
 test("a joined session of the person's own agent is named by its target and its run's task (ux-review)", () => {
@@ -348,6 +319,17 @@ test('a failed run says why, and whose it is to mend: its provider an admin’s;
     unfinishedOf(runs, now).map((r) => r.id),
     ['k', 'b', 'p'],
   );
+  // One that says it is done, its last change failed, is among them.
+  const step = { text: 'run make', at: '2026-11-29T10:00:00Z', target: 'desk-d', unanswered: false };
+  const done = (id: string, more: Partial<Run>) => run(id, { state: 'done', ended_at: new Date(now).toISOString(), ...more });
+  assert.deepEqual(
+    unfinishedOf([done('w', {}), done('d', { failed_step: step })], now).map((r) => r.id),
+    ['d'],
+  );
+  // An older server's, which has no `failed_step`, is done.
+  const { failed_step: _, ...older } = done('o', {});
+  assert.deepEqual(unfinishedOf([older as Run], now), []);
+  assert.deepEqual(doneOf([older as Run], now), [older]);
 });
 
 test('a row kept in place says a run’s summary after why it ended when the run ended unfinished, and its state alone otherwise', () => {
@@ -358,4 +340,40 @@ test('a row kept in place says a run’s summary after why it ended when the run
   // No summary, or one of spaces: the words of why alone, no gap after them.
   assert.equal(keptSummary(run('none', { state: 'failed', summary: null })), null);
   assert.equal(keptSummary(run('blank', { state: 'failed', summary: ' \n' })), null);
+});
+
+test('home names the runs of the last day that say they are done, the newest end first, and no other', () => {
+  const now = Date.parse('2026-11-29T12:00:00Z');
+  const ends = (id: string, hour: string, more: Partial<Run> = {}) => run(id, { state: 'done', ended_at: `${hour}:00:00Z`, ...more });
+  const step = { text: 'run make', at: '2026-11-29T10:00:00Z', target: 'desk', unanswered: false };
+  const runs = [ends('a', '2026-11-29T09'), ends('failed', '2026-11-29T11', { state: 'failed' }), ends('b', '2026-11-29T11'), ends('step', '2026-11-29T11', { failed_step: step }), ends('old', '2026-11-28T11'), ends('stopped', '2026-11-29T11', { state: 'stopped' }), run('going')];
+  assert.deepEqual(
+    doneOf(runs, now).map((r) => r.id),
+    ['b', 'a'],
+  );
+});
+
+test('the next run that needs the person goes through them all, from any run, and is never the one they are at', () => {
+  const asks = (id: string) => run(id, { state: 'asking' });
+  const read = (...runs: Run[]) => ({ state: 'ready' as const, items: [], requests: 0, runs, sessions: [] });
+  const all = read(asks('d'), run('c'), asks('b'), asks('a'));
+  const next = (here: string | null) => nextNeed(all, here)?.run.id;
+  assert.equal(next(null), 'd');
+  assert.equal(next('d'), 'b');
+  // From one that needs them no more (just handed back), the next after it.
+  assert.equal(next('c'), 'b');
+  assert.equal(next('b'), 'a');
+  assert.equal(next('a'), 'd');
+  assert.equal(nextNeed(read(asks('a')), 'a'), null);
+  assert.equal(nextNeed({ state: 'loading' }, null), null);
+});
+
+test('Ended has the last run to end first, whenever each began', () => {
+  const ends = (id: string, ended_at: string) => run(id, { state: 'done', session: null, ended_at });
+  // As the server's answer has them, by when each began; two ended in the same second.
+  const runs = [run('going'), ends('quick', '2026-11-29T10:05:00Z'), ends('b', '2026-11-29T10:03:00Z'), ends('a', '2026-11-29T10:03:00Z'), ends('long', '2026-11-29T10:09:00Z')];
+  assert.deepEqual(
+    lists(runs, []).ended.map((r) => r.run.id),
+    ['long', 'quick', 'b', 'a'],
+  );
 });

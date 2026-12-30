@@ -110,6 +110,7 @@ export {
   type AgentProvider,
   type AgentRun,
   type AgentSource,
+  type AgentMoment,
   type AgentWatch,
   RUN_ENDED,
   SalsaAgentElement,

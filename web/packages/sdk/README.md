@@ -1,20 +1,40 @@
 # @salsa/sdk: Salsa from TypeScript
 
-`@salsa/sdk` lets your own TypeScript or JavaScript on Node use a Salsa server as an agent: run
-jobs and read and write files over Salsa's REST API, call its MCP tools, and drive a desktop
-while the person who directs the agent watches it in Salsa's page, confirms what is held for
+`@salsa/sdk` lets your own TypeScript or JavaScript on Node give a task to an agent that a Salsa
+server runs, answer it, and collect its result:
+
+```ts
+import { Salsa } from '@salsa/sdk';
+
+using salsa = await Salsa.connect();
+const run = await salsa.startRun('Which version of Firefox is installed here?', { target: 'desk-1' });
+console.log(await run.result({ onQuestion: () => null }));
+```
+
+It also lets your code be the agent: run jobs and read and write files over Salsa's REST API, call
+its MCP tools, and drive a desktop while the person who directs the agent watches it in Salsa's page, confirms what is held for
 them, and can pause it, take over and hand it back. It is the Python SDK (`sdk/python`) in
 TypeScript, without the vendors' computer-use adapters: your loop calls the model, and the SDK
 does Salsa's part.
 
 ## Install
 
-From Salsa's repository (it isn't on npm): `just packages` writes `target/packages/`, and your
-project installs two of its tarballs, from the same build:
+Each of Salsa's releases has it, as two tarballs. In your project:
 
 ```sh
-npm install ./salsa-api-0.23.0.tgz ./salsa-sdk-0.1.0.tgz
+v=$(curl -s https://salsa.home.example:8443/version | jq -r .version)   # your server's: 0.2.0-dev.25
+base=https://github.com/merameclabs/salsa/releases/download/v$v
+npm install "$base/salsa-api-0.23.0.tgz" "$base/salsa-sdk-$v.tgz"
 ```
+
+`@salsa/sdk` has its release's version, and the first line asks your server for its own, so the SDK is
+the one made with it. Once the server is updated, the same lines move you to its new one. `@salsa/api`
+has the API's version, 0.23.0 here: the release's page lists its files, and `SHA256SUMS` has their
+digests. Install both from one release. They aren't on npm. From Salsa's repository, `just packages` writes
+the same two into `target/packages/`, and `npm install` takes them by their paths.
+
+Your program needs `"type": "module"` in its `package.json` (`npm pkg set type=module`), as every
+ES module does, and Node runs its TypeScript as it is: `node task.ts`.
 
 `@salsa/sdk` depends on `@salsa/api` (the REST client, generated from Salsa's `api/openapi.json`)
 at exactly the version built with it, and on nothing else. It needs Node 24 or later: it signs with
@@ -23,7 +43,7 @@ WebCrypto and speaks HTTPS with `node:https`. Each tarball's `dist/types/` has i
 ## The agent file
 
 `Salsa.connect()` signs in as a principal named by an agent file, the way `salsa exec` does: JSON
-with exactly `url` (`https://HOST:PORT`), `principal`, `key_file` (a P-256 PKCS#8 PEM key, mode
+with exactly `url` (`https://HOST[:PORT]`, or `http://` for a server on this machine), `principal`, `key_file` (a P-256 PKCS#8 PEM key, mode
 0600) and an optional `ca_file` (then the only certificates trusted). Relative paths are the file's.
 It is found in this order:
 
@@ -34,16 +54,51 @@ It is found in this order:
 5. `dev-agent.json` in `$XDG_STATE_HOME/salsa`;
 6. `dev-agent.json` in `~/.local/state/salsa`.
 
-`salsa serve --dev` writes `dev-agent.json` (the page's own dev agent) at each start; in login
-mode, a service principal's key comes from `salsa principal keygen`, it is registered with
-`salsa principal add`, and you write its agent file (step 7, **Agents**, of "Setting it up" in
-`docs/homelab.md`). A missing or bad file rejects with `SalsaError` `agent_file`, naming the file
+An admin makes one in the app: **Agents**, then **Add a service principal**, downloads the key and
+its agent file. Give the principal a role that opens the target and, for `startRun`, one that may
+use an LLM provider. (`docs/homelab.md`, step 7, does the same from a shell.) `salsa serve --dev`
+writes `dev-agent.json`, the page's own dev agent, at each start. A missing or bad file rejects with `SalsaError` `agent_file`, naming the file
 and the problem. `url` overrides the file's URL.
 
 Every request carries an access token and a fresh DPoP proof (RFC 9449, ES256). Tokens are
 renewed a minute before they expire, and the key is read again for each one, so a restarted
 `--dev` server is no problem. The key is imported into WebCrypto unextractable; the key, the
 tokens and the proofs never appear in an error or in what `util.inspect` shows.
+
+## `Run`: a task for an agent
+
+`salsa.startRun(task, { target })` gives a task to an agent on the server, which works whatever
+becomes of your program. `target` is a target's name, or a list of them; `provider` names the LLM
+provider when you may use more than one; `skill` and `inputs` run a skill. `salsa.run(id)` finds a
+run again by its `run.id`.
+
+- **`run.result({…})`** waits for the end and resolves to what the agent says it did.
+  `onQuestion(text)` gives your reply when the agent speaks to you and waits, or null to take what
+  it said as the result: a task it can answer in words alone ends so. `onConfirmation(text)` says
+  whether an action the policy holds may run, once; `text` is all that it does. `onEvent(event)` hears each event. `timeoutMs`
+  and `signal` limit the wait, not the run.
+- **When it doesn't end in a result,** it rejects with `SalsaError`: `run_failed`, `run_stopped`,
+  `run_budget` or `run_killed`, with why. With no handler for what the agent waits for, it rejects
+  with `needs_reply` or `needs_decision`, with the words; after `timeoutMs`, `timeout`. The run
+  goes on after these three: answer it, and call `result` again.
+- **`run.events()`** yields each event (`kind`, `text`, `detail`) as it happens, until the end, for
+  a `for await` loop of your own. `run.state`, `run.question` and `run.info` are the run as last
+  read.
+- **`run.reply(text)`** answers it, or directs it at any time; **`confirm(shown)`** and
+  **`decline(shown)`** decide the held action you were shown, given its `confirmation` event or its
+  id (`needs_decision`'s `data.waiting`), and never another one that waits by then; **`done()`** takes what it said as the result; **`stop()`** stops it;
+  **`wake()`** ends its sleep.
+
+- **`run.info.sessions`** lists each session it opened, with its `recording`, an id for
+  `salsa.api.recordingGet`, `recordingCast` (a terminal's, as an asciicast) and `recordingRecords`.
+
+A program that goes on with other work is told when a run needs a person, and when it ended, by a
+request to an address of its own: `readWebhook(body, headers, secret)` checks that Salsa sent it
+([how](../../../docs/guides/agents.md#being-told-when-a-run-needs-a-person-or-ended);
+`examples/webhook.ts`).
+
+A dropped connection, a restarting server or a rate limit is waited out, for up to five minutes.
+`examples/task.ts` asks you the agent's questions on the terminal.
 
 ## `Salsa`
 
@@ -66,6 +121,9 @@ salsa.close();
   a `ToolResult` (`structured`, `text`, `image`, `resumed`, `content`); `listTools()` lists them,
   `discover()` asks `server/discover`, and `callRaw()` gives the result as Salsa sent it.
 - **`salsa.openDesktop(target, options)`** opens a desktop session (below).
+- **`salsa.ticket(request, { user, targets })`** is the ticket a page of yours asks for, to show a
+  session ([the embedder's guide](../../../docs/guides/embedding.md#the-smallest-page)); `watch` and
+  `takeOver` name the runs' sessions it may show, or take over too.
 - **`salsa.httpSeconds`** is the time spent inside HTTP requests to the server.
 - **`salsa.close()`** ends the connections it keeps open (`using salsa = await Salsa.connect()`
   does it at the block's end).
@@ -75,16 +133,11 @@ salsa.close();
 
 ### Errors
 
-- **REST's refusals** reject with `@salsa/api`'s `ApiError` (`status`, `code`, `detail`,
-  `retryable`, `errors`), which `@salsa/sdk` exports too.
-- **Everything else** rejects with `SalsaError`: an MCP tool error, a JSON-RPC error (`protocol`),
-  the agent file's (`agent_file`), the token endpoint's (its own code, such as `invalid_client`), and
-  the network's (`unreachable`, `retryable`, for a server that can't be reached or doesn't answer
-  within `timeoutMs`). It has `code`, `detail`, `status`, `retryable`, `retryAfter` (seconds),
-  `data` (an MCP tool error's `structuredContent`) and `image` (its picture: a stale act's new
-  screen). Its `message` is `CODE: DETAIL`.
-
-Switch on `code` either way: both name the server's code.
+Every failure is a `SalsaError` with `code`: the server's own (such as `policy_denied`), `protocol`
+for a JSON-RPC error, `unreachable` for a server that can't be reached or doesn't answer within
+`timeoutMs`, or `agent_file`. It has `detail`, `status`, `retryable`, `retryAfter` (seconds), `data`
+(an MCP tool error's `structuredContent`) and `image` (its picture: a stale act's new screen). Its
+`message` is `CODE: DETAIL`.
 
 ## `Desktop`
 
@@ -109,8 +162,8 @@ A `Desktop` speaks MCP, whose `act` has what an agent loop needs:
   default, a line on stderr with the approval's URL), the person confirms or declines in the
   page's **Confirmations** box, and the same call is sent once more. Confirmed, it runs; declined,
   it rejects with `SalsaError` `policy_denied`. Only someone who can confirm for the principal can:
-  `--dev`'s page confirms for its dev agent; a service principal's flagged acts are refused
-  (`policy_denied`), since no one confirms for it.
+  `--dev`'s page confirms for its dev agent; a service principal's flagged acts wait for an
+  approver (a person with an approver's or an admin's role), since it acts for no one.
 - **The lease.** When the person pauses the session or takes it over (`paused`,
   `control_revoked`), `onLeaseWait(details)` is called once and the act waits, up to
   `leaseWaitMs` (an hour), until they hand it back. Nothing of the act ran; `status` is
@@ -156,7 +209,7 @@ whose **Your agents' sessions** lists the dev agent's. A check runs it on every 
 
 Its sources are `src/`: `auth.ts` (the agent file, the key, the JWTs), `transport.ts` (tokens,
 proofs, the 401 renewal), `https.ts` (HTTPS with the agent file's `ca_file`), `mcp.ts`,
-`desktop.ts` and `index.ts`. The tests are `src/*.test.ts`, on a stand-in server
+`desktop.ts`, `run.ts`, `ticket.ts` and `index.ts`. The tests are `src/*.test.ts`, on a stand-in server
 (`fake-salsa.ts`), in the web unit tests (`npm --prefix web test`). `npm --prefix web -w
 @salsa/sdk run build` writes `dist/`, and `checks/sdk/gate.sh` holds the tests, the tarball and the
 example to what this file says.

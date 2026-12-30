@@ -305,8 +305,7 @@ a.ds-button:hover {
   background: var(--salsa-color-surface);
 }
 
-.ds-card.needs,
-.run-card-needs {
+.ds-card.needs {
   border-inline-start: 3px solid var(--salsa-color-accent);
 }
 
@@ -987,6 +986,15 @@ a.ds-button:hover {
   position: static;
 }
 
+/* A phone's bar: what waits for the person, at its end. */
+.shell-waits {
+  overflow: hidden;
+  margin-inline-start: auto;
+  font-size: var(--salsa-font-size-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The head: the button first, then the mark. The button is in the one place whole, collapsed and
    opened over the page (where the rail's column centres it: its width less its padding and its
    edge's 1px), so that a second press where the first was undoes it, and never lands on a place
@@ -1566,14 +1574,15 @@ a.ds-button:hover {
 
 /* The runs view: each run a row of a list. Its first line is
    its pill, its task on one line (whole in its title on hover, and wrapped while the keyboard's
-   focus is in the row), and how long it has run or waited; then its targets with their kinds'
-   icons and its provider; its last step on one line; what it needs or its state; its actions. A
-   run that needs the person is marked by its edge (.run-row-needs, with the card's above), beside
-   the list it is in, which says so in words. */
+   focus is in the row), and how long it has run or waited; then, on one line, its targets with their
+   kinds' icons, its provider and its last step; its state; and its actions beside those lines, so
+   that ten runs fit a laptop's screen. A run that needs the person has what it needs first, with
+   the answer to it under that and where it runs last, and is marked by its edge (.run-row-needs,
+   with the card's above), beside the list it is in, which says so in words. */
 .run-list {
   display: flex;
   flex-direction: column;
-  max-inline-size: 60rem;
+  max-inline-size: 75rem;
   margin: 0;
   padding: 0;
   border: 1px solid var(--salsa-color-border-subtle);
@@ -1586,6 +1595,11 @@ a.ds-button:hover {
   border-block-start: 1px solid var(--salsa-color-border-subtle);
 }
 
+h2 + .run-list,
+.admin-status + .run-list {
+  margin-block-start: var(--salsa-space-2);
+}
+
 /* Under the Ended list's newest few, the button that shows the rest. */
 .runs-more {
   margin: var(--salsa-space-3) 0 0;
@@ -1593,6 +1607,8 @@ a.ds-button:hover {
 
 .run-row {
   display: grid;
+  /* Its card's width, however wide what a line holds would like to be. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--salsa-space-1);
   padding: var(--salsa-space-3) var(--salsa-space-4);
   border-inline-start: 3px solid transparent;
@@ -1618,6 +1634,11 @@ a.ds-button:hover {
   white-space: nowrap;
 }
 
+/* Whole for one that needs the person, always: were it whole only while its row has the focus, the
+   press that takes the focus off it (from an answered run's title, say) would fold it and move the
+   button under the pointer before it is let go, and be lost. */
+[data-testid="app-runs-needs-list"] .run-task,
+[data-testid="app-home-needs"] .run-task,
 .run-row:has(:focus-visible) .run-task {
   overflow: visible;
   white-space: normal;
@@ -1629,6 +1650,48 @@ a.ds-button:hover {
   color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
   font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 40rem) {
+  .run-row:not(.run-row-needs, :has(.confirm-grace)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--salsa-space-4);
+  }
+
+  .run-row:not(.run-row-needs, :has(.confirm-grace)) > * {
+    grid-column: 1;
+  }
+
+  .run-row:not(.run-row-needs, :has(.confirm-grace)) > .run-row-head {
+    grid-column: 1 / -1;
+  }
+
+  .run-row:not(.run-row-needs, :has(.confirm-grace)) > .confirm-buttons {
+    grid-area: 2 / 2 / span 2;
+    align-self: center;
+    margin: 0;
+  }
+
+  /* One that needs the person: its answers, and beside them where it runs. */
+  .run-row-needs {
+    grid-auto-flow: dense;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--salsa-space-4);
+  }
+
+  .run-row-needs > * {
+    grid-column: 1 / -1;
+  }
+
+  .run-row-needs > .confirm-buttons {
+    grid-column: 1;
+  }
+
+  .run-row-needs > .run-where {
+    grid-column: 2;
+    align-self: center;
+    margin-block-start: var(--salsa-space-2);
+  }
 }
 
 /* A phone (under 640 px): no room for the task beside the pill and the time, and no hover to read
@@ -1649,6 +1712,53 @@ a.ds-button:hover {
   .run-time {
     margin-inline-start: auto;
   }
+}
+
+.run-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--salsa-space-3);
+  min-inline-size: 0;
+}
+
+.run-where .run-step {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.run-reply {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--salsa-space-2);
+  margin-block-start: var(--salsa-space-1);
+}
+
+.run-reply .ds-field {
+  display: flex;
+  flex: 1;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-1) var(--salsa-space-2);
+  max-inline-size: 48rem;
+}
+
+/* With more than Send beside it, the field has a line of its own on a phone. */
+.run-reply-more {
+  flex-wrap: wrap;
+}
+
+.run-reply-more .ds-field {
+  flex: 1 1 16rem;
+}
+
+.run-reply input {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.run-reply .ds-error {
+  flex-basis: 100%;
 }
 
 .run-meta,
@@ -1672,16 +1782,17 @@ a.ds-button:hover {
   color: var(--salsa-color-text-muted);
 }
 
-.run-step,
-.run-held-detail {
+.run-step {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.run-step {
   color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
+}
+
+.run-still {
+  color: var(--salsa-color-warning);
+  font-weight: var(--salsa-font-weight-medium);
 }
 
 .run-row .run-state {
@@ -1723,14 +1834,29 @@ a.ds-button:hover {
   align-items: baseline;
   gap: 0 var(--salsa-space-2);
   min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .run-held .confirm-label {
   margin: 0;
 }
 
+/* What Confirm beside it would run: all of it, never clamped, as a command's end (what it writes,
+   what it removes) is what the person decides on. A long one is its first lines, which say that
+   they are cut, and a press shows the whole. */
+.run-held-more {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+
+.run-held-more[open] .run-held-few {
+  display: none;
+}
+
 .run-held-detail {
   display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   flex: 1 1 12rem;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -1745,15 +1871,20 @@ a.ds-button:hover {
   margin-block-start: var(--salsa-space-2);
 }
 
+/* The runs that ended unfinished of late, over the lists. */
+.runs-unfinished {
+  margin-block-end: var(--salsa-space-4);
+  overflow-wrap: anywhere;
+}
+
 /* Nothing needs the person: said calmly, with how many runs are at work. */
 .runs-calm {
   font-weight: var(--salsa-font-weight-medium);
 }
 
-/* A card's lines (the Inbox's runs': their targets; a skill's: its description, its inputs',
+/* A card's lines (a skill's: its description, its inputs',
    targets' and roles' names, its writer) and an admin's form's notes (a person's name) wrap: a
    name, a path or a URL may have no space in it. */
-.run-card .view-text,
 .skill-card .view-text,
 .admin-section .view-text {
   overflow-wrap: anywhere;
@@ -1838,10 +1969,15 @@ a.ds-button:hover {
   margin: var(--salsa-space-2) 0;
 }
 
+.confirm-screen a {
+  display: block;
+}
+
 .confirm-screen img {
   display: block;
   max-inline-size: 100%;
-  block-size: auto;
+  /* Whole, and Confirm and Decline under it, on one screen: the rest of a card is about 26rem. */
+  max-block-size: max(12rem, calc(100dvh - 26rem));
   border: 1px solid var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius);
 }
@@ -2053,6 +2189,24 @@ a.ds-button:hover {
 
 /* Home's task box and what needs the person (home-agents.tsx), above the targets. */
 
+/* Nothing needs the person: no gap for it. */
+.home-first:empty {
+  display: none;
+}
+
+.home-needs {
+  margin-block-end: var(--salsa-space-4);
+}
+
+.home-needs > :is(.confirm-list, a) {
+  display: block;
+  margin-block-start: var(--salsa-space-2);
+}
+
+.home-needs > p {
+  margin: 0;
+}
+
 .home-task,
 .home-now {
   margin-block-end: var(--salsa-space-4);
@@ -2063,7 +2217,7 @@ a.ds-button:hover {
 }
 
 .home-task h2,
-.home-now h2 {
+.home-needs h2 {
   margin: 0 0 var(--salsa-space-2);
   font-size: var(--salsa-font-size-2);
 }
@@ -2080,13 +2234,8 @@ a.ds-button:hover {
   padding-block: var(--salsa-space-3);
 }
 
-.home-now.quiet h2,
 .home-now.quiet p {
   margin: 0;
-}
-
-.home-now.quiet .admin-status:empty {
-  display: none;
 }
 
 .home-now-sub {
@@ -2096,16 +2245,11 @@ a.ds-button:hover {
 
 .home-running {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--salsa-space-2);
   margin: 0;
   padding: 0;
   list-style: none;
-  overflow-wrap: anywhere;
-}
-
-.home-need-task {
-  margin: 0 0 var(--salsa-space-2);
-  font-weight: var(--salsa-font-weight-medium);
   overflow-wrap: anywhere;
 }
 
@@ -2117,14 +2261,13 @@ a.ds-button:hover {
   font-weight: var(--salsa-font-weight-medium);
 }
 
-/* A run that ended unfinished, on home: why, then what its
-   provider or its model said. */
-.home-unfinished-why {
-  margin: var(--salsa-space-1) 0 0;
-}
-
-.home-unfinished .run-words {
-  margin: var(--salsa-space-1) 0 0;
+/* On a phone a line holds a third as much, and what went wrong is often said last: there they have
+   as many lines as in the Runs list. */
+@media (min-width: 40rem) {
+  .home-running .run-words {
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
+  }
 }
 
 .home-unfinished-more {
@@ -2203,6 +2346,12 @@ a.ds-button:hover {
   min-height: 0;
 }
 
+/* What an ended run's person showed it, which its skill could learn: under the run. */
+.agent-learns {
+  padding: var(--salsa-space-2);
+  overflow-wrap: anywhere;
+}
+
 /* The panel is the steps' box: their list has no border of its own in it, and room at its sides
    for the focus ring of what is in it (Confirm, the message box). */
 .agent-panel > salsa-agent::part(log) {
@@ -2211,8 +2360,67 @@ a.ds-button:hover {
   border-radius: 0;
 }
 
-/* A narrow window: the panel under the session, at a height of its own. */
-@media (max-width: 48rem) {
+/* A run's steps beside its recording's player: they start no task. */
+.run-steps > salsa-agent::part(again) {
+  display: none;
+}
+
+.run-result {
+  max-width: 100rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.run-result h2 {
+  margin-block-start: var(--salsa-space-3);
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.run-result ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(30rem, 100%), 1fr));
+  gap: var(--salsa-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-result time {
+  color: var(--salsa-color-text-muted);
+}
+
+/* Its text stays legible on a phone: a screen is drawn at 0.6 of its size and scrolls sideways,
+   from where the act pressed. */
+.run-result-screen,
+.run-result pre {
+  display: block;
+  overflow: auto;
+  margin-block-start: var(--salsa-space-1);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-sm);
+}
+
+.run-result-screen img {
+  display: block;
+  zoom: 0.6;
+}
+
+.run-result pre {
+  max-height: 16rem;
+  padding: var(--salsa-space-2);
+  font-size: var(--salsa-font-size-1);
+  white-space: pre-wrap;
+}
+
+.recording-played {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A narrow window: the panel under the session, at a height of its own; not on a phone on its side,
+   whose height holds no more than one of them. */
+@media (max-width: 48rem) and (min-height: 30rem) {
   .session-main {
     flex-direction: column;
   }
@@ -2220,6 +2428,11 @@ a.ds-button:hover {
   .agent-panel {
     flex-basis: 20rem;
     max-width: none;
+  }
+
+  /* What an ended run did, before its recording: a step's time brings the player into view. */
+  .run-steps {
+    order: 0;
   }
 }
 
@@ -2804,6 +3017,14 @@ a.ds-button:hover {
   font-size: var(--salsa-font-size-2);
 }
 
+/* A phone's bar has room for one name: the tab's. */
+@media (max-width: 39.99rem) {
+  .workspace-bar > .workspace-title {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+
 /* Its width is the bar's room, never its tabs' (`contain`): wider tabs scroll in it, and don't
    widen the page. With no scrollbar: where one takes room on the page (Chromium on Linux and
    Windows), it would make the bar taller as the tabs start to scroll, and so resize the screen.
@@ -2847,6 +3068,14 @@ a.ds-button:hover {
 
 /* Who watches, and the recording's paused input: a line of the bar, cut short (its whole in the
    tooltip), so that neither moves the screen as it comes and goes. */
+.session-next {
+  overflow: hidden;
+  max-width: min(18rem, 40vw);
+  font-size: var(--salsa-font-size-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .session-actions > p {
   overflow: hidden;
   max-width: 18rem;
@@ -2930,6 +3159,14 @@ a.ds-button:hover {
 .session-stage > .session-screen {
   flex: 1;
   min-width: 0;
+}
+
+@media (max-height: 29.99rem) {
+  .session-main,
+  .session-stage,
+  .session-stage > .session-screen {
+    min-height: 14rem;
+  }
 }
 
 /* A phone (the shell's `phone` layout, under 640 px): the session gives up height to the agent
@@ -3139,6 +3376,42 @@ a.ds-button:hover {
 /* Teach a skill's steps: a typed text with no space wraps. */
 .teach-step {
   overflow-wrap: anywhere;
+  margin-block-end: var(--salsa-space-3);
+}
+
+/* The field a value was typed in, a part of the screen, smaller. */
+.teach-field {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 24rem;
+  margin-block: var(--salsa-space-1);
+  border: 1px solid var(--salsa-color-border-subtle);
+}
+
+/* What a step typed: the name it has when it changes, and whether it is a secret, on a line. */
+.teach-typed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--salsa-space-2) var(--salsa-space-3);
+}
+
+.teach-typed .ds-field {
+  flex: 1 1 14rem;
+  margin: 0;
+}
+
+/* Where a step was: the part of the screen around it. */
+.teach-step-picture {
+  display: block;
+  max-inline-size: 100%;
+  margin-block: var(--salsa-space-1);
+  border: 1px solid var(--salsa-color-border-subtle);
+}
+
+/* What a rewrite of a skill changed, and the part of its dialog that asks for one. */
+.skill-changes {
+  overflow-wrap: anywhere;
 }
 
 .session-request {
@@ -3146,7 +3419,19 @@ a.ds-button:hover {
   padding: var(--salsa-space-2) var(--salsa-space-3);
 }
 
-.session-request p {
+.session-request .confirm-buttons {
+  margin-block-start: var(--salsa-space-2);
+}
+
+/* The last step of a watched run, or what its agent hears at the hand-back: what room is left. */
+.session-lease .run-step {
+  flex: 0 1 auto;
+  max-inline-size: 26rem;
+}
+
+.session-lease .run-reply {
+  flex: 1 1 24rem;
+  max-inline-size: 40rem;
   margin: 0;
 }
 
@@ -3250,6 +3535,22 @@ a.ds-button:hover {
   box-shadow: var(--salsa-shadow-lg);
   text-align: center;
   pointer-events: none;
+}
+
+/* The task that wasn't started, over any page: at the page's own left edge, a session's toasts being
+   at the right. In a narrow window with a session's agent panel under its screen (`.agent-panel`'s
+   20rem, above), it is over the screen's end: never over the panel, whose Confirm may be waited for. */
+.shell-refused .ds-toasts {
+  position: fixed;
+  bottom: var(--salsa-space-4);
+  z-index: 11;
+  width: min(28rem, calc(100vw - 2 * var(--salsa-space-5)));
+}
+
+@media (max-width: 48rem) and (min-height: 30rem) {
+  .shell-main:has(> .workspace-layer:not([hidden]) .agent-panel:not([hidden])) .shell-refused .ds-toasts {
+    bottom: calc(20rem + 2 * var(--salsa-space-4));
+  }
 }
 
 /* A panel's toasts, above its session at the window's end. */
@@ -3443,6 +3744,12 @@ a.ds-button:hover {
   margin: 0;
 }
 
+.checklist li {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-3);
+}
+
 .checklist-head {
   display: flex;
   flex-wrap: wrap;
@@ -3484,6 +3791,7 @@ a.ds-button:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--salsa-space-1);
+  flex: none;
   min-width: 4.5rem;
   font-weight: 600;
 }
@@ -4086,6 +4394,11 @@ a.ds-button:hover {
   height: clamp(16rem, 100vh - 23rem, 28rem);
 }
 
+/* Beside a run's steps, which are as tall as the window leaves them, the screen is too. */
+.recording-played .player-element {
+  height: clamp(16rem, 100vh - 23rem, 39rem);
+}
+
 /* A desktop recording's video: as wide as the frame, its picture fitted in it. */
 .video-element {
   width: 100%;
@@ -4357,6 +4670,27 @@ a.ds-button:hover {
   gap: var(--salsa-space-3);
 }
 
+/* What a service principal needs: a line each, its state, its words, and its mend. */
+.agents-needs {
+  display: grid;
+  gap: var(--salsa-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents-needs li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+  align-items: center;
+}
+
+.agents-needs li > span:nth-child(2) {
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+}
+
 /* An agent's state (and a provider's key's) in the Agents pages' tables:
    its pill whole, and when under it, so that the column is no wider than a date. */
 .agents-state {
@@ -4471,14 +4805,18 @@ p.agents-command,
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: 16;
+  line-clamp: 16;
   font-size: var(--salsa-font-size-1);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
+/* What it asked, or answered, over the field for the reply: a question's choices are at its end, so
+   as many lines as hold a few of them. */
 .run-answer {
+  -webkit-line-clamp: 14;
+  line-clamp: 14;
   padding: var(--salsa-space-1) var(--salsa-space-2);
   border-inline-start: 2px solid var(--salsa-color-border);
   background: var(--salsa-color-sunken);

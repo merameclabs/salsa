@@ -22,6 +22,15 @@ body {
   align-items: center;
 }
 
+[data-testid='host-agent-held-text'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.host-bar button {
+  min-height: 1.5rem;
+}
+
 /* The host's theme: the terminal's colours, which every Salsa element on the page inherits (the
    embedder's guide lists each property an element reads). */
 body {

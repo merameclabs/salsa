@@ -141,6 +141,16 @@
 #                     on gate 43's scene desktop: checks of the same picture see none, and all of
 #                     them share one session; the scene draws, the next check sees it, and the run
 #                     wakes (`came`) and ends done
+#   runs.sh wait-region the same, the wait watching a part of the screen (wait_for's region): what
+#                     the scene draws elsewhere leaves it asleep, what it draws there wakes it
+#   runs.sh wait-press  the same on a page that shows what is new only once it is loaded again
+#                     (wait_for's press, F5): what came before the wait's first check wakes the run
+#                     at that check; a page that stays the same leaves it asleep, and what comes
+#                     later wakes it
+#   runs.sh away      a run's desktop goes away while the model thinks, and comes back seconds
+#                     after: the run waits for it (said once in its events), and the model loses
+#                     at most one turn to it. Then it goes away under an act: the run waits too, the
+#                     act isn't run again, and the model hears that it may have run in part
 #   runs.sh stale     on gate 43's scene desktop, whose picture the check changes while the model
 #                     thinks: its act on the screen it saw isn't run (stale_observation), each call
 #                     is answered as an error in words alone, and the screen now follows the turn's
@@ -158,6 +168,11 @@
 #                     again (its runner goes on from the model's last answer), with no note, and
 #                     waits since before the restart (its `since`); the reply and the next question,
 #                     the confirmation of the call held again, and the stop are the news after it
+#   runs.sh held-restart   a run's command waits for its confirmation when salsa serve restarts: it
+#                     never ran, and the model hears so, as of the call after it; the `resumed` step
+#                     says so too (`held`), and the command the model sends then, another one, waits
+#                     for a confirmation of its own. When the edge alone dies, the same command is
+#                     held again by itself, under a new approval, and runs once it is confirmed
 #   runs.sh ask       a run's model asks for a person: ask_person's request, its markup kept, is a
 #                     `lease` step; a person watching the run's desktop takes it over, types and
 #                     hands back; the model hears it, with the screen, and the run goes on to done
@@ -173,6 +188,10 @@
 #                     terminal, and a hand-back without a take-over says so
 #   runs.sh ask-terminal-expiry   a terminal run's request (10 s) runs out with no one there: the
 #                     model hears no one came, with the screen, and its next command runs
+#   runs.sh terminal-program   a terminal run's model starts a program that asks questions, in a
+#                     terminal of its own, and answers it; the password the program then asks for
+#                     isn't typed when the person never said it, and they get that same terminal to
+#                     type it in; what it showed meanwhile is kept from the model, which hears so
 #   runs.sh provider-trouble   a run outlives its provider's bad minute, on the test sshd with
 #                     [limits] run_provider_wait_s = 10: the vendor answers 429 (retry-after: 1),
 #                     then 529, then the transcript: the run is `retrying` while it waits, each
@@ -196,7 +215,7 @@ cleanup_runs() {
 }
 trap cleanup_runs EXIT
 
-MODE=${1:?usage: runs.sh desktop|terminal|openai-desktop|openai-terminal|gemini-desktop|gemini-terminal|confirm|budget|cache|cache-vendors|cache-batches|stop|stop-measure|stopjob|stopjob-measure|answer|steps|lease|lease-between|stale|cut-act|several|several-wait|chat|skill|done|wait|wait-held|wait-screen|notify-restart|ask|ask-expiry|ask-terminal|ask-terminal-expiry|provider-trouble|provider-limit|sandbox}
+MODE=${1:?usage: runs.sh desktop|terminal|openai-desktop|openai-terminal|gemini-desktop|gemini-terminal|confirm|budget|cache|cache-vendors|cache-batches|stop|stop-measure|stopjob|stopjob-measure|answer|steps|lease|lease-between|stale|cut-act|several|several-wait|chat|skill|done|wait|wait-held|wait-screen|wait-region|wait-press|away|notify-restart|ask|ask-expiry|ask-terminal|ask-terminal-expiry|terminal-program|provider-trouble|provider-limit|sandbox}
 KEY="sk-ant-gate-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
 KEY_SHA=$(printf '%s' "$KEY" | sha256sum | cut -d' ' -f1)
 # The fake vendor's transcripts are made from steps by checks/app/transcript.py, the builder the
@@ -498,7 +517,7 @@ PY
         and contains("<instructions>\nPrint the word with `printf") and endswith("- word: salsa")))' "$W/v.vlog" >/dev/null ||
       fail "the request after use_skill: $(sed -n 4p "$W/v.vlog" | head -c 3000)"
     page_api GET /runs
-    want 200 '.items[0] | .id == "'"$RUN"'" and .skill == {name: "print-word", version: 1, inputs: {word: "salsa"}}' "the run names the skill"
+    want 200 '.items[0] | .id == "'"$RUN"'" and .skill == {name: "print-word", version: 1, inputs: {word: "salsa"}, corrected: false}' "the run names the skill"
     echo "ok: a plain task is told the person's skills; the model asks for the input, picks the skill with it, gets its instructions, and the run names it"
     ;;
 
@@ -722,6 +741,77 @@ print(c.execute("SELECT count(*) FROM jobs WHERE run = ?", (sys.argv[2],)).fetch
     echo "ok: a desktop run's checks share one session, see no change while the picture stays, and wake it when it changes"
     ;;
 
+  wait-region)
+    # wait-screen's desktop, and a wait that watches a part of it: what changes elsewhere on the
+    # screen (a clock, on a real one) leaves the run asleep, and a change in the part wakes it.
+    python3 -I "$REPO_ROOT/checks/43-settling-steps-and-staleness-on/scenes.py" \
+      "$W/scene.port" "$W/scene.log" "$W/scene.fifo" 2>"$W/scene.err" &
+    RUN_VENDORS+=("$!")
+    wait_for 15 test -s "$W/scene.port" || fail "the scene desktop wrote no port within 15 s: $(tail -c 400 "$W/scene.err")"
+    desk_env "$(fake_toml fake "$(cat "$W/scene.port")")"
+    tx "$W/region.json" say "I wait." wait_for "the build window" with check_every 2 with until 600 \
+      with region '[384, 288, 640, 416]' say "It came." "done"
+    run_vendor v "$W/region.json"
+    provider claude "$v_PORT"
+    start_run fake "Wait for the build window" claude
+    follow 60 'any(.[]; .kind == "sleeping")'
+    looked() { # N: RUN sleeps, with at least N checks
+      page_api GET /runs
+      [[ $HTTP_STATUS == 200 ]] && jq -e --arg r "$RUN" --argjson n "$1" '.items[] | select(.id == $r)
+        | .state == "sleeping" and .wait.checks >= $n' "$RESP" >/dev/null
+    }
+    wait_for 30 looked 1 || fail "the run doesn't sleep and check: $(head -c 1500 "$RESP")"
+    # Elsewhere on the screen: three checks more, and it sleeps on.
+    printf '{"draw": [0, 0, 128, 64, 230, 230, 230]}\n' >"$W/scene.fifo"
+    wait_for 30 looked 4 || fail "a change outside its region ended the wait: $(head -c 1500 "$RESP")"
+    follow 5 'any(.[]; .kind == "sleeping")'
+    events_have 'all(.[]; .kind != "woke")' "no change in its region"
+    printf '{"draw": [384, 288, 256, 128, 230, 230, 230]}\n' >"$W/scene.fifo"
+    follow 60
+    events_have '.[-1] | .kind == "ended" and .detail.state == "done" and .text == "It came."' "it ended done"
+    events_have 'map(select(.kind == "woke")) | length == 1 and (.[0].detail | .why == "came" and .checks >= 5)' "it woke for the change in its region"
+    jq -s -e 'length == 2 and (.[1].body.messages[-1].content[0].content[0].text | startswith("The region you gave changed"))' \
+      "$W/v.vlog" >/dev/null || fail "the model didn't hear the change: $(sed -n 2p "$W/v.vlog" | head -c 2000)"
+    echo "ok: a desktop run's wait on a part of the screen sleeps through a change elsewhere, and wakes at one there"
+    ;;
+
+  wait-press)
+    # wait-screen's desktop as a page that shows what is new once F5 loads it again (`reload`).
+    python3 -I "$REPO_ROOT/checks/43-settling-steps-and-staleness-on/scenes.py" \
+      "$W/scene.port" "$W/scene.log" "$W/scene.fifo" 2>"$W/scene.err" &
+    RUN_VENDORS+=("$!")
+    wait_for 15 test -s "$W/scene.port" || fail "the scene desktop wrote no port within 15 s: $(tail -c 400 "$W/scene.err")"
+    desk_env "$(fake_toml fake "$(cat "$W/scene.port")")"
+    waits=(say "I wait." wait_for "the approval" with check_every 2 with until 600 with press '"F5"' say "It came." "done")
+    tx "$W/press.json" "${waits[@]}" "${waits[@]}"
+    run_vendor v "$W/press.json"
+    provider claude "$v_PORT"
+    # It came after the page was loaded, and before the wait: its first check shows it.
+    printf '{"reload": [384, 288, 256, 128, 230, 230, 230]}\n' >"$W/scene.fifo"
+    start_run fake "Wait for the approval" claude
+    follow 60
+    events_have '.[-1] | .kind == "ended" and .detail.state == "done" and .text == "It came."' "it ended done"
+    events_have 'map(select(.kind == "sleeping"))[0].detail.press == "F5"' "the wait's keys, in its event"
+    events_have 'map(select(.kind == "woke")) | length == 1 and (.[0].detail | .why == "came" and .checks == 1)' \
+      "what came before the first check wakes it there"
+    # The same page at each load: it sleeps on, until what is new comes.
+    start_run fake "Wait for the next approval" claude
+    follow 60 'any(.[]; .kind == "sleeping")'
+    pressed() { # N: RUN sleeps, with at least N checks
+      page_api GET /runs
+      [[ $HTTP_STATUS == 200 ]] && jq -e --arg r "$RUN" --argjson n "$1" '.items[] | select(.id == $r)
+        | .state == "sleeping" and .wait.checks >= $n' "$RESP" >/dev/null
+    }
+    wait_for 30 pressed 3 || fail "the run doesn't sleep and check: $(head -c 1500 "$RESP")"
+    events_have 'all(.[]; .kind != "woke")' "no change while the page stays"
+    printf '{"reload": [384, 288, 256, 128, 30, 90, 200]}\n' >"$W/scene.fifo"
+    follow 60
+    events_have 'map(select(.kind == "woke")) | length == 1 and (.[0].detail | .why == "came" and .checks >= 4)' "it woke for the change"
+    jq -s -e 'length == 4 and (.[3].body.messages[-1].content[0].content[0].text | startswith("The screen changed once Salsa had loaded the page again"))' \
+      "$W/v.vlog" >/dev/null || fail "the model didn't hear the change: $(sed -n 4p "$W/v.vlog" | head -c 2000)"
+    echo "ok: a wait that loads its page again wakes for what came before its first check, sleeps while the page stays, and wakes for what comes later"
+    ;;
+
   wait-held)
     # The built-in policy holds a command on a target tagged prod: a wait's check would need a
     # person each time, so the wait ends, rather than make an approval at every check.
@@ -912,6 +1002,190 @@ print(c.execute("SELECT count(*) FROM jobs WHERE run = ?", (sys.argv[2],)).fetch
     echo "ok: three runs that wait for their person (a reply, a confirmation, a request) through a restart of salsa serve notify once each; the next question and each end notify after it"
     ;;
 
+  held-restart)
+    sshd_start
+    target_toml held "$SSHD_PORT" "$SSHD_HOSTKEY" | sed '/^$/d' >"$W/salsa.toml"
+    printf 'tags = ["prod"]\n' >>"$W/salsa.toml"
+    salsa_start --config "$W/salsa.toml"
+    serve_env
+    approval_of() { jq -rs 'map(select(.kind == "confirmation"))[-1].detail.approval' "$W/$RUN.events"; }
+    # Two commands in one turn: the first is held, and salsa serve restarts.
+    tx "$W/held.json" shell "echo first >>$W/ran" + shell "echo second >>$W/ran" shell "echo third >>$W/ran" say "The third ran." "done"
+    run_vendor v "$W/held.json"
+    provider claude "$v_PORT"
+    start_run held "Write the words" claude
+    follow 60 'any(.[]; .kind == "confirmation")'
+    AP1=$(approval_of)
+    salsa_stop || fail "salsa serve didn't stop cleanly with a command held"
+    SALSA_KEEP_STATE=1 salsa_start --config "$W/salsa.toml"
+    serve_env
+    follow 60 'map(select(.kind == "confirmation")) | length == 2'
+    AP2=$(approval_of)
+    [[ $AP2 == ap-* && $AP2 != "$AP1" ]] || fail "the next command has the approval $AP2, the lost one $AP1"
+    jq -s -e 'length == 2 and (.[1].body.messages[-1].content | length == 2 and all(.[]; .is_error)
+      and (.[0].content[0].text | startswith("Not run: it waited for a person'"'"'s confirmation when Salsa restarted"))
+      and (.[1].content[0].text | startswith("Not run: Salsa restarted before this call")))' "$W/v.vlog" >/dev/null ||
+      fail "the model didn't hear that neither command ran: $(sed -n 2p "$W/v.vlog" | tail -c 1500)"
+    events_have 'map(select(.kind == "resumed")) | length == 1 and .[0].detail.held == true' "the restart's step says that what was held didn't run"
+    [[ ! -e $W/ran ]] || fail "a command ran unconfirmed: $(cat "$W/ran")"
+    page_api POST "/runs/$RUN/confirmations/$AP1" '{"decision": "confirm"}'
+    [[ $HTTP_STATUS == 4* ]] || fail "the lost confirmation was taken: $HTTP_STATUS $(head -c 400 "$RESP")"
+    page_api POST "/runs/$RUN/confirmations/$AP2" '{"decision": "confirm"}'
+    want 200 '.decision == "confirmed"' "the third command's confirmation"
+    follow 60
+    events_have '.[-1] | .kind == "ended" and .detail.state == "done"' "the restarted run ended done"
+    [[ $(cat "$W/ran") == third ]] || fail "what ran isn't what was confirmed: $(cat "$W/ran")"
+
+    # The edge alone dies, and its runner goes on under the next one.
+    rm "$W/ran"
+    tx "$W/edge.json" shell "echo once >>$W/ran; echo it-ran" say "It ran." "done"
+    run_vendor v2 "$W/edge.json"
+    provider claude2 "$v2_PORT"
+    start_run held "Write a word" claude2
+    follow 60 'any(.[]; .kind == "confirmation")'
+    AP1=$(approval_of)
+    kill -KILL "$(pgrep -P "$SALSA_PID" -f '^[^ ]*salsa edge')" || fail "no edge to kill"
+    edge_back() { grep -q 'another edge is ready' "$SALSA_STATE/stderr"; }
+    wait_for 15 edge_back || fail "no other edge was ready: $(tail -c 800 "$SALSA_STATE/stderr")"
+    follow 60 'map(select(.kind == "confirmation")) | length == 2'
+    AP2=$(approval_of)
+    [[ $AP2 == ap-* && $AP2 != "$AP1" ]] || fail "the command held again has the approval $AP2, the lost one $AP1"
+    [[ ! -e $W/ran ]] || fail "the held command ran unconfirmed under the next edge"
+    page_api POST "/runs/$RUN/confirmations/$AP2" '{"decision": "confirm"}'
+    want 200 '.decision == "confirmed"' "the confirmation of the command held again"
+    follow 60
+    events_have '.[-1] | .kind == "ended" and .detail.state == "done"' "the run whose edge died ended done"
+    [[ $(cat "$W/ran") == once ]] || fail "the command didn't run once: $(cat "$W/ran")"
+    jq -s -e 'length == 2 and (.[1].body.messages[-1].content[0].content[0].text | contains("it-ran"))' "$W/v2.vlog" >/dev/null ||
+      fail "the model didn't get the command's output: $(sed -n 2p "$W/v2.vlog" | tail -c 1500)"
+    echo "ok: a command held when salsa serve restarts never ran, and the model and the run's steps say so; what it sends next waits for its own confirmation; held when the edge alone dies, it is held again and runs once"
+    ;;
+
+  held-lapse)
+    python3 -I "$REPO_ROOT/checks/43-settling-steps-and-staleness-on/scenes.py" \
+      "$W/scene.port" "$W/scene.log" "$W/scene.fifo" 2>"$W/scene.err" &
+    RUN_VENDORS+=("$!")
+    wait_for 15 test -s "$W/scene.port" || fail "the scene desktop wrote no port within 15 s: $(tail -c 400 "$W/scene.err")"
+    fake_start still
+    sshd_start
+    {
+      printf '[policy]\nconfirm_ttl_s = 10\n\n[limits]\nrun_unanswered_s = 40\n\n'
+      for t in box left kept; do
+        target_toml "$t" "$SSHD_PORT" "$SSHD_HOSTKEY" | sed '/^$/d'
+        printf 'tags = ["prod"]\n\n'
+      done
+      fake_toml still "$still_PORT" prod
+      fake_toml scene "$(cat "$W/scene.port")" prod
+    } >"$W/salsa.toml"
+    salsa_start --config "$W/salsa.toml"
+    serve_env
+    declare -A R VLOG
+    begin() { # TARGET STEP...: a run on TARGET whose model takes those steps
+      local t=$1 port
+      shift
+      tx "$W/$t.json" "$@" "done"
+      run_vendor "v$t" "$W/$t.json"
+      port=v${t}_PORT
+      provider "p-$t" "${!port}"
+      start_run "$t" "Task $t" "p-$t"
+      R[$t]=$RUN VLOG[$t]=$W/v$t.vlog
+    }
+    asks() { wc -l <"${VLOG[$1]}"; }
+    of() { # TARGET: its RUN, read into $RESP
+      RUN=${R[$1]}
+      page_api GET /runs
+      want 200
+    }
+    is() { # TARGET JQ WHAT
+      of "$1"
+      jq -e --arg r "$RUN" ".items[] | select(.id == \$r) | $2" "$RESP" >/dev/null || fail "$1: $3: $(head -c 2500 "$RESP")"
+    }
+    nth_approval() { jq -rs "map(select(.kind == \"confirmation\"))[$1].detail.approval" "$W/$RUN.events"; }
+    again() { # TARGET: its person asks again
+      RUN=${R[$1]}
+      page_api POST "/runs/$RUN/ask-again"
+      want 200 '.lapsed == null and .state != "waiting"' "$1 asked again"
+    }
+    begin left shell "echo left >>$W/ran" say "Not reached."
+    begin box shell "echo box >>$W/ran" say "It ran."
+    begin kept shell "echo kept >>$W/ran" say "Not done, then."
+    begin still click 100 100 say "Clicked."
+    begin scene click 512 384 say "The screen changed, so I stopped."
+    lapsed() { jq -e '[.items[] | select(.lapsed != null)] | length == 5' "$RESP" >/dev/null; }
+    all_lapsed() { page_api GET /runs && lapsed; }
+    wait_for 30 all_lapsed || fail "not every held action lapsed: $(head -c 3000 "$RESP")"
+    for t in "${!R[@]}"; do
+      is "$t" '.state == "waiting" and .waiting == null and .since < .lapsed.at and .lapsed.at < .lapsed.until' "it stays put, and says since and until when"
+      [[ $(asks "$t") == 1 ]] || fail "$t asked its model while nobody was there"
+    done
+    # The lapsed confirmation can't be used: not here, nor on its own page.
+    RUN=${R[box]}
+    follow 10 'any(.[]; .kind == "decided")'
+    AP1=$(nth_approval 0)
+    page_api POST "/runs/$RUN/confirmations/$AP1" '{"decision": "confirm"}'
+    want 412
+    page_api POST "/me/approvals/$AP1" '{"decision": "confirm"}'
+    want 412
+    [[ ! -e $W/ran ]] || fail "a command ran unconfirmed: $(cat "$W/ran")"
+    again box
+    follow 30 'map(select(.kind == "confirmation")) | length == 2'
+    AP2=$(nth_approval 1)
+    [[ $AP2 == ap-* && $AP2 != "$AP1" ]] || fail "asked again, the approval is $AP2, the lapsed one $AP1"
+    [[ $(asks box) == 1 ]] || fail "asking again asked the model"
+    page_api POST "/runs/$RUN/ask-again"
+    want 412
+    page_api POST "/runs/$RUN/confirmations/$AP2" '{"decision": "confirm"}'
+    want 200 '.decision == "confirmed"' "the new confirmation"
+    follow 30
+    events_have '.[-1] | .kind == "ended" and .detail.state == "done"' "the command's run ended done"
+    [[ $(cat "$W/ran") == box ]] || fail "what ran isn't what was confirmed: $(cat "$W/ran")"
+    # A desktop whose screen is as it was: the same act, held anew.
+    clicks() { grep -c '"type": "pointer"' "$still_EVENTS" || true; }
+    [[ $(clicks) == 0 ]] || fail "the held click reached the desktop"
+    again still
+    confirm_nth 2
+    follow 30
+    [[ $(asks still) == 2 && $(clicks) != 0 ]] || fail "the click asked for again didn't run: $(asks still) requests, $(clicks) pointer events"
+    # One whose screen changed since: no old picture to confirm; the model looks first.
+    printf '{"draw": [384, 288, 256, 128, 230, 230, 230]}\n' >"$W/scene.fifo"
+    sleep 1
+    again scene
+    follow 30
+    events_have 'map(select(.kind == "confirmation")) | length == 1' "the act on the old screen wasn't held again"
+    jq -s -e 'length == 2 and (.[1].body.messages[-1].content | .[0].is_error
+      and (.[0].content[0].text | startswith("Not run: the screen changed")) and any(.[]; .type == "image"))' "${VLOG[scene]}" >/dev/null ||
+      fail "the model didn't see the screen as it is now: $(sed -n 2p "${VLOG[scene]}" | tail -c 1500)"
+    # A restart: still lapsed, until the same time, and its model still not asked. Declined, the
+    # model hears so.
+    is kept '.lapsed != null' "it is still lapsed"
+    WAS=$(jq -c --arg r "$RUN" '.items[] | select(.id == $r) | [.lapsed, .since]' "$RESP")
+    salsa_stop || fail "salsa serve didn't stop cleanly with a run lapsed"
+    SALSA_KEEP_STATE=1 salsa_start --config "$W/salsa.toml"
+    serve_env
+    of kept
+    [[ $(jq -c --arg r "$RUN" '.items[] | select(.id == $r) | [.lapsed, .since]' "$RESP") == "$WAS" ]] || fail "after the restart, not $WAS: $(head -c 2500 "$RESP")"
+    [[ $(asks kept) == 1 ]] || fail "the restart had the model asked"
+    AP=$(jq -r '.[0].approval' <<<"$WAS")
+    page_api POST "/runs/$RUN/confirmations/$AP" '{"decision": "decline"}'
+    want 200 '.decision == "declined"' "the lapsed action declined"
+    follow 30
+    jq -s -e 'length == 2 and .[1].body.messages[-1].content[0].content[0].text == "Not run: the person declined it."' "${VLOG[kept]}" >/dev/null ||
+      fail "the model didn't hear the decline: $(sed -n 2p "${VLOG[kept]}" | tail -c 1500)"
+    # Nobody ever comes for the last.
+    RUN=${R[left]}
+    follow 60
+    events_have '.[-1] | .kind == "ended" and .detail.state == "failed" and .detail.why == "unanswered" and (.text | startswith("Nobody answered for 40 s: "))' "past the limit it ended, saying what wasn't done"
+    [[ $(asks left) == 1 && $(cat "$W/ran") == box ]] || fail "a run nobody came for asked its model or ran: $(cat "$W/ran")"
+    "$SALSA_BIN" audit list --json --limit 0 --state-dir "$SALSA_STATE" >"$W/audit.json"
+    # The lapse stays one in the audit, beside the new confirmation's own entry.
+    jq -e --arg a "$AP1" --arg b "$AP2" --arg r "${R[box]}" '[.entries[] | select(.action == "approval.decided" and (.subject == $a or .subject == $b)) | [.subject, .detail.decision]] == [[$b, "confirmed"]]
+      and any(.entries[]; .action == "run.lapsed" and .subject == $r and .detail == {approval: $a})' "$W/audit.json" >/dev/null ||
+      fail "the audit doesn't keep the lapse as a lapse beside the new confirmation: $(jq -c --arg r "${R[box]}" '[.entries[] | select(.subject == $r or .action == "approval.decided")]' "$W/audit.json" | head -c 2000)"
+    jq -e --arg a "$AP1" --arg r "${R[box]}" 'any(.entries[]; .action == "run.lapse_answered" and .subject == $r and .detail == {approval: $a, answer: "ask_again"})' "$W/audit.json" >/dev/null ||
+      fail "the asking again isn't audited"
+    echo "ok: an action nobody confirmed in time keeps its run put, with no request to its model, through a restart too; it runs only under a new confirmation, or the model looks first; declined, the model hears so; past the limit the run ends, saying what wasn't done"
+    ;;
+
   terminal)
     sshd_start
     target_toml box "$SSHD_PORT" "$SSHD_HOSTKEY" >"$W/salsa.toml"
@@ -929,7 +1203,7 @@ print(c.execute("SELECT count(*) FROM jobs WHERE run = ?", (sys.argv[2],)).fetch
     page_api GET /runs
     want 200 '.items[0].kind == "terminal" and .items[0].state == "done" and .items[0].tokens == 3120' "the run, a terminal's"
     jq -s -e 'length == 2 and all(.[]; .key_ok and .path == "/v1/messages" and .betas == null)
-      and (.[0].body.tools | map(.name) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"])
+      and (.[0].body.tools | map(.name) == ["shell", "read_file", "write_file", "terminal", "ask_person", "wait_for", "message_person", "task_done"])
       and (.[1].body.messages[2].content[0] | .tool_use_id == "toolu_0_0" and (.content[0].text | contains("salsa-run")))' \
       "$W/v.vlog" >/dev/null || fail "the vendor's requests: $(head -c 2000 "$W/v.vlog")"
     # The run's session is recorded to its end, its command among the calls with its answer.
@@ -1092,7 +1366,7 @@ PY
     page_api GET /runs
     want 200 '.items[0].kind == "terminal" and .items[0].state == "done" and .items[0].tokens == 3120' "the run, a terminal's"
     jq -s -e 'length == 2 and all(.[]; .key_ok and .auth == "bearer" and .path == "/responses"
-        and (.body.tools | all(.type == "function") and map(.name) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"]))
+        and (.body.tools | all(.type == "function") and map(.name) == ["shell", "read_file", "write_file", "terminal", "ask_person", "wait_for", "message_person", "task_done"]))
       and (.[1].body.input | map(.type // .role) == ["developer", "user", "message", "function_call", "function_call_output"])
       and (.[1].body.input[4] | .call_id == "call_0_0" and (.output | contains("salsa-openai")))' \
       "$W/v.vlog" >/dev/null || fail "the vendor's requests: $(head -c 3000 "$W/v.vlog")"
@@ -1214,7 +1488,7 @@ PY
     page_api GET /runs
     want 200 '.items[0].kind == "terminal" and .items[0].state == "done" and .items[0].tokens == 3120' "the run, a terminal's"
     jq -s -e 'length == 2 and all(.[]; .key_ok and .auth == "x-goog-api-key" and .path == "/v1beta/interactions"
-        and (.body.tools | all(.type == "function") and map(.name) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"]))
+        and (.body.tools | all(.type == "function") and map(.name) == ["shell", "read_file", "write_file", "terminal", "ask_person", "wait_for", "message_person", "task_done"]))
       and (.[1].body.input | map(.type) == ["user_input", "model_output", "function_call", "function_result"])
       and (.[1].body.input[3] | .call_id == "fc_0_0" and .name == "shell" and (.result | contains("salsa-gemini")))' \
       "$W/v.vlog" >/dev/null || fail "the vendor's requests: $(head -c 3000 "$W/v.vlog")"
@@ -1882,15 +2156,17 @@ PY
       and .text == "The model'"'"'s answer was cut off at its limit of 16000 tokens, before it finished: nothing of that turn was run."' "a cut-off answer ended it failed, and says why"
     events_have 'all(.[]; .detail.tool != "shell_run") and any(.[]; .kind == "model" and .text == "I will print it.")' "the cut-off call wasn't run, and what the model said is a step"
     [[ $(wc -l <"$W/v3.vlog") == 1 ]] || fail "the run asked the provider again: $(cat "$W/v3.vlog")"
-    # The model ends its turn with no words: the run is done, and its end says so (not nothing).
+    # The model ends its turn with no words: the run ends failed, the model's end, and says that
+    # nobody can tell whether it is done.
     tx "$W/none.json" empty
     run_vendor v4 "$W/none.json"
     provider claude4 "$v4_PORT"
     start_run box "Print salsa-none" claude4
     follow 60
-    events_have '.[-1] | .kind == "ended" and .detail.state == "done"
-      and .text == "The model ended its turn without saying anything."' "an empty answer's end says so"
-    echo "ok: a 200 that isn't a Messages answer ends the run failed, says why, and is logged; a cut-off answer runs nothing and ends failed; an empty one says so"
+    events_have '.[-1] | .kind == "ended" and .detail.state == "failed" and .detail.why == "model"
+      and .text == "The model stopped without a word, so Salsa can'"'"'t tell whether the task is done: look at what it did before you start it again."' "an empty answer ended it failed, and says so"
+    [[ $(wc -l <"$W/v4.vlog") == 1 ]] || fail "the run asked the provider again: $(cat "$W/v4.vlog")"
+    echo "ok: a 200 that isn't a Messages answer ends the run failed, says why, and is logged; a cut-off answer runs nothing and ends failed; an empty one ends failed"
     ;;
 
   lease)
@@ -2055,6 +2331,66 @@ PY
     echo "ok: the screen changes while the model thinks: its act isn't run, it is told in words with the screen now after the results, and its act sent again runs once"
     ;;
 
+  away)
+    # Gate 43's scene desktop as the target `fake`, stopped while the model thinks and started
+    # again on its port once the run has found it gone, as a computer that restarts.
+    scene() { # [ARG...]: starts it, its pid in SCENE
+      python3 -I "$REPO_ROOT/checks/43-settling-steps-and-staleness-on/scenes.py" \
+        "$W/scene.port" "$W/scene.log" "$W/scene.fifo" "$@" 2>>"$W/scene.err" &
+      SCENE=$!
+      RUN_VENDORS+=("$SCENE")
+    }
+    scene
+    wait_for 15 test -s "$W/scene.port" || fail "the scene desktop wrote no port within 15 s: $(tail -c 400 "$W/scene.err")"
+    PORT=$(cat "$W/scene.port")
+    desk_env "$(fake_toml fake "$PORT")"
+    tx "$W/away.json" click 512 384 + type salsa \
+      say "Again." click 512 384 + computer wait '{"duration": 8}' + type salsa \
+      say "Once more." click 512 384 + type salsa say Typed. "done"
+    run_vendor v "$W/away.json" --hold "0:$W/think.go"
+    provider claude "$v_PORT"
+    start_run fake "Type salsa in the window" claude
+    asked() { [[ -s $W/v.vlog ]]; }
+    wait_for 30 asked || fail "the run never asked the model"
+    kill "$SCENE"
+    wait "$SCENE" 2>/dev/null || true
+    # Salsa has seen it go: the act that comes finds the session suspended.
+    gone() {
+      "$SALSA_BIN" audit list --json --limit 0 --state-dir "$SALSA_STATE" |
+        jq -e '[.entries[] | select(.action == "session.closed")] | length > 0' >/dev/null
+    }
+    wait_for 30 gone || fail "Salsa didn't see that the desktop went away"
+    : >"$W/think.go"
+    follow 60 'any(.[]; .kind == "result" and (.text | contains("the run waits for it")))'
+    sleep 3 # away for longer than the run's first tries
+    scene --port "$PORT"
+    # And again under an act: once its click has arrived, while it waits before it types.
+    clicked() { jq -s -e 'any(.[]; .type == "pointer" and .buttons == 1)' "$W/scene.log" >/dev/null; }
+    wait_for 60 clicked || fail "the run's act never reached the desktop: $(tail -c 800 "$W/$RUN.events")"
+    kill "$SCENE"
+    wait "$SCENE" 2>/dev/null || true
+    follow 60 'map(select(.kind == "result" and (.text | contains("the run waits for it")))) | length == 2'
+    cp "$W/scene.log" "$W/scene-cut.log"
+    scene --port "$PORT"
+    follow 60
+    events_have '.[-1] | .kind == "ended" and .detail.state == "done" and .text == "Typed."' "it ended done"
+    events_have 'map(select(.kind == "result" and (.text | contains("the run waits for it")))) | length == 2' "each wait said once"
+    events_have 'all(.[]; .text | contains("open fake again") | not)' "no open that failed"
+    jq -s -e 'length == 4 and ([.[1].body.messages[-1].content[].content[]?.text] | join(" ") | contains("Not run"))' \
+      "$W/v.vlog" >/dev/null || fail "the model didn't hear that its act didn't run: $(sed -n 2p "$W/v.vlog" | tail -c 2000)"
+    jq -s -e '.[2].body.messages[-1].content | (map(select(.type == "tool_result")) | length == 3
+        and all(.[]; .content[0].text | startswith("Salsa can'"'"'t tell whether this ran"))) and any(.[]; .type == "image")' \
+      "$W/v.vlog" >/dev/null || fail "the model didn't hear that its act may have run in part, with the screen: $(sed -n 3p "$W/v.vlog" | tail -c 2000)"
+    python3 -I - "$W/scene-cut.log" "$W/scene.log" <<'PY' || fail "the scene desktop's input: $(tail -c 1500 "$W/scene.log")"
+import json, sys
+cut, after = ([json.loads(l) for l in open(f) if l.strip()] for f in sys.argv[1:])
+after = after[len(cut):] if after[:len(cut)] == cut else after
+typed = lambda lines: "".join(chr(k["keysym"]) for k in lines if k.get("type") == "key" and k.get("down") and 32 <= k.get("keysym", 0) < 127)
+assert (typed(cut), typed(after)) == ("", "salsa"), (typed(cut), typed(after))
+PY
+    echo "ok: a run whose desktop goes away, between its acts or under one, waits for it, says so once, and goes on when it is back: the model lost a turn each time, heard whether its act may have run, and nothing ran twice"
+    ;;
+
   cut-act)
     desk_vnc
     # The turn's act clicks, then waits 20 s (an act's wait is at most 10): salsa serve restarts
@@ -2148,9 +2484,10 @@ PY
     # shellcheck disable=SC2016  # $c is jq's
     jq -s -e --arg c "$CODE" 'length == 4
       and (.[0].betas == null and .[0].path == "/v1/messages")
-      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "ask_person", "show_on_screen", "wait_for", "message_person", "task_done"]
+      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "terminal", "ask_person", "show_on_screen", "wait_for", "message_person", "task_done"]
       and (.[0].body.tools[1].input_schema.properties.target.enum == ["box"])
-      and (.[0].body.tools[4].input_schema.properties.target.enum == ["box", "fake"])
+      and (.[0].body.tools[4].input_schema.properties.target.enum == ["box"])
+      and (.[0].body.tools[5].input_schema.properties.target.enum == ["box", "fake"])
       and (.[0].body.system[0].text | endswith("Your targets:\n- box: a shell on an SSH host (tags: prod)\n- fake: a desktop, over VNC"))
       and (.[0].body.messages[0].content | map(.type) == ["text", "text", "image"])
       and (.[0].body.messages[0].content[1].text == "The computer tool acts on fake now: this is its screen.")
@@ -2266,8 +2603,8 @@ print(c.execute("SELECT count(*) FROM jobs WHERE run = ?", (sys.argv[2],)).fetch
     # refuse, its words and its call as they were.
     # shellcheck disable=SC2016  # $c is jq's
     jq -s -e --arg c "$CODE" 'length == 4
-      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "ask_person", "show_on_screen", "wait_for", "message_person", "task_done"]
-      and (.[0].body.tools[6].input_schema | .properties.target.enum == ["box", "fake"] and .required == ["target", "what"])
+      and (.[0].body.tools | map(.type // .name)) == ["computer_toolset_20260801", "shell", "read_file", "write_file", "terminal", "ask_person", "show_on_screen", "wait_for", "message_person", "task_done"]
+      and (.[0].body.tools[7].input_schema | .properties.target.enum == ["box", "fake"] and .required == ["target", "what"])
       and (.[0].body.messages[0].content | map(.type) == ["text", "text", "image"])
       and (.[1].body.messages[0].content | map(.type) == ["text", "text", "text"]
         and .[2].text == "(A screenshot was here: Salsa doesn'"'"'t keep screenshots when it saves a run.)")
@@ -2407,8 +2744,8 @@ PY
       '{"wait_lease": {"state": "paused", "role": "viewer"}}' \
       '{"lease": "take_over"}' \
       '{"wait_lease": {"state": "person", "role": "controller"}}' \
-      '{"type": "echo PERSON-$((40+2))\r"}' \
-      '{"wait": "PERSON-42", "timeout_ms": 15000}' \
+      '{"type": "echo PERSON-$((40+2)); echo OVER-$((1+1))\r"}' \
+      '{"wait": "OVER-2", "timeout_ms": 15000}' \
       '{"lease": "hand_back"}' \
       '{"wait_lease": {"state": "paused", "role": "viewer"}, "timeout_ms": 30000}' \
       '{"lease": "hand_back"}' \
@@ -2423,14 +2760,14 @@ PY
     [[ ! -e $W/after-the-ask ]] || fail "the shell call after the ask ran"
     # The model asked with the tool, and heard what the person did, with the terminal's screen.
     # shellcheck disable=SC2016  # $j is jq's
-    jq -s -e --arg j "$J" '((.[0].body.tools | map(.name)) == ["shell", "read_file", "write_file", "ask_person", "wait_for", "message_person", "task_done"])
+    jq -s -e --arg j "$J" '((.[0].body.tools | map(.name)) == ["shell", "read_file", "write_file", "terminal", "ask_person", "wait_for", "message_person", "task_done"])
       and (.[1].body.messages[2].content as $c | ($c | map(.tool_use_id)) == ["toolu_0_0", "toolu_0_1"]
         and ($c[0] | has("is_error") | not)
         and ($c[0].content[0].text | startswith("The person took over and has handed the session back (")
           and contains("(job " + $j + ")") and contains("Its screen now:\n") and contains("\nPERSON-42\n"))
         and $c[1].is_error and ($c[1].content[0].text | startswith("Not run: it came after ask_person")))
       and (.[2].body.messages[4].content[0] | .tool_use_id == "toolu_1_0"
-        and (.content[0].text | startswith("The person handed the session back without taking over") and contains("(job " + $j + ")")))' \
+        and (.content[0].text | startswith("The person handed the session back without taking it over.") and contains("(job " + $j + ")")))' \
       "$W/v.vlog" >/dev/null || fail "the model wasn't told of the hand-backs with the screen: $(tail -c 3000 "$W/v.vlog")"
     lease_entries "$W/lease.json" "$H"
     # shellcheck disable=SC2016  # $j is jq's
@@ -2461,6 +2798,57 @@ PY
       and (.[2].body.messages[4].content[0].content[0].text | contains("X-DONE"))' "$W/e.vlog" >/dev/null ||
       fail "the model wasn't told no one came, or its command didn't run: $(tail -c 2500 "$W/e.vlog")"
     echo "ok: a terminal run's request no one answers runs out: the model hears no one came, with the screen, and its next command runs"
+    ;;
+
+  terminal-program)
+    box_ssh
+    cat >"$W/ask.sh" <<SH
+printf 'Which channel? '; read -r c; echo "CHOSE-\$c"
+printf 'Password: '; stty -echo; read -r p; stty echo; echo; echo "HELD-\$p"
+until [ -e "$W/go" ]; do sleep 0.2; done
+echo "READY-\$((40+2))"
+SH
+    tx "$W/program.json" say "It asks." terminal "{\"command\": \"sh $W/ask.sh\"}" \
+      terminal '{"text": "beta", "keys": ["enter"]}' \
+      terminal '{"text": "from-a-file", "keys": ["enter"]}' \
+      ask_person other "Type the password" \
+      shell "touch $W/go" terminal '{"wait_seconds": 10}' \
+      shell "seq 100000 109999" say "Published." "done"
+    run_vendor v "$W/program.json"
+    provider claude "$v_PORT"
+    start_run box "Publish it" claude
+    follow 90 'any(.[]; .kind == "lease")'
+    WATCH=$(jq -rs 'map(select(.kind == "result" and .detail.watch != null))[0].detail.watch' "$W/$RUN.events")
+    [[ $WATCH == sh-*/j-* ]] || fail "no result names the program's terminal ($WATCH): $(tail -c 1500 "$W/$RUN.events")"
+    steps "$W/watch.steps" \
+      '{"wait_lease": {"state": "paused", "role": "viewer"}}' \
+      '{"lease": "take_over"}' \
+      '{"wait_lease": {"state": "person", "role": "controller"}}' \
+      '{"type": "s3cret-word\r"}' \
+      '{"wait": "HELD-s3cret-word", "timeout_ms": 15000}' \
+      '{"lease": "hand_back"}' \
+      '{"wait_lease": {"state": "agent", "role": "viewer"}}' \
+      '{"close": true}'
+    pw_bg watch "$WATCH" "$W/watch.steps"
+    pw_done watch 60 || fail "the watcher's script failed ($RC): $(tail -c 600 "$W/watch.err") $(evs watch)"
+    follow 90
+    events_have '.[-1] | .kind == "ended" and .detail.state == "done"' "it went on to done after the hand-back"
+    # shellcheck disable=SC2016  # $w is jq's
+    events_have --arg w "$W" 'map(select(.kind == "action" and (.detail.tool == "shell_run" or .detail.tool == "shell_write")) | .text)
+      == ["run in a terminal: sh " + $w + "/ask.sh", "type “beta”, enter in its terminal", "run touch " + $w + "/go", "run seq 100000 109999"]' \
+      "what it ran and typed, in words, and no password"
+    events_have 'any(.[]; .kind == "result" and .text == "the program in its terminal has ended")' "the program's end"
+    jq -s -e 'def told($n): .[$n].body.messages[2 * $n].content[0].content[0].text;
+      (told(1) | startswith("The program runs.") and contains("Which channel?"))
+      and (told(2) | contains("CHOSE-beta") and contains("Password:"))
+      and (told(3) | startswith("Not typed: the program asks for a password"))
+      and (told(4) | contains("They had your terminal") and contains("is kept from you") and (contains("HELD-") | not))
+      and (told(5) == "Exit status 0, no output.")
+      and (told(6) | startswith("The program ended: exit status 0.") and contains("READY-42"))
+      and (told(7) | startswith("Exit status 0. The output is long") and contains("[Salsa: ") and contains("109999\n[Salsa: this was only") and contains("/out before you act on it"))' \
+      "$W/v.vlog" >/dev/null || fail "what the model heard: $(jq -sc '.[-1].body.messages | map(select(.role == "user").content[0].content[0].text // "" | .[0:400])' "$W/v.vlog")"
+    ! grep -q s3cret "$W/v.vlog" || fail "the model was sent the password"
+    echo "ok: a terminal run's model answers a program that asks, isn't let type a password the person never gave, and they type it in the same terminal, kept from the model"
     ;;
 
   steps)

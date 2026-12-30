@@ -185,7 +185,9 @@ test("an agent session's recording plays as a transcript", async ({ page }) => {
   await expect(row.locator('td').nth(1)).toHaveText('dev');
   await expect(row.locator('td').nth(2)).toHaveText('Agent');
   await page.getByTestId(`salsa-recording-${id}`).click();
-  await expect(page.getByTestId('app-player-state')).toHaveText('Ready', { timeout: 15_000 });
+  // It opens at its end, with what the agent did on the screen; Play starts from the top.
+  await expect(page.getByTestId('app-player-state')).toHaveText('Paused', { timeout: 15_000 });
+  await expect.poll(() => playerHook(page).playerText()).toMatch(new RegExp(`^${text}$`, 'm'));
   await page.getByTestId('app-player-speed').selectOption('16');
   await page.getByTestId('app-player-toggle').click();
   await expect(page.getByTestId('app-player-state')).toHaveText('Ended', { timeout: 60_000 });
@@ -194,5 +196,5 @@ test("an agent session's recording plays as a transcript", async ({ page }) => {
   const seek = page.getByTestId('app-player-seek');
   const end = Number(await seek.getAttribute('max'));
   await seek.fill(String(Math.min(Math.ceil(at * 1000) + 1, end)));
-  await expect.poll(() => playerHook(page).playerText()).toMatch(new RegExp(`shell_run[\\s\\S]*^${text}$`, 'm'));
+  await expect.poll(() => playerHook(page).playerText()).toMatch(new RegExp(`^\\$ printf [^\\n]*#\\d+[\\s\\S]*^${text}$`, 'm'));
 });

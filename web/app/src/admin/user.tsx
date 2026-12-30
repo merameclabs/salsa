@@ -30,11 +30,10 @@
 import type { AdminUser, UserRemoved } from '@salsa/api';
 import { useContext, useEffect, useState } from 'preact/hooks';
 
-import { allPages, api, fieldErrors, isCode, messageOf, notFound, refusalOf, signedOut } from '../api.ts';
+import { allPages, api, isCode, messageOf, notFound, refusalOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog, useShown } from '../ds/dialog.tsx';
-import { Field } from '../ds/field.tsx';
-import { Form, type FormError } from '../ds/form.tsx';
+import { Form } from '../ds/form.tsx';
 import { StatusPill } from '../ds/pill.tsx';
 import { RadioGroup } from '../ds/radio-group.tsx';
 import { t } from '../messages/index.ts';
@@ -46,6 +45,7 @@ import { ErrorState, Loading, NotFound } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { setFlash } from './common.ts';
+import { useForm } from './form.tsx';
 import { splitList } from './schema-form.ts';
 import { nameOf } from './users.tsx';
 
@@ -58,24 +58,18 @@ type Loaded =
 const ROLES = 'app-admin-user-roles';
 const ACCOUNT = 'app-admin-user-account';
 
-interface Errors {
-  readonly list: readonly FormError[];
-  readonly at: ReadonlyMap<string, string>;
-  readonly seq: number;
-}
-
 export function UserPage({ id }: { readonly id: string }) {
-  const { user: me, signedOut: onSignedOut } = useContext(User);
+  const { user: me } = useContext(User);
   const setHeading = useContext(Heading);
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
-  const [roles, setRoles] = useState('');
-  const [disabled, setDisabled] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<'no' | 'saved' | 'turned-off'>('no');
   const [stale, setStale] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const [errors, setErrors] = useState<Errors>({ list: [], at: new Map(), seq: 0 });
+  const read = loaded.state === 'ready' ? loaded.user : null;
+  const form = useForm('app-admin-user', { roles: read?.settings.roles.join(' ') ?? '', account: read?.settings.disabled === true ? 'off' : 'active' }, read);
+  const { roles } = form.values;
+  const disabled = form.values.account === 'off';
   const [removing, setRemoving] = useState(false);
   // Admin roles: the roles that make a kind of admin, which a sysadmin gives and takes away none of.
   const sysadmin = me.state === 'ready' && me.me.sysadmin;
@@ -83,7 +77,7 @@ export function UserPage({ id }: { readonly id: string }) {
   useEffect(() => {
     if (!sysadmin) return undefined;
     let live = true;
-    allPages((cursor) => api.adminRoleList(cursor === undefined ? { limit: 200 } : { limit: 200, cursor })).then(
+    allPages((page) => api.adminRoleList(page)).then(
       (all) => {
         if (live) setReserved(new Set(all.filter((role) => role.kind !== null).map((role) => role.role)));
       },
@@ -97,8 +91,6 @@ export function UserPage({ id }: { readonly id: string }) {
 
   const took = (user: AdminUser) => {
     setLoaded({ state: 'ready', user });
-    setRoles(user.settings.roles.join(' '));
-    setDisabled(user.settings.disabled);
     setHeading(nameOf(user));
   };
 
@@ -110,13 +102,11 @@ export function UserPage({ id }: { readonly id: string }) {
         if (!live) return;
         setStale(false);
         setRefused(null);
-        setErrors((old) => ({ list: [], at: new Map(), seq: old.seq }));
         took(user);
       },
       (e: unknown) => {
         if (!live) return;
-        if (signedOut(e)) onSignedOut();
-        else if (notFound(e)) setLoaded({ state: 'not-found' });
+        if (notFound(e)) setLoaded({ state: 'not-found' });
         else setLoaded({ state: 'error', message: messageOf(e) });
       },
     );
@@ -140,22 +130,17 @@ export function UserPage({ id }: { readonly id: string }) {
   const save = () => {
     setSaved('no');
     setRefused(null);
-    setSaving(true);
+    form.setBusy(true);
     const body = { roles: verified ? splitList(roles) : [...user.settings.roles], disabled };
     api.adminUserPut(user.id, body, { ifMatch: user.etag }).then(
       (answer) => {
-        setSaving(false);
+        form.setBusy(false);
         setStale(false);
-        setErrors((old) => ({ list: [], at: new Map(), seq: old.seq }));
         took(answer);
         setSaved(!user.settings.disabled && answer.settings.disabled ? 'turned-off' : 'saved');
       },
       (e: unknown) => {
-        setSaving(false);
-        if (signedOut(e)) {
-          onSignedOut();
-          return;
-        }
+        form.setBusy(false);
         if (isCode(e, 412)) {
           setStale(true);
           return;
@@ -171,16 +156,7 @@ export function UserPage({ id }: { readonly id: string }) {
           setRefused(e.detail);
           return;
         }
-        const at = new Map<string, string>();
-        const list: FormError[] = [];
-        for (const error of fieldErrors(e)) {
-          const field = error.in !== 'body' ? null : error.name.startsWith('/roles') ? ROLES : error.name === '/disabled' ? ACCOUNT : null;
-          const label = field === ROLES ? t('users.user.roles') : field === ACCOUNT ? t('users.user.account') : null;
-          if (field !== null && !at.has(field)) at.set(field, error.detail);
-          list.push({ field, text: label === null ? error.detail : t('admin.form.error', { label, detail: error.detail }) });
-        }
-        if (list.length === 0) list.push({ field: null, text: messageOf(e) });
-        setErrors((old) => ({ list, at, seq: old.seq + 1 }));
+        form.refused(e, (error) => (error.name === '/disabled' ? 'account' : undefined));
       },
     );
   };
@@ -208,13 +184,13 @@ export function UserPage({ id }: { readonly id: string }) {
       )}
       <dl class="user-details ds-card" data-testid="app-admin-user-details" aria-label={t('users.user.details')}>
         <dt>{t('users.user.email')}</dt>
-        <dd data-testid="app-admin-user-email">
+        <dd>
           {user.email === null ? t('users.user.none') : t(user.email_verified ? 'users.user.verified' : 'users.user.unverified', { email: user.email })}
         </dd>
         <dt>{t('users.user.sign-in')}</dt>
-        <dd data-testid="app-admin-user-sign-in">{user.issuer ?? t('users.sign-in.local')}</dd>
+        <dd>{user.issuer ?? t('users.sign-in.local')}</dd>
         <dt>{t('users.user.passkeys')}</dt>
-        <dd data-testid="app-admin-user-passkeys">{user.passkeys}</dd>
+        <dd>{user.passkeys}</dd>
         <dt>{t('users.user.created')}</dt>
         <dd>{when(user.created_at)}</dd>
         <dt>{t('users.user.last')}</dt>
@@ -228,11 +204,11 @@ export function UserPage({ id }: { readonly id: string }) {
       </dl>
       <Form
         id="app-admin-user-form"
-        errors={errors.list}
-        errorsSeq={errors.seq}
+        errors={form.summary()}
+        errorsSeq={form.seq}
         onSubmit={save}
         submit={t('users.user.save')}
-        busy={saving}
+        busy={form.busy}
         testId="app-admin-user-form"
         submitTestId="app-admin-user-save"
         summaryTestId="app-admin-user-errors"
@@ -249,23 +225,12 @@ export function UserPage({ id }: { readonly id: string }) {
           </>
         }
       >
-        <section class="admin-section" aria-labelledby="app-admin-user-access" data-testid="app-admin-user-access">
+        <section class="admin-section" aria-labelledby="app-admin-user-access">
         <div class="admin-section-head">
           <h2 id="app-admin-user-access">{t('users.user.access')}</h2>
         </div>
         <div>
-        <Field
-          id={ROLES}
-          label={t('users.user.roles')}
-          value={roles}
-          onInput={(value) => {
-            setSaved('no');
-            setRoles(value);
-          }}
-          readOnly={!verified}
-          description={t('users.user.roles.help')}
-          error={errors.at.get(ROLES)}
-        />
+        {form.field('roles', t('users.user.roles'), { description: t('users.user.roles.help'), readOnly: !verified, onInput: () => setSaved('no') })}
         <p class="admin-warning" aria-live="polite" data-testid="app-admin-user-roles-warning">
           {takesRoles ? t('users.user.roles.warning', { name: nameOf(user) }) : ''}
         </p>
@@ -276,7 +241,7 @@ export function UserPage({ id }: { readonly id: string }) {
         )}
         </div>
         {!verified && (
-          <p class="view-text" data-testid="app-admin-user-no-email">
+          <p class="view-text">
             {t('users.user.no-email')}
           </p>
         )}
@@ -292,9 +257,9 @@ export function UserPage({ id }: { readonly id: string }) {
           ]}
           onChange={(value) => {
             setSaved('no');
-            setDisabled(value === 'off');
+            form.set({ account: value });
           }}
-          error={errors.at.get(ACCOUNT)}
+          error={form.at('account')}
           choiceTestId={ACCOUNT}
           segmented
         />
@@ -343,7 +308,6 @@ function RemoveDialog({ user, onDone, onCancel }: {
   readonly onDone: (result: UserRemoved | 'stale' | 'gone') => void;
   readonly onCancel: () => void;
 }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const shown = useShown(user);
   const email = shown?.email_verified === true ? shown.email : null;
   return (
@@ -358,8 +322,7 @@ function RemoveDialog({ user, onDone, onCancel }: {
         api.adminUserDelete(user.id, { ifMatch: user.etag }).then(
           onDone,
           (e: unknown) => {
-            if (signedOut(e)) onSignedOut();
-            else if (isCode(e, 412)) onDone('stale');
+            if (isCode(e, 412)) onDone('stale');
             else if (notFound(e)) onDone('gone');
             else fail(refusalOf(e));
           },

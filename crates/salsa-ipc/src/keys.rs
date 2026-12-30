@@ -31,7 +31,10 @@ use crate::{Message, NamedSecret, Secret};
 /// a target's removal unbinds its secrets.
 /// Version 15 added `RenameTarget` and `TargetRenamed`: a target's rename binds
 /// its secrets to its new name.
-pub const KEYS_IPC_VERSION: u32 = 15;
+/// Version 16 added `SignClientCertificate` and `ClientCertificateSigned`: the certificate a Salsa
+/// client is to trust from now on.
+/// Version 17 added `SignClientBuild`: the Salsa client's builds that came with this salsa.
+pub const KEYS_IPC_VERSION: u32 = 17;
 /// A VAPID token's signing input starts with its header, `{"typ":"JWT","alg":"ES256"}` in
 /// base64url, and a dot, as the edge writes it: the keys process signs nothing
 /// else with the push key.
@@ -169,6 +172,19 @@ pub enum ToKeys {
     /// The anchor key's public key, which checks this node's anchor log:
     /// answered with `FromKeys::AnchorKey`.
     AnchorKey { id: u64 },
+    /// The certificate whose SHA-256 is `sha256` (64 lowercase hex digits), to name to the Salsa
+    /// clients: answered with `FromKeys::ClientCertificateSigned`, or `FromKeys::Refused`. The
+    /// keys process writes what it signs itself, so nothing else is signed this way.
+    SignClientCertificate { id: u64, sha256: String },
+    /// The Salsa client's build `file` (its download's name) whose SHA-256 is `sha256`: answered
+    /// with `FromKeys::ClientCertificateSigned`, or `FromKeys::Refused` unless it is one of the
+    /// builds that came with this salsa, which the keys process read at its own start. So the edge
+    /// can have no other build signed.
+    SignClientBuild {
+        id: u64,
+        file: String,
+        sha256: String,
+    },
     /// Unbinds every secret from the target `target`, which is being removed:
     /// answered with `FromKeys::TargetUnbound`, or
     /// `FromKeys::Refused` when the vault can't be read or written.
@@ -345,6 +361,17 @@ impl std::fmt::Debug for ToKeys {
                 .finish(),
             Self::EdgeKey { id } => f.debug_struct("EdgeKey").field("id", id).finish(),
             Self::AnchorKey { id } => f.debug_struct("AnchorKey").field("id", id).finish(),
+            Self::SignClientCertificate { id, sha256 } => f
+                .debug_struct("SignClientCertificate")
+                .field("id", id)
+                .field("sha256", sha256)
+                .finish(),
+            Self::SignClientBuild { id, file, sha256 } => f
+                .debug_struct("SignClientBuild")
+                .field("id", id)
+                .field("file", file)
+                .field("sha256", sha256)
+                .finish(),
             Self::UnbindTarget { id, target } => f
                 .debug_struct("UnbindTarget")
                 .field("id", id)
@@ -635,6 +662,13 @@ pub enum FromKeys {
         kid: String,
         public_key: Vec<u8>,
     },
+    /// The client build key's public key and its signature, each in standard base64: of a
+    /// certificate, or of a build that came with this salsa.
+    ClientCertificateSigned {
+        id: u64,
+        key: String,
+        signature: String,
+    },
     /// What unbinding the target did.
     TargetUnbound { id: u64, unbound: Unbound },
     /// The secrets the target's rename bound to its new name, sorted.
@@ -772,6 +806,11 @@ impl std::fmt::Debug for FromKeys {
                 .field("id", id)
                 .field("kid", kid)
                 .field("public_key_len", &public_key.len())
+                .finish(),
+            Self::ClientCertificateSigned { id, key, .. } => f
+                .debug_struct("ClientCertificateSigned")
+                .field("id", id)
+                .field("key", key)
                 .finish(),
             Self::TargetUnbound { id, unbound } => f
                 .debug_struct("TargetUnbound")

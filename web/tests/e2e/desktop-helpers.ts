@@ -132,7 +132,7 @@ async function startRdpWith<E>(
 
 /** SIGTERM to the testenv, which stops its programs and removes its directory. */
 export function stopVnc(v: { child: ChildProcess }): Promise<void> {
-  if (v.child.exitCode !== null) return Promise.resolve();
+  if (v.child.exitCode !== null || v.child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     v.child.once('exit', () => resolve());
     v.child.kill('SIGTERM');

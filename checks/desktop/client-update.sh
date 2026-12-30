@@ -24,6 +24,10 @@
 #   takes it. The build is put in as the operator's guide says: signed where it was built, its
 #   .sig copied in, then the build.
 # - The audit log has the admin's choices and each halted build.
+# - The builds that came with the salsa (`share/salsa-client` beside its `bin`, as the container
+#   image and the quick start have them), with no [client] downloads: nobody signs them, and a
+#   client on an older build takes the new one once updates are on, and not before. With a .sig
+#   of the admin's own beside it that doesn't hold, the admin's stands: the build is refused.
 set -euo pipefail
 source "$REPO_ROOT/checks/24-vnc-desktop/lib.sh"
 CLIENT_BIN=${SALSA_CLIENT_BIN:-$REPO_ROOT/target/release/salsa-client}
@@ -207,4 +211,36 @@ wait_for 60 eval '[[ $(sha "$W/c1/salsa-client") == "$NEWEST" ]]' ||
 "$SALSA_BIN" audit list --limit 0 --json --state-dir "$SALSA_STATE" >"$W/audit.json"
 jq -e '[.entries[] | .action] | (index("client_updates.set") != null and index("client.update_failed") != null)' \
   "$W/audit.json" >/dev/null || fail "the audit log's updates: $(jq -c '[.entries[].action]' "$W/audit.json" | tail -c 600)"
-echo "ok: three clients refused an unsigned build and one signed elsewhere, came back from one that can't link; with fifty simulated, all took the signed one (one after its session) in $((took / 1000)) s; 10% and 20% held; off took back a build held for a session's end"
+
+# The builds that came with the salsa: nobody signs them.
+salsa_stop
+mkdir -p "$W/came/bin" "$W/came/share/salsa-client" "$W/c4"
+cp "$SALSA_BIN" "$W/came/bin/salsa"
+cp "$W/new" "$W/came/share/salsa-client/$file"
+SALSA_BIN=$W/came/bin/salsa
+salsa_start # with no --config: the builds that came with it all the same
+pin=$(grep -o 'self-signed certificate sha256=[0-9a-f]*' "$SALSA_STATE/stderr" | head -n 1 | sed 's/.*=//')
+"$SALSA_BIN" target key add came --state-dir "$SALSA_STATE" >"$W/key4"
+cp "$W/old" "$W/c4/salsa-client"
+"$W/c4/salsa-client" enrol "$SALSA_URL" --key "$(head -n 1 "$W/key4")" --pin "$pin" --name c4 --vnc test-pattern \
+  --ssh off --config "$W/c4.json" >"$W/c4.out" 2>"$W/c4.err" </dev/null &
+CLIENTS+=("$!")
+wait_for 20 fleet_on "$OLD" 1 || fail "c4 didn't link: $(updates show --json) $(tail -c 300 "$W/c4.err")"
+sleep 12
+(($(said c4 'offers the build') == 0)) || fail "c4 was offered the build that came with salsa with updates off"
+updates set on >/dev/null
+wait_for 60 eval '[[ $(sha "$W/c4/salsa-client") == "$NEW" ]]' ||
+  fail "c4 didn't take the build that came with salsa: $(updates show) $(tail -c 600 "$W/c4.err")"
+wait_for 30 fleet_on "$NEW" 1 || fail "c4's link doesn't say the new build: $(updates show --json)"
+[[ ! -e $W/came/share/salsa-client/$file.sig ]] || fail "a signature was written beside the builds that came with salsa"
+# A signature the admin put beside such a build stands, though it is another instance's: the next
+# release's build, there as salsa starts again (it would sign it, had it none).
+salsa_stop
+echo '# no [client] table, as the image has it' >"$W/came/salsa.toml"
+cp "$W/elsewhere/$file.sig" "$W/came/share/salsa-client/$file.sig"
+cp "$W/newer" "$W/came/share/salsa-client/$file"
+SALSA_KEEP_STATE=1 SALSA_LISTEN=${SALSA_URL#https://} salsa_start --config "$W/came/salsa.toml"
+wait_for 60 halted "$NEWER" || fail "the build with the admin's own bad signature wasn't halted: $(updates show)"
+[[ $(sha "$W/c4/salsa-client") == "$NEW" ]] || fail "c4 took a build whose signature doesn't hold"
+
+echo "ok: three clients refused an unsigned build and one signed elsewhere, came back from one that can't link; with fifty simulated, all took the signed one (one after its session) in $((took / 1000)) s; 10% and 20% held; off took back a build held for a session's end; the build that came with salsa needed no signing"

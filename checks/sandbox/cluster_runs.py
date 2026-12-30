@@ -18,6 +18,13 @@ fake LLM provider (tools/harness/agent-run, checks/app/vendor.py). With `--postg
 4. A run at node 1 that sleeps (`wait_for`, a check every 2 s for 6 s) over a kill -9 and a start of
    node 1 wakes once its wait runs out, not before, and once: one `woke` event, and one request to
    its model after the wait. Node 2 never drives it.
+5. A start's key (`start_key`), with a third node: ten pairs of starts, each pair at once through
+   nodes 1 and 2 with one key, are one run each, one answer 201 and the other 200. Three times, node
+   1 is killed (-9) as soon as the store has the run it was asked for, whether or not its answer had
+   come: the same start through node 3 is answered with that run, and through node 1 once it is
+   started again. The key with another task is refused, 409, naming the run. And CUTS callers close
+   their connection to node 1 without their answer, from 0 ms after they asked on: whatever had
+   begun is driven, to the question its model asks, and node 3 finds it by the key.
 
 Every wait has a deadline. It prints `ok: …` lines, or `FAIL: …` and exits 1.
 """
@@ -25,17 +32,20 @@ Every wait has a deadline. It prints `ok: …` lines, or `FAIL: …` and exits 1
 from __future__ import annotations
 
 import datetime
+import http.client
 import importlib.machinery
 import importlib.util
 import json
 import os
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,6 +62,9 @@ def cluster_module():
 C = cluster_module()
 Fail, run, wait_for, SALSA, SALSA_DEV, AGENT_RUN = C.Fail, C.run, C.wait_for, C.SALSA, C.SALSA_DEV, C.AGENT_RUN
 A = C.agent_run_module()
+
+# How many callers go without their answer (5).
+CUTS = 10
 
 
 # What agent-run started, each stopped once at the end: its run, its vendor and its provider.
@@ -81,6 +94,21 @@ def runs(node, query: str = "") -> list[dict]:
     if status != 200:
         raise Fail(f"node {node.i}'s run_list: {status} {doc}")
     return doc["items"]
+
+
+def cut_start(node, key: str, task: str, provider: str, after: float) -> None:
+    """Asks `node` for a run and closes the connection `after` seconds later, its answer unread."""
+    url = urllib.parse.urlsplit(node.url)
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    link = http.client.HTTPSConnection(url.hostname, url.port, timeout=30, context=context)
+    try:
+        body = {"task": task, "target": "dev-ssh", "provider": provider, "start_key": key}
+        link.request("POST", "/api/v1/runs", json.dumps(body),
+                     {"content-type": "application/json", "sec-fetch-site": "same-origin"})
+        time.sleep(after)
+    finally:
+        link.close()
 
 
 def state_of(node, run_id: str) -> str | None:
@@ -277,6 +305,98 @@ def main() -> int:
             raise Fail(f"its model was asked {len(after_wait)} times after the wait, want once")
         print(f"ok: a run asleep over node 1's kill and start woke once, when its wait ran out "
               f"(until {until}, woke {woke_at}), and its model was asked once")
+        # 5. One run for one key, on whichever nodes and however its first answer was lost.
+        keyed = agent_run(n1, "", *(["chat", "Waiting."] * 20), no_run=True)
+        n3 = C.Node(w, 3, store, target)
+        started.append(n3)
+        n3.start_args = ["--join", C.join_token(n1.state)]
+        n3.start()
+        n3.ready()
+
+        def start_with(node, key: str, task: str) -> tuple[int, dict]:
+            body = {"task": task, "target": "dev-ssh", "provider": keyed["provider"], "start_key": key}
+            return A.api(node.url, "POST", "/runs", body)
+
+        def stop_run(run_id: str) -> None:
+            status_code, doc = A.api(n2.url, "POST", f"/runs/{run_id}/stop")
+            if status_code != 200:
+                raise Fail(f"stopping run {run_id}: {status_code} {doc}")
+
+        def only(task: str) -> str:
+            ids = [r["id"] for r in runs(n2) if r["task"] == task]
+            if len(ids) != 1:
+                raise Fail(f"{len(ids)} runs of {task!r}, want one")
+            return ids[0]
+
+        for k in range(10):
+            both = threading.Barrier(2)
+            answers: list = [None, None]
+
+            def at_once(i: int, node, k: int = k) -> None:
+                both.wait(timeout=10)
+                answers[i] = start_with(node, f"pair-{k}", f"pair {k}")
+
+            pair = [threading.Thread(target=at_once, args=(i, node)) for i, node in enumerate((n1, n2))]
+            for t in pair:
+                t.start()
+            for t in pair:
+                t.join(timeout=60)
+            if None in answers or sorted(a[0] for a in answers) != [200, 201]:
+                raise Fail(f"two starts at once with one key: {answers}")
+            if {a[1]["id"] for a in answers} != {only(f"pair {k}")}:
+                raise Fail(f"two starts at once with one key are two runs: {answers}")
+            stop_run(answers[0][1]["id"])
+        print("ok: ten pairs of starts at once, each with one key through two nodes, are ten runs")
+        lost = 0
+        for k in range(3):
+            task, got = f"killed {k}", {}
+
+            def ask(task: str = task, k: int = k, got: dict = got) -> None:
+                try:
+                    got["answer"] = start_with(n1, f"killed-{k}", task)
+                except Exception as e:  # its node was killed: no answer
+                    got["none"] = repr(e)
+
+            asking = threading.Thread(target=ask)
+            asking.start()
+            deadline = time.monotonic() + 30
+            while not any(r["task"] == task for r in runs(n2)):
+                if time.monotonic() > deadline:
+                    raise Fail(f"the run of {task!r} wasn't written: {got}")
+            n1.kill(signal.SIGKILL)
+            asking.join(timeout=90)
+            lost += "none" in got
+            run_id = only(task)
+            for node in (n3, n1):
+                if node is n1:
+                    n1.start()
+                    n1.ready()
+                status_code, doc = start_with(node, f"killed-{k}", task)
+                if status_code != 200 or doc.get("id") != run_id or only(task) != run_id:
+                    raise Fail(f"the start sent again through node {node.i}: {status_code} {doc}, want {run_id}")
+            status_code, doc = start_with(n3, f"killed-{k}", "another task")
+            if status_code != 409 or run_id not in doc.get("detail", ""):
+                raise Fail(f"its key with another task: {status_code} {doc}")
+            stop_run(run_id)
+        print(f"ok: node 1 killed as the store had its run, 3 times ({lost} answers never came): the same start "
+              "through node 3, and through node 1 started again, is that run")
+        # A caller that goes without its answer: what it began is driven, and its key finds it.
+        begun = 0
+        for k in range(CUTS):
+            task = f"cut {k}"
+            cut_start(n1, f"cut-{k}", task, keyed["provider"], k * 0.003)
+            time.sleep(0.5)
+            status_code, doc = start_with(n3, f"cut-{k}", task)
+            if status_code not in (200, 201) or doc.get("id") != only(task):
+                raise Fail(f"the start of {task!r} sent again through node 3: {status_code} {doc}")
+            begun += status_code == 200
+            run_id = doc["id"]
+            wait_for(30, f"the run of {task!r}, whose caller went, asking", lambda r=run_id: state_of(n2, r) == "asking")
+            stop_run(run_id)
+        if not begun:
+            raise Fail(f"no start of {CUTS} had begun when its caller went: the check holds nothing")
+        print(f"ok: {CUTS} callers gone 0 to {(CUTS - 1) * 3} ms after they asked node 1: {begun} had begun a run, each is "
+              "driven to its question, and the same start through node 3 is that run")
         stop_started()
         status = 0
         print("ok: cluster-runs")

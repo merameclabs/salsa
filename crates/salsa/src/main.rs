@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use salsa_control::instance::ServeLock;
 use salsa_edge::config::{Config, Mode};
 use salsa_edge::{Edge, EdgeConfig};
 
@@ -26,7 +27,9 @@ mod import;
 mod kills;
 mod link;
 mod mcp;
+mod needs;
 mod node;
+mod opened;
 mod provider;
 mod rdp;
 mod recording;
@@ -80,6 +83,9 @@ enum Command {
     /// Wait for a job salsa exec started, read its output by offset, write to its stdin, or
     /// signal it.
     Job(cli::JobArgs),
+    /// Print the headers that sign one request of Salsa's API as an agent file's principal, for
+    /// curl or a program in a language with no SDK.
+    Headers(cli::HeadersArgs),
     /// Read, write and edit files on a target, through salsa serve's agent API.
     Fs(fs::FsArgs),
     /// Serve Salsa's MCP tools on stdin and stdout, through salsa serve's agent API, for MCP
@@ -100,12 +106,16 @@ enum Command {
     /// kind, model and base URL, list and remove them. The API key is read from stdin and never
     /// printed.
     Provider(provider::ProviderArgs),
-    /// Manage service principals, the agents that use the agent API: make keys, and add,
-    /// remove and list principals, with their roles.
+    /// Manage service principals, the agents that use the agent API: make keys, add, remove and
+    /// list principals, change their roles, and check what one still needs to work on a target.
     Principal(admin::PrincipalArgs),
     /// Manage hosted MCP clients, the apps that sign in to /mcp with OAuth as the user who
     /// consents: pre-register one, remove one (revoking its grants), and list them.
     Client(admin::ClientArgs),
+    /// Make a TLS certificate for a server's name, for a network no public authority sees: [tls]'s
+    /// cert.pem and key.pem, and ca.pem, the authority your phones and computers trust. Its key
+    /// is thrown away once it has signed, so nobody can sign another certificate with it.
+    Cert(admin::CertArgs),
     /// Salsa's SSH user CA, which signs every session's certificate.
     Ca(admin::CaArgs),
     /// Manage the vault: the secrets sessions use, such as sudo passwords and targets' login
@@ -517,6 +527,11 @@ struct ServeArgs {
     /// PKI's.
     #[arg(long, value_name = "FILE", env = "SALSA_ACME_CA_FILE")]
     acme_ca_file: Option<PathBuf>,
+    /// Keep the log, which goes to standard error, from growing without end: once its file is over
+    /// N megabytes, what it holds moves to FILE.1, in place of the one there. For a log that nothing
+    /// else rotates: standard error must be a file opened to append (2>>FILE).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=100_000))]
+    log_max_mb: Option<u64>,
     /// The settings the environment gave, where no flag did: the log names
     /// them at the start, and an error names the variable of a wrong one.
     #[arg(skip)]
@@ -667,6 +682,7 @@ fn run(command: Command, matches: Option<&clap::ArgMatches>) -> ExitCode {
     match command {
         Command::Exec(args) => cli::exec(&args, default_state_dir).emit(),
         Command::Job(args) => cli::job(&args, default_state_dir).emit(),
+        Command::Headers(args) => cli::headers(&args, default_state_dir).emit(),
         Command::Fs(args) => fs::fs(&args, default_state_dir).emit(),
         Command::Sandbox(args) => {
             let stdin = std::io::stdin();
@@ -679,6 +695,7 @@ fn run(command: Command, matches: Option<&clap::ArgMatches>) -> ExitCode {
         Command::Provider(args) => provider::provider(args, default_state_dir),
         Command::Principal(args) => admin::principal(args, default_state_dir),
         Command::Client(args) => admin::client(args, default_state_dir),
+        Command::Cert(args) => admin::cert(&args),
         Command::Ca(args) => admin::ca(args, default_state_dir),
         Command::Secret(args) => admin::secret(args, default_state_dir),
         Command::Template(args) => admin::template(args, default_state_dir),
@@ -707,6 +724,9 @@ fn run(command: Command, matches: Option<&clap::ArgMatches>) -> ExitCode {
             salsa_keys::Options {
                 parent: args.parent,
                 state_dir: args.state_dir,
+                shipped_clients: std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| salsa_edge::config::shipped_clients(&exe)),
             },
             init_logging,
         ),
@@ -902,7 +922,31 @@ fn run(command: Command, matches: Option<&clap::ArgMatches>) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            // Before anything binds, starts or appends to the state directory, and after every
+            // refusal above, which leaves the directory as it was. Held until this process ends.
+            let lock = match state_dir(&args)
+                .map_err(|e| format!("{e:#}"))
+                .and_then(|dir| lock_state_dir(&dir, args.container))
+            {
+                Ok(lock) => lock,
+                Err(e) => {
+                    eprintln!("salsa serve: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
             init_logging();
+            if let Ok(dir) = state_dir(&args) {
+                let removed = lock.as_ref().map(|_| backup::remove_left(&dir));
+                for left in removed.unwrap_or_default() {
+                    tracing::info!(
+                        "removed {}, the copy of the store that a backup cut short left",
+                        left.display()
+                    );
+                }
+                for left in backup::older_left(&dir) {
+                    tracing::warn!("{left}");
+                }
+            }
             // What a container's -e set, where its log shows it.
             if !args.from_env.is_empty() {
                 let given: Vec<String> = args
@@ -935,6 +979,17 @@ fn run(command: Command, matches: Option<&clap::ArgMatches>) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
+            // The store as it was, before the edge moves an older one to this schema: with no backup
+            // of it, it isn't moved.
+            let kept = state_dir(&args).and_then(|dir| {
+                admin::use_serve_store(&dir, args.config.as_deref());
+                opened::keep_before_move(&dir, |said| tracing::info!("{said}"))
+            });
+            if let Err(e) = kept {
+                tracing::error!("{e:#}");
+                eprintln!("salsa serve: {e:#}");
+                return ExitCode::FAILURE;
+            }
             match serve_options(args, checked) {
                 Ok(options) => salsa_supervisor::serve(options, activated),
                 Err(e) => {
@@ -1201,6 +1256,35 @@ fn check_acme(args: &ServeArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// Takes the state directory for this server ([`ServeLock`]), making it if it isn't there: refused
+/// while another runs on it. A file system without locks (some network ones) is said, and served
+/// on, as nothing there can tell.
+fn lock_state_dir(dir: &Path, container: bool) -> Result<Option<ServeLock>, String> {
+    node::make_dir(dir).map_err(|e| format!("{e:#}"))?;
+    match ServeLock::take(dir) {
+        Ok(Some(lock)) => Ok(Some(lock)),
+        Ok(None) => Err(format!(
+            "a salsa serve already runs on the state directory {}, and two at once would damage \
+             its anchor log: {}",
+            dir.display(),
+            if container {
+                "stop it first (docker ps shows the containers that run), or give this one a \
+                 volume of its own"
+            } else {
+                "stop it first (ps -C salsa shows it), or give this one a directory of its own \
+                 (--state-dir)"
+            }
+        )),
+        Err(e) => {
+            eprintln!(
+                "salsa serve: {e:#}: nothing keeps a second salsa serve off this state directory, \
+                 so run only one"
+            );
+            Ok(None)
+        }
+    }
+}
+
 /// A state directory that exists must be one this user can write: otherwise the keys process and
 /// the edge fail as they start, each with a line of its own.
 fn check_state_dir_writable(dir: &std::path::Path, container: bool) -> Result<(), String> {
@@ -1254,7 +1338,7 @@ fn check_state_dir_writable(dir: &std::path::Path, container: bool) -> Result<()
 /// only on a loopback `--listen`. It is kept without a trailing slash.
 ///
 /// Its error is the value and what is wrong with it: the caller names what gave it.
-fn public_url(url: &str) -> Result<String, String> {
+pub(crate) fn public_url(url: &str) -> Result<String, String> {
     let bad = |why: &str| Err(format!("{url:?} {why}"));
     let Ok(parsed) = url::Url::parse(url) else {
         return bad("isn't a URL");
@@ -1334,7 +1418,7 @@ fn serve_options(
     }
     let keys_args: Vec<OsString> = vec!["--state-dir".into(), state_dir.clone().into()];
     let mut dialer_args: Vec<OsString> = vec!["--state-dir".into(), state_dir.clone().into()];
-    if let Some(config) = args.config {
+    if let Some(config) = args.config.clone() {
         // The children run in this directory, so a relative path still names the file.
         edge_args.extend(["--config".into(), config.clone().into()]);
         dialer_args.extend(["--config".into(), config.into()]);
@@ -1357,9 +1441,13 @@ fn serve_options(
         }
     }
     let mut plain_http = false;
+    let mut host = None;
     if let Some(url) = &args.public_url {
         let url = public_url(url).map_err(|why| anyhow::anyhow!("the public URL {why}"))?;
         plain_http = url.starts_with("http:");
+        host = url::Url::parse(&url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned));
         edge_args.extend(["--public-url".into(), url.into()]);
     }
     Ok(salsa_supervisor::ServeOptions {
@@ -1380,18 +1468,43 @@ fn serve_options(
         gpu,
         certificates: Some(salsa_supervisor::Certificates {
             state_dir,
+            config: args.config,
+            host,
             renew: renew_certificate,
         }),
+        log: args
+            .log_max_mb
+            .map(salsa_supervisor::log_file::limit)
+            .transpose()?,
     })
 }
 
-/// The supervisor's renewal of the edge's self-signed certificate ([`salsa_supervisor::Certificates`]).
+/// The supervisor's renewal of the edge's certificate ([`salsa_supervisor::Certificates`]): `[tls]`'s
+/// as its files are now, else Salsa's own.
 fn renew_certificate(
-    state_dir: &Path,
+    from: &salsa_supervisor::Certificates,
     sha256: &str,
 ) -> Result<salsa_ipc::control::CertificateFiles, String> {
-    let (cert, key) =
-        salsa_edge::tls::renew_dev_cert(state_dir, sha256).map_err(|e| format!("{e:#}"))?;
+    let renew = || {
+        let tls = match &from.config {
+            Some(config) => salsa_edge::config::load_tls(config)?,
+            None => None,
+        };
+        match tls {
+            Some(files) => salsa_edge::tls::renew_configured(
+                &from.state_dir,
+                &files,
+                from.host.as_deref(),
+                sha256,
+            ),
+            None => salsa_edge::tls::renew_dev_cert(&from.state_dir, sha256),
+        }
+    };
+    let (cert, key) = renew().map_err(|e: anyhow::Error| format!("{e:#}"))?;
+    // The CLI's hint alone: the renewal goes on without it.
+    if let Err(e) = salsa_edge::tls::ServedAt::renewed(&from.state_dir, &cert) {
+        tracing::warn!(error = %format!("{e:#}"), "the renewed certificate isn't written down for the CLI");
+    }
     Ok(salsa_ipc::control::CertificateFiles {
         cert,
         key: salsa_ipc::Secret::new(key.to_vec()),
@@ -1479,7 +1592,13 @@ fn run_edge(args: EdgeArgs, fds: &[std::os::fd::OwnedFd]) -> Result<()> {
         targets: match (&args.config, args.dev) {
             (Some(path), true) => Config::load_mode(path, Mode::Dev)?,
             (Some(path), false) => Config::load_mode(path, Mode::Login)?,
-            (None, true) => Config::default(),
+            // As with a file that says nothing: the client's builds that came with this binary.
+            (None, true) => Config {
+                client_downloads: std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| salsa_edge::config::shipped_clients(&exe)),
+                ..Config::default()
+            },
             (None, false) => Config::login_without_file(),
         },
         public_url: args.public_url,

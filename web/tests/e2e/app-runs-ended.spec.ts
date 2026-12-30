@@ -117,6 +117,7 @@ function endedRun(n: number): Record<string, unknown> {
     session: null,
     sessions: [],
     waiting: null,
+    lapsed: null,
     wait: null,
     tokens: 100,
     budget: 1000,
@@ -130,6 +131,33 @@ function endedRun(n: number): Record<string, unknown> {
     ended_reason: null,
   };
 }
+
+test('a cursor of older runs that the server refuses, as after an update, has the list read again, with no error @app', async ({ page }) => {
+  await page.route(
+    (u) => u.pathname === '/api/v1/me/waiting',
+    async (route) => {
+      if (new URL(route.request().url()).searchParams.has('after')) await new Promise((r) => setTimeout(r, 300));
+      return route.fulfill({ json: { version: 'older-runs-0002', approvals: [], sessions: [], runs: runsFrom(1, 50), ended_cursor: 'from-before' } }).catch(() => {});
+    },
+  );
+  await page.route(
+    (u) => u.pathname === '/api/v1/runs',
+    async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get('cursor') !== 'from-before') return route.fulfill({ json: { items: query.get('ended') === 'true' ? runsFrom(1, 60) : [], next_cursor: null } });
+      const errors = [{ in: 'query', name: 'cursor', detail: 'belongs to another query' }];
+      return route.fulfill({ status: 400, contentType: 'application/problem+json', json: { type: 'about:blank', title: 'Bad Request', status: 400, code: 'invalid_request', detail: 'cursor belongs to another query', retryable: false, errors } });
+    },
+  );
+  await page.goto(appUrl('runs'));
+  const ended = page.getByTestId('app-runs-ended');
+  await ended.getByTestId('app-runs-ended-more').click({ timeout: 15_000 });
+  await ended.getByTestId('app-runs-ended-older').click();
+  await expect(ended.getByTestId('app-runs-run-task')).toHaveCount(60);
+  await expect(ended.getByTestId('app-runs-run-task').nth(50)).toHaveText('Older task 51');
+  await expect(ended.getByTestId('app-runs-run-task').nth(50)).toBeFocused();
+  await expect(page.getByTestId('app-runs-status')).toHaveText('');
+});
 
 const runsFrom = (from: number, count: number) => Array.from({ length: count }, (_, k) => endedRun(from + k));
 

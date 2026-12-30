@@ -138,6 +138,79 @@ pub(crate) fn inputs(got: &[Got]) -> usize {
         .count()
 }
 
+/// A refusal's text has its code, whether to try again, and its message with what to do next: a
+/// client's model is given nothing else.
+#[test]
+fn a_refusals_text_has_its_code_and_what_to_do_next() {
+    use crate::api::{ApiError, Code, Limited};
+    for code in [
+        Code::Unauthenticated,
+        Code::Forbidden,
+        Code::InvalidRequest,
+        Code::NotFound,
+        Code::SessionExpired,
+        Code::PreconditionFailed,
+        Code::OutOfBounds,
+        Code::TargetUnavailable,
+        Code::HostKeyMismatch,
+        Code::AuthFailed,
+        Code::Internal,
+        Code::PermissionDenied,
+        Code::TargetDenied,
+        Code::RecordingBehind,
+        Code::PolicyDenied,
+        Code::ApprovalRequired,
+        Code::RateLimited,
+        Code::AgentKilled,
+        Code::ControlRevoked,
+        Code::Paused,
+        Code::ObserverRequired,
+        Code::StaleObservation,
+    ] {
+        let e = tools::error(&ApiError::new(code, "do\nthis next"));
+        let said = &e["structuredContent"];
+        assert_eq!(
+            e["content"][0]["text"],
+            format!(
+                "error code={} retryable={}: do this next",
+                said["code"].as_str().unwrap(),
+                said["retryable"]
+            )
+        );
+    }
+    let limited = ApiError::limited(
+        "too many calls; retry after 7 s".into(),
+        Limited {
+            retry_after: 7,
+            limit: "calls_per_minute",
+        },
+    );
+    let text = tools::error(&limited)["content"][0]["text"].clone();
+    assert!(text.as_str().unwrap().contains("retry after 7 s"), "{text}");
+}
+
+/// What a model needs of a result's members is in its text, since that is all it is given.
+#[test]
+fn the_text_says_what_moves_and_what_was_acknowledged() {
+    let region = |x: u32| json!({"x": x, "y": 2, "width": 30, "height": 40, "hz": 1.5});
+    let act = |regions: Value, checks: Value| {
+        let sc = json!({"actions": 1, "method_used": null, "replayed": false, "acknowledged": checks,
+            "observation": {"frame": 7, "active_regions": regions, "settle": {"settled": false}},
+            "step": "0.1.1"});
+        tools::line("act", sc.as_object().unwrap())
+    };
+    assert!(act(json!([]), json!(null)).ends_with(" settled=false events=null step=0.1.1"));
+    assert!(
+        act(
+            json!([region(1), region(9)]),
+            json!([{"id": "c1"}, {"id": "c2"}])
+        )
+        .ends_with(" events=null active_regions=1,2,30x40;9,2,30x40 acknowledged=c1,c2 step=0.1.1")
+    );
+    let many: Vec<Value> = (0..6).map(region).collect();
+    assert!(act(json!(many), json!(null)).contains(";3,2,30x40 and 2 more step="));
+}
+
 #[tokio::test]
 async fn mcp_desktop_results_carry_the_image_and_one_line() {
     let dir = tempfile::tempdir().unwrap();
@@ -168,6 +241,7 @@ async fn mcp_desktop_results_carry_the_image_and_one_line() {
         "region",
         "cursor",
         "age_ms",
+        "silent_ms",
         "settle",
         "events",
         "active_regions",
@@ -263,10 +337,14 @@ async fn mcp_desktop_results_carry_the_image_and_one_line() {
         ]
     );
     assert_eq!(r["content"][0]["type"], "image");
+    let waited = sc["observation"]["settle"]["waited_ms"].as_u64().unwrap();
     assert_eq!(
         r["content"][1]["text"],
-        "actions=2 method_used=keysym replayed=false frame=1 image=1365x768 screen=1920x1080 \
-         region=null cursor=683,384 omitted=null settled=false events=null step=0.1.2"
+        format!(
+            "actions=2 method_used=keysym replayed=false frame=1 image=1365x768 screen=1920x1080 \
+             region=null cursor=683,384 omitted=null settled=false waited_ms={waited} events=null \
+             step=0.1.2"
+        )
     );
     assert!(sc["observation"]["image"].get("data").is_none());
     // return none: the observation's part all null, and no image.
@@ -298,7 +376,7 @@ async fn mcp_desktop_results_carry_the_image_and_one_line() {
             "observation",
             json!({"frame": 1, "screen": {"width": 1920, "height": 1080},
                 "image": {"width": 1365, "height": 768}, "omitted": null, "region": null,
-                "cursor": null, "age_ms": 3}),
+                "cursor": null, "age_ms": 3, "silent_ms": null}),
         ),
     ] {
         sc.insert(k.into(), v);
@@ -341,11 +419,29 @@ async fn desktop_act_replays_without_a_stale_image() {
     assert_eq!(again["content"][0]["type"], "image");
     assert_eq!(sc["observation"]["image"]["width"], 1365);
     assert!(
-        again["content"][1]["text"]
+        again["content"][2]["text"]
             .as_str()
             .unwrap()
             .starts_with("actions=1 method_used=null replayed=true frame=1 image=1365x768")
     );
+
+    // It says that nothing ran, and how to do it again; done so, it runs, and says no such thing.
+    // The words are an item of their own: the last one, the line, is only `key=value` pairs.
+    let said = |r: &Value| r["content"].to_string();
+    assert!(said(&again).contains("Nothing ran"), "{}", said(&again));
+    assert!(!said(&first).contains("Nothing ran"), "{}", said(&first));
+    for r in [&first, &again] {
+        let line = r["content"].as_array().unwrap().last().unwrap()["text"]
+            .as_str()
+            .unwrap();
+        assert!(line.split(' ').all(|pair| pair.contains('=')), "{line}");
+    }
+    let mut anew = args.clone();
+    anew["step"] = sc["step"].clone();
+    let anew = call(&state, "act", anew).await;
+    assert_eq!(ok(&anew)["replayed"], false);
+    assert!(!said(&anew).contains("Nothing ran"), "{}", said(&anew));
+    assert_eq!(inputs(&played.take()), 3);
 
     // The memory holds no image.
     for kept in agent.mcp.remembered() {
@@ -419,7 +515,7 @@ async fn desktop_calls_are_decided_as_observe_pointer_or_keyboard() {
             (1920, 1080),
             desktop::DEFAULT_PROFILE,
             Some((5, 6)),
-            false,
+            desktop::Keys::Vnc,
             tools::MAX_WAIT,
         )
         .unwrap()
@@ -452,15 +548,10 @@ async fn desktop_calls_are_decided_as_observe_pointer_or_keyboard() {
         (p.summary.as_str(), p.class),
         ("click 961,540 left x1", Class::Pointer)
     );
-    // Over 2,000 bytes it is cut at a character and ends with `…`.
-    let long = compile(&args(json!([{"type": "type", "text": "é".repeat(1500)}])));
-    assert!(
-        long.summary.len() <= desktop::MAX_SUMMARY,
-        "{}",
-        long.summary.len()
-    );
-    assert!(long.summary.len() > desktop::MAX_SUMMARY - 4);
-    assert!(long.summary.starts_with("type \"éé") && long.summary.ends_with("é…"));
+    // However long, it is whole: the person confirms its end too, and the policy reads it.
+    let text = format!("{} not", "é".repeat(4000));
+    let long = compile(&args(json!([{"type": "type", "text": text}])));
+    assert_eq!(long.summary, format!("type \"{text}\""));
 
     // What each call asks: its class, and an act's context.
     let (desk, _) = state.agents.insert_desk("dev", "", "desk", false);

@@ -308,6 +308,7 @@
   {"name": "closed-display-lost", "kind": "message", "channel": 0, "hex": "09010c646973706c61795f6c6f7374", "message": {"type": "Closed", "reason": "display_lost"}},
   {"name": "closed-revoked", "kind": "message", "channel": 0, "hex": "0901077265766f6b6564", "message": {"type": "Closed", "reason": "revoked"}},
   {"name": "closed-ended-by-admin", "kind": "message", "channel": 0, "hex": "09010e656e6465645f62795f61646d696e", "message": {"type": "Closed", "reason": "ended_by_admin"}},
+  {"name": "closed-signed-in-elsewhere", "kind": "message", "channel": 0, "hex": "0901137369676e65645f696e5f656c73657768657265", "message": {"type": "Closed", "reason": "signed_in_elsewhere"}},
   {"name": "closed-store-lost", "kind": "message", "channel": 0, "hex": "09010a73746f72655f6c6f7374", "message": {"type": "Closed", "reason": "store_lost"}},
   {"name": "solid-fill", "kind": "message", "channel": 16, "hex": "0a0101010203102030030d000040643240c8412c40404040", "message": {"type": "SolidFill", "surface": 1, "color": "102030", "rects": [0, 0, 100, 50, 200, 300, 64, 64]}},
   {"name": "surface-to-cache", "kind": "message", "channel": 16, "hex": "0b01010102048000640003060a1440404040", "message": {"type": "SurfaceToCache", "surface": 1, "slot": 25600, "rect": [10, 20, 64, 64]}},

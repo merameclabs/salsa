@@ -92,6 +92,50 @@ impl VaultLock {
     }
 }
 
+/// The file in a node's state directory that its server holds locked ([`ServeLock`]). Its name
+/// starts with `.`, as what a backup leaves out does.
+pub const SERVE_LOCK_FILE: &str = ".serve.lock";
+
+/// One `salsa serve` at a time on a state directory: what a server appends to there (the anchor
+/// log, a witness's cursor) it has read once, at its start, so two would each write what follows
+/// it. An exclusive `flock` on [`SERVE_LOCK_FILE`] that `salsa serve` itself holds for as long as
+/// it runs: the edges it starts one after another don't take it, nor does a command run beside
+/// the server, and it ends with the process, however that ends. The file stays, and says nothing
+/// by being there.
+#[derive(Debug)]
+pub struct ServeLock(#[expect(dead_code, reason = "held for its lock")] std::fs::File);
+
+impl ServeLock {
+    /// Takes `state_dir`'s lock: `None` when another server holds it.
+    pub fn take(state_dir: &Path) -> Result<Option<Self>> {
+        use anyhow::Context;
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = state_dir.join(SERVE_LOCK_FILE);
+        // No link is followed: the directory may be another user's than a root salsa serve's. And
+        // every user may read the file, which is all a lock needs, so that one a server run as
+        // root made is still the lock of one run as the directory's owner.
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).custom_flags(nix::libc::O_NOFOLLOW);
+        let file = match options.open(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => options
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o644)
+                .open(&path),
+            opened => opened,
+        }
+        .with_context(|| format!("opening {}", path.display()))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => {
+                Err(e).with_context(|| format!("locking {}", path.display()))
+            }
+        }
+    }
+}
+
 /// A vault entry as the store has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultRow {
@@ -378,6 +422,36 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_server_at_a_time_holds_a_state_directory() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let held = ServeLock::take(a.path())
+            .unwrap()
+            .expect("nothing holds it");
+        assert!(ServeLock::take(a.path()).unwrap().is_none());
+        // Another node's directory, and this one's vault, are locked apart.
+        assert!(ServeLock::take(b.path()).unwrap().is_some());
+        VaultLock::hold(a.path()).unwrap();
+        // The file left behind holds nothing.
+        drop(held);
+        let file = a.path().join(SERVE_LOCK_FILE);
+        assert!(file.exists());
+        // One that can't be written (another user's) is still the lock.
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o444))
+            .unwrap();
+        let held = ServeLock::take(a.path())
+            .unwrap()
+            .expect("nothing holds it");
+        assert!(ServeLock::take(a.path()).unwrap().is_none());
+        drop(held);
+        // A link is refused, not followed.
+        std::os::unix::fs::symlink("elsewhere", b.path().join("link")).unwrap();
+        std::fs::rename(b.path().join("link"), b.path().join(SERVE_LOCK_FILE)).unwrap();
+        assert!(ServeLock::take(b.path()).is_err());
+        assert!(!b.path().join("elsewhere").exists());
+        assert!(ServeLock::take(a.path()).unwrap().is_some());
+    }
 
     #[test]
     fn the_first_node_s_instance_key_is_the_instance_s() {

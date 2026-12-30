@@ -67,6 +67,7 @@ export function observation(
     age_ms: 0,
     settle: null,
     events: [],
+    silent_ms: null,
     active_regions: [],
     ...more,
   };

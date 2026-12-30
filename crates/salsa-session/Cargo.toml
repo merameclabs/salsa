@@ -1,0 +1,46 @@
+[package]
+name = "salsa-session"
+description = "One session as the edge runs it, below its hub: its processes, certificates and recording, and the state a desktop is paced by"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+nix.workspace = true
+salsa-config.workspace = true
+salsa-control.workspace = true
+salsa-ipc.workspace = true
+salsa-ledger.workspace = true
+salsa-proto.workspace = true
+salsa-rec.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+zstd.workspace = true
+# For `test-support`.
+salsa-supervisor = { workspace = true, optional = true }
+salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
+
+[features]
+# What other crates' tests take from this one: a supervisor in the test's process, a
+# session with no adapter behind it. Never on in a build of the salsa
+# binary: only dev-dependencies turn it on.
+test-support = ["dep:salsa-supervisor", "salsa-ledger/test-support"]
+
+[dev-dependencies]
+salsa-ledger = { workspace = true, features = ["test-support"] }
+salsa-keys.workspace = true
+salsa-supervisor.workspace = true
+salsa-devkit.workspace = true
+ssh-key.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -365,6 +365,77 @@ fn held_in(edge: &Edge) -> Vec<usize> {
         .collect()
 }
 
+/// A call that waited for the person's confirmation when Salsa restarted never ran, nor did
+/// those that come after it; whether one before it ran isn't known.
+#[test]
+fn a_held_call_a_restart_cut_is_said_not_to_have_run() {
+    let session = Session::new(
+        &start("anthropic", false, Vec::new()),
+        "ru-1/main",
+        "box",
+        false,
+    );
+    let call =
+        |id: &str, name: &str| json!({"type": "tool_use", "id": id, "name": name, "input": {}});
+    let cut = json!([
+        call("a", "shell"),
+        call("b", "shell"),
+        call("c", "shell"),
+        call("d", MESSAGE_TOOL)
+    ]);
+    let words = |held: &[&str]| -> Vec<Value> {
+        let held: Vec<String> = held.iter().map(|id| (*id).to_owned()).collect();
+        interrupted(&cut, &held, HELD_LOST, &session)
+            .iter()
+            .map(|r| r["content"][0]["text"].clone())
+            .collect()
+    };
+    // The message was sent before the turn's other calls.
+    assert_eq!(
+        words(&["b"]),
+        [INTERRUPTED, HELD_LOST, HELD_BEFORE, INTERRUPTED]
+    );
+    assert_eq!(
+        words(&["d"]),
+        [HELD_BEFORE, HELD_BEFORE, HELD_BEFORE, HELD_LOST]
+    );
+    assert_eq!(words(&[]), [INTERRUPTED; 4]);
+}
+
+#[tokio::test]
+async fn a_restart_says_not_run_only_while_the_call_was_marked_held() {
+    let start = Start {
+        resume: true,
+        ..start("anthropic", false, Vec::new())
+    };
+    let call =
+        json!({"type": "tool_use", "id": "toolu_9", "name": "shell", "input": {"command": "rm x"}});
+    let mut kept = saved(&[
+        json!({"role": "user", "content": [text_block("Remove x")]}),
+        json!({"role": "assistant", "content": [call]}),
+    ]);
+    // Without its mark, taken away just before it is sent again, it may have run.
+    for (mark, said) in [(None, INTERRUPTED), (Some(json!(["toolu_9"])), HELD_LOST)] {
+        if let Some(mark) = mark {
+            kept[HELD] = mark;
+        }
+        let end = Does::Tool(DONE_TOOL, json!({"summary": "Looked."}));
+        let edge = Edge {
+            answers: VecDeque::from([answer_of(Wire::Messages, 0, &[end])]),
+            kept: Some(kept.clone()),
+            ..Edge::default()
+        };
+        let (ours, theirs) = IpcSocket::pair().unwrap();
+        let served = tokio::spawn(edge.serve(ours));
+        let mut link = Link::new(IpcSocket::from_owned(theirs).unwrap());
+        run(&mut link, &start, Wire::Messages).await.unwrap();
+        drop(link);
+        let edge = served.await.unwrap();
+        let heard = &edge.asked[0].1["messages"][2]["content"][0]["content"][0]["text"];
+        assert_eq!(*heard, said);
+    }
+}
+
 #[tokio::test]
 async fn the_end_waits_once_for_the_person_to_see_the_marks() {
     // A real model drew where something was and called task_done two seconds

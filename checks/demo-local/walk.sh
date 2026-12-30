@@ -163,7 +163,7 @@ for f in ssh-bg vnc-bg; do
   wait_file "$DIR/home/$f.pid" ""
   p=$(cat "$DIR/home/$f.pid")
   [[ $p =~ ^[0-9]+$ ]] && alive "$p" || fail "the program $f.pid names ($p) isn't running"
-  tr '\0' '\n' <"/proc/$p/environ" | grep -qxF "SALSA_DEMO_LOCAL=$DIR" || fail "the program $f.pid names isn't marked as the demo's"
+  grep -qzxF "SALSA_DEMO_LOCAL=$DIR" "/proc/$p/environ" || fail "the program $f.pid names isn't marked as the demo's"
   detached+=("$p")
 done
 # The desktop's bar (the window manager's, at its bottom left): Terminal at (30, 755), Browser at

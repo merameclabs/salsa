@@ -7,7 +7,7 @@ import { href } from '../routes.ts';
 /** "People": Users and Roles, the current one marked. */
 export function PeopleNav({ current }: { readonly current: 'users' | 'roles' }) {
   return (
-    <nav class="people-nav" aria-label={t('people.nav')} data-testid="app-admin-people-nav">
+    <nav class="people-nav" aria-label={t('people.nav')}>
       <ul>
         <li>
           <a href={href({ view: 'admin-users', q: '' })} data-testid="app-admin-people-users" aria-current={current === 'users' ? 'page' : undefined}>

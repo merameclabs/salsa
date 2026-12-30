@@ -234,6 +234,7 @@ async fn an_agent_s_queries_wait_for_the_restarted_salsa_frame() {
                 image: None,
                 omitted: None,
                 tiles: Vec::new(),
+                cells: Vec::new(),
                 inks: Vec::new(),
             }),
             ToFrame::Tiles { id, .. } => FromFrame::Tiles(salsa_ipc::frame::TileHashes {

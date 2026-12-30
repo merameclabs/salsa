@@ -1,23 +1,26 @@
-// @salsa/sdk: Salsa from TypeScript on Node. The agent API as an agent file's principal, over
-// REST (`salsa.api`, @salsa/api's client) and MCP (`salsa.mcp`), and `Desktop`, a desktop session
-// an agent loop drives (the Python SDK's, sdk/python, in TypeScript; no vendor adapters).
+// @salsa/sdk: Salsa from TypeScript on Node, as an agent file's principal. `Run`, a task for an
+// agent Salsa runs; `Desktop`, a desktop session an agent loop of yours drives; and beneath them the
+// whole API, over REST (`salsa.api`, @salsa/api's client) and MCP (`salsa.mcp`). It is the Python
+// SDK, sdk/python, in TypeScript, without its vendor adapters.
 //
 //     import { Salsa } from '@salsa/sdk';
 //
 //     const salsa = await Salsa.connect(); // $SALSA_AGENT_FILE, or salsa serve --dev's dev-agent.json
-//     const desk = await salsa.openDesktop('dev-vnc');
+//     const run = await salsa.startRun('Which kernel does this machine run?', { target: 'dev-ssh' });
+//     console.log(await run.result());
 
-import { type Api, createApi } from '@salsa/api';
+import { type Api, type EmbedTicket, type RunRequest, createApi } from '@salsa/api';
 
 import { loadAgentFile, locate } from './auth.ts';
 import { Desktop, type DesktopOptions } from './desktop.ts';
 import { SalsaError } from './errors.ts';
 import { httpsFetch } from './https.ts';
 import { Mcp } from './mcp.ts';
+import { RUN_WAIT_MS, Run, type StartRunOptions, start } from './run.ts';
+import { type TicketOptions, ticketBody } from './ticket.ts';
 import { Transport } from './transport.ts';
 
-export { ApiError } from '@salsa/api';
-export type { Api } from '@salsa/api';
+export type { Api, Run as RunInfo, RunEvent } from '@salsa/api';
 export { Key, locate, loadAgentFile, parseServer, type AgentFile, type PublicJwk, type Server } from './auth.ts';
 export {
   Desktop,
@@ -35,6 +38,9 @@ export {
 } from './desktop.ts';
 export { SalsaError, type Image, type SalsaErrorInit } from './errors.ts';
 export { CLIENT_NAME, Mcp, PROTOCOL_VERSION, type Tool, type ToolResult } from './mcp.ts';
+export { Run, type FollowOptions, type ResultOptions, type StartRunOptions } from './run.ts';
+export type { TicketOptions } from './ticket.ts';
+export { readWebhook, type WebhookMessage } from './webhook.ts';
 
 /** The SDK's version: MCP's `clientInfo` names it. */
 export const VERSION = '0.1.0';
@@ -67,15 +73,18 @@ export interface OpenDesktopOptions extends DesktopOptions {
 
 /** A connection to `salsa serve` as an agent file's principal. */
 export class Salsa {
-  /** The REST client (@salsa/api's `Api`): a method per operation. Its refusals are `ApiError`s. */
+  /** The REST client (@salsa/api's `Api`): a method per operation. */
   readonly api: Api;
   /** Salsa's MCP tools. */
   readonly mcp: Mcp;
   readonly #transport: Transport;
+  readonly #runWaitMs: number;
   readonly #close: () => void;
 
-  private constructor(transport: Transport, close: () => void) {
+  private constructor(transport: Transport, timeoutMs: number, close: () => void) {
     this.#transport = transport;
+    // A read that waits for a run's event ends well within a request's limit.
+    this.#runWaitMs = Math.min(RUN_WAIT_MS, timeoutMs / 2);
     this.#close = close;
     this.api = createApi({ baseUrl: `${transport.url}/api/v1`, fetch: transport.fetch });
     this.mcp = new Mcp(transport, VERSION);
@@ -87,13 +96,14 @@ export class Salsa {
     const found = locate(options.agentFile, options.stateDir);
     const agent = await loadAgentFile(found.path, found.dev, options.url);
     const own = options.fetch === undefined ? httpsFetch(agent.caFile) : null;
+    const timeoutMs = options.timeoutMs ?? 60_000;
     const transport = new Transport(agent, {
       dev: found.dev,
       url: options.url,
-      timeoutMs: options.timeoutMs ?? 60_000,
+      timeoutMs,
       fetch: options.fetch ?? own!.fetch,
     });
-    return new Salsa(transport, () => own?.close());
+    return new Salsa(transport, timeoutMs, () => own?.close());
   }
 
   [INSPECT](): string {
@@ -116,6 +126,27 @@ export class Salsa {
     return this.#transport.httpSeconds;
   }
 
+  /** Gives an agent `task` on `options.target` (or on several), and resolves to its `Run`, started.
+   * With `options.skill`, the task may be empty. A start whose answer doesn't come is sent again for
+   * half a minute, and never starts a second run: each has a key (`options.startKey`). */
+  async startRun(task: string, options: StartRunOptions): Promise<Run> {
+    const { target, provider, skill, inputs, startKey } = options;
+    const body: RunRequest = {
+      ...(typeof target === 'string' ? { target } : { targets: [...target] }),
+      ...(task !== '' || skill === undefined ? { task } : {}),
+      ...(provider === undefined ? {} : { provider }),
+      ...(skill === undefined ? {} : { skill }),
+      ...(inputs === undefined ? {} : { inputs: { ...inputs } }),
+    };
+    return new Run(this.api, await start(this.api, body, startKey), this.#runWaitMs);
+  }
+
+  /** The run `id` of yours, going or ended, from its first event. */
+  async run(id: string): Promise<Run> {
+    const newest = await this.api.runEvents(id, { after: Number.MAX_SAFE_INTEGER });
+    return new Run(this.api, newest.run, this.#runWaitMs);
+  }
+
   /** Opens (or reuses, by `openKey`) a desktop session on `target` over MCP. A target that isn't
    * a desktop rejects with `SalsaError` `invalid_request` (its session closed). */
   async openDesktop(target: string, options: OpenDesktopOptions = {}): Promise<Desktop> {
@@ -133,6 +164,14 @@ export class Salsa {
       throw new SalsaError('invalid_request', `the target ${JSON.stringify(target)} isn't a desktop: its session has no screen`);
     }
     return new Desktop(this.mcp, opened, options);
+  }
+
+  /** The ticket a page of yours asked for, to show a session (the embedder's guide): `request` is
+   * what `@salsa/client` or `@salsa/elements` gave the page's `tickets` function, and the answer
+   * is what that function resolves to. A target or a session `options` doesn't name rejects with
+   * `SalsaError` `forbidden`, without asking Salsa. */
+  async ticket(request: unknown, options: TicketOptions): Promise<EmbedTicket> {
+    return this.api.embedTicket(ticketBody(request, options));
   }
 
   /** Ends the connections it keeps open. */

@@ -14,6 +14,8 @@ check passes --timeout 60 -- python3 -I -m unittest discover -s "$REPO_ROOT/tool
 # tools/checks/run, which is `just gate`: its tests, in a repository of their own with a
 # discover.py and an area map of their own.
 check run --timeout 60 -- python3 -I -m unittest discover -s "$REPO_ROOT/tools/checks" -p test_run.py
+# tools/checks/scratch.py (where `just gate` and `just test` keep their temporary files): its tests.
+check scratch --timeout 60 -- python3 -I -m unittest discover -s "$REPO_ROOT/tools/checks" -p test_scratch.py
 # tools/checks/advisories (cargo deny, its findings a line each): its tests, on stand-ins for deny.sh that print what cargo deny printed.
 check advisories --timeout 60 -- python3 -I -m unittest discover -s "$REPO_ROOT/tools/checks" -p test_advisories.py
 # tools/checks/e2e-room (the whole browser suite against its timeout): its tests, in a repository of their own with a results.jsonl,

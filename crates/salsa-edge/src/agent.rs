@@ -184,7 +184,13 @@ struct Life {
     /// Its task has asked the supervisor to keep it ([`kept`]): a change of its lease waits
     /// until the supervisor has it ([`Agent::kept`]).
     keeps: std::sync::atomic::AtomicBool,
+    /// What the store has of it for its person's list on every node ([`Agents::follow`]): `None`
+    /// while nothing keeps it there.
+    carded: tokio::sync::watch::Sender<Option<serde_json::Value>>,
 }
+
+/// How long a change of a session waits for the store to have it ([`Agent::carded`]).
+const CARDED: Duration = Duration::from_secs(1);
 
 /// A call on a session that is connected: while any is held, the session doesn't suspend.
 #[derive(Debug)]
@@ -349,6 +355,26 @@ impl Agent {
             .await
             .unwrap_or_else(|_| Err(expired(&self.handle)))?;
         Ok(hold)
+    }
+
+    /// Returns once its person's list has it on every node as it is now, or after [`CARDED`]. An
+    /// answer that says it changed waits for this: the page reads its list next, through any node.
+    pub(crate) async fn carded(&self) {
+        let mut carded = self.life.carded.subscribe();
+        let now = |c: &Option<serde_json::Value>| {
+            c.as_ref()
+                .is_none_or(|c| self.ended() || *c == crate::agents_api::card(self))
+        };
+        if tokio::time::timeout(CARDED, carded.wait_for(now))
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                handle = %self.handle,
+                "the store doesn't have an agent session's change yet: another node's lists show \
+                 what it was until it does"
+            );
+        }
     }
 
     /// Whether a resume happened that no MCP result or REST answer has said yet; the first that
@@ -1371,6 +1397,7 @@ impl Agents {
         let changes = self.changes.clone();
         let shutdown = self.shutdown.clone();
         let mut written = crate::agents_api::card(agent);
+        life.carded.send_replace(Some(written.clone()));
         tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -1394,6 +1421,7 @@ impl Agents {
                     tracing::warn!("an agent session's card in the store: {e:#}");
                 }
                 written = card;
+                life.carded.send_replace(Some(written.clone()));
                 changes.changed(&person);
             }
         });
@@ -1673,7 +1701,10 @@ impl Agents {
         owner: &str,
         target: &Target,
     ) -> Result<Session, ApiError> {
-        // Every secret bound to the target, for masking, and its password.
+        // Every secret bound to the target, for masking, and its password. The session has them as
+        // they are now until it ends, and its recording is masked by them: what another node bound
+        // a moment ago is read from the store first.
+        self.keys.caught_up().await;
         let (secrets, password) = crate::keys::session_secrets(&self.keys, target)
             .await
             .map_err(|why| match why {
@@ -1951,6 +1982,23 @@ impl Agents {
         }
     }
 
+    /// The keyboard layout an agent's session of `target` connects with: the one its account's
+    /// Windows session was last seen with, `None` (US) when Salsa saw none.
+    async fn rdp_keyboard(&self, target: &Target) -> Option<salsa_ipc::layout::KeyboardLayout> {
+        if target.kind != crate::config::TargetKind::Rdp {
+            return None;
+        }
+        let name = target.name.clone();
+        let kept = self.db.clone()?.run(move |s| s.rdp_keyboard(&name)).await;
+        match kept {
+            Ok(id) => salsa_ipc::layout::KeyboardLayout::from_id(&id?),
+            Err(e) => {
+                tracing::warn!(target = %target.name, error = %format!("{e:#}"), "reading the Windows session's layout failed");
+                None
+            }
+        }
+    }
+
     /// A desktop session's connection to `target` for the principal `owner`: its hub, its
     /// adapter and display processes, and a new [`crate::desktop::Desk`], once its first picture
     /// is composed and quiet. An open's, and each resume's: the vault and
@@ -1990,8 +2038,7 @@ impl Agents {
             size,
             target.clipboard,
             salsa_ipc::GfxProfile::Text,
-            // An agent's session connects with US.
-            None,
+            self.rdp_keyboard(target).await,
             // And with no scale.
             None,
             // An agent never opens a prompt target (`refuse_prompt_target`).
@@ -2643,7 +2690,9 @@ pub(crate) fn header_refused(refused: crate::keys::HeaderRefused) -> ApiError {
 /// The API error for an adapter's open failure.
 fn open_error(code: FailCode, message: String) -> ApiError {
     let code = match code {
-        FailCode::TargetUnreachable | FailCode::TargetClosed => Code::TargetUnavailable,
+        FailCode::TargetUnreachable | FailCode::TargetClosed | FailCode::SignedInElsewhere => {
+            Code::TargetUnavailable
+        }
         // Agent sessions never prompt, so they never time out at one.
         FailCode::AuthFailed | FailCode::AuthTimeout => Code::AuthFailed,
         // A WebSocket server's certificate, on every kind.
@@ -2687,6 +2736,13 @@ fn lost_error() -> ApiError {
         "the connection to the target closed during the request; the session's next call reconnects it",
     )
 }
+
+/// The request for a person that stands while an RDP session's account is signed in elsewhere: as
+/// long as the session may stay suspended, since who took the desktop may be at work on it.
+const SIGNED_IN_ELSEWHERE: &str = "Someone signed in to this computer with the account the agent \
+     uses, which took the desktop from it: Windows gives an account one desktop at a time. When you \
+     are done there, hand it back. Opening it here, or handing it back, signs the agent in again \
+     and closes the other sign-in.";
 
 /// How long a session may stay suspended: then it ends.
 pub(crate) const SUSPENDED_FOR: Duration = Duration::from_secs(86_400);
@@ -3482,6 +3538,23 @@ impl DeskTask {
                     Some(crate::hub::AgentEvent::Ended(
                         salsa_proto::control::CloseReason::TargetClosed,
                     )) => {
+                        self.lost().await;
+                        suspended = Some(Instant::now());
+                    }
+                    // Someone signed in to the desktop's account. Reconnecting would put them out,
+                    // so the agent waits for them, as for a person it asked for: the lease first,
+                    // so that no call of its reconnects the session meanwhile.
+                    Some(crate::hub::AgentEvent::Ended(
+                        salsa_proto::control::CloseReason::SignedInElsewhere,
+                    )) => {
+                        let asked = self.lease.request(
+                            self.opener.id(),
+                            salsa_proto::control::RequestKind::Other,
+                            SIGNED_IN_ELSEWHERE,
+                            SUSPENDED_FOR.as_millis() as u64,
+                        );
+                        // Refused while a person holds the lease: they are asked already.
+                        let _ = asked.await;
                         self.lost().await;
                         suspended = Some(Instant::now());
                     }

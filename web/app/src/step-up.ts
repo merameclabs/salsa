@@ -11,6 +11,8 @@
 
 import { ApiError } from '@salsa/api';
 
+import { toldByName } from './api-by-name.ts';
+
 /** What a step-up is asked for, which the dialog's words say: a risky change, playing someone
  * else's recording, watching their session, or seeing the live sessions' screens. */
 export type StepUpFor = 'change' | 'recording' | 'watch' | 'screens';
@@ -59,14 +61,16 @@ export function stepUpRequired(e: unknown): boolean {
   return e instanceof ApiError && e.status === 403 && e.code === 'step_up_required';
 }
 
-/** What a refused call of the API's `method` asks the step-up for. */
+/** What a refused call of the API's `method` asks the step-up for. A method api-by-name.ts doesn't
+ * hold is a change, whatever the app's build named it. */
 function asksFor(method: string): StepUpFor {
-  if (method === 'launchCreate') return 'watch';
-  return method.startsWith('recording') ? 'recording' : 'change';
+  if (!toldByName(method)) return 'change';
+  return method === 'launchCreate' ? 'watch' : 'recording';
 }
 
-/** `api` with each method's step-up refusal asked once, and the call sent again after it. */
-export function withStepUp<T extends object>(api: T): T {
+/** `api` with each method's step-up refusal asked once, and the call sent again after it; `failed`
+ * hears each failure its caller is then given. */
+export function withStepUp<T extends object>(api: T, failed: (e: unknown) => void = () => {}): T {
   return new Proxy(api, {
     get(target, key, receiver) {
       const value: unknown = Reflect.get(target, key, receiver);
@@ -75,10 +79,15 @@ export function withStepUp<T extends object>(api: T): T {
       return (...args: unknown[]) => {
         const result = method.apply(target, args);
         if (!(result instanceof Promise)) return result;
-        return result.catch(async (e: unknown) => {
-          if (stepUpRequired(e) && (await askStepUp(asksFor(String(key))))) return method.apply(target, args);
-          throw e;
-        });
+        return result
+          .catch(async (e: unknown) => {
+            if (stepUpRequired(e) && (await askStepUp(asksFor(String(key))))) return method.apply(target, args);
+            throw e;
+          })
+          .catch((e: unknown) => {
+            failed(e);
+            throw e;
+          });
       };
     },
   });

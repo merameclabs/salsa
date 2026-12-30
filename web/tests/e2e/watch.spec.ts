@@ -68,6 +68,7 @@ async function mcp(page: Page, token: string, tool: string, args: Record<string,
         _meta: {
           'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
           'io.modelcontextprotocol/clientCapabilities': {},
+          'salsa/structuredContent': true,
           'io.modelcontextprotocol/clientInfo': { name: 'salsa-e2e-31', version: '31' },
         },
       },
@@ -334,7 +335,13 @@ test("a person watches an agent's terminal job, takes over and hands it back", a
     await page.keyboard.type('ls');
     await page.waitForTimeout(1000);
     expect(await screenText(page, which)).not.toContain('job$ ls');
-    // The keyboard goes to the job at once: Take over gives the terminal focus back.
+    // The keyboard goes to the job as the page says so: Take over gives the terminal focus back,
+    // though its own answer comes later (another node carries it).
+    await page.route('**/agent-sessions/*/lease', async (route) => {
+      const response = await route.fetch();
+      await page.waitForTimeout(1000);
+      await route.fulfill({ response });
+    });
     await w.getByTestId('app-lease-take-over').click();
     await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
     await page.keyboard.type('echo from-$((20+11))');
@@ -836,7 +843,7 @@ test("another user sees and controls none of an agent's sessions", async ({ brow
   // Dave's link, opened by bob, joins nothing.
   await bob.goto(appUrl(`sessions/${encodeURIComponent(watch)}?kind=terminal`, loginUrl()));
   await expect(bob.getByTestId('app-session-status')).toHaveText('Failed', { timeout: 15_000 });
-  await expect(bob.getByTestId('app-session-error')).toContainText('There is no such session to join.');
+  await expect(bob.getByTestId('app-session-error')).toContainText('This session is no longer there: it ended, or Salsa restarted.');
   // Nor may he pause it.
   const paused = await pageApi(bob, 'POST', `/me/agent-sessions/${handle}/lease`, { op: 'pause' });
   expect(paused.status).toBe(404);

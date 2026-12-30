@@ -12,6 +12,7 @@
 // Nothing here logs, and no message, error or inspection holds the key, a token or a proof.
 
 import { closeSync, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
+import { isIPv4 } from 'node:net';
 import path from 'node:path';
 import { env } from 'node:process';
 
@@ -71,26 +72,29 @@ export interface Server {
   readonly basePath: string;
 }
 
-/** `https://HOST:PORT`, with an optional path, and no query, fragment or userinfo. Throws an
- * `Error` saying what is wrong. */
+/** `https://HOST[:PORT]`, with an optional path, and no query, fragment or userinfo. `http://` is
+ * taken for this machine alone (`localhost`, or a loopback address), where the quick start serves
+ * it: a token never crosses a network in the clear. Throws an `Error` saying what is wrong. */
 export function parseServer(url: string): Server {
-  const problem = `the server URL ${JSON.stringify(url)} must be https://HOST:PORT, with an optional path`;
-  if (!url.startsWith('https://')) throw new Error(problem);
-  const rest = url.slice('https://'.length);
+  const problem = `the server URL ${JSON.stringify(url)} must be https://HOST[:PORT], with an optional path (http:// only for this machine: localhost or 127.0.0.1)`;
+  const scheme = /^(https?):\/\//.exec(url)?.[1];
+  if (scheme === undefined) throw new Error(problem);
+  const rest = url.slice(`${scheme}://`.length);
   if (/[?#@]/.test(rest)) throw new Error(problem);
   const authority = rest.split('/', 1)[0] ?? '';
   if (!authority) throw new Error(problem);
   const colon = authority.lastIndexOf(':');
-  if (colon < 0) throw new Error(`the server URL needs a port: ${JSON.stringify(authority)}`);
-  let host = authority.slice(0, colon);
-  const port = authority.slice(colon + 1);
+  const ported = colon >= 0 && !authority.endsWith(']');
+  let host = ported ? authority.slice(0, colon) : authority;
+  const port = ported ? authority.slice(colon + 1) : scheme === 'https' ? '443' : '80';
   if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
   if (!/^\d+$/.test(port) || Number(port) <= 0 || Number(port) >= 65536) {
     throw new Error(`the server URL's port ${JSON.stringify(port)} isn't a number`);
   }
   if (!host) throw new Error(`the server URL has no host: ${JSON.stringify(authority)}`);
+  if (scheme === 'http' && host !== 'localhost' && host !== '::1' && !(isIPv4(host) && host.startsWith('127.'))) throw new Error(problem);
   const basePath = rest.slice(authority.length).replace(/\/+$/, '');
-  return { url: `https://${authority}${basePath}`, authority, host, port: Number(port), basePath };
+  return { url: `${scheme}://${authority}${basePath}`, authority, host, port: Number(port), basePath };
 }
 
 /** A public P-256 key as a JWK: what a proof carries. */

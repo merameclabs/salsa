@@ -42,7 +42,9 @@ check evidence.record -- bash "$C/evidence.sh"
 check approve.rdp -- bash "$C/rdp.sh"
 
 # Performance on the reference machine: release builds, salsa serve --dev, the scene desktop
-# tagged prod at 1024 x 768, every CPU kept awake.
+# tagged prod at 1024 x 768, every CPU kept awake. A hold is timed 3.1 s after the last act, past the
+# wait a hold makes for what an act draws late (from 22 December 2026 until this changed, the wait
+# was what held_act measured); perf.sh fails when a hold straight after an act doesn't wait.
 measure approve --timeout 900 -- bash "$C/perf.sh"
 metric approve held_act_p50 .held_ms.p50 le 80 ms "none for a hold; gate 08's warm MCP call (<= 80). The decision, the approval's 1024x768 screen and the approval. Expected about 15"
 metric approve held_act_p95 .held_ms.p95 le 150 ms "the same (gate 08's <= 150)"

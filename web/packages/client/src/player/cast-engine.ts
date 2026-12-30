@@ -244,9 +244,11 @@ export class CastEngine implements Engine {
     this.#term = null;
     previous?.dispose();
     // ghostty-web's open() makes its box a focusable text field, adds a textarea to the tab order
-    // and takes the focus: a recording takes no input, so those go, and the focus goes back.
+    // and takes the focus: a recording takes no input, so those go, and the focus goes back. Its box
+    // takes none itself, which would scroll the page to the player.
     const active = document.activeElement;
     const screen = document.createElement('div');
+    screen.focus = () => {};
     this.#box.replaceChildren(screen);
     t.open(screen);
     for (const name of ['tabindex', 'contenteditable', 'role', 'aria-label', 'aria-multiline']) screen.removeAttribute(name);
@@ -283,8 +285,10 @@ export class CastEngine implements Engine {
     const events = this.#cast?.events;
     if (t === null || events === undefined) return;
     let text = '';
+    let wrote = false;
     const flush = () => {
       if (text !== '') t.write(text);
+      wrote ||= text !== '';
       text = '';
     };
     while (this.#next < events.length && events[this.#next]!.ms <= ms) {
@@ -301,6 +305,20 @@ export class CastEngine implements Engine {
       }
     }
     flush();
+    if (wrote) this.#follow(t);
+  }
+
+  /** Scrolls the recording's box, where it is shorter than the screen, to show the row the output
+   * reached: what happened at the position is there, not on the screen's first rows. */
+  #follow(t: Terminal): void {
+    const box = this.#box.parentElement;
+    const canvas = this.#box.querySelector('canvas');
+    const row = t.wasmTerm?.getCursor().y;
+    if (box === null || canvas === null || row === undefined) return;
+    const height = canvas.clientHeight / t.rows;
+    const top = canvas.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop + row * height;
+    if (top < box.scrollTop) box.scrollTop = row === 0 ? 0 : top;
+    else if (top + height > box.scrollTop + box.clientHeight) box.scrollTop = top + height - box.clientHeight;
   }
 
   /** The position now, while playing. */

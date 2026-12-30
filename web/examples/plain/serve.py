@@ -4,7 +4,7 @@ origin than Salsa's, and the routes through which it reaches Salsa. The page nev
 API itself: this backend does, as its service principal, and offers the page only what it allows.
 
     python3 -I web/examples/plain/serve.py --agent-file FILE [--port 8453] --target NAME \
-        [--target NAME ...] [--user demo@plain.example] [--page DIR]
+        [--target NAME ...] [--user demo@plain.example] [--page DIR] [--take-over]
 
 - It binds 127.0.0.1 and serves `http://localhost:PORT/` (a secure context, so WebCrypto and
   WebTransport work without a certificate).
@@ -33,18 +33,24 @@ API itself: this backend does, as its service principal, and offers the page onl
 - `POST /api/files` `{session}` asks Salsa for a file grant for the page's terminal session
   (`embed_files`, for `--user`), with which the page's `<salsa-terminal>` uploads and downloads that
   session's files with Salsa itself (`fileGrantSource`): none of their bytes come through here.
+- `GET /api/may`: what the page's user may do beyond watching, `{take_over}`: true with
+  `--take-over`. A run's view then has `control`, and `POST /api/sessions/HANDLE/lease` `{op,
+  viewer}` pauses the agent on the session, takes the session over for the page's view `viewer`, or
+  hands it back (`agent_session_lease`): only a session a view ticket would be minted for. Without
+  it, the page only watches: its views have no `control`, and that route is 403.
 - `GET /api/providers`: the LLM providers the principal may run tasks on (`provider_list`).
 - `POST /api/runs` `{task, target, provider}` starts an agent run (`run_create`) on an allowed target;
   `GET /api/runs/ID/events?after=N` follows it (`run_events`, a long poll), `POST
-  /api/runs/ID/stop` stops it (`run_stop`), `POST /api/runs/ID/confirmations/APPROVAL`
+  /api/runs/ID/stop` stops it (`run_stop`), `GET /api/runs/ID/confirmations/APPROVAL` says all
+  that the action it holds does (`run_confirmation`), `POST` there with
   `{decision}` decides what it waits for (`run_decide`), `POST /api/runs/ID/messages` `{text}`
   says the person's words to it, a reply to a run that asks or a word mid-run (`run_message`), and
   `POST /api/runs/ID/wake` wakes one that sleeps in a wait (`run_wake`). Only the principal's runs on the targets
   `--target` allows: Salsa answers 404 for another principal's run, and the backend for a run on
   another target. It keeps no list of runs, so once restarted it still reaches the runs it started.
 - `GET /api/confirmations`: what those runs wait for the person for: a held action, `{id, run,
-  target, task, what, expires_at}` (`run_list`, and a waiting run's `confirmation` event from
-  `run_events`); a run that asks, `{id, kind: "asking", run, target, task, what}` (its `answer`);
+  target, task, what, detail, expires_at}` (`run_list`, and `run_confirmation`, which has all that
+  it does); a run that asks, `{id, kind: "asking", run, target, task, what}` (its `answer`);
   and a run that sleeps, `{id, kind: "sleeping", run, target, task, what, expires_at}` (its `wait`).
 - Every route but `GET /` and the files answers 403 `forbidden` to a request from another page
   (its `Origin`, else its `Sec-Fetch-Site`), and a `POST` body over 64 KiB is 413 `too_large`.
@@ -108,11 +114,12 @@ ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 class Host:
-    def __init__(self, agent_file: str, port: int, targets: list[str], user: str, page: Path = HERE) -> None:
+    def __init__(self, agent_file: str, port: int, targets: list[str], user: str, page: Path = HERE, take_over: bool = False) -> None:
         self.agent_file = agent_file
         self.origin = f"http://localhost:{port}"
         self.targets = targets
         self.user = user
+        self.take_over = take_over
         # The SDK's clients, each the principal's, one request at a time each: a run's follow
         # waits for seconds, so the page's other requests take another client.
         self.idle: queue.SimpleQueue[Salsa] = queue.SimpleQueue()
@@ -162,13 +169,16 @@ class Host:
         elif kind == "resume":
             session, viewer = request.get("session"), request.get("viewer")
             body = {"resume": session, "viewer": viewer, "user": self.user, "jwk": jwk}
+            # The page's view of a run's desktop comes back with the control it had.
+            if self.take_over and self.run_watched(session)[0] == 200:
+                body["control"] = True
             what = f"ticket resume {session}"
         elif kind == "join":
             session = request.get("session")
             status, found = self.run_watched(session)
             if status != 200:
                 return status, found, f"ticket view {session} {status}"
-            body = {"view": session, "user": self.user, "jwk": jwk}
+            body = {"view": session, "user": self.user, "jwk": jwk, "control": self.take_over}
             what = f"ticket view {session}"
         else:
             return 400, error("invalid_request", "kind is open, resume or join"), "ticket ? 400"
@@ -252,7 +262,7 @@ class Host:
     def confirmations(self) -> tuple[int, object]:
         """What the principal's runs on targets this page offers wait for the person for, as
         `run_list` gives them, newest first: for each run `waiting`, its confirmation, `{id, run,
-        target, task, what, expires_at}`, from the run's `confirmation` event; for each run that
+        target, task, what, detail, expires_at}`, all of it (`run_confirmation`); for each run that
         asks, `{id: RUN, kind: "asking", run, target, task, what}`, `what` its model's words (its
         `answer`); for each run that sleeps, `{id: RUN, kind: "sleeping", run, target, task, what,
         expires_at}`, what it waits for, until when (its `wait`)."""
@@ -273,25 +283,20 @@ class Host:
                 continue
             if run["state"] != "waiting" or run["waiting"] is None:
                 continue
-            status, read = self.call(lambda api, id=run["id"]: api.run_events(id))
+            status, held = self.call(lambda api, run=run: api.run_confirmation(run["id"], run["waiting"]))
             if status != 200:
-                continue  # it ended meanwhile
-            held = [e for e in read["events"] if e["kind"] == "confirmation" and e["detail"].get("approval") == run["waiting"]]  # type: ignore[index]
-            if held:
-                event = held[-1]
-                items.append({"id": run["waiting"], **mine, "what": event["text"], "expires_at": event["detail"].get("expires_at")})
+                continue  # it is decided, or its run ended, meanwhile
+            # All that it does, for the person who confirms it: the action, then the rest below it.
+            what, _, rest = held["text"].partition("\n")  # type: ignore[index]
+            items.append({"id": run["waiting"], **mine, "what": what, "detail": rest or None, "expires_at": held["expires_at"]})  # type: ignore[index]
         return 200, {"items": items}
 
     def run_offered(self, id: str) -> tuple[int, object]:
-        """200 when `id` is one of the principal's runs (`run_list`) on a target this page offers,
-        else 404, or Salsa's error. Salsa keeps the runs, so a restarted backend still finds them."""
-        status, answer = self.call(lambda api: api.run_list())
-        if status != 200:
-            return status, answer
-        for run in answer["items"]:  # type: ignore[index]
-            if run["id"] == id and self.allowed(run["target"]):
-                return 200, run
-        return 404, error("not_found", "no such run")
+        """200 when `id` is one of the principal's runs on a target this page offers, else 404, or
+        Salsa's error. Salsa keeps the runs, so a restarted backend still finds them."""
+        # From past its last event: the run alone, however long ago it started.
+        status, answer = self.run_events(id, 2**53 - 1, 0)
+        return (200, answer["run"]) if status == 200 else (status, answer)  # type: ignore[index]
 
     def run_watched(self, session: object) -> tuple[int, object]:
         """200 when `session` is the session of one of the principal's runs (`run_list`) on a target
@@ -303,6 +308,20 @@ class Host:
             if isinstance(session, str) and run["session"] == session and self.allowed(run["target"]):
                 return 200, run
         return 404, error("not_found", "no such session")
+
+    def lease(self, session: str, request: object) -> tuple[int, object]:
+        """Pauses the agent on `session`, takes it over for the page's view, or hands it back:
+        `{op: pause | take_over | hand_back, viewer}`, `viewer` a take-over's alone."""
+        if not self.take_over:
+            return 403, error("forbidden", "this page only watches")
+        op = request.get("op") if isinstance(request, dict) else None
+        if op not in ("pause", "take_over", "hand_back"):
+            return 400, error("invalid_request", "op is pause, take_over or hand_back")
+        status, found = self.run_watched(session)
+        if status != 200:
+            return status, found
+        body = {"op": op, "viewer": request.get("viewer")} if op == "take_over" else {"op": op}  # type: ignore[union-attr]
+        return self.call(lambda api: api.agent_session_lease(session, body))  # type: ignore[arg-type]
 
     def run_events(self, id: str, after: int | None, wait_ms: int = FOLLOW_WAIT_MS) -> tuple[int, object]:
         """The run's events after `after`, waiting for one up to `wait_ms`; a run on a target this
@@ -327,6 +346,13 @@ class Host:
         if status != 200:
             return status, found
         return self.call(lambda api: api.run_decide(id, approval, {"decision": decision}))
+
+    def run_confirmation(self, id: str, approval: str) -> tuple[int, object]:
+        """All that the action the run holds does, in words, for the person who decides it."""
+        status, found = self.run_offered(id)
+        if status != 200:
+            return status, found
+        return self.call(lambda api: api.run_confirmation(id, approval))
 
     def run_message(self, id: str, request: object) -> tuple[int, object]:
         """Says the person's words to the run, `{text}`: the reply to a run that asks, or a word
@@ -445,6 +471,8 @@ def handler(host: Host) -> type[BaseHTTPRequestHandler]:
                 self.json(*host.targets_list(query.get("q")))
             elif parts[2:] == ["confirmations"]:
                 self.json(*host.confirmations())
+            elif parts[2:] == ["may"]:
+                self.json(200, {"take_over": host.take_over})
             elif parts[2:] == ["providers"]:
                 self.json(*host.call(lambda api: api.provider_list()))
             elif parts[2:] == ["recordings"]:
@@ -455,6 +483,8 @@ def handler(host: Host) -> type[BaseHTTPRequestHandler]:
                 self.answer(*host.recording_bytes(ids[0], ids[1], from_ms), kind)
             elif parts[2:3] == ["runs"] and len(ids) == 2 and ids[1] == "events":
                 self.json(*host.run_events(ids[0], number))
+            elif parts[2:3] == ["runs"] and len(ids) == 3 and ids[1] == "confirmations":
+                self.json(*host.run_confirmation(ids[0], ids[2]))
             else:
                 self.json(404, error("not_found", "not found"))
 
@@ -492,6 +522,8 @@ def handler(host: Host) -> type[BaseHTTPRequestHandler]:
                 self.json(*host.run_message(ids[0], request))
             elif parts[2:3] == ["runs"] and len(ids) == 2 and ids[1] == "wake":
                 self.json(*host.run_wake(ids[0]))
+            elif parts[2:3] == ["sessions"] and len(ids) == 2 and ids[1] == "lease":
+                self.json(*host.lease(ids[0], request))
             else:
                 self.json(404, error("not_found", "not found"))
 
@@ -505,8 +537,9 @@ def main() -> int:
     parser.add_argument("--target", action="append", required=True)
     parser.add_argument("--user", default="demo@plain.example")
     parser.add_argument("--page", type=Path, default=HERE, help="the page's directory: index.html and assets/")
+    parser.add_argument("--take-over", action="store_true", help="the page's user may take its runs' desktops over")
     args = parser.parse_args()
-    host = Host(args.agent_file, args.port, args.target, args.user, args.page.resolve())
+    host = Host(args.agent_file, args.port, args.target, args.user, args.page.resolve(), args.take_over)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(host))
     server.daemon_threads = True
     print(f"plain: {host.origin}/", flush=True)

@@ -1,6 +1,6 @@
 // The checklist on home: "Set up this server", for an admin who
 // signed in, while one of its items is open and this browser hasn't hidden it. It reads
-// `GET /auth/methods`, `admin_target_list?limit=1` and `admin_role_list` (its first page: enough to
+// `admin_target_list?limit=1`, `admin_provider_list` and `admin_role_list` (its first page: enough to
 // find a role with an email and a target), and `checklist.ts` decides each item. A failed read shows
 // nothing: the checklist is a help, not a view.
 //
@@ -9,14 +9,14 @@
 
 import { useContext, useLayoutEffect, useState } from 'preact/hooks';
 
+import { askOnClick } from '../admin/ask.ts';
 import { api } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
 import { circle, circleCheck } from '../ds/icons.ts';
 import { forMe, HIDDEN_KEY, type Item, ITEMS, itemsDone, open } from '../checklist.ts';
-import { t } from '../messages/index.ts';
+import { type MessageKey, t } from '../messages/index.ts';
 import { href } from '../routes.ts';
-import { signInMethods } from '../sign-in.ts';
 import { User } from './user.ts';
 
 function hidden(): string | null {
@@ -28,14 +28,14 @@ function hidden(): string | null {
 }
 
 const WORDS = {
-  idp: 'checklist.idp',
   target: 'checklist.target',
+  provider: 'checklist.provider',
   people: 'checklist.people',
-} as const;
+} as const satisfies Record<string, MessageKey>;
 
-const LINKS: Readonly<Record<Item, string | null>> = {
-  idp: null,
+const LINKS: Readonly<Record<Item, string>> = {
   target: href({ view: 'admin-new', from: null }),
+  provider: href({ view: 'admin-providers' }),
   people: href({ view: 'admin-users', q: '' }),
 };
 
@@ -49,8 +49,8 @@ export function Checklist() {
   useLayoutEffect(() => {
     if (!wanted) return undefined;
     let live = true;
-    Promise.all([signInMethods(), api.adminTargetList({ limit: 1 }), api.adminRoleList()]).then(
-      ([methods, targets, roles]) => live && setDone(itemsDone({ methods, targets, roles })),
+    Promise.all([api.adminTargetList({ limit: 1 }), api.adminProviderList(), api.adminRoleList()]).then(
+      ([targets, providers, roles]) => live && setDone(itemsDone({ targets, providers, roles })),
       () => {},
     );
     return () => {
@@ -81,25 +81,21 @@ export function Checklist() {
       </div>
       <progress class="checklist-bar" value={finished} max={ITEMS.length} aria-labelledby="app-checklist-title" />
       <ul>
-        {ITEMS.map((item) => {
-          const link = LINKS[item];
-          return (
-            <li key={item} data-testid={`app-checklist-${item}`} data-done={done[item] ? 'true' : 'false'}>
-              <span class="checklist-status">
-                <Icon icon={done[item] ? circleCheck : circle} />
-                <span class="checklist-status-word">{t(done[item] ? 'checklist.done' : 'checklist.open')}</span>
-              </span>{' '}
-              {!done[item] && link !== null ? (
-                <a href={link} data-testid={`app-checklist-${item}-link`}>
-                  {t(WORDS[item])}
-                </a>
-              ) : (
-                <span>{t(WORDS[item])}</span>
-              )}
-              {!done[item] && item === 'idp' && <p class="view-text">{t('checklist.idp.text')}</p>}
-            </li>
-          );
-        })}
+        {ITEMS.map((item) => (
+          <li key={item} data-testid={`app-checklist-${item}`} data-done={done[item] ? 'true' : 'false'}>
+            <span class="checklist-status">
+              <Icon icon={done[item] ? circleCheck : circle} />
+              <span class="checklist-status-word">{t(done[item] ? 'checklist.done' : 'checklist.open')}</span>
+            </span>{' '}
+            {done[item] ? (
+              <span>{t(WORDS[item])}</span>
+            ) : (
+              <a href={LINKS[item]} data-testid={`app-checklist-${item}-link`} {...(item === 'provider' ? { onClick: askOnClick('provider') } : {})}>
+                {t(WORDS[item])}
+              </a>
+            )}
+          </li>
+        ))}
       </ul>
       <p>
         <Button testId="app-checklist-hide" onClick={hide}>

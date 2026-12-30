@@ -55,8 +55,8 @@ const appMail = (host: string, port: number): AdminMail['app'] => ({
 
 test('a save while the config names [smtp] says the config still wins, as the in-use line does', () => {
   const both: AdminMail = { in_use: 'config', config: mailSettings('config.example', 2525), app: appMail('app.example', 25), etag: '"a"' };
-  assert.equal(mailInUseText(both), 'Mail goes through config.example:2525, which the server’s configuration names ([smtp]): it wins over what is set here until it names none.');
-  assert.equal(mailSavedText(both), 'Saved, and kept: the server’s configuration names its own ([smtp]), so mail still goes through config.example:2525 until it names none.');
+  assert.equal(mailInUseText(both), 'Mail goes through config.example:2525, from the server’s configuration ([smtp]), which wins over what is set here.');
+  assert.equal(mailSavedText(both), 'Saved. Mail still goes through config.example:2525, from the server’s configuration ([smtp]), which wins over this.');
   assert.doesNotMatch(mailSavedText(both), /from now on/);
   const app: AdminMail = { in_use: 'app', config: null, app: appMail('app.example', 25), etag: '"a"' };
   assert.equal(mailInUseText(app), 'Mail goes through app.example:25, set here.');

@@ -1606,7 +1606,7 @@ pub(crate) mod tests {
                 spool: spool.clone(),
                 policy: Default::default(),
                 embed_user: user.map(str::to_owned),
-                index: Some(crate::recording::Index::of(&state)),
+                index: Some(crate::recording::index_of(&state)),
             };
             plan.make(
                 id,
@@ -2600,7 +2600,7 @@ pub(crate) mod tests {
         let spool = crate::recording::spool_dir(&state.config.state_dir);
         std::fs::write(spool.join(format!("{id}.rec")), file).unwrap();
         // Its row in the recordings' index, as its end writes it.
-        crate::recording::Index::of(state).index(id).await.unwrap();
+        crate::recording::index_of(state).index(id).await.unwrap();
     }
 
     fn rec_id(n: u32) -> String {

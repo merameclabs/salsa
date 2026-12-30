@@ -211,6 +211,11 @@ pub enum Event {
         name: String,
         roles: Vec<String>,
     },
+    /// `salsa user link` made a link that adds a passkey to a local account: its email. The
+    /// subject is the account; the link's code is never audited.
+    SignInLinkCreated {
+        email: String,
+    },
     /// An admin made an enrolment code for a Salsa client target: when it
     /// ends. The subject is the target; the code is never audited.
     ClientCode {
@@ -310,6 +315,9 @@ pub enum Event {
         ca_sha256: Vec<String>,
         key: bool,
     },
+    /// An admin asked an LLM provider for one short answer (`admin_provider_test`), before it is
+    /// sent. The subject is the provider's name.
+    ProviderTested,
     /// An admin removed an LLM provider, and its key.
     ProviderRemoved,
     /// An admin set the mail server in the app: its
@@ -359,6 +367,16 @@ pub enum Event {
     RunEnded {
         state: String,
         tokens: u64,
+    },
+    /// Nobody answered in time for an action an agent run held (`approval`): it didn't run.
+    RunLapsed {
+        approval: String,
+    },
+    /// The person answered an agent run's action that nobody had confirmed in time (`approval`,
+    /// which stays expired): `ask_again` or `decline`.
+    RunLapseAnswered {
+        approval: String,
+        answer: String,
     },
     /// A person's message to their agent run: its length in characters,
     /// never its words.
@@ -485,13 +503,15 @@ pub enum Event {
     },
     /// A change of an agent session's input lease: the session's handle,
     /// the op (`pause`, `take_over`, `hand_back` or `released`), the lease's state and epoch after
-    /// it, and the watched tty job a `take_over` came from. Never a key or a character.
+    /// it, the watched tty job a `take_over` came from, and the embedder's user an embed view's
+    /// `take_over` was for. Never a key or a character.
     SessionLease {
         handle: String,
         op: &'static str,
         state: &'static str,
         epoch: u64,
         job: Option<String>,
+        user: Option<String>,
     },
     /// An agent asked for a person: the session's handle, the request's
     /// id, kind and reason (the agent's words), and how long it waits.
@@ -689,6 +709,7 @@ impl Event {
             Self::ClientUpdatesSet { .. } => "client_updates.set",
             Self::ClientUpdateFailed { .. } => "client.update_failed",
             Self::InvitationWithdrawn { .. } => "invitation.withdrawn",
+            Self::SignInLinkCreated { .. } => "sign_in_link.created",
             Self::InvitationAccepted { .. } => "invitation.accepted",
             Self::PrincipalAdded { .. } => "principal.added",
             Self::PrincipalRemoved { .. } => "principal.removed",
@@ -698,6 +719,7 @@ impl Event {
             Self::FieldTemplateSet { .. } => "field_template.set",
             Self::FieldTemplateRemoved { .. } => "field_template.removed",
             Self::ProviderSet { .. } => "provider.set",
+            Self::ProviderTested => "provider.tested",
             Self::ProviderRemoved => "provider.removed",
             Self::MailSet { .. } => "mail.set",
             Self::MailRemoved => "mail.removed",
@@ -706,6 +728,8 @@ impl Event {
             Self::SkillRemoved { .. } => "skill.removed",
             Self::RunStarted { .. } => "run.started",
             Self::RunEnded { .. } => "run.ended",
+            Self::RunLapsed { .. } => "run.lapsed",
+            Self::RunLapseAnswered { .. } => "run.lapse_answered",
             Self::RunMessage { .. } => "run.message",
             Self::PersonMessaged { .. } => "person.messaged",
             Self::ChatLinked { .. } => "chat.linked",
@@ -821,6 +845,7 @@ impl Event {
             }
             Self::SecretRemoved
             | Self::ProviderRemoved
+            | Self::ProviderTested
             | Self::MailRemoved
             | Self::ClientKeyRevoked => json!({}),
             Self::MailSet {
@@ -885,6 +910,10 @@ impl Event {
                 detail
             }
             Self::RunEnded { state, tokens } => json!({"state": state, "tokens": tokens}),
+            Self::RunLapsed { approval } => json!({"approval": approval}),
+            Self::RunLapseAnswered { approval, answer } => {
+                json!({"approval": approval, "answer": answer})
+            }
             Self::RunMessage { chars } => json!({"chars": chars}),
             Self::PersonMessaged { to, chat, chars } => {
                 json!({"to": to, "chat": chat, "chars": chars})
@@ -960,7 +989,9 @@ impl Event {
             Self::ClientUpdateFailed { build, message } => {
                 json!({"build": build, "message": message})
             }
-            Self::InvitationWithdrawn { email } | Self::InvitationAccepted { email } => {
+            Self::InvitationWithdrawn { email }
+            | Self::InvitationAccepted { email }
+            | Self::SignInLinkCreated { email } => {
                 json!({"email": email})
             }
             Self::PrincipalAdded { name, roles, jkt } => {
@@ -1091,7 +1122,16 @@ impl Event {
                 state,
                 epoch,
                 job,
-            } => json!({"handle": handle, "op": op, "state": state, "epoch": epoch, "job": job}),
+                user,
+            } => {
+                let mut detail =
+                    json!({"handle": handle, "op": op, "state": state, "epoch": epoch, "job": job});
+                // An embedder's user, for whom its principal took the session over.
+                if let Some(user) = user {
+                    detail["user"] = user.as_str().into();
+                }
+                detail
+            }
             Self::SessionHumanRequest {
                 handle,
                 request,

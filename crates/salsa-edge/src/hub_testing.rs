@@ -26,6 +26,9 @@ thread_local! {
     /// Whether the agents' desktops this thread's tests make next are rdp ones, and whether their
     /// hubs force `Epoch`s; vnc ones by default.
     pub(crate) static AGENT_RDP: std::cell::Cell<Option<crate::epochs::RdpEpochs>> = const { std::cell::Cell::new(None) };
+    /// Whether the floor of the agents' desktops this thread's tests make next is a vnc one's, on
+    /// its adapter's requests; an rdp one's by default, on its acks.
+    pub(crate) static ON_REQUESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A hub the test plays.
@@ -86,6 +89,7 @@ impl PlayedHub {
 fn audited(audit: Arc<crate::audit::Audit>) -> Audited {
     Audited {
         audit,
+        db: None,
         target: "t".into(),
         ssh_user: String::new(),
     }
@@ -93,7 +97,7 @@ fn audited(audit: Arc<crate::audit::Audit>) -> Audited {
 
 /// An agent's open vnc desktop session's hub (an rdp one under [`AGENT_RDP`]), as [`open_agent`]
 /// makes one, watched under `lease`, on a target whose clipboard policy is `clipboard`: its encoder
-/// held, and no slot. With `floor`, an rdp desktop's ack floor, `floor` saying whether its
+/// held, and no slot. With `floor`, a desktop's ack floor ([`ON_REQUESTS`]), `floor` saying whether its
 /// recording is paced.
 pub(crate) fn agent_desktop(
     audit: Arc<crate::audit::Audit>,
@@ -116,8 +120,14 @@ pub(crate) fn agent_desktop(
     let (events_tx, agent_events) = mpsc::unbounded_channel();
     let (composed_tx, composed) = watch::channel(None);
     let screen = Arc::new(crate::settle::Screen::default());
-    task.floor =
-        floor.map(|paced| crate::hub_floor::Floor::new(paced, screen.full_rate.subscribe()));
+    task.floor = floor.map(|paced| {
+        if ON_REQUESTS.with(std::cell::Cell::get) {
+            crate::hub_floor::Floor::on_requests(paced, &screen.full_rate)
+        } else {
+            crate::hub_floor::Floor::new(paced, screen.full_rate.subscribe())
+        }
+    });
+    task.alive = (rdp.is_none() && floor.is_some()).then(|| screen.alive.questions());
     task.agent = Some(AgentSide {
         events: events_tx,
         composed: composed_tx,
@@ -565,6 +575,7 @@ impl Conn {
             audio_queued: audio_queued.clone(),
             name: "dev".into(),
             live: false,
+            embed: None,
             unlisted: false,
             owner: false,
             video_received: false,

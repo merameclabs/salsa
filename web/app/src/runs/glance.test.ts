@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import type { Run } from '@salsa/api';
 
 import { t } from '../messages/index.ts';
-import { arrange, arrived, layoutOf, pillOf, spanText, targetsOf, timeOf, turnOf } from './glance.ts';
+import { arrange, arrived, checkOf, layoutOf, pillOf, spanText, stepOf, targetsOf, timeOf, turnOf } from './glance.ts';
 import { type Row, lists } from './model.ts';
 
 const run = (id: string, more: Partial<Run> = {}): Run => ({
@@ -21,6 +21,7 @@ const run = (id: string, more: Partial<Run> = {}): Run => ({
   session: null,
   sessions: [],
   waiting: null,
+  lapsed: null,
   wait: null,
   tokens: 0,
   budget: 1000,
@@ -32,6 +33,7 @@ const run = (id: string, more: Partial<Run> = {}): Run => ({
   answer: null,
   summary: null,
   ended_reason: null,
+  failed_step: null,
   ...more,
   targets: more.targets ?? [more.target ?? `desk-${id}`],
 });
@@ -53,8 +55,14 @@ test('a span of time is said to its two largest units', () => {
 
 test("a run's pill: what needs the person first, then its state's word and tone", () => {
   const waits = run('a', { state: 'waiting', waiting: 'ap-1' });
-  assert.deepEqual(pillOf(row(waits, { kind: 'confirm', approval: 'ap-1' })), { tone: 'warning', key: 'runs.pill.needs' });
-  assert.equal(t(pillOf(row(waits, { kind: 'confirm', approval: 'ap-1' })).key), 'Needs you');
+  assert.deepEqual(pillOf(row(waits, { kind: 'confirm', approval: 'ap-1' })), { tone: 'warning', key: 'runs.pill.needs.confirm' });
+  const asks = (kind: string) => ({ kind: 'request' as const, request: { kind, reason: '', created: '' } });
+  // It says what for, a request of a kind Salsa has no words for too.
+  const what = [{ kind: 'confirm', approval: 'ap-1' }, { kind: 'reply' }, { kind: 'paused' }, { kind: 'person' }, asks('login'), asks('2fa'), asks('captcha'), asks('approval'), asks('other'), asks('new')] as const;
+  assert.deepEqual(
+    what.map((need) => t(pillOf(row(waits, need)).key)),
+    ['Needs you: confirm', 'Needs you: reply', 'Needs you: paused', 'Needs you: hand back', 'Needs you: sign in', 'Needs you: a code', 'Needs you: a captcha', 'Needs you: approve', 'Needs you', 'Needs you'],
+  );
   // Paused or held by the person is a need too, whatever the run's own state.
   assert.equal(pillOf(row(run('b'), { kind: 'paused' })).tone, 'warning');
   const tones = (['starting', 'running', 'sleeping', 'retrying', 'done', 'failed', 'stopped', 'budget', 'killed'] as const).map((state) => {
@@ -66,12 +74,15 @@ test("a run's pill: what needs the person first, then its state's word and tone"
     ['running', 'info', 'Working'],
     ['sleeping', 'neutral', 'Waiting'],
     ['retrying', 'neutral', 'Retrying'],
-    ['done', 'success', 'Done'],
+    ['done', 'neutral', 'Done'],
     ['failed', 'danger', 'Failed'],
     ['stopped', 'neutral', 'Stopped'],
     ['budget', 'danger', 'Over budget'],
     ['killed', 'danger', 'Killed'],
   ]);
+  // Done, its agent says, though its last change failed.
+  const wrong = pillOf(row(run('d', { state: 'done', failed_step: { text: 'run exit 28', target: 'desk-d', at: '2026-11-29T10:00:00Z', unanswered: false } })));
+  assert.deepEqual([wrong.tone, t(wrong.key)], ['warning', 'Unfinished']);
 });
 
 test('how long a run waited for the person, waited for a change, has run, or ran', () => {
@@ -97,8 +108,36 @@ test('how long a run waited for the person, waited for a change, has run, or ran
   assert.deepEqual(said(row(run('g', { state: 'done', ended_at: '2026-11-29T10:01:05Z' }))), ['Ran 1 min', '2026-11-29T10:00:00Z']);
 });
 
+test('a run says what it did last, and at work how long it has taken no step', () => {
+  const step = (text: string, at: string, again: number | null = null, still_from = at) => ({ text, at, still_from, again });
+  const said = (more: Partial<Run>, kept = false, need: Row['need'] = null) => {
+    const says = stepOf(row(run('a', { step: step('run make', '2026-11-29T10:10:30Z'), ...more }), need), NOW, kept);
+    return says === null ? null : [t(says.key, says.params), says.still];
+  };
+  assert.deepEqual(said({}), ['No new step for 2 min. Last step: run make', true]);
+  assert.deepEqual(said({ step: step('run make', '2026-11-29T10:10:31Z') }), ['Last step: run make', false]);
+  // Answered since: it is still from the answer, not from the step before it.
+  assert.deepEqual(said({ step: step('run make', '2026-11-29T10:00:00Z', null, '2026-11-29T10:12:00Z') }), ['Last step: run make', false]);
+  assert.deepEqual(said({ step: step('run make', '2026-11-29T10:00:00Z', null, '2026-11-29T10:10:30Z') }), ['No new step for 2 min. Last step: run make', true]);
+  // From a node of the version before, which sends no `still_from`: from the step.
+  const { still_from: _, ...older } = step('run make', '2026-11-29T10:10:30Z');
+  assert.deepEqual(said({ step: older as Run['step'] }), ['No new step for 2 min. Last step: run make', true]);
+  // The same step to the same answer, as the server counts it; once it hangs, that is what is said.
+  const again = step('click at (4, 3)', '2026-11-29T10:12:20Z', 6);
+  assert.deepEqual(said({ step: again }), ['Same step 6 times, nothing changed: click at (4, 3)', true]);
+  assert.deepEqual(said({ step: step('click at (4, 3)', '2026-11-29T10:10:00Z', 6) }), ['No new step for 2 min. Last step: click at (4, 3)', true]);
+  assert.deepEqual(said({ step: again, state: 'failed' }), ['Last step: click at (4, 3)', false]);
+  // One that waits for the person, a change or its provider says for what.
+  for (const state of ['waiting', 'asking', 'sleeping', 'retrying', 'failed'] as const) assert.deepEqual(said({ state }), ['Last step: run make', false]);
+  assert.deepEqual(said({}, false, { kind: 'paused' }), ['Last step: run make', false]);
+  // Done, its summary says more; a row kept in place grows and shrinks by no line.
+  assert.equal(said({ state: 'done' }), null);
+  assert.deepEqual(said({ state: 'done' }, true), ['Last step: run make', false]);
+  assert.equal(said({ step: null }), null);
+});
+
 test("a-waiting-run-s-check-costs-the-store: a sleeping run's card says when its last check waited its turn", () => {
-  const wait = { what: 'the file', check_every: 2, until: '2026-11-29T11:00:00Z', next_check: '2026-11-29T10:12:02Z', checks: 40 };
+  const wait = { what: 'the file', check_every: 2, until: '2026-11-29T11:00:00Z', next_check: '2026-11-29T10:12:02Z', checks: 40, region: null, last_check: null, failed_checks: 0, last_failure: null, failing_since: null };
   const said = (r: Run) => {
     const turn = turnOf(r);
     return turn === null ? null : t(turn.key, turn.params);
@@ -108,6 +147,21 @@ test("a-waiting-run-s-check-costs-the-store: a sleeping run's card says when its
   assert.equal(said(run('c', { state: 'sleeping', wait: { ...wait, turn_waited_s: 90 } })), 'Its last check waited 1 min for its turn: many runs wait, and Salsa checks only so many a second.');
   // A run that doesn't sleep says nothing of its checks.
   assert.equal(said(run('d', { state: 'running', wait: { ...wait, turn_waited_s: 3 } })), null);
+});
+
+test("a sleeping run's card says when Salsa looked last, or since when it can't", () => {
+  const wait = { what: 'the file', check_every: 60, until: '2026-11-29T11:00:00Z', next_check: '2026-11-29T10:12:02Z', checks: 21, turn_waited_s: null, region: null, last_check: '2026-11-29T10:12:00Z', failed_checks: 0, last_failure: null, failing_since: null };
+  const said = (r: Run) => {
+    const check = checkOf(r, Date.parse('2026-11-29T10:12:40Z'));
+    return check === null ? null : [t(check.key, check.params), check.blind];
+  };
+  const asleep = (more: object) => run('a', { state: 'sleeping', wait: { ...wait, ...more } });
+  assert.deepEqual(said(asleep({})), ['Salsa looked 21 times, last 40 s ago.', false]);
+  assert.deepEqual(said(asleep({ checks: 1 })), ['Salsa looked once, 40 s ago.', false]);
+  const blind = { failed_checks: 2, last_failure: 'target_unreachable: yard-desk refused the connection', failing_since: '2026-11-29T10:10:40Z' };
+  assert.deepEqual(said(asleep(blind)), ['Salsa hasn’t been able to look for 2 min: target_unreachable: yard-desk refused the connection', true]);
+  assert.equal(said(asleep({ checks: 0, last_check: null })), null);
+  assert.equal(said(run('b', { state: 'running', wait })), null);
 });
 
 test("a run's targets, each with its kind once Salsa knows it", () => {

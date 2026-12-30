@@ -639,7 +639,7 @@ async fn agent_sessions_are_bound_to_their_principal() {
     );
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientCapabilities": {},
+        "salsa/structuredContent": true, "io.modelcontextprotocol/clientCapabilities": {},
         "io.modelcontextprotocol/clientInfo": {"name": "salsa-test", "version": "13"},
     });
     let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
@@ -701,7 +701,10 @@ async fn agent_sessions_are_bound_to_their_principal() {
         assert_eq!(body["error"]["code"], "not_found");
         assert_eq!(
             body["error"]["message"],
-            format!("no target is named {target:?}")
+            format!(
+                "no target is named {target:?}. You may open: dev-ssh (ssh) (your roles: ops). An admin sees what is missing on \
+                 the server with: salsa principal check ci --target {target}"
+            )
         );
     }
 }

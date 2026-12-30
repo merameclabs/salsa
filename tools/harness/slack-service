@@ -25,11 +25,12 @@ And, for the test or the person, its own:
   of `v0:TIMESTAMP:BODY` under the signing secret), and answers `{"status"}`, Salsa's.
 - `POST /press` `{"user", "title"}`: the user presses the button `title` (`Confirm`, `Decline`) of
   the newest message in their direct messages that has one: a `block_actions` payload, form-encoded
-  as Slack sends interactivity, signed. `{"status", "action"}`; 404 when no message has that button.
+  as Slack sends interactivity, signed. `"text"` is what is written in the message's input field,
+  which goes with the button (`state`). `{"status", "action"}`; 404 when no message has that button.
 - `GET /messages`: every message Salsa sent, oldest first: `{user, channel, text, title, words,
   buttons, blocks, at}`: `text` the message's text unescaped, `title` its header block's, `words`
-  the texts of its other blocks, `buttons` `[{title, url, action_id, value}]`. `?user=ID` that
-  user's alone.
+  the texts of its other blocks, `buttons` `[{title, url, action_id, value}]`, `field` its input
+  field (or null). `?user=ID` that user's alone.
 
 With `--json` it prints one line, `{"port", "url", "pid", "bot_token_file", "signing_secret_file"}`,
 once it listens. The bot token and the signing secret are the first lines of their files, made (mode
@@ -78,7 +79,7 @@ def plain(text_object: dict | None) -> str | None:
 
 def shown(message: dict) -> dict:
     """What a message shows: its title, its words and its buttons."""
-    title, words, buttons = None, [], []
+    title, words, buttons, field = None, [], [], None
     for block in message.get("blocks") or []:
         kind = block.get("type")
         if kind == "header" and title is None:
@@ -94,7 +95,10 @@ def shown(message: dict) -> dict:
             for e in block.get("elements") or []:
                 buttons.append({"title": plain(e.get("text")), "url": e.get("url"),
                                 "action_id": e.get("action_id"), "value": e.get("value")})
-    return {"title": title, "words": words, "buttons": buttons}
+        elif kind == "input":
+            field = {"label": plain(block.get("label")), "block_id": block.get("block_id"),
+                     "action_id": (block.get("element") or {}).get("action_id")}
+    return {"title": title, "words": words, "buttons": buttons, "field": field}
 
 
 class Service:
@@ -194,7 +198,11 @@ class Service:
                               "text": {"type": "plain_text", "text": title}, "action_ts": f"{time.time():.6f}"}
                     payload = {"type": "block_actions", "user": {"id": user["id"], "team_id": TEAM}, "team": {"id": TEAM},
                                "channel": {"id": user["channel"], "name": "directmessage"}, "actions": [action],
-                               "response_url": f"{self.origin}/response", "trigger_id": secrets.token_hex(6)}
+                               "state": {"values": {}}, "response_url": f"{self.origin}/response", "trigger_id": secrets.token_hex(6)}
+                    if message["field"]:
+                        field = message["field"]
+                        typed = {"type": "plain_text_input", "value": body.get("text")}
+                        payload["state"]["values"] = {field["block_id"]: {field["action_id"]: typed}}
                     form = urllib.parse.urlencode({"payload": json.dumps(payload)}).encode()
                     status = await self.deliver(form, "application/x-www-form-urlencoded")
                     self.log("pressed", user=user["id"], title=title, status=status)

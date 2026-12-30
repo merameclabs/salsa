@@ -8,18 +8,22 @@
 //! installs the client as the service `SalsaClient` ("Salsa client"), which runs as LocalSystem in
 //! session 0 from the computer's start, before anyone logs on:
 //!
-//! - **The helper:** session 0 has no screen, so the service starts the client again (`console`)
+//! - **The client** (`link`) runs in session 0 too, as the service's child: it holds the link and
+//!   the sessions, whatever becomes of the console.
+//! - **The helper:** session 0 has no screen, so the service starts the program again (`console`)
 //!   as LocalSystem in the session at the physical console, on `winsta0\winlogon`. The helper
 //!   follows the input desktop (the user's, Winlogon's sign-in and lock screens, the secure
 //!   screen saver's, a UAC prompt's) before each picture and each input, so it reads and drives
-//!   whichever one the console shows. When the console moves to another session (a log off, a
-//!   switch of user), the service ends the helper and starts one there ([`Watch`]).
+//!   whichever one the console shows, for the client ([`crate::remote`]). When the console moves to
+//!   another session (a log off, a switch of user), the service ends the helper and starts one
+//!   there ([`Watch`]), and the sessions go on with it. Nothing here moves the console or signs
+//!   anyone in: Windows moves it when somebody signs in, at the console or over RDP.
 //! - **Ctrl+Alt+Del:** the helper says so on its output ([`SAS_LINE`]) when a session sends it
 //!   (the session menu's "Send Ctrl+Alt+Del"), and the service sends the secure attention sequence
 //!   with `SendSAS`, which Windows takes from a service alone, under the `SoftwareSASGeneration`
 //!   policy that the install sets ([`sas_policy`]). No safe crate wraps `SendSAS` (the workspace
 //!   forbids unsafe code), so the service calls it through PowerShell's P/Invoke ([`SAS_SCRIPT`]).
-//! - **Ends:** a helper that exits is started again ([`Watch::exited`]): after 1 s, then up to
+//! - **Ends:** a client or a helper that exits is started again ([`Watch::exited`]): after 1 s, then up to
 //!   30 s apart while it keeps failing. One that says the computer was removed from Salsa
 //!   ([`crate::EXIT_REMOVED`]) deletes the service; one that another client replaced
 //!   ([`crate::EXIT_REPLACED`]) stops it.
@@ -66,9 +70,9 @@ const SAS_SERVICES: u32 = 1;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const LOG_MAX: u64 = 1024 * 1024;
 
-/// How often the service looks at the console and its helper.
+/// How often the service looks at the console, its client and its helper.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub const LOOK: Duration = Duration::from_secs(1);
+pub const LOOK: Duration = Duration::from_millis(250);
 
 /// The first wait before a helper that exited is started again, and the longest.
 const FIRST_WAIT: Duration = Duration::from_secs(1);
@@ -91,7 +95,7 @@ pub enum Next {
     Stop,
 }
 
-/// The service's helper, as the service sees it.
+/// The service's helper, or its client (whose session is always 0), as the service sees it.
 #[derive(Debug, Default)]
 pub struct Watch {
     /// The running helper's session, and when it started.

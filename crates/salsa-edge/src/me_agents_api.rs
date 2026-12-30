@@ -844,6 +844,7 @@ async fn session_lease(
         (op, _) => agent.lease.op(op, principal.id()).await,
     };
     tracing::info!(handle = %agent.handle, op = op.as_str(), state = view.state.as_str(), by = %principal.id(), "lease changed");
+    agent.carded().await;
     Ok(axum::Json(json!({
         "handle": agent.handle,
         "lease": view.json(),

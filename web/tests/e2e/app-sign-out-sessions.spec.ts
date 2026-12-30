@@ -6,35 +6,13 @@
 // (its least `[login] session_ttl_s` is 5 minutes): what the server reads is the same.
 // checks/app/signout.sh holds the same over SWP.
 
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import path from 'node:path';
+import { type Locator, expect, test } from '@playwright/test';
 
-import { type Locator, type Page, expect, test } from '@playwright/test';
-
-import { appSignIn, appSignOut, appSignedIn, appUrl, idpSignIn, openFromHome, panel, panelOpen, panelStatus, screenText, sessionOpen, typeLine } from './app-helpers.ts';
+import { appSignIn, appSignOut, appSignedIn, appUrl, expire, idpSignIn, openFromHome, panel, panelOpen, panelStatus, screenText, sessionOpen, typeLine } from './app-helpers.ts';
 import { desktopFor, env, sshTargetFor } from './desktop-helpers.ts';
 import { loginUrl } from './helpers.ts';
 
 const PAUSED = 'You are signed out, so this session is paused. Sign in again, and it goes on where it was. Sign in in a new tab';
-
-/** Ends the sign-in `page`'s browser holds, as its expiry does: its `expires_at` is now. */
-async function expire(page: Page, state: string): Promise<void> {
-  const cookie = (await page.context().cookies()).find((c) => c.name === '__Host-salsa_session');
-  expect(cookie).toBeDefined();
-  const hash = createHash('sha256').update(cookie!.value).digest('hex');
-  execFileSync('python3', [
-    '-I',
-    '-c',
-    `import sqlite3, sys, time
-db = sqlite3.connect(sys.argv[1], timeout=10)
-n = db.execute("UPDATE login_sessions SET expires_at = ? WHERE token_sha256 = ?", (int(time.time()) - 1, bytes.fromhex(sys.argv[2]))).rowcount
-db.commit()
-sys.exit(0 if n == 1 else 1)`,
-    path.join(state, 'salsa.db'),
-    hash,
-  ]);
-}
 
 /** Both panels say they are paused, their sessions waiting for the sign-in. */
 async function paused(panels: readonly Locator[]): Promise<void> {

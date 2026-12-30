@@ -44,6 +44,10 @@ pub const HOST_CERT_PRINCIPALS: [&str; 2] = ["127.0.0.1", "localhost"];
 /// How to start a test sshd: `testenv sshd`'s flags, whose help these comments are.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct SshdOptions {
+    /// The port of 127.0.0.1 it listens on [default: a free one]. Where the network is its own
+    /// (`tools/harness/own-machine`), whoever starts it can so say beforehand which port to carry.
+    #[arg(long, value_name = "PORT")]
+    pub port: Option<u16>,
     /// Write `MaxSessions N` into sshd's config: the sessions (channels) one connection may
     /// open [default: no such line, so OpenSSH's 10].
     #[arg(long, value_name = "N")]
@@ -303,8 +307,9 @@ impl Sshd {
             None => sftp_server()?,
         };
         // sshd is told its port by number: on one another process took after the pick, it exits
-        // and is started again on another.
-        let ((child, port), _) = on_picked_port(free_port, |port| {
+        // and is started again on another (or, of a port asked for, on that one).
+        let pick = || options.port.map_or_else(free_port, Ok);
+        let ((child, port), _) = on_picked_port(pick, |port| {
             std::fs::write(
                 &config,
                 sshd_config(&Config {

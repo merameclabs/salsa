@@ -13,6 +13,9 @@ export const PROTOCOL_VERSION = '2026-07-28';
 export const CLIENT_NAME = 'salsa-sdk-typescript';
 const INSPECT = Symbol.for('nodejs.util.inspect.custom');
 
+/** The most bytes one `fs_read` gives. */
+const MAX_READ = 1_048_576;
+
 /** A successful `tools/call`. */
 export interface ToolResult {
   /** Its `structuredContent`. */
@@ -72,6 +75,8 @@ export class Mcp {
       'io.modelcontextprotocol/protocolVersion': PROTOCOL_VERSION,
       'io.modelcontextprotocol/clientCapabilities': {},
       'io.modelcontextprotocol/clientInfo': { name: CLIENT_NAME, version: this.#version },
+      // Else a result has its text and picture alone.
+      'salsa/structuredContent': true,
     };
   }
 
@@ -144,9 +149,10 @@ export class Mcp {
   }
 
   /** `tools/call`: the result, or its tool error as a `SalsaError` (`data` its
-   * `structuredContent`, `image` its image). */
+   * `structuredContent`, `image` its image). An `fs_read` with no `limit` asks for as much as one
+   * call gives, 1 MiB (/mcp's own default is 20,000 bytes); `truncated` says if it goes on. */
   async call(tool: string, args: Record<string, unknown>, options: { timeoutMs?: number } = {}): Promise<ToolResult> {
-    const result = await this.callRaw(tool, args, options);
+    const result = await this.callRaw(tool, tool === 'fs_read' ? { limit: MAX_READ, ...args } : args, options);
     const content = Array.isArray(result.content) ? result.content.filter(isObject) : [];
     const structured = isObject(result.structuredContent) ? result.structuredContent : {};
     const text = textOf(content);

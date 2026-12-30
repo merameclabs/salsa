@@ -89,7 +89,7 @@ test("a push message is shown as a notification, and a click opens its link in t
   assert.equal(await sw.click(options.data), true);
   assert.deepEqual(sw.opened, [`${ORIGIN}/app/confirmations/ap-12`]);
   // A run's end doesn't stay until it is clicked.
-  await sw.push({ kind: 'ended', title: 'A run ended', body: 'Deploy, on prod: it is done.', url: '/app/targets/prod?focus=agent&run=ru-1', tag: 'ru-1' });
+  await sw.push({ kind: 'ended', title: 'A run ended', body: 'Deploy, on prod: it has ended. Open it to see what came of it.', url: '/app/targets/prod?focus=agent&run=ru-1', tag: 'ru-1' });
   assert.equal(sw.shown[1]!.options.requireInteraction, false);
   assert.equal(await sw.click(sw.shown[1]!.options.data), true);
   assert.equal(sw.opened[1], `${ORIGIN}/app/targets/prod?focus=agent&run=ru-1`);

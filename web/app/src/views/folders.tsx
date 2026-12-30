@@ -10,16 +10,15 @@
 //   looks in them: home's source asks with `deep`).
 
 import type { TargetGroup } from '@salsa/api';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
 import { folder as folderIcon } from '../ds/icons.ts';
 import { crumbs, nameOf } from '../folders.ts';
 import { t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
-import { User } from './user.ts';
 
 /** The id of the current folder's crumb, which takes the focus at a move to a folder. */
 const HERE = 'app-folder-here';
@@ -115,14 +114,12 @@ type Folders =
 
 /** Home's folders: the breadcrumb to `path` and the folders in it, each a link to `link(path)`. */
 export function HomeFolders({ path, searching, link }: { readonly path: string; readonly searching: boolean; readonly link: (path: string) => string }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [folders, setFolders] = useState<Folders>({ state: 'loading', parent: path });
   const [more, setMore] = useState(false);
   const asked = useRef(0);
   const failed = (seq: number) => (e: unknown) => {
     if (seq !== asked.current) return;
-    if (signedOut(e)) onSignedOut();
-    else setFolders({ state: 'error', parent: path, message: messageOf(e) });
+    setFolders({ state: 'error', parent: path, message: messageOf(e) });
   };
   const load = () => {
     const seq = ++asked.current;

@@ -18,7 +18,8 @@
 //!   who opened the target reads it.
 //! - **TLS:** the server's certificate is trusted when its SHA-256 is the `--pin` given at
 //!   enrolment (what the app shows beside the code, for a server with a certificate of its own),
-//!   or else by the web PKI's roots, compiled in, and the URL's host name.
+//!   or else by the web PKI's roots, compiled in, and the URL's host name. The server names the
+//!   certificate that replaces it over the link, and the pin moves to it ([`trust`]).
 //! - **Its own screen**: `--vnc builtin`, the default on Windows, where a
 //!   computer has no VNC server, serves the computer's own screen, keyboard and mouse over each
 //!   stream with an RFB server in the process ([`rfb`], [`desktop`], [`windows`]): nothing listens
@@ -38,6 +39,7 @@
 //!   the build its server offers once that build's SHA-256 and the server's signature hold and no
 //!   session is open, after a trial that links (`--trial`); one that doesn't is deleted, and the
 //!   server told ([`update`]). On Windows the service's parts don't.
+//! - **As a systemd service** on Linux: `--service`, with `enrol` or `run` ([`systemd`]).
 //! - **Ends:** a link that drops is dialed again, after about 1 s, then up to 30 s apart, each
 //!   wait drawn at random from its upper half ([`backoff`]), so that the clients of a server that
 //!   restarted don't all come back at once. A server that stops asks its links to move (4003): the
@@ -52,15 +54,21 @@ mod backoff;
 mod desktop;
 mod input;
 mod key;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+mod remote;
 mod rfb;
 mod service;
 mod stream;
+#[cfg(not(windows))]
+mod systemd;
+mod trust;
 mod update;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 mod winservice;
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -68,22 +76,18 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
-use rustls::client::WebPkiServerVerifier;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::CryptoProvider;
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
+use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
+/// How often a client told of the server's next certificate looks whether it has it.
+const FOLLOW_EVERY: Duration = Duration::from_secs(600);
 /// The server's close code: this computer was removed, or enrolled again elsewhere.
 const CLOSE_REMOVED: u16 = 4001;
 /// The server's close code: another client took this enrolment's link.
@@ -125,7 +129,7 @@ Usage:
       Enrol this computer with an enrolment key, the same on every computer, then connect. It
       becomes a target named from its host name, in the key's folder. Run again on a computer
       enrolled with that server, it sends nothing and keeps that enrolment.
-  salsa-client run [--vnc HOST:PORT] [--ssh HOST:PORT] [--config FILE]
+  salsa-client run [--vnc HOST:PORT] [--ssh HOST:PORT] [--config FILE] [--service]
       Connect with the enrolment saved by `enrol`; a --vnc or --ssh given here replaces the
       saved one and is saved.
   salsa-client licences
@@ -148,7 +152,11 @@ Usage:
   --config   where the enrolment is kept (default $XDG_CONFIG_HOME/salsa-client/client.json,
              or ~/.config/salsa-client/client.json; on Windows %APPDATA%\\Salsa\\client.json)
   --no-run   exit once enrolled (0), for `salsa-client run` to connect later
-  --service  on Windows, as an administrator: run as the Windows service \"Salsa client\"
+  --service  on Linux: run as a systemd service, which outlives this window and starts again if
+             it fails; with `run` too, on a computer enrolled already. As root, a service of the
+             computer's, from its start; else one of yours, from its start once your user
+             lingers (it prints the command).
+             On Windows, as an administrator: run as the Windows service \"Salsa client\"
              (SalsaClient) from the computer's start, before anyone logs on. It serves whoever
              is at the console, the sign-in and lock screens too, where a session's Send
              Ctrl+Alt+Del unlocks it. The enrolment is kept in %ProgramData%\\Salsa\\client.json,
@@ -166,7 +174,8 @@ Exit status: 0 enrolled (with --no-run), 1 another error, 2 a usage error, 3 rem
 13 at its cap, 14 its rate (after --wait), 15 a host name that can't name a target, 16 no host
 key for a key that offers the shell (or --ssh off for a key that offers only the shell).
 
-On Windows, enrol also starts the client at each logon of this account, minimized (it keeps a
+On Windows, opening the program with no command asks for the one Salsa shows. There enrol also
+starts the client at each logon of this account, minimized (it keeps a
 copy in %LOCALAPPDATA%\\Salsa); with --service, the service runs it instead (from a copy in
 %ProgramFiles%\\Salsa). Removing the computer from Salsa stops either: the service deletes itself.
 ";
@@ -237,7 +246,7 @@ enum Command {
         with: Credential,
         /// `--no-run`: exit once enrolled.
         no_run: bool,
-        /// `--service`: installed as the Windows service, which runs it.
+        /// `--service`: installed as a service, which runs it: Windows', or systemd's.
         service: bool,
         pin: Option<String>,
         vnc: String,
@@ -251,8 +260,13 @@ enum Command {
         ssh: Option<String>,
         config: PathBuf,
         mode: Mode,
+        /// `--service`: installed as systemd's service, which runs it.
+        service: bool,
         /// `--trial`: a new build's trial: link, say so, and exit.
         trial: bool,
+        /// `--screen`: the pipe between the service's `link` and its helper ([`remote`]).
+        #[cfg_attr(not(windows), allow(dead_code))]
+        screen: Option<String>,
     },
     Help,
     /// `licences`: print the licence and the notices built in.
@@ -266,9 +280,11 @@ enum Mode {
     Alone,
     /// `service`: what the service manager runs, which starts the helper.
     Service,
+    /// `link`: the service's client, which holds the link and the sessions.
+    Link,
     /// `session`: the service's helper in the console's session, which starts `console`.
     Session,
-    /// `console`: the client, following the input desktop.
+    /// `console`: the console's screen and input for `link`, following the input desktop.
     Console,
 }
 
@@ -277,6 +293,7 @@ impl Mode {
         Some(match command {
             "run" => Self::Alone,
             "service" => Self::Service,
+            "link" => Self::Link,
             "session" => Self::Session,
             "console" => Self::Console,
             _ => return None,
@@ -311,7 +328,7 @@ fn parse(args: &[String]) -> Result<Command> {
     let (mut pin, mut vnc, mut ssh, mut config) = (None, None, None, None);
     let (mut key, mut name, mut host_key, mut principals, mut wait, mut no_run) =
         (None, None, None, None, None, false);
-    let (mut service, mut trial) = (false, false);
+    let (mut service, mut trial, mut screen) = (false, false, None);
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -342,6 +359,7 @@ fn parse(args: &[String]) -> Result<Command> {
             "--no-run" => no_run = true,
             "--service" => service = true,
             "--trial" => trial = true,
+            "--screen" => screen = Some(value("--screen")?),
             flag if flag.starts_with("--") => bail!("no option {flag}"),
             _ => words.push(arg.clone()),
         }
@@ -408,11 +426,17 @@ fn parse(args: &[String]) -> Result<Command> {
         }
         ([_], None) if mode.is_some() => {
             let mode = mode.unwrap_or(Mode::Alone);
-            if no_run || keyed || service {
-                bail!("--no-run, --service, --key and its options go with enrol");
+            if no_run || keyed {
+                bail!("--no-run, --key and its options go with enrol");
+            }
+            if service && (trial || mode != Mode::Alone) {
+                bail!("--service goes with enrol and run alone");
             }
             if trial && mode != Mode::Alone {
                 bail!("--trial goes with run");
+            }
+            if screen.is_some() != matches!(mode, Mode::Link | Mode::Session | Mode::Console) {
+                bail!("--screen is between the service's own parts");
             }
             if mode != Mode::Alone && (vnc.is_some() || ssh.is_some()) {
                 bail!("the service's run takes the enrolment as it is saved: no --vnc or --ssh");
@@ -431,7 +455,9 @@ fn parse(args: &[String]) -> Result<Command> {
                 ssh,
                 config,
                 mode,
+                service,
                 trial,
+                screen,
             })
         }
         ([], None) => Ok(Command::Help),
@@ -572,75 +598,13 @@ fn save(path: &Path, enrolment: &Enrolment) -> Result<()> {
     Ok(())
 }
 
-/// Trusts the pinned certificate, or else the web PKI and the server's name.
-#[derive(Debug)]
-struct Verifier {
-    pin: Option<[u8; 32]>,
-    pki: Arc<WebPkiServerVerifier>,
-    provider: Arc<CryptoProvider>,
-}
-
-impl ServerCertVerifier for Verifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        ocsp_response: &[u8],
-        now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        if let Some(pin) = &self.pin {
-            let got: [u8; 32] = Sha256::digest(end_entity.as_ref()).into();
-            if &got == pin {
-                return Ok(ServerCertVerified::assertion());
-            }
-        }
-        self.pki
-            .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
-
 /// How the client reaches its server: the URL's host and port, and its TLS.
 #[derive(Clone)]
 struct Server {
     host: String,
     port: u16,
     name: ServerName<'static>,
-    tls: TlsConnector,
+    trust: trust::Trust,
 }
 
 impl Server {
@@ -656,38 +620,11 @@ impl Server {
         let name = ServerName::try_from(host.clone())
             .map_err(|e| anyhow!("{host}: {e}"))?
             .to_owned();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let roots = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let pki = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
-            .build()?;
-        let pin = match pin {
-            Some(hex) => {
-                let mut bytes = [0u8; 32];
-                for (i, byte) in bytes.iter_mut().enumerate() {
-                    *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)?;
-                }
-                Some(bytes)
-            }
-            None => None,
-        };
-        let verifier = Verifier {
-            pin,
-            pki,
-            provider: provider.clone(),
-        };
-        let mut config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(verifier))
-            .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Self {
             host,
             port,
             name,
-            tls: TlsConnector::from(Arc::new(config)),
+            trust: trust::Trust::new(pin)?,
         })
     }
 
@@ -697,10 +634,22 @@ impl Server {
             .await
             .with_context(|| format!("connecting to {}:{}", self.host, self.port))?;
         let _ = tcp.set_nodelay(true);
-        self.tls
-            .connect(self.name.clone(), tcp)
-            .await
-            .with_context(|| format!("TLS with {}", self.host))
+        let (tls, refused) = self.trust.tls();
+        tls.connect(self.name.clone(), tcp).await.map_err(|e| {
+            match refused.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                Some(why) => anyhow!(why),
+                None => anyhow!(e).context(format!("TLS with {}", self.host)),
+            }
+        })
+    }
+
+    /// This server, trusted by the certificate `pin` alone rather than by the pin it has: for a
+    /// connection that shows whether it has that certificate.
+    fn pinned(&self, pin: &str) -> Result<Self> {
+        Ok(Self {
+            trust: trust::Trust::new(Some(pin))?,
+            ..self.clone()
+        })
     }
 
     fn authority(&self) -> String {
@@ -1358,12 +1307,57 @@ async fn take(ready: &Ready, me: &Me, config: &Path) -> String {
     }
 }
 
-/// Saves what the enrolment's updates keep, in the file it was read from, unless that holds
-/// another enrolment now.
-fn keep(config: &Path, enrolment: &Enrolment) {
-    let same = load(config).is_ok_and(|saved| saved.token == enrolment.token);
-    if same && let Err(e) = save(config, enrolment) {
-        eprintln!("salsa-client: {e:#}");
+/// Changes the enrolment whose token is `token` in its file, unless that holds another now.
+fn amend(config: &Path, token: &str, change: impl FnOnce(&mut Enrolment)) {
+    if let Ok(mut saved) = load(config)
+        && saved.token == token
+    {
+        change(&mut saved);
+        if let Err(e) = save(config, &saved) {
+            eprintln!("salsa-client: {e:#}");
+        }
+    }
+}
+
+/// The SHA-256 of the certificate the server showed on `tls`.
+fn shown(tls: &TlsStream<TcpStream>) -> Option<String> {
+    let certs = tls.get_ref().1.peer_certificates()?;
+    certs.first().map(|leaf| update::sha256_hex(leaf.as_ref()))
+}
+
+/// Moves this client's trust to the certificate `next`, which the server named over the link,
+/// once the server shows it: then the one before is trusted no longer. Until then (behind a load
+/// balancer, another of its nodes may still have the old one) it looks again every
+/// [`FOLLOW_EVERY`].
+async fn follow(server: Server, config: PathBuf, token: String, next: String) {
+    let old = server.trust.pin().unwrap_or_default();
+    loop {
+        let looked = async {
+            let tls = server.pinned(&next)?.connect().await?;
+            anyhow::ensure!(
+                shown(&tls).as_deref() == Some(&*next),
+                "it shows another certificate"
+            );
+            server.trust.set(Some(&next))
+        };
+        let why = match tokio::time::timeout(CONNECT_TIMEOUT, looked).await {
+            Ok(Ok(())) => {
+                amend(&config, &token, |saved| saved.pin = Some(next.clone()));
+                println!(
+                    "salsa-client: the server replaced its certificate: this client trusts \
+                     {next} from now on, and no longer {old}"
+                );
+                return;
+            }
+            Ok(Err(e)) => format!("{e:#}"),
+            Err(_) => "timed out".to_owned(),
+        };
+        eprintln!(
+            "salsa-client: the server named its next certificate, {next}, and doesn't show it yet \
+             ({why}); looking again in {} min",
+            FOLLOW_EVERY.as_secs() / 60
+        );
+        tokio::time::sleep(FOLLOW_EVERY).await;
     }
 }
 
@@ -1431,7 +1425,18 @@ async fn run(mut enrolment: Enrolment, config: &Path, trial: bool, own: bool) ->
                     enrolment.url, enrolment.target
                 );
                 backoff.reset();
-                serve_link(ws, &server, &enrolment, me.as_ref()).await
+                // Trusted by a public authority's word, not by the pin: as in a browser from now on.
+                if let Some(pin) = server.trust.pin()
+                    && shown(ws.get_ref()).is_some_and(|shown| shown != pin)
+                    && server.trust.set(None).is_ok()
+                {
+                    amend(config, &enrolment.token, |saved| saved.pin = None);
+                    println!(
+                        "salsa-client: a public authority vouches for the server's certificate \
+                         now: this client trusts that, and no longer the certificate {pin}"
+                    );
+                }
+                serve_link(ws, &server, &mut enrolment, config, me.as_ref()).await
             }
         };
         match outcome {
@@ -1453,6 +1458,8 @@ async fn run(mut enrolment: Enrolment, config: &Path, trial: bool, own: bool) ->
                 );
                 #[cfg(windows)]
                 windows::stop_at_logon();
+                #[cfg(not(windows))]
+                systemd::gone(config);
                 return ExitCode::from(EXIT_REMOVED);
             }
             Outcome::Replaced => {
@@ -1485,7 +1492,9 @@ async fn run(mut enrolment: Enrolment, config: &Path, trial: bool, own: bool) ->
                     .expect("an update is fetched for a client that can take it");
                 if enrolment.updates.key.as_deref() != Some(&ready.key) {
                     enrolment.updates.key = Some(ready.key.clone());
-                    keep(config, &enrolment);
+                    amend(config, &enrolment.token, |saved| {
+                        saved.updates.key = Some(ready.key.clone());
+                    });
                 }
                 println!(
                     "salsa-client: trying the build {} {} offered, with no session open",
@@ -1518,7 +1527,8 @@ async fn run(mut enrolment: Enrolment, config: &Path, trial: bool, own: bool) ->
 async fn serve_link(
     ws: WebSocketStream<TlsStream<TcpStream>>,
     server: &Server,
-    enrolment: &Enrolment,
+    enrolment: &mut Enrolment,
+    config: &Path,
     me: Option<&Me>,
 ) -> Outcome {
     let (mut tx, mut rx) = ws.split();
@@ -1530,6 +1540,8 @@ async fn serve_link(
     let (fetched_tx, mut fetched_rx) = tokio::sync::mpsc::channel::<Fetched>(1);
     let mut fetching: Option<String> = None;
     let mut ready: Option<Ready> = None;
+    // The move to the certificate the server named last; it ends with the link.
+    let mut following = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             Some(fetched) = fetched_rx.recv() => {
@@ -1630,6 +1642,33 @@ async fn serve_link(
                         tokio::spawn(async move {
                             let _ = tx.send(fetch(&server, offer, kept).await).await;
                         });
+                    }
+                    if let (Some(named), Some(pin)) = (trust::Named::of(&json), server.trust.pin()) {
+                        following.abort_all();
+                        match named.check(enrolment.updates.key.as_deref()) {
+                            Ok(()) => {
+                                if enrolment.updates.key.is_none() {
+                                    enrolment.updates.key = Some(named.key.clone());
+                                    amend(config, &enrolment.token, |saved| {
+                                        saved.updates.key = Some(named.key);
+                                    });
+                                }
+                                if named.sha256 != pin {
+                                    following.spawn(follow(
+                                        server.clone(),
+                                        config.to_owned(),
+                                        enrolment.token.clone(),
+                                        named.sha256,
+                                    ));
+                                }
+                            }
+                            Err(why) => eprintln!(
+                                "salsa-client: {} named its certificate {}, and this client \
+                                 doesn't follow it: {why}. Once the server has that certificate \
+                                 alone, enrol this computer again",
+                                enrolment.url, named.sha256
+                            ),
+                        }
                     }
                     if let Some(id) = json["open"].as_str() {
                         let (server, enrolment, failed) =
@@ -1784,26 +1823,31 @@ fn redial<'a>(
     }
 }
 
-/// Refuses what this system can't do: the service is Windows' alone.
+/// Refuses what this system can't do: the service's parts are Windows' alone, and an enrolled
+/// client is made a service by `run` on Linux alone.
 fn check_system(command: &Command) -> Result<()> {
-    let service = match command {
-        Command::Enrol { service, .. } => *service,
-        Command::Run { mode, .. } => *mode != Mode::Alone,
-        Command::Help | Command::Licences => false,
-    };
-    if service && !cfg!(windows) {
-        bail!("--service is Windows' alone: on this system, enrol and `run` the client");
+    if let Command::Run { mode, service, .. } = command {
+        if *mode != Mode::Alone && !cfg!(windows) {
+            bail!("the service's parts are Windows' alone: on this system, `run` the client");
+        }
+        if *service && cfg!(windows) {
+            bail!("on Windows, --service goes with enrol: enrol this computer again with it");
+        }
     }
     Ok(())
 }
 
-/// Before `enrol --service` sends anything: an administrator's run, the enrolment's folder for
+/// Before `enrol --service` sends anything: on Linux, a systemd that answers. On Windows, an administrator's run, the enrolment's folder for
 /// the system and administrators alone, and the service stopped while its enrolment is replaced.
 /// Whether it stopped the service.
 fn before_enrol(service: bool, config: &Path) -> Result<bool> {
     #[cfg(windows)]
     if service {
         return winservice::prepare(config);
+    }
+    #[cfg(not(windows))]
+    if service {
+        systemd::prepare(config)?;
     }
     let _ = (service, config);
     Ok(false)
@@ -1818,7 +1862,7 @@ fn after_failed_enrol(stopped: bool) {
     let _ = stopped;
 }
 
-/// After `enrol --service`: the service installed and started, which runs the client.
+/// After `enrol --service`, and for `run --service`: the service installed and started, which runs the client.
 fn install_service(config: &Path) -> ExitCode {
     #[cfg(windows)]
     match winservice::install(config) {
@@ -1843,15 +1887,76 @@ fn install_service(config: &Path) -> ExitCode {
         }
     }
     #[cfg(not(windows))]
-    {
-        let _ = config;
-        ExitCode::from(2)
+    match systemd::install(config) {
+        Ok(said) => {
+            println!("salsa-client: {said}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!(
+                "salsa-client: {e:#}: the enrolment is saved in {}, but no service runs it; try \
+                 `salsa-client run --service`, or `salsa-client run` for one without",
+                config.display()
+            );
+            ExitCode::FAILURE
+        }
     }
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let command = match parse(&args) {
+    if cfg!(windows) && args.is_empty() && std::io::stdin().is_terminal() {
+        return opened();
+    }
+    start(&args)
+}
+
+/// Opened with no command, as from Windows' Explorer or a browser's downloads, where the window
+/// closes as the program ends: asks for the command Salsa shows, and keeps what came of it in
+/// view until Enter.
+fn opened() -> ExitCode {
+    let mut line = String::new();
+    println!(
+        "Salsa client: lets people and agents reach this computer through Salsa.\n\n\
+         In Salsa, make an enrolment code for this computer (Connections, its connection, Make an\n\
+         enrolment code). Copy the command it shows for Windows, paste it here and press Enter:\n"
+    );
+    let args = loop {
+        line.clear();
+        if !std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+            return ExitCode::from(2);
+        }
+        let args = pasted(&line);
+        match parse(&args) {
+            Ok(Command::Enrol { .. }) => break args,
+            Ok(_) => println!("\nThat isn't the command. It has the word enrol in it. Again:\n"),
+            Err(e) => println!("\nThat command can't be used: {e:#}. Again:\n"),
+        }
+    };
+    let code = start(&args);
+    println!("\nPress Enter to close this window.");
+    let _ = std::io::stdin().read_line(&mut line);
+    code
+}
+
+/// The arguments in a pasted command: from `enrol` on, whatever names the program before it.
+/// Nothing with `enrol` in it asks for help, which isn't an enrolment.
+fn pasted(line: &str) -> Vec<String> {
+    let words = line
+        .split_whitespace()
+        .map(|w| w.trim_matches('"').to_owned());
+    let args: Vec<String> = words
+        .skip_while(|w| w != "enrol" && w != "enroll")
+        .collect();
+    if args.is_empty() {
+        vec!["help".to_owned()]
+    } else {
+        args
+    }
+}
+
+fn start(args: &[String]) -> ExitCode {
+    let command = match parse(args) {
         Ok(command) => command,
         Err(e) => {
             eprintln!("salsa-client: {e:#}\n\n{USAGE}");
@@ -1866,14 +1971,24 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     if let Command::Run {
         config,
-        mode: mode @ (Mode::Service | Mode::Session),
+        mode,
+        screen,
         ..
     } = &command
     {
-        return match mode {
-            Mode::Service => winservice::dispatch(config.clone()),
-            _ => winservice::session(config),
-        };
+        let screen = screen.as_deref().unwrap_or_default();
+        match mode {
+            Mode::Service => return winservice::dispatch(config.clone()),
+            Mode::Session => return winservice::session(config, screen),
+            Mode::Console => return winservice::console(screen),
+            Mode::Link => {
+                if let Err(e) = winservice::reach_console(screen) {
+                    eprintln!("salsa-client: {e:#}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            Mode::Alone => {}
+        }
     }
     // Before anything reads the screen: its pixels are the monitor's.
     #[cfg(windows)]
@@ -1926,7 +2041,14 @@ fn main() -> ExitCode {
                 Ok(stopped) => match enrol(url, with, pin, vnc, ssh, &config, service).await {
                     Ok(_) if service => install_service(&config),
                     Ok(_) if no_run => ExitCode::SUCCESS,
-                    Ok(enrolment) => run(enrolment, &config, false, true).await,
+                    Ok(enrolment) => {
+                        #[cfg(not(windows))]
+                        println!(
+                            "salsa-client: it runs until this window closes; to keep it running \
+                             without it, stop it (Ctrl-C) and run it again with `run --service`"
+                        );
+                        run(enrolment, &config, false, true).await
+                    }
                     Err(e) => {
                         eprintln!("salsa-client: {e:#}");
                         after_failed_enrol(stopped);
@@ -1942,15 +2064,13 @@ fn main() -> ExitCode {
                 ssh,
                 config,
                 mode,
+                service,
                 trial,
-            } => match load_for_run(&config, vnc, ssh) {
-                Ok(enrolment) => {
-                    #[cfg(windows)]
-                    if mode == Mode::Console {
-                        windows::following();
-                    }
-                    run(enrolment, &config, trial, mode == Mode::Alone).await
-                }
+                screen: _,
+            } => match before_enrol(service, &config).and_then(|_| load_for_run(&config, vnc, ssh))
+            {
+                Ok(_) if service => install_service(&config),
+                Ok(enrolment) => run(enrolment, &config, trial, mode == Mode::Alone).await,
                 Err(e) => {
                     eprintln!("salsa-client: {e:#}");
                     ExitCode::FAILURE
@@ -1964,10 +2084,30 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// The command as the app shows it, pasted into the window a double click opens.
+    #[test]
+    fn a_pasted_command_enrols() {
+        let code = "K691-SGJ5-GCXD-0DCW-Q9D3";
+        for line in [
+            format!(
+                ".\\salsa-client-windows-x86_64.exe enrol https://salsa.example.com {code}\r\n"
+            ),
+            format!("\"C:\\My files\\salsa-client.exe\" enrol https://salsa.example.com {code}"),
+        ] {
+            let given = pasted(&line);
+            assert_eq!(given, ["enrol", "https://salsa.example.com", code]);
+            assert!(matches!(parse(&given), Ok(Command::Enrol { .. })));
+        }
+        for line in ["", "https://salsa.example.com"] {
+            assert!(matches!(parse(&pasted(line)), Ok(Command::Help)));
+        }
+    }
+
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
     }
 
+    /// Its parts are Windows' alone: on Linux the service is systemd's, which `run` too installs.
     #[test]
     fn the_service_is_asked_for_at_enrolment_and_is_windows_alone() {
         let Command::Enrol { service, .. } = parse(&args(
@@ -1987,8 +2127,9 @@ mod tests {
         for (line, mode) in [
             ("run", Mode::Alone),
             ("service", Mode::Service),
-            ("session", Mode::Session),
-            ("console", Mode::Console),
+            ("link --screen p", Mode::Link),
+            ("session --screen p", Mode::Session),
+            ("console --screen p", Mode::Console),
         ] {
             let Command::Run { mode: got, .. } =
                 parse(&args(&format!("{line} --config /c.json"))).unwrap()
@@ -2000,22 +2141,30 @@ mod tests {
         for bad in [
             // The service runs it: nothing to run later.
             "enrol https://salsa.example CODE --service --no-run",
-            "run --service",
+            "run --service --trial",
+            "service --service",
             // The service's parts take the enrolment as it is saved.
-            "console --vnc test-pattern",
+            "link --screen p --vnc test-pattern",
+            // Each part is told the pipe between them, and nothing else is.
+            "console",
+            "run --screen p",
             "service --ssh off",
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad}");
         }
-        // Off Windows, the service is refused before anything is sent.
-        let enrol = parse(&args(
-            "enrol https://salsa.example CODE --service --config /c.json",
-        ));
-        let console = parse(&args("console --config /c.json"));
-        let run = parse(&args("run --config /c.json"));
-        for (command, refused) in [(enrol, true), (console, true), (run, false)] {
-            let refusal = check_system(&command.unwrap());
-            assert_eq!(refusal.is_err(), refused && !cfg!(windows), "{refusal:?}");
+        // Off Windows its parts are refused; on Windows, so is a service of an enrolment kept.
+        let run = "run --config /c.json";
+        for (line, refused) in [
+            (
+                "enrol https://salsa.example CODE --service --config /c.json",
+                false,
+            ),
+            ("console --screen p --config /c.json", !cfg!(windows)),
+            (run, false),
+            (&format!("{run} --service"), cfg!(windows)),
+        ] {
+            let refusal = check_system(&parse(&args(line)).unwrap());
+            assert_eq!(refusal.is_err(), refused, "{line}: {refusal:?}");
         }
     }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseChord } from './chord.ts';
+import { desktopKeys, parseChord } from './chord.ts';
 
 test('a chord is modifiers and one key, and an unknown name is a RangeError', () => {
   assert.deepEqual(parseChord('c'), { modifiers: [], key: 'c' });
@@ -25,4 +25,18 @@ test('a chord is modifiers and one key, and an unknown name is a RangeError', ()
   ]) {
     assert.throws(() => parseChord(bad), RangeError, JSON.stringify(bad));
   }
+});
+
+test("a desktop's letter under Shift is its capital, and nothing else changes", () => {
+  const last = (chord: string) => desktopKeys(parseChord(chord)).at(-1);
+  assert.deepEqual(last('Ctrl+Shift+s'), [0x53, 0x1f]);
+  assert.deepEqual(last('Ctrl+Shift+S'), [0x53, 0x1f]);
+  assert.deepEqual(last('Shift+é'), [0xc9, 0]);
+  assert.deepEqual(last('Ctrl+s'), [0x73, 0x1f]);
+  // A digit's shifted character is the host's layout's to say, ß has no single capital, and a
+  // named key is no letter.
+  assert.deepEqual(last('Ctrl+Shift+1'), [0x31, 0x02]);
+  assert.deepEqual(last('Shift+ß'), [0xdf, 0]);
+  assert.deepEqual(last('Shift+Tab'), [0xff09, 0x0f]);
+  assert.deepEqual(last('Ctrl+Shift'), [0xffe1, 0x2a]);
 });

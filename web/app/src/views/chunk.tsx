@@ -5,9 +5,12 @@
 // A module already there is drawn in the first render, with no Loading between; one not yet there
 // is asked for as the view is placed, not a frame later.
 
+import { ApiError } from '@salsa/api';
 import type { ComponentChildren } from 'preact';
-import { useCallback, useLayoutEffect, useState } from 'preact/hooks';
+import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
+import { apiUnasked } from '../api.ts';
+import { keepAcross } from '../kept.ts';
 import { t } from '../messages/index.ts';
 import { ErrorState, Loading } from './states.tsx';
 
@@ -47,16 +50,28 @@ export function lazy<M>(load: () => Promise<M>): Lazy<M> {
 }
 
 /** `chunk`'s module once loaded, the error to retry with, or null while it loads; and `load`,
- * which (re)starts it. */
+ * which (re)starts it. A server that answers and has no such chunk is another version than this
+ * page's (Salsa was updated under it): the error says so, and `load` then loads the page again. */
 export function useLazy<M>(chunk: Lazy<M>): [{ readonly module: M } | { readonly error: string } | null, () => void] {
   const [loaded, setLoaded] = useState<{ readonly module: M } | { readonly error: string } | null>(() =>
     chunk.value === undefined ? null : { module: chunk.value },
   );
+  const stale = useRef(false);
   const load = useCallback(() => {
+    if (stale.current) {
+      keepAcross();
+      location.reload();
+    }
     setLoaded(null);
     chunk.get().then(
       (module) => setLoaded({ module }),
-      () => setLoaded({ error: t('error.network') }),
+      async () => {
+        stale.current = await apiUnasked.me().then(
+          () => true,
+          (e: unknown) => e instanceof ApiError,
+        );
+        setLoaded({ error: t(stale.current ? 'error.updated' : 'error.network') });
+      },
     );
   }, [chunk]);
   return [loaded, load];

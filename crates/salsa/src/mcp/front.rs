@@ -38,6 +38,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -534,7 +535,16 @@ impl Drop for Waiting<'_> {
     }
 }
 
+/// A link declined sooner than this was declined by a program, not by a person who read it. The
+/// server has the same rule for every client, but sees the way there and back as well, and one from
+/// before the rule has none: so it is decided here, by the client's own time, and passed on.
+const LEAST_READ: Duration = Duration::from_millis(500);
+
 /// Asks the client one input request: its `result`, or `{"action": "cancel"}` for an error.
+///
+/// `codex exec`, with nobody to ask, declines a link within a millisecond, which would deny the held
+/// call in the name of a person who never saw it. Such an answer is a `cancel`: the call stays held, for its
+/// person to decide in Salsa's page.
 async fn ask(shared: &Shared, init: &Init, request: &Value) -> Value {
     let cancel = json!({"action": "cancel"});
     if request.get("method").and_then(Value::as_str) != Some("elicitation/create") {
@@ -542,10 +552,12 @@ async fn ask(shared: &Shared, init: &Init, request: &Value) -> Value {
         return cancel;
     }
     let mut params = object(request.get("params"));
-    if init.version == "2025-06-18" {
-        params.remove("mode");
-    } else if params.get("mode").and_then(Value::as_str) == Some("url") {
+    let link = params.get("mode").and_then(Value::as_str) == Some("url");
+    if link {
+        // Only for a client that declared it, whatever version it speaks: Codex does at 2025-06-18.
         params.insert("elicitationId".into(), json!(uuid_v4()));
+    } else if init.version == "2025-06-18" {
+        params.remove("mode");
     }
     let n = shared.next.fetch_add(1, Ordering::Relaxed) + 1;
     let id = format!("salsa-front-{n}");
@@ -557,8 +569,16 @@ async fn ask(shared: &Shared, init: &Init, request: &Value) -> Value {
     };
     let line = outgoing(&json!(id), "elicitation/create", Value::Object(params));
     let _ = shared.out.send(line.to_string());
+    let asked = Instant::now();
     match rx.await {
-        Ok(response) => response.get("result").cloned().unwrap_or(cancel),
+        Ok(response) => match response.get("result") {
+            Some(r) if link && r["action"] == "decline" && asked.elapsed() < LEAST_READ => {
+                tracing::info!("salsa mcp: the client declined a link at once, as nobody read it");
+                cancel
+            }
+            Some(r) => r.clone(),
+            None => cancel,
+        },
         Err(_) => cancel,
     }
 }

@@ -8,6 +8,7 @@
 #   nixpkgs commit, and says the files' RUNPATH was changed;
 # - salsa/licences/gcc-VERSION/, the repository's texts for that GCC, among them the whole GNU
 #   General Public License, version 3, and the GCC Runtime Library Exception 3.1;
+# - salsa/share/salsa-client/, the Salsa client's builds it was given (--clients);
 # and the script it installs with puts the notices and licences/ beside the binary.
 set -euo pipefail
 fail() {
@@ -15,7 +16,9 @@ fail() {
   exit 1
 }
 out="$GATE_TMP/quick-start"
-"$REPO_ROOT/tools/quick-start/bundle.sh" --bin "$REPO_ROOT/target/release/salsa" --out "$out" >/dev/null ||
+mkdir -p "$GATE_TMP/clients"
+echo a build >"$GATE_TMP/clients/salsa-client-linux-aarch64"
+"$REPO_ROOT/tools/quick-start/bundle.sh" --bin "$REPO_ROOT/target/release/salsa" --clients "$GATE_TMP/clients" --out "$out" >/dev/null ||
   fail "tools/quick-start/bundle.sh failed"
 shopt -s nullglob
 tarballs=("$out"/salsa-linux-*.tar.gz)
@@ -26,6 +29,8 @@ t="$out/salsa"
 for f in LICENSE NOTICE THIRD-PARTY-NOTICES; do
   cmp -s "$REPO_ROOT/$f" "$t/$f" || fail "the tarball's salsa/$f isn't the repository's"
 done
+cmp -s "$GATE_TMP/clients/salsa-client-linux-aarch64" "$t/share/salsa-client/salsa-client-linux-aarch64" ||
+  fail "the tarball's salsa/share/salsa-client lacks the client's build"
 # lib/ holds what the binary loads and nothing else: each library it NEEDs but glibc's, which the
 # host has, and no file that neither it nor another file of lib/ needs.
 needed() { readelf -d "$@" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p' | sort -u; }

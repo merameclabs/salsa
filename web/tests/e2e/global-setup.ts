@@ -69,7 +69,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { heldPort, onHeldPort } from './app-held-port.ts';
-import { buildReactExample, EMBED_HOSTS, type EmbedHostName, type EmbedPorts, embedToml, embedUrl, spawnEmbedHost } from './embed-hosts.ts';
+import { buildReactExample, EMBED_HOSTS, type EmbedHostName, type EmbedPorts, embedToml, embedUrl, MINIMAL, spawnEmbedHost, TAKE_OVER } from './embed-hosts.ts';
 import { MARKUP_INSTRUCTION, MARKUP_PROMPT, OTP_CODE, OTP_PIN, TWO_FIRST, TWO_SECOND, WATCH_CODE } from './auth-accounts.ts';
 import { copyWebBuild, webRoot } from './web-root.ts';
 
@@ -525,13 +525,15 @@ async function startConfigured(
 /** The example hosts (embed-hosts.ts), each
  * on its own port, as the main server's dev principal, for dev-ssh, the tests' vnc testenvs and the
  * embed tests' own names, with their output to a file of their own. */
-async function startEmbedHosts(webDir: string, stateDir: string, ports: EmbedPorts, env: NodeJS.ProcessEnv): Promise<void> {
-  const vars: Record<EmbedHostName, { url: string; pid: string; log: string }> = {
+async function startEmbedHosts(webDir: string, stateDir: string, ports: EmbedPorts & { minimal: number; take_over: number }, env: NodeJS.ProcessEnv): Promise<void> {
+  const vars: Record<EmbedHostName | typeof MINIMAL | typeof TAKE_OVER, { url: string; pid: string; log: string }> = {
     plain: { url: 'SALSA_EMBED_HOST_URL', pid: 'SALSA_E2E_EMBED_PID', log: 'SALSA_EMBED_HOST_LOG' },
     react: { url: 'SALSA_EMBED_REACT_URL', pid: 'SALSA_E2E_EMBED_REACT_PID', log: 'SALSA_EMBED_REACT_LOG' },
     iframe: { url: 'SALSA_EMBED_IFRAME_URL', pid: 'SALSA_E2E_EMBED_IFRAME_PID', log: 'SALSA_EMBED_IFRAME_LOG' },
+    minimal: { url: 'SALSA_EMBED_MINIMAL_URL', pid: 'SALSA_E2E_EMBED_MINIMAL_PID', log: 'SALSA_EMBED_MINIMAL_LOG' },
+    take_over: { url: 'SALSA_EMBED_TAKE_OVER_URL', pid: 'SALSA_E2E_EMBED_TAKE_OVER_PID', log: 'SALSA_EMBED_TAKE_OVER_LOG' },
   };
-  for (const { name } of EMBED_HOSTS) {
+  for (const name of [...EMBED_HOSTS.map((h) => h.name), MINIMAL, TAKE_OVER] as const) {
     const host = spawnEmbedHost(webDir, name, {
       port: ports[name],
       agentFile: path.join(stateDir, 'dev-agent.json'),
@@ -616,10 +618,12 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   const plain = await freePort();
   const react = await freePortBut([plain]);
   const embedPorts: EmbedPorts = { plain, react, iframe: await freePortBut([plain, react]) };
+  const minimal = await freePortBut(Object.values(embedPorts));
+  const takeOver = await freePortBut([...Object.values(embedPorts), minimal]);
   const configFile = path.join(stateDir, 'salsa.toml');
   writeFileSync(
     configFile,
-    `${embedToml(embedPorts)}\n` +
+    `${embedToml(embedPorts, ['dev'], [minimal, takeOver])}\n` +
     // Forced Epochs (off by default) follow each target's probe since
     // Desktop-epochs.spec.ts probes its targets, whose testenvs reset in-channel.
     '[terminal]\nosc52 = "allow-write"\n\n' +
@@ -694,7 +698,7 @@ when { resource.tags.contains("watched") };
   );
   salsa(bin, ['policy', 'set', policyFile, '--state-dir', stateDir], env);
   buildReactExample(webDir, env);
-  await startEmbedHosts(webDir, stateDir, embedPorts, env);
+  await startEmbedHosts(webDir, stateDir, { ...embedPorts, minimal, take_over: takeOver }, env);
 
   await startLogin(bin, devBin, sshd, embedPorts, env);
   await startAuth(bin, devBin, env);

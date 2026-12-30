@@ -49,7 +49,7 @@ async function answer(body: object): Promise<void> {
 }
 
 test('one read, then a wait for the next change always on its way', async () => {
-  start(() => {});
+  start();
   assert.deepEqual(await reads(), ['now']);
   refreshIfIdle();
   assert.deepEqual(await reads(), ['now'], 'the read on its way answers it');
@@ -79,7 +79,7 @@ test('one read, then a wait for the next change always on its way', async () => 
   stop();
 
   asked.splice(0);
-  start(() => {});
+  start();
   assert.deepEqual(await reads(), ['now'], 'a stop forgets the version and the read on its way');
   stop();
   answers.splice(0);
@@ -110,7 +110,7 @@ test('an answer to a version carries what changed, and the page has the rest', (
 
 test("an answer that names a run the page hasn't is followed by a read of every list", async () => {
   asked.splice(0);
-  start(() => {});
+  start();
   await answer({ version: 'v1', approvals: [], sessions: [], runs: [run('r1')], run_ids: null, ended_cursor: null });
   assert.deepEqual(await reads(), ['now', 'v1']);
   await answer({ version: 'v2', approvals: null, sessions: null, runs: [], run_ids: ['r0', 'r1'], ended_cursor: null });
@@ -126,7 +126,7 @@ test("an answer that names a run the page hasn't is followed by a read of every 
 
 test('a read at once shows the lists as they are, even when nothing changed', async () => {
   asked.splice(0);
-  start(() => {});
+  start();
   const pending = { id: 'ap1' };
   await answer({ version: 'v1', approvals: [pending], sessions: [], runs: [], run_ids: null, ended_cursor: null });
   // A decision that failed hides the confirmation at once, and the read after it finds it as it was.

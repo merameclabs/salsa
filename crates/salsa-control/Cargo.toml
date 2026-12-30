@@ -22,6 +22,7 @@ stacker = "0.1.25"
 getrandom.workspace = true
 http-body-util.workspace = true
 miette.workspace = true
+nix.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 postgres-protocol.workspace = true

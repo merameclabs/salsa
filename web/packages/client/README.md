@@ -186,7 +186,7 @@ Events are `CustomEvent`s on the session, typed by `SessionEventMap` (and a desk
 - `error` (`{code, message}`): `status.error` became non-null; with what the server said of why,
   when it did: `presented` (a `certificate_mismatch`'s certificate, its SHA-256 in hex),
   `unsupported` (a `target_unsupported`'s `legacy` or `drawing`), `unreachable` (a
-  `target_unreachable`'s `waiting`), `redirect` (an RDS broker's redirect not followed) or `proxmox`
+  `target_unreachable`'s `waiting` or `offline`), `redirect` (an RDS broker's redirect not followed) or `proxmox`
   (a Proxmox console that didn't open). The `message` says the code in English; a page that bundles
   the client from its sources and says each failure in its own words can leave that English out:
   its bundler defines `__SALSA_CLIENT_WORDS__` as `false` (Vite's `define`, as Salsa's app does),

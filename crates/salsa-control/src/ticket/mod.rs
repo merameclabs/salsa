@@ -145,6 +145,9 @@ pub struct Ticket {
     /// An embed ticket's `embed.user`: the embedder's user, for whom its
     /// service principal attaches. None for every other ticket.
     pub embed: Option<String>,
+    /// Its `embed.control`: its slot, a view's or a view's resume's, may take the session over
+    /// (`agent_session_lease`). False for every other ticket: a view watches.
+    pub embed_control: bool,
     /// Its `aud`: the edge that signed it, which the connection's proof is made for, whichever
     /// node of the cluster it reaches.
     pub edge: String,
@@ -258,19 +261,22 @@ impl Tickets {
     }
 
     /// An embed ticket: `principal`'s, for the embedder's `user`, to open,
-    /// resume or view (the embed kit). `None` for a join, or a user that `embed_user` refuses:
-    /// neither would pass `accept`.
+    /// resume or view (the embed kit), with `control` of what a view or its resume shows, if the
+    /// embedder gives it. `None` for a join, an open with `control`, or a user that `embed_user`
+    /// refuses: none would pass `accept`.
     pub fn mint_embed(
         &self,
         principal: &Principal,
         attachment: &Attachment,
         jwk: &Jwk,
         user: &str,
+        control: bool,
     ) -> Option<Minted> {
-        if matches!(attachment, Attachment::Join { .. }) || !embed_user(user) {
+        if !embeds(attachment, control) || !embed_user(user) {
             return None;
         }
-        Some(self.mint_with(principal, attachment, jwk, Some(user), None, false))
+        let embed = Some((user, control));
+        Some(self.mint_with(principal, attachment, jwk, embed, None, false))
     }
 
     fn mint_with(
@@ -278,7 +284,7 @@ impl Tickets {
         principal: &Principal,
         attachment: &Attachment,
         jwk: &Jwk,
-        embed: Option<&str>,
+        embed: Option<(&str, bool)>,
         login: Option<&str>,
         unlisted: bool,
     ) -> Minted {
@@ -307,8 +313,12 @@ impl Tickets {
             }
         }
         object.insert("cnf".into(), json!({ "jwk": jwk.to_value() }));
-        if let Some(user) = embed {
-            object.insert("embed".into(), json!({ "user": user }));
+        if let Some((user, control)) = embed {
+            let mut embed = json!({ "user": user });
+            if control {
+                embed["control"] = true.into();
+            }
+            object.insert("embed".into(), embed);
         }
         if let Some(login) = login {
             object.insert("login".into(), login.into());
@@ -435,18 +445,24 @@ impl Tickets {
         };
         const COMMON: [&str; 7] = ["aud", "sub", "jti", "iat", "exp", "act", "cnf"];
         // An embed ticket has one more claim, `embed: {user}`, and only an
-        // open, a resume or a view (the embed kit) has it.
+        // open, a resume or a view (the embed kit) has it; with `control: true` beside the user, a
+        // resume or a view alone.
         let embed = match claims.get("embed") {
             None => None,
             Some(Value::Object(embed)) => {
                 let user = embed.get("user")?.as_str()?;
-                if embed.len() != 1
+                let control = match embed.get("control") {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => return None,
+                };
+                if embed.len() != 1 + usize::from(control)
                     || !embed_user(user)
-                    || matches!(attachment, Attachment::Join { .. })
+                    || !embeds(&attachment, control)
                 {
                     return None;
                 }
-                Some(user.to_owned())
+                Some((user.to_owned(), control))
             }
             Some(_) => return None,
         };
@@ -532,12 +548,23 @@ impl Tickets {
                 jwk: Jwk::from_value(cnf.get("jwk")?)?,
                 jti: jti.to_owned(),
                 expires_at: exp,
-                embed,
+                embed_control: embed.as_ref().is_some_and(|(_, control)| *control),
+                embed: embed.map(|(user, _)| user),
                 login,
                 unlisted,
             },
             aud,
         })
+    }
+}
+
+/// Whether an embed ticket may be for `attachment`: anything but a join; and with `control`, a view
+/// or a resume alone (an open's slot has the session's control anyway).
+fn embeds(attachment: &Attachment, control: bool) -> bool {
+    match attachment {
+        Attachment::Join { .. } => false,
+        Attachment::Open { .. } => !control,
+        Attachment::Resume { .. } | Attachment::View { .. } => true,
     }
 }
 

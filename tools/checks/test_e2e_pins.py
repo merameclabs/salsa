@@ -36,6 +36,42 @@ def never(_: str) -> bool:
     return False
 
 
+class H264(unittest.TestCase):
+    """Which picks need the build with Salsa's own H.264: a minutes' build no other test waits for."""
+
+    FILE = spec(
+        "import { env } from './desktop-helpers.ts';",
+        "test('a recording plays', async () => {});",
+        "test('an H.264 recording plays', async () => {",
+        "  env('SALSA_E2E_VIDEO_STATE');",
+        "});",
+    )
+
+    def test_the_test_that_uses_it_and_the_whole_file_do(self):
+        self.assertTrue(P.needs_h264(self.FILE, 3))
+        self.assertTrue(P.needs_h264(self.FILE, None))
+        self.assertFalse(P.needs_h264(self.FILE, 2))
+
+    def test_what_stands_outside_every_test_counts_for_each(self):
+        for outside in ("const bin = () => h264DevBin();", "test.beforeEach(() => env('SALSA_VIDEO_URL'));"):
+            self.assertTrue(P.needs_h264(self.FILE.replace("import { env } from './desktop-helpers.ts';", outside), 2), outside)
+
+    def test_a_describe_counts_for_the_tests_in_it(self):
+        text = spec("test.describe('video', () => {", "  test.beforeEach(() => env('SALSA_E2E_VIDEO_STATE'));",
+                    "  test('a', async () => {});", "});")
+        self.assertTrue(P.needs_h264(text, 3))
+        self.assertTrue(P.needs_h264(spec("test.describe('d', () => {", "  test('a', async () => {});",
+                                          "  test('b', async () => h264DevBin());", "});"), 1))
+
+    def test_a_line_that_is_no_test_s_is_the_whole_file(self):
+        self.assertTrue(P.needs_h264(self.FILE, 1))
+
+    def test_the_playback_spec_s_h264_test_alone_needs_it(self):
+        text = (Path(__file__).resolve().parents[2] / "web/tests/e2e/desktop-playback.spec.ts").read_text()
+        need = [text.splitlines()[n - 1] for _, _, n in P.test_spans(text) if P.needs_h264(text, n)]
+        self.assertEqual(need, ["test('an H.264 recording plays back with its colours', async ({ page }) => {"])
+
+
 class Strings(unittest.TestCase):
     def test_a_line_s_strings_by_its_language(self):
         self.assertEqual(P.strings_of("a.ts", "f('a', \"b\", `c${x}d`) // 'e'"), ["a", "b", "c", "d"])
@@ -453,6 +489,30 @@ def recorded(case: str, source: bool = True, still=None) -> list:
                     (lambda path: text(d / "sources" / f"{path}.txt")) if source else None)
 
 
+class Fixtures(unittest.TestCase):
+    """A schema gains a required member, and the objects the specs write in its form."""
+
+    SPEC = "web/tests/e2e/a.spec.ts"
+
+    @staticmethod
+    def api(*required):
+        return P.json.dumps({"components": {"schemas": {"Run": {"type": "object", "required": list(required)}}}})
+
+    def picks(self, body: str, new=("f",)):
+        text = spec("test('one', async () => {});", "test('two', async () => {", f"  await answer({body});", "});")
+        had = ("a", "b", "c", "d", "e")
+        return P.by_fixtures((self.api(*had), self.api(*had, *new)), {self.SPEC: text})
+
+    def test_an_object_of_that_form_without_the_new_member(self):
+        picks = self.picks("{ a: 1, b: { f: 2 }, c: [{ f: 3 }], d, e: 'f: 4' }")  # f: another object's, or words
+        self.assertEqual([(p.line, p.why) for p in picks], [(2, f"fixtures: {self.SPEC}:3 writes a Run without f")])
+
+    def test_no_pick_when_it_has_it_or_may_or_is_another_s(self):
+        for body in ("{ a, b, c, d, e, f: null }", "{ ...run, a, b, c, d, e }", "{ a, b, c, d }", "[a, b, c, d, e]"):
+            self.assertEqual(self.picks(body), [], body)
+        self.assertEqual(self.picks("{ a, b, c, d, e }", new=()), [])  # the schema gained nothing
+
+
 class Recorded(unittest.TestCase):
     """The pins that failed only after their change merged, each from the change that broke it,
     recorded when it merged (testdata/pins/e2e/, a directory a change): the rules pick the test
@@ -486,6 +546,14 @@ class Recorded(unittest.TestCase):
         self.assertIn("tests/e2e/app-admin-roles.spec.ts:84", P.targets(picks))
         self.assertIn(f"operations: {spec}:109 calls DELETE /admin/users/{{id}} (admin_user_delete), whose answer the "
                       f"change alters", [p.why for p in picks])
+
+    def test_a_run_a_spec_writes_that_lacks_what_a_run_came_to_require(self):
+        """A run gained failed_step: the Runs list broke on app-runs-ended.spec.ts's own runs, made
+        outside its tests, so the whole file is what runs; no other rule picks the test."""
+        spec = "web/tests/e2e/app-runs-ended.spec.ts"
+        picks = recorded("run-gained-failed-step", source=False, still=lambda _: True)
+        self.assertIn("tests/e2e/app-runs-ended.spec.ts", P.targets(picks))
+        self.assertIn(f"fixtures: {spec}:108 writes a Run without failed_step", [p.why for p in picks])
 
     def test_the_controls_that_reordered_the_keyboard_walks(self):
         """The walks that failed on main, each from the change whose control broke it: Ask between

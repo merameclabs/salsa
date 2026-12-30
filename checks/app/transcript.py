@@ -62,6 +62,8 @@ N (from 0, as vendor.py's log and --hold count them) with the id `msg_N`, its ca
                         TO a Salsa user's email, or one `[teams] other_recipients` allows; its link set with `with link '"https://…"'`
     use_skill NAME JSON the runner's call that picks one of the person's skills:
                         NAME the skill's, JSON its inputs (`use_skill restart '{"service": "nginx"}'`)
+    terminal JSON       the runner's program on a terminal, JSON its input:
+                        `terminal '{"command": "./setup"}' terminal '{"keys": ["down", "enter"]}'`
     done                the runner's task_done, which ends the run: its summary is the turn's words
                         (`say Printed. done`), or "Done." when it has none
     tool NAME JSON      a call of any other tool, as it is
@@ -113,7 +115,7 @@ OPENAI_MODEL = "gpt-6.2-sol"
 GEMINI_MODEL = "gemini-3.8-flash"
 USAGE = (1500, 60)
 # The runner's tools beside the toolset (crates/salsa-edge/src/runner/anthropic.rs): its end, its
-# request for a person, its wait, its message to a person, and a terminal's three.
+# request for a person, its wait, its message to a person, and a terminal's four.
 DONE_TOOL = "task_done"
 ASK_TOOL = "ask_person"
 WAIT_TOOL = "wait_for"
@@ -136,7 +138,7 @@ GEMINI_FUNCTIONS = ("click", "double_click", "triple_click", "middle_click", "ri
 # MAX_COMMAND there; MAX_REQUEST_REASON_BYTES in crates/salsa-proto/src/control.rs): `faults` reads
 # them, and test_transcript.py holds them to the runner's.
 USE_DESKTOP = "use_desktop"
-TERMINAL_TOOLS = ("shell", "read_file", "write_file")
+TERMINAL_TOOLS = ("shell", "read_file", "write_file", "terminal")
 ASK_KINDS = ("login", "2fa", "captcha", "approval", "other")
 ASK_WAIT_S = (10, 3600)
 MAX_REASON_BYTES = 500
@@ -284,6 +286,10 @@ def build(steps: list[str], vendor: str = "anthropic") -> dict:
             name, inputs = take(i, 2, step)
             call(SKILL_TOOL, {"name": name, "inputs": json_arg(inputs, step)})
             i += 3
+        elif step == "terminal":
+            (input_,) = take(i, 1, step)
+            call("terminal", json_arg(input_, step))
+            i += 2
         elif step == "done":
             response = exchanges[-1]["response"] if state["open"] else None
             words = [b["text"] for b in (response or {}).get("content", []) if b["type"] == "text"]

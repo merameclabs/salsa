@@ -393,8 +393,8 @@ async fn a_confirmed_act_runs_only_at_the_places_it_was_held_at() {
             .targets
     };
 
-    // A click without x, y after typing past the summary's 2,000 bytes, so that the
-    // summary never names where it clicks. Held at the pointer's place P1, confirmed, then
+    // A click without x, y after a long text, which the summary has whole, the click and its place
+    // at its end. Held at the pointer's place P1, confirmed, then
     // another lane moves the pointer to P2: the same call doesn't run at P2 under the approval
     // of P1. It is held anew, marked at P2, and nothing reaches the desktop.
     ok(&call(
@@ -412,8 +412,8 @@ async fn a_confirmed_act_runs_only_at_the_places_it_was_held_at() {
     let first = held(&call(&state, "act", &args).await);
     let command = state.approvals.get(&first).unwrap().call.command;
     assert!(
-        !command.contains("click"),
-        "the summary is cut before the click"
+        command.ends_with("a\"; click 900,600 left x1"),
+        "the summary is whole: {command}"
     );
     assert_eq!(targets_of(&first), vec![(900, 600)]);
     state.approvals.decide(&first, true).unwrap();
@@ -510,6 +510,69 @@ async fn a_confirmed_act_runs_only_at_the_places_it_was_held_at() {
             assert_eq!(inputs(&quiet(&played).await), 0);
         }
     }
+}
+
+/// The longest text an act takes (32 actions of 4,096 characters of four bytes) is held whole for
+/// the person, and nothing it goes to besides refuses it or loses the act: the policy reads it, the
+/// audit log has its hash alone, the recording's event is cut to what a recording takes, a run's
+/// event and an embedder's say that they are cut, and who decides reads it whole.
+#[tokio::test]
+async fn the_longest_act_is_held_whole_and_recorded_in_every_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    let (agent, played) = state
+        .agents
+        .insert_desk_task("dev", "desk", Duration::from_secs(600));
+    let text = "\u{1f600}".repeat(4096);
+    let actions = vec![json!({"type": "type", "text": text}); 32];
+    let args = act(
+        &agent.handle,
+        json!(actions),
+        json!({"model_safety": checks("p")}),
+    );
+    let id = held(&call_n(&state, "act", &args, Some(1)).await);
+    let a = state.approvals.get(&id).unwrap();
+    let whole = 32 * (4096 * 4 + "type \"\"".len()) + 31 * "; ".len();
+    assert_eq!(a.call.command.len(), whole);
+    assert_eq!(a.item()["command"].as_str().unwrap().len(), whole);
+    assert!(a.whole().len() > whole);
+
+    assert_eq!(
+        decisions(&state).await,
+        [("keyboard".into(), "held".into())]
+    );
+    let entries = state.db.run(|s| s.audit_entries(0)).await.unwrap();
+    for e in &entries {
+        assert!(e.detail.to_string().len() < 2000, "{}", e.action);
+    }
+
+    let recorded = until_events(&played, &["approval"], 1).await;
+    let size = recorded[0].to_string().len();
+    assert!(size <= salsa_rec::MAX_EVIDENCE_EVENT, "{size}");
+    assert!(recorded[0]["command"].as_str().unwrap().ends_with('…'));
+
+    let (_, detail) = crate::runs::held_event(&a);
+    assert_eq!(detail["cut"], true);
+
+    let page = state.events.after("dev", None, Duration::ZERO).await;
+    let pending = page.unwrap().events;
+    let pending = pending.iter().find(|e| e["approval"] == json!(id)).unwrap();
+    assert_eq!(pending["cut"], true);
+    assert_eq!(pending["command"].as_str().unwrap().chars().count(), 2000);
+    let size = pending.to_string().len();
+    assert!(
+        size < 9000,
+        "{size}: all an owner's kept are 256 of these at most"
+    );
+
+    // Confirmed, it runs, and that is audited and recorded too.
+    state.approvals.decide(&id, true).unwrap();
+    ok(&call_n(&state, "act", &args, Some(2)).await);
+    assert_eq!(
+        decisions(&state).await.last().unwrap(),
+        &("keyboard".into(), "confirmed".into())
+    );
+    until_events(&played, &["evidence"], 1).await;
 }
 
 #[tokio::test]

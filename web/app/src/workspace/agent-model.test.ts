@@ -26,6 +26,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   session: null,
   sessions: [],
   waiting: null,
+  lapsed: null,
   wait: null,
   tokens: 0,
   budget: 1000,
@@ -37,6 +38,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   answer: null,
   summary: null,
   ended_reason: null,
+  failed_step: null,
   ...over,
   targets: over.targets ?? [over.target ?? 'fake'],
 });
@@ -61,7 +63,10 @@ test("ux-agent-session-ends: a joined session's run is found by its handle, and 
   assert.equal(endKey(run({ state: 'running' })), null);
   for (const state of ENDED) assert.notEqual(endKey(run({ state })), null, state);
   const done = endKey(run({ state: 'done' }));
-  assert.equal(done === null ? '' : t(done, { target: 'dev-vnc' }), 'Done: the agent finished its task on dev-vnc.');
+  assert.equal(done === null ? '' : t(done, { target: 'dev-vnc' }), 'The agent’s run on dev-vnc has ended.');
+  const wrong = run({ state: 'done', failed_step: { text: 'run exit 28', target: 'dev-vnc', at: '2026-11-29T10:00:00Z', unanswered: false } });
+  assert.equal(t(endKey(wrong) ?? 'agent.state.done', { target: 'dev-vnc' }), 'The agent’s run on dev-vnc ended unfinished: its last change failed.');
+  assert.equal(t(stateKey(wrong)), 'It ended, but its last change failed.');
 });
 
 test("ux-agent-session-ends: a run over several targets is named by the watched session's target, not its first", () => {
@@ -94,7 +99,7 @@ test("agent-run-provider-trouble: a retrying run says its provider can't answer,
 
 test('agent-tasks-long: a sleeping run says what it waits for and until when', () => {
   // The status: what it waits for, the model's words, and until when.
-  const asleep = run({ state: 'sleeping', wait: { what: 'the file', check_every: 60, until: '2026-11-30T10:00:00Z', next_check: '2026-11-30T09:01:00Z', checks: 3, turn_waited_s: null } });
+  const asleep = run({ state: 'sleeping', wait: { what: 'the file', check_every: 60, until: '2026-11-30T10:00:00Z', next_check: '2026-11-30T09:01:00Z', checks: 3, turn_waited_s: null, region: null, last_check: null, failed_checks: 0, last_failure: null, failing_since: null } });
   assert.equal(stateKey(asleep), 'agent.state.sleeping');
   const said = t(stateKey(asleep), stateParams(asleep));
   assert.match(said, /^It waits for the file, until .+2026.+\. Salsa checks for it and wakes the agent when it comes\.$/);

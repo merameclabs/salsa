@@ -1,5 +1,4 @@
-// `SalsaError`: every failure the SDK reports but REST's refusals, which are @salsa/api's
-// `ApiError` (the README's "Errors").
+// `SalsaError`: every failure the SDK reports (the README's "Errors").
 
 /** An image as Salsa sent it: its bytes and its media type (`image/png`, or `image/jpeg` for a
  * PNG over the observation's `max_bytes`). */
@@ -13,16 +12,17 @@ export interface SalsaErrorInit {
   /** The HTTP status, when there was one. */
   readonly status?: number | null;
   readonly retryable?: boolean;
-  /** Seconds, from a tool error's `retry_after`. */
+  /** Seconds, from a tool error's `retry_after` or REST's `Retry-After`. */
   readonly retryAfter?: number | null;
-  /** An MCP tool error's `structuredContent`, or a JSON-RPC error object. */
+  /** REST's error object, an MCP tool error's `structuredContent`, a JSON-RPC error object, or the
+   * run that `Run.result` couldn't bring to `done`. */
   readonly data?: Record<string, unknown> | null;
   /** An MCP tool error's image, when it carries one (a stale act's new screen). */
   readonly image?: Image | null;
 }
 
 /**
- * A failure: an MCP tool error, a JSON-RPC error, the agent file's, the token endpoint's, or the
+ * A failure: REST's refusal, an MCP tool error, a JSON-RPC error, the agent file's, the token endpoint's, or the
  * transport's.
  *
  * - `code`: the server's (`policy_denied`, `stale_observation`, …), `protocol` for a JSON-RPC

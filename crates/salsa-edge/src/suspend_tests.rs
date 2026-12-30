@@ -6,8 +6,8 @@
 //! makes the adapter answer its open `Failed` with the code the file names, and `linger` makes it
 //! stay 30 s after `Shutdown`, as one whose recording ends on a busy disk. Two drop its target's
 //! connection, as an adapter whose SSH or VNC connection closed says (`Failed` `target_closed`,
-//! then it exits): `drop-PID`, taken by the adapter PID within 50 ms, and `drop-on-job`, which
-//! makes each adapter do so in place of answering a job.
+//! then it exits): `drop-PID`, taken by the adapter PID within 50 ms (with the code it names, if
+//! any), and `drop-on-job`, which makes each adapter do so in place of answering a job.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -124,6 +124,7 @@ async fn stand_ins(dir: &Path) -> PathBuf {
         ("host_key_mismatch", FailCode::CertificateMismatch),
         ("target_denied", FailCode::TargetDenied),
         ("target_closed", FailCode::TargetClosed),
+        ("signed_in_elsewhere", FailCode::SignedInElsewhere),
     ] {
         let d = datagram(&FromAdapter::Failed {
             code,
@@ -194,6 +195,7 @@ async fn stand_ins(dir: &Path) -> PathBuf {
         }),
         omitted: None,
         tiles: Vec::new(),
+        cells: Vec::new(),
         inks: Vec::new(),
     }))
     .await;
@@ -226,14 +228,15 @@ def enc(n):
         else:
             out.append(c); return bytes(out)
 opened, frame, hello = False, 0, True
-def lost():
-    ipc.send(bytes.fromhex(failed["target_closed"]))
+def lost(why):
+    ipc.send(bytes.fromhex(failed[why or "target_closed"]))
     sys.exit(0)
 while True:
     if not select.select([ipc], [], [], 0.05)[0]:
         if role == "adapter" and opened and os.path.exists(at("drop-%d" % os.getpid())):
+            why = open(at("drop-%d" % os.getpid())).read()
             os.remove(at("drop-%d" % os.getpid()))
-            lost()
+            lost(why)
         continue
     dg = ipc.recv(65536)
     if not dg:
@@ -254,7 +257,7 @@ while True:
                 ipc.send(bytes.fromhex("{shown}"))
         elif dg[:2] == bytes([0, {job}]):
             if os.path.exists(at("drop-on-job")):
-                lost()
+                lost("")
             i, _ = varint(dg, 2)
             # A run carries its job's id, which the edge made; a write names its job.
             named = re.search(rb"j-[0-9a-f]{{24}}", dg)
@@ -790,9 +793,16 @@ async fn a_failed_resume_leaves_the_session_suspended() {
 /// Drops the connection of the session `agent`'s adapter, as a sandbox paused by its provider
 /// does, and waits for it to suspend: its adapter gone, `session.closed` `suspended`.
 async fn drop_connection(state: &AppState, dir: &Path, agent: &crate::agent::Agent) {
+    drop_as(state, dir, agent, "").await;
+}
+
+/// [`drop_connection`], with the code `why`.
+async fn drop_as(state: &AppState, dir: &Path, agent: &crate::agent::Agent, why: &str) {
     let sid = agent.session_id();
     let adapter = *pids(dir, "adapter").last().unwrap();
-    std::fs::write(dir.join(format!("drop-{adapter}")), "").unwrap();
+    let (new, drop) = (dir.join("drop-new"), dir.join(format!("drop-{adapter}")));
+    std::fs::write(&new, why).unwrap();
+    std::fs::rename(new, drop).unwrap();
     until("the session suspends", || agent.suspended()).await;
     until("its adapter is gone", || !alive(adapter)).await;
     assert_eq!(closed(state, &sid).await, "suspended");
@@ -929,6 +939,54 @@ async fn a_lost_connection_suspends_and_the_next_call_reconnects() {
         listed_suspended(&state, &idler.handle).await.as_deref(),
         Some("idle")
     );
+}
+
+/// A person signs in to the account of an agent's desktop, which ends the agent's session there
+/// (Windows gives an account one desktop at a time): no call of the agent's signs in again and
+/// puts them out, until they hand it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_elsewhere_waits_for_the_person_s_hand_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let state = state(d).await;
+    let desk = open(&state, "desk", "k1", 600_000).await;
+    let h = desk.handle.clone();
+    drop_as(&state, d, &desk, "signed_in_elsewhere").await;
+    // It asks for a person, in the words of what happened.
+    let view = desk.lease.view().json();
+    assert_eq!(view["state"], "paused", "{view}");
+    let request = desk.lease.open_request().unwrap().json();
+    assert_eq!(request["kind"], "other", "{request}");
+    let reason = request["reason"].as_str().unwrap();
+    assert!(reason.contains("one desktop at a time"), "{reason}");
+    let tries = pids(d, "adapter").len();
+    for tool in ["observe", "act"] {
+        let args = match tool {
+            "act" => {
+                json!({"handle": h, "actions": [{"type": "wait", "ms": 0}], "return": "none"})
+            }
+            _ => json!({"handle": h}),
+        };
+        refused(&call(&state, tool, args).await, "paused");
+    }
+    // Its wait for the hand-back leaves the desktop to them too.
+    let waited = call(&state, "wait_event", json!({"handle": h, "timeout_ms": 0})).await;
+    assert_eq!(ok(&waited)["event"], "timeout", "{waited}");
+    assert!(desk.suspended());
+    assert_eq!(pids(d, "adapter").len(), tries, "it signed in again");
+
+    // Handed back, the wait signs in again and answers with the new screen.
+    let waiting = tokio::spawn({
+        let (state, args) = (state.clone(), json!({"handle": h, "timeout_ms": 10_000}));
+        async move { call(&state, "wait_event", args).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    desk.lease.op(crate::lease::Op::HandBack, "dev").await;
+    let returned = waiting.await.unwrap();
+    assert_eq!(ok(&returned)["event"], "lease_returned", "{returned}");
+    assert!(ok(&returned)["observation"].is_object(), "{returned}");
+    assert!(!desk.suspended());
+    assert_eq!(pids(d, "adapter").len(), tries + 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

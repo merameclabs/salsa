@@ -51,6 +51,7 @@ fn watched(lease: &crate::lease::Lease, viewer: &'static str) -> Arc<AtomicUsize
                     let _ = reply.send((v == viewer).then_some(crate::hub::Watcher {
                         job: None,
                         live: false,
+                        embed: None,
                     }));
                 }
                 Cmd::MarksChanged => {

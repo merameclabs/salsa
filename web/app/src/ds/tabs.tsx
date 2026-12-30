@@ -22,7 +22,7 @@ import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 
 import { Icon } from './icon.tsx';
-import { type Shapes, x } from './icons.ts';
+import { type Path, x } from './icons.ts';
 
 export interface Tab {
   readonly key: string;
@@ -34,7 +34,7 @@ export interface Tab {
   /** `data-status` on the tab, for a caller's styles and tests; with it, the tab has a dot. */
   readonly dataStatus?: string;
   /** The tab's kind, as an icon before its label. */
-  readonly icon?: Shapes;
+  readonly icon?: Path;
   readonly testId?: string;
   /** The close button's tooltip ("Close web-1") and test id, when the list has `onClose`. */
   readonly closeLabel?: string;

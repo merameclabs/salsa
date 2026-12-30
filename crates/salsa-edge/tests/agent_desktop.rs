@@ -142,6 +142,7 @@ async fn stand_ins(dir: &Path) -> PathBuf {
         }),
         omitted: None,
         tiles: Vec::new(),
+        cells: Vec::new(),
         inks: Vec::new(),
     }))
     .await;

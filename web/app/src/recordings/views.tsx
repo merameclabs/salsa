@@ -7,5 +7,5 @@ import { Recordings } from './list.tsx';
 import { RecordingPage } from './recording.tsx';
 
 export function RecordingsView({ route }: { readonly route: RecordingsRoute }) {
-  return route.view === 'recordings' ? <Recordings filter={route.filter} /> : <RecordingPage id={route.id} key={route.id} />;
+  return route.view === 'recordings' ? <Recordings filter={route.filter} /> : <RecordingPage route={route} key={route.run ?? route.id} />;
 }

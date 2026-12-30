@@ -43,19 +43,20 @@ from its shell, `salsa user grant you@example.com admin --state-dir /var/lib/sal
 and closes first run (`docker exec salsa salsa user grant you@example.com admin` in the
 container).
 
-Home now shows **Set up this server**, the three things left to do, each done or with its link,
+Home now shows **Set up this server**, the three things to do, each done or with its link,
 and how many are done:
 
-![Home with Set up this server, 1 of 3 done: Connect an identity provider (done), Add a connection, and Give people roles](images/admin-checklist.png)
+![Home with Set up this server, 0 of 3 done: Add a connection, Set up an LLM provider, and Give people roles](images/admin-checklist.png)
 
-1. **Connect an identity provider**, so that people sign in with their usual account. Put
-   `[oidc]` in the config file and restart with `--config` ([Running Salsa](operator.md#first-run)
-   has the table). Without one, people sign in with passkeys alone, and only accounts that exist
-   can: the server's first admin, at first. The picture's server had one from its start.
-2. **Add a connection** (below).
-3. **Give people roles** (below).
+1. **Add a connection** ([below](#connections)).
+2. **Set up an LLM provider** ([below](#llm-providers)). With these two, you can give an agent a task
+   from home.
+3. **Give people roles** ([below](#people-and-roles)). On a server that is yours alone, there is
+   nobody to give them to: **Hide this list** hides it.
 
-**Hide this list** hides it once you don't need it.
+People sign in with their usual account once Salsa has an **identity provider**: put `[oidc]` in the
+config file and restart with `--config` ([Running Salsa](operator.md#first-run) has the table).
+Without one, people sign in with passkeys, and each needs an invitation from you.
 
 ## Connections
 
@@ -69,7 +70,7 @@ parts: what it reaches, how Salsa signs in, and its policy.
 
 - **Name**: 1 to 63 lowercase letters, digits and dashes. People see it; **Rename** changes it (below).
 - **Kind**: SSH, VNC or RDP. The form shows what that kind needs.
-- **Address**: the host and port over TCP, or a `wss://` URL for a host behind a WebSocket. A VNC
+- **Address**: the host and port over TCP (the port starts as the kind's usual one), or a `wss://` URL for a host behind a WebSocket. A VNC
   desktop Salsa can't reach (behind NAT, no inbound port) connects over **Salsa client**, and so
   does that computer's terminal: see below.
 - **User**: the account Salsa logs in as.
@@ -83,8 +84,13 @@ parts: what it reaches, how Salsa signs in, and its policy.
   bound to this connection, and nobody sees it again.
 - **Host trust**: an SSH host's key pin (`SHA256:…`, as `ssh-keygen -lf` prints it) or its host
   CA; an RDP host's certificate pin. Nothing is trusted on first use, so a wrong pin refuses the
-  connection.
-- **Roles**: who may open it ([People and roles](#people-and-roles)). With no role, only admins
+  connection. **Fetch the certificate from the host** shows the one an RDP host presents: compare its SHA-256 with
+  the host's own before you pin it. On Windows, PowerShell run as an administrator prints that:
+  `(Get-ChildItem 'Cert:\LocalMachine\Remote Desktop').GetCertHashString('SHA256').ToLower()`.
+- **Protocol**, for RDP: Kerberos for a computer in a domain, with its realm and KDC; NTLM for a
+  Windows computer that is in none (a PC at home, a server in a workgroup, a cloud VM).
+- **Roles**: who may open it ([People and roles](#people-and-roles)). A new connection starts with
+  yours. With no role, only admins
   see it here, and nobody at home.
 - **Tags**, such as `prod`: the agent policy reads them. By default an agent's actions on a
   `prod` connection wait for its person's confirmation.
@@ -115,8 +121,11 @@ A computer whose ports Salsa can't reach runs the **Salsa client**, which connec
 add a VNC connection and set **Connect over** to **Salsa client**. Saving it opens its editor at
 **Its computer**, where **Make an enrolment code** shows a one-time code (good for an hour), the
 client's download, and the command to run on that computer, with Salsa's address, the code and
-the pin of Salsa's certificate. The computer needs a VNC server on its own loopback address. Once
-it runs, the editor says the computer enrolled and its client is connected, and the list's pill
+the pin of Salsa's certificate. The computer must reach that address: a
+Salsa on `http://localhost`, as the quick start leaves it, answers its own machine alone, so
+it says so in the code's place until you [open it to your other
+computers](operator.md#from-the-quick-start-to-your-other-computers). A
+Linux computer needs a VNC server on its own loopback address; a Windows one needs nothing more. Once it runs, the editor says the computer enrolled and its client is connected, and the list's pill
 says **Client connected** (**Not enrolled** before, **Client offline** while it isn't running).
 The pill follows the client while the list is open: it changes within a few seconds of the client
 stopping or starting, with no reload. A connection changed elsewhere meanwhile (another tab,
@@ -131,6 +140,65 @@ which must trust Salsa's CA as any SSH server does; pin its host key as
 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints it on that computer (there is no
 **Fetch** here). The list shows its address as **Salsa client of** that connection. Deleting the
 VNC connection ends the terminal's sessions too.
+
+### A Windows computer
+
+There are two ways in. **RDP**, when Salsa reaches the computer's port 3389, gives an account a
+desktop of its own. The **Salsa client** (above) needs no inbound port and shows the desktop that
+is on the computer's own screen, which you and an agent then share with whoever sits there. Windows
+Home takes no RDP, so use the client there.
+
+For RDP:
+
+1. On the computer, turn on **Settings**, **System**, **Remote Desktop**. The account needs a
+   password, and is an administrator or in the group **Remote Desktop Users**.
+2. In Salsa, add an RDP connection with the computer's address. For a computer in no domain choose
+   **NTLM** as its protocol; Kerberos, the default, is for a domain's.
+3. Fetch its certificate, compare it (above), and pin it. Windows makes itself a new one every six
+   months: sessions are then refused until you compare and pin that one.
+4. Give the account's user name and, with **New secret**, its password.
+
+What to expect of Windows:
+
+- **One desktop for each account.** Signing in over RDP takes the desktop from wherever the account
+  was signed in before, its own screen included. Give an agent an account of its own when it
+  shouldn't take its person's desktop, and one for each agent that works at the same time.
+- **The first sign-in is slow.** Windows makes the account's profile, which may show a wait or a
+  black screen for a minute.
+- **"Do you want to allow this app to make changes?"** (User Account Control) shows in the session,
+  and an agent asks you before it answers. Windows closes the prompt after two minutes: if it has
+  gone when you come, hand back and tell the agent to open it again, or that it may press **Yes**
+  itself. Through the Salsa client it shows only where the client was enrolled with `--service`
+  ([As a Windows service](operator.md#a-computer-with-no-inbound-port-the-salsa-client)); without
+  it, the picture says that the prompt must be answered at the computer, and Windows ignores the
+  client's keys and clicks while a program run as an administrator is in front.
+- **Another keyboard layout.** What an agent types is right whatever the layout. The keys and
+  shortcuts it presses are those they name, `Ctrl+Z` on a German layout too, when the account's
+  desktop was signed in through Salsa: Windows keeps the layout of the connection that signed it
+  in, and Salsa remembers it. Windows doesn't tell Salsa the layout of a desktop signed in by
+  another program or at the computer. An agent's keys are then placed as on a US keyboard, where
+  `Ctrl+Z` and `Ctrl+Y` trade places on a German layout: signing the account out once, and in
+  again through Salsa, puts it right. Through the Salsa client a shortcut is always the letter it
+  names.
+
+### A Linux desktop
+
+What to add depends on the desktop. The way in must be turned on at the computer first:
+
+- **GNOME** (Ubuntu's and Fedora's own): **Settings**, **System**, **Remote Desktop** turns on GNOME
+  Remote Desktop, and shows the user name and password it takes, which are its own and not the
+  account's. In Salsa add an **RDP** connection with **NTLM**, fetch its certificate and pin it, and
+  give that user name and password. (Tried with GNOME Remote Desktop 46, set up from its command
+  line.) x11vnc shows nothing of a Wayland session, which is what GNOME runs.
+- **A desktop on X11** (XFCE, MATE, Cinnamon): install `x11vnc`, choose a password with `x11vnc
+  -storepasswd ~/.vncpw`, and in that desktop run
+  `x11vnc -display :0 -rfbauth ~/.vncpw -forever -shared -add_keysyms`. In Salsa add a **VNC**
+  connection with the computer's address, and that password with **New secret**; **User** stays
+  empty. x11vnc sends the screen and keys unencrypted, so do this only on a network you trust.
+- **Elsewhere, or with no inbound port:** the same x11vnc with `-localhost` in place of `-rfbauth
+  ~/.vncpw`, and the Salsa client beside it (above), which carries it encrypted.
+
+An agent works in the desktop that is on the screen, with whoever sits there.
 
 ### Enrolment keys: many computers at once
 
@@ -367,13 +435,39 @@ Such an action waits in every approver's **Inbox**, which says whose agent asks 
 alice@example.test's agent asks"), with **Confirm** and **Decline**; each approver is told of it as
 of their own (their browsers' notifications, their linked chats with the same two buttons, else an
 email: [the user's guide](user.md)); the first decision counts, and the audit log's
-`approval.decided` names who made it. The person whose agent asks sees it in
+`approval.decided` names who made it, as do the run's steps to the person whose agent asks. That
+person sees it in
 their own Inbox as waiting for an approver, without the buttons, and can't decide it any other way
 either (their agent's client, their run's page, their chat). When both kinds of hold match, the
 approver's wins. A service principal acts for no one, so every action the policy holds of its
 waits for an approver; a grace hold of its (`@hold("grace")`) waits out its grace in their Inbox,
 where they may stop it, and tells no one, since it runs unless stopped. With `salsa serve --dev`, which has no other person, an action held for an
 approver is refused (`policy_denied`).
+
+### Sign-in pages
+
+An agent Salsa starts is told what to do where something asks it to sign in: it presses a button that
+takes no secret by itself ("Continue as alice"), and asks its person for anything else. It uses a
+password only when they gave it to it for that sign-in, in their own words, and never one it came
+across or one the browser has filled in. On an SSH host Salsa holds it to that: a program's prompt for
+a password, a passphrase or a code takes no text from the agent that its person didn't say. On a
+desktop Salsa sees a picture, so there it is the policy that can hold it, by the page's title:
+
+```cedar
+// On a sign-in page an agent types nothing, and a press waits for its person.
+@id("sign-in-type")
+forbid (principal, action == Salsa::Action::"keyboard", resource)
+when { context.window like "*Sign in*" || context.window like "*Log in*" };
+
+@id("sign-in-press")
+@hold("confirm")
+permit (principal, action == Salsa::Action::"pointer", resource)
+when { context.window like "*Sign in*" || context.window like "*Log in*" };
+```
+
+Put in the titles your own systems show. It works where Salsa can read the window's title
+([`[x_displays]`](operator.md#agents)); elsewhere the title is `""`. An act that starts on another page
+and lands on this one stops there. The person isn't held by it: they take over and sign in.
 
 ## Agents' access
 
@@ -384,9 +478,12 @@ or **Killed**, and a provider's key **Set** or **Not set**. Its pages:
 - **Service principals**: agents that run on their own and sign in with a key, such as a CI job.
   **Add a service principal**: its name and roles. Your browser makes its key; save the key and
   the agent file it offers, which Salsa doesn't keep, and `chmod 600` the key. The agent then runs
-  `salsa exec --agent-file FILE TARGET -- COMMAND`. **Kill** stops it at once (with an optional
-  reason), and the row's **⋯** menu has **Change roles**, for what it may use, and **Remove**, which
-  ends it for good. **Agents killed now**, below, lists every kill in force, of every kind, with
+  `salsa exec --agent-file FILE TARGET -- COMMAND`, or an MCP client starts `salsa mcp --agent-file
+  FILE` ([Connecting another MCP client](agents.md#connecting-another-mcp-client)). **Kill** stops it at once (with an optional
+  reason), and the row's **⋯** menu has **What it needs**, **Change roles**, for what it may use, and
+  **Remove**, which ends it for good. **What it needs** takes a target and says, a line each and in
+  the order to do it, what is there and what is still missing before the agent can work on it, with a
+  button to each mend: `salsa principal check` says the same on the server. **Agents killed now**, below, lists every kill in force, of every kind, with
   **Lift the kill**.
 - **Policy**: the Cedar policy that decides each agent action on a target: allow it, deny it, or
   hold it for its person's confirmation, or for an approver's ([Approvers](#approvers)). The
@@ -412,23 +509,29 @@ Under **Agents**, **LLM providers**, press **Set up a provider**. A new server h
 has one no person can give an agent a task in Salsa: **Agents** says so at its top, with **Set up a
 provider**, and home's **Add a provider** opens the same dialog.
 
-![Set up a provider: the name claude, the API Anthropic, the model claude-opus-5-5, the base URL, the role ops, the tokens per run, no CA certificates and the API key](images/admin-provider.png)
+![Set up a provider: the API Anthropic and its key, the name claude, the model claude-opus-5-5, the base URL, the role ops, the tokens per run and no CA certificates](images/admin-provider.png)
 
-- **Name**, such as `claude`.
+Choose the **API**, paste its **key**, and press **Set up**: the rest is filled in.
+
 - **API**: Anthropic (the Messages API), OpenAI (the Responses API) or Gemini (Google's
-  Interactions API). Choosing one puts in its model and base URL, unless you changed them.
+  Interactions API). Choosing one puts in a name, its model and its base URL, unless you changed them.
+- **API key**: it goes to the server's vault and is never shown again. Changing the base URL
+  needs the key again, so that a kept key never goes to a new address.
+- **Name**, such as `claude`.
 - **Model**, such as `claude-opus-5-5`, `gpt-6.2-sol` on OpenAI or `gemini-3.8-flash` on Gemini.
 - **Base URL**: the vendor's API (`https://api.anthropic.com`, OpenAI's
   `https://api.openai.com/v1` or Gemini's `https://generativelanguage.googleapis.com`), or a
   gateway or compatible endpoint (`https://`, or `http://` on this machine).
-- **Roles**: the roles whose people may use it. With none, nobody can.
+- **Roles**: the roles whose people may use it, yours at first. With none, nobody can.
 - **Tokens per run**: a run ends when it has used this many. Runs cache their prompt, so each
   turn reads the turns before it at a fraction of their price (Salsa asks Anthropic for it; OpenAI
   and Gemini cache on their own), and this budget counts a cached token as any other.
 - **CA certificates** (optional): for a gateway on a private CA, its certificate in PEM, which
   Salsa trusts for this provider alone.
-- **API key**: it goes to the server's vault and is never shown again. Changing the base URL
-  needs the key again, so that a kept key never goes to a new address.
 
-**Set up**. **Change** edits a provider (leave the key empty to keep it), and **Remove** removes it
+Once it is set up or changed, Salsa asks the provider for a short answer and says whether it came, or
+why not: a wrong key, a model it doesn't have, an account with no credit, an address or a certificate
+that fails. **Test**, in the row's **⋯** menu, asks again.
+
+**Change** edits a provider (leave the key empty to keep it), and **Remove** removes it
 and its key; runs on it end at their next request to it.

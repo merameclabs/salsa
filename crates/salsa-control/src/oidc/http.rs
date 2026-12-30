@@ -64,6 +64,8 @@ enum Payload<'a> {
     Form(&'a Form),
     /// A `POST` of JSON.
     Json(&'a [u8]),
+    /// A `POST` of JSON with headers of its own (a webhook's signature).
+    Signed(&'a [u8], &'a [(&'static str, String)]),
     /// A `POST` of a JWS (ACME, RFC 8555).
     Jose(&'a [u8]),
 }
@@ -128,6 +130,22 @@ impl HyperClient {
         }
     }
 
+    /// As [`Self::post_json`], with `headers` too, to an `http:` URL of a loopback host as well: a
+    /// webhook's receiver.
+    pub async fn post_signed(
+        &self,
+        url: &Url,
+        body: &[u8],
+        headers: &[(&'static str, String)],
+        timeout: Duration,
+    ) -> Result<u16, String> {
+        let sent = self.exchange(url, Payload::Signed(body, headers));
+        match tokio::time::timeout(timeout, sent).await {
+            Ok(result) => result.map(|answer| answer.status),
+            Err(_) => Err(format!("no answer within {} s", timeout.as_secs())),
+        }
+    }
+
     /// POSTs the JWS `body` to `url` as `application/jose+json`, or GETs `url` without one
     /// (ACME's directory and nonces), within `timeout`, connecting included: the answer whatever
     /// its status, with its headers.
@@ -158,7 +176,15 @@ impl HyperClient {
     }
 
     async fn exchange(&self, url: &Url, payload: Payload<'_>) -> Result<Answer, String> {
-        if url.scheme() != "https" {
+        let clear = url.scheme() == "http"
+            && matches!(payload, Payload::Signed(..))
+            && match url.host() {
+                Some(url::Host::Domain(d)) => d == "localhost",
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                None => false,
+            };
+        if url.scheme() != "https" && !clear {
             return Err(format!("{url} isn't an https URL"));
         }
         let (host, server_name) = match url.host() {
@@ -179,17 +205,23 @@ impl HyperClient {
             .await
             .map_err(|e| format!("connecting to {host}:{port}: {e}"))?;
         let _ = tcp.set_nodelay(true);
-        let tls = self
-            .tls
-            .connect(server_name, tcp)
-            .await
-            .map_err(|e| format!("TLS with {host}:{port}: {e}"))?;
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-            .await
-            .map_err(|e| format!("HTTP with {host}:{port}: {e}"))?;
-        let conn = tokio::spawn(async move {
-            let _ = conn.await;
-        });
+        let http = |e: hyper::Error| format!("HTTP with {host}:{port}: {e}");
+        let (mut sender, conn) = if clear {
+            let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+                .await
+                .map_err(http)?;
+            (sender, tokio::spawn(async move { drop(conn.await) }))
+        } else {
+            let tls = self
+                .tls
+                .connect(server_name, tcp)
+                .await
+                .map_err(|e| format!("TLS with {host}:{port}: {e}"))?;
+            let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+                .await
+                .map_err(http)?;
+            (sender, tokio::spawn(async move { drop(conn.await) }))
+        };
         let authority = match url.port() {
             Some(p) => format!("{}:{p}", url.host_str().unwrap_or_default()),
             None => url.host_str().unwrap_or_default().to_owned(),
@@ -221,6 +253,12 @@ impl HyperClient {
                 .header(hyper::header::AUTHORIZATION, form.authorization.as_str())
                 .body(Full::new(Bytes::copy_from_slice(form.body.as_bytes()))),
             Payload::Json(body) => builder
+                .method(hyper::Method::POST)
+                .header(hyper::header::CONTENT_TYPE, "application/json")
+                .body(Full::new(Bytes::copy_from_slice(body))),
+            Payload::Signed(body, headers) => headers
+                .iter()
+                .fold(builder, |b, (name, value)| b.header(*name, value))
                 .method(hyper::Method::POST)
                 .header(hyper::header::CONTENT_TYPE, "application/json")
                 .body(Full::new(Bytes::copy_from_slice(body))),

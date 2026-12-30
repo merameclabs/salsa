@@ -1260,7 +1260,7 @@ mod tests {
             state: state.into(),
             tokens: 0,
             created_at: 1,
-            ended_at: None,
+            ended_at: (!crate::runs::GOING.contains(&state)).then_some(2),
             stopped_by: None,
             unread: "[]".into(),
             wait: None,
@@ -1711,13 +1711,15 @@ mod tests {
             state: state.into(),
             tokens: 0,
             created_at: 1,
-            ended_at: None,
+            ended_at: (!crate::runs::GOING.contains(&state)).then_some(2),
             stopped_by: None,
             unread: "[]".into(),
             wait: None,
             card: None,
         };
-        b.put_run(&run("ru-going", "sleeping"), &[], 0).unwrap();
+        let before = Some(&b"before"[..]);
+        b.write_run(&run("ru-going", "waiting"), &[], 0, before, false)
+            .unwrap();
         b.put_run(&run("ru-stopped", "stopped"), &[], 0).unwrap();
         a.put_run(&run("ru-a", "running"), &[], 0).unwrap();
         b.place_agent(&AgentPlace {
@@ -1855,7 +1857,9 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("driven by the node a"), "{e}");
-        assert_eq!(a.conversation("ru-going").unwrap(), None);
+        // What its runner goes on from is as b kept it, with ended runs tidied too.
+        assert_eq!(a.drop_conversations(10).unwrap(), 0);
+        assert_eq!(a.conversation("ru-going").unwrap().as_deref(), before);
         assert_eq!(a.run_listed("ru-going").unwrap().unwrap().card, None);
         a.write_run(&carded("running"), &[], 0, Some(b"x"), false)
             .unwrap();
@@ -2064,6 +2068,7 @@ mod tests {
         assert_eq!(going(&b), ["r-old", "r-b"]);
         let mut ended = run("r-b");
         ended.state = "done".into();
+        ended.ended_at = Some(2);
         b.put_run(&ended, &[], 0).unwrap();
         assert_eq!(going(&b), ["r-old"]);
 

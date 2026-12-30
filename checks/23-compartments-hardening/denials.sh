@@ -74,6 +74,8 @@ sb_ok edge append "$WITNESS"
 sb_ok edge read "$REPO_ROOT/web/dist/app/index.html"
 sb_ok edge read /etc/hosts
 sb_errno edge EACCES read "$ST/keys/anchor.key"
+# Which the client build key comes from: the edge asks the keys process to sign, and can't itself.
+sb_errno edge EACCES read "$ST/keys/instance.key"
 sb_errno edge EACCES read "$ST/keys/recording.key"
 sb_errno edge EACCES read "$ST/keys/ssh-user-ca"
 sb_errno edge EACCES list "$ST/keys/vault"

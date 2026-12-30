@@ -213,6 +213,7 @@ impl Asked {
             shell: run.job.shell.clone(),
             workdir: run.job.workdir.clone(),
             env: run.job.env.clone(),
+            writes: None,
         };
         if run.job.sudo.is_some() {
             self.action = Action::SecretSudo;
@@ -237,6 +238,7 @@ impl Asked {
     pub(crate) fn write(mut self, write: &salsa_ipc::WriteJob) -> Self {
         self.action = Action::ShellWrite;
         self.input = write.writes_input();
+        self.setup.writes = (!write.chars.is_empty()).then(|| Writes::of(write.chars.as_bytes()));
         self.job = Some(write.job.clone());
         self.call = policy::Call {
             signal: match (self.input, write.signal) {
@@ -328,8 +330,7 @@ impl Asked {
     /// arguments hash, its summary, its targets and its window: an act without x, y acts where
     /// the pointer is when it is checked, so the same arguments can name another position later,
     /// and a confirmation is for the summary the person saw, the places marked on its screen and
-    /// the window it named. The targets are bound apart from the summary, which is cut at 2,000
-    /// bytes and can then name none of them.
+    /// the window it named. The targets are bound apart from the summary's words.
     pub(crate) fn bound(&self) -> String {
         match self.action {
             Action::Pointer | Action::Keyboard | Action::SecretType => {
@@ -370,6 +371,24 @@ impl Asked {
         self
     }
 
+    /// `fs_write`: `file.write` on its path, with what it writes there.
+    pub(crate) fn write_file(self, write: &salsa_ipc::FsWrite) -> Self {
+        let mut asked = self.file(Action::FileWrite, &write.path);
+        asked.setup.writes = Some(match &write.change {
+            salsa_ipc::FsChange::Content(content) => Writes::of(content),
+            salsa_ipc::FsChange::Edit {
+                old,
+                new,
+                replace_all,
+            } => Writes {
+                replaces: Some(old.clone()),
+                every: *replace_all,
+                ..Writes::of(new.as_bytes())
+            },
+        });
+        asked
+    }
+
     /// `fs_read` or `fs_write`: `action` (`file.read` or `file.write`) on `path`.
     pub(crate) fn file(mut self, action: Action, path: &str) -> Self {
         self.action = action;
@@ -381,9 +400,43 @@ impl Asked {
     }
 }
 
-/// What a `shell_run` sets besides its command, which changes what runs: its shell, its working
-/// directory and its environment (a `BASH_ENV` runs code before the command). The approver sees
-/// it with the command.
+/// What a call writes, which no policy reads and its approver does: a `shell_write`'s characters,
+/// or an `fs_write`'s text. Untrusted, and it may be a secret: it is kept sealed with its approval,
+/// as long as that is ([`salsa_control::approvals::KEEP_MS`] past its end), and goes to who decides
+/// it alone: the approval's item, their client's form, and their linked chat where it is short. It
+/// is in no run's event (`runs::held_event`; typed characters are in the run's `action` event, as
+/// they were), recording's event, audit entry or log line.
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Writes {
+    /// Its length.
+    pub(crate) bytes: usize,
+    /// `None` for bytes that aren't UTF-8.
+    pub(crate) text: Option<String>,
+    /// What an edit puts it in the place of.
+    pub(crate) replaces: Option<String>,
+    /// Whether an edit replaces every one, not the only one.
+    pub(crate) every: bool,
+}
+
+impl std::fmt::Debug for Writes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Writes({} bytes)", self.bytes)
+    }
+}
+
+impl Writes {
+    fn of(bytes: &[u8]) -> Self {
+        Self {
+            bytes: bytes.len(),
+            text: std::str::from_utf8(bytes).ok().map(str::to_owned),
+            ..Self::default()
+        }
+    }
+}
+
+/// What a call sets besides what its policy reads. A `shell_run`'s changes what runs: its shell,
+/// its working directory and its environment (a `BASH_ENV` runs code before the command). The
+/// approver sees it with the command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Setup {
     /// `None` is `/bin/sh`.
@@ -391,6 +444,8 @@ pub(crate) struct Setup {
     /// `None` is the account's home.
     pub(crate) workdir: Option<String>,
     pub(crate) env: Vec<(String, String)>,
+    /// What a `shell_write` or an `fs_write` writes.
+    pub(crate) writes: Option<Writes>,
 }
 
 /// The agent as a decision and an approval see it.

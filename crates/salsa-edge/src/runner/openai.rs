@@ -37,7 +37,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::anthropic::{After, Call, IMAGE_LEFT_OUT, TOOLSET, held};
+use super::anthropic::{
+    After, Call, IMAGE_LEFT_OUT, MAX_CLICKS, SCROLL_CUT_PX_NOTE, TOOLSET, held, scrolls,
+};
 use super::keys::{chord, salsa_key};
 use super::screens::{self, Screens};
 
@@ -542,13 +544,18 @@ fn modifiers(input: &Map<String, Value>) -> Result<Vec<String>, String> {
     keys_of(input).map(|keys| keys.iter().map(|k| k.to_lowercase()).collect())
 }
 
-/// Pixels of scroll as wheel notches: at least one, at most 20, 0 for 0.
+/// Pixels of scroll as wheel notches: at least one, at most [`MAX_CLICKS`], 0 for 0.
 pub(crate) fn notches(px: f64) -> i64 {
     if px == 0.0 {
         return 0;
     }
-    let n = ((px.abs() / 100.0).round() as i64).clamp(1, 20);
+    let n = ((px.abs() / 100.0).round() as i64).clamp(1, MAX_CLICKS);
     if px > 0.0 { n } else { -n }
+}
+
+/// What a scroll of so many pixels hears when [`notches`] cut it.
+pub(crate) fn scroll_note(px: f64) -> Option<&'static str> {
+    ((px.abs() / 100.0).round() > MAX_CLICKS as f64).then_some(SCROLL_CUT_PX_NOTE)
 }
 
 /// Fills `call.actions` and `call.after` from an OpenAI action (`member` without its prefix),
@@ -580,9 +587,9 @@ pub(crate) fn translate(member: &str, call: &mut Call) -> Result<(), String> {
             call.actions = if dx == 0 && dy == 0 {
                 Vec::new()
             } else {
-                let scroll = json!({"type": "scroll", "x": x, "y": y, "dx": dx, "dy": dy});
-                held(&modifiers(i)?, vec![scroll])
+                held(&modifiers(i)?, scrolls(Some((x, y)), dx, dy))
             };
+            call.note = scroll_note(px("scroll_x")).or(scroll_note(px("scroll_y")));
         }
         "type" => {
             let text = i
@@ -1218,6 +1225,25 @@ mod tests {
             ),
             [json!({"type": "scroll", "x": 5, "y": 6, "dx": 0, "dy": -3})]
         );
+        assert_eq!(
+            acts(
+                "scroll",
+                json!({"x": 5, "y": 6, "scroll_x": 0, "scroll_y": 2600})
+            ),
+            [
+                json!({"type": "scroll", "x": 5, "y": 6, "dx": 0, "dy": 20}),
+                json!({"type": "scroll", "x": 5, "y": 6, "dx": 0, "dy": 6})
+            ]
+        );
+        // One cut at the most says so.
+        let far = |px: i64| {
+            let to = json!({"x": 5, "y": 6, "scroll_x": 0, "scroll_y": px});
+            let call = one("scroll", to).unwrap();
+            let dy: i64 = call.actions.iter().filter_map(|a| a["dy"].as_i64()).sum();
+            (dy, call.note)
+        };
+        assert_eq!(far(10_000), (100, None));
+        assert_eq!(far(-30_000), (-100, Some(SCROLL_CUT_PX_NOTE)));
         assert!(
             acts(
                 "scroll",

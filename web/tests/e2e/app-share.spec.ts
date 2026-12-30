@@ -65,7 +65,7 @@ test("a person shares her session's join link, and who may use its target watche
     // bob may not use dev-ssh: refused, as for a session that doesn't exist.
     await bob.goto(link);
     await expect(bob.getByTestId('app-session-error')).toHaveAttribute('data-code', 'unknown_session', { timeout: 15_000 });
-    await expect(bob.getByTestId('app-session-error')).toHaveText('There is no such session to join.');
+    await expect(bob.getByTestId('app-session-error')).toHaveText('This session is no longer there: it ended, or Salsa restarted.');
     expect((await pageApi(bob, 'POST', '/launches', { join: id })).status).toBe(404);
     expect((await pageApi(bob, 'POST', `/live-sessions/${id}/share`)).status).toBe(404);
 

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import { en } from '../app/src/messages/en.ts';
-import { type ModuleFacts, moduleFacts, numberedKeys, splitApp, splitCatalogue, staticModules } from './catalogue-split.ts';
+import { type KeyCall, type ModuleFacts, moduleFacts, numberedKeys, positionalParams, splitApp, splitCatalogue, staticModules } from './catalogue-split.ts';
 import { catalogueAsTree } from './catalogue-tree.ts';
 
 const KEYS = ['a.x', 'a.y', 'kind.ssh', 'kind.rdp', 'error.not_found', 'error.other', 'b.only', 'c.shared', 'd.unnamed'];
@@ -56,6 +56,33 @@ test("a key is direct when the module names it only as a t() call's key", () => 
   assert.ok(f.keys.has('c.shared') && f.keys.has('error.other') && f.keys.has('d.unnamed') && f.keys.has('kind.rdp'));
 });
 
+test('a module that imports MessageKey holds keys as values: direct, unless read as text', () => {
+  const src = [
+    "import { type MessageKey, t, has } from './messages/index.ts';",
+    "const TABLE = [['x', 'a.x']] as const satisfies readonly (readonly [string, MessageKey])[];",
+    "const of = (k: string): MessageKey => (k === 'kind.ssh' ? 'a.y' : 'b.only');",
+    "has('error.other'); set('c.shared'); t(`kind.${k}`);",
+  ].join('\n');
+  const f = moduleFacts('/app/m.tsx', src, KEYS);
+  assert.ok(f.typed);
+  assert.deepEqual([...f.direct].sort(), ['a.x', 'a.y', 'b.only', 'c.shared']);
+  assert.equal(moduleFacts('/app/m.tsx', src.replace('type MessageKey, ', ''), KEYS).direct.size, 0);
+  // Whoever takes a held key gives its params by name, so its message is never one by position.
+  const lone: KeyCall = { keys: ['a.x'], whole: true, params: ['n'], plain: true };
+  assert.equal(positionalParams([lone], new Map([['a.x', 0]]), () => '{n}').size, 1);
+  assert.equal(positionalParams([lone, ...f.calls], new Map([['a.x', 0]]), () => '{n}').size, 0);
+  const ids = new Map([['a.x', 0], ['a.y', 12]]);
+  assert.equal(numberedKeys('/app/m.js', "const T = [['x', 'a.x']]; const f = (k) => (k ? 'a.y' : 'b.z');", ids, new Map(), true), "const T = [['x', 0]]; const f = (k) => (k ? 12 : 'b.z');");
+  for (const read of ["k === 'a.x'", "switch (k) { case 'a.x': }", "has('a.x')", "keys.includes('a.x')", "o['a.x']", "({ 'a.x': 1 })"]) {
+    assert.throws(() => numberedKeys('/app/m.js', read, ids, new Map(), true), /m\.js:1: the key a\.x/, read);
+  }
+});
+
+test("a template names the keys it can make: its head's, with its other texts", () => {
+  const keys = ['a.b.title', 'a.c.d.title', 'a.b.text', 'a.b'];
+  assert.deepEqual([...moduleFacts('/app/m.ts', 't(`a.${k}.title`);', keys).keys], ['a.b.title', 'a.c.d.title']);
+});
+
 test("the numbers: en.ts's first, each group's own next, then those of several groups; a key named any other way anywhere keeps its name", () => {
   const facts = new Map<string, ModuleFacts>([
     ['main', { imports: [], dynamic: ['p', 'q'], keys: new Set(['a.x', 'a.y']), direct: new Set(['a.x', 'a.y']) }],
@@ -73,6 +100,99 @@ test("the numbers: en.ts's first, each group's own next, then those of several g
   // shared is p's and q's (the group p+q); error.other is named by p's own and q's own, and is
   // p+q's words too, which both load.
   assert.deepEqual(Object.fromEntries(split.ranges), { '': [0, 1], p: [1, 2], 'p+q': [2, 4], q: [4, 5] });
+});
+
+test("the numbers follow the modules: a module's keys in its source's order, the modules by their names", () => {
+  const facts = new Map<string, ModuleFacts>([
+    ['main', { imports: ['z-first', 'a-later'], dynamic: [], keys: new Set(), direct: new Set() }],
+    ['z-first', { imports: [], dynamic: [], keys: new Set(['kind.rdp', 'a.y']), direct: new Set(['kind.rdp', 'a.y']) }],
+    ['a-later', { imports: [], dynamic: [], keys: new Set(['kind.ssh', 'a.y', 'a.x']), direct: new Set(['kind.ssh', 'a.y', 'a.x']) }],
+  ]);
+  // Not KEYS' order (a.x, a.y, kind.ssh, kind.rdp), nor the imports': a-later's three, then z-first's own.
+  assert.deepEqual(Object.fromEntries(splitCatalogue(facts, ['main'], () => false, KEYS).ids), { 'kind.ssh': 0, 'a.y': 1, 'a.x': 2, 'kind.rdp': 3 });
+});
+
+test("a module's t() calls: their keys, whether those are the whole key, and their params as written", () => {
+  const src = [
+    "t('a.x');",
+    "t(c ? 'a.x' : 'a.y', { name, 'target': row.target.name });",
+    "t(c ? 'a.x' : other, { name });",
+    "t('b.only', params);",
+    "t('b.only', { ...rest, name });",
+    "t('b.only', { name: label(), n: i++ });",
+    "t('b.only', { [k]: 1 }); t('b.only', { name, name: 2 }); t('b.only', {}, 3);",
+    "t(key, { name });",
+  ].join('\n');
+  assert.deepEqual(moduleFacts('/app/m.tsx', src, KEYS).calls, [
+    { keys: ['a.x'], whole: true, params: [], plain: true },
+    { keys: ['a.x', 'a.y'], whole: true, params: ['name', 'target'], plain: true },
+    { keys: ['a.x'], whole: false, params: ['name'], plain: true },
+    { keys: ['b.only'], whole: true, params: null, plain: false },
+    { keys: ['b.only'], whole: true, params: null, plain: false },
+    { keys: ['b.only'], whole: true, params: ['name', 'n'], plain: false },
+    { keys: ['b.only'], whole: true, params: null, plain: false },
+    { keys: ['b.only'], whole: true, params: null, plain: false },
+    { keys: ['b.only'], whole: true, params: null, plain: false },
+  ] satisfies KeyCall[]);
+});
+
+test("a numbered message takes its params by position when every call of it can give them so", () => {
+  const messages: Record<string, string | { one: string; other: string }> = {
+    'rm.done': 'Removed {name} from {target}.',
+    'rm.ask': 'Remove {name} from {target}?',
+    'jobs.count': { one: '{count} job of {name}', other: '{count} jobs of {name}' },
+    'var.given': 'Kept {name}.',
+    'extra.given': 'Lost {name}.',
+    'mixed.a': 'A {name}',
+    'mixed.b': 'B {other}',
+    'named.too': 'N {name}',
+    'moved.call': 'M {a} {b}',
+    'none.taken': 'Plain',
+    'twice.a': 'T {x}',
+  };
+  const ids = new Map(['rm.done', 'rm.ask', 'jobs.count', 'var.given', 'extra.given', 'mixed.a', 'mixed.b', 'moved.call', 'none.taken', 'twice.a'].map((k, i) => [k, i] as const));
+  // twice.b has twice.a's message, and its number.
+  ids.set('twice.b', ids.get('twice.a')!);
+  messages['twice.b'] = 'T {x}';
+  const call = (keys: string[], params: string[] | null, more: Partial<KeyCall> = {}): KeyCall => ({ keys, whole: true, params, plain: true, ...more });
+  const calls = [
+    // Two of three calls write the target first: that is rm.done's order, and rm.ask's, whose
+    // one call shares it with rm.done's.
+    call(['rm.done'], ['target', 'name']),
+    call(['rm.done'], ['name', 'target']),
+    call(['rm.done', 'rm.ask'], ['target', 'name']),
+    // A plural's count is first, wherever the call wrote it.
+    call(['jobs.count'], ['name', 'count']),
+    // Params in a variable; a param with no placeholder; one call for two messages of other
+    // placeholders; a key that isn't whole; a call with a key that keeps its name.
+    call(['var.given'], null),
+    call(['extra.given'], ['name', 'count']),
+    call(['mixed.a', 'mixed.b'], ['name']),
+    call(['twice.a'], ['x'], { whole: false }),
+    call(['twice.b'], ['x']),
+    call(['named.too', 'none.taken']),
+    // Its calls write two orders, and the one that would be moved calls a function.
+    call(['moved.call'], ['a', 'b']),
+    call(['moved.call'], ['a', 'b']),
+    call(['moved.call'], ['b', 'a'], { plain: false }),
+  ];
+  const positional = positionalParams(calls, ids, (k) => messages[k]!);
+  assert.deepEqual(Object.fromEntries(positional), { 0: ['target', 'name'], 1: ['target', 'name'], 2: ['count', 'name'] });
+  // Without the call that can't be moved, moved.call is one too, in its calls' order.
+  assert.deepEqual(positionalParams(calls.slice(0, -1), ids, (k) => messages[k]!).get(ids.get('moved.call')!), ['a', 'b']);
+  // A message that loses its place takes the others of its calls with it.
+  const chained = positionalParams([call(['rm.done', 'rm.ask'], ['name', 'target']), call(['rm.ask'], null)], ids, (k) => messages[k]!);
+  assert.equal(chained.size, 0);
+});
+
+test("numberedKeys gives a positional message's params by position, the inner calls' too, and refuses a call that can't", () => {
+  const ids = new Map([['a.x', 0], ['a.y', 1], ['b.only', 2], ['kind.ssh', 3]]);
+  const positional = new Map([[0, ['target', 'name']], [1, ['target', 'name']], [2, ['count']]]);
+  const code = "t(c ? 'a.x' : 'a.y', { name: t('b.only', { count: n }), target });\nt('kind.ssh', { name });\nt('b.only', { 'count': rows.length });";
+  assert.equal(numberedKeys('/app/m.js', code, ids, positional), 't(c ? 0 : 1, [target, t(2, n)]);\nt(3, { name });\nt(2, rows.length);');
+  for (const bad of ["t('a.x', params);", "t('a.x', { name });", "t(c ? 'a.x' : 'kind.ssh', { name, target });", "t(c ? 'a.x' : k, { name, target });", "t('a.x');"]) {
+    assert.throws(() => numberedKeys('/app/m.js', `f();\n${bad}`, ids, positional), /m\.js:2: this t\(\) call's message takes its params by position/, bad);
+  }
 });
 
 test('numberedKeys writes the keys of t() calls as numbers, and refuses a numbered key anywhere else', () => {
@@ -175,6 +295,15 @@ test("the app's split: the entry keeps under a fifth of the keys, and every modu
       return n >= first && n < after;
     };
     assert.ok(inRange('') || inRange(rangeOf(k)), `${k}'s number ${n} is neither en.ts's nor its words'`);
+  }
+  // Most messages with params take them by position, each with every placeholder it has.
+  const positional = positionalParams(shared.calls, shared.ids, (k) => en[k as keyof typeof en]);
+  const withParams = [...byNumber].filter(([, m]) => /\{[a-z][a-z0-9_]*\}/.test(m));
+  assert.ok(positional.size > withParams.length * 0.8, `${positional.size} of ${withParams.length} numbered messages with params take them by position`);
+  for (const [n, order] of positional) {
+    const names = [...new Set([...byNumber.get(n)!.matchAll(/\{([a-z][a-z0-9_]*)\}/g)].map((m) => m[1]))].sort();
+    assert.deepEqual([...order].sort(), names, `number ${n}'s order`);
+    if (byNumber.get(n)!.startsWith('{"one":')) assert.equal(order[0], 'count', `number ${n} is a plural`);
   }
 });
 

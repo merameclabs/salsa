@@ -716,6 +716,12 @@ fn an_unsupported_hosts_open_says_why() {
         open_failed_message(unreachable, &waiting).as_deref(),
         Some("waiting")
     );
+    // A computer whose Salsa client isn't connected: `offline`.
+    let offline = salsa_ipc::unreachable(salsa_ipc::UNREACHABLE_OFFLINE, "pc-1's client");
+    assert_eq!(
+        open_failed_message(unreachable, &offline).as_deref(),
+        Some("offline")
+    );
     assert_eq!(open_failed_message(unreachable, &legacy_lean()), None);
     assert_eq!(
         open_failed_message(unreachable, "10.0.0.1:5900: refused"),

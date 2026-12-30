@@ -2,9 +2,9 @@
 the gate's checks of settling and staleness. It speaks as gate 30's fake desktop does (security
 None, Raw rectangles, RGBX), and adds DesktopSize.
 
-    python3 -I scenes.py PORT_FILE LOG_FILE CONTROL_FIFO [--size WxH]
+    python3 -I scenes.py PORT_FILE LOG_FILE CONTROL_FIFO [--size WxH] [--port N]
 
-It listens on 127.0.0.1 on a free port, writes the port to PORT_FILE once it listens (and the FIFO
+It listens on 127.0.0.1 on a free port (or on N: a desktop that comes back where it was), writes the port to PORT_FILE once it listens (and the FIFO
 exists), and serves any number of connections, each on a thread, until it is killed.
 
 **The picture** (`--size`, 1024x768 by default): background BG; four 64 x 64 trigger squares on
@@ -24,6 +24,8 @@ Control-started animations: video (VIDEO changes every 33 ms) and caret (CARET t
 **Control** (CONTROL_FIFO, one JSON object a line):
 - {"start": "video" | "caret"} and {"stop": "video" | "caret"};
 - {"draw": [x, y, w, h, r, g, b]}: a rectangle filled at once (an unsolicited change);
+- {"reload": [x, y, w, h, r, g, b]}: the same rectangle, but only once F5 is pressed: what a page
+  has that it shows when it is loaded again;
 - {"resize": [w, h]}: the desktop becomes w x h (BG and the triggers), sent as DesktopSize to
   every connection that asked for it, then whole;
 - {"reset": true}: every scene and animation stops, and the picture is drawn as at the start.
@@ -70,6 +72,7 @@ HISTORY = 512  # changes kept for incremental updates; a connection further behi
 # 32 bpp, depth 24, little-endian, true colour, maxima 255, shifts R 0, G 8, B 16: RGBX bytes.
 PIXEL_FORMAT = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 0, 8, 16)
 DESKTOP_SIZE = -223
+F5 = 0xFFC2
 
 
 def trigger_rect(name, height):
@@ -112,6 +115,7 @@ class Desktop:
         self.width, self.height = width, height
         self.rows = []
         self.resized = 0  # bumped by each resize
+        self.reload = None  # what the next F5 draws
         self._paint_start()
 
     # -- the picture --------------------------------------------------------------------------
@@ -272,6 +276,8 @@ class Desktop:
         elif "draw" in cmd:
             x, y, w, h, r, g, b = cmd["draw"]
             self.paint("draw", [((x, y, w, h), (r, g, b))])
+        elif "reload" in cmd:
+            self.reload = cmd["reload"]
         elif "resize" in cmd:
             w, h = cmd["resize"]
             with self.timer_cv:
@@ -296,6 +302,13 @@ class Desktop:
                 mono = time.monotonic()
                 self.changed.notify_all()
             self.log(mono=mono, type="change", what="reset", rects=[[0, 0, self.width, self.height]], final=False)
+
+    def key(self, keysym, down):
+        self.log(type="key", keysym=keysym, down=down)
+        fresh = self.reload if down and keysym == F5 else None
+        if fresh:
+            self.reload = None
+            self.control({"draw": fresh})
 
     def control_loop(self, path):
         while True:
@@ -437,7 +450,7 @@ class Client(threading.Thread):
                             self.conn.sendall(struct.pack(">BxH", 0, len(rects)) + b"".join(rects))
                 elif kind == 4:
                     down, keysym = struct.unpack(">B2xI", recv_exact(self.conn, 7))
-                    d.log(type="key", keysym=keysym, down=bool(down))
+                    d.key(keysym, bool(down))
                 elif kind == 5:
                     buttons, x, y = struct.unpack(">BHH", recv_exact(self.conn, 5))
                     d.log(type="pointer", x=x, y=y, buttons=buttons)
@@ -471,8 +484,13 @@ def main():
         i = args.index("--size")
         size = args[i + 1]
         del args[i:i + 2]
+    port = 0
+    if "--port" in args:
+        i = args.index("--port")
+        port = int(args[i + 1])
+        del args[i:i + 2]
     if len(args) != 3:
-        sys.exit("usage: scenes.py PORT_FILE LOG_FILE CONTROL_FIFO [--size WxH]")
+        sys.exit("usage: scenes.py PORT_FILE LOG_FILE CONTROL_FIFO [--size WxH] [--port N]")
     width, height = (int(v) for v in size.split("x"))
     log = open(args[1], "a", encoding="utf-8")
     fifo = args[2]
@@ -483,7 +501,7 @@ def main():
     threading.Thread(target=desk.control_loop, args=(fifo,), daemon=True).start()
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", 0))
+    srv.bind(("127.0.0.1", port))
     srv.listen(16)
     with open(args[0] + ".tmp", "w") as f:
         f.write(f"{srv.getsockname()[1]}\n")

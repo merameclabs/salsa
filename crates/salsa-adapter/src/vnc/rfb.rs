@@ -116,7 +116,17 @@ pub mod encoding {
     /// asks for it, so that TigerVNC's counts are 0xFFFF and the marker is read as one. It draws
     /// nothing.
     pub const LAST_RECT: i32 = -224;
+    /// ServerIdentity (LibVNCServer's `0xFFFE0003`): a server built on LibVNCServer, x11vnc
+    /// among them, names itself in a rect whose width is the text's length in bytes and whose
+    /// height is 0. It draws nothing. Every session asks for it: how such a server takes a
+    /// shifted Tab ([`super::super::keyboard`]).
+    pub const SERVER_IDENTITY: i32 = 0xFFFE_0003_u32 as i32;
 }
+
+/// The longest ServerIdentity taken, in bytes. LibVNCServer's own are under 100.
+pub const MAX_IDENTITY: u16 = 1024;
+/// What LibVNCServer's ServerIdentity holds, whatever program is built on it.
+pub const LIBVNCSERVER: &[u8] = b"LibVNCServer";
 
 /// 32 bpp, depth 24, little-endian, true colour, maxima 255, shifts 0, 8 and 16: every pixel
 /// arrives as R, G, B, X.
@@ -138,28 +148,30 @@ pub fn set_encodings(agent: bool) -> &'static [u8] {
     }
 }
 
-/// ZRLE (lossless: an agent's too), CopyRect, Raw, Cursor, DesktopSize and the Extended
-/// Clipboard. ZRLE comes first, so a server that has it uses it; Raw stays for one that doesn't.
-pub const SET_ENCODINGS: [u8; 28] = [
-    2, 0, 0, 6, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x11, 0xff, 0xff, 0xff,
-    0x21, 0xc0, 0xa1, 0xe5, 0xce,
+/// ZRLE (lossless: an agent's too), CopyRect, Raw, Cursor, DesktopSize, the Extended Clipboard and
+/// ServerIdentity. ZRLE comes first, so a server that has it uses it; Raw stays for one that doesn't.
+pub const SET_ENCODINGS: [u8; 32] = [
+    2, 0, 0, 7, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x11, 0xff, 0xff, 0xff,
+    0x21, 0xc0, 0xa1, 0xe5, 0xce, 0xff, 0xfe, 0x00, 0x03,
 ];
 /// A person's: Tight, which a server that has it then uses (TigerVNC's and x11vnc's choice for
 /// their own viewers), then [`SET_ENCODINGS`] with ExtendedDesktopSize before DesktopSize, so that
 /// a server that has both uses the extended one, then QEMU's Extended Key Event and LED state,
-/// then Fence and ContinuousUpdates (TigerVNC's and TurboVNC's), then LastRect.
-pub const PERSON_ENCODINGS: [u8; 56] = [
-    2, 0, 0, 13, 0, 0, 0, 7, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x11, 0xff,
-    0xff, 0xfe, 0xcc, 0xff, 0xff, 0xff, 0x21, 0xc0, 0xa1, 0xe5, 0xce, 0xff, 0xff, 0xfe, 0xfe, 0xff,
-    0xff, 0xfe, 0xfb, 0xff, 0xff, 0xfe, 0xc8, 0xff, 0xff, 0xfe, 0xc7, 0xff, 0xff, 0xff, 0x20,
-];
-/// A person's while the edge asks for Tight's JPEG: [`PERSON_ENCODINGS`], then
-/// [`encoding::JPEG_QUALITY`].
-pub const PERSON_JPEG_ENCODINGS: [u8; 60] = [
+/// then Fence and ContinuousUpdates (TigerVNC's and TurboVNC's), then LastRect, then
+/// ServerIdentity.
+pub const PERSON_ENCODINGS: [u8; 60] = [
     2, 0, 0, 14, 0, 0, 0, 7, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x11, 0xff,
     0xff, 0xfe, 0xcc, 0xff, 0xff, 0xff, 0x21, 0xc0, 0xa1, 0xe5, 0xce, 0xff, 0xff, 0xfe, 0xfe, 0xff,
     0xff, 0xfe, 0xfb, 0xff, 0xff, 0xfe, 0xc8, 0xff, 0xff, 0xfe, 0xc7, 0xff, 0xff, 0xff, 0x20, 0xff,
-    0xff, 0xff, 0xe8,
+    0xfe, 0x00, 0x03,
+];
+/// A person's while the edge asks for Tight's JPEG: [`PERSON_ENCODINGS`], then
+/// [`encoding::JPEG_QUALITY`].
+pub const PERSON_JPEG_ENCODINGS: [u8; 64] = [
+    2, 0, 0, 15, 0, 0, 0, 7, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x11, 0xff,
+    0xff, 0xfe, 0xcc, 0xff, 0xff, 0xff, 0x21, 0xc0, 0xa1, 0xe5, 0xce, 0xff, 0xff, 0xfe, 0xfe, 0xff,
+    0xff, 0xfe, 0xfb, 0xff, 0xff, 0xfe, 0xc8, 0xff, 0xff, 0xfe, 0xc7, 0xff, 0xff, 0xff, 0x20, 0xff,
+    0xfe, 0x00, 0x03, 0xff, 0xff, 0xff, 0xe8,
 ];
 
 /// What the handshake learned.

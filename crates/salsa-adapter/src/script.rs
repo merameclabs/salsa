@@ -311,11 +311,13 @@ finish $?
         }
     };
     // The intermediate sh records its pid (the job's process group), then becomes the shell.
-    // The command's stderr is `out`; the wrapper's own is /dev/null meanwhile, so bash's report
-    // of a command a signal ended ("Terminated …") stays out of the output.
+    // The command's stderr is `out`; the wrapper's own is /dev/null meanwhile, so its report
+    // of a command a signal ended ("Terminated …") stays out of the output. The command takes `out`
+    // as its stderr itself: dash makes a command's redirections its own until the command ends,
+    // so with a `2>&1` here its report went to `out`.
     let _ = write!(
         s,
-        r#"{{ setsid /bin/sh -c 'echo $$ >"$1/pid"; shift; exec "$@"' salsa-job "$D" {via}{shell} -c {cmd} <{stdin} 2>&1; }} 2>/dev/null
+        r#"{{ setsid /bin/sh -c 'exec 2>&1; echo $$ >"$1/pid"; shift; exec "$@"' salsa-job "$D" {via}{shell} -c {cmd} <{stdin}; }} 2>/dev/null
 finish $?
 "#,
         shell = shell(run),
@@ -633,6 +635,14 @@ echo salsa:killed >&2
 /// Removes the spool directories of jobs whose `exit` is older than `ttl_s` seconds, and of lost
 /// jobs (no `exit`, no wrapper) that started more than `ttl_s` ago. A standalone script, for
 /// tests; [`launch`] runs the same in the background.
+///
+/// Every job's start looks at every job the target keeps, a day's by default, so what it does for
+/// one that stays is the shell's own (`read`, `[`) and starts no process: with a `cat` for each,
+/// a few thousand kept jobs made each command take seconds of the target's CPU, and commands
+/// that came faster than that piled up. For the same reason it looks once a minute at most (or
+/// once a `ttl_s`, when that is shorter), whatever the commands' pace: `cleaned` in the spool says
+/// when it last began. Two may still overlap (commands started in the same second, or a look
+/// longer than a minute), which harms nothing: each only removes old jobs.
 pub fn cleanup(ttl_s: u64) -> String {
     let mut s = prelude("j-000000000000000000000000");
     s.push_str(&cleanup_body(ttl_s));
@@ -643,16 +653,20 @@ fn cleanup_body(ttl_s: u64) -> String {
     let id_glob = format!("j-{}", "[0-9a-f]".repeat(24));
     format!(
         r#"now=$(date +%s)
+c=; read -r c 2>/dev/null <"$HOME/{SPOOL}/cleaned"
+case $c in ''|*[!0-9]*) c=0 ;; esac
+[ "$c" -gt "$now" ] || [ $((now - c)) -ge {every} ] || exit 0
+echo "$now" >"$HOME/{SPOOL}/cleaned"
 for d in "$HOME/{SPOOL}"/j-*; do
   [ -d "$d" ] || continue
   id=${{d##*/}}
   case $id in {id_glob}) ;; *) continue ;; esac
   if [ -e "$d/exit" ]; then
-    e=$(cat "$d/ended" 2>/dev/null) || continue
+    e=; read -r e 2>/dev/null <"$d/ended"
     case $e in ''|*[!0-9]*) continue ;; esac
     [ $((now - e)) -gt {ttl_s} ] || continue
   else
-    b=$(cat "$d/started" 2>/dev/null) || continue
+    b=; read -r b 2>/dev/null <"$d/started"
     case $b in ''|*[!0-9]*) continue ;; esac
     [ $((now - b)) -gt {ttl_s} ] || continue
     alive "$d" "$id" && continue
@@ -660,7 +674,8 @@ for d in "$HOME/{SPOOL}"/j-*; do
   fi
   rm -rf "$d"
 done
-"#
+"#,
+        every = ttl_s.min(60),
     )
 }
 

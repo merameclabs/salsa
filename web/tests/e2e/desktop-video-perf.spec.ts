@@ -131,7 +131,8 @@ test('V first frame, key-to-present against rects, and text legibility @video-pe
     await presentsQuiet(page);
     const db = await psnrAgainstXwd(page, big.vnc);
     expect(db, screen.name).toBeGreaterThan(0);
-    screens[screen.name] = Math.round(db * 10) / 10;
+    // The same picture pixel for pixel is Infinity, which JSON has no number for: 100 says it.
+    screens[screen.name] = Math.round(Math.min(db, 100) * 10) / 10;
     xterm.kill('SIGTERM');
     await new Promise((r) => xterm.once('exit', r));
   }

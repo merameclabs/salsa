@@ -62,7 +62,8 @@ export const ENTRIES = {
   ],
   elements: [
     ['index.ts', 'salsa-elements.js', { exports: true, external: ['@salsa/client'] }],
-    ['lists.ts', 'salsa-lists.js', { exports: true }],
+    // Of the client, it uses only `shown`, which is in it: it stays without the sessions.
+    ['lists.ts', 'salsa-lists.js', { exports: true, alias: { '@salsa/client': path.join(web, 'packages', 'client', 'src', 'shown.ts') } }],
   ],
   api: [['index.ts', 'salsa-api.js', { exports: true }]],
   sdk: [['index.ts', 'salsa-sdk.js', { exports: true, external: ['@salsa/api', /^node:/] }]],
@@ -97,16 +98,18 @@ const ghosttyExample = {
 };
 
 /** One ES module of the package `which`: `entry` (under src/) as `file`, self-contained but for
- * `external` (bare names left as they are), written into `outDir` (the package's dist/). With
+ * `external` (bare names left as they are) and `alias` (bare names taken from another module),
+ * written into `outDir` (the package's dist/). With
  * `write: false` nothing is written, and Vite's answer (the bundle, with each module's rendered
  * code) is returned. */
-export async function bundle(which, entry, file, { external = [], exports = false } = {}, { write = true, outDir } = {}) {
+export async function bundle(which, entry, file, { external = [], exports = false, alias = {} } = {}, { write = true, outDir } = {}) {
   const root = path.join(web, 'packages', which);
   return await build({
     configFile: false,
     root,
     logLevel: write ? 'warn' : 'silent',
     publicDir: false,
+    resolve: { alias },
     plugins: [glueDefaultUrl, ghosttyExample, ghosttyWithoutEmbeddedWasm(), constTablesInlined(), ...(which === 'elements' ? [shadowStylesMinified()] : [])],
     worker: { format: 'es' },
     build: {

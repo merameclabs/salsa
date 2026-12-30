@@ -51,9 +51,9 @@ pin=$(grep -o 'self-signed certificate sha256=[0-9a-f]*' "$SALSA_STATE/stderr" |
 "$SALSA_BIN" target code box --state-dir "$SALSA_STATE" >"$W/code.txt"
 code=$(head -n 1 "$W/code.txt")
 [[ $code =~ ^[0-9A-Z]{4}(-[0-9A-Z]{4}){4}$ ]] || fail "salsa target code printed $(head -c 200 "$W/code.txt")"
-# The command it prints carries the code and the pin the server's log names.
-grep -qF "salsa-client enrol URL $code --pin $pin" "$W/code.txt" ||
-  fail "salsa target code's command isn't the code with the server's pin: $(head -c 600 "$W/code.txt")"
+# The command it prints is whole: the server's own address, the code and the pin its log names.
+grep -qxF "  ./salsa-client enrol $SALSA_URL $code --pin $pin" "$W/code.txt" ||
+  fail "salsa target code's command isn't the server's address, the code and its pin: $(head -c 600 "$W/code.txt")"
 
 # The download is the build's own client.
 curl -sfk -o "$W/salsa-client" "$SALSA_URL/download/salsa-client-linux-$arch" ||

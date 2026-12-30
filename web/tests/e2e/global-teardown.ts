@@ -30,6 +30,8 @@ export default async function globalTeardown(): Promise<void> {
   await stop(Number(process.env['SALSA_E2E_EMBED_PID']));
   await stop(Number(process.env['SALSA_E2E_EMBED_REACT_PID']));
   await stop(Number(process.env['SALSA_E2E_EMBED_IFRAME_PID']));
+  await stop(Number(process.env['SALSA_E2E_EMBED_MINIMAL_PID']));
+  await stop(Number(process.env['SALSA_E2E_EMBED_TAKE_OVER_PID']));
   // A cluster (tools/harness/cluster) gives each node 10 s to stop before it kills it: a SIGKILL
   // of the cluster before then would leave its nodes running.
   const grace = process.env['SALSA_E2E_NODE_DIRS'] ? 15_000 : 3_000;

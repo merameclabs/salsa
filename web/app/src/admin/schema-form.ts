@@ -460,6 +460,12 @@ export function pathOf(pointer: string): string {
     .join('.');
 }
 
+/** An error's words shown beside the label of the field they are about: without the field's
+ * `pointer` in front, which the server gives a caller of the API. */
+export function withoutPointer(detail: string, pointer: string): string {
+  return pointer !== '' && detail.startsWith(`${pointer} `) ? detail.slice(pointer.length + 1) : detail;
+}
+
 /** A pointer as its fields' ids show it: without its leading `/`, `/` as `.`. */
 export function idPath(pointer: string): string {
   return pointer.slice(1).replaceAll('/', '.');

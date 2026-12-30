@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The scripted model: Anthropic's Messages API, as far as Claude
-Code uses it, with a script in place of a model, so that real Claude Code drives Salsa's MCP tools
-with no login and no quota.
+Code uses it, and OpenAI's Responses API, as far as Codex does, with a script in place of a model, so that
+the real programs drive Salsa's MCP tools with no login and no quota.
 
     python3 -I model.py --port-file F --log L --script NAME [--cues DIR]
 
@@ -9,6 +9,8 @@ It listens on 127.0.0.1 and writes its port to F.
 - `POST /v1/messages` (any query string): streaming SSE (message_start, content_block_start,
   input_json_delta or text_delta, content_block_stop, message_delta, message_stop) when the
   request's `stream` is true, else one JSON message.
+- `POST /v1/responses`: streaming SSE (response.created, response.output_item.done, response.completed). Codex
+  keeps MCP tools behind its tool_search, so its request doesn't name them: one with any tool advances the script.
 - `POST /v1/messages/count_tokens`: `{"input_tokens": 1}`. Anything else: 404.
 
 **The script.** A request whose `tools` include `mcp__salsa__session_open` advances it. A script
@@ -74,6 +76,29 @@ def blocks_of(content):
             out.append({"type": "text", "text": b.get("text", "")})
         else:
             out.append({"type": b.get("type")})
+    return out
+
+
+def responses_blocks(output):
+    """A function call's output as blocks_of has a tool result's: text, or a list of texts and pictures."""
+    if isinstance(output, str):
+        return [{"type": "text", "text": output}]
+    out = []
+    for b in output or []:
+        head, _, data = str(b.get("image_url") or "").partition(";base64,")
+        out.append({"type": "image", "source": {"type": "base64", "media_type": head.removeprefix("data:"), "data": data}}
+                   if b.get("type") == "input_image" else {"type": "text", "text": b.get("text", "")})
+    return blocks_of(out)
+
+
+def responses_results(items):
+    """The results at a Responses request's end: the last turn's."""
+    out = []
+    for i in reversed(items):
+        if i.get("type") == "function_call_output":
+            out.insert(0, {"tool_use_id": i.get("call_id"), "is_error": None, "blocks": responses_blocks(i.get("output"))})
+        elif out:
+            break
     return out
 
 
@@ -308,7 +333,9 @@ class Model:
                 if b.get("type") == "tool_result":
                     results.append({"tool_use_id": b.get("tool_use_id"), "is_error": bool(b.get("is_error")),
                                     "blocks": blocks_of(b.get("content"))})
-        if PREFIX + "session_open" not in tools:
+        if "input" in body:  # the Responses API, whose requests don't name the MCP tools
+            results = responses_results(body["input"] if isinstance(body["input"], list) else [])
+        if not tools if "input" in body else PREFIX + "session_open" not in tools:
             return None, None, results, False, "ok"
         with self.lock:
             k = tuple(r["tool_use_id"] for r in results)
@@ -361,6 +388,19 @@ def stream(model_name, calls, text):
     return b"".join(out)
 
 
+def responses(calls, text):
+    """The Responses API's stream of one turn."""
+    server, _, _ = PREFIX.rpartition("__")
+    items = ([{"type": "function_call", "id": f"fc_{i}", "call_id": i, "namespace": server, "name": n.removeprefix(PREFIX),
+               "arguments": json.dumps(inp)} for i, n, inp in calls]
+             if calls else [{"type": "message", "role": "assistant", "id": "msg_s8", "content": [{"type": "output_text", "text": text}]}])
+    usage = {"input_tokens": 1, "input_tokens_details": None, "output_tokens": 1, "output_tokens_details": None, "total_tokens": 2}
+    events = [{"type": "response.created", "response": {"id": "resp_s8"}},
+              *({"type": "response.output_item.done", "output_index": n, "item": item} for n, item in enumerate(items)),
+              {"type": "response.completed", "response": {"id": "resp_s8", "usage": usage}}]
+    return b"".join(sse(e["type"], e) for e in events)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--port-file", required=True)
@@ -392,7 +432,7 @@ def main():
             path = self.path.split("?", 1)[0]
             if path == "/v1/messages/count_tokens":
                 return self.reply(200, "application/json", b'{"input_tokens": 1}')
-            if path != "/v1/messages":
+            if path not in ("/v1/messages", "/v1/responses"):
                 return self.do_GET()
             try:
                 body = json.loads(raw or b"{}")
@@ -408,7 +448,9 @@ def main():
             with model.lock:
                 model.log.write(json.dumps(entry) + "\n")
             name = body.get("model") or "s8-scripted"
-            if body.get("stream"):
+            if path == "/v1/responses":
+                self.reply(200, "text/event-stream", responses(calls, text))
+            elif body.get("stream"):
                 self.reply(200, "text/event-stream", stream(name, calls, text))
             else:
                 self.reply(200, "application/json", json.dumps(message(name, calls, text)).encode())

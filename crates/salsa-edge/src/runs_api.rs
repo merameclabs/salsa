@@ -1,6 +1,6 @@
 //! A person's agent runs (Agents in the app), under `/api/v1/runs`, with the `session` scheme a browser's
 //! sign-in calls them by (and `--dev`'s browser): `run_list`, `run_create`, `run_events`,
-//! `run_stop`, `run_decide`, `run_message`, `run_wake` and `run_done`; and `provider_list` under
+//! `run_stop`, `run_decide`, `run_ask_again`, `run_message`, `run_wake` and `run_done`; and `provider_list` under
 //! `/api/v1/providers`.
 //!
 //! - **An embedder's backend** (the embed kit) calls the same operations with DPoP, as its service
@@ -11,6 +11,8 @@
 //!   at once with the newer ones, or waits up to `wait_ms` for one, so a client follows a run as a
 //!   stream of long polls. An embedder's backend does the same with no part of Salsa's UI.
 //! - **A held action** is decided in place (`run_decide`): the run's person is its approver.
+//!   One that nobody confirmed in time keeps its run put (`Run.lapsed`): its approval is expired
+//!   for good, and its person asks again (`run_ask_again`), under a new approval, or declines it.
 //! - **A message** (`run_message`) joins the model's conversation at its
 //!   next turn, as the person's words; a run that asked something goes on with it, and a run
 //!   that waits for a change (`sleeping`) wakes for it.
@@ -34,7 +36,8 @@ use crate::app_api::{
     body_error, no_query, percent_decode, query_error, query_params, unknown_members,
 };
 use crate::runs::{self, Spec};
-use salsa_control::runs::{Listed, Which};
+use salsa_control::runs::{Keyed, Listed, StartKey, Which};
+use sha2::{Digest, Sha256};
 
 /// The most bytes of `run_create`'s, `run_decide`'s and `run_message`'s bodies.
 pub const MAX_BODY: usize = 16 * 1024;
@@ -52,6 +55,9 @@ pub(crate) enum RunOp {
     Stop(String),
     /// The run's id and the approval's, as sent.
     Decide(String, String),
+    /// The same two: what the held call does, whole, for who decides it.
+    Confirmation(String, String),
+    AskAgain(String),
     Message(String),
     Wake(String),
     Done(String),
@@ -73,9 +79,13 @@ impl RunOp {
         match (method, segments.as_slice()) {
             (&Method::GET, [id, "events"]) => Some(Self::Events((*id).to_owned())),
             (&Method::POST, [id, "stop"]) => Some(Self::Stop((*id).to_owned())),
+            (&Method::POST, [id, "ask-again"]) => Some(Self::AskAgain((*id).to_owned())),
             (&Method::POST, [id, "messages"]) => Some(Self::Message((*id).to_owned())),
             (&Method::POST, [id, "wake"]) => Some(Self::Wake((*id).to_owned())),
             (&Method::POST, [id, "done"]) => Some(Self::Done((*id).to_owned())),
+            (&Method::GET, [id, "confirmations", approval]) => {
+                Some(Self::Confirmation((*id).to_owned(), (*approval).to_owned()))
+            }
             (&Method::POST, [id, "confirmations", approval]) => {
                 Some(Self::Decide((*id).to_owned(), (*approval).to_owned()))
             }
@@ -91,6 +101,8 @@ impl RunOp {
             Self::Events(_) => "run_events",
             Self::Stop(_) => "run_stop",
             Self::Decide(..) => "run_decide",
+            Self::Confirmation(..) => "run_confirmation",
+            Self::AskAgain(_) => "run_ask_again",
             Self::Message(_) => "run_message",
             Self::Wake(_) => "run_wake",
             Self::Done(_) => "run_done",
@@ -127,10 +139,21 @@ pub(crate) async fn serve(
         RunOp::List => list_op(state, &owner, uri).await?,
         RunOp::Create => {
             no_query(uri, "run_create")?;
-            let run = create(state, &principal, &owner, headers, body).await?;
-            return Ok((StatusCode::CREATED, axum::Json(run)).into_response());
+            let (run, new) = create(state, &principal, &owner, headers, body).await?;
+            let status = if new {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            };
+            return Ok((status, axum::Json(run)).into_response());
         }
-        RunOp::Events(raw) => events(state, &owner, raw, uri).await?,
+        RunOp::Events(raw) => {
+            let mut read = events(state, &owner, raw, uri).await?;
+            if let Some(events) = read["events"].as_array_mut() {
+                name_deciders(state, &owner, events).await?;
+            }
+            read
+        }
         RunOp::Stop(raw) => {
             no_query(uri, "run_stop")?;
             let run = match find(state, &owner, raw).await? {
@@ -161,9 +184,24 @@ pub(crate) async fn serve(
             no_query(uri, "run_decide")?;
             decide(state, &principal, &owner, raw, approval, headers, body).await?
         }
+        RunOp::Confirmation(raw, approval) => {
+            no_query(uri, "run_confirmation")?;
+            let held = theirs_to_decide(state, &principal, &owner, raw, approval).await?;
+            json!({"approval": held.id, "status": held.status.as_str(), "text": crate::visible::visible(&held.whole()),
+                   "expires_at": held.expires_at()})
+        }
         RunOp::Message(raw) => {
             no_query(uri, "run_message")?;
             message(state, &owner, raw, headers, body).await?
+        }
+        RunOp::AskAgain(raw) => {
+            no_query(uri, "run_ask_again")?;
+            let none = |id: &str| format!("run {id} has no action that nobody confirmed in time");
+            let run = here(state, &owner, raw, none).await?;
+            if !run.answer_lapse(state, &owner, runs::LapseAnswer::AskAgain) {
+                return Err(ApiError::new(Code::Stale, none(&run.id)));
+            }
+            run.json()
         }
         RunOp::Wake(raw) => {
             no_query(uri, "run_wake")?;
@@ -238,6 +276,37 @@ async fn find(state: &AppState, owner: &str, raw: &str) -> Result<Found, ApiErro
     }
 }
 
+/// Every event kept of the run `id` of `principal`'s, oldest first; `None` when it is no run of
+/// theirs.
+pub(crate) async fn all_events(
+    state: &AppState,
+    principal: &Principal,
+    id: &str,
+) -> Result<Option<Vec<Value>>, ApiError> {
+    let owner = owner(principal)?;
+    let kept = match find(state, &owner, id).await {
+        Ok(Found::Here(run)) => {
+            return Ok(Some(
+                run.events_after(None, std::time::Duration::ZERO).await.0,
+            ));
+        }
+        Ok(Found::Kept(kept)) => kept.id,
+        Err(e) if e.code == Code::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let read = state
+        .db
+        .run(move |s| s.run_events_after(&kept, None, runs::KEEP_EVENTS))
+        .await
+        .map_err(ApiError::store_failed)?;
+    Ok(read.map(|(_, events, _)| {
+        events
+            .iter()
+            .filter_map(|(_, e)| serde_json::from_str(e).ok())
+            .collect()
+    }))
+}
+
 /// The run `raw` names, held here, for a command that only a run going takes: `ended`'s refusal
 /// for one that has ended, and [`unreached`] for one another node drives.
 async fn here(
@@ -268,12 +337,27 @@ fn unreached(kept: &Listed) -> ApiError {
 
 /// A kept run's RUN: its card; or, for a row written before cards were, made from its events.
 async fn card_of(state: &AppState, kept: &Listed) -> Result<Value, ApiError> {
-    if let Some(card) = kept
+    if let Some(mut card) = kept
         .card
         .as_deref()
-        .and_then(|c| serde_json::from_str(c).ok())
+        .and_then(|c| serde_json::from_str::<serde_json::Map<String, Value>>(c).ok())
     {
-        return Ok(card);
+        // A card kept before Salsa said which step failed, or how often the last was the same.
+        card.entry("failed_step").or_insert(Value::Null);
+        // Or that a run stays put on an action nobody confirmed.
+        card.entry("lapsed").or_insert(Value::Null);
+        // Or whether nobody had confirmed it: one kept then ran, and failed.
+        if let Some(Value::Object(step)) = card.get_mut("failed_step") {
+            step.entry("unanswered").or_insert(Value::Bool(false));
+        }
+        if let Some(Value::Object(step)) = card.get_mut("step") {
+            step.entry("again").or_insert(Value::Null);
+        }
+        // Or whether its person put it right.
+        if let Some(Value::Object(skill)) = card.get_mut("skill") {
+            skill.entry("corrected").or_insert(Value::Bool(false));
+        }
+        return Ok(Value::Object(card));
     }
     let id = kept.id.clone();
     let whole = state
@@ -286,8 +370,8 @@ async fn card_of(state: &AppState, kept: &Listed) -> Result<Value, ApiError> {
         .ok_or_else(|| not_found(&kept.id))
 }
 
-/// A person's runs, newest first, a page at a time: those `which` names, after the
-/// run `after` (a cursor's key), at most `limit`; and the key after the page's last, when more
+/// A person's runs, newest first (the ended ones alone the last to end first), a page at a time:
+/// those `which` names, after the run `after` (a cursor's key), at most `limit`; and the key after the page's last, when more
 /// come after it. Read from the store, each as the node that holds it says it now when that is
 /// this one, else as its card.
 pub(crate) async fn page_of(
@@ -308,7 +392,8 @@ pub(crate) async fn page_of(
     let next = page
         .last()
         .filter(|_| more)
-        .map(|l| format!("{}.{}", l.created_at, l.order));
+        .map(|l| l.key(which))
+        .map(|(at, order)| format!("{at}.{order}"));
     let mut items = Vec::with_capacity(page.len());
     for kept in &page {
         items.push(match state.runs.get(owner, &kept.id) {
@@ -319,15 +404,19 @@ pub(crate) async fn page_of(
     Ok((items, next))
 }
 
-/// A cursor's key, as [`page_of`] made it: `(created_at, order)`.
+/// A cursor's key, as [`page_of`] made it: a run's `Listed::key`.
 pub(crate) fn key_of(key: &str) -> Option<(i64, i64)> {
     let (at, order) = key.split_once('.')?;
     Some((at.parse().ok()?, order.parse().ok()?))
 }
 
-/// What a `run_list` cursor belongs to: its `ended`.
+/// What a `run_list` cursor belongs to: its `ended`, and for the ended ones the order they are in
+/// (a cursor of a server that had them by when each began is refused, not read as another place).
 fn filters(ended: Option<bool>) -> Value {
-    json!(["runs", ended])
+    match ended {
+        Some(true) => json!(["runs", ended, "by end"]),
+        _ => json!(["runs", ended]),
+    }
 }
 
 /// A `run_list` cursor after `key`, for the runs `ended` names (`waiting_get`'s too).
@@ -384,14 +473,15 @@ async fn list_op(state: &AppState, owner: &str, uri: &Uri) -> Result<Value, ApiE
 }
 
 /// `POST /runs`: `RunRequest` `{task, target, provider?}` or `{task, targets, provider?}`
-/// (one or more targets, each once), checked; the run, started.
+/// (one or more targets, each once), checked; the run, and whether this started it: a
+/// `start_key` that an earlier one came with is answered with that one's run.
 async fn create(
     state: &AppState,
     principal: &Principal,
     owner: &str,
     headers: &HeaderMap,
     body: Body,
-) -> Result<Value, ApiError> {
+) -> Result<(Value, bool), ApiError> {
     let doc = crate::admin_api::json_body_within(headers, body, MAX_BODY).await?;
     let Some(fields) = doc.as_object() else {
         return Err(ApiError::fields(vec![body_error(
@@ -401,9 +491,33 @@ async fn create(
     };
     let mut errors = unknown_members(
         fields,
-        &["task", "target", "targets", "provider", "skill", "inputs"],
+        &[
+            "task",
+            "target",
+            "targets",
+            "provider",
+            "skill",
+            "inputs",
+            "start_key",
+        ],
         "RunRequest",
     );
+    let key = start_key(fields, &mut errors);
+    // Before anything is checked that may have changed since (a target, the skill, the runs
+    // going): what was asked for then is answered.
+    if errors.is_empty()
+        && let Some(key) = &key
+    {
+        let (who, asked) = (owner.to_owned(), key.key.clone());
+        let before = state
+            .db
+            .run(move |s| s.run_keyed(&who, &asked))
+            .await
+            .map_err(ApiError::store_failed)?;
+        if let Some(before) = before {
+            return Ok((started_before(state, owner, key, &before).await?, false));
+        }
+    }
     let text = |name: &str, errors: &mut Vec<FieldError>, required: bool| -> Option<String> {
         match fields.get(name) {
             Some(Value::String(s)) => Some(s.clone()),
@@ -465,6 +579,7 @@ async fn create(
         }
     }
     let mut found = Vec::new();
+    let asked: Vec<String> = names.iter().map(|(_, name)| name.clone()).collect();
     for (pointer, name) in names {
         let (who, wanted) = (principal.clone(), name.clone());
         let usable = state
@@ -480,9 +595,18 @@ async fn create(
             )),
         }
     }
-    if !errors.is_empty() {
+    // Beside the targets' errors, so that a caller hears all that is missing at once.
+    let provider = crate::providers_api::choice(state, principal, wanted.as_deref())
+        .await?
+        .map_err(|why| errors.push(body_error("/provider", why)));
+    let (true, Ok(provider)) = (errors.is_empty(), provider) else {
+        if let (Some(last), Some(first)) = (errors.last_mut(), asked.first())
+            && let Some(hint) = crate::api::what_to_ask(state, principal, first).await?
+        {
+            last.detail.push_str(&hint);
+        }
         return Err(ApiError::fields(errors));
-    }
+    };
     let mut found = found.into_iter().map(|t| salsa_ipc::runner::Target {
         about: runs::about(t.kind, &t.tags),
         desktop: t.kind != TargetKind::Ssh,
@@ -494,13 +618,6 @@ async fn create(
             "names no target",
         )]));
     };
-    let provider = crate::providers_api::chosen(state, principal, wanted.as_deref()).await?;
-    if provider.key_updated_at == 0 {
-        return Err(ApiError::fields(vec![body_error(
-            "/provider",
-            format!("the provider {} has no key", provider.name),
-        )]));
-    }
     // With no words of the person's, the run's task is the skill's description.
     let (task, skill) = match skill {
         None => (task, None),
@@ -533,12 +650,67 @@ async fn create(
         skill,
         guide: None,
     };
-    let run = state
-        .runs
-        .start(state, owner, spec)
-        .await
-        .map_err(not_started)?;
-    Ok(run.json())
+    match (state.runs.start(state, owner, spec, key.clone()).await, key) {
+        (Ok(run), _) => Ok((run.json(), true)),
+        // Another with the key was first, since the look above.
+        (Err(runs::NotStarted::Before(before)), Some(key)) => {
+            Ok((started_before(state, owner, &key, &before).await?, false))
+        }
+        (Err(why), _) => Err(not_started(why)),
+    }
+}
+
+/// A `RunRequest`'s `start_key`, with the hash of its other members: those given (a null is none),
+/// in no order.
+fn start_key(
+    fields: &serde_json::Map<String, Value>,
+    errors: &mut Vec<FieldError>,
+) -> Option<StartKey> {
+    let key = match fields.get("start_key") {
+        None | Some(Value::Null) => return None,
+        Some(Value::String(key)) if crate::api::token(key, 128) => key.clone(),
+        Some(_) => {
+            errors.push(body_error(
+                "/start_key",
+                "must be 1 to 128 characters of A-Z, a-z, 0-9, '.', '_', ':' and '-'",
+            ));
+            return None;
+        }
+    };
+    let mut asked = Value::Object(fields.clone());
+    if let Value::Object(asked) = &mut asked {
+        asked.retain(|name, v| name != "start_key" && !v.is_null());
+    }
+    asked.sort_all_objects();
+    Some(StartKey {
+        key,
+        body: salsa_ipc::hex(&Sha256::digest(asked.to_string().as_bytes())),
+    })
+}
+
+/// The run that `owner`'s earlier start with `key` began, as it is now; refused when that one asked
+/// for something else.
+async fn started_before(
+    state: &AppState,
+    owner: &str,
+    key: &StartKey,
+    before: &Keyed,
+) -> Result<Value, ApiError> {
+    if before.body != key.body {
+        // The app reads the run's id out of these words (web/app/src/runs/once.ts, `startedInstead`).
+        return Err(ApiError::new(
+            Code::PreconditionFailed,
+            format!(
+                "start_key {:?} belongs to run {}, which was asked for something else: send a \
+                 new key to start another run",
+                key.key, before.run
+            ),
+        ));
+    }
+    match find(state, owner, &before.run).await? {
+        Found::Here(run) => Ok(run.json()),
+        Found::Kept(kept) => card_of(state, &kept).await,
+    }
 }
 
 /// The most targets of one run.
@@ -662,6 +834,60 @@ async fn events(state: &AppState, owner: &str, raw: &str, uri: &Uri) -> Result<V
     }
 }
 
+/// Says in each of `events`' `decided` who decided it, when that wasn't the run's own person:
+/// `by_who`, the name an admin's list gives them, from the audit log, which alone keeps it. Only a
+/// person who signs in here is told, as they are of who killed their agent (`agent_state`): a
+/// service principal reads its runs for people of its own, whom it may show them to.
+pub(crate) async fn name_deciders(
+    state: &AppState,
+    owner: &str,
+    events: &mut [Value],
+) -> Result<(), ApiError> {
+    let decided = |e: &Value| {
+        (e["kind"] == "decided")
+            .then(|| e["detail"]["approval"].as_str().map(str::to_owned))
+            .flatten()
+    };
+    let approvals: Vec<String> = events.iter().filter_map(decided).collect();
+    if approvals.is_empty() || !owner.starts_with("u-") {
+        return Ok(());
+    }
+    let by: std::collections::HashMap<String, String> = state
+        .db
+        .run(move |s| {
+            let mut by = std::collections::HashMap::new();
+            for id in approvals {
+                let filter = salsa_control::audit::AuditFilter {
+                    action: Some("approval.decided".into()),
+                    subject: Some(id.clone()),
+                    ..Default::default()
+                };
+                if let Some(entry) = s.audit_find(&filter, None, false, 1)?.pop() {
+                    by.insert(id, entry.actor);
+                }
+            }
+            Ok(by)
+        })
+        .await
+        .map_err(ApiError::store_failed)?;
+    // A decision made through the agent's own client is its person's (`…/for:u-…`).
+    let others = |id: &String| id.starts_with("u-") && id != owner;
+    let names = crate::recording::names(
+        state,
+        by.values().filter(|id| others(id)).cloned().collect(),
+    )
+    .await?;
+    for event in events {
+        if let Some(name) = decided(event)
+            .and_then(|id| by.get(&id))
+            .and_then(|who| names.get(who))
+        {
+            event["detail"]["by_who"] = name.as_str().into();
+        }
+    }
+    Ok(())
+}
+
 /// How often a follower of a run that another node drives looks for its new events in the store.
 const FOLLOW_LOOK: std::time::Duration = std::time::Duration::from_millis(250);
 
@@ -760,8 +986,9 @@ async fn message(
             "goes only to an Ask about your screen: this run sees its own",
         )]));
     }
-    runs::message(state, &run, &text, picture).map_err(|unsaid| match unsaid {
-        runs::Unsaid::Ended => ApiError::new(
+    runs::message(state, &run, &text, picture, None).map_err(|unsaid| match unsaid {
+        // A message here is to the run, not to one question of its: never `Answered`.
+        runs::Unsaid::Ended | runs::Unsaid::Answered => ApiError::new(
             Code::Stale,
             format!("run {} has ended: start another", run.id),
         ),
@@ -890,12 +1117,6 @@ pub(crate) async fn ask(
             )
         })?;
     let provider = crate::providers_api::chosen(state, principal, wanted.as_deref()).await?;
-    if provider.key_updated_at == 0 {
-        return Err(ApiError::fields(vec![body_error(
-            "/provider",
-            format!("the provider {} has no key", provider.name),
-        )]));
-    }
     let spec = Spec {
         task: question.clone(),
         target: usable.name,
@@ -915,7 +1136,11 @@ pub(crate) async fn ask(
     let asked = crate::policy::Asked::guide(&run.spec.target, &id, &question, &run.lane());
     crate::policy::rest_gate(state, &run.principal, &asked).await?;
     run.asked_first(&question, picture);
-    let run = state.runs.begin(state, run).await.map_err(not_started)?;
+    let run = state
+        .runs
+        .begin(state, run, None)
+        .await
+        .map_err(not_started)?;
     tracing::info!(run = %run.id, session = %id, "an Ask began");
     Ok((StatusCode::CREATED, axum::Json(run.json())).into_response())
 }
@@ -923,15 +1148,48 @@ pub(crate) async fn ask(
 /// Why a run didn't start, as the API says it.
 fn not_started(why: runs::NotStarted) -> ApiError {
     match why {
-        runs::NotStarted::TooMany => ApiError::new(
+        runs::NotStarted::TooMany(most) => ApiError::new(
             Code::InvalidRequest,
             format!(
-                "you have {} runs going, the most at once: stop one, or wait for one to end",
-                runs::MAX_ACTIVE
+                "you have {most} runs going, the most at once: stop one, or wait for one to end"
             ),
+        ),
+        // Only a start with a key is refused by one: `create` answers it.
+        runs::NotStarted::Before(before) => ApiError::new(
+            Code::PreconditionFailed,
+            format!("an earlier start with this key began run {}", before.run),
         ),
         runs::NotStarted::Store(e) => ApiError::store_failed(e),
     }
+}
+
+/// The confirmation `approval` of the run `raw` names (both percent-encoded), when the caller is
+/// who decides it.
+async fn theirs_to_decide(
+    state: &AppState,
+    principal: &Principal,
+    owner: &str,
+    raw: &str,
+    approval: &str,
+) -> Result<crate::approvals::Approval, ApiError> {
+    let id = percent_decode(approval).unwrap_or_default();
+    let none = || ApiError::new(Code::NotFound, format!("no confirmation {id} of this run"));
+    // An ended run holds no confirmation, wherever it ran.
+    let run = match find(state, owner, raw).await? {
+        Found::Here(run) => run,
+        Found::Kept(kept) if kept.ended() => return Err(none()),
+        Found::Kept(kept) => return Err(unreached(&kept)),
+    };
+    let held = state
+        .approvals
+        .get(&id)
+        .filter(|a| a.binding.principal == run.principal.id() && a.user() == principal.id())
+        .ok_or_else(none)?;
+    // Held for an approver (approver role): not the run's person's to decide, approver or not.
+    if !held.decided_by(principal.id(), false) {
+        return Err(crate::me_approvals_api::not_yours_to_decide(&held));
+    }
+    Ok(held)
 }
 
 /// `POST /runs/{id}/confirmations/{approval}`: `{decision: confirm | decline}`; the approval
@@ -956,29 +1214,25 @@ async fn decide(
             )]));
         }
     };
-    let id = percent_decode(approval).unwrap_or_default();
-    // An ended run holds no confirmation, wherever it ran.
-    let run = match find(state, owner, raw).await? {
-        Found::Here(run) => run,
-        Found::Kept(kept) if kept.ended() => {
-            return Err(ApiError::new(
-                Code::NotFound,
-                format!("no confirmation {id} of this run"),
-            ));
+    // One that nobody confirmed in time stays expired: declining it answers the run, which stays
+    // put on it, and only asking again can have it confirmed.
+    if let Found::Here(run) = find(state, owner, raw).await?
+        && let Some(lapse) = run.lapsed()
+        && percent_decode(approval).as_deref() == Some(&lapse.approval)
+    {
+        if !confirm && run.answer_lapse(state, owner, runs::LapseAnswer::Decline) {
+            return Ok(json!({"approval": lapse.approval, "decision": "declined"}));
         }
-        Found::Kept(kept) => return Err(unreached(&kept)),
-    };
-    let held = state
-        .approvals
-        .get(&id)
-        .filter(|a| a.binding.principal == run.principal.id() && a.user() == principal.id())
-        .ok_or_else(|| {
-            ApiError::new(Code::NotFound, format!("no confirmation {id} of this run"))
-        })?;
-    // Held for an approver (approver role): not the run's person's to decide, approver or not.
-    if !held.decided_by(principal.id(), false) {
-        return Err(crate::me_approvals_api::not_yours_to_decide(&held));
+        return Err(ApiError::new(
+            Code::Stale,
+            format!(
+                "nobody answered confirmation {} in time: ask again to confirm its action",
+                lapse.approval
+            ),
+        ));
     }
+    let held = theirs_to_decide(state, principal, owner, raw, approval).await?;
+    let id = &held.id;
     match state.approvals.decide(&held.id, confirm) {
         Ok(decided) => {
             crate::approvals::decided(state, &decided, crate::approvals::Via::Page, owner, None);
@@ -1021,10 +1275,19 @@ mod tests {
             Some(RunOp::Decide("ru-1".into(), "ap-2".into()))
         );
         assert_eq!(
+            find(Method::GET, "runs/ru-1/confirmations/ap-2"),
+            Some(RunOp::Confirmation("ru-1".into(), "ap-2".into()))
+        );
+        assert_eq!(
             find(Method::POST, "runs/ru-1/wake"),
             Some(RunOp::Wake("ru-1".into()))
         );
         assert_eq!(RunOp::Wake("ru-1".into()).id(), "run_wake");
+        assert_eq!(
+            find(Method::POST, "runs/ru-1/ask-again"),
+            Some(RunOp::AskAgain("ru-1".into()))
+        );
+        assert_eq!(RunOp::AskAgain("ru-1".into()).id(), "run_ask_again");
         assert_eq!(
             find(Method::POST, "runs/ru-1/done"),
             Some(RunOp::Done("ru-1".into()))
@@ -1161,6 +1424,41 @@ mod tests {
             .await;
             problem(&refused, 400, "invalid_request", &[("body", member)]);
         }
+        // It hears all that is missing at once, with its own roles and its admin's command: the
+        // same words for a target that is there and one that isn't.
+        state
+            .db
+            .run(|s| {
+                let entry = crate::app_api::tests::target_input("hr-ssh", "ssh", &["hr"])
+                    .check()
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                Ok(s.add_target(&entry, false, 1).map(drop)?)
+            })
+            .await
+            .unwrap();
+        let mut said = Vec::new();
+        for target in ["hr-ssh", "nope"] {
+            let refused = call(
+                &app,
+                "POST",
+                "/api/v1/runs",
+                &by_dpop("POST", "/api/v1/runs"),
+                Some(format!(
+                    r#"{{"task": "t", "target": "{target}", "provider": "theirs"}}"#
+                )),
+            )
+            .await;
+            let both = [("body", "/target"), ("body", "/provider")];
+            problem(&refused, 400, "invalid_request", &both);
+            let text = refused.json.to_string();
+            assert!(text.contains("(your roles: lab, ops)"), "{text}");
+            assert!(
+                text.contains(&format!("salsa principal check ci --target {target}")),
+                "{text}"
+            );
+            said.push(text.replace(target, "T"));
+        }
+        assert_eq!(said[0], said[1], "whether the target is there");
 
         // A run over two of its targets has its roles on both, and on
         // no other; each target is one it may use, named once, and a request names target or
@@ -1384,7 +1682,8 @@ mod tests {
         assert_eq!(
             take.json["detail"],
             format!(
-                "viewer {} is a live view: take over from Salsa's page",
+                "viewer {} is a live view: take over from Salsa's page, or, for a view in an \
+                 embedder's own page, ask for its ticket with \"control\": true (embed_ticket)",
                 view.viewer_id
             )
         );

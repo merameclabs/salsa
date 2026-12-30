@@ -22,7 +22,7 @@ check tests.required -- bash "$C0/require-rust-tests.sh" \
   front_answers_ping_and_unserved_methods_itself front_strips_2026_only_result_members \
   front_asks_each_input_request_once front_resends_the_state_alone_while_pending \
   front_stops_after_150_rounds front_omits_mode_for_2025_06_18_forms \
-  front_ends_a_cancelled_calls_loop the_python_sdks_default_name_waits_at_most_4_seconds \
+  front_ends_a_cancelled_calls_loop front_takes_a_link_declined_at_once_for_a_cancel the_python_sdks_default_name_waits_at_most_4_seconds \
   an_mcp_client_row_overrides_a_built_in_cap
 
 # The pinned hosts: $SALSA_CLAUDE is Claude Code 2.1.308 and off PATH; the lock gives
@@ -38,6 +38,9 @@ check s8.front --timeout 600 -- bash "$C/front.sh"
 check s8.claude-code --timeout 900 -- bash "$C/hosts.sh" claude-code
 check s8.ts-sdk --timeout 600 -- bash "$C/hosts.sh" ts-sdk
 check s8.agents-sdk --timeout 600 -- bash "$C/hosts.sh" agents-sdk
+# Codex 0.163.0, of the same nixpkgs: 1.0 GB with what it needs, so neither the dev shell nor a check
+# fetches it, and the line fails with how to, once, on a machine that hasn't.
+check s8.codex --timeout 300 -- bash "$C/hosts.sh" codex
 
 # The S8 record and the M3 report.
 check s8.record -- python3 -I "$C/s8.py" check-record "$REPO_ROOT/docs/reports/s8.json"

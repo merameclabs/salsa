@@ -47,6 +47,8 @@ pub(crate) mod grants;
 mod hosted_tests;
 #[cfg(test)]
 mod mine_tests;
+#[cfg(test)]
+mod older_tests;
 pub(crate) mod server;
 #[cfg(test)]
 mod tests;

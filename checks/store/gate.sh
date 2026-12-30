@@ -82,6 +82,16 @@ check away.tests-required -- bash "$C0/require-rust-tests.sh" \
 check away --timeout 300 -- env SALSA_BIN="$REPO_ROOT/target/release/salsa" \
   SALSA_DEV_BIN="$REPO_ROOT/target/release/salsa-dev" python3 -I "$C/away.py"
 
+# A store that an earlier release made (released/: a small server's state as `salsa store backup`
+# wrote it, and what that release's API said of it), black-box: a start moves it, a backup kept
+# first, and removes the copy a killed backup left; the API says all that it said; its target opens,
+# its sleeping run stops, its recordings and audit log verify; the backup kept is the store as it
+# was. A new node with a mistyped `--join` token is refused and leaves it byte for byte, on SQLite
+# and on Postgres; one with the instance's file keeps a backup before it moves it. A release's own
+# is made with that release's binary: `SALSA_BIN=… update.py make VERSION-schema-N`.
+check update --timeout 180 -- env SALSA_BIN="$REPO_ROOT/target/release/salsa" \
+  SALSA_DEV_BIN="$REPO_ROOT/target/release/salsa-dev" python3 -I "$C/update.py"
+
 # The SQLite store under a burst of agents: on SQLite the edge's connections commit as one group
 # (a commit writes the log and holds the write lock for that alone; the calls that changed
 # something wait together for one sync of it), a store that was busy past its timeout says to try

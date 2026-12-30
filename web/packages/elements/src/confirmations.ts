@@ -3,13 +3,15 @@
 // detail and when it expires, and Confirm and Decline, which call the host's `decide`. After a
 // decision, and every `interval` seconds when the host sets one, it reads the source again. A
 // decision is the `salsa-decided` event. Every text is the host's or the agent's, shown as text,
-// never as markup.
+// never as markup, with what a screen draws as nothing written out (`shown`). An item whose words
+// aren't all of what is held (`cut`) has no Confirm: no one confirms what they can't read.
 // The source may list the runs that wait for the person's words too, as Salsa's app's Inbox does:
 // a run that asks (`kind: 'asking'`, Reply) or sleeps
 // in a wait (`'sleeping'`, Open), whose button calls the host's `open`, which shows the run where
 // the person answers it (its `<salsa-agent>`). Such an item goes from the list once the run no
 // longer waits, at a read again.
 
+import { shown } from '@salsa/client';
 import { type Shown, arrange, busy, callable, failureText, h, holdFocus, isBusy, keep, uiRoot } from './ui.ts';
 
 /** The list's and a card's. */
@@ -37,6 +39,10 @@ export interface ConfirmationItem {
   readonly target?: string;
   /** Its detail (a command, a path), shown as it is, one line per line. */
   readonly detail?: string | null;
+  /** The words above aren't all of what is held (the `cut` of the run's `confirmation` event and of
+   * `confirmation.pending`): it can be declined, not confirmed. A backend reads the rest with
+   * `run_confirmation`, and gives it as `detail` without `cut`. */
+  readonly cut?: boolean;
   /** When it expires (RFC 3339), if it does; for a run that sleeps, when its wait runs out (its
    * `wait`'s `until`). */
   readonly expires_at?: string | null;
@@ -61,6 +67,8 @@ export interface ConfirmationsMessages {
   readonly empty: string;
   readonly confirm: string;
   readonly decline: string;
+  /** Said in place of Confirm on an item that is `cut`. */
+  readonly cut: string;
   /** What a run that asks is, over its words. */
   readonly asking: string;
   /** What a run that sleeps is, over its words. */
@@ -97,6 +105,7 @@ export const CONFIRMATIONS_MESSAGES: ConfirmationsMessages = typeof __SALSA_ELEM
   empty: 'Nothing waits for your decision or your reply.',
   confirm: 'Confirm',
   decline: 'Decline',
+  cut: 'Not all shown: it can’t be confirmed here.',
   asking: 'Waiting for your reply',
   sleeping: 'Waiting for a change',
   reply: 'Reply',
@@ -355,33 +364,10 @@ export class SalsaConfirmationsElement extends HTMLElement {
       this.#rows,
       this.#items,
       (c) => c.id,
-      drawnFrom,
+      // An item read again with the same words, in the same state, keeps its element as it is.
+      (c) => JSON.stringify([c, this.#failed.get(c.id), this.#deciding.has(c.id), !this.#decide, !this.#open]),
       (c, at) => this.#row(c, at),
     );
-    for (const row of rows) {
-      const c = row.item;
-      const deciding = this.#deciding.has(c.id);
-      const inRow = <E extends Element>(testid: string) => row.li.querySelector<E>(`[data-testid="${testid}"]`)!;
-      const kind = kindOf(c);
-      if (kind === 'confirmation') {
-        const confirm = inRow<HTMLButtonElement>('salsa-confirmation-confirm');
-        const decline = inRow<HTMLButtonElement>('salsa-confirmation-decline');
-        for (const b of [confirm, decline]) {
-          b.disabled = this.#decide === null;
-          busy(b, deciding);
-        }
-        confirm.textContent = m.confirm;
-        decline.textContent = m.decline;
-      } else {
-        const open = inRow<HTMLButtonElement>('salsa-confirmation-open');
-        open.disabled = this.#open === null;
-        open.textContent = kind === 'asking' ? m.reply : m.open;
-      }
-      const failed = this.#failed.get(c.id);
-      const error = inRow<HTMLParagraphElement>('salsa-confirmation-error');
-      error.hidden = failed === undefined;
-      error.textContent = failed ?? '';
-    }
     arrange(
       this.#list,
       rows.map((row) => row.li),
@@ -392,41 +378,28 @@ export class SalsaConfirmationsElement extends HTMLElement {
    * it (a run that waits). */
   #row(c: ConfirmationItem, at: { readonly item: ConfirmationItem }): HTMLLIElement {
     const m = this.#messages;
-    const kind = kindOf(c);
-    const button = (decision: Decision, primary: boolean) => {
-      const b = h('button', { type: 'button', className: primary ? 'primary' : '', testid: `salsa-confirmation-${decision}`, part: decision });
-      b.addEventListener('click', () => this.#act(at.item, decision, b));
+    const kind = c.kind === 'asking' || c.kind === 'sleeping' ? c.kind : 'confirmation';
+    const button = (name: Decision | 'open', words: string, primary: boolean) => {
+      const b = h('button', { type: 'button', className: primary ? 'primary' : '', disabled: (name === 'open' ? this.#open : this.#decide) === null, ...cardPiece(name) }, words);
+      b.addEventListener('click', () => (name === 'open' ? this.#opening(at.item) : this.#act(at.item, name, b)));
+      busy(b, this.#deciding.has(c.id));
       return b;
     };
-    let buttons: HTMLButtonElement[];
-    if (kind === 'confirmation') buttons = [button('confirm', true), button('decline', false)];
-    else {
-      const b = h('button', { type: 'button', className: kind === 'asking' ? 'primary' : '', ...cardPiece('open') });
-      b.addEventListener('click', () => this.#opening(at.item));
-      buttons = [b];
-    }
+    const failed = this.#failed.get(c.id);
     const when = c.expires_at === undefined || c.expires_at === null ? null : kind === 'sleeping' ? m.until(c.expires_at) : m.expires(c.expires_at);
     return h(
       'li',
       { className: 'card', part: 'item', testid: `salsa-confirmation-${c.id}` },
       kind === 'confirmation' ? null : h('p', { className: 'muted small', ...cardPiece('kind') }, kind === 'asking' ? m.asking : m.sleeping),
       c.task === undefined || c.task === null ? null : h('p', { className: 'small', ...cardPiece('task') }, m.task(c.task)),
-      h('p', { ...cardPiece('what') }, c.what),
+      h('p', { ...cardPiece('what') }, shown(c.what)),
       c.target === undefined ? null : h('p', { className: 'muted small', part: 'target' }, m.target(c.target)),
-      c.detail === undefined || c.detail === null ? null : h('pre', { part: 'detail' }, c.detail),
+      c.detail === undefined || c.detail === null ? null : h('pre', { ...cardPiece('detail') }, shown(c.detail)),
       when === null ? null : h('p', { className: 'muted small', part: kind === 'sleeping' ? 'until' : 'expires' }, when),
-      h('p', { role: 'alert', className: 'field-error', testid: 'salsa-confirmation-error', hidden: true }),
-      h('div', { className: 'row' }, ...buttons),
+      h('p', { role: 'alert', className: 'field-error', testid: 'salsa-confirmation-error', hidden: failed === undefined }, failed),
+      kind === 'confirmation'
+        ? h('div', { className: 'row' }, c.cut ? h('span', { ...cardPiece('cut') }, m.cut) : button('confirm', m.confirm, true), button('decline', m.decline, false))
+        : h('div', { className: 'row' }, button('open', kind === 'asking' ? m.reply : m.open, kind === 'asking')),
     );
   }
-}
-
-/** An item's kind: a held action unless it says it is a run that waits. */
-function kindOf(c: ConfirmationItem): ConfirmationKind {
-  return c.kind === 'asking' || c.kind === 'sleeping' ? c.kind : 'confirmation';
-}
-
-/** What an item's words are drawn from: an item read again with the same keeps its element. */
-function drawnFrom(c: ConfirmationItem): string {
-  return JSON.stringify([kindOf(c), c.task, c.what, c.target, c.detail, c.expires_at]);
 }

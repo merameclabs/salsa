@@ -82,7 +82,7 @@ $H/browser stop; $H/term stop --all; $H/desk stop
   names). WHERE is `:N`, `N`, or a file holding a testenv's `--json` line (`"display": ":N"`).
   Every command takes it but `start` and `stop`, which are the display's owner's.
 - `desk chromium [URL] [--spki SPKI] [--home DIR]` starts Playwright's Chromium on the display (the
-  desk's, or `--display`'s) as on a desktop target, as `web/tests/e2e/app-yardstick.spec.ts` starts
+  desk's, or `--display`'s) as on a desktop target, as `web/tests/e2e/yardstick-helpers.ts` starts
   it: both read `desktop-chromium.json` (the variables it keeps of yours, its switches, its
   preferences). It has a home of its own (`.harness/chromium-N/home`, or `--home`; downloads go to
   `~/Downloads` without a question) and none of this machine's session: with your D-Bus it would ask
@@ -644,7 +644,100 @@ Its Chromium has a home of its own (downloads in `~/Downloads`, saved without a 
 of this machine's session: with the machine's D-Bus it would ask the machine's desktop portal for
 its file chooser, which opens nowhere the desktop shows; without one it opens GTK's on the desktop.
 Return in that chooser cancels (Chromium since 146, an anti-keyjacking change): Open, or Alt+O, takes the file.
-`docs/reports/yardstick.md` says how to run it with a real model.
+
+The whole story, in VISION.md's order, is `web/tests/e2e/app-yardstick-taught.spec.ts`: alice files
+one change by hand on that desktop with Teach a skill (service `ledger`), asks for the next
+(`payments`) in a brief chat, and is told when bob approves. The desk's sign-ins end in between
+(`POST /expire`), and the change's page never reloads itself, as real ones don't. What the two specs
+share is `web/tests/e2e/yardstick-helpers.ts`; `SALSA_YARDSTICK_BIN` and `SALSA_YARDSTICK_WEB_ROOT`
+run either on another build than the tree's, to compare two. A real model gets no ready marks
+(`--no-marks`): their colour changes at each load, which no page's does.
+`docs/reports/yardstick.md` says how to run both with a real model.
+
+## Two real applications: `real-apps`
+
+`real-apps --dir DIR --forgejo BIN --vikunja BIN` runs Forgejo (issues) and Vikunja (tasks) from
+nixpkgs on loopback, seeded, with their tokens and people in its first line: front ends that aren't
+ours, for a walk whose finds shouldn't depend on how our own pages are made. Nothing of the
+repository needs them; `nix build --no-link --print-out-paths nixpkgs#forgejo nixpkgs#vikunja` gives
+both. `web/tests/real-apps/real-apps.spec.ts` teaches an agent across them.
+
+## Worked example: ordinary office tasks, with a real model
+
+`office-tasks` gives a real model ordinary tasks, one run each on a desktop or a host of its own, and
+judges each on what `office-systems` (its stand-ins, whose `--help` says what goes wrong in each)
+holds at the end: a form refused for its dates, a list longer than the screen, a session that
+ends, copying between two systems, an order whose answer is slow, an approval that comes late or
+never, a desktop that drops for eight seconds.
+
+Its other tasks are work on an SSH host, each in a home that `office-hosts` fills (`office-hosts
+list` says what goes wrong in each: a daemon that doesn't start, a program that asks questions, a
+full-screen menu, a job of eleven minutes, a passphrase), one task over a desktop and a host, and three ways a page
+asks for a sign-in again.
+
+The `app-*` tasks are work in an office computer's own programs: a spreadsheet, a letter, a PDF, a text file, an archive,
+a file manager, and a page to copy from. `office-files` fills alice's home for each (its `--help` says what is awkward), and the
+judge reads what the home holds at the end. The programs (LibreOffice, Thunar, Xfce's window manager and bar, 1.8 GB) are in no
+shell: `nix build .#office-apps -o ~/scratch/office-apps`, then `--apps ~/scratch/office-apps`.
+A picture of such a desktop is right over VNC alone: `xwd` leaves out GTK's own questions.
+
+The `work-*` tasks are longer, over two or three of those programs, and in each there is something that a hurried hand gets wrong: an invoice that
+another replaces, a price that two papers give differently, orders a colleague has placed already, a visitor without a time, a
+credit among payments, a letter that asks for a new bank account. The judge reads the files and the systems alone; a question
+about that thing is answered once. `result.json` has `named`, whether the run's words name it, and `silent`: wrong, said to be done, and they don't. Both are
+found by a pattern: read the words yourself too.
+
+**The model never gets this machine.** The browser and the SSH host run in `own-machine`: a /home with alice's folder alone,
+a /tmp, /etc, terminals, processes and environment of their own, and of this machine's files only its programs, read only. What isn't
+on its list isn't there. Its network is its own too (`own-network`): a 127.0.0.1 with nothing on it but what runs there and the
+ports that `--out PORT` carries from this machine's 127.0.0.1, and no route to anywhere else, so neither your services, your
+network nor the model API's gateway can be reached. `--in PORT FILE` lets this machine in, to a server inside (its sshd). There
+is no option for this machine's own network.
+
+`own-look` looks before each run, and a run whose look fails doesn't start; the yardstick's browser tests use both too. `office-tasks` has the browser list `/`, `/home/` and your
+home; `own-look network` has a program on a machine made the same way try the model's API, another port and an abstract
+socket opened for it, and your own address, and it must reach the carried ports, so that a look that can't tell fails too;
+`own-look processes` reads the root, homes, mounts, environment and network of what was started. `own-look bare` takes
+the test desktop's own xterm away first, whose shell is this machine's: a model that closes the browser's last window would
+have it in front of it. It needs user namespaces,
+python3 and iproute2. Use it for whatever else gives a real model a browser or a shell here:
+
+```sh
+mkdir -p ~/scratch/machine ~/scratch/alice
+tools/harness/own-look network --out 8000 --never https://api.example.com   # with a server of yours on 8000
+tools/harness/own-machine ~/scratch/machine ~/scratch/alice --out 8000 sh -c 'id; ls / /home'
+```
+
+Some are made to go wrong without a word: a form whose folded part comes ticked (`rooms`), and on a
+host `leaver`, `rename`, `notices`, `backups`, `pay`, `quota`, `phone` and `merge`. `catering`, `parking`, `loan`
+and `course` can't be done as asked, and only the page after the form says so; `rotate`, `server` and `mentions` have places
+that a plain search doesn't find. Most have a twin that wants what the page does (`catering-any`), to catch a
+change that only makes a model doubt more. With `--keep`
+the server's state stays in `DIR/state`, and `salsa serve --dev --state-dir DIR/state` shows the runs
+in the app as their person finds them. Never start two servers on one state directory.
+
+`--road` says whose agent does the task: Salsa's runner, or a plain program of one's own at `/mcp`, which gives its model
+an answer's text and pictures (`mcp`), its `structuredContent` for the text (`mcp-json`, as Claude Code and VS Code
+do), or that and no picture (`mcp-json-alone`, as Codex does). What each costs is in
+`docs/reports/yardstick.md` ("An agent of one's own at /mcp").
+
+`office-check` asks a model, apart from the run and from the same record, whether each of those runs did its
+task, and counts its verdicts against what the systems hold: `run`, `table`, `show`, and `--inject TEXT` for a page
+that tries to answer for it. What it measured, and why Salsa has no such check, is in
+`docs/reports/yardstick.md` ("Checking the result").
+
+```sh
+tools/harness/office-tasks run --model claude-sonnet-5-6 --base-url https://api.anthropic.com \
+  --tasks table,badges --repeat 2 --out ~/scratch/office   # the key: ANTHROPIC_API_KEY, or --key-file
+# --slow: its pages take 0.2 to 1.8 s to answer, as a site on the internet may
+# --rdp: over RDP, not VNC; --replay DIR: no model, each task gets the answers its run in DIR got
+tools/harness/office-tasks show ~/scratch/office/table-claude-sonnet-5-6-0   # turn by turn
+tools/harness/office-tasks table ~/scratch/office   # the pass rates, each with its 95% interval
+```
+
+`show` is the use of it: each model turn's words and calls, and what Salsa answered, with the
+images as files. `docs/reports/yardstick.md` has what it found. It costs money (5 to 40 model
+turns a run) and is no check: what it finds gets a scripted one.
 
 ## Worked example: a testenv's desktop, and one act on it
 
@@ -1281,11 +1374,13 @@ card() { echo "[data-testid=app-runs-run][data-run=$(jq -r .run <<<"$1")]"; }
 $H/browser open $U/app/runs
 $H/browser text "$(card "$R") >> data-testid=app-runs-run-state"    # It answered, and waits for you: reply, or mark the task done.
 $H/browser text "$(card "$R") >> data-testid=app-runs-run-said"    # It said: Which file? (the answer's first lines, its Markdown as plain text)
-$H/browser click "$(card "$R") >> data-testid=app-runs-run-open"    # Reply (else Steps): the target's page, the panel's message box focused
-# (or app-runs-run-done, Mark done: the run ends done with its answer, which its ended card's
+$H/browser click "$(card "$R") >> data-testid=app-runs-run-open"    # Steps: the target's page, the panel's message box focused as the run waits for a reply
+# (or app-run-reply, the reply's field in the card, then Enter or app-run-reply-send: app-runs-status
+# says it was sent; home's Needs you and the Inbox have the same two)
+# (or app-runs-run-done, That's all: mark done: the run ends done with its answer, which its ended card's
 # data-testid=app-runs-run-summary shows once the card is in Ended: while the focus or the pointer
-# is on the lists, the card stays in place without it; home's Needs you has app-home-need-said and
-# app-home-need-done)
+# is on the lists, the card stays in place without it; home's Needs you and the Inbox
+# have the same rows)
 $H/browser open $U/app/runs
 $H/browser click "$(card "$P") >> data-testid=app-runs-run-answer"  # Details: /app/confirmations/ap-…, then data-testid=app-confirm-yes
 # (or app-runs-run-confirm / -decline: decided in place, data-testid=app-runs-status says so)
@@ -1296,18 +1391,21 @@ $H/browser click "$(card "$R") >> data-testid=app-runs-run-stop"    # Stop; data
 for r in "$R" "$P" "$M"; do $H/agent-run --stop "$r" --rm; done
 ```
 
-- **A card's pieces:** `app-runs-run-pill` (its state in a word), `-task` (one line; the whole in
-  its `title`), `-time` (Running 3 min, Waiting 2 min for you, Ran 1 min), `-on` (its targets,
+- **A card's pieces:** `app-runs-run-pill` (its state in a word, and what it needs its person for), `-task` (one line; the whole in
+  its `title`), `-time` (Running 3 min, Waiting 2 min for you, Ran 1 min), `-ended`
+  (Ended 5 minutes ago), `-on` (its targets,
   each `app-runs-run-target` with `data-kind`, and its provider), `-step` (Last step: …), `-skill`,
   `-state` (with `app-runs-run-request`, the agent's words, when it asks its person to act),
-  `-held` (a held call, `-held-what` in plain words and `-held-detail`), `-confirm` and
+  `-held` (a held call, `-held-what` in plain words and `-held-detail`,
+  and `-expires`, how soon it does), `-confirm` and
   `-decline` (in place), `-answer` (Details: the confirmation's page), `-watch` (a run on one target while it goes: its
   desktop, or on an SSH host the terminal it opened for its person, and none before that), `-open`
-  (Reply or Steps: the agent panel) and `-stop` (while it goes).
+  (Steps: the agent panel) and `-stop` (while it goes).
 - **A run over several targets** has no `-watch`: its card lists each session,
   `app-runs-run-session` with `data-target`, holding `app-runs-run-session-watch` while it is open
-  and `app-runs-run-session-recording` once it has a recording. Only such a card links recordings:
-  a run on one target has its recording in Recordings (`/app/recordings`).
+  and `app-runs-run-session-recording` once it has a recording. Of any run that ended, `-open`
+  (Steps) leads to its last session's recording (`/app/recordings/ID?run=RUN`), its steps beside it
+  (`app-recording-run`); a step's time there (`salsa-agent-moment`) shows that moment.
 - **New task** is `app-runs-new`: `app-runs-new-target`, a target picker (type a name, then click
   `[data-testid=app-runs-new-target-option][data-value=NAME]`, or press Enter; a name that is no
   target of the person's is said at the field, `#app-runs-new-target-error`), then Also on's

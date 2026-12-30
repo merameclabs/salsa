@@ -92,6 +92,14 @@ areas = ["cluster"]
 [lines."container.tarball"]
 areas = ["quick-start"]
 
+# The quick start as a service: a change to its script runs it, as one to the app's gate does.
+[lines."app.quick-start.service"]
+areas = ["quick-start"]
+
+# The Salsa client as a service: a change to the stand-in for systemctl that both share runs it too.
+[lines."desktop.client.service"]
+areas = ["quick-start"]
+
 # It runs two salsa serve on one store, and starts an agent run through the harness's agent-run (and
 # its fake vendor).
 [lines."sandbox.cluster.nodes"]
@@ -426,6 +434,20 @@ ceiling = 40
 [lines."app.runs.wait-screen"]
 ceiling = 30
 
+# The same, watching a part of the screen: about 15 s of the same waits, and the one check that a
+# change elsewhere leaves a run asleep.
+[lines."app.runs.wait-region"]
+ceiling = 30
+
+# A wait that loads its page again: about 30 s of the same waits, and the one check that what came
+# before a wait's first check wakes it.
+[lines."app.runs.wait-press"]
+ceiling = 60
+
+# A desktop that goes away under a run and comes back: about 10 s of waits.
+[lines."app.runs.away"]
+ceiling = 30
+
 [lines."app.overflow"]
 ceiling = 60
 serial = true
@@ -445,6 +467,24 @@ ceiling = 20
 # checks/cluster/e2e.sh: the e2e specs on three nodes on Postgres. Alone, as the e2e checks run:
 # three browser workers and two clusters of three nodes, with their Postgres.
 [lines."cluster.e2e"]
+serial = true
+
+# cluster.e2e.quick (deep: a browser on two clusters of three nodes, with their Postgres) runs nine
+# of cluster.e2e's tests once each. A launch counted twice broke nearly every open through another
+# node for four days before anyone ran cluster.e2e, so a change to what a session, a run or a
+# person's lists cross nodes by runs these before a merge.
+[lines."cluster.e2e.quick"]
+merge_paths = ["checks/cluster/**", "tools/harness/cluster",
+  "crates/salsa-edge/src/cluster.rs", "crates/salsa-edge/src/relay.rs", "crates/salsa-edge/src/placement.rs",
+  "crates/salsa-edge/src/tickets.rs", "crates/salsa-edge/src/tickets/**", "crates/salsa-edge/src/swp.rs",
+  "crates/salsa-edge/src/watch.rs", "crates/salsa-edge/src/http.rs", "crates/salsa-edge/src/agent.rs",
+  "crates/salsa-edge/src/agents_api.rs", "crates/salsa-edge/src/lease.rs", "crates/salsa-edge/src/approvals.rs",
+  "crates/salsa-edge/src/me_agents_api.rs", "crates/salsa-edge/src/me_approvals_api.rs",
+  "crates/salsa-edge/src/runs/**", "crates/salsa-edge/src/runs_api.rs", "crates/salsa-edge/src/limits.rs",
+  "crates/salsa-ledger/src/keys.rs", "crates/salsa-ledger/src/db.rs",
+  "crates/salsa-control/src/ticket/**", "crates/salsa-control/src/nodes.rs", "crates/salsa-control/src/runs.rs",
+  "crates/salsa-control/src/approvals.rs", "crates/salsa-control/src/instance.rs", "crates/salsa-control/src/store/**"]
+ceiling = 120
 serial = true
 
 # 06.openapi.live (12 to 28 s, deep) holds every operation and status of api/openapi.json to a live
@@ -480,7 +520,7 @@ ceiling = 20
 # change, and one elsewhere that breaks the round trip (the hub's wiring, the probe, the Epoch) is
 # caught on main.
 [lines."desktop.degraded.link"]
-merge_paths = ["crates/salsa-edge/src/degraded.rs", "checks/desktop/degraded-link.sh"]
+merge_paths = ["crates/salsa-session/src/degraded.rs", "checks/desktop/degraded-link.sh"]
 ceiling = 120
 
 # desktop.vnc.jpeg-video (deep: 81.4 s, the median of its passes on 2026-12-21, 70 s of it the
@@ -591,10 +631,12 @@ lines = [
   "49.broker.processes",  # 24 s
   "50.s8.agents-sdk",  # 19 s
   "50.s8.claude-code",  # 42 s
+  "50.s8.codex",  # 9 s; its package (583 MB) comes from the machine's store, never fetched here
   "50.s8.ts-sdk",  # 14 s
   "51.fuzz.smoke",  # 124 s, and the fuzz build before it (a step: `[lines."51.fuzz.smoke"]`)
   "51.kill9.session",  # 15 s
   "51.kill9.tree",  # 57 s
+  "app.runs.held-lapse",  # waits out confirm_ttl_s's least, 10 s, and a run_unanswered_s of 40 s
   "app.runs.ask-expiry",  # 12 s with the take-over half (runs.ask) on 2026-11-29: request_human's least wait is 10 s
   "app.runs.ask-terminal-expiry",  # request_human's least wait is 10 s
   # 13 s with the rest of runs.provider-trouble on 2026-11-30, 9 s of it the limit's: [limits]
@@ -612,6 +654,12 @@ lines = [
   # unit tests (floor.tests-required) hold the floor's rules before a merge.
   "desktop.exact",  # about 25 s
   "desktop.ack-floor.rdp",
+  # 213 s on 2026-12-29: two VNC servers under each agent_rate, 16 observes and 16 acts each, the acts
+  # 3 s apart as a model's are. floor.tests-required holds its rules before a merge.
+  "desktop.ack-floor.vnc",
+  # About a minute: two VNC servers, three looks more than ten seconds apart and one of a stopped one.
+  # alive.tests-required holds its rules before a merge.
+  "desktop.alive.vnc",
   # 174 s on 2026-12-12: three runs of the lab's hour under the floor (an open's 10 s settle on a
   # moving screen each; 30 s of observes and the acts at the end, twice, the second with a failed
   # call; then a minute of failed observes after its server is killed). It holds the lab's scripts,
@@ -702,6 +750,8 @@ lines = [
   # about 2 s) stays before a merge.
   "cluster.walk",
   "cluster.e2e",
+  # Nine of its tests, once each: and before a merge that changes what crosses nodes (`merge_paths`).
+  "cluster.e2e.quick",
   # 10.4 s on 2026-12-12, as the serve stage of
   # sandbox.resolver-rewritten, which stays before a merge (0.2 s): a real salsa serve restarting for
   # a plain resolv.conf renamed over, which waits out RESTART_MIN (10 s). And before a merge that

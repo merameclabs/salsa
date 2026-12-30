@@ -10,7 +10,7 @@ import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:c
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ApiError, CLIENT_NAME, Salsa, SalsaError, VERSION } from '@salsa/sdk';
+import { CLIENT_NAME, Salsa, SalsaError, VERSION } from '@salsa/sdk';
 
 const URL_ = 'https://salsa.example.test:8443';
 const TOKEN = 'token-of-the-agent';
@@ -80,7 +80,7 @@ try {
   await salsa.api.shellRun('nope', { cmd: 'true' });
   wrong.push('a 404 resolved');
 } catch (e) {
-  if (!(e instanceof ApiError) || e.code !== 'not_found') wrong.push(`a REST refusal is ${e}, not an ApiError not_found`);
+  if (!(e instanceof SalsaError) || e.code !== 'not_found') wrong.push(`a REST refusal is ${e}, not a SalsaError not_found`);
 }
 try {
   await salsa.mcp.call('shell_run', { handle: 'sh-1', cmd: 'true' });

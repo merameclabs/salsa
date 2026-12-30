@@ -11,15 +11,14 @@
 // table.
 
 import type { AdminNode } from '@salsa/api';
-import { useContext, useEffect, useLayoutEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 
-import { allPages, api, isCode, messageOf, notFound, signedOut } from '../api.ts';
+import { allPages, api, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
-import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
+import { Unread } from '../views/states.tsx';
 import { useRead } from './pages.ts';
 
 /** How often the page reads the nodes again. */
@@ -40,8 +39,7 @@ function holdsOf(n: AdminNode): string {
 }
 
 export function NodesView() {
-  const { signedOut: onSignedOut } = useContext(User);
-  const [lists, setLists, load] = useRead(() => allPages((cursor) => api.adminNodeList(cursor === undefined ? { limit: 200 } : { limit: 200, cursor })).then((nodes) => ({ nodes })));
+  const [lists, setLists, load] = useRead(() => allPages((page) => api.adminNodeList(page)).then((nodes) => ({ nodes })));
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [last, setLast] = useState<string | null>(null);
@@ -81,8 +79,7 @@ export function NodesView() {
       },
       (e: unknown) => {
         setBusy(null);
-        if (signedOut(e)) onSignedOut();
-        else if (isCode(e, 409, 'precondition_failed')) setLast(name);
+        if (isCode(e, 409, 'precondition_failed')) setLast(name);
         else setStatus(notFound(e) ? t('nodes.no-such', { name }) : messageOf(e));
         load();
       },
@@ -104,8 +101,7 @@ export function NodesView() {
       <p role="status" data-testid="app-nodes-count" class="view-text">
         {ready !== null ? t('nodes.count', { count: ready.nodes.length }) : ''}
       </p>
-      {lists.state === 'loading' && <Loading />}
-      {lists.state === 'error' && <ErrorState message={lists.message} onRetry={load} />}
+      <Unread read={lists} onRetry={load} />
       {ready !== null && (
         <Table
           id="app-nodes-table"

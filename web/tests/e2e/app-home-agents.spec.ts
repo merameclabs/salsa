@@ -94,7 +94,8 @@ test('from home alone, a person gives an agent a task on a target, sees it runni
     await expect(box.getByTestId('app-runs-new-start')).toBeFocused();
 
     // Running now: the run, a link to its steps.
-    const now = page.getByTestId('app-home-now');
+    const now = page.getByTestId('app-home-at-work');
+    const needs = page.getByTestId('app-home-now');
     const run = now.locator(`[data-testid="app-home-run"][data-target="${target}"]`);
     await expect(run).toHaveCount(1, { timeout: 15_000 });
     const link = run.getByTestId('app-home-run-link');
@@ -102,31 +103,46 @@ test('from home alone, a person gives an agent a task on a target, sees it runni
     await expect(link).toHaveAttribute('href', new RegExp(`/app/targets/${target}\\?focus=agent&run=ru-`));
     // The run Start's link opens is this one.
     await expect(started).toHaveAttribute('href', (await link.getAttribute('href')) ?? '');
-    await expect(now.getByTestId('app-home-needs-empty')).toHaveText('Nothing needs you now.');
+    await expect(page.getByTestId('app-home-needs-empty')).toHaveText('Nothing needs you now.');
     await axeBoth(page, 'home, a run at work', found, () => expect(run).toHaveCount(1));
 
-    // The model acts: its click on a prod desktop waits for the person, in Needs you, with the
-    // run's task above it.
+    // The model acts while the person writes another task: the box stays where it is, and the
+    // navigation counts what waits.
+    const task = box.getByTestId('app-runs-new-task');
+    await task.fill('Then print it');
+    const at = await task.boundingBox();
     writeFileSync(release, '');
-    const card = now.getByTestId('app-confirm');
-    await expect(card).toHaveCount(1, { timeout: 30_000 });
-    await expect(now.getByTestId('app-home-need-task')).toHaveText('The run “Type salsa in the window” asks you:');
-    await expect(card.getByTestId('app-confirm-what')).toContainText(target);
+    await expect(page.getByTestId('app-nav-runs-badge')).toHaveText('1', { timeout: 30_000 });
+    const card = needs.getByTestId('app-runs-run');
+    await expect(card).toHaveCount(0);
+    expect(await task.boundingBox()).toEqual(at);
+    // Done writing: its click on a prod desktop waits for the person first on the page, above the
+    // box, as Runs has it.
+    await task.fill('');
+    await expect(card).toHaveCount(1, { timeout: 15_000 });
+    await expect(card.getByTestId('app-runs-run-task')).toHaveText('Type salsa in the window');
+    await expect(card.getByTestId('app-runs-run-held-what')).toContainText(target);
+    await expect(card.getByTestId('app-runs-run-expires')).toHaveText(/^Expires in /);
+    await expect(needs).toBeInViewport({ ratio: 1 });
+    expect((await needs.boundingBox())!.y).toBeLessThan((await box.boundingBox())!.y);
     await expect(run).toHaveCount(0);
     await expect(page.getByTestId('app-home-see-runs')).toHaveAttribute('href', '/app/runs');
     await expect(page.getByTestId('app-home-see-inbox')).toHaveAttribute('href', '/app/inbox');
     await axeBoth(page, 'home, a confirmation', found, () => expect(card).toHaveCount(1, { timeout: 15_000 }));
 
-    // Confirmed in place: it goes, the focus to the box's heading, and the run goes on to its end.
-    const yes = now.getByTestId('app-confirm-yes');
-    // Named by its run, whose task home says above the card.
+    // Confirmed in place: the row stays while the person is on it, the focus on its task, and the
+    // run goes on to its end; off it, the row goes.
+    const yes = card.getByTestId('app-runs-run-confirm');
     await expect(yes).toHaveAccessibleName(/^Confirm: .+, for the run “Type salsa in the window”$/);
     await yes.click();
-    await expect(now.getByTestId('app-home-now-status')).toContainText('Confirmed');
-    await expect(card).toHaveCount(0);
-    await expect(page.locator('#app-home-now-heading')).toBeFocused();
-    await expect(now.getByTestId('app-home-needs-empty')).toHaveText('Nothing needs you now.');
-    await expect(run).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('app-home-now-status')).toContainText('Confirmed');
+    await expect(card.getByTestId('app-runs-run-task')).toBeFocused();
+    await expect(card.getByTestId('app-runs-run-pill')).toHaveText('Done', { timeout: 30_000 });
+    await page.locator('main h1').focus();
+    await page.locator('main h1').hover();
+    await expect(card).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId('app-home-needs-empty')).toHaveText('Nothing needs you now.');
+    await expect(run).toHaveCount(0);
     await expect(now.getByTestId('app-home-running')).toHaveCount(0);
   } finally {
     if (desk !== null) await stopRunsOn(page, new Set([desk.target]));
@@ -141,6 +157,7 @@ test('a person with no targets is told an administrator gives them, with no task
   await expect(carol.getByTestId('salsa-targets-empty')).toHaveText('You have no targets yet: an administrator gives you targets through your roles.');
   await expect(carol.getByTestId('app-runs-new')).toHaveCount(0);
   await expect(carol.getByTestId('app-home-now')).toHaveCount(0);
+  await expect(carol.getByTestId('app-home-at-work')).toHaveCount(0);
   await expect(carol.getByTestId('app-home-add-target')).toHaveCount(0);
   await carol.context().close();
 });
@@ -221,6 +238,8 @@ test('Give a task on a target the chosen skill does not work on chooses no skill
 test('home sees a provider set up or removed in another tab, at Give a task and when the person comes back @app', async ({ page }) => {
   test.setTimeout(120_000);
   const on = sshTargetFor(env('SALSA_E2E_STATE'), [], 'home-provider');
+  // A second target, so that the box has none chosen by itself.
+  const beside = sshTargetFor(env('SALSA_E2E_STATE'), [], 'home-beside');
   vendor = await startVendor(['say', 'Done.', 'done']);
   const provider = providerName();
   const other = providerName();
@@ -230,7 +249,7 @@ test('home sees a provider set up or removed in another tab, at Give a task and 
   const back = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   try {
     // The page sees only this test's provider, not set up yet: the admin is told to add one.
-    await onlyRunsOn(page, new Set([on.target]), new Set([provider, other]));
+    await onlyRunsOn(page, new Set([on.target, beside.target]), new Set([provider, other]));
     await page.goto(appUrl());
     await expect(why).toBeVisible();
     const add = box.getByTestId('app-runs-new-add-provider');
@@ -297,5 +316,6 @@ test('home sees a provider set up or removed in another tab, at Give a task and 
     await removeProvider(page, provider);
     await removeProvider(page, other);
     on.done();
+    beside.done();
   }
 });

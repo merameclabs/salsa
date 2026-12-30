@@ -9,7 +9,7 @@
 import { useEffect, useState } from 'preact/hooks';
 
 import { api, messageOf } from '../api.ts';
-import { t } from '../messages/index.ts';
+import { type MessageKey, t } from '../messages/index.ts';
 import { length } from '../recordings.ts';
 import { type Trajectory, type TrajectoryEntry, parseTrajectory, reachedEntry, shown } from '../trajectory.ts';
 
@@ -39,8 +39,9 @@ export function imageUrl(id: string, sha256: string): string {
   return `/api/v1/recordings/${encodeURIComponent(id)}/image?sha256=${sha256}`;
 }
 
-/** A call's outcome, in words. */
-function outcomeText(outcome: string): string {
+/** A call's outcome, in words. One that waits for a person's yes didn't fail: it was held. */
+function outcomeText(outcome: string, code: unknown): string {
+  if (code === 'approval_required') return t('trajectory.outcome.held');
   switch (outcome) {
     case 'complete':
       return t('trajectory.outcome.complete');
@@ -59,7 +60,7 @@ function outcomeText(outcome: string): string {
 export function rowText(e: TrajectoryEntry): string {
   const at = length(e.tMs);
   return e.kind === 'call'
-    ? t('trajectory.call', { at, call: e.call, tool: e.tool, outcome: outcomeText(e.outcome) })
+    ? t('trajectory.call', { at, call: e.call, tool: e.tool, outcome: outcomeText(e.outcome, e.error?.code) })
     : t('trajectory.approval', { at, approval: e.approval, status: e.status });
 }
 
@@ -115,7 +116,7 @@ function Body({ id, entry: e }: { readonly id: string; readonly entry: Trajector
             ['trajectory.fact.action', e.action],
             ['trajectory.fact.command', e.command],
             ['trajectory.fact.via', e.via],
-          ] as const
+          ] as const satisfies readonly (readonly [MessageKey, unknown])[]
         )
           .filter(([, v]) => v !== null && v !== '')
           .map(([key, v]) => (
@@ -188,8 +189,8 @@ export function TrajectoryList({
             >
               {rowText(e)}
             </button>
-            <details class="trajectory-body" data-testid="app-trajectory-body">
-              <summary>{e.kind === 'call' ? t('trajectory.body.call', { call: e.call }) : t('trajectory.body.approval', { approval: e.approval })}</summary>
+            <details class="trajectory-body">
+              <summary data-testid="app-trajectory-body-show">{e.kind === 'call' ? t('trajectory.body.call', { call: e.call }) : t('trajectory.body.approval', { approval: e.approval })}</summary>
               <Body id={id} entry={e} />
             </details>
           </li>

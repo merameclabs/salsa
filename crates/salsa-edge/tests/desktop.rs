@@ -24,7 +24,8 @@ const WAIT: Duration = Duration::from_secs(10);
 /// `adapter`, `frame` and `encode`, and each plays ROLE. It sends its channel's `IpcHello`, then,
 /// for each N from 0, waits for DIR/ROLE-step-N.bin and sends its datagrams (each a 4-byte
 /// big-endian length, then the bytes). It logs every datagram it receives, as hex, to
-/// DIR/ROLE-received.log, and its pid to DIR/ROLE.pid. While DIR/ROLE-stall exists it reads
+/// DIR/ROLE-received.log (each line in one write, so a kill leaves no part of one for the next
+/// process's first line to follow), and its pid to DIR/ROLE.pid. While DIR/ROLE-stall exists it reads
 /// nothing, and once DIR/ROLE-exit exists it exits with status 3.
 fn fake_adapter(dir: &Path) -> PathBuf {
     let python = salsa_devkit::testenv::which("python3").expect("python3 is in the dev shell");
@@ -52,8 +53,8 @@ fn fake_adapter(dir: &Path) -> PathBuf {
              \x20       datagram = ipc.recv(65536)\n\
              \x20       if not datagram:\n\
              \x20           break\n\
-             \x20       with open(at('-received.log'), 'a') as f:\n\
-             \x20           f.write(datagram.hex() + '\\n')\n\
+             \x20       with open(at('-received.log'), 'ab', buffering=0) as f:\n\
+             \x20           f.write(datagram.hex().encode() + b'\\n')\n\
              \x20   path = at('-step-%d.bin' % step)\n\
              \x20   if os.path.exists(path):\n\
              \x20       data = open(path, 'rb').read()\n\
@@ -122,8 +123,8 @@ fn received_by_any<T: serde::de::DeserializeOwned>(dir: &Path, role: &str) -> Ve
         .collect()
 }
 
-/// The lines the stand-in has finished writing: Python writes a long datagram's line in several
-/// writes, so a read meanwhile ends in part of one (an odd number of hex digits).
+/// The lines the stand-in has finished writing: a read during a long line's write may end in part
+/// of one (an odd number of hex digits).
 fn complete_lines(log: &str) -> std::str::Lines<'_> {
     log[..log.rfind('\n').map_or(0, |end| end + 1)].lines()
 }
@@ -1198,6 +1199,11 @@ async fn a_killed_salsa_frame_restarts_and_the_session_goes_on() {
     std::fs::remove_file(d.join("encode-step-0.bin")).unwrap();
     let pid = || std::fs::read_to_string(d.join("frame.pid")).unwrap_or_default();
     until("salsa frame wrote its pid", || !pid().trim().is_empty()).await;
+    // Its pid comes before its first read: killed between them, it would never count as spoken to.
+    until("the first salsa frame hears the edge", || {
+        vnc_spawns(d) == 1
+    })
+    .await;
     let pid = pid();
     let killed = std::process::Command::new("kill")
         .args(["-KILL", pid.trim()])

@@ -209,6 +209,9 @@ for col in ["rdp_auth", "rdp_kdc", "rdp_kdc_cert_sha256", "rdp_realm", "rdp_spn_
 c.execute("PRAGMA user_version = 11")
 c.commit()
 PY
+# A command that writes upgrades it (a list leaves the store as it is: gate 11's store.sh).
+cli old-write target remove not-there --state-dir "$OLD"
+want_rc old-write 1
 cli old-list target list --json --state-dir "$OLD"
 want_rc old-list 0
 jq -e '.targets[] | select(.name == "old") | [.auth, .credentials, .logon, .kdc, .realm] == ["ntlm", "vault", "delegate", null, null]' \

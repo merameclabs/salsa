@@ -10,22 +10,35 @@ import { withStepUp } from './step-up.ts';
 
 /** The API, less the methods the app's build leaves out (api-left-out.ts), as it is: a call the
  * server refuses for a step-up fails, and its caller asks for the step-up itself, or doesn't
- * (step-up.ts). */
+ * (step-up.ts); one that says the browser is signed out tells no one but its caller. */
 export const apiUnasked: Omit<Api, ApiLeftOut> = createApi();
 
+let signedOutThen: () => void = () => {};
+
+/** The shell's answer to a call that finds the browser signed out: sign-in, in place of the page. */
+export function onSignedOut(then: () => void): void {
+  signedOutThen = then;
+}
+
 /** The API: an admin's risky change, and their seeing someone else's screen, asks for a step-up
- * when the server wants one (step-up.ts). */
-export const api: Omit<Api, ApiLeftOut> = withStepUp(apiUnasked);
+ * when the server wants one (step-up.ts), and a call that finds the browser signed out tells the
+ * shell, so that no view has to (its caller has the failure too, on a page that goes). */
+export const api: Omit<Api, ApiLeftOut> = withStepUp(apiUnasked, (e) => {
+  if (signedOut(e)) signedOutThen();
+});
+
+/** Which page of a list to read: up to 200 of it, after `cursor`. */
+type PageQuery = { readonly limit: number; readonly cursor?: string };
 
 /** Every page of a list, following `next_cursor`. */
-export async function allPages<T>(page: (cursor: string | undefined) => Promise<{ readonly items: readonly T[]; readonly next_cursor: string | null }>): Promise<T[]> {
+export async function allPages<T>(page: (query: PageQuery) => Promise<{ readonly items: readonly T[]; readonly next_cursor: string | null }>): Promise<T[]> {
   const items: T[] = [];
-  let cursor: string | undefined;
+  let query: PageQuery = { limit: 200 };
   for (;;) {
-    const answer = await page(cursor);
+    const answer = await page(query);
     items.push(...answer.items);
     if (answer.next_cursor === null) return items;
-    cursor = answer.next_cursor;
+    query = { limit: 200, cursor: answer.next_cursor };
   }
 }
 

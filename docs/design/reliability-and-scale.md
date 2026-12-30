@@ -94,8 +94,20 @@ ends with the pieces of work that build it.
      store, each as its card (its head's, the API's `Run` as its node last wrote it), and follows
      a run's events there; a command to a run going is carried to its node;
      a person's runs going are counted in the store as one starts, under the writer lock; and a
-     node's start goes on with every run of its own that hasn't ended, in two reads. A Salsa
-     client's link: the node that holds it is its row's in `client_links`; a session on another
+     node's start goes on with every run of its own that hasn't ended, in two reads. The
+     conversation its runner goes on from is kept until the run ends, and dropped by the write of
+     its end; those an older salsa left are dropped once an hour, 20 a write, by one node for all.
+     An ended run's events stay. Two things not built that would bound what they take: a setting
+     that removes runs some days after their end (off by default, since a person may look at an
+     old run); and each ended run's events in one zstd piece, in a table of their own, by the hourly
+     drop above. Measured on 30 short runs of real models (215 kB of events): 3.3 times smaller at
+     level 3 (2.0 to 4.0 a run), 3.5 at level 19, and 3.1 times as a SQLite file. A salsa from before
+     would show such a run with no steps, so the store may hold one only once it takes no such salsa
+     (`takes_from`): one upgrade after the one that brings it. That gain is late and small beside the
+     recordings', so it waits. A start's key (`run_keys`): the same start sent again
+     to any node is its run, looked for in the transaction that counts the person's runs, so two at
+     once are one run; it is kept with the run. A node from before keys refuses one (400, an unknown
+     member) and starts nothing, which is why it is a member of the body and not a header. A Salsa client's link: the node that holds it is its row's in `client_links`; a session on another
      node asks that node for the stream, and the stream dialed back to any node is carried to the
      session's by its id; and what ends a link (a newer link, a removal, an enrolment, written by
      any node or CLI) reaches its node through the clients' numbered events (`client_events`),
@@ -254,7 +266,7 @@ its viewers' egresses and what the hub learnt of its host); its display processe
 the edge, and the new edge starts its own and asks for an `Epoch`: V viewers resume from a key
 frame, and a passthrough primary on V (its replay buffer went with the edge), which may return to
 passthrough at a later `Epoch`. The storm control is a token bucket per node (`[resync]`,
-`crates/salsa-edge/src/resync.rs`): a display started again and a join's key frame each take an
+`crates/salsa-config/src/resync.rs`): a display started again and a join's key frame each take an
 event before they are asked for, and key frames are charged their bytes as they go. T10 for
 desktops is `salsa-dev bench restart --desktops` (`sandbox.t10.desktops`).
 Make-before-break on one binary: SIGHUP has the
@@ -420,7 +432,10 @@ The lane's sight of every commit serves the store's other readers too, on a SQLi
 clients' events, the vault's entries from other nodes and the sandbox targets' rows are read when
 a commit lands, which is the only time they can have changed, and every ten seconds besides;
 they were read every second. One thing waits longer for it: a vault change this node couldn't
-put in the store is tried again at the next commit or within ten seconds, not within one. What
+put in the store is tried again at the next commit or within ten seconds, not within one. A
+secret a node doesn't find, or may not type, is looked for in the store before the node says so:
+someone may have just added it through another node. Names that don't exist cost one such look a
+second, however many ask. What
 the clock decides is not read this way: the access sweep and the login sweep (a sign-in's
 expiry) are read every second, as before, and a sandbox target's lifetime has a timer of its
 own. What waits for a person (`GET /me/waiting`, the page's one poll) is read at a commit too,

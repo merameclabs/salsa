@@ -202,6 +202,10 @@ jq -e --arg link "$PUBLIC/app/confirmations/$AP" 'length == 1 and (.[0] | .from 
 ! grep -qF "SECRET-WORDS" "$W/held-mail.json" || fail "the mail says the held command: $(cat "$W/held-mail.json")"
 confirm_to_end alice
 until_true 30 mailed alice@example.test "A run ended" || fail "no mail of the run's end reached alice: $(mails)"
+# Its link is what came of the run, beside its recording: it opens no session on the target.
+mails 'map(select(.subject == "A run ended"))' >"$W/end-mail.json"
+jq -e --arg public "$PUBLIC" --arg run "$ALICE_RUN" 'length == 1 and (.[0].text | contains("Open it in Salsa: " + $public + "/app/recordings/") and contains("?run=" + $run + "\n"))' "$W/end-mail.json" >/dev/null ||
+  fail "alice's mail of the run's end: $(cat "$W/end-mail.json")"
 echo "ok: a held run e-mails its person with no browser subscribed, with the link to the confirmation; and its end"
 if [[ $MODE == app ]]; then
   # dave's test mail and alice's two: through the app's mail server, set with no restart.

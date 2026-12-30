@@ -106,6 +106,18 @@ function watchRun(handle) {
 // The run the page shows: its steps so far are on the page, and the rest come from the backend's
 // follow (a long poll), until it ends. A poll that fails is tried again, later each time.
 const run = byId('site-run');
+/** Shows all that the held action does, which can be confirmed only then. */
+async function showHeld(id, approval) {
+  const named = byId('site-run-approval');
+  if (named.value === approval && !byId('site-run-confirm').disabled) return;
+  named.value = approval;
+  byId('site-run-held-text').textContent = '';
+  byId('site-run-confirm').disabled = true;
+  const response = await fetch(`/api/runs/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(approval)}`).catch(() => null);
+  if (response === null || !response.ok) return; // read again at the run's next answer
+  byId('site-run-held-text').textContent = (await response.json()).text;
+  byId('site-run-confirm').disabled = false;
+}
 async function follow() {
   const id = run.dataset.run;
   let after = run.dataset.after;
@@ -135,7 +147,9 @@ async function follow() {
     }
     after = answer.after;
     byId('site-run-state').textContent = `${id} ${answer.run.state}`;
-    byId('site-run-held').hidden = answer.run.state !== 'waiting' || answer.run.waiting === null;
+    const waits = answer.run.state === 'waiting' ? answer.run.waiting : null;
+    byId('site-run-held').hidden = waits === null;
+    if (waits !== null) await showHeld(id, waits);
     // Wake while it sleeps; the message box's label says when the run waits for a reply.
     byId('site-run-wake-form').hidden = answer.run.state !== 'sleeping';
     byId('site-run-message-label').textContent = answer.run.state === 'asking' ? 'Your reply to the agent' : 'Message to the agent';

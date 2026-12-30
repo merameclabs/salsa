@@ -239,14 +239,15 @@ async function listProviders() {
   );
 }
 
-// The run's desktop, watched as the agent drives it: a live view, which never acts on it. Its
-// `salsa-lease` event says who acts: the agent, no one (paused), or a person who took over in Salsa.
+// The run's desktop, watched as the agent drives it. Its `salsa-lease` event says who acts: the
+// agent, no one (paused), or a person, here or in Salsa's own page.
 const watch = byId('host-agent-watch');
 watch.tickets = tickets;
 const LEASE = { agent: 'The agent acts.', paused: 'Paused: no one acts.', person: 'A person acts.' };
 watch.addEventListener('salsa-lease', (e) => {
   byId('host-agent-lease').textContent = LEASE[e.detail.state];
   logEvent(watch.localName, 'salsa-lease', e.detail);
+  showControls();
 });
 for (const name of ['salsa-ready', 'salsa-error']) watch.addEventListener(name, (e) => logEvent(watch.localName, name, e.detail));
 watch.addEventListener('salsa-status', (e) => {
@@ -254,6 +255,37 @@ watch.addEventListener('salsa-status', (e) => {
   byId('host-agent-watch-status').textContent = `${s.status}${s.role === null ? '' : ` ${s.role}`}${s.error === null ? '' : ` ${s.error}`}`;
   // A watch that ended says nothing of who acts.
   if (['closed', 'error'].includes(s.status)) byId('host-agent-lease').textContent = '';
+  showControls();
+});
+
+// Taking it over: where the backend allows it, its view tickets have `control`, and it asks Salsa
+// to give this view the keyboard and the pointer, and to give the desktop back to the agent.
+let mayTakeOver = false;
+backend('/api/may').then((may) => {
+  mayTakeOver = may.take_over;
+  showControls();
+});
+function showControls() {
+  const open = mayTakeOver && watch.status.status === 'open' && watch.lease !== null;
+  const mine = open && watch.status.role === 'controller';
+  byId('host-agent-take-over').hidden = !open || mine;
+  byId('host-agent-hand-back').hidden = !mine;
+}
+const lease = (change) => backend(`/api/sessions/${encodeURIComponent(watch.status.session)}/lease`, change);
+byId('host-agent-take-over').addEventListener('click', async () => {
+  try {
+    await lease({ op: 'take_over', viewer: watch.status.viewer });
+    watch.focus();
+  } catch (error) {
+    logEvent('host', 'take-over-refused', error.message);
+  }
+});
+byId('host-agent-hand-back').addEventListener('click', async () => {
+  try {
+    await lease({ op: 'hand_back' });
+  } catch (error) {
+    logEvent('host', 'hand-back-refused', error.message);
+  }
 });
 
 /** Watches the run's session `handle`, once its `session` event names a desktop. */
@@ -269,6 +301,8 @@ const ENDED = ['done', 'failed', 'stopped', 'budget', 'killed'];
 // The run this tab follows, kept across a reload.
 const KEPT = 'plain.run';
 let run = null;
+/** The held action whose text the page shows. */
+let shown = null;
 let following = false;
 
 function showRun(current) {
@@ -276,6 +310,25 @@ function showRun(current) {
   byId('host-agent-state').textContent = `${current.id} ${current.state}`;
   const held = byId('host-agent-held');
   held.hidden = current.state !== 'waiting' || current.waiting === null;
+  if (!held.hidden && shown !== current.waiting) showHeld(current.id, current.waiting);
+}
+
+/** Shows all that the held action does, and lets it be confirmed only then: the run's event may leave
+ * out what a file gets, an environment or the rest of a long command (its `cut`). */
+async function showHeld(id, approval) {
+  shown = approval;
+  byId('host-agent-held-text').textContent = '';
+  byId('host-agent-confirm').disabled = true;
+  try {
+    const { text } = await backend(`/api/runs/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(approval)}`);
+    if (shown !== approval) return;
+    byId('host-agent-held-text').textContent = text;
+    byId('host-agent-confirm').disabled = false;
+  } catch (error) {
+    // Read again at the run's next answer.
+    if (shown === approval) shown = null;
+    logEvent('host', 'held-refused', { code: error.code, message: error.message });
+  }
 }
 
 /** Follows run `id` from its first event until it ends. A poll that may succeed later (the
@@ -301,7 +354,6 @@ async function follow(id) {
     trouble.hidden = true;
     for (const event of answer.events) {
       byId('host-agent-steps').append(item([event.kind, event.text]));
-      if (event.kind === 'confirmation') byId('host-agent-held-text').textContent = event.text;
       if (event.kind === 'session' && event.detail.desktop === true) watchRun(event.detail.handle);
     }
     after = answer.after;
@@ -361,9 +413,11 @@ byId('host-agent-stop').addEventListener('click', () => {
 });
 for (const decision of ['confirm', 'decline']) {
   byId(`host-agent-${decision}`).addEventListener('click', () => {
-    if (run === null || run.waiting === null) return;
+    // The action shown, whatever waits by now.
+    const approval = shown ?? run?.waiting;
+    if (run === null || !approval) return;
     byId('host-agent-held').hidden = true;
-    backend(`/api/runs/${encodeURIComponent(run.id)}/confirmations/${encodeURIComponent(run.waiting)}`, { decision }).catch(refused(decision));
+    backend(`/api/runs/${encodeURIComponent(run.id)}/confirmations/${encodeURIComponent(approval)}`, { decision }).catch(refused(decision));
   });
 }
 

@@ -10,6 +10,8 @@
 //!   self-signed one served until the first comes, due. `null` on plain HTTP.
 //! - **`outage`:** this node's outage model ([`crate::node`]): fenced or not, how old its last good
 //!   reading of the kill log is, and `[outage]`'s settings. `null` before the edge starts it.
+//! - **`disk`:** the room left on the disk that holds this node's state directory, its recordings
+//!   above all, when it is full at its pace, and whether that needs an admin ([`crate::disk`]). `null` when the system doesn't say.
 
 use axum::http::Uri;
 use axum::response::{IntoResponse, Response};
@@ -73,6 +75,8 @@ pub(crate) async fn get(state: &AppState, uri: &Uri) -> Result<Response, ApiErro
         "confirmations": confirmations,
         "certificate": certificate,
         "outage": state.node.json(),
+        "disk": crate::disk::Room::of(&state.config.state_dir)
+            .map(|room| room.json(state.disk.hours())),
     });
     Ok(axum::Json(answer).into_response())
 }

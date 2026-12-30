@@ -109,7 +109,7 @@ export function Users({ q: initial }: { readonly q: string }) {
           )}
           {list.next !== null && (
             <p>
-              <Button testId="app-admin-users-more" busy={busy} onClick={more}>
+              <Button busy={busy} onClick={more} testId="app-users-more">
                 {t('users.more')}
               </Button>
             </p>

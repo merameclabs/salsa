@@ -10,15 +10,13 @@
 // wins, and the section says so, with its host and port, as a save does.
 
 import type { AdminMail, MailWrite } from '@salsa/api';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, notFound, signedOut } from '../api.ts';
+import { useForm } from '../admin/form.tsx';
+import { api, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
-import { Field } from '../ds/field.tsx';
-import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
 import { mailInUseText, mailSavedText } from './admin-views.ts';
 
 type Security = MailWrite['security'];
@@ -31,56 +29,33 @@ type Read =
   | { readonly state: 'error'; readonly message: string }
   | { readonly state: 'ready'; readonly mail: AdminMail };
 
-/** Each field's error, and `form`: a refusal of none of them. */
-type Errors = Partial<Record<'host' | 'port' | 'user' | 'password' | 'from' | 'form', string>>;
-
 /** What the last action came to: said under the buttons, as a status or an alert. */
 type Said = { readonly ok: boolean; readonly text: string } | null;
 
 export function MailSection() {
-  const { signedOut: onSignedOut } = useContext(User);
   const [read, setRead] = useState<Read>({ state: 'loading' });
-  const [host, setHost] = useState('');
-  const [port, setPort] = useState('');
-  const [security, setSecurity] = useState<Security>('starttls');
-  const [user, setUser] = useState('');
-  const [password, setPassword] = useState('');
-  const [from, setFrom] = useState('');
-  const [errors, setErrors] = useState<Errors>({});
+  // The fields as the server's last answer has them.
+  const s = read.state === 'ready' ? read.mail.app?.settings : undefined;
+  const form = useForm(
+    'app-mail',
+    { host: s?.host ?? '', security: s?.security ?? 'starttls', port: s === undefined ? '' : String(s.port), user: s?.user ?? '', password: '', from: s?.from ?? '' },
+    read.state === 'ready' ? read.mail : null,
+    true,
+  );
   const [busy, setBusy] = useState<'save' | 'test' | 'remove' | null>(null);
   const [said, setSaid] = useState<Said>(null);
-  const hostRef = useRef<HTMLInputElement>(null);
-
-  /** The form as `mail` has it. */
-  const show = (mail: AdminMail) => {
-    const s = mail.app?.settings;
-    setHost(s?.host ?? '');
-    setPort(s === undefined ? '' : String(s.port));
-    setSecurity(s?.security ?? 'starttls');
-    setUser(s?.user ?? '');
-    setPassword('');
-    setFrom(s?.from ?? '');
-    setErrors({});
-    setRead({ state: 'ready', mail });
-  };
-  const failed = (e: unknown): boolean => {
-    if (signedOut(e)) {
-      onSignedOut();
-      return true;
-    }
-    return false;
-  };
+  const show = (mail: AdminMail) => setRead({ state: 'ready', mail });
   const load = () => {
     setRead({ state: 'loading' });
     api.adminMailGet().then(show, (e: unknown) => {
-      if (!failed(e)) setRead({ state: 'error', message: messageOf(e) });
+      setRead({ state: 'error', message: messageOf(e) });
     });
   };
   useEffect(load, []);
   /** Reads it again with the form kept on the page (and the focus where it is). */
   const refresh = () => {
     api.adminMailGet().then(show, (e: unknown) => {
-      if (!failed(e)) setSaid({ ok: false, text: messageOf(e) });
+      setSaid({ ok: false, text: messageOf(e) });
     });
   };
 
@@ -90,7 +65,9 @@ export function MailSection() {
   const app = mail.app;
 
   const save = () => {
-    const found: Errors = {};
+    const { host, port, user, password, from } = form.values;
+    const security = form.values.security as Security;
+    const found: Parameters<typeof form.check>[0] = {};
     if (host.trim() === '') found.host = t('mail.required');
     const typed = port.trim() === '' ? null : Number(port);
     if (typed !== null && (!Number.isInteger(typed) || typed < 1 || typed > 65_535)) found.port = t('mail.port-invalid');
@@ -106,9 +83,8 @@ export function MailSection() {
       app.settings.security === security &&
       app.settings.user === named;
     if (named !== '' && password === '' && !kept) found.password = app?.password.set ? t('mail.password-again') : t('mail.password-required');
-    setErrors(found);
     setSaid(null);
-    if (Object.keys(found).length > 0) return;
+    if (!form.check(found)) return;
     setBusy('save');
     const body: MailWrite = {
       host: host.trim(),
@@ -126,23 +102,13 @@ export function MailSection() {
       },
       (e: unknown) => {
         setBusy(null);
-        if (failed(e)) return;
         // Changed or removed in another tab since this page read it: shown as it is now.
         if (isCode(e, 412) || notFound(e)) {
           setSaid({ ok: false, text: t('mail.stale') });
           refresh();
           return;
         }
-        const at: Errors = {};
-        for (const f of fieldErrors(e)) {
-          if (f.name === '/host') at.host ??= f.detail;
-          else if (f.name === '/port') at.port ??= f.detail;
-          else if (f.name === '/user') at.user ??= f.detail;
-          else if (f.name === '/password') at.password ??= f.detail;
-          else if (f.name === '/from') at.from ??= f.detail;
-          else at.form ??= f.detail;
-        }
-        setErrors(Object.keys(at).length > 0 ? at : { form: messageOf(e) });
+        form.refused(e);
       },
     );
   };
@@ -157,7 +123,7 @@ export function MailSection() {
       },
       (e: unknown) => {
         setBusy(null);
-        if (!failed(e)) setSaid({ ok: false, text: messageOf(e) });
+        setSaid({ ok: false, text: messageOf(e) });
       },
     );
   };
@@ -172,11 +138,10 @@ export function MailSection() {
         show({ ...mail, in_use: mail.config === null ? 'none' : 'config', app: null, etag: null });
         setSaid({ ok: true, text: t('mail.removed') });
         // Its button is gone: the focus goes to the form's first field.
-        hostRef.current?.focus();
+        form.focus.current?.focus();
       },
       (e: unknown) => {
         setBusy(null);
-        if (failed(e)) return;
         if (isCode(e, 412) || notFound(e)) {
           setSaid({ ok: false, text: t('mail.stale') });
           refresh();
@@ -187,6 +152,7 @@ export function MailSection() {
     );
   };
 
+  const { values } = form;
   return (
     <div class="mail-server">
       <p class="view-text mail-in-use" data-testid="app-mail-in-use">
@@ -200,45 +166,19 @@ export function MailSection() {
           if (busy === null) save();
         }}
       >
-        <Field id="app-mail-host" label={t('mail.host')} description={t('mail.host.help')} value={host} onInput={setHost} inputRef={hostRef} error={errors.host} errorAlert required />
-        <Select
-          id="app-mail-security"
-          label={t('mail.security')}
-          description={t('mail.security.help')}
-          value={security}
-          choices={SECURITIES.map((s) => ({ value: s, label: t(`mail.security.${s}`) }))}
-          onChange={(v) => {
-            const next = v as Security;
-            // A port that was the old security's own follows the new one's.
-            if (port.trim() === String(PORTS[security])) setPort(String(PORTS[next]));
-            setSecurity(next);
-          }}
-        />
-        <Field
-          id="app-mail-port"
-          label={t('mail.port')}
-          description={t('mail.port.help', { port: PORTS[security] })}
-          type="number"
-          value={port}
-          onInput={setPort}
-          error={errors.port}
-          errorAlert
-        />
-        <Field id="app-mail-user" label={t('mail.user')} description={t('mail.user.help')} value={user} onInput={setUser} error={errors.user} errorAlert />
-        <Field
-          id="app-mail-password"
-          label={t('mail.password')}
-          description={app?.password.set ? t('mail.password.kept') : t('mail.password.help')}
-          type="password"
-          value={password}
-          onInput={setPassword}
-          error={errors.password}
-          errorAlert
-        />
-        <Field id="app-mail-from" label={t('mail.from')} description={t('mail.from.help')} value={from} onInput={setFrom} error={errors.from} errorAlert required />
-        {errors.form !== undefined && (
-          <p role="alert" data-testid="app-mail-error" class="admin-status mail-refused">
-            {errors.form}
+        {form.field('host', t('mail.host'), { description: t('mail.host.help'), required: true, first: true })}
+        {form.select('security', t('mail.security'), SECURITIES.map((value) => ({ value, label: t(`mail.security.${value}`) })), {
+          description: t('mail.security.help'),
+          // A port that was the old security's own follows the new one's.
+          onChange: (security) => form.set({ security, ...(values.port.trim() === String(PORTS[values.security as Security]) ? { port: String(PORTS[security as Security]) } : {}) }),
+        })}
+        {form.field('port', t('mail.port'), { description: t('mail.port.help', { port: PORTS[values.security as Security] }), type: 'number' })}
+        {form.field('user', t('mail.user'), { description: t('mail.user.help') })}
+        {form.field('password', t('mail.password'), { description: app?.password.set ? t('mail.password.kept') : t('mail.password.help'), type: 'password' })}
+        {form.field('from', t('mail.from'), { description: t('mail.from.help'), required: true })}
+        {form.at(null) !== undefined && (
+          <p role="alert" class="admin-status mail-refused">
+            {form.at(null)}
           </p>
         )}
         <div class="policy-buttons">

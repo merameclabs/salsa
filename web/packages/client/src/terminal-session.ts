@@ -53,7 +53,7 @@ import {
 import { installTextBlink } from './blink.ts';
 import { type TerminalGap, gapAt, markerCount, markerLine } from './gaps.ts';
 import { deepActive, focusIsFree, startingControl } from './focus.ts';
-import { FitAddon, type GhosttyCell, Terminal } from './ghostty.ts';
+import { type GhosttyCell, Terminal } from './ghostty.ts';
 import type { AppearanceState, DiffUpdate, FromWorker, KeyInput, ModesState, MouseInput, NetState, SessionState } from './net/protocol.ts';
 import type { HeldAck } from './net/still-ack.ts';
 import { isEscapeChord } from './compose.ts';
@@ -77,6 +77,9 @@ const CURSOR_STEADY_MS = 600;
 const EXPIRY_LOOK_MS = 250;
 /** Resizes are sent once the window has stopped changing for this long. */
 const RESIZE_DEBOUNCE_MS = 100;
+/** The fewest columns asked for, and the width kept clear at the right for ghostty-web's scrollbar. */
+const MIN_COLS = 2;
+const SCROLLBAR_PX = 15;
 /** The most keys whose timings are kept (the test hook's `t3()`). */
 const T3_KEYS = 1000;
 /** The most terminal paints kept (the test hook's `terminalPaints()`). */
@@ -244,7 +247,6 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   #oneRead: <T>(work: () => T) => T = (work) => work();
   /** Holds the cursor steady (still.ts), while the link's frames draw the terminal. */
   #steady: ((ms: number) => void) | null = null;
-  #fit: FitAddon | null = null;
   #resizeTimer: ReturnType<typeof setTimeout> | undefined;
   #expiryTimer: ReturnType<typeof setTimeout> | undefined;
   /** The size last asked of the gateway, so a resize is sent only when it changes. */
@@ -521,7 +523,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     // scrolls (the elements' style), and its scrollbars would take a row or a column of the fit.
     const role = this.container.dataset['role'];
     this.container.dataset['role'] = 'controller';
-    const size = this.unmeasurable() ? undefined : this.#fit?.proposeDimensions();
+    const size = this.unmeasurable() ? undefined : this.#fitting();
     if (role === undefined) delete this.container.dataset['role'];
     else this.container.dataset['role'] = role;
     const cols = size?.cols ?? t.cols;
@@ -567,8 +569,6 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#term = t;
     // Exact colours, black included: `open()` and `reset()` build the WASM config from this.
     installWasmConfig(t, () => wasmConfig(built, scrollbackBytes(SCROLLBACK_LINES, t.cols)));
-    this.#fit = new FitAddon();
-    t.loadAddon(this.#fit);
     // ghostty-web's `open()` ends with its `focus()`, which takes the focus at once and again in a
     // 0 ms timer, from wherever it is: the terminal takes it below, only where it may.
     const wanted = Terminal.prototype.focus;
@@ -757,15 +757,29 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#drawOverlay();
   }
 
+  /** The columns and rows the container holds beside the terminal's scrollbar, or undefined before
+   * the terminal's cells have a size. */
+  #fitting(): { cols: number; rows: number } | undefined {
+    const cell = this.#term?.renderer?.getMetrics();
+    if (cell === undefined || !(cell.width > 0 && cell.height > 0)) return undefined;
+    const { clientWidth, clientHeight } = this.container;
+    const css = getComputedStyle(this.container);
+    const held = (length: number, start: string, end: string, size: number) => Math.floor((length - (Number.parseInt(start) || 0) - (Number.parseInt(end) || 0)) / size);
+    return {
+      cols: Math.max(MIN_COLS, held(clientWidth - SCROLLBAR_PX, css.paddingLeft, css.paddingRight, cell.width)),
+      rows: Math.max(1, held(clientHeight, css.paddingTop, css.paddingBottom, cell.height)),
+    };
+  }
+
   /** @internal The controller asks the gateway for the size its window fits; viewers keep the
    * gateway's. */
   proposeSize(): void {
     const s = this.state;
-    if (s?.status !== 'open' || s.role !== 'controller' || this.#fit === null) return;
+    if (s?.status !== 'open' || s.role !== 'controller') return;
     // A hidden container (a background tab) measures 0 × 0: its size is the last one.
     if (!this.visible || this.unmeasurable()) return;
-    const size = this.#fit.proposeDimensions();
-    if (size === undefined || size.cols < 1 || size.rows < 1) return;
+    const size = this.#fitting();
+    if (size === undefined) return;
     if (this.#requested !== null && this.#requested.cols === size.cols && this.#requested.rows === size.rows) return;
     this.#requested = { cols: size.cols, rows: size.rows };
     this.link?.post({ type: 'resize', cols: size.cols, rows: size.rows });
@@ -885,7 +899,6 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     this.#draw = null;
     this.#oneRead = (work) => work();
     this.#steady = null;
-    this.#fit = null;
     this.container.replaceChildren();
   }
 

@@ -44,7 +44,7 @@ function approval(id: string): Record<string, unknown> {
   return {
     id, status: 'pending', agent: { id: 'ag-1', kind: 'dev', name: 'dev' }, target: 'dev-ssh', tags: [], action: 'shell.run',
     command: 'uptime', window: null, path: null, signal: null, secret_ref: null, shell: null, workdir: null, env: null, justification: null,
-    policies: [], grace_until: null, created_at: '2026-11-29T10:00:00Z', expires_at: '2099-01-01T00:00:00Z', decided_at: null, screen: null, safety_checks: null,
+    policies: [], grace_until: null, created_at: '2026-11-29T10:00:00Z', expires_at: '2099-01-01T00:00:00Z', decided_at: null, screen: null, safety_checks: null, writes: null,
     hold: 'confirm', user: 'the dev user', may_decide: true,
   };
 }
@@ -505,8 +505,28 @@ test('the button stays under the pointer: pressed twice where it was, the naviga
   await sessionOpen(page);
 });
 
+test("at a phone's width what waits for the person comes before the search in the Tab order @app", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await confirmations(page, () => 1);
+  await page.goto(appUrl());
+  await expect(page.getByTestId('app-nav-waits')).toHaveText('1 confirmation waits for you');
+  await toggle(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle(page)).toHaveAttribute('aria-expanded', 'true');
+  for (const next of ['app-nav-home', 'app-nav-waits', 'app-nav-search', 'app-nav-targets']) {
+    await page.keyboard.press('Tab');
+    expect(await focused(page)).toBe(next);
+    await ringed(page);
+  }
+  // Its Enter goes to what waits.
+  await page.getByTestId('app-nav-waits').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('app-inbox')).toBeVisible();
+});
+
 test("at a phone's width a menu button opens the navigation over the page @app", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
+  await confirmations(page, () => 0);
   await page.goto(appUrl());
   await expect(page.getByTestId('salsa-targets-list')).toBeVisible();
   await expect(shell(page)).toHaveAttribute('data-layout', 'phone');
@@ -547,8 +567,8 @@ test("at a phone's width a menu button opens the navigation over the page @app",
   await expect(place(page, 'inbox')).toBeHidden();
   await page.keyboard.press('Enter');
   await expect(button).toHaveAttribute('aria-expanded', 'true');
-  // From the button, the mark after it in the head, the palette's Search,
-  // then the first place.
+  // From the button, the mark after it in the head, the palette's Search
+  // (nothing waits for the person), then the first place.
   await page.keyboard.press('Tab');
   expect(await focused(page)).toBe('app-nav-home');
   await page.keyboard.press('Tab');

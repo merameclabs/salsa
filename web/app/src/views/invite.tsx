@@ -18,7 +18,7 @@
 // The body of its page: the shell gives it its root and heading (the welcome card), and loads it as a
 // chunk of its own.
 
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 import { Button } from '../ds/button.tsx';
 import { keyRound } from '../ds/icons.ts';
@@ -98,15 +98,21 @@ export function InviteView() {
     };
   }, [attempt]);
 
+  // Joined, they go home once the server has said who they are: sooner, home finds nobody signed in
+  // and shows sign-in for a moment.
+  const joined = useRef(false);
+  useEffect(() => {
+    if (joined.current && user.state !== 'loading') go(BASE, { replace: true });
+  }, [user]);
+
   const accept = () => {
     if (code === null || read.state !== 'ready') return;
     setBusy(true);
     setError(null);
     acceptInvitation(code).then(
       () => {
-        setBusy(false);
+        joined.current = true;
         reload();
-        go(BASE, { replace: true });
       },
       (e: unknown) => {
         setBusy(false);
@@ -172,7 +178,7 @@ export function InviteView() {
         </div>
       )}
       {read.state === 'failed' && (
-        <div role="alert" class="state-error" data-testid="app-invite-failed">
+        <div role="alert" class="state-error">
           <p>{read.message}</p>
           <Button testId="app-invite-retry" onClick={() => setAttempt((n) => n + 1)}>
             {t('state.retry')}
@@ -181,11 +187,11 @@ export function InviteView() {
       )}
       {read.state === 'ready' &&
         (!passkeysSupported() ? (
-          <p data-testid="app-invite-unsupported" role="alert" class="state-error">
+          <p role="alert" class="state-error">
             {t('invite.unsupported')}
           </p>
         ) : (
-          <div class="view" data-testid="app-invite-ready">
+          <div class="view">
             <p class="welcome-lead" data-testid="app-invite-who">
               {read.invitation.invitedBy === null
                 ? t('invite.text.admin', { name: read.invitation.name, server: location.host, email: read.invitation.email })
@@ -199,7 +205,7 @@ export function InviteView() {
               </p>
             )}
             {error !== null && (
-              <p role="alert" class="state-error" data-testid="app-invite-error">
+              <p role="alert" class="state-error">
                 {error}
               </p>
             )}

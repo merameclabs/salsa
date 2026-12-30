@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { t } from '../messages/index.ts';
-import { askTakeOver, claimTakeOver, forgetTakeOver, handKey, handTakes, leaseButtons, leaseAsks, leaseHandle, leaseKey, leaseRequestView, onTakeOverAsked, requestKey } from './lease.ts';
+import { HELD_MS, askTakeOver, claimHeld, claimTakeOver, forgetTakeOver, handKey, handTakes, holdAcrossReload, keptFromAgent, leaseButtons, leaseAsks, leaseHandle, leaseKey, leaseRequestView, onTakeOverAsked, requestKey } from './lease.ts';
 
 test('the lease bar says who acts, and offers what each state and role allow', () => {
   for (const role of ['viewer', null] as const) {
@@ -10,7 +10,7 @@ test('the lease bar says who acts, and offers what each state and role allow', (
     assert.deepEqual(leaseButtons('agent', role), { pause: true, takeOver: true, handBack: false });
     assert.equal(t(leaseKey('paused', role)), 'Paused: no one is in control.');
     assert.deepEqual(leaseButtons('paused', role), { pause: false, takeOver: true, handBack: true });
-    assert.equal(t(leaseKey('person', role)), 'Another viewer is in control.');
+    assert.equal(t(leaseKey('person', role)), 'Another tab or person is in control.');
     assert.deepEqual(leaseButtons('person', role), { pause: false, takeOver: true, handBack: true });
   }
   assert.equal(t(leaseKey('person', 'controller')), 'You are in control.');
@@ -104,7 +104,7 @@ test('the lease bar offers what each lease state and role allow', () => {
   // A person holds it: this attachment, or another viewer.
   assert.equal(t(leaseKey('person', 'controller')), 'You are in control.');
   assert.deepEqual(leaseButtons('person', 'controller'), { takeOver: false, handBack: true, pause: false });
-  assert.equal(t(leaseKey('person', 'viewer')), 'Another viewer is in control.');
+  assert.equal(t(leaseKey('person', 'viewer')), 'Another tab or person is in control.');
   assert.deepEqual(leaseButtons('person', 'viewer'), { takeOver: true, handBack: true, pause: false });
   // The handle is the watch id up to its `/`.
   assert.equal(leaseHandle('sh-0123456789abcdef01234567'), 'sh-0123456789abcdef01234567');
@@ -139,4 +139,40 @@ test("the tab says the agent's request needs the person until one holds the sess
   assert.equal(leaseAsks({ state: 'paused' }, true), false);
   assert.equal(leaseAsks({ state: 'paused', request }, false), false);
   assert.equal(leaseAsks(null, true), false);
+});
+
+test('a page that goes while its person holds a session goes on with it once, if it is back soon', () => {
+  const kept = new Map<string, string>();
+  const page = new EventTarget();
+  const stubs = {
+    sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) },
+    addEventListener: page.addEventListener.bind(page),
+    removeEventListener: page.removeEventListener.bind(page),
+  };
+  const before = Object.fromEntries(Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const [k, value] of Object.entries(stubs)) Object.defineProperty(globalThis, k, { value, configurable: true });
+  try {
+    const end = holdAcrossReload('sh-1');
+    assert.equal(claimHeld('sh-1'), false);
+    page.dispatchEvent(new Event('pagehide'));
+    assert.equal(claimHeld('sh-2'), false);
+    assert.equal(claimHeld('sh-1'), true);
+    assert.equal(claimHeld('sh-1'), false);
+    page.dispatchEvent(new Event('pagehide'));
+    assert.equal(claimHeld('sh-1', Date.now() + HELD_MS + 1), false);
+    // Handed back: a page that goes then remembers nothing.
+    end();
+    page.dispatchEvent(new Event('pagehide'));
+    assert.equal(claimHeld('sh-1'), false);
+  } finally {
+    for (const [k, d] of Object.entries(before)) d === undefined ? Reflect.deleteProperty(globalThis, k) : Object.defineProperty(globalThis, k, d);
+  }
+});
+
+test('what a terminal shows while its person signs in is kept from the agent, and nothing else is', () => {
+  assert.equal(keptFromAgent('terminal', 'login'), true);
+  assert.equal(keptFromAgent('terminal', '2fa'), true);
+  assert.equal(keptFromAgent('terminal', 'other'), false);
+  assert.equal(keptFromAgent('terminal', undefined), false);
+  assert.equal(keptFromAgent('desktop', 'login'), false);
 });

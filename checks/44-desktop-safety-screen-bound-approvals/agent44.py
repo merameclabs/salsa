@@ -72,11 +72,11 @@ STALE_STEP = ("the act's step changed after it was held for confirmation (a newe
               "confirmation")
 STALE_SCREEN = ("the screen changed under the act after it was held for confirmation; nothing ran: look at this "
                 "screen and act again, which asks for a new confirmation")
-# The approval item, then screen and safety_checks (and window, after command; grace_until, after
-# policies), then the approver role's three.
+# The approval item, then screen and safety_checks (and window, after command; writes, after env;
+# grace_until, after policies), then the approver role's three.
 ITEM_KEYS = ["id", "status", "agent", "target", "tags", "action", "command", "window", "path", "signal", "secret_ref",
-             "shell", "workdir", "env", "justification", "policies", "grace_until", "created_at", "expires_at",
-             "decided_at", "screen", "safety_checks", "hold", "user", "may_decide"]
+             "shell", "workdir", "env", "writes", "justification", "policies", "grace_until", "created_at",
+             "expires_at", "decided_at", "screen", "safety_checks", "hold", "user", "may_decide"]
 SCREEN_KEYS = {"step", "frame", "width", "height", "image", "targets", "region", "binds"}
 EVIDENCE_KEYS = {"event", "call", "step", "based_on", "approval"}
 APPROVAL_KEYS = {"event", "approval", "status", "call", "via", "action", "command", "based_on", "screen",
@@ -739,6 +739,13 @@ def sc_rdp(a, o):
 # ---------------------------------------------------------------------------------------------
 # bench: a held act, the confirmed act, and the trajectory export
 
+# A hold takes its screen no sooner than 2 s after the last act's window (HOLD_AFTER_ACT in
+# salsa-edge's desktop.rs), so that what the act draws late is in the screen a person confirms; the
+# window of an act that returns no screen ends 1 s after its input. A hold is timed once both are past.
+SETTLED_S = 3.1
+HOLD_WAITS_MS = 2000
+
+
 def bench(a, o):
     log = a43.SceneLog(o.log)
     fresh(log, o.control)
@@ -757,6 +764,15 @@ def bench(a, o):
         r = a.call("act", args, keep=True)
         want(must(r, "a bench confirmed act")["replayed"] is False, "a bench confirmed act was a replay")
         confirmed_ms.append(r.ms)
+        if i + 1 < o.count:
+            time.sleep(SETTLED_S)
+    # And straight after an act, a hold waits.
+    args = {**args, "call_id": f"b-{run}-soon"}
+    r = a.call("act", args, keep=True)
+    held(r, "a hold straight after an act")
+    want(r.ms >= HOLD_WAITS_MS, f"a hold straight after an act took {r.ms:.0f} ms, want {HOLD_WAITS_MS} or more: "
+                                "its screen may lack what the act draws late")
+    soon_ms = r.ms
     a43.close(a, hd)
     sid = session_id(o.state, hd)
     finished(o.state, sid)
@@ -767,6 +783,7 @@ def bench(a, o):
         salsa(o.state, "recording", "export", sid, "--format", "trajectory", "--images", str(pathlib.Path(d) / "img"))
         export_ms.append((time.perf_counter() - t0) * 1000)
     return {"held_ms": oauth.summary(held_ms), "confirmed_ms": oauth.summary(confirmed_ms),
+            "held_soon_ms": round(soon_ms, 3),
             "export_ms": round(statistics.median(export_ms), 3)}
 
 

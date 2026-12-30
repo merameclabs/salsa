@@ -25,6 +25,7 @@ pub(crate) mod guide;
 pub(crate) mod keys;
 pub(crate) mod openai;
 pub(crate) mod screens;
+pub(crate) mod terminal;
 
 use std::process::ExitCode;
 
@@ -272,6 +273,13 @@ impl ToolOut {
     }
 }
 
+/// Beside a kept conversation's `messages`: the ids of the model's calls that wait for a person's
+/// confirmation, which haven't run ([`Link::hold`]).
+pub(crate) const HELD: &str = "held";
+/// The member the edge adds to a conversation a runner resumes from, true: the person declined
+/// what [`HELD`] names after the restart.
+pub(crate) const DECLINED: &str = "declined";
+
 /// What a request got.
 enum Answer {
     /// The edge's answer.
@@ -298,6 +306,8 @@ pub(crate) struct Link {
     /// The handles a call found ended (`session_expired`) since the loop last asked: the session
     /// ended under the run, which opens it again.
     expired: Vec<String>,
+    /// The conversation as [`Link::save`] kept it last.
+    kept: Value,
 }
 
 impl Link {
@@ -306,6 +316,7 @@ impl Link {
             socket,
             next: 1,
             expired: Vec::new(),
+            kept: Value::Null,
         }
     }
 
@@ -452,9 +463,31 @@ impl Link {
     }
 
     /// Keeps `conversation` with the run, for a runner that resumes it.
-    pub(crate) async fn save(&mut self, conversation: &Value) -> Result<(), Broken> {
-        let data = serde_json::to_vec(conversation).map_err(|e| Broken::Failed(e.to_string()))?;
+    pub(crate) async fn save(&mut self, conversation: Value) -> Result<(), Broken> {
+        self.kept = conversation;
+        self.keep().await
+    }
+
+    async fn keep(&mut self) -> Result<(), Broken> {
+        let data = serde_json::to_vec(&self.kept).map_err(|e| Broken::Failed(e.to_string()))?;
         self.ask_edge(Head::Save, &data).await.map(|_| ())
+    }
+
+    /// Keeps with the conversation that the model's calls `ids` wait for a person's confirmation
+    /// ([`HELD`]): while that is kept, none of them has run. Taken away (no ids) before they are
+    /// sent again, which may run them, so that a restart then finds nothing that says they didn't.
+    pub(crate) async fn hold(&mut self, ids: &[&str]) -> Result<(), Broken> {
+        let Some(kept) = self.kept.as_object_mut() else {
+            return Ok(());
+        };
+        if ids.is_empty() {
+            if kept.remove(HELD).is_none() {
+                return Ok(());
+            }
+        } else {
+            kept.insert(HELD.into(), ids.into());
+        }
+        self.keep().await
     }
 
     /// The conversation kept last, if one was.

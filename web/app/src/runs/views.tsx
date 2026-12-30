@@ -7,19 +7,19 @@
 //   app's one poller (confirms/waiting.ts: the runs and the agents' sessions, every 2 s while the
 //   page is visible), which the banner's Runs and the title count from too. The Ended list shows its
 //   newest ten, and a button under them the rest, its
-//   heading counting them all. The poller has the newest 50 ended runs (the server
+//   heading counting them all; a line over the lists says how many ended unfinished in the last
+//   day and links to the last. The poller has the newest 50 ended runs (the server
 //   reads a person's runs a page at a time, as far back as there are runs); with more, the heading
 //   says so (`50+`), and once those are shown, Show older runs reads the next page (`run_list`'s
 //   `ended_cursor`), and the next, to the oldest.
-// - **Each run is a row** (runs/glance.ts): its status pill, its task (the person's
+// - **Each run is a row** (runs/row.tsx, runs/glance.ts): its status pill, its task (the person's
 //   own words, as text) on one line, whole in its title and while the keyboard is in the row, how
 //   long it has run or waited for the person, its targets with their kinds' icons and its
 //   provider, its last step, and why it needs the person, or its state (a run whose agent waits
-//   for the person's reply has **Reply** for its Steps, the agent panel where the reply is
-//   written); an agent's request is Salsa's sentence and then the agent's words, as text.
+//   for the person's reply has the field for it, `ReplyBox`); an agent's request is Salsa's sentence and then the agent's words, as text.
 // - **An answer reads as one**: a run whose agent answered in
 //   words and waits shows the answer's first lines (the model's Markdown as plain text, runs/plain.ts),
-//   and **Mark done** beside Reply ends it done, the answer its summary (`run_done`). An ended
+//   and **That’s all: mark done** beside the reply's field ends it done, the answer its summary (`run_done`). An ended
 //   run says why it ended (a failed run whose reason Salsa knows, whose it is to mend: its provider
 //   is an admin's, under Agents, LLM providers), and shows
 //   its summary's first lines: what it did, or why it ended. A row kept in place while the person
@@ -30,7 +30,8 @@
 //   **Details** (its own page, with the screen it was held on); a call a grace hold holds is
 //   counted down, with **Stop** and **Go now**. From it: **Watch** a desktop's run
 //   (its session's tab, watching, where Take over, Hand back and Pause are), or
-//   the terminal a terminal's runner opened for the person, **Steps**
+//   the terminal a terminal's runner opened for the person, **Hand back** a session that is paused or
+//   theirs, **Steps**
 //   (its target's tab, whose agent panel follows the newest run there), and **Stop** while it goes
 //   on.
 // - **New task** (the page header's main action, and the form under the lists: runs/new-run.tsx,
@@ -53,30 +54,25 @@
 //   when the run is gone, to the list's heading.
 
 import type { Approval, Run } from '@salsa/api';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
+import { type Answer, useAnswers, useWaiting } from '../confirms/decide.ts';
 import { Button } from '../ds/button.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
-import { Icon } from '../ds/icon.tsx';
-import { bot, monitor, plus, squareTerminal } from '../ds/icons.ts';
-import { StatusPill } from '../ds/pill.tsx';
-import { t } from '../messages/index.ts';
-import { href } from '../routes.ts';
+import { bot, plus } from '../ds/icons.ts';
+import { type MessageKey, t } from '../messages/index.ts';
+import { stepsHref } from '../routes.ts';
 import { Loading } from '../views/states.tsx';
 import { User } from '../views/user.ts';
-import { ended, runWords } from '../workspace/agent-model.ts';
-import { decideListed } from '../confirms/decide.ts';
-import { GraceButtons, GraceCountdown } from '../confirms/grace.tsx';
-import { decideLabel, detailText, plainText } from '../confirms/model.ts';
-import { type Waiting, graceOfRun, onWaiting, refresh, refreshIfIdle, waiting } from '../confirms/waiting.ts';
-import { type Layout, arrange, arrived, pillOf, targetsOf, timeOf, turnOf } from './glance.ts';
-import { type Lists, type Row, endedWords, keptSummary, lists, needKey } from './model.ts';
-import { plainOf } from './plain.ts';
-import { EndedWhy, RunWords, markDone } from './words.tsx';
-import { newTask } from './new-task.ts';
-import { sessionsOf, watchOf } from './sessions.ts';
+import { ended } from '../workspace/agent-model.ts';
+import type { Layout } from './glance.ts';
+import { type Lists, type Row, lists, unfinishedOf } from './model.ts';
 import { NewRun } from './new-run.tsx';
+import { newTask } from './new-task.ts';
+import { olderPage } from './older.ts';
+import { RunRow, rowsOf, useStill } from './row.tsx';
+import { useNow } from './words.tsx';
 
 /** The lists' ids, in the page's order. */
 const LISTS = ['needs', 'running', 'ended'] as const;
@@ -85,88 +81,35 @@ const ENDED_SHOWN = 10;
 type ListName = (typeof LISTS)[number];
 
 export function RunsView() {
-  const { user, signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const admin = user.state === 'ready' && user.me.admin;
-  const [read, setRead] = useState<Waiting>(waiting);
-  const [busy, setBusy] = useState<string | null>(null);
+  const read = useWaiting();
   const [status, setStatus] = useState('');
+  const [busy, answer] = useAnswers(setStatus);
   const [said, setSaid] = useState('');
-  // The person is on the lists: the pointer moved over them, or the focus is in them.
-  const [pointer, setPointer] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const layout = useRef<Layout | null>(null);
   // The runs started from this page's form: its status says so, so they aren't announced again.
   const started = useRef(new Set<string>());
   // The older ended runs read a page at a time, and the cursor of the next page.
   const [older, setOlder] = useState<{ readonly runs: readonly Run[]; readonly cursor: string | null } | null>(null);
   const [olderBusy, setOlderBusy] = useState(false);
-  useEffect(() => {
-    setRead(waiting());
-    const off = onWaiting(setRead);
-    refreshIfIdle();
-    return off;
-  }, []);
   const live: Lists | null = read.state === 'ready' ? lists(withOlder(read.runs, older?.runs ?? []), read.sessions) : null;
   // Older ended runs the server has that the page hasn't read yet.
   const olderCursor = older === null ? (read.state === 'ready' ? (read.endedCursor ?? null) : null) : older.cursor;
-  const box = root.current;
-  const hold = pointer || (focused && box !== null && box.contains(document.activeElement));
+  const rows = rowsOf(live);
+  const approvals = new Map(read.state === 'ready' ? read.items.map((a) => [a.id, a]) : []);
   // The older ended runs the person asked for go under the Ended list's, even while the rows hold
   // still (they move none of them), and aren't announced as new.
   const asked = new Set((older?.runs ?? []).map((r) => r.id));
-  const shown = live === null ? null : withAsked(arrange(layout.current, live, hold), live, asked);
-  const rows = new Map(live === null ? [] : [...live.needs, ...live.running, ...live.ended].map((r) => [r.run.id, r]));
-  const approvals = new Map(read.state === 'ready' ? read.items.map((a) => [a.id, a]) : []);
-  // Whether the focus is in the lists as this render begins: a control removed in its commit had it.
-  useFocusFollows(root, shown, box !== null && box.contains(document.activeElement));
-  useLayoutEffect(() => {
-    if (shown === null) return;
-    const came = arrived(layout.current, shown).filter((id) => !started.current.has(id) && !asked.has(id));
-    layout.current = shown;
-    const first = came.length === 0 ? undefined : rows.get(came[0] ?? '');
-    if (first !== undefined) setSaid(came.length === 1 ? t('runs.arrived', { task: first.run.task, target: first.run.targets.join(', ') }) : t('runs.arrived.many', { count: came.length }));
-  });
-
-  const stop = (run: Run) => {
-    setBusy(run.id);
-    setStatus('');
-    api.runStop(run.id).then(
-      () => {
-        setBusy(null);
-        setStatus(t('runs.stopped', runWords(run)));
-        refresh();
-      },
-      (e: unknown) => {
-        setBusy(null);
-        if (signedOut(e)) onSignedOut();
-        else setStatus(messageOf(e));
-        refresh();
-      },
-    );
-  };
-
-  /** Ends a run that waits with its answer, done. */
-  const done = (run: Run) => {
-    setBusy(run.id);
-    setStatus('');
-    markDone(run, (said) => {
-      setBusy(null);
-      if (said === null) onSignedOut();
-      else setStatus(said);
-    });
-  };
-
-  /** Confirms or declines a run's held action in place, as the Inbox does. */
-  const decide = (run: Run, a: Approval, decision: 'confirm' | 'decline') => {
-    setBusy(run.id);
-    setStatus('');
-    decideListed(a, decision, (said) => {
-      setBusy(null);
-      if (said === null) onSignedOut();
-      else setStatus(said);
-    });
-  };
+  const { shown, hold, props } = useStill(
+    live,
+    () => false,
+    (layout, live) => withAsked(layout, live, asked),
+    (ids) => {
+      const came = ids.filter((id) => !started.current.has(id) && !asked.has(id));
+      const first = rows.get(came[0] ?? '');
+      if (first !== undefined) setSaid(came.length === 1 ? t('runs.arrived', { task: first.run.task, target: first.run.targets.join(', ') }) : t('runs.arrived.many', { count: came.length }));
+    },
+  );
 
   /** Reads the next page of older ended runs; the ended runs the page has now are kept with them,
    * so that none is lost between the poller's newest and that page as newer runs end. */
@@ -175,42 +118,36 @@ export function RunsView() {
     const had = withOlder(read.runs.filter((r) => ended(r)), older?.runs ?? []);
     setOlderBusy(true);
     setStatus('');
-    api.runList({ ended: true, cursor: olderCursor }).then(
+    olderPage((query) => api.runList(query), olderCursor, new Set(had.map((r) => r.id))).then(
       (page) => {
         setOlderBusy(false);
         setOlder({ runs: withOlder(had, page.items), cursor: page.next_cursor });
       },
       (e: unknown) => {
         setOlderBusy(false);
-        if (signedOut(e)) onSignedOut();
-        else setStatus(t('runs.ended.older.failed', { reason: messageOf(e) }));
+        setStatus(t('runs.ended.older.failed', { reason: messageOf(e) }));
       },
     );
   };
 
+  // The runs that ended unfinished of late, over the lists, where a person back at the page looks:
+  // as they were while the person is on the lists, so that the line moves nothing under them.
+  const unfinished = useRef<readonly Run[]>([]);
+  if (live !== null && !hold) unfinished.current = unfinishedOf(live.ended.map((r) => r.run), Date.now());
+  const last = unfinished.current[0];
+
   // No runs at all (a run held in place is one still read: `arrange` keeps no other).
   const none = live !== null && rows.size === 0;
-  const now = Date.now();
+  const now = useNow();
   return (
     <>
-      <p class="view-text">{t('runs.text')}</p>
       <p role="status" class="admin-status" data-testid="app-runs-status">
         {status}
       </p>
       <p role="status" class="visually-hidden" data-testid="app-runs-said">
         {said}
       </p>
-      <div
-        ref={root}
-        data-testid="app-runs-lists"
-        onPointerMove={() => setPointer(true)}
-        onPointerLeave={() => setPointer(false)}
-        onFocusIn={() => setFocused(true)}
-        onFocusOut={(e) => {
-          const next = e.relatedTarget;
-          if (!(next instanceof Node) || !e.currentTarget.contains(next)) setFocused(false);
-        }}
-      >
+      <div {...props} data-testid="app-runs-lists">
         {read.state === 'loading' && <Loading />}
         {read.state === 'error' && (
           <p class="view-text" data-testid="app-runs-failed">
@@ -230,6 +167,14 @@ export function RunsView() {
             }
           />
         )}
+        {last !== undefined && (
+          <p class="runs-unfinished" data-testid="app-runs-unfinished">
+            {t('runs.unfinished', { count: unfinished.current.length })}{' '}
+            <a href={stepsHref(last)} data-testid="app-runs-unfinished-last">
+              {last.task}
+            </a>
+          </p>
+        )}
         {!none &&
           shown !== null &&
           live !== null &&
@@ -244,9 +189,8 @@ export function RunsView() {
               now={now}
               admin={admin}
               busy={busy}
-              onStop={stop}
-              onDone={done}
-              onDecide={decide}
+              answer={answer}
+              onSaid={setStatus}
               older={name === 'ended' && olderCursor !== null ? { busy: olderBusy, read: readOlder } : null}
             />
           ))}
@@ -260,7 +204,7 @@ const LIST_KEYS = {
   needs: { heading: 'runs.needs.title', empty: 'runs.needs.empty' },
   running: { heading: 'runs.running.title', empty: 'runs.running.empty' },
   ended: { heading: 'runs.ended.title', empty: 'runs.ended.empty' },
-} as const;
+} as const satisfies Record<string, Record<'heading' | 'empty', MessageKey>>;
 
 interface RunListProps {
   readonly name: ListName;
@@ -274,9 +218,9 @@ interface RunListProps {
   /** The person is an admin: a failed run's provider is theirs to mend. */
   readonly admin: boolean;
   readonly busy: string | null;
-  readonly onStop: (run: Run) => void;
-  readonly onDone: (run: Run) => void;
-  readonly onDecide: (run: Run, a: Approval, decision: 'confirm' | 'decline') => void;
+  readonly answer: Answer;
+  /** What a reply sent from its row came to. */
+  readonly onSaid: (words: string) => void;
   /** The Ended list's older runs the server has that the page hasn't read: reading
    * them, and whether a read is on its way. Null when it has them all. */
   readonly older?: { readonly busy: boolean; readonly read: () => void } | null;
@@ -298,7 +242,7 @@ function withOlder(runs: readonly Run[], more: readonly Run[]): readonly Run[] {
   return [...runs, ...more.filter((r) => !ids.has(r.id))];
 }
 
-function RunList({ name, count, atWork, rows: all, approvals, now, admin, busy, onStop, onDone, onDecide, older = null }: RunListProps) {
+function RunList({ name, count, atWork, rows: all, approvals, now, admin, busy, answer, onSaid, older = null }: RunListProps) {
   const keys = LIST_KEYS[name];
   const heading = `app-runs-${name}-heading`;
   // The Ended list shows its newest few until the person asks for the rest (its heading counts them
@@ -343,18 +287,7 @@ function RunList({ name, count, atWork, rows: all, approvals, now, admin, busy, 
         <ul class="run-list" data-testid={`app-runs-${name}-list`}>
           {rows.map((row) => (
             <li key={row.run.id}>
-              <RunRow
-                row={row}
-                held={row.need?.kind === 'confirm' ? (approvals.get(row.need.approval) ?? null) : null}
-                grace={ended(row.run) ? null : graceOfRun(approvals.values(), row.run.id)}
-                kept={name !== 'ended' && ended(row.run)}
-                now={now}
-                admin={admin}
-                busy={busy === row.run.id}
-                onStop={onStop}
-                onDone={onDone}
-                onDecide={onDecide}
-              />
+              <RunRow row={row} approvals={approvals} kept={name !== 'ended' && ended(row.run)} now={now} admin={admin} busy={busy} answer={answer} onSaid={onSaid} />
             </li>
           ))}
         </ul>
@@ -388,237 +321,4 @@ function RunList({ name, count, atWork, rows: all, approvals, now, admin, busy, 
       )}
     </section>
   );
-}
-
-interface RunRowProps {
-  readonly row: Row;
-  /** The confirmation it waits for, once read. */
-  readonly held: Approval | null;
-  /** The grace hold its call waits out: counted down, with Stop. */
-  readonly grace: Approval | null;
-  /** The run ended while the person was on the lists, and its row is kept in the list it was in
-   * until they leave them: it says why it ended on its one state line (a run that ended unfinished
-   * what its provider or its model said too, cut at the line's end, whole in its title) and grows
-   * by no line under the pointer, so that nothing under it moves there. */
-  readonly kept: boolean;
-  readonly now: number;
-  readonly admin: boolean;
-  readonly busy: boolean;
-  readonly onStop: (run: Run) => void;
-  readonly onDone: (run: Run) => void;
-  readonly onDecide: (run: Run, a: Approval, decision: 'confirm' | 'decline') => void;
-}
-
-function RunRow({ row, held, grace, kept, now, admin, busy, onStop, onDone, onDecide }: RunRowProps) {
-  const { run, need } = row;
-  const headingId = `app-run-${run.id}-task`;
-  // A run over several targets lists each of its sessions, with its
-  // Watch and its recording; a run on one has its one Watch.
-  const several = run.targets.length > 1;
-  const watch = several ? null : watchOf(run, row.session);
-  const going = !ended(run);
-  const words = runWords(run);
-  const pill = pillOf(row);
-  const time = timeOf(row, now);
-  const turn = turnOf(run);
-  const detail = held === null ? null : detailText(held);
-  // A row kept in place says why its run ended in words (the link an admin mends a provider by is
-  // the card's, once in Ended), then what its provider or its model said, on its one line.
-  const keptWords = kept && need === null ? keptLine(run, admin) : null;
-  return (
-    <article class={`run-row${need === null ? '' : ' run-row-needs'}`} data-testid="app-runs-run" data-run={run.id} data-target={run.target} aria-labelledby={headingId}>
-      <div class="run-row-head">
-        <StatusPill tone={pill.tone} testId="app-runs-run-pill">
-          {t(pill.key)}
-        </StatusPill>
-        <h3 id={headingId} class="run-task" tabIndex={-1} data-testid="app-runs-run-task" title={run.task}>
-          {run.task}
-        </h3>
-        <time class="run-time" dateTime={time.from} data-testid="app-runs-run-time">
-          {t(time.key, time.params)}
-        </time>
-      </div>
-      <p class="run-meta" data-testid="app-runs-run-on">
-        <span class="visually-hidden">{t('runs.on.short')} </span>
-        {targetsOf(run).map((x, k) => (
-          <span key={x.name} class="run-target" data-testid="app-runs-run-target" data-kind={x.kind ?? undefined}>
-            {x.kind !== null && <Icon icon={x.kind === 'desktop' ? monitor : squareTerminal} />}
-            {x.name}
-            {k < run.targets.length - 1 ? ', ' : ' '}
-          </span>
-        ))}
-        <span class="run-provider">{t('runs.with', { provider: run.provider, model: run.model })}</span>
-      </p>
-      {run.step !== null && (
-        <p class="run-step" data-testid="app-runs-run-step" title={run.step.text}>
-          {t('runs.step', { step: run.step.text })}
-        </p>
-      )}
-      {turn !== null && (
-        <p class="view-text run-line" data-testid="app-runs-run-turn">
-          {t(turn.key, turn.params)}
-        </p>
-      )}
-      {run.skill !== null && (
-        <p class="view-text run-line" data-testid="app-runs-run-skill">
-          {t('runs.skill', { name: run.skill.name, version: run.skill.version })}
-        </p>
-      )}
-      {several && (
-        <div class="view-text run-line" data-testid="app-runs-run-sessions">
-          {t('runs.sessions')}
-          <ul class="run-sessions">
-            {sessionsOf(run, row.open).map((s) => (
-              <li key={s.target} data-testid="app-runs-run-session" data-target={s.target}>
-                {s.target}
-                {s.watch !== null && (
-                  <>
-                    {' · '}
-                    <a href={href({ view: 'join', session: s.watch.id, kind: s.watch.kind })} aria-label={t('runs.watch.label', runWords(run, s.target))} data-testid="app-runs-run-session-watch">
-                      {t('runs.watch')}
-                    </a>
-                  </>
-                )}
-                {s.recording !== null && s.recording !== '' && (
-                  <>
-                    {' · '}
-                    <a href={href({ view: 'recording', id: s.recording })} aria-label={t('runs.session.recording.label', { target: s.target })} data-testid="app-runs-run-session-recording">
-                      {t('runs.session.recording')}
-                    </a>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <p class={`run-state${keptWords === null ? '' : ' run-state-kept'}`} title={keptWords ?? undefined} data-kept={keptWords === null ? undefined : ''} data-testid="app-runs-run-state">
-        {need !== null ? t(needKey(need, run.kind)) : keptWords !== null ? keptWords : <EndedWhy run={run} admin={admin} testId="app-runs-run-why" />}
-        {need?.kind === 'request' && (
-          <>
-            {' '}
-            <span class="confirm-words">
-              {t('lease.request.words')} <span data-testid="app-runs-run-request">{need.request.reason}</span>
-            </span>
-          </>
-        )}
-      </p>
-      {need?.kind === 'reply' && run.answer !== null && <RunWords label={t('runs.said')} text={run.answer} testId="app-runs-run-said" />}
-      {!kept && run.summary !== null && run.summary !== '' && <RunWords text={run.summary} testId="app-runs-run-summary" />}
-      {held !== null && (
-        <p class="run-held" data-testid="app-runs-run-held">
-          <span class="confirm-label">{t('runs.held')}</span> <span data-testid="app-runs-run-held-what">{plainText(held)}</span>
-          {detail !== null && (
-            <>
-              {' '}
-              <code class="run-held-detail" title={detail} data-testid="app-runs-run-held-detail">
-                {detail}
-              </code>
-            </>
-          )}
-        </p>
-      )}
-      {grace !== null && <GraceCountdown approval={grace} />}
-      <div class="confirm-buttons">
-        {grace !== null && <GraceButtons approval={grace} busy={busy} onDecide={(a, decision) => onDecide(run, a, decision)} task={run.task} />}
-        {held !== null && (
-          <>
-            <Button variant="primary" busy={busy} testId="app-runs-run-confirm" label={decideLabel(held, 'confirm', run.task)} onClick={() => onDecide(run, held, 'confirm')}>
-              {t('confirm.yes')}
-            </Button>
-            <Button busy={busy} testId="app-runs-run-decline" label={decideLabel(held, 'decline', run.task)} onClick={() => onDecide(run, held, 'decline')}>
-              {t('confirm.no')}
-            </Button>
-          </>
-        )}
-        {need?.kind === 'confirm' && (
-          <a class={`ds-button${held === null ? ' primary' : ''}`} href={href({ view: 'confirm', id: need.approval })} aria-label={t('runs.answer.label', words)} data-testid="app-runs-run-answer">
-            {t('runs.answer')}
-          </a>
-        )}
-        {watch !== null && (
-          <a
-            class={`ds-button${need !== null && need.kind !== 'confirm' ? ' primary' : ''}`}
-            href={href({ view: 'join', session: watch.id, kind: watch.kind })}
-            aria-label={t('runs.watch.label', words)}
-            data-testid="app-runs-run-watch"
-          >
-            {t('runs.watch')}
-          </a>
-        )}
-        <a
-          class={`ds-button${need?.kind === 'reply' ? ' primary' : ''}`}
-          href={href({ view: 'session', target: run.target, focus: 'agent', run: run.id })}
-          aria-label={t(need?.kind === 'reply' ? 'runs.reply.label' : 'runs.open.label', words)}
-          data-testid="app-runs-run-open"
-        >
-          {t(need?.kind === 'reply' ? 'runs.reply' : 'runs.open')}
-        </a>
-        {need?.kind === 'reply' && (
-          <Button busy={busy} testId="app-runs-run-done" label={t('runs.done.label', words)} onClick={() => onDone(run)}>
-            {t('runs.done')}
-          </Button>
-        )}
-        {going && (
-          <Button busy={busy} testId="app-runs-run-stop" label={t('runs.stop.label', words)} onClick={() => onStop(run)}>
-            {t('runs.stop')}
-          </Button>
-        )}
-      </div>
-    </article>
-  );
-}
-
-/** The state line of a row kept in place: why its run ended, in words (an admin's are the shorter:
- * who mends a provider is no news to them, and what it answered is, on a line cut at its end), and
- * for one that ended unfinished what its provider or its model said, as plain text. */
-function keptLine(run: Run, admin: boolean): string {
-  const why = endedWords(run, admin);
-  const summary = keptSummary(run);
-  return summary === null ? t(why.key, why.params) : `${t(why.key, why.params)} ${plainOf(summary).trim()}`;
-}
-
-/** When the control that has the focus goes from its run's row (its Stop once it ended, its
- * Confirm once answered), or the row moves to another list or goes, the focus follows: to the
- * same control in its new place, else the row's task; with the run gone, to the heading of the
- * list it was in. Removing a focused element moves the focus to the body with no event, so the
- * check runs after each render of new lists.
- *
- * It follows only when the focus was in the lists as the render began (`inside`): a render that
- * begins once the focus has left them (the person's Tab, click or Shift+Tab out, whose focusout
- * renders the view before the focus lands, while it is on the body) moves the rows the person left,
- * and a row that changed list meanwhile is a new element; following it would pull the focus back. */
-function useFocusFollows(root: { readonly current: HTMLElement | null }, shown: Layout | null, inside: boolean): void {
-  const last = useRef<{ readonly run: string; readonly control: string | null; readonly list: string | null; readonly element: HTMLElement } | null>(null);
-  const note = () => {
-    const box = root.current;
-    const active = document.activeElement;
-    if (box === null || !(active instanceof HTMLElement) || !box.contains(active)) {
-      last.current = null;
-      return;
-    }
-    const card = active.closest<HTMLElement>('[data-run]');
-    if (card === null) {
-      last.current = null;
-      return;
-    }
-    last.current = { run: card.dataset['run'] ?? '', control: active.dataset['testid'] ?? null, list: card.closest('section')?.querySelector('h2')?.id ?? null, element: active };
-  };
-  useLayoutEffect(() => {
-    document.addEventListener('focusin', note);
-    return () => document.removeEventListener('focusin', note);
-  }, []);
-  useLayoutEffect(() => {
-    const was = last.current;
-    const box = root.current;
-    // Only an element that had the focus as this render began, and that it removed, lost it.
-    const lost = inside && (document.activeElement === null || document.activeElement === document.body) && was !== null && !was.element.isConnected;
-    if (was !== null && box !== null && lost) {
-      const card = box.querySelector<HTMLElement>(`[data-run="${CSS.escape(was.run)}"]`);
-      const control = card === null || was.control === null ? null : card.querySelector<HTMLElement>(`[data-testid="${CSS.escape(was.control)}"]`);
-      const next = control ?? card?.querySelector<HTMLElement>('h3') ?? (was.list === null ? null : document.getElementById(was.list));
-      next?.focus();
-    }
-    note();
-  }, [shown]);
 }

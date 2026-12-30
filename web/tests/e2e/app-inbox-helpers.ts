@@ -115,6 +115,7 @@ export async function tokenMcp(page: Page, token: string, tool: string, args: Re
         _meta: {
           'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
           'io.modelcontextprotocol/clientCapabilities': {},
+          'salsa/structuredContent': true,
           'io.modelcontextprotocol/clientInfo': { name: 'salsa-e2e-inbox', version: '1' },
         },
       },

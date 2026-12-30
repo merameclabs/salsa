@@ -39,6 +39,24 @@ pub(super) fn open(path: &Path, mode: Mode, busy: Duration) -> Result<rusqlite::
     Ok(conn)
 }
 
+/// A copy in memory of the SQLite file at `path`, opened read-only and changed in nothing. It is
+/// read in one step, so in one read transaction: what others write meanwhile is in it whole or not
+/// at all, and none of them waits.
+pub(super) fn in_memory(path: &Path, busy: Duration) -> Result<rusqlite::Connection> {
+    let from = open(path, Mode::ReadOnly, busy)?;
+    let mut copy = rusqlite::Connection::open_in_memory()?;
+    // Busy or locked is an error here, as elsewhere, not a copy cut short.
+    let done = rusqlite::backup::Backup::new(&from, &mut copy)?.step(-1)?;
+    if done != rusqlite::backup::StepResult::Done {
+        return Err(Error::Database(
+            ErrorKind::Busy,
+            format!("copying it didn't finish: {done:?}"),
+        ));
+    }
+    copy.pragma_update(None, "temp_store", "MEMORY")?;
+    Ok(copy)
+}
+
 /// The write-ahead log of `conn`'s database, as SQLite names it: beside the file it opened, by
 /// that file's full name. `None` for a database with no file.
 pub(super) fn wal(conn: &rusqlite::Connection) -> Option<std::path::PathBuf> {

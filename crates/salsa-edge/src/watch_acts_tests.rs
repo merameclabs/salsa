@@ -25,7 +25,7 @@ fn plan(actions: serde_json::Value) -> Plan {
         (1920, 1080),
         DEFAULT_PROFILE,
         Some((5, 5)),
-        false,
+        crate::desktop::Keys::Vnc,
         Duration::from_secs(25),
     )
     .unwrap()

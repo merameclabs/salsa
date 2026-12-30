@@ -8,7 +8,7 @@
       "properties": {
         "target": {
           "type": "string",
-          "description": "The target's name, such as dev-ssh."
+          "description": "The target's name, such as dev-ssh. Left out, the answer names yours."
         },
         "ephemeral": {
           "type": "object",
@@ -379,7 +379,7 @@
   {
     "name": "fs_read",
     "title": "Read a file",
-    "description": "Read a file on the session's target, by absolute path, as the target's account. The body is the content from offset (at most limit bytes): text, or base64 for a file that isn't UTF-8. The line after it gives size, sha256 (of the whole file), next_offset and encoding. Pass the sha256 to fs_write as if_match.",
+    "description": "Read a file on the session's target, by absolute path, as the target's account. The body is the content from offset (at most limit bytes): text, or base64 if it isn't UTF-8. The line after it gives size, sha256 (of the whole file), next_offset and encoding; truncated=true: read on from next_offset. Pass the sha256 to fs_write as if_match.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -398,16 +398,16 @@
         },
         "offset": {
           "type": "integer",
-          "description": "Where to start reading, in bytes.",
+          "description": "Where to start, in bytes.",
           "minimum": 0,
           "default": 0
         },
         "limit": {
           "type": "integer",
-          "description": "The most bytes to read: 0 to 1,048,576. Default 262,144.",
+          "description": "The most bytes to read: 0 to 1,048,576. Default 20,000.",
           "minimum": 0,
           "maximum": 1048576,
-          "default": 262144
+          "default": 20000
         },
         "run_id": {
           "type": "string",
@@ -589,7 +589,7 @@
   {
     "name": "observe",
     "title": "See the screen",
-    "description": "See a desktop session's screen again, as a PNG image, with a one-line summary: frame, the image's and the screen's sizes, the region, the pointer (cursor) on the whole-screen image. The image is the screen scaled into the session's image profile. region zooms in: part of the screen, at full detail when it fits the profile. A region's image has its own pixels, which act doesn't take: act's coordinates are always the whole-screen image's. if_changed_since=frame (an earlier result's frame) returns no image (omitted=unchanged) while the screen is unchanged since that frame; leave it out when you no longer have that image. max_bytes leaves out a larger PNG (omitted=max_bytes). draw_cursor draws the pointer as an arrow. settle waits for the screen to settle first: until quiet by default (also change_then_quiet, change); what already animates holds it unless in ignore; settled=false at timeout_ms. events: unsolicited_change, display_changed; active_regions: what animates. Read-only, and it never waits for an act.",
+    "description": "See a desktop session's screen again, as a PNG, with a one-line summary: frame, the image's and the screen's sizes, the region, the pointer (cursor) on the whole-screen image. The image is the screen scaled into the session's image profile. region zooms in: part of the screen, at full detail when it fits the profile. A region's image has its own pixels; act's coordinates are always the whole-screen image's. if_changed_since=frame (an earlier result's) returns no image (omitted=unchanged) while the screen is unchanged since; leave it out when you no longer have that image. max_bytes leaves out a larger PNG (omitted=max_bytes). draw_cursor draws the pointer as an arrow. settle waits first: until quiet by default (also change_then_quiet, change); what already animates holds it unless in ignore; settled=false at timeout_ms. events: unsolicited_change, display_changed; active_regions: what animates. silent_ms: how long the desktop has not answered; the image may be old. Read-only, and it never waits for an act.",
     "inputSchema": {
       "type": "object",
       "properties": {

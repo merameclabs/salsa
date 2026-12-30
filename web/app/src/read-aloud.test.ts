@@ -21,6 +21,7 @@ const run = (id: string, more: Partial<Run> = {}): Run => ({
   session: `sh-${id}`,
   sessions: [{ target: `ssh-${id}`, kind: 'terminal', handle: `sh-${id}`, recording: `s-${id}` }],
   waiting: null,
+  lapsed: null,
   wait: null,
   tokens: 0,
   budget: 1000,
@@ -32,6 +33,7 @@ const run = (id: string, more: Partial<Run> = {}): Run => ({
   answer: null,
   summary: null,
   ended_reason: null,
+  failed_step: null,
   ...more,
   targets: [more.target ?? `ssh-${id}`],
 });

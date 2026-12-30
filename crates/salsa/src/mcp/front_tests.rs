@@ -605,6 +605,68 @@ async fn front_omits_mode_for_2025_06_18_forms() {
     assert_eq!(r.next_client().await["id"], 13);
 }
 
+/// Codex speaks 2025-06-18, whose elicitations are forms alone, and declares URLs all the same: it
+/// refuses one that lacks its mode or its id.
+#[tokio::test]
+async fn front_sends_a_whole_url_elicitation_to_a_2025_06_18_client_that_declares_it() {
+    let mut r = rig();
+    r.ready(
+        "2025-06-18",
+        json!({"elicitation": {"form": {}, "url": {}}}),
+    )
+    .await;
+    r.tools_call(json!(13)).await;
+    r.next_upstream().await.result(json!({
+        "resultType": "input_required", "requestState": "s",
+        "inputRequests": {"confirm": {"method": "elicitation/create", "params": {
+            "mode": "url", "message": "m", "url": "https://h/app/confirmations/ap-1"}}},
+    }));
+    let ask = r.next_client().await;
+    assert_eq!(ask["params"]["mode"], "url");
+    assert_eq!(ask["params"]["url"], "https://h/app/confirmations/ap-1");
+    assert_eq!(ask["params"]["elicitationId"].as_str().unwrap().len(), 36);
+}
+
+/// `codex exec` declines a link at once, with nobody there: the call stays held for its person. One
+/// who read it and declines is taken at their word, and so is a form, which a person can decline by a key.
+#[tokio::test]
+async fn front_takes_a_link_declined_at_once_for_a_cancel() {
+    for (mode, read, action) in [
+        ("url", 0, "cancel"),
+        ("url", 600, "decline"),
+        ("form", 0, "decline"),
+    ] {
+        let mut r = rig();
+        r.ready(
+            "2025-06-18",
+            json!({"elicitation": {"url": {}, "form": {}}}),
+        )
+        .await;
+        r.tools_call(json!(13)).await;
+        let params = match mode {
+            "url" => {
+                json!({"mode": "url", "message": "m", "url": "https://h/app/confirmations/ap-1"})
+            }
+            _ => json!({"mode": "form", "message": "m", "requestedSchema": {"type": "object"}}),
+        };
+        r.next_upstream().await.result(json!({
+            "resultType": "input_required", "requestState": "s",
+            "inputRequests": {"confirm": {"method": "elicitation/create", "params": params}},
+        }));
+        let ask = r.next_client().await;
+        tokio::time::sleep(std::time::Duration::from_millis(read)).await;
+        r.feed(json!({"jsonrpc": "2.0", "id": ask["id"], "result": {"action": "decline"}}))
+            .await;
+        let again = r.next_upstream().await;
+        assert_eq!(
+            again.message["params"]["inputResponses"],
+            json!({"confirm": {"action": action}}),
+            "a {mode} read for {read} ms"
+        );
+        again.result(done());
+    }
+}
+
 #[tokio::test]
 async fn front_ends_a_cancelled_calls_loop() {
     // Cancelled while it waits upstream: the exchange ends, and the client gets nothing.

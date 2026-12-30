@@ -47,7 +47,7 @@ class RunTest(unittest.TestCase):
         self.state = self.dir / "state"
         self.out = self.dir / "ran.txt"
         (self.repo / "tools/checks").mkdir(parents=True)
-        for name in ("run", "turn"):
+        for name in ("run", "scratch.py", "turn"):
             shutil.copy2(ROOT / "tools/checks" / name, self.repo / "tools/checks" / name)
         note = f'echo "$GATE_CHECK" >>{self.out}'
         self.checks = [
@@ -142,6 +142,18 @@ class RunTest(unittest.TestCase):
         r = self.gate("--only", "app.nine")
         self.assertEqual((r.returncode, r.stderr), (1, "gate: no check `app.nine` (`just gate --list` has the names)\n"))
         self.assertEqual(self.ran(), [])
+
+    def test_only_the_changes_specs_need_a_change_to_read(self):
+        self.checks.append({"name": "e2e.changed", "run": f'cat "$GATE_CHANGED" >>{self.out}', "areas": ["app"]})
+        self.listing()
+        self.write("app/a.txt", "two\n")
+        r = self.gate("--only", "app.one", "e2e.changed")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("--only reads no change: add --base REF, or name the specs to `just e2e`", r.stderr)
+        self.assertEqual(self.ran(), [], "nothing runs, the others neither")
+        r = self.gate("--only", "e2e.changed", "--base", "main")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("app/a.txt", self.ran())
 
     def test_a_run_runs_the_steps_then_the_checks_and_keeps_its_files(self):
         self.write("app/a.txt", "two\n")

@@ -25,7 +25,7 @@
 // Which keys a module names, from its syntax (type positions aren't code, and are skipped):
 // - a string literal that is a key: that key;
 // - a string literal that is a key's prefix ending in `.` (`'kind.' + kind`), or a template whose
-//   text before its first `${…}` is (`kind.${kind}`): every key under it;
+//   text before its first `${…}` is (`kind.${kind}`): every key under it that ends as it does;
 // - `codeText(PREFIX, code)` (messages/index.ts): every key under `PREFIX.`.
 // A key built in any other way can't be told, so a `t()` or `has()` whose key is a template
 // without such a head, or a `codeText` whose prefix isn't a literal, fails the build: write the
@@ -36,8 +36,12 @@
 // So a key that every module names only as the
 // literal `t()` is called with (`t('nav.home')`, `t(c ? 'a.b' : 'a.c')`) is a number in the build:
 // the call is `t(12)`, and the catalogue carries its message in a list, by its position, with no
-// key at all. A key named any other way (in an object, a list, a `case`, under a prefix, by
-// `has()`) keeps its name everywhere, so a number never meets code that reads the key as text.
+// key at all. So is one that a module holds as a value (in an object, a list, what a function
+// returns) for a `t()` to take later, when the module imports the type `MessageKey`: its tables of
+// keys are declared with it, and a key is then only ever handed on. (0.9 kB of app_js_kb: name the
+// type, `satisfies Record<…, MessageKey>`, rather than `as const` alone.) A key named any other way
+// (compared, in a `case`, under a prefix, by `has()`, or in a module without the type) keeps its
+// name everywhere, so a number never meets code that reads the key as text.
 // The build checks it again on the code it bundles (`numberedKeys`): any literal of a numbered key
 // left after the calls are rewritten fails it.
 //
@@ -45,6 +49,21 @@
 // or its own group's) takes that number, and its message isn't carried again: the catalogue has
 // one message in five twice or more (`Cancel` eighteen times, `Name` nineteen), and nothing reads
 // a number but for its message.
+//
+// The numbers follow the modules: a module's keys in its source's order, the modules by their
+// files' names, so a view's calls say numbers that follow one another (`t(430)`, `t(431)`), which
+// share their first digits, and a view's messages stand together in the list (0.4 kB of
+// app_js_kb, gzipped, against the messages' own order).
+//
+// A numbered message's params are named at every call it has (`t('x.removed', { name })`), and in
+// its text (`Removed {name}.`): the names were 1.3 kB of app_js_kb, gzipped. So where every call
+// of a message writes its params as an object of exactly the message's placeholders, the build
+// hands them by position (`positionalParams`): the text says `Removed {0}.`, and the call gives
+// the one param as itself, `t(431, name)`, or several as a list in the message's order,
+// `t(432, [name, target])` (a plural's `count` first, which chooses its form). `t()` reads either
+// (messages/index.ts). A message one of whose calls gives its params another way (a variable, a
+// spread, a param it has no placeholder for), or shares a call with a message that does
+// (`t(c ? 'a.b' : 'a.c', { name })`), keeps its names everywhere.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -58,6 +77,24 @@ export interface ModuleFacts {
   readonly dynamic: readonly string[];
   readonly keys: ReadonlySet<string>;
   readonly direct?: ReadonlySet<string>;
+  /** Whether it holds keys as values: it imports `MessageKey`. */
+  readonly typed?: boolean;
+  /** Its `t()` calls whose key has a literal, and those of the keys it holds as values, of which
+   * nothing is known (none when left out). */
+  readonly calls?: readonly KeyCall[];
+}
+
+/** A `t()` call, as its source writes it. */
+export interface KeyCall {
+  /** The string literals its key is: one, or each branch of a `c ? 'a.b' : 'a.c'`. */
+  readonly keys: readonly string[];
+  /** Whether its key is nothing but those literals. */
+  readonly whole: boolean;
+  /** Its params' names in the order written, when they are an object written in place of plain
+   * names (none: `[]`); null for params given any other way. */
+  readonly params: readonly string[] | null;
+  /** Whether its params' values may be read in another order: none of them calls or assigns. */
+  readonly plain: boolean;
 }
 
 export interface Split {
@@ -70,11 +107,15 @@ export interface Split {
   readonly modules: ReadonlyMap<string, readonly string[]>;
   /** Every module the entry loads, at once or lazily: what the split has read. */
   readonly reached: ReadonlySet<string>;
+  /** The modules that hold keys as values (`ModuleFacts.typed`). */
+  readonly typed: ReadonlySet<string>;
   /** The modules outside the entry that several lazily loaded modules reach: of several groups. */
   readonly shared: ReadonlySet<string>;
   /** The keys the build writes as numbers (see `directKeys`), and each one's number. Keys of the
    * same message share it, when it is en.ts's or the group's of each (see `splitCatalogue`). */
   readonly ids: ReadonlyMap<string, number>;
+  /** Every `t()` call of the modules the entry loads, at once or lazily. */
+  readonly calls: readonly KeyCall[];
   /** The numbers en.ts adds as a list (`''`), and each group's: `[first, after the last]`. Each
    * key's number is in its own (a key several groups name is in one group's words, or en.ts's), or
    * in en.ts's, whose message is the key's. */
@@ -116,9 +157,15 @@ function templateHead(node: Node): string {
   return quasis[0]?.value.cooked ?? quasis[0]?.value.raw ?? '';
 }
 
+/** Whether the template `node` can make `key`: its texts, in their order, with something between. */
+function madeBy(node: Node, key: string): boolean {
+  const texts = (node['quasis'] as Array<{ value: { raw: string } }>).map((q) => q.value.raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^${texts.join('.*')}$`).test(key);
+}
+
 /** What one module's source says: its imports (as written) and the keys it names. Throws on a key
  * it can't tell (see the top of this file), with the file's name and line. */
-export function moduleFacts(file: string, source: string, keys: readonly string[]): { imports: string[]; dynamic: string[]; keys: Set<string>; direct: Set<string> } {
+export function moduleFacts(file: string, source: string, keys: readonly string[]): { imports: string[]; dynamic: string[]; keys: Set<string>; direct: Set<string>; typed: boolean; calls: KeyCall[] } {
   const known = new Set(keys);
   const parsed = parseSync(file, source);
   if (parsed.errors.length > 0) throw new Error(`${file}: ${parsed.errors[0]!.message} (web/scripts/catalogue-split.ts)`);
@@ -129,6 +176,7 @@ export function moduleFacts(file: string, source: string, keys: readonly string[
   // The keys named another way than as the literal t() is called with, and those literals.
   const other = new Set<string>();
   const directNodes = new Set<Node>();
+  const calls: KeyCall[] = [];
   const where = (node: Node) => {
     const start = typeof node['start'] === 'number' ? node['start'] : 0;
     return `${file}:${source.slice(0, start).split('\n').length}`;
@@ -141,8 +189,11 @@ export function moduleFacts(file: string, source: string, keys: readonly string[
     if (known.has(value)) name(value, direct);
     if (value.endsWith('.') && KEY_HEAD.test(value)) for (const k of under(value, keys)) name(k, false);
   };
+  const typed = TYPED.test(source);
+  const asText = new Set<Node>();
   const visit = (node: Node) => {
     if (TYPE_NODES.has(node.type)) return;
+    for (const l of textLiterals(node)) asText.add(l);
     switch (node.type) {
       case 'ImportDeclaration':
         if (node['importKind'] !== 'type') imports.push((node['source'] as { value: string }).value);
@@ -158,16 +209,25 @@ export function moduleFacts(file: string, source: string, keys: readonly string[
         return;
       }
       case 'Literal':
-        if (typeof node['value'] === 'string') literal(node['value'], directNodes.has(node));
+        if (typeof node['value'] === 'string') {
+          const held = typed && !directNodes.has(node) && !asText.has(node);
+          literal(node['value'], held || directNodes.has(node));
+          // A `t()` that isn't here takes it, with params no one can tell: its message keeps their names.
+          if (held && known.has(node['value'])) calls.push({ keys: [node['value']], whole: false, params: null, plain: false });
+        }
         return;
       case 'TemplateLiteral': {
         const head = templateHead(node);
-        if (KEY_HEAD.test(head)) for (const k of under(head, keys)) name(k, false);
+        if (KEY_HEAD.test(head)) for (const k of under(head, keys)) if (madeBy(node, k)) name(k, false);
         break;
       }
       case 'CallExpression': {
         const callee = calleeName(node);
-        if (callee === 't') for (const l of directLiterals(node)) directNodes.add(l);
+        if (callee === 't') {
+          const literals = directLiterals(node);
+          for (const l of literals) directNodes.add(l);
+          if (literals.length > 0) calls.push({ keys: literals.map((l) => l['value'] as string), whole: wholeKey(node), ...paramsOf(node) });
+        }
         const first = unwrap((node['arguments'] as unknown[])[0]);
         if ((callee === 't' || callee === 'has') && isNode(first) && first.type === 'TemplateLiteral' && !KEY_HEAD.test(templateHead(first))) {
           throw new Error(`${where(node)}: ${callee}() of a key built with no literal head (\`${templateHead(first)}\${…}\`): write the key's first part and its dot as text, so the catalogue's split can tell who uses it (web/scripts/catalogue-split.ts)`);
@@ -192,7 +252,20 @@ export function moduleFacts(file: string, source: string, keys: readonly string[
     }
   };
   visit(ast);
-  return { imports, dynamic, keys: named, direct: new Set([...named].filter((k) => !other.has(k))) };
+  return { imports, dynamic, keys: named, direct: new Set([...named].filter((k) => !other.has(k))), typed, calls };
+}
+
+/** Whether a module holds keys as values: it imports their type. */
+const TYPED = /\bimport\s[^;]*\bMessageKey\b[^;]*\bfrom\b/;
+
+/** The literals of `node` read as text, whatever a module's keys are: what is compared, a property's
+ * name, what a method or `has()` is given. */
+function textLiterals(node: Node): Node[] {
+  const fields = { BinaryExpression: ['left', 'right'], SwitchCase: ['test'], Property: ['key'], MemberExpression: ['property'], JSXAttribute: ['value'] }[node.type] ?? (node.type === 'CallExpression' && (calleeName(node) ?? 'has') === 'has' ? ['arguments'] : []);
+  return fields
+    .flatMap((field) => node[field] as unknown)
+    .map(unwrap)
+    .filter((value): value is Node => isNode(value) && value.type === 'Literal');
 }
 
 /** The string literals a call of `t` takes as its key: its first argument, or each branch of a
@@ -212,26 +285,178 @@ function directLiterals(call: Node): Node[] {
   return out;
 }
 
+/** Whether a `t()` call's key is nothing but string literals (`directLiterals`' own). */
+function wholeKey(call: Node): boolean {
+  const whole = (value: unknown): boolean => {
+    const node = unwrap(value);
+    if (!isNode(node)) return false;
+    if (node.type === 'ConditionalExpression') return whole(node['consequent']) && whole(node['alternate']);
+    return node.type === 'Literal' && typeof node['value'] === 'string';
+  };
+  return whole((call['arguments'] as unknown[])[0]);
+}
+
+// What a value that neither calls nor assigns is made of: reading two of them in the other order
+// gives each the same.
+const PLAIN = new Set(['Identifier', 'Literal', 'TemplateLiteral', 'TemplateElement', 'MemberExpression', 'ChainExpression', 'UnaryExpression', 'BinaryExpression', 'LogicalExpression', 'ConditionalExpression', 'ParenthesizedExpression', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'ThisExpression']);
+
+function isPlain(node: unknown): boolean {
+  if (Array.isArray(node)) return node.every(isPlain);
+  if (!isNode(node)) return true;
+  if (!PLAIN.has(node.type) || (node.type === 'UnaryExpression' && node['operator'] === 'delete')) return false;
+  return Object.entries(node).every(([field, value]) => TYPE_FIELDS.has(field) || typeof value !== 'object' || isPlain(value));
+}
+
+/** The properties of a `t()` call's params when they are an object written in place, each a plain
+ * name with its value (`{ name, target: t.name }`); null for anything else, and `[]` for none. */
+function paramProperties(call: Node): Array<{ readonly name: string; readonly value: Node }> | null {
+  const args = call['arguments'] as unknown[];
+  if (args.length === 1) return [];
+  const params = unwrap(args[1]);
+  if (args.length !== 2 || !isNode(params) || params.type !== 'ObjectExpression') return null;
+  const out: Array<{ name: string; value: Node }> = [];
+  for (const p of params['properties'] as Node[]) {
+    const key = p['key'];
+    if (p.type !== 'Property' || p['computed'] === true || p['kind'] !== 'init' || p['method'] === true || !isNode(key) || !isNode(p['value'])) return null;
+    const name = key.type === 'Identifier' ? (key['name'] as string) : key.type === 'Literal' && typeof key['value'] === 'string' ? key['value'] : null;
+    if (name === null || out.some((o) => o.name === name)) return null;
+    out.push({ name, value: p['value'] });
+  }
+  return out;
+}
+
+function paramsOf(call: Node): { params: string[] | null; plain: boolean } {
+  const properties = paramProperties(call);
+  return { params: properties?.map((p) => p.name) ?? null, plain: properties?.every((p) => isPlain(p.value)) ?? false };
+}
+
+const PLACEHOLDER = /\{([a-z][a-z0-9_]*)\}/g;
+
+/**
+ * The numbered messages whose params the build hands by position, by their numbers: each one's
+ * placeholders in the order its calls give them (see the top of this file). `message` says a
+ * key's message, a string or its `{one, other}`.
+ *
+ * A message is one of them when each call of a key of its number is whole (its key nothing but
+ * numbered keys' literals), writes its params in place under exactly the message's placeholders'
+ * names, and every key of the call has them in one order. The order is the one most of its calls
+ * write (the first, of as many), a plural's `count` first; a call that writes another has its
+ * values moved, so its message is one only when they are plain (`isPlain`).
+ */
+export function positionalParams(calls: readonly KeyCall[], ids: ReadonlyMap<string, number>, message: (key: string) => string | { readonly one: string; readonly other: string }): Map<number, readonly string[]> {
+  const placeholders = new Map<number, { names: string[]; plural: boolean }>();
+  for (const [key, id] of ids) {
+    if (placeholders.has(id)) continue;
+    const m = message(key);
+    const text = typeof m === 'string' ? m : `${m.one}${m.other}`;
+    placeholders.set(id, { names: [...new Set([...text.matchAll(PLACEHOLDER)].map((p) => p[1]!))].sort(), plural: typeof m !== 'string' });
+  }
+  const loose = new Set<number>();
+  const numbered = (call: KeyCall): number[] => call.keys.flatMap((k) => ids.get(k) ?? []);
+  // A call that can't give its params by position: its messages keep their names.
+  const own = (call: KeyCall): boolean =>
+    call.whole && call.params !== null && call.keys.every((k) => ids.has(k)) && numbered(call).every((id) => JSON.stringify([...call.params!].sort()) === JSON.stringify(placeholders.get(id)!.names));
+  for (const call of calls) if (!own(call)) for (const id of numbered(call)) loose.add(id);
+  for (const [id, { names, plural }] of placeholders) if (plural && !names.includes('count')) loose.add(id);
+  const countFirst = (names: readonly string[], plural: boolean): string[] => (plural ? ['count', ...names.filter((n) => n !== 'count')] : [...names]);
+  for (;;) {
+    // Each message's order: the one most of its calls write.
+    const written = new Map<number, Map<string, number>>();
+    for (const call of calls) {
+      const of = numbered(call);
+      if (of.some((id) => loose.has(id))) continue;
+      for (const id of of) {
+        const order = JSON.stringify(countFirst(call.params!, placeholders.get(id)!.plural));
+        const counts = written.get(id) ?? new Map<string, number>();
+        written.set(id, counts.set(order, (counts.get(order) ?? 0) + 1));
+      }
+    }
+    const orderOf = (id: number): string => [...written.get(id)!].reduce((best, next) => (next[1] > best[1] ? next : best))[0];
+    let changed = false;
+    for (const call of calls) {
+      const of = numbered(call);
+      if (of.length === 0 || of.some((id) => loose.has(id))) continue;
+      const orders = new Set(of.map(orderOf));
+      if (orders.size === 1 && (call.plain || [...orders][0] === JSON.stringify(call.params))) continue;
+      for (const id of of) loose.add(id);
+      changed = true;
+    }
+    if (changed) continue;
+    const out = new Map<number, readonly string[]>();
+    for (const id of written.keys()) {
+      const order = JSON.parse(orderOf(id)) as string[];
+      if (order.length > 0) out.set(id, order);
+    }
+    return out;
+  }
+}
+
 /**
  * `code` (one module's JavaScript, as the build bundles it) with each key of `ids` that a `t()` is
- * called with written as its number. Throws, with the file and line, on a literal of a numbered
- * key anywhere else: the split found it named only so, and a number there would be wrong.
+ * called with written as its number, and in a module that holds keys as values (`typed`) each it
+ * holds. Throws, with the file and line, on a literal of a numbered key anywhere else: the split
+ * found it named only so, and a number there would be wrong.
+ *
+ * With `positional` (`positionalParams`' answer), a call of its messages gives its params by
+ * position: the one as itself, several as a list in the message's order. Throws on a call of one
+ * that can't (its key not whole, its params not the message's own, written in place): the
+ * message's text has no names left for it.
  */
-export function numberedKeys(file: string, code: string, ids: ReadonlyMap<string, number>): string {
+export function numberedKeys(file: string, code: string, ids: ReadonlyMap<string, number>, positional: ReadonlyMap<number, readonly string[]> = new Map(), typed = false): string {
   const parsed = parseSync(file, code);
   if (parsed.errors.length > 0) throw new Error(`${file}: ${parsed.errors[0]!.message} (web/scripts/catalogue-split.ts)`);
-  const edits: Array<[number, number, string]> = [];
+  // Each edit's text is made once those inside it are (`render`): a param may hold a t() call.
+  const edits: Array<[number, number, () => string]> = [];
+  const render = (from: number, to: number, but?: unknown): string => {
+    const inside = edits.filter((edit) => edit !== but && edit[0] >= from && edit[1] <= to);
+    const outer = inside.filter(([start, end]) => !inside.some(([s, e]) => s <= start && e >= end && e - s > end - start)).sort((a, b) => a[0] - b[0]);
+    let out = '';
+    let at = from;
+    for (const [start, end, text] of outer) {
+      out += code.slice(at, start) + text();
+      at = end;
+    }
+    return out + code.slice(at, to);
+  };
   const direct = new Set<Node>();
+  const asText = new Set<Node>();
+  const lineOf = (node: Node) => code.slice(0, node['start'] as number).split('\n').length;
+  const byPosition = (call: Node, literals: readonly Node[]) => {
+    const numbers = literals.flatMap((l) => ids.get(l['value'] as string) ?? []);
+    const orders = numbers.flatMap((id) => (positional.has(id) ? [JSON.stringify(positional.get(id))] : []));
+    if (orders.length === 0) return;
+    const properties = paramProperties(call);
+    const order = JSON.parse(orders[0]!) as string[];
+    if (orders.length !== literals.length || new Set(orders).size !== 1 || !wholeKey(call) || properties === null || JSON.stringify(properties.map((p) => p.name).sort()) !== JSON.stringify([...order].sort())) {
+      throw new Error(`${file}:${lineOf(call)}: this t() call's message takes its params by position in the build, and the call can't give them so (web/scripts/catalogue-split.ts)`);
+    }
+    const values = order.map((name) => properties.find((p) => p.name === name)!.value);
+    const params = (call['arguments'] as Node[])[1]!;
+    const edit: [number, number, () => string] = [
+      params['start'] as number,
+      params['end'] as number,
+      () => {
+        const texts = values.map((value) => render(value['start'] as number, value['end'] as number, edit));
+        return texts.length === 1 ? texts[0]! : `[${texts.join(', ')}]`;
+      },
+    ];
+    edits.push(edit);
+  };
   const visit = (node: Node) => {
-    if (node.type === 'CallExpression' && calleeName(node) === 't') for (const l of directLiterals(node)) direct.add(l);
+    if (node.type === 'CallExpression' && calleeName(node) === 't') {
+      const literals = directLiterals(node);
+      for (const l of literals) direct.add(l);
+      if (positional.size > 0 && literals.length > 0) byPosition(node, literals);
+    }
+    for (const l of textLiterals(node)) asText.add(l);
     if (node.type === 'Literal' && typeof node['value'] === 'string') {
       const id = ids.get(node['value']);
       if (id !== undefined) {
-        if (!direct.has(node)) {
+        if (!direct.has(node) && (!typed || asText.has(node))) {
           const line = code.slice(0, node['start'] as number).split('\n').length;
           throw new Error(`${file}:${line}: the key ${node['value']} is a number in the build, but this literal isn't the key of a t() call (web/scripts/catalogue-split.ts)`);
         }
-        edits.push([node['start'] as number, node['end'] as number, String(id)]);
+        edits.push([node['start'] as number, node['end'] as number, () => String(id)]);
       }
       return;
     }
@@ -244,9 +469,7 @@ export function numberedKeys(file: string, code: string, ids: ReadonlyMap<string
     }
   };
   visit(parsed.program as unknown as Node);
-  let out = code;
-  for (const [start, end, text] of edits.sort((a, b) => b[0] - a[0])) out = out.slice(0, start) + text + out.slice(end);
-  return out;
+  return edits.length === 0 ? code : render(0, code.length);
 }
 
 /** The split, from each module's facts (imports resolved to files of `facts`), the entry's files,
@@ -342,10 +565,13 @@ export function splitCatalogue(
   // key takes the number of its message when en.ts's list or its group's has it already.
   const ids = new Map<string, number>();
   const ranges = new Map<string, readonly [number, number]>();
+  // In the order the modules name them: a module's keys as its source has them, the modules by
+  // their files' names (see the top of this file).
+  const inUse = [...new Set([...reached].sort().flatMap((file) => [...facts.get(file)!.keys]))];
   let next = 0;
   const number = (range: string, of: ReadonlySet<string>, numberOf: Map<string, number>) => {
     const first = next;
-    for (const k of keys) {
+    for (const k of inUse) {
       if (!numbered.has(k) || ids.has(k) || !of.has(k)) continue;
       const message = messageOf?.(k);
       const same = message === undefined ? undefined : numberOf.get(message);
@@ -362,10 +588,13 @@ export function splitCatalogue(
   number('', core, coreNumbers);
   for (const [id, words] of [...groups].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) number(id, words, new Map(coreNumbers));
   const shared = new Set([...groupOf].filter(([, roots]) => roots.length > 1).map(([file]) => file));
-  return { core, groups, modules, reached, shared, ids, ranges };
+  const typed = new Set([...reached].filter((file) => facts.get(file)!.typed === true));
+  const calls = [...reached].sort().flatMap((file) => facts.get(file)!.calls ?? []);
+  return { core, groups, modules, reached, typed, shared, ids, ranges, calls };
 }
 
-/** Resolves a relative import of `from` to a file of `files`, or null for a package's. Throws on
+/** Resolves a relative import of `from` to a file of `files`, or null for a package's (by its name,
+ * or a source of web/packages). Throws on
  * a relative import of no file: the split would miss what it loads. */
 function resolve(from: string, spec: string, files: ReadonlySet<string>): string | null {
   if (!spec.startsWith('.')) return null;
@@ -373,7 +602,7 @@ function resolve(from: string, spec: string, files: ReadonlySet<string>): string
   for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts'), path.join(base, 'index.tsx')]) {
     if (files.has(candidate)) return candidate;
   }
-  if (/\.(css|svg|png|json|wasm)$/.test(base)) return null;
+  if (/\.(css|svg|png|json|wasm)$/.test(base) || base.includes(`${path.sep}web${path.sep}packages${path.sep}`)) return null;
   throw new Error(`${from}: imports ${spec}, which is no module of the app (web/scripts/catalogue-split.ts)`);
 }
 
@@ -415,7 +644,7 @@ export function splitApp(srcDir: string, entries: readonly string[], entryAlso: 
     const f = moduleFacts(file, readFileSync(file, 'utf8'), keys);
     const imports = f.imports.map((s) => resolve(file, s, all)).filter((m): m is string => m !== null);
     const dynamic = f.dynamic.map((s) => resolve(file, s, all)).filter((m): m is string => m !== null);
-    facts.set(file, { imports, dynamic, keys: f.keys, direct: f.direct });
+    facts.set(file, { imports, dynamic, keys: f.keys, direct: f.direct, typed: f.typed, calls: f.calls });
   }
   return splitCatalogue(facts, entries, entryAlso, keys, messageOf);
 }

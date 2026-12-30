@@ -130,7 +130,7 @@ export function TargetTest({ name, hostTrust }: { readonly name: string; readonl
           ['sign-in', 'admin.test.sign-in', answer.sign_in],
         ];
   return (
-    <section class="admin-section" aria-labelledby="admin-test-title" data-testid="admin-test">
+    <section class="admin-section" aria-labelledby="admin-test-title">
       <div class="admin-section-head">
         <h2 id="admin-test-title">{t('admin.test.title')}</h2>
         <p>{t('admin.test.text')}</p>
@@ -141,7 +141,7 @@ export function TargetTest({ name, hostTrust }: { readonly name: string; readonl
         </Button>
       </div>
       {shown.state === 'failed' && (
-        <p role="alert" class="admin-fetch-error" data-testid="admin-test-error">
+        <p role="alert" class="admin-fetch-error">
           {shown.message}
         </p>
       )}

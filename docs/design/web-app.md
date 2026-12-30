@@ -233,8 +233,8 @@ messages (for the titles).
 
 **Where state lives.**
 - **The current user:** the shell loads `me` once, and holds it in a context (`views/user.ts`):
-  loading, ready, signed out or an error. A view whose call answers 401 tells the shell the
-  browser is signed out.
+  loading, ready, signed out or an error. Any call that
+  answers 401 tells the shell the browser is signed out (`api.ts`'s `onSignedOut`): no view handles it.
 - **Each view's data:** in the view, by hooks. Home's search is the URL's `q`, kept there with
   `replaceState`; an older answer that comes after a newer one is dropped.
 - **The workspace's tabs:** in the shell (`workspace/model.ts`'s `Workspace`), changed in the same
@@ -418,8 +418,8 @@ document calls "the banner" elsewhere is that navigation.
   checklist).
 - **The checklist** (`views/checklist.tsx` with `checklist.ts`, no DOM, in the entry): home's
   "Set up this server" region for an admin who signed in (`me.admin`, `me.kind` `user`) while an
-  item is open: an identity provider (`/auth/methods`' `oidc`), a target (`admin_target_list` with
-  `limit=1`), and people with roles (a role of `admin_role_list`'s first page that isn't an
+  item is open: a target (`admin_target_list` with `limit=1`), an
+  LLM provider (`admin_provider_list`), and people with roles (a role of `admin_role_list`'s first page that isn't an
   admin's, with an email and a target). Its progress is in words ("1 of 3 done") and a
   `<progress>` named by its heading, and each item's state an icon beside its word. Hide keeps
   `localStorage`'s `salsa.checklist.hidden` as `1`. It needs no operation of its own, and a failed read shows nothing.
@@ -603,9 +603,11 @@ browser.
   dev (in control, you), …") and the recording's paused input while it lasts, each cut short with
   its whole in its tooltip (both the open attachment's: an ended or failed one, a join of the wrong
   kind, shows neither). In the bar, so that a viewer joining never moves (and so resizes) the
-  controller's screen.
+  controller's screen. While another run needs the person, a link to it (`app-session-next`), which
+  goes through them all (`nextNeed`).
 - **The strip**, under the bar while it has something to say: an agent session's lease and
-  request. The status in words (`role="status"`) is there for a screen reader; the eye has the
+  request; for a run of the person's, its last step, Steps, Stop, a word for the agent at the
+  hand-back, and what it waits for, answered there. The status in words (`role="status"`) is there for a screen reader; the eye has the
   tab's dot and the screen.
 - **The state, over the screen:** while it connects (and while its target's kind is read), a
   skeleton of the screen with the target's name and the state (`app-session-skeleton`); while it
@@ -827,7 +829,14 @@ that every module names only as the literal a `t()` call takes (`t('nav.home')`,
 spelled out were a quarter of the words and of the calls gzipped: 6 kB of `app_js_kb`). A key named any other way (in an object or a list, by `has()`, under a prefix) keeps
 its name, and the build fails when a numbered key's literal is left anywhere but a `t()` call.
 Numbered keys of one message share its number when the entry's list or their own chunk's has it
-(`Cancel` was eighteen keys: 0.7 kB of `app_js_kb`).
+(`Cancel` was eighteen keys: 0.7 kB of `app_js_kb`). The numbers follow the modules, each one's
+keys in its source's order, so a view's calls say numbers that follow one another (0.4 kB). And
+a numbered message takes its params by position where every call of it writes them in place, as
+an object of exactly its placeholders: the list says `Removed {0}.` and the call gives the one
+param as itself (`t(431, name)`), or several as a list in the message's order, a plural's `count`
+first (1.3 kB: the params' names were said at each call and in each message). `t()` fills a
+placeholder from either; a message one of whose calls gives its params another way keeps their
+names, in the build too.
 
 **The API's conventions** (the document's description, "Conventions"), for every operation the app
 brought and each one since:

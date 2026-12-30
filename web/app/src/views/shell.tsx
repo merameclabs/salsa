@@ -61,10 +61,13 @@ import type { UserPreferences } from '@salsa/api';
 import type { ComponentChildren } from 'preact';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut as isSignedOut } from '../api.ts';
+import { apiUnasked, messageOf, onSignedOut, signedOut as isSignedOut } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
+import { Toasts } from '../ds/toast.tsx';
 import { plus } from '../ds/icons.ts';
+import { want } from '../intent.ts';
+import { forgetKept, nowSignedIn, nowSignedOut, startKeeping } from '../kept.ts';
 import { t } from '../messages/index.ts';
 import { afterFirstPicture } from '../first-picture.ts';
 import { current, type FocusTarget, go, interceptLinks, onNavigate } from '../navigate.ts';
@@ -76,6 +79,7 @@ import { announceNeeds } from '../read-aloud.ts';
 import { listening, onListening } from '../talking.ts';
 import { askAgentFocus, forgetAgentFocus } from '../workspace/agent-focus.ts';
 import { close as closeTab, EMPTY, hrefOf, type Joined, joinedOf, keyOf, open as openTab, selectedTab, withJoined, type Workspace } from '../workspace/model.ts';
+import { type Refusal, onLeft, onSaid, sayLeft, sayRefused } from '../runs/draft.ts';
 import { newTask } from '../runs/new-task.ts';
 import { ask as askAdmin, askOnClick } from '../admin/ask.ts';
 import { adminViews, Chunk, lazy, personViews, sessionClient, useLazy } from './chunk.tsx';
@@ -141,6 +145,8 @@ function endOthersNotifications(): void {
 }
 
 export function App() {
+  // Before anything is read or drawn: what the last document wrote as it went to the sign-in.
+  useState(() => startKeeping());
   const [place, setPlace] = useState<Place>(() => arrive({ route: current(), ws: EMPTY, full: null, missing: null, focus: 'heading' }, current(), 'heading'));
   const { route, ws } = place;
   const [user, setUserState] = useState<UserState>({ state: 'loading' });
@@ -149,6 +155,9 @@ export function App() {
   const userNow = useRef<UserState>(user);
   const setUser = useCallback((next: UserState) => {
     userNow.current = next;
+    // Before the views are drawn for it: what was typed is held, or given back to its person.
+    if (next.state === 'ready') nowSignedIn(next.me.id);
+    else if (next.state === 'signed-out') nowSignedOut();
     setUserState(next);
   }, []);
   // Who this page was last signed in as (null: not yet): a page that was signed in and finds itself
@@ -183,7 +192,7 @@ export function App() {
     // The preferences, beside `me`, not once it has answered: a session's page waits for both
     // before its session starts, and each is a round trip. Until they load, or if the read
     // fails, the defaults; signed out, both reads say so.
-    api.preferencesGet().then(
+    apiUnasked.preferencesGet().then(
       (answer) => {
         setPrefs(answer);
         setPrefsRead(true);
@@ -193,7 +202,7 @@ export function App() {
         if (isSignedOut(e)) setUser({ state: 'signed-out' });
       },
     );
-    api.me().then(
+    apiUnasked.me().then(
       (me) => {
         if (n !== asked.current) return;
         setUser({ state: 'ready', me });
@@ -211,11 +220,13 @@ export function App() {
   // `me` is asked as the shell is placed, not after its first frame.
   useLayoutEffect(reload, [reload]);
   const signedOut = useCallback(() => setUser({ state: 'signed-out' }), [setUser]);
+  useLayoutEffect(() => onSignedOut(signedOut), [signedOut]);
   // Signing out here (the user menu, the palette) closes every session tab first, which ends its
   // session; found signed out by a call (another tab's sign-out, the sign-in's expiry), the tabs
   // stay (below).
   const signOutHere = useCallback(() => {
     setPlace((p) => ({ ...p, ws: EMPTY }));
+    forgetKept();
     signedOut();
   }, [signedOut]);
   const context = useMemo(() => ({ user, reload, signedOut }), [user, reload, signedOut]);
@@ -267,9 +278,9 @@ export function App() {
   // A sign-in by Guacamole's encrypted JSON has nothing waiting for it.
   const json = isJsonSignIn(user);
   useLayoutEffect(() => {
-    if (user.state === 'ready' && !json) startWaiting(signedOut);
+    if (user.state === 'ready' && !json) startWaiting();
     else stopWaiting();
-  }, [user.state, json, signedOut]);
+  }, [user.state, json]);
   useEffect(() => () => stopWaiting(), []);
   // Read aloud says each run that comes to need the person, wherever they are in the app.
   useEffect(() => {
@@ -450,7 +461,6 @@ export function App() {
                       onSelect={onSelect}
                       onClose={onClose}
                       onNotFound={onNotFound}
-                      onSignedOut={signedOut}
                       onRefused={onRefused}
                       onJoined={onJoined}
                     />
@@ -458,11 +468,51 @@ export function App() {
                 </WorkspaceLayer>
               </div>
             )}
+            {user.state === 'ready' && <Refused />}
           </main>
         </div>
         {user.state === 'ready' && <StepUpDialog />}
       </Prefs.Provider>
     </User.Provider>
+  );
+}
+
+/** Goes back to the task that wasn't started: the form here, else Runs'. */
+function backToTask(): void {
+  const task = document.getElementById('app-runs-new-task');
+  if (task !== null) {
+    task.focus();
+    return;
+  }
+  go(href({ view: 'runs' }));
+  want('new-task');
+}
+
+const refused = (why: string) => ({ text: t('runs.refused.text', { why }), action: { text: t('runs.refused.back'), run: backToTask } });
+/** It may have started: Runs says so before the form is of use. */
+const unsure = (why: string) => ({ text: why, action: { text: t('runs.unsure.look'), run: () => go(href({ view: 'runs' })) } });
+
+/** A task the server refused once its form was gone or out of the window (runs/draft.ts): said over
+ * whatever page the person went on to, until they go back to it or dismiss it. */
+function Refused() {
+  const [said, setSaid] = useState<Refusal | null>(null);
+  const [left, setLeft] = useState(false);
+  useEffect(() => onSaid(setSaid), []);
+  useEffect(() => onLeft(setLeft), []);
+  return (
+    <div class="shell-refused">
+      <Toasts
+        label={t('runs.refused')}
+        toasts={[
+          ...(left ? [{ id: 1, kind: 'refused' as const, ...unsure(t('runs.unsure.left')) }] : []),
+          ...(said === null ? [] : [{ id: 0, kind: 'refused' as const, ...(said.unsure ? unsure(said.why) : refused(said.why)) }]),
+        ]}
+        onDismiss={(id) => (id === 0 ? sayRefused(null) : sayLeft(false))}
+        toastTestId="app-refused"
+        actionTestId="app-refused-back"
+        dismissTestId="app-refused-dismiss"
+      />
+    </div>
   );
 }
 
@@ -572,7 +622,7 @@ function View({ route: asked, sessions }: { readonly route: Route; readonly sess
         </Gate>
       );
     case 'recording':
-      return <RecordingPage route={route} key={route.id} />;
+      return <RecordingPage route={route} key={route.run ?? route.id} />;
     case 'live':
       return (
         <Gate testId="app-live" title={t('live.title')} text={t('live.scope')}>

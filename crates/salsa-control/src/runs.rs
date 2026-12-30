@@ -7,7 +7,9 @@
 //!   [`Store::put_run`] writes it with the events added since the last write, in one transaction.
 //! - **The runner's conversation** (`saved`) is the runner's own bytes, written with the row by
 //!   [`Store::write_run`] at each turn and read back by [`Store::conversation`] when a new runner
-//!   resumes the run. A write without one leaves it as it was.
+//!   resumes the run. A write without one leaves it as it was, and the write of the run's end drops
+//!   it: nothing reads an ended run's, and it is most of what the run takes in the store. Those a
+//!   salsa from before this left go by [`Store::drop_conversations`].
 //! - **Events** are kept per run from `first` on: older ones are deleted as the edge forgets them.
 //! - **Its head** (`run_heads`) is what any node reads of it without its events, and who writes
 //!   it: its card, the API's `Run` as the edge wrote it, what a list shows of a run
@@ -47,6 +49,48 @@ pub struct RunRow {
     pub card: Option<String>,
 }
 
+/// The key a start came with, and the hash of what it asked for ([`Store::claim_run`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartKey {
+    pub key: String,
+    pub body: String,
+}
+
+/// What became of a new run's start ([`Store::claim_run`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Claimed {
+    /// It is written: this start's to drive.
+    New,
+    /// Its owner has the most runs going already; nothing was written.
+    TooMany,
+    /// An earlier start had its key; nothing was written.
+    Before(Keyed),
+}
+
+/// The run that a start's key belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keyed {
+    pub run: String,
+    /// The hash of what that start asked for.
+    pub body: String,
+}
+
+/// The run that `owner`'s start with `key` began.
+fn keyed(conn: &crate::db::Connection, owner: &str, key: &str) -> Result<Option<Keyed>> {
+    Ok(conn
+        .query_row(
+            "SELECT run, body FROM run_keys WHERE owner = ?1 AND key = ?2",
+            params![owner, key],
+            |r| {
+                Ok(Keyed {
+                    run: r.get(0)?,
+                    body: r.get(1)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 /// The states of a run that hasn't ended, as the edge names them: what a person's runs going are
 /// counted by, and what a node's start restores.
 pub const GOING: [&str; 6] = [
@@ -66,7 +110,9 @@ pub struct Listed {
     /// Its card, when its row has one.
     pub card: Option<String>,
     pub created_at: i64,
-    /// Its place among the runs created in the same second: the order they were written in.
+    /// When it ended: none while it goes.
+    pub ended_at: Option<i64>,
+    /// Its place among the runs created, or ended, in the same second: the order they were written in.
     pub order: i64,
     /// The node that drives it, when the store knows one.
     pub node: Option<String>,
@@ -76,6 +122,15 @@ impl Listed {
     /// Whether it has ended.
     pub fn ended(&self) -> bool {
         !GOING.contains(&self.state.as_str())
+    }
+
+    /// Its place in the pages of the runs `which` names ([`Store::run_page`]).
+    pub fn key(&self, which: Which) -> (i64, i64) {
+        let at = match which {
+            Which::Ended => self.ended_at.unwrap_or(self.created_at),
+            Which::All | Which::Going => self.created_at,
+        };
+        (at, self.order)
     }
 }
 
@@ -92,7 +147,7 @@ pub enum Which {
 }
 
 /// The columns of [`Listed`], `r` being `runs` and `h` its head.
-const LISTED: &str = "r.id, r.owner, r.state, h.card, r.created_at, r.rowid, h.node";
+const LISTED: &str = "r.id, r.owner, r.state, h.card, r.created_at, r.rowid, h.node, r.ended_at";
 
 fn listed(r: &crate::db::Row<'_>) -> crate::db::Result<Listed> {
     Ok(Listed {
@@ -103,7 +158,21 @@ fn listed(r: &crate::db::Row<'_>) -> crate::db::Result<Listed> {
         created_at: r.get(4)?,
         order: r.get(5)?,
         node: r.get(6)?,
+        ended_at: r.get(7)?,
     })
+}
+
+/// [`Store::run_page`]'s read of all of a person's runs, or of those that ended.
+fn page_sql(which: Which) -> String {
+    let (state, at) = match which {
+        Which::Ended => (format!(" AND r.state NOT IN {GOING_SQL}"), "r.ended_at"),
+        _ => (String::new(), "r.created_at"),
+    };
+    format!(
+        "SELECT {LISTED} FROM runs r LEFT JOIN run_heads h ON h.run = r.id \
+         WHERE r.owner = ?1{state} AND {at} <= ?2 AND ({at} < ?2 OR r.rowid < ?3) \
+         ORDER BY {at} DESC, r.rowid DESC LIMIT ?4"
+    )
 }
 
 /// The columns of [`RunRow`], `runs` being `r` and its head `h`.
@@ -144,12 +213,26 @@ fn put_in(
     saved: Option<&[u8]>,
     same_row: bool,
 ) -> Result<()> {
+    // The ended ones are listed by when they ended ([`page_sql`]): one without its time would be on
+    // no page, and nobody would hear of it.
+    anyhow::ensure!(
+        row.ended_at.is_some() || GOING.contains(&row.state.as_str()),
+        "the run {} is {} and says no time at which it ended",
+        row.id,
+        row.state
+    );
     if !same_row || saved.is_some() {
+        // A save that comes after the end keeps nothing either.
+        let (saved, keep) = if GOING.contains(&row.state.as_str()) {
+            (saved, "COALESCE(?11, runs.saved)")
+        } else {
+            (None, "?11")
+        };
         tx.execute(
-            "INSERT INTO runs (id, owner, spec, state, tokens, created_at, ended_at, stopped_by, \
+            &format!("INSERT INTO runs (id, owner, spec, state, tokens, created_at, ended_at, stopped_by, \
                unread, wait, saved) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
              ON CONFLICT(id) DO UPDATE SET state = ?4, tokens = ?5, ended_at = ?7, \
-               stopped_by = ?8, unread = ?9, wait = ?10, saved = COALESCE(?11, runs.saved)",
+               stopped_by = ?8, unread = ?9, wait = ?10, saved = {keep}"),
             params![
                 row.id,
                 row.owner,
@@ -281,21 +364,29 @@ impl Store {
     }
 
     /// Writes a new run, as [`Store::put_run`] does, unless its owner has `most`
-    /// runs going already, on any node: whether it was written. The count and the write are one
-    /// immediate transaction, which the store's writer lock makes one at a time across nodes, so
-    /// two starts at once on two nodes can't both pass.
+    /// runs going already, on any node, or an earlier start of theirs came with the same `key`.
+    /// The look for the key, the count and the write (of the run and its key) are one immediate
+    /// transaction, which the store's writer lock makes one at a time across nodes, so two starts
+    /// at once on two nodes can't both pass, and with one key they are one run.
     pub fn claim_run(
         &mut self,
         row: &RunRow,
         events: &[(u64, String)],
         first: u64,
         most: usize,
-    ) -> Result<bool> {
+        key: Option<&StartKey>,
+    ) -> Result<Claimed> {
         let node = self.node.clone();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?
             .whole();
+        if let Some(key) = key
+            && let Some(before) = keyed(&tx, &row.owner, &key.key)?
+        {
+            tx.rollback()?;
+            return Ok(Claimed::Before(before));
+        }
         let going: i64 = tx.query_row(
             &format!("SELECT count(*) FROM runs WHERE state IN {GOING_SQL} AND owner = ?1"),
             params![row.owner],
@@ -303,16 +394,30 @@ impl Store {
         )?;
         if going >= most as i64 {
             tx.rollback()?;
-            return Ok(false);
+            return Ok(Claimed::TooMany);
         }
         put_in(&tx, node.as_deref(), row, events, first, None, false)?;
+        if let Some(key) = key {
+            tx.execute(
+                "INSERT INTO run_keys (owner, key, run, body) VALUES (?1, ?2, ?3, ?4)",
+                params![row.owner, key.key, row.id, key.body],
+            )?;
+        }
         tx.commit()?;
-        Ok(true)
+        Ok(Claimed::New)
     }
 
-    /// A page of `owner`'s runs, newest first: those `which` names, created before
-    /// `before` (a run's `(created_at, order)`, as [`Listed`] has them), at most `limit`. One
-    /// bounded read, however many runs they have: `runs_owner` gives a person's newest first, and
+    /// The run that `owner`'s start with `key` began, on any node: none for a key not yet used.
+    pub fn run_keyed(&self, owner: &str, key: &str) -> Result<Option<Keyed>> {
+        keyed(&self.conn, owner, key)
+    }
+
+    /// A page of `owner`'s runs: those `which` names, at most `limit`, after `before` (a run's
+    /// [`Listed::key`]). Newest first, by when each was created; the ended ones alone by when each
+    /// ended, the last to end first, so that one that ends while a person pages through them comes
+    /// before every page they have read, and is on none of the next. One
+    /// bounded read, however many runs they have: `runs_owner` gives a person's newest first,
+    /// `runs_ended` those that ended last, and
     /// `runs_state` those going (a few: [`Store::claim_run`] keeps them under the most at once),
     /// which are put in order here.
     pub fn run_page(
@@ -337,19 +442,9 @@ impl Store {
             going.truncate(limit);
             return Ok(going);
         }
-        let state = match which {
-            Which::Ended => format!(" AND r.state NOT IN {GOING_SQL}"),
-            _ => String::new(),
-        };
-        let sql = format!(
-            "SELECT {LISTED} FROM runs r LEFT JOIN run_heads h ON h.run = r.id \
-             WHERE r.owner = ?1{state} AND r.created_at <= ?2 \
-               AND (r.created_at < ?2 OR r.rowid < ?3) \
-             ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?4"
-        );
         Ok(self
             .conn
-            .prepare(&sql)?
+            .prepare(&page_sql(which))?
             .query_map(params![owner, at, order, limit as i64], listed)?
             .collect::<crate::db::Result<_>>()?)
     }
@@ -495,6 +590,20 @@ impl Store {
             .flatten())
     }
 
+    /// Drops the conversations of at most `limit` ended runs that still have one, which a salsa
+    /// from before their end dropped it wrote: how many. One short write each, so that a store of
+    /// many old runs is never locked for long.
+    pub fn drop_conversations(&mut self, limit: usize) -> Result<usize> {
+        Ok(self.conn.execute(
+            &format!(
+                "UPDATE runs SET saved = NULL WHERE id IN \
+                   (SELECT id FROM runs WHERE saved IS NOT NULL AND state NOT IN {GOING_SQL} \
+                    LIMIT ?1)"
+            ),
+            params![limit as i64],
+        )?)
+    }
+
     /// The newest `limit` runs, oldest first, each with its events: in one read transaction, so
     /// that each run is as one [`Store::put_run`] left it. Read in two, a write between them gave
     /// a run's older row with its newer events: an ended run read back as `running`, with its
@@ -574,6 +683,7 @@ mod tests {
         let at = |n: u64| {
             let mut r = row("ru-a", 10);
             r.state = n.to_string();
+            r.ended_at = Some(99);
             r
         };
         store.put_run(&at(0), &[(0, "0".into())], 0).unwrap();
@@ -680,6 +790,7 @@ mod tests {
             );
             let mut later = first.clone();
             later.state = "stopped".into();
+            later.ended_at = Some(99);
             later.card = card.as_ref().map(|_| r#"{"n":2}"#.to_owned());
             let writing = std::thread::spawn(move || {
                 b.write_run(&later, &[(1, "e1".into())], 0, Some(b"x"), false)
@@ -799,6 +910,49 @@ mod tests {
         assert_eq!(store.kept_runs(10).unwrap()[0].row, other);
     }
 
+    /// A run's conversation goes with the write of its end, and one saved after it isn't kept; a
+    /// run going keeps its own through each of its states. Those an older salsa left at the end
+    /// of its runs go a few at a time, and no run going loses one.
+    #[test]
+    fn an_ended_run_s_conversation_goes_and_a_going_one_s_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for state in GOING {
+            let mut a = row(&format!("ru-{state}"), 10);
+            store.write_run(&a, &[], 0, Some(b"conv"), false).unwrap();
+            a.state = state.into();
+            store.put_run(&a, &[], 0).unwrap();
+        }
+        for state in ["done", "failed", "stopped", "budget", "killed"] {
+            let mut a = row(&format!("ru-{state}"), 20);
+            store.write_run(&a, &[], 0, Some(b"conv"), false).unwrap();
+            a.state = state.into();
+            a.ended_at = Some(99);
+            store.put_run(&a, &[], 0).unwrap();
+            assert_eq!(store.conversation(&a.id).unwrap(), None, "{state}");
+            // A save that was on its way as the run ended.
+            store.write_run(&a, &[], 0, Some(b"late"), true).unwrap();
+            assert_eq!(store.conversation(&a.id).unwrap(), None, "{state}");
+            // As an older salsa left it.
+            store
+                .conn
+                .execute(
+                    "UPDATE runs SET saved = ?2 WHERE id = ?1",
+                    params![a.id, &b"old"[..]],
+                )
+                .unwrap();
+        }
+        let dropped = [2, 2, 2, 2].map(|n| store.drop_conversations(n).unwrap());
+        assert_eq!(dropped, [2, 2, 1, 0]);
+        for state in ["done", "failed", "stopped", "budget", "killed"] {
+            assert_eq!(store.conversation(&format!("ru-{state}")).unwrap(), None);
+        }
+        for state in GOING {
+            let kept = store.conversation(&format!("ru-{state}")).unwrap();
+            assert_eq!(kept.as_deref(), Some(&b"conv"[..]), "{state}");
+        }
+    }
+
     /// [`GOING_SQL`] is [`GOING`], as SQL's list.
     #[test]
     fn going_sql_is_going() {
@@ -822,18 +976,24 @@ mod tests {
         };
         for n in 0..16 {
             let s = if n % 2 == 0 { &mut a } else { &mut b };
-            assert!(s.claim_run(&mine(n), &[(0, "e".into())], 0, 16).unwrap());
+            assert_eq!(
+                s.claim_run(&mine(n), &[(0, "e".into())], 0, 16, None)
+                    .unwrap(),
+                Claimed::New
+            );
         }
         assert_eq!(
             a.run_page("u-a", Which::Going, None, 100).unwrap().len(),
             16
         );
-        assert!(
-            !a.claim_run(&mine(16), &[], 0, 16).unwrap(),
+        assert_eq!(
+            a.claim_run(&mine(16), &[], 0, 16, None).unwrap(),
+            Claimed::TooMany,
             "the 17th, on a"
         );
-        assert!(
-            !b.claim_run(&mine(16), &[], 0, 16).unwrap(),
+        assert_eq!(
+            b.claim_run(&mine(16), &[], 0, 16, None).unwrap(),
+            Claimed::TooMany,
             "the 17th, on b"
         );
         assert_eq!(
@@ -846,13 +1006,131 @@ mod tests {
             a.run_listed("ru-1").unwrap().unwrap().node.as_deref(),
             Some("b")
         );
-        assert!(b.claim_run(&row("ru-other", 1), &[], 0, 16).unwrap());
+        assert_eq!(
+            b.claim_run(&row("ru-other", 1), &[], 0, 16, None).unwrap(),
+            Claimed::New
+        );
         // Ended by its driver, b (only a run's driver writes it).
         let mut done = mine(3);
         done.state = "done".into();
+        done.ended_at = Some(99);
         b.put_run(&done, &[], 0).unwrap();
-        assert!(b.claim_run(&mine(16), &[], 0, 16).unwrap());
-        assert!(!a.claim_run(&mine(17), &[], 0, 16).unwrap());
+        assert_eq!(
+            b.claim_run(&mine(16), &[], 0, 16, None).unwrap(),
+            Claimed::New
+        );
+        assert_eq!(
+            a.claim_run(&mine(17), &[], 0, 16, None).unwrap(),
+            Claimed::TooMany
+        );
+    }
+
+    /// A start sent again with its key is the run it began, on every node and once it has ended,
+    /// though its owner has the most runs going; another person's same key is their own; and a run
+    /// forgotten takes its key with it.
+    #[test]
+    fn a_start_s_key_is_one_run_on_every_node() {
+        let dir = tempfile::tempdir().unwrap();
+        Store::open(dir.path()).unwrap();
+        let mut a = Store::open(dir.path()).unwrap().on_node("a".into());
+        let mut b = Store::open(dir.path()).unwrap().on_node("b".into());
+        let key = |body: &str| StartKey {
+            key: "k1".into(),
+            body: body.into(),
+        };
+        let mine = |n: usize| {
+            let mut r = row(&format!("ru-{n}"), n as i64);
+            r.owner = "u-a".into();
+            r
+        };
+        let first = Keyed {
+            run: "ru-1".into(),
+            body: "h1".into(),
+        };
+        assert_eq!(a.run_keyed("u-a", "k1").unwrap(), None);
+        let claimed = a.claim_run(&mine(1), &[], 0, 1, Some(&key("h1"))).unwrap();
+        assert_eq!(claimed, Claimed::New);
+        // Again on the other node, with the most going: the same run, and what it asked for, for
+        // the caller to compare.
+        for body in ["h1", "h2"] {
+            let again = b.claim_run(&mine(2), &[], 0, 1, Some(&key(body))).unwrap();
+            assert_eq!(again, Claimed::Before(first.clone()));
+        }
+        assert_eq!(b.run_listed("ru-2").unwrap(), None, "nothing was written");
+        assert_eq!(b.run_keyed("u-a", "k1").unwrap(), Some(first.clone()));
+        let mut done = mine(1);
+        done.state = "done".into();
+        done.ended_at = Some(99);
+        a.put_run(&done, &[], 0).unwrap();
+        let again = b.claim_run(&mine(2), &[], 0, 1, Some(&key("h1"))).unwrap();
+        assert_eq!(again, Claimed::Before(first));
+        let theirs = b
+            .claim_run(&row("ru-other", 1), &[], 0, 1, Some(&key("h1")))
+            .unwrap();
+        assert_eq!(theirs, Claimed::New);
+        // A start refused for the most going leaves its key unused.
+        let k2 = StartKey {
+            key: "k2".into(),
+            body: "h".into(),
+        };
+        assert_eq!(
+            b.claim_run(&mine(3), &[], 0, 0, Some(&k2)).unwrap(),
+            Claimed::TooMany
+        );
+        assert_eq!(b.run_keyed("u-a", "k2").unwrap(), None);
+        assert!(a.delete_run("ru-1").unwrap());
+        assert_eq!(a.run_keyed("u-a", "k1").unwrap(), None);
+    }
+
+    #[test]
+    fn a_run_isn_t_kept_as_ended_without_the_time_it_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for state in ["done", "failed", "stopped", "budget", "killed"] {
+            let mut r = row("ru-a", 10);
+            store.put_run(&r, &[], 0).unwrap();
+            r.state = state.into();
+            let e = store.put_run(&r, &[], 0).unwrap_err().to_string();
+            assert_eq!(
+                e,
+                format!("the run ru-a is {state} and says no time at which it ended")
+            );
+            let kept = store.run_listed("ru-a").unwrap().unwrap();
+            assert_eq!(kept.state, "running");
+        }
+    }
+
+    /// The ended runs are paged by when they ended, whenever they began: a long one that ends while
+    /// a person pages through them comes before what they have read, and the next page skips none
+    /// and has none twice; two that ended in the same second go by the order they were written in.
+    #[test]
+    fn a_run_that_ends_between_two_pages_is_neither_skipped_nor_shown_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut put = |id: &str, created: i64, ended: Option<i64>| {
+            let mut r = row(id, created);
+            r.owner = "u-a".into();
+            r.ended_at = ended;
+            if ended.is_some() {
+                r.state = "done".into();
+            }
+            store.put_run(&r, &[], 0).unwrap();
+            store.run_page("u-a", Which::Ended, None, 100).unwrap()
+        };
+        let ids = |page: &[Listed]| page.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        // Begun first and still going, begun next and ended last, and three between.
+        put("ru-long", 1, None);
+        put("ru-slow", 2, Some(90));
+        put("ru-a", 10, Some(20));
+        put("ru-b", 30, Some(40));
+        let all = put("ru-c", 35, Some(40));
+        assert_eq!(ids(&all), ["ru-slow", "ru-c", "ru-b", "ru-a"]);
+        let read = &all[..2];
+        let after = Some(read[1].key(Which::Ended));
+        let all = put("ru-long", 1, Some(100));
+        assert_eq!(all[0].id, "ru-long");
+        let next = store.run_page("u-a", Which::Ended, after, 100).unwrap();
+        assert_eq!(ids(&next), ["ru-b", "ru-a"]);
     }
 
     /// With 2,000 ended runs, a page is one bounded read, newest first, by the
@@ -868,6 +1146,7 @@ mod tests {
                 let mut r = row(&format!("ru-{n:04}"), (n / 3) as i64);
                 r.owner = "u-a".into();
                 r.state = "done".into();
+                r.ended_at = Some(9_000 + (n / 3) as i64);
                 r.card = Some(format!(r#"{{"id":"ru-{n:04}"}}"#));
                 r
             })
@@ -891,7 +1170,7 @@ mod tests {
         loop {
             let page = store.run_page("u-a", Which::Ended, before, 200).unwrap();
             let Some(last) = page.last() else { break };
-            before = Some((last.created_at, last.order));
+            before = Some(last.key(Which::Ended));
             seen.extend(page.into_iter().map(|l| l.id));
         }
         assert_eq!(seen.len(), MANY);
@@ -922,14 +1201,14 @@ mod tests {
                     .unwrap();
                 rows.join("\n")
             };
-            let ended = plan(&format!(
-                "SELECT {LISTED} FROM runs r LEFT JOIN run_heads h ON h.run = r.id \
-                 WHERE r.owner = ?1 AND r.state NOT IN {GOING_SQL} AND r.created_at <= ?2 \
-                   AND (r.created_at < ?2 OR r.rowid < ?3) \
-                 ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?4"
-            ));
-            assert!(ended.contains("SEARCH r USING INDEX runs_owner"), "{ended}");
-            assert!(!ended.contains("TEMP B-TREE"), "{ended}");
+            for (which, index) in [(Which::Ended, "runs_ended"), (Which::All, "runs_owner")] {
+                let page = plan(&page_sql(which));
+                assert!(
+                    page.contains(&format!("SEARCH r USING INDEX {index}")),
+                    "{page}"
+                );
+                assert!(!page.contains("TEMP B-TREE"), "{page}");
+            }
             let going = plan(&format!(
                 "SELECT {LISTED} FROM runs r LEFT JOIN run_heads h ON h.run = r.id \
                  WHERE r.state IN {GOING_SQL} AND r.owner = ?1 AND ?2 = ?3 AND ?4 = ?4"
@@ -982,6 +1261,7 @@ mod tests {
             let mut r = row(&format!("ru-{n:03}"), n);
             if n % 7 == 0 {
                 r.state = "done".into();
+                r.ended_at = Some(99);
             }
             let events = [(5, format!("e5-{n}")), (6, format!("e6-{n}"))];
             if n % 10 == 3 {

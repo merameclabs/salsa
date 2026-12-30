@@ -508,6 +508,17 @@ async fn the_operations_page_shows_what_needs_an_admin() {
     assert_eq!(doc["node"], state.db.node());
     assert_eq!(doc["confirmations"], json!([]));
     assert_eq!(doc["certificate"], Value::Null);
+    let disk = |member: &str| doc["disk"][member].as_u64().unwrap();
+    assert!(disk("total_bytes") > 0 && disk("free_bytes") <= disk("total_bytes"));
+    assert!(doc["disk"]["low"].is_boolean(), "{doc}");
+    // No pace yet: a server just started.
+    assert_eq!(doc["disk"]["full_in_hours"], Value::Null);
+    assert!(
+        doc["disk"]
+            .as_object()
+            .unwrap()
+            .contains_key("full_in_hours")
+    );
 
     // Two of alice's agent's calls held for her, one decided, one expired.
     let now = i64::try_from(salsa_control::store::now_ms()).unwrap();

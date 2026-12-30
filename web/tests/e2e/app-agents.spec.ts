@@ -18,6 +18,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 import { appSignedIn, appUrl, auditEntries, focused, headingFocused, meOf } from './app-helpers.ts';
 import { alone } from './app-policy-helpers.ts';
+import { screenText } from './app-recordings-helpers.ts';
 import { loginUrl } from './helpers.ts';
 
 function env(name: string): string {
@@ -89,6 +90,7 @@ test('an admin makes a service principal whose files work, kills and lifts it, h
     // The files' step: its heading has the focus; the key and the agent file are saved.
     await expect(frank.locator('#app-agents-files-heading')).toBeFocused();
     await expect(frank.getByTestId('app-agents-files-chmod')).toContainText(`chmod 600 ${name}-key.pem`);
+    await expect(frank.getByTestId('app-agents-files-mcp')).toHaveText(`An MCP client (Cursor, VS Code) starts: salsa mcp --agent-file ${name}-agent.json`);
     const key = await saveOffered(frank, 'app-agents-files-key', dir);
     const agentFile = await saveOffered(frank, 'app-agents-files-agent', dir);
     expect(path.basename(key)).toBe(`${name}-key.pem`);
@@ -141,6 +143,44 @@ test('an admin makes a service principal whose files work, kills and lifts it, h
     expect(await focused(frank)).toBe(`app-agents-kill-${name}`);
     const again = await salsaExec(agentFile, 'echo lifted');
     expect(again, again.stderr).toMatchObject({ code: 0, stdout: 'lifted\n' });
+
+    // What it did: its recording opens with all of it on the screen, and Play starts from the top.
+    const watcher = await frank.context().newPage();
+    // Its session after the kill has a recording of its own, begun perhaps in the same second as the
+    // first's: the one that holds the command, once that is stored whole.
+    const read = async (path: string) => (await watcher.request.get(`${loginUrl()}/api/v1/recordings${path}`, { headers: { 'sec-fetch-site': 'same-origin' } })).text();
+    let lifted = '';
+    await expect
+      .poll(
+        async () => {
+          for (const { id } of (JSON.parse(await read(`?q=${name}`)) as { items: { id: string }[] }).items) {
+            const cast = await read(`/${id}/cast`);
+            if (cast.includes('$ echo lifted') && cast.includes('[exited 0]')) lifted = id;
+          }
+          return lifted;
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBe('');
+    // The length the page is told may be behind what is stored, as a live recording's is: the end is
+    // that of what the player read.
+    const told = { ...(JSON.parse(await read(`/${lifted}`)) as object), duration_ms: 1 };
+    await watcher.route(`**/api/v1/recordings/${lifted}`, (r) => r.fulfill({ json: told }));
+    await watcher.goto(appUrl(`recordings?q=${name}`, loginUrl()));
+    await watcher.getByTestId(`salsa-recording-${lifted}`).click();
+    await expect(watcher.getByTestId('app-recording-details')).toContainText(name);
+    await expect.poll(() => screenText(watcher), { timeout: 15_000 }).toMatch(/\$ echo lifted[^]*lifted[^]*\[exited 0\]/);
+    await expect(watcher.getByTestId('app-player-state')).toHaveText('Paused');
+    await watcher.getByTestId('app-player-toggle').click();
+    await expect(watcher.getByTestId('app-player-state')).toHaveText('Ended', { timeout: 15_000 });
+    await expect.poll(() => screenText(watcher)).toContain('[exited 0]');
+    // It acts for no one, so it isn't among the agents of the Inbox: the way to it is there.
+    await watcher.route('**/api/v1/me/agent-sessions*', (r) => r.fulfill({ json: { items: [], next_cursor: null } }));
+    await watcher.goto(appUrl('inbox', loginUrl()));
+    await expect(watcher.getByTestId('app-inbox-sessions-empty')).toHaveText('No agent that acts for you has a session open.');
+    await watcher.getByTestId('app-live-now-link').click();
+    await expect(watcher).toHaveURL(appUrl('live', loginUrl()));
+    await watcher.close();
 
     // The policy: a check finds a bad text's problems; a hold on this principal, saved, refuses its
     // next command; the text read is set back.

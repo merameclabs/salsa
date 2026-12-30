@@ -10,7 +10,7 @@
 # - The grant reads A alone: B's records and cast are 403 forbidden; an unknown grant is 401.
 set -euo pipefail
 source "$REPO_ROOT/checks/52-embeddable-viewer-the-client-library/lib.sh"
-trap 'salsa_stop || true' EXIT
+trap login_cleanup EXIT
 CE=$REPO_ROOT/checks/embed
 
 sp() { # NAME OP ARGS...: the dev principal's call (sp.py); its answer in $W/NAME.json

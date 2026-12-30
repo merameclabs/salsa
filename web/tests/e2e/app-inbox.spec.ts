@@ -11,7 +11,7 @@
 
 import { randomBytes } from 'node:crypto';
 
-import { type Page, expect, test } from '@playwright/test';
+import { type Page, expect, firefox, test, webkit } from '@playwright/test';
 
 import { appUrl, expectTitle, hookOf, openAppShell, panel, panelOpen } from './app-helpers.ts';
 import { card, heldOf, holdAct, openInbox, pageApi } from './app-inbox-helpers.ts';
@@ -33,6 +33,76 @@ async function prodDesktop(): Promise<Desktop> {
   const desk = await desktopFor(env('SALSA_E2E_STATE'), [], ['--tag', 'prod']);
   desktops.push(desk);
   return desk;
+}
+
+/** The sizes a confirmation's picture is held to: a laptop's, a phone's, and a window so low that the
+ * picture is at its least height. */
+const SIZES = [
+  { width: 1360, height: 860 },
+  { width: 390, height: 844 },
+  { width: 1360, height: 500 },
+] as const;
+
+/** Card `id`'s marker, and its field's box, are on the picture itself, in pixels, at every size: the
+ * marker's middle on pixel `at` of the picture, the box around `field`. A person confirms by them. */
+async function onThePicture(page: Page, id: string, at: { x: number; y: number }, field: { x: number; y: number; width: number; height: number } | null, browser: string): Promise<void> {
+  const c = card(page, id);
+  const image = c.getByTestId('app-confirm-screen-image');
+  await expect.poll(() => image.evaluate((i) => (i as HTMLImageElement).naturalWidth), { timeout: 15_000 }).toBeGreaterThan(0);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    // The page has the new size once its navigation has folded or unfolded beside the card.
+    await expect
+      .poll(() => c.evaluate(async (el) => {
+        const at = () => JSON.stringify(el.getBoundingClientRect());
+        const before = at();
+        await new Promise((r) => setTimeout(r, 300));
+        return before === at() && el.getBoundingClientRect().width > innerWidth / 2;
+      }))
+      .toBe(true);
+    // Measured at once: other tests' cards may come and go above it.
+    const m = await c.evaluate((el) => {
+      const rect = (testid: string) => el.querySelector(`[data-testid="${testid}"]`)?.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number; bottom: number } | undefined;
+      const i = el.querySelector<HTMLImageElement>('[data-testid="app-confirm-screen-image"]')!;
+      const border = Number.parseFloat(getComputedStyle(i).borderLeftWidth);
+      return {
+        image: rect('app-confirm-screen-image')!, marker: rect('app-confirm-target')!, field: rect('app-confirm-field'), no: rect('app-confirm-no')!,
+        card: el.getBoundingClientRect().height, border, natural: { width: i.naturalWidth, height: i.naturalHeight },
+      };
+    });
+    const said = JSON.stringify({ browser, size, m });
+    const across = (m.image.width - 2 * m.border) / m.natural.width;
+    const down = (m.image.height - 2 * m.border) / m.natural.height;
+    expect(Math.abs(across / down - 1), `undistorted: ${said}`).toBeLessThan(0.01);
+    const near = (got: number, want: number) => expect(Math.abs(got - want), said).toBeLessThanOrEqual(1.5);
+    near(m.marker.x + m.marker.width / 2, m.image.x + m.border + (at.x + 0.5) * across);
+    near(m.marker.y + m.marker.height / 2, m.image.y + m.border + (at.y + 0.5) * down);
+    if (field !== null) {
+      near(m.field!.x, m.image.x + m.border + field.x * across);
+      near(m.field!.y, m.image.y + m.border + field.y * down);
+      near(m.field!.width, field.width * across);
+      near(m.field!.height, field.height * down);
+    }
+    // The whole card, picture and both buttons, fits the screen, but for the low one.
+    if (size.height > 500) expect(m.card, said).toBeLessThan(size.height);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+}
+
+/** The same in Firefox and in WebKit, as the dev user there. */
+async function inOtherBrowsers(id: string, at: { x: number; y: number }, field: { x: number; y: number; width: number; height: number } | null): Promise<void> {
+  for (const type of [firefox, webkit]) {
+    // The dev shell's WebKit doesn't know this flag of Playwright's.
+    const browser = await type.launch(type === webkit ? { ignoreDefaultArgs: ['--disable-audio-output'] } : {});
+    try {
+      const page = await browser.newPage({ ignoreHTTPSErrors: true });
+      await page.goto(appUrl('inbox'));
+      await expect(card(page, id)).toBeVisible({ timeout: 20_000 });
+      await onThePicture(page, id, at, field, type.name());
+    } finally {
+      await browser.close();
+    }
+  }
 }
 
 test('a held act shows in the Inbox without a reload, with its screen, and is confirmed there; the agent then acts @app', async ({ page }) => {
@@ -67,6 +137,14 @@ test('a held act shows in the Inbox without a reload, with its screen, and is co
   expect(Number.parseFloat(marker.left)).toBeCloseTo((200.5 / natural.w) * 100, 1);
   expect(Number.parseFloat(marker.top)).toBeCloseTo((100.5 / natural.h) * 100, 1);
 
+  // On a laptop, a phone and a low window, in three browsers.
+  await onThePicture(page, held.id, { x: 200, y: 100 }, null, 'chromium');
+  await inOtherBrowsers(held.id, { x: 200, y: 100 }, null);
+  // A press on it opens it at its full size, to read what is small.
+  const [whole] = await Promise.all([page.waitForEvent('popup'), image.click()]);
+  await expect.poll(() => whole.locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(natural.w);
+  await whole.close();
+
   // Confirm: the card goes, the status says so, and the same act runs.
   await c.getByTestId('app-confirm-yes').click();
   await expect(page.getByTestId('app-inbox-status')).toHaveText(`Confirmed: use the mouse on ${desk.target}.`);
@@ -98,7 +176,7 @@ test("a held type_secret's screen boxes the field it types into, beside the clic
     // The item names the field in the image's pixels, beside the click's marker.
     const item = await pageApi(page, 'GET', `/me/approvals/${held.id}`);
     expect(item.status).toBe(200);
-    const screen = item.body.screen as { width: number; image: { width: number }; region: { x: number; y: number; width: number; height: number } };
+    const screen = item.body.screen as { width: number; image: { width: number }; region: { x: number; y: number; width: number; height: number }; targets: { x: number; y: number }[] };
     const k = screen.image.width / screen.width;
     const r = screen.region;
     for (const [got, want] of [
@@ -141,6 +219,8 @@ test("a held type_secret's screen boxes the field it types into, beside the clic
     expect(centre.x).toBeLessThan(box.x + box.width);
     expect(centre.y).toBeGreaterThan(box.y);
     expect(centre.y).toBeLessThan(box.y + box.height);
+    await onThePicture(page, held.id, screen.targets[0]!, r, 'chromium');
+    await inOtherBrowsers(held.id, screen.targets[0]!, r);
     await expect(image).toHaveAttribute('alt', /The box marks the field the secret is typed into/);
 
     // Confirmed there, the agent's typing runs.

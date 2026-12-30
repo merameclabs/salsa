@@ -1,6 +1,19 @@
-//! The VNC keyboard extensions: QEMU's Extended Key Event and LED state, in a person's session
-//! (an agent types keysyms, and asks for neither).
+//! The VNC keyboard: what a key goes to the server as, for a page, an embedder and an agent alike,
+//! and the keyboard extensions, QEMU's Extended Key Event and LED state, in a person's session (an
+//! agent types keysyms, and asks for neither).
 //!
+//! - **Under Shift**. A VNC server types the keysym it is sent, and
+//!   lifts Shift where its layout has it without (RFC 6143, 7.5.4), so the program would miss the
+//!   Shift of a shortcut. Two are sent as what they are with Shift:
+//!   - a letter of a shortcut (Shift with Control, Alt, Meta or Super) as its capital: with Caps
+//!     Lock on, a browser names Ctrl+Shift+S by the small letter. With Shift alone a small letter
+//!     is text, which someone with Caps Lock on typed, and stays;
+//!   - Tab as ISO_Left_Tab, to a server that says it is built on LibVNCServer (ServerIdentity):
+//!     x11vnc is, and lifts Shift for a Tab. The RFC asks clients for a shifted Tab, so every
+//!     other server gets that.
+//!
+//!   A key's release is what its press was, whether or not Shift is still down. A scancode beside the
+//!   keysym changes none of this: TigerVNC takes it, and types by the keysym all the same.
 //! - **Extended Key Event** (pseudo-encoding −258): once the server has confirmed it (its rect of
 //!   that encoding), a key that came with its scancode (SWP `KeySym.code`, from the page's
 //!   `KeyboardEvent.code`) goes as QEMU's message, with the keysym and the XT scancode: QEMU types
@@ -49,11 +62,48 @@ fn lock_key(bit: u8) -> (u32, u16) {
     }
 }
 
+const TAB: u32 = 0xFF09;
+const ISO_LEFT_TAB: u32 = 0xFE20;
+
+/// Shift_L and Shift_R.
+fn is_shift(keysym: u32) -> bool {
+    matches!(keysym, 0xFFE1 | 0xFFE2)
+}
+
+/// Shift, Control, Meta, Alt or Super, either side: no lock.
+fn is_modifier(keysym: u32) -> bool {
+    matches!(keysym, 0xFFE1..=0xFFE4 | 0xFFE7..=0xFFEC)
+}
+
+/// A letter's keysym as its capital's; any other as it is, and a letter whose capital is no
+/// single one (ß).
+fn capital(keysym: u32) -> u32 {
+    let point = match keysym {
+        0x20..=0xFF => keysym,
+        0x0100_0100..=0x0110_FFFF => keysym - 0x0100_0000,
+        _ => return keysym,
+    };
+    let mut upper = char::from_u32(point)
+        .into_iter()
+        .flat_map(char::to_uppercase);
+    match (upper.next().map(u32::from), upper.next()) {
+        (Some(c @ ..=0xFF), None) => c,
+        (Some(c), None) => 0x0100_0000 + c,
+        _ => keysym,
+    }
+}
+
 /// A session's keyboard: what the server confirmed, and both sides' lock states.
 #[derive(Debug, Default)]
 pub struct Keyboard {
     /// The server confirmed QEMU's Extended Key Event.
     qemu: bool,
+    /// The server is built on LibVNCServer.
+    libvncserver: bool,
+    /// The modifiers held.
+    modifiers: Vec<u32>,
+    /// Keys held that were sent as another keysym: the key's own, and the one sent.
+    sent_as: Vec<(u32, u32)>,
     /// The server's lock states, once it has reported them, with the toggles sent since.
     server: Option<u8>,
     /// The controller's, from its last `Sync`, with the lock keys it pressed since.
@@ -73,6 +123,11 @@ impl Keyboard {
     /// The server confirmed QEMU's Extended Key Event.
     pub fn confirmed(&mut self) {
         self.qemu = true;
+    }
+
+    /// The server named LibVNCServer in its ServerIdentity.
+    pub fn libvncserver(&mut self) {
+        self.libvncserver = true;
     }
 
     /// The server's LED state.
@@ -129,15 +184,51 @@ impl Keyboard {
     pub fn released(&mut self) {
         self.held = 0;
         self.page = None;
+        self.modifiers.clear();
+        self.sent_as.clear();
     }
 
     /// A key on the wire: QEMU's Extended Key Event when the server confirmed it and the key has
-    /// a scancode, else a KeyEvent.
-    pub fn message(&self, keysym: u32, down: bool, code: Option<u16>) -> Vec<u8> {
+    /// a scancode, else a KeyEvent, of the keysym [`Keyboard::under_shift`] gives.
+    pub fn message(&mut self, keysym: u32, down: bool, code: Option<u16>) -> Vec<u8> {
+        let code = code.filter(|_| self.qemu);
+        let keysym = self.under_shift(keysym, down);
         match code {
-            Some(code) if self.qemu => rfb::qemu_key_event(down, keysym, code).to_vec(),
-            _ => rfb::key_event(down, keysym).to_vec(),
+            Some(code) => rfb::qemu_key_event(down, keysym, code).to_vec(),
+            None => rfb::key_event(down, keysym).to_vec(),
         }
+    }
+
+    /// What a key is sent as (module doc, "Under Shift"), its release as its press was.
+    fn under_shift(&mut self, keysym: u32, down: bool) -> u32 {
+        if is_modifier(keysym) {
+            self.modifiers.retain(|&m| m != keysym);
+            if down {
+                self.modifiers.push(keysym);
+            }
+            return keysym;
+        }
+        if let Some(i) = self.sent_as.iter().position(|&(own, _)| own == keysym) {
+            return if down {
+                self.sent_as[i].1
+            } else {
+                self.sent_as.swap_remove(i).1
+            };
+        }
+        if !down || !self.modifiers.iter().any(|&m| is_shift(m)) {
+            return keysym;
+        }
+        let sent = if keysym == TAB && self.libvncserver {
+            ISO_LEFT_TAB
+        } else if self.modifiers.iter().any(|&m| !is_shift(m)) {
+            capital(keysym)
+        } else {
+            keysym
+        };
+        if sent != keysym {
+            self.sent_as.push((keysym, sent));
+        }
+        sent
     }
 
     /// The server's bit flipped by a key sent to it.
@@ -302,6 +393,158 @@ mod tests {
         out.clear();
         k.sync(4, &mut out);
         assert_eq!(out, [caps(true), caps(false)].concat());
+    }
+
+    /// The keysyms sent for `keys`, each a keysym and whether it goes down.
+    fn sent(k: &mut Keyboard, code: Option<u16>, keys: &[(u32, bool)]) -> Vec<u32> {
+        let mut out = Vec::new();
+        keys.iter()
+            .map(|&(keysym, down)| {
+                out.clear();
+                k.key(keysym, down, code, &mut out);
+                // A KeyEvent has its keysym at 4, and so has QEMU's.
+                u32::from_be_bytes(out[4..8].try_into().unwrap())
+            })
+            .collect()
+    }
+
+    const SHIFTS: [u32; 2] = [0xFFE1, 0xFFE2];
+    const CTRL: u32 = 0xFFE3;
+
+    /// A shifted Tab is ISO_Left_Tab to a server on LibVNCServer alone, with either Shift; an
+    /// ordinary Tab never is. Its repeats and its release are the press's, with Shift up already
+    /// or pressed since.
+    #[test]
+    fn a_shifted_tab_is_what_the_server_takes() {
+        for shift in SHIFTS {
+            let press = [(shift, true), (TAB, true), (TAB, false), (shift, false)];
+            let mut k = Keyboard::default();
+            assert_eq!(sent(&mut k, None, &press), [shift, TAB, TAB, shift]);
+            k.libvncserver();
+            assert_eq!(
+                sent(&mut k, None, &press),
+                [shift, ISO_LEFT_TAB, ISO_LEFT_TAB, shift]
+            );
+            assert_eq!(sent(&mut k, None, &[(TAB, true), (TAB, false)]), [TAB, TAB]);
+            // Shift goes up first; the next Tab is an ordinary one.
+            let early = [
+                (shift, true),
+                (TAB, true),
+                (shift, false),
+                (TAB, true),
+                (TAB, false),
+                (TAB, true),
+                (TAB, false),
+            ];
+            assert_eq!(
+                sent(&mut k, None, &early),
+                [
+                    shift,
+                    ISO_LEFT_TAB,
+                    shift,
+                    ISO_LEFT_TAB,
+                    ISO_LEFT_TAB,
+                    TAB,
+                    TAB
+                ]
+            );
+            // Pressed before Shift, a Tab stays one.
+            let late = [(TAB, true), (shift, true), (TAB, false), (shift, false)];
+            assert_eq!(sent(&mut k, None, &late), [TAB, shift, TAB, shift]);
+        }
+        // Its scancode beside it changes nothing.
+        let mut k = Keyboard::default();
+        k.libvncserver();
+        k.confirmed();
+        assert_eq!(
+            sent(&mut k, Some(0x0F), &[(SHIFTS[0], true), (TAB, true)]),
+            [SHIFTS[0], ISO_LEFT_TAB]
+        );
+        assert_eq!(
+            sent(
+                &mut k,
+                Some(0x1F),
+                &[
+                    (CTRL, true),
+                    (u32::from('s'), true),
+                    (u32::from('s'), false)
+                ]
+            ),
+            [CTRL, u32::from('S'), u32::from('S')]
+        );
+    }
+
+    /// A shortcut's letter goes as its capital under Shift, on every server; text doesn't, nor a
+    /// digit, whose shifted character is the server's layout's to say.
+    #[test]
+    fn a_shortcuts_letter_is_its_capital() {
+        let a = |c: char| match u32::from(c) {
+            c @ ..=0xFF => c,
+            c => 0x0100_0000 + c,
+        };
+        for (own, with) in [
+            ('s', 'S'),
+            ('S', 'S'),
+            ('é', 'É'),
+            ('ж', 'Ж'),
+            ('ÿ', 'Ÿ'),
+            ('ß', 'ß'),
+            ('1', '1'),
+            ('-', '-'),
+        ] {
+            let mut k = Keyboard::default();
+            let text = [(SHIFTS[0], true), (a(own), true), (a(own), false)];
+            assert_eq!(
+                sent(&mut k, None, &text),
+                [SHIFTS[0], a(own), a(own)],
+                "text: {own}"
+            );
+            // Shift is still down; the release comes with both modifiers up.
+            for other in [CTRL, 0xFFE7, 0xFFEA, 0xFFEB] {
+                let keys = [
+                    (SHIFTS[0], true),
+                    (other, true),
+                    (a(own), true),
+                    (other, false),
+                    (SHIFTS[0], false),
+                    (a(own), false),
+                ];
+                assert_eq!(
+                    sent(&mut k, None, &keys),
+                    [SHIFTS[0], other, a(with), other, SHIFTS[0], a(with)],
+                    "{own}"
+                );
+            }
+            assert_eq!(
+                sent(
+                    &mut k,
+                    None,
+                    &[(CTRL, true), (a(own), true), (a(own), false)]
+                ),
+                [CTRL, a(own), a(own)]
+            );
+        }
+    }
+
+    /// Everything let go of (`Pacer::release`): what was sent is released, and nothing of it is
+    /// left for the next controller.
+    #[test]
+    fn what_was_sent_is_let_go_of() {
+        let mut k = Keyboard::default();
+        k.libvncserver();
+        sent(&mut k, None, &[(SHIFTS[0], true), (TAB, true)]);
+        assert_eq!(
+            k.message(TAB, false, None),
+            rfb::key_event(false, ISO_LEFT_TAB)
+        );
+        assert_eq!(
+            k.message(SHIFTS[0], false, None),
+            rfb::key_event(false, SHIFTS[0])
+        );
+        k.released();
+        sent(&mut k, None, &[(SHIFTS[0], true), (TAB, true)]);
+        k.released();
+        assert_eq!(sent(&mut k, None, &[(TAB, true), (TAB, false)]), [TAB, TAB]);
     }
 
     #[test]

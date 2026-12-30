@@ -27,7 +27,7 @@ import { useContext, useMemo, useRef, useState } from 'preact/hooks';
 
 import type { WorkspaceTab } from '../workspace/model.ts';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { t } from '../messages/index.ts';
 import { noteTargets } from '../known-targets.ts';
 import { href } from '../routes.ts';
@@ -70,7 +70,7 @@ function messages(): TargetsMessages {
 Object.assign(TARGETS_MESSAGES, messages());
 
 export function HomeView({ q: initial, folder, sessions }: { readonly q: string; readonly folder: string; readonly sessions: readonly WorkspaceTab[] }) {
-  const { user, signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const admin = user.state === 'ready' && user.me.admin;
   // A sign-in by Guacamole's encrypted JSON gives no task to an agent.
   const tasks = !isJsonSignIn(user);
@@ -102,7 +102,6 @@ export function HomeView({ q: initial, folder, sessions }: { readonly q: string;
           return page;
         },
         (e: unknown) => {
-          if (signedOut(e)) onSignedOut();
           throw new Error(messageOf(e));
         },
       );

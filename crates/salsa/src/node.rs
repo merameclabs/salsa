@@ -156,11 +156,11 @@ fn ago(ms: i64) -> String {
 fn run(args: NodeArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<String> {
     match args.command {
         NodeCommand::Drain { name, last, state } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             drain(&mut store, &name, last, &crate::admin::cli_actor())
         }
         NodeCommand::Undrain { name, state } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             match store.node_undrain(&name)? {
                 Ok(true) => Ok(format!(
                     "{name} serves again: it takes new sessions, runs and client links\n"
@@ -172,7 +172,7 @@ fn run(args: NodeArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<Stri
             }
         }
         NodeCommand::Remove { name, force, state } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             remove(&mut store, &name, force)
         }
         NodeCommand::Token { json, state } => {
@@ -206,7 +206,7 @@ fn run(args: NodeArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<Stri
                 ));
             }
             let state = state.resolve(default)?;
-            let mut store = Store::open(&state)?;
+            let mut store = crate::opened::to_write(&state)?;
             let (instance, bundle) = instance_bundle(&state, &store)?;
             // The file names its instance: a node given it on another store, one with no
             // instance, refuses rather than make a second instance under it.
@@ -245,7 +245,7 @@ fn run(args: NodeArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<Stri
             ))
         }
         NodeCommand::List { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let nodes = store.nodes()?;
             if json {
                 let nodes: Vec<Value> = nodes.iter().map(node_json).collect();
@@ -404,7 +404,7 @@ fn write_instance_file(path: &Path, made: &InstanceFile) -> Result<()> {
 /// A new join token for the instance whose node has the state directory `state`, kept in the
 /// store with its bundle: the token, and when it ends.
 fn token(state: &Path) -> Result<(zeroize::Zeroizing<String>, i64)> {
-    let mut store = Store::open(state)?;
+    let mut store = crate::opened::to_write(state)?;
     let (_, bundle) = instance_bundle(state, &store)?;
     let token = salsa_keys::join::Token::generate().map_err(|e| anyhow!(e))?;
     let sealed = token.seal(&bundle).map_err(|e| anyhow!(e))?;
@@ -436,6 +436,18 @@ pub fn join(state_dir: &Path, config: Option<&Path>, typed: &str) -> Result<Vec<
                  whose [store] path or url names it"
             )
         })?;
+    // A node that runs on the store moves it, its copy kept first; a new one, whose token may be
+    // wrong, doesn't.
+    if let Some(version) = store::older_at(&location)? {
+        bail!(
+            "the store {} is at schema version {version}, and this salsa's is {}: a new node \
+             doesn't move the store its instance runs on. Upgrade a node that runs on it to this \
+             release first (the operator's guide, \"Upgrading a cluster\"), then join; or join \
+             with the release its nodes run",
+            location.label(),
+            store::SCHEMA_VERSION
+        );
+    }
     let mut store = match &location {
         store::Location::File(file) => {
             if !file.is_file() {
@@ -588,7 +600,18 @@ pub fn from_file(state_dir: &Path, config: Option<&Path>, path: &Path) -> Result
     {
         bail!(not_its_store(&named, &ours, &location, config));
     }
-    let mut store = Store::open_at(&location)?;
+    // An instance's store on a file that an older salsa made is read from a copy: the node's own start
+    // moves it, a backup kept first.
+    let older = match location.file() {
+        Some(db) if store::older_at(&location)?.is_some() => {
+            Some(Store::copy_to_read(db)?).filter(|s| matches!(s.instance_key_id(), Ok(Some(_))))
+        }
+        _ => None,
+    };
+    let mut store = match older {
+        Some(copy) => copy,
+        None => Store::open_at(&location)?,
+    };
     // The instance first, then the file's row: the first node writes both in one transaction, so
     // a node that sees the instance sees its file's row too. Read the other way round, a node
     // started beside the first read no row, then the instance it had just made, and refused its
@@ -690,7 +713,7 @@ fn open_file_bundle(
 }
 
 /// Makes `dir` (0700) if it isn't there.
-fn make_dir(dir: &Path) -> Result<()> {
+pub(crate) fn make_dir(dir: &Path) -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -762,7 +785,7 @@ pub fn check_node_state(state: &Path, elsewhere: bool) -> Result<()> {
     {
         return Ok(());
     }
-    let Some(theirs) = Store::open(state)?.instance_key_id()? else {
+    let Some(theirs) = crate::opened::to_read(state)?.instance_key_id()? else {
         return Ok(());
     };
     let why = if salsa_keys::instance::path(state).exists() {
@@ -802,7 +825,7 @@ pub fn publish_vault(state: &Path, names: &[String]) -> Result<()> {
     let vault = salsa_keys::FileSecretStore::open(state).map_err(|e| anyhow!(e))?;
     let entries =
         salsa_keys::sync::export(vault.dir(), &instance, Some(names)).map_err(|e| anyhow!(e))?;
-    let mut store = Store::open(state)?;
+    let mut store = crate::opened::to_write(state)?;
     let now = store::now();
     for e in &entries {
         store

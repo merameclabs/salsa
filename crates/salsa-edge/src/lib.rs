@@ -21,7 +21,6 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 pub(crate) mod access;
-pub mod acme;
 #[cfg(test)]
 mod acme_tests;
 pub(crate) mod admin_api;
@@ -30,23 +29,18 @@ pub(crate) mod admin_field_templates;
 pub(crate) mod admin_secrets;
 pub(crate) mod agent;
 pub(crate) mod agents_api;
-pub(crate) mod anchor;
 pub mod api;
 pub(crate) mod app_api;
 pub(crate) mod approvals;
 #[cfg(test)]
 mod approve_tests;
-pub(crate) mod audio;
-pub(crate) mod audit;
 pub(crate) mod audit_api;
 pub mod auth;
 #[cfg(test)]
 mod binding_tests;
-pub(crate) mod budget;
 #[cfg(test)]
 mod budget_tests;
 pub(crate) mod calls;
-pub(crate) mod certs;
 pub(crate) mod changes;
 pub(crate) mod chat;
 pub(crate) mod chat_api;
@@ -54,32 +48,24 @@ pub(crate) mod chat_api;
 mod clean_start_tests;
 pub(crate) mod client_keys_api;
 mod client_updates;
-pub mod clipboard;
 pub mod cluster;
-pub mod config;
+#[cfg(test)]
+mod config_tests;
 pub(crate) mod consent_api;
 pub(crate) mod container;
-pub(crate) mod db;
-pub(crate) mod degraded;
 pub(crate) mod desktop;
 #[cfg(test)]
 mod desktop_mcp_tests;
-pub(crate) mod dgram;
-pub mod dialer;
-pub(crate) mod display;
-pub(crate) mod dlp;
+mod disk;
 pub(crate) mod duty;
 pub(crate) mod embed;
 #[cfg(test)]
 mod embed_tests;
 #[cfg(test)]
 mod ephemeral_tests;
-pub(crate) mod epochs;
-pub(crate) mod events;
 pub(crate) mod field_templates;
 pub(crate) mod files;
 pub(crate) mod first_run;
-pub mod flight;
 #[cfg(test)]
 mod grace_tests;
 pub(crate) mod groups_api;
@@ -91,9 +77,7 @@ pub mod http;
 #[cfg(test)]
 mod http2_tests;
 pub(crate) mod hub;
-pub(crate) mod hub_floor;
 pub(crate) mod invites_api;
-pub mod keys;
 pub(crate) mod kills;
 pub(crate) mod kills_api;
 #[cfg(test)]
@@ -118,8 +102,6 @@ pub(crate) mod notices;
 pub(crate) mod notify;
 pub mod oauth;
 pub(crate) mod operations_api;
-pub mod outage;
-pub(crate) mod pack;
 pub mod passkeys;
 pub(crate) mod passkeys_api;
 pub(crate) mod placement;
@@ -129,7 +111,6 @@ pub(crate) mod policy_api;
 mod policy_tests;
 pub(crate) mod pre_auth;
 pub(crate) mod prefs_api;
-pub(crate) mod primary;
 pub(crate) mod principals_api;
 pub(crate) mod providers_api;
 pub(crate) mod push;
@@ -141,34 +122,26 @@ pub(crate) mod records;
 pub(crate) mod relay;
 #[cfg(test)]
 mod relay_tests;
-pub(crate) mod resync;
 pub mod runner;
 pub(crate) mod runs;
 pub(crate) mod runs_api;
-pub mod s3;
 pub(crate) mod salsa_client;
 pub mod sandbox;
 pub(crate) mod sandboxes;
 #[cfg(test)]
 mod secret_type_tests;
-pub mod session;
+#[cfg(test)]
+mod session_tests;
 pub(crate) mod settings_api;
 pub(crate) mod settle;
-pub(crate) mod siem;
 pub(crate) mod skills_api;
 pub(crate) mod skills_draft;
 pub(crate) mod speech_api;
 pub(crate) mod step_up;
-pub mod storage;
-#[cfg(test)]
-mod storage_tests;
-pub mod supervisor;
 pub mod swp;
 pub(crate) mod target_test;
 pub(crate) mod teams;
 pub(crate) mod telemetry;
-#[cfg(test)]
-pub(crate) mod testlog;
 pub mod tickets;
 pub mod tls;
 pub(crate) mod trajectory;
@@ -176,11 +149,11 @@ pub(crate) mod trajectory;
 mod transport_tests;
 pub(crate) mod users_api;
 pub(crate) mod video;
+mod visible;
 pub(crate) mod watch;
 #[cfg(test)]
 mod watch_acts_tests;
 pub(crate) mod web_pack;
-pub(crate) mod witness;
 pub(crate) mod wss;
 #[cfg(test)]
 mod wss_tests;
@@ -193,6 +166,18 @@ pub use keys::Keys;
 pub use quic::WebTransport;
 pub use recording::{ANCHOR_KEY_HEADER, spool_dir};
 pub use relay::{hello_back, hello_json, link_tls};
+pub(crate) use salsa_config::resync;
+pub use salsa_config::{config, outage};
+pub use salsa_dialer as dialer;
+// The modules of the crates below this one, under the names they have here.
+#[cfg(test)]
+pub(crate) use salsa_ledger::testlog;
+pub use salsa_ledger::{acme, clipboard, flight, keys, s3, storage};
+pub(crate) use salsa_ledger::{anchor, audit, db, dlp, events, kept, siem, webhooks, witness};
+pub(crate) use salsa_session::{
+    audio, budget, certs, degraded, dgram, display, epochs, hub_alive, hub_floor, pack, primary,
+};
+pub use salsa_session::{session, supervisor};
 pub use supervisor::Supervisor;
 pub use video::{audit_push, from_audit_track};
 
@@ -359,6 +344,8 @@ pub(crate) struct AppState {
     pub(crate) witnesses: Arc<witness::Witnesses>,
     /// Where the audit log goes off the node, to a SIEM; `None` without `[siem]`.
     pub(crate) siem: Option<Arc<siem::Siem>>,
+    /// Where each principal's own program is told of its runs (`[[webhook]]`).
+    pub(crate) webhooks: Vec<Arc<webhooks::Webhook>>,
     /// Where the metrics go; `None` without `[telemetry]`.
     pub(crate) telemetry: Option<Arc<telemetry::Exporter>>,
     /// Where the recordings go off the node; `None` without `[storage]`.
@@ -437,6 +424,8 @@ pub(crate) struct AppState {
     /// `--acme`'s client, once the edge serves: the certificate it gets is what the admin's
     /// Operations page shows in place of [`AppState::serving_cert`]'s.
     pub(crate) acme: Arc<std::sync::OnceLock<Arc<acme::Acme>>>,
+    /// When the state directory's disk is full, at its pace ([`disk::watch`]).
+    pub(crate) disk: Arc<disk::Forecast>,
 }
 
 /// The address a request came from: its connection's peer, which [`serve_http`] gives each
@@ -480,6 +469,8 @@ pub(crate) struct Files {
     witnesses: Arc<witness::Witnesses>,
     /// `[siem]`'s exporter, if the config names a SIEM.
     siem: Option<Arc<siem::Siem>>,
+    /// `[[webhook]]`s' senders.
+    webhooks: Vec<Arc<webhooks::Webhook>>,
     /// `[telemetry]`'s exporter, if the config names a collector.
     telemetry: Option<Arc<telemetry::Exporter>>,
     /// `[storage]`'s uploader, if the config names a bucket.
@@ -559,6 +550,15 @@ impl Files {
                 )
             })
             .transpose()?;
+        let webhooks = config
+            .targets
+            .webhooks
+            .iter()
+            .map(|w| {
+                let lease = config.targets.node.lost_after();
+                webhooks::Webhook::open(w, &config.server_version, lease)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let dlp = config
             .targets
             .dlp
@@ -615,6 +615,7 @@ impl Files {
             anchors,
             witnesses,
             siem,
+            webhooks,
             telemetry,
             storage,
             dlp,
@@ -725,6 +726,7 @@ impl AppState {
             anchors,
             witnesses,
             siem,
+            webhooks,
             telemetry,
             storage,
             dlp,
@@ -835,6 +837,7 @@ impl AppState {
             anchors,
             witnesses,
             siem,
+            webhooks,
             telemetry,
             storage,
             audit,
@@ -876,6 +879,7 @@ impl AppState {
             swept: Arc::default(),
             serving_cert: Arc::default(),
             acme: Arc::default(),
+            disk: Arc::default(),
             identity,
             vault_lock,
             trust: Arc::default(),
@@ -991,6 +995,28 @@ async fn purge_jobs(db: &db::Db) -> Result<()> {
     purge(db, "old jobs' records", Store::purge_jobs).await
 }
 
+/// Drops the conversations that an older salsa left with its ended runs
+/// ([`Store::drop_conversations`]), [`RUN_TIDY_ONCE`] at a time with a pause between, until none
+/// is left or `stop`.
+async fn tidy_runs(db: &db::Db, stop: &CancellationToken) -> Result<()> {
+    let mut dropped = 0;
+    loop {
+        let n = db.run(|s| s.drop_conversations(RUN_TIDY_ONCE)).await?;
+        dropped += n;
+        if n < RUN_TIDY_ONCE {
+            break;
+        }
+        tokio::select! {
+            () = stop.cancelled() => break,
+            () = tokio::time::sleep(RUN_TIDY_PAUSE) => {}
+        }
+    }
+    if dropped > 0 {
+        tracing::info!(count = dropped, "dropped ended runs' conversations");
+    }
+    Ok(())
+}
+
 /// Closes the sessions an unclean shutdown left open, before the edge serves:
 /// each gets `session.closed` with `unclean_shutdown`.
 async fn close_unclean_sessions(db: &db::Db, adopted: &[String]) -> Result<()> {
@@ -1054,7 +1080,7 @@ async fn adopt_kept(state: &AppState) -> Vec<String> {
         registry: state.sessions.clone(),
         audit: state.audit.clone(),
         cert_ttl_s: state.config.targets.cert_ttl_s,
-        index: Some(recording::Index::of(state)),
+        index: Some(recording::index_of(state)),
         agents: state.agents.clone(),
         budget: state.budget.clone(),
     };
@@ -1097,6 +1123,12 @@ const JOB_PURGE_EVERY: Duration = Duration::from_secs(3600);
 /// The jobs' purge's duty, and how often each node looks whether it is due.
 const JOB_PURGE: &str = "jobs.purge";
 const JOB_PURGE_LOOK: Duration = Duration::from_secs(60);
+
+/// How often ended runs are looked through for a conversation an older salsa left, as the job
+/// records are; how many go in one write, and the pause between two.
+const RUN_TIDY: &str = "runs.tidy";
+const RUN_TIDY_ONCE: usize = 20;
+const RUN_TIDY_PAUSE: Duration = Duration::from_millis(200);
 
 /// How often login mode ends the login sessions that expired, each audited:
 /// an expired session no browser presents again is in the audit log
@@ -1282,15 +1314,25 @@ impl Front {
             Some(_) => tls::Kind::Configured,
             None => tls::Kind::SelfSigned,
         };
-        let (certs, key) = match &config.targets.tls {
+        let now = salsa_control::store::now();
+        let served_from;
+        let (certs, key, source) = match &config.targets.tls {
             Some(files) => {
-                let configured = tls::load_configured(files, login.map(|l| l.host()))?;
+                let host = login.map(|l| l.host());
+                let (configured, files) = tls::configured_now(files, host, now)?;
                 tracing::info!(
                     cert_file = %files.cert_file.display(),
                     sha256 = %configured.sha256,
                     "serving the configured certificate"
                 );
-                (configured.certs, configured.key)
+                let public = host.is_some_and(|h| tls::publicly_trusted(&configured.certs, h, now));
+                served_from = files;
+                let source = if public {
+                    kept::Source::Public
+                } else {
+                    kept::Source::Files(&served_from.cert_file, &served_from.key_file)
+                };
+                (configured.certs, configured.key, source)
             }
             None => {
                 let listen = listener.local_addr()?;
@@ -1301,10 +1343,20 @@ impl Front {
                         "serving beyond loopback with the self-signed certificate"
                     );
                 }
-                tls::load_or_create_dev_cert(&config.state_dir)?
+                let (certs, key) = tls::load_or_create_dev_cert(&config.state_dir)?;
+                (certs, key, kept::Source::Own)
             }
         };
-        let served = Arc::new(tls::Served::new(kind, certs, &key)?);
+        let served = tls::Served::new(kind, certs, &key)?;
+        // For the Salsa clients that pinned the certificate before; people are served without.
+        let kept = kept::keep(&config.state_dir, &served.info(), source, now).unwrap_or_else(|e| {
+            tracing::warn!(
+                error = %format!("{e:#}"),
+                "keeping certificates for Salsa clients: one replaced may cut them off"
+            );
+            Vec::new()
+        });
+        let served = Arc::new(served.with_kept(kept));
         let config = tls::served_config(served.clone())?;
         Ok((TlsAcceptor::from(config), served))
     }
@@ -1563,7 +1615,8 @@ impl Edge {
     /// missing file witness's file, and sets up the witnesses; deletes a `dev-api.json` an earlier
     /// build left, and with `dev` makes the dev principal: a new key in
     /// `<state>/dev-agent-key.pem`, and `<state>/dev-agent.json` with the API's URL; and loads
-    /// `[tls]`'s certificate, or loads or creates the dev certificate. `listener` is `salsa edge`'s
+    /// `[tls]`'s certificate, or loads or creates the dev certificate; and writes down the URL and
+    /// the certificate served ([`tls::ServedAt`]). `listener` is `salsa edge`'s
     /// fd 3, and `udp` its fd 7: the UDP socket for WebTransport, unless `config.webtransport` is
     /// off.
     pub fn prepare(
@@ -1577,6 +1630,21 @@ impl Edge {
         );
         let files = Files::open(Arc::new(config))?;
         let front = Front::prepare(&files.config, files.login.as_deref(), &listener)?;
+        let url = files.login.as_ref().map(|login| login.public_url.clone());
+        if let Some(url) = url.or_else(|| front.public.clone()) {
+            let pin = front.served.as_ref().map(|served| served.info().sha256);
+            let configured = files.config.targets.tls.as_ref();
+            let cert_file = pin
+                .as_ref()
+                .and_then(|_| configured.map(|tls| tls.cert_file.clone()));
+            tls::ServedAt {
+                url,
+                pin,
+                cert_file,
+            }
+            .write(&files.config.state_dir)
+            .context("writing down the server's address")?;
+        }
         Ok(Prepared {
             files,
             front,
@@ -1695,8 +1763,6 @@ impl Edge {
             let _ = state.public.set(url);
         }
         if let Some(served) = front.served {
-            // An admin's operations page: renewed while serving, or warned of before its end.
-            tokio::spawn(tls::watch(state.clone(), served.clone()));
             let _ = state.serving_cert.set(served);
         }
         if let Some(acme) = &front.acme {
@@ -1713,6 +1779,12 @@ impl Edge {
         // First run's line, before the supervisor's `listening`.
         first_run::announce(&state).await?;
         state.supervisor.ready();
+        if let Some(served) = state.serving_cert.get() {
+            // An admin's operations page: renewed while serving, or warned of before its end. Its
+            // first look may ask the supervisor for a renewal, which takes nothing before `Ready`.
+            tokio::spawn(tls::watch(state.clone(), served.clone()));
+        }
+        tokio::spawn(disk::watch(state.clone()));
         kills::enforce_undone(&state).await;
         // The runs a restart left going go on, once the supervisor spawns
         // their runners and the kills in force are known.
@@ -1833,6 +1905,23 @@ impl Edge {
                 }
             },
         ));
+        // What an older salsa left with its ended runs.
+        let (db, stop) = (state.db.clone(), state.shutdown.clone());
+        tokio::spawn(duty::every(
+            db.clone(),
+            RUN_TIDY,
+            JOB_PURGE_EVERY,
+            JOB_PURGE_LOOK,
+            stop.clone(),
+            move || {
+                let (db, stop) = (db.clone(), stop.clone());
+                async move {
+                    if let Err(e) = tidy_runs(&db, &stop).await {
+                        tracing::warn!(error = %format!("{e:#}"), "tidying ended runs failed");
+                    }
+                }
+            },
+        ));
         // Login sessions that expired end, audited, each minute, once for the instance; the first
         // sweep was at start.
         if state.login.is_some() {
@@ -1877,6 +1966,10 @@ impl Edge {
         if let Some(siem) = &state.siem {
             siem.start(state.db.clone(), state.shutdown.clone());
         }
+        // What each principal's own program is told of its runs.
+        for webhook in &state.webhooks {
+            webhook.start(state.db.clone(), state.public_url(), state.shutdown.clone());
+        }
         // The metrics, and the flight records an operator asks for.
         if let Some(telemetry) = &state.telemetry {
             telemetry.start(state.clone(), state.shutdown.clone());
@@ -1886,7 +1979,7 @@ impl Edge {
             storage.start(state.shutdown.clone());
         }
         tokio::spawn(flight::watch(state.shutdown.clone()));
-        let witnesses = state.witnesses.len();
+        let witnesses = state.witnesses.count();
         let (anchors, keys, db, stop) = (
             state.anchors.clone(),
             state.keys.clone(),

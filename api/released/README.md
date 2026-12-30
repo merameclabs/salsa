@@ -41,5 +41,27 @@ the API.
    `salsa-elements-VERSION.tgz` and `salsa-api-VERSION.tgz` (the API's version). Each has
    `LICENSE.md` from `web/packages/LICENSE.md`: read it before you publish.
 3. Publish them (`npm publish target/packages/salsa-client-VERSION.tgz`, then the other two).
+   The section below has what that needs first.
 4. `python3 -I checks/embed/stability.py record`, and commit `api/released/`: the tree as it is
    becomes the last release, for both the packages and the API.
+
+## npm and PyPI
+
+Nothing is published to npm or PyPI, and no account exists for either. Each GitHub release has the
+four npm tarballs and the Python SDK's wheel (`tools/container/publish release`), and the READMEs
+install them from there by URL. To publish them to the registries too, the owner does this once:
+
+1. **npm:** make an account with two-factor sign-in, and the organization `salsa`, which owns the
+   scope `@salsa`. If someone has it already, the packages need another scope: a new name in each
+   `package.json`, the import maps and the guides, so look before the first release anyone builds on.
+2. **PyPI:** make an account with two-factor sign-in, and look whether the name `salsa-sdk` is free.
+3. **Read the licence** each file carries (`web/packages/LICENSE.md`; `sdk/python/pyproject.toml`'s
+   `license`): what is published can't be taken back.
+4. **The SDKs have the release's version** (`$SALSA_VERSION`, which the release's build gives `just
+   packages`): a registry takes each version once. The other three have the versions the check above
+   holds.
+5. **Publish, in this order,** since each needs the one before: `npm publish --access public` of
+   `salsa-api-*.tgz`, `salsa-sdk-*.tgz`, `salsa-client-*.tgz`, `salsa-elements-*.tgz`; then
+   `twine upload target/packages/salsa_sdk-*.whl`. For a workflow to do it with no token kept, name
+   the repository and `.github/workflows/image.yml` as the trusted publisher on each registry.
+6. Change the install lines in both SDKs' READMEs and in the embedder's guide to the short names.

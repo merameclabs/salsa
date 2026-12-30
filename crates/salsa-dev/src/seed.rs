@@ -756,7 +756,7 @@ fn runs(state_dir: &Path, sizes: &Sizes, people: &[String], now: i64) -> Result<
             "budget": 2_000_000, "skill": null, "created_at": rfc(at),
             "ended_at": ended.then(|| rfc(at + 30)), "since": (!ended).then(|| rfc(at + 30)),
             "step": null, "answer": null, "summary": ended.then_some("Done."),
-            "ended_reason": null,
+            "ended_reason": null, "failed_step": null,
         });
         let row = salsa_control::runs::RunRow {
             id,

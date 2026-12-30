@@ -1,16 +1,17 @@
-// A `fetch` over `node:https`, so that the agent file's `ca_file` can be the only trust anchors:
+// A `fetch` over `node:https` (or `node:http`, for a server on this machine: auth.ts's rule), so that the agent file's `ca_file` can be the only trust anchors:
 // Node's own `fetch` takes no CA of a request's own.
 
 import { readFileSync } from 'node:fs';
+import { Agent as PlainAgent, type IncomingMessage, request as plainRequest } from 'node:http';
 import { Agent, request } from 'node:https';
 
-/** A `fetch` for HTTPS URLs that trusts exactly `caFile`'s certificates when given (the system's
+/** A `fetch` that, over HTTPS, trusts exactly `caFile`'s certificates when given (the system's
  * otherwise), and keeps connections open between requests; `close` ends them. */
 export function httpsFetch(caFile: string | null): { fetch: typeof fetch; close: () => void } {
   const agent = new Agent({ keepAlive: true, ...(caFile === null ? {} : { ca: readFileSync(caFile) }) });
+  const plain = new PlainAgent({ keepAlive: true });
   const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.protocol !== 'https:') throw new TypeError(`only https URLs are fetched, not ${url.protocol}`);
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((value, name) => {
       headers[name] = value;
@@ -20,7 +21,8 @@ export function httpsFetch(caFile: string | null): { fetch: typeof fetch; close:
     const signal = init?.signal ?? null;
     signal?.throwIfAborted();
     return await new Promise<Response>((resolve, reject) => {
-      const req = request(url, { method: init?.method ?? 'GET', headers, agent }, (res) => {
+      const options = { method: init?.method ?? 'GET', headers };
+      const answered = (res: IncomingMessage): void => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('error', reject);
@@ -34,7 +36,8 @@ export function httpsFetch(caFile: string | null): { fetch: typeof fetch; close:
           const nobody = status === 204 || status === 205 || status === 304;
           resolve(new Response(nobody ? null : Buffer.concat(chunks), { status, headers: answer }));
         });
-      });
+      };
+      const req = url.protocol === 'http:' ? plainRequest(url, { ...options, agent: plain }, answered) : request(url, { ...options, agent }, answered);
       const abort = () => req.destroy(signal?.reason instanceof Error ? signal.reason : new DOMException('aborted', 'AbortError'));
       signal?.addEventListener('abort', abort, { once: true });
       req.on('close', () => signal?.removeEventListener('abort', abort));
@@ -42,7 +45,7 @@ export function httpsFetch(caFile: string | null): { fetch: typeof fetch; close:
       req.end(body ?? undefined);
     });
   };
-  return { fetch: send as typeof fetch, close: () => agent.destroy() };
+  return { fetch: send as typeof fetch, close: () => [agent, plain].forEach((a) => a.destroy()) };
 }
 
 async function bytesOf(body: BodyInit | null | undefined): Promise<Uint8Array | null> {

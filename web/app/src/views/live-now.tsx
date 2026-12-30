@@ -1,6 +1,6 @@
-// What is live now: on an admin's home, how many sessions are running, read once (one
-// session's page and the count), with a link to the live sessions. Nothing
-// shows for anyone else, or when the read fails.
+// What is live now: how many sessions are running, read once (one session's page and the count),
+// with a link to the live sessions. On an admin's home, and in their Inbox when no agent that acts
+// for them has a session. Nothing shows for anyone else, or when the read fails.
 
 import { useContext, useLayoutEffect, useState } from 'preact/hooks';
 
@@ -29,7 +29,7 @@ export function LiveNow() {
   }, [admin]);
   if (!admin || count === null) return null;
   return (
-    <p data-testid="app-live-now" class="view-text">
+    <p class="view-text">
       <span data-testid="app-live-now-count">{t('live.home', { count })}</span>{' '}
       <a href={href({ view: 'live' })} data-testid="app-live-now-link">
         {t('live.home.link')}

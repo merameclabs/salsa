@@ -830,7 +830,7 @@ async fn mcp_as(
 ) -> Answer {
     let mut params = params;
     params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientCapabilities": {},
+        "salsa/structuredContent": true, "io.modelcontextprotocol/clientCapabilities": {},
         "io.modelcontextprotocol/clientInfo": {"name": client, "version": "19"}});
     let name = params["name"].as_str().unwrap_or("").to_owned();
     let handle = params["arguments"]["handle"]

@@ -7,6 +7,7 @@
 // `POST /auth/logout`. Everything else the app asks of the server is an operation of the document,
 // through @salsa/api.
 
+import { stampSignOut } from './kept.ts';
 import { BASE, returnTo } from './routes.ts';
 import { createPasskey, getPasskey } from './webauthn.ts';
 
@@ -138,6 +139,7 @@ export async function acceptInvitation(code: string): Promise<void> {
 
 /** Signs out: the session ends, and its cookie is cleared. A browser already signed out is too. */
 export async function signOut(): Promise<void> {
+  stampSignOut();
   const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
   if (!response.ok && response.status !== 401) throw new Error(`sign-out answered ${response.status}`);
 }

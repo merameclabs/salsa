@@ -10,6 +10,14 @@
 //! A view's slot is a live view's: it watches, and never
 //! acts.
 //!
+//! - **A view with `control`** (`{"view", "control": true}`), for the session of a run the
+//!   principal started, is a watcher's slot instead, as a person's in Salsa's app: it watches until
+//!   the backend takes the session over for it (`agent_session_lease`'s `take_over`, with its
+//!   viewer id), then has the keyboard and the pointer until the hand-back. So it takes the
+//!   embedder's backend twice, and never the page alone. Its resume names `control` again, and
+//!   takes its slot back, the lease with it. It is no proof that a person watches
+//!   (`@require_observer`), as a live view isn't: the principal could hold one open itself.
+//!
 //! - **The embedder's user's role**: a request may name a `role` for its
 //!   user, one of the principal's own roles: what it may grant. The ticket then reaches only a
 //!   target that has that role: an open of one, a view of an agent's session on one. A resume
@@ -48,6 +56,27 @@ pub const MAX_BODY: usize = 4096;
 pub(crate) mod files;
 pub(crate) mod frame;
 pub(crate) mod playback;
+/// `GET /embed/events`' query: `after` and `wait_ms`.
+fn events_query(uri: &axum::http::Uri) -> Result<(Option<u64>, u64), ApiError> {
+    use crate::events::MAX_WAIT_MS;
+    let mut after = None;
+    let mut wait_ms = None;
+    for (name, value) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
+        let bad = || {
+            ApiError::invalid(format!(
+                "the query takes after (an event's seq) and wait_ms (0 to {MAX_WAIT_MS}), each \
+                 once: {name} is wrong"
+            ))
+        };
+        match (name.as_ref(), value.parse::<u64>()) {
+            ("after", Ok(n)) if after.is_none() => after = Some(n),
+            ("wait_ms", Ok(n)) if n <= MAX_WAIT_MS && wait_ms.is_none() => wait_ms = Some(n),
+            _ => return Err(bad()),
+        }
+    }
+    Ok((after, wait_ms.unwrap_or(0)))
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +85,8 @@ struct Request {
     attachment: Attachment,
     user: String,
     role: Option<String>,
+    /// The view may take the session over.
+    control: bool,
     jwk: Jwk,
 }
 
@@ -79,6 +110,7 @@ pub(crate) async fn ticket(
         attachment,
         user,
         role,
+        control,
         jwk,
     } = request(&fields)?;
     if let Some(role) = &role {
@@ -111,15 +143,20 @@ pub(crate) async fn ticket(
             // its connection, and the resume joins the desktop again, so it is checked as a
             // view is, whatever viewer it names.
             if !waiting {
-                viewable(state, p, session, role.as_deref()).await?;
+                viewable(state, p, session, role.as_deref(), control).await?;
             }
         }
-        Attachment::View { session } => viewable(state, p, session, role.as_deref()).await?,
+        Attachment::View { session } => {
+            viewable(state, p, session, role.as_deref(), control).await?;
+        }
         Attachment::Join { .. } => {
             unreachable!("an embed request is an open, a resume or a view")
         }
     }
-    let Some(minted) = state.tickets.mint_embed(p, &attachment, &jwk, &user) else {
+    let Some(minted) = state
+        .tickets
+        .mint_embed(p, &attachment, &jwk, &user, control)
+    else {
         return Err(ApiError::invalid(
             "user must be 1–128 bytes with no control character",
         ));
@@ -147,6 +184,7 @@ pub(crate) async fn ticket(
             principal = p.id(),
             act = "view",
             %session,
+            control,
             role = role.as_deref(),
             jti = %minted.jti,
             jkt = %minted.jkt,
@@ -173,12 +211,14 @@ pub(crate) async fn ticket(
 }
 
 /// Whether `p` may watch desktop session `session` ([`watchable`]), on a target of `role` when
-/// one is named: else `no such session`.
+/// one is named: else `no such session`. With `control`, it is a run's that `p` started
+/// ([`controls`]), else `forbidden`.
 async fn viewable(
     state: &AppState,
     p: &Principal,
     session: &str,
     role: Option<&str>,
+    control: bool,
 ) -> Result<(), ApiError> {
     let Some(agent) = watchable(state, p, session) else {
         return Err(ApiError::new(Code::NotFound, "no such session"));
@@ -186,7 +226,25 @@ async fn viewable(
     if !has_role(state, &agent.target, role).await? {
         return Err(ApiError::new(Code::NotFound, "no such session"));
     }
+    if control && !controls(state, p, &agent) {
+        return Err(ApiError::new(
+            Code::Forbidden,
+            "control is of a session of a run this principal started: this one is the principal's \
+             own agent's, which its view only watches",
+        ));
+    }
     Ok(())
+}
+
+/// Whether a view of `p`'s may take `agent`'s session over: it is a run's that `p` started. The
+/// principal's own session (it is the agent itself) isn't: what its credentials see and do there
+/// is the agent's, which a take-over stops.
+pub(crate) fn controls(state: &AppState, p: &Principal, agent: &Agent) -> bool {
+    state
+        .runs
+        .of(p.id())
+        .iter()
+        .any(|run| run.principal.id() == agent.principal)
 }
 
 /// Whether `p` may grant `role` to its user: it is one of the service principal's own roles. Else
@@ -246,7 +304,7 @@ pub(crate) async fn events(
             "embedding isn't enabled for this principal",
         ));
     }
-    let (after, wait_ms) = crate::events::query(uri)?;
+    let (after, wait_ms) = events_query(uri)?;
     let wait = std::time::Duration::from_millis(wait_ms);
     // A wait ends with the edge's connections (a shutdown, a hand-over), answered with what there
     // is.
@@ -311,12 +369,13 @@ pub(crate) async fn name(state: &AppState, p: &Principal) -> String {
 }
 
 /// The body: exactly `{target, user, jwk}`, `{resume, viewer, user, jwk}` or `{view, user, jwk}`,
-/// each with a `role` or not.
+/// each with a `role` or not; a resume or a view with a `control` or not.
 fn request(fields: &Map<String, Value>) -> Result<Request, ApiError> {
     let shape = || {
         ApiError::invalid(
             "the body must be exactly {\"target\", \"user\", \"jwk\"}, {\"resume\", \"viewer\", \
-             \"user\", \"jwk\"} or {\"view\", \"user\", \"jwk\"}, each with a \"role\" or not: names \
+             \"user\", \"jwk\"} or {\"view\", \"user\", \"jwk\"}, each with a \"role\" or not, and the \
+             last two with a \"control\" (true or false) or not: names \
              of 1–128 bytes, a user of 1–128 bytes with no control character, a role as \
              ^[a-z0-9][a-z0-9-]{0,62}$, and a P-256 public key",
         )
@@ -329,7 +388,13 @@ fn request(fields: &Map<String, Value>) -> Result<Request, ApiError> {
         }
         Some(_) => return Err(shape()),
     };
-    let attachment = match fields.len() - usize::from(role.is_some()) {
+    let asked = match fields.get("control") {
+        None => None,
+        Some(Value::Bool(control)) if !fields.contains_key("target") => Some(*control),
+        Some(_) => return Err(shape()),
+    };
+    let attachment = match fields.len() - usize::from(role.is_some()) - usize::from(asked.is_some())
+    {
         3 if fields.contains_key("target") => Attachment::Open {
             target: name("target")?,
         },
@@ -353,6 +418,7 @@ fn request(fields: &Map<String, Value>) -> Result<Request, ApiError> {
         attachment,
         user,
         role,
+        control: asked.unwrap_or_default(),
         jwk,
     })
 }

@@ -44,7 +44,9 @@ export type Route =
   | { readonly view: 'first-run' }
   | { readonly view: 'invite' }
   | { readonly view: 'recordings'; readonly filter: RecordingFilter }
-  | { readonly view: 'recording'; readonly id: string }
+  // `run`: the steps of the run it is a session of are beside it; `at` (ms since the epoch): the
+  // moment it is shown at.
+  | { readonly view: 'recording'; readonly id: string; readonly run?: string; readonly at?: number }
   | { readonly view: 'live' }
   | { readonly view: 'audit'; readonly filter: AuditFilter }
   | { readonly view: 'not-found' };
@@ -182,6 +184,12 @@ function folderOf(query: URLSearchParams): { readonly folder?: string } {
   return folder === '' ? {} : { folder };
 }
 
+/** The run the URL's query names, if it names one. */
+function runOf(query: URLSearchParams): { readonly run?: string } {
+  const run = query.get('run') ?? '';
+  return /^ru-[0-9a-f]{24}$/.test(run) ? { run } : {};
+}
+
 /** A list's query (home's, Connections'): its folder, then its search; `''` for neither. */
 function listQuery(route: { readonly q: string; readonly folder?: string }): string {
   const query = new URLSearchParams();
@@ -281,15 +289,17 @@ export function match(pathname: string, search = ''): Route {
   // Recordings, its filters the URL's query, and a recording by its id.
   if (rest === 'recordings') return { view: 'recordings', filter: filterOf(query) };
   const recording = /^recordings\/(s-[0-9a-f]{24})$/.exec(rest);
-  if (recording?.[1] !== undefined) return { view: 'recording', id: recording[1] };
+  if (recording?.[1] !== undefined) {
+    const at = Number(query.get('at'));
+    return { view: 'recording', id: recording[1], ...runOf(query), ...(at > 0 && { at }) };
+  }
   // The audit log, its filters the URL's query.
   if (rest === 'audit') return { view: 'audit', filter: auditFilterOf(query) };
   const target = /^targets\/([^/]+)$/.exec(rest);
   const name = target?.[1] === undefined ? null : segment(target[1]);
   if (name !== null) {
     if (query.get('focus') !== 'agent') return { view: 'session', target: name };
-    const run = query.get('run') ?? '';
-    return { view: 'session', target: name, focus: 'agent', ...(/^ru-[0-9a-f]{24}$/.test(run) && { run }) };
+    return { view: 'session', target: name, focus: 'agent', ...runOf(query) };
   }
   return { view: 'not-found' };
 }
@@ -350,7 +360,7 @@ export function href(route: Route): string {
       return query === '' ? `${BASE}recordings` : `${BASE}recordings?${query}`;
     }
     case 'recording':
-      return `${BASE}recordings/${encodeURIComponent(route.id)}`;
+      return `${BASE}recordings/${encodeURIComponent(route.id)}${route.run === undefined ? '' : `?run=${route.run}${route.at === undefined ? '' : `&at=${route.at}`}`}`;
     case 'audit': {
       const query = auditFilterQuery(route.filter);
       return query === '' ? `${BASE}audit` : `${BASE}audit?${query}`;
@@ -437,4 +447,20 @@ export function returnTo(path: string): string | null {
  * sign-in when it isn't a valid `return_to`. */
 export function signInFor(from: string): string {
   return href({ view: 'sign-in', returnTo: returnTo(from), loginError: null });
+}
+
+/** The steps of `run`: in the agent panel beside its target (or `target`, another of its own); once
+ * it ended, beside the recording of its last session there (at the moment `at`, RFC 3339), so that
+ * reading what it did opens no session. */
+export function stepsHref(run: StepsRun, target: string = run.target, at?: string): string {
+  const id = run.ended_at == null ? undefined : run.sessions?.filter((s) => s.target === target && s.recording !== '').at(-1)?.recording;
+  return href(id === undefined ? { view: 'session', target, focus: 'agent', run: run.id } : { view: 'recording', id, run: run.id, ...(at !== undefined && { at: Date.parse(at) }) });
+}
+
+/** What `stepsHref` reads of a run. */
+interface StepsRun {
+  readonly id: string;
+  readonly target: string;
+  readonly ended_at?: string | null;
+  readonly sessions?: readonly { readonly target: string; readonly recording: string }[];
 }

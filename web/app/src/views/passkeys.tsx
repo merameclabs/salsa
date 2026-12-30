@@ -5,16 +5,15 @@
 // its words show here.
 
 import type { Passkey } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { allPages, api, isCode, messageOf, signedOut } from '../api.ts';
+import { allPages, api, isCode, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
 import { t } from '../messages/index.ts';
 import { createPasskey, passkeysSupported } from '../webauthn.ts';
 import { when } from '../when.ts';
 import { ErrorState, Loading } from './states.tsx';
-import { User } from './user.ts';
 
 type List =
   | { readonly state: 'loading' }
@@ -22,11 +21,10 @@ type List =
   | { readonly state: 'ready'; readonly items: readonly Passkey[] };
 
 function everyPasskey(): Promise<Passkey[]> {
-  return allPages((cursor) => api.passkeyList(cursor === undefined ? {} : { cursor }));
+  return allPages(({ cursor }) => api.passkeyList(cursor === undefined ? {} : { cursor }));
 }
 
 export function PasskeysSection() {
-  const { signedOut: onSignedOut } = useContext(User);
   const [list, setList] = useState<List>({ state: 'loading' });
   const [adding, setAdding] = useState(false);
   const [status, setStatus] = useState('');
@@ -35,8 +33,7 @@ export function PasskeysSection() {
   const supported = passkeysSupported();
 
   const failed = (e: unknown) => {
-    if (signedOut(e)) onSignedOut();
-    else setList({ state: 'error', message: messageOf(e) });
+    setList({ state: 'error', message: messageOf(e) });
   };
   const load = () => {
     everyPasskey().then((items) => setList({ state: 'ready', items }), failed);
@@ -61,8 +58,7 @@ export function PasskeysSection() {
         },
         (e: unknown) => {
           setAdding(false);
-          if (signedOut(e)) onSignedOut();
-          else if (isCode(e, 403)) setError(t('passkeys.reauth'));
+          if (isCode(e, 403)) setError(t('passkeys.reauth'));
           else setError(t('passkeys.failed'));
         },
       );
@@ -104,7 +100,7 @@ export function PasskeysSection() {
           </Button>
         </p>
       ) : (
-        <p class="view-text" data-testid="app-passkeys-unsupported">
+        <p class="view-text">
           {t('passkeys.unsupported')}
         </p>
       )}
@@ -135,8 +131,7 @@ export function PasskeysSection() {
             },
             (e: unknown) => {
               setRemoving(null);
-              if (signedOut(e)) onSignedOut();
-              else if (isCode(e, 403)) setError(e.detail);
+              if (isCode(e, 403)) setError(e.detail);
               else {
                 setError(messageOf(e));
                 load();

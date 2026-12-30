@@ -36,7 +36,6 @@ export interface WorkspaceProps {
   readonly onClose: (key: string) => void;
   /** `target_get` found no such target: the tab goes, and the route says not found. */
   readonly onNotFound: (key: string) => void;
-  readonly onSignedOut: () => void;
   /** An open or a join found the browser signed out (its launch's 401, or its target's read): the
    * tab, which has no session to keep, goes, and its route to sign-in. */
   readonly onRefused: (key: string) => void;
@@ -72,7 +71,7 @@ export function focusSelected(): boolean {
   return true;
 }
 
-export function WorkspaceView({ ws, shown, heading, full, onSelect, onClose, onNotFound, onSignedOut, onRefused, onJoined }: WorkspaceProps) {
+export function WorkspaceView({ ws, shown, heading, full, onSelect, onClose, onNotFound, onRefused, onJoined }: WorkspaceProps) {
   const [states, setStates] = useState<Readonly<Record<string, PanelState>>>({});
   const title = useRef<HTMLHeadingElement>(null);
   // The heading was the shell's until this view showed: the focus it had (nowhere now) is this one's.
@@ -140,7 +139,6 @@ export function WorkspaceView({ ws, shown, heading, full, onSelect, onClose, onN
               onState={onState}
               onClose={onClose}
               onNotFound={onNotFound}
-              onSignedOut={onSignedOut}
               onRefused={onRefused}
               onJoined={onJoined}
             />

@@ -1,5 +1,5 @@
-//! LLM providers (Agents in the app), as an admin sets them up: `admin_provider_list`, `admin_provider_put`
-//! and `admin_provider_delete` under `/api/v1/admin/providers`, after the admin check; and
+//! LLM providers (Agents in the app), as an admin sets them up: `admin_provider_list`, `admin_provider_put`,
+//! `admin_provider_delete` and `admin_provider_test` under `/api/v1/admin/providers`, after the admin check; and
 //! `provider_list` under `/api/v1/providers`, the ones a person may run tasks on.
 //!
 //! - **A provider** is named as a target is. Its settings are `ProviderSettings`: its kind
@@ -12,13 +12,19 @@
 //! - **The order:** the body, the precondition, the provider as the store holds it, then the key,
 //!   then the store's write, which checks the precondition again in its transaction. A delete
 //!   removes the row, then the key.
-//! - **Audit**, as the caller: `provider.set` (whether a key was written, never the key) and
-//!   `provider.removed`.
+//! - **A test** asks the provider for one short answer, as a run would ask: a wrong key, model or
+//!   address, a private CA or an account with no credit is said to the admin who set it up, not to
+//!   the first person who gives an agent a task.
+//! - **Audit**, as the caller: `provider.set` (whether a key was written, never the key),
+//!   `provider.tested` and `provider.removed`.
+
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use salsa_control::Principal;
+use salsa_control::audit::Event as AuditEvent;
 use salsa_control::providers::{self, Provider, Put, Refusal, Settings};
 use salsa_control::store::rfc3339;
 use salsa_ipc::Secret;
@@ -32,6 +38,10 @@ use crate::app_api::{body_error, no_query, percent_decode, unknown_members};
 
 /// The most bytes of `admin_provider_put`'s body: its CA certificates' most, and 8 KiB for the rest.
 pub const MAX_BODY: usize = providers::MAX_CA + 8192;
+/// How long a test waits for the provider's answer.
+const TEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// What a test asks (checks/app/vendor.py knows it by these words).
+const TEST_ASKS: &str = "Reply with OK.";
 const NAME_RULE: &str = "must match ^[a-z0-9][a-z0-9-]{0,62}$";
 const MEMBERS: [&str; 7] = [
     "kind",
@@ -281,6 +291,54 @@ pub(crate) async fn delete(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// `POST /admin/providers/{name}/test`: 200 with `ProviderTest`, whatever the provider answered.
+pub(crate) async fn test(
+    state: &AppState,
+    raw: &str,
+    actor: String,
+    uri: &Uri,
+) -> Result<Response, ApiError> {
+    let name = percent_decode(raw)
+        .filter(|n| salsa_ipc::control::valid_target_name(n))
+        .ok_or_else(|| refused(Refusal::NotFound, raw))?;
+    no_query(uri, "admin_provider_test")?;
+    let (who, now) = (name.clone(), salsa_control::store::now());
+    let provider = state
+        .db
+        .run(move |s| {
+            let provider = s.provider(&who)?;
+            if provider.is_some() {
+                s.audit_append(&actor, &who, &AuditEvent::ProviderTested, now)?;
+            }
+            Ok(provider)
+        })
+        .await
+        .map_err(ApiError::store_failed)?
+        .ok_or_else(|| refused(Refusal::NotFound, &name))?;
+    let body = json!({
+        "model": provider.settings.model,
+        // The fewest OpenAI takes.
+        "max_tokens": 16,
+        "messages": [{"role": "user", "content": [{"type": "text", "text": TEST_ASKS}]}],
+    });
+    let asked = crate::skills_draft::ask(state, &provider, &body);
+    let answered = match tokio::time::timeout(TEST_TIMEOUT, asked).await {
+        Err(_) => Err(format!(
+            "The provider {name} gave no answer within {} s.",
+            TEST_TIMEOUT.as_secs()
+        )),
+        Ok(Err(why)) => Err(why),
+        Ok(Ok(answer)) => crate::runs::messages_answer(Some(&answer))
+            .map_err(|why| format!("The provider {name} isn't an LLM's API: {why}.")),
+    };
+    tracing::info!(provider = %name, ok = answered.is_ok(), "admin: provider tested");
+    let message = match &answered {
+        Ok(()) => format!("The provider {name} answers."),
+        Err(why) => why.clone(),
+    };
+    Ok(axum::Json(json!({"ok": answered.is_ok(), "message": message})).into_response())
+}
+
 fn refused(refusal: Refusal, name: &str) -> ApiError {
     match refusal {
         Refusal::NotFound => ApiError::new(Code::NotFound, format!("no provider {name}")),
@@ -319,30 +377,43 @@ pub(crate) async fn usable(
 }
 
 /// The provider a run or a skill's draft uses: the one named, or the caller's only one; the
-/// body's `/provider` error for one they may not use, or for a choice they must make.
+/// body's `/provider` error for one they may not use, for a choice they must make, or for one with
+/// no key.
 pub(crate) async fn chosen(
     state: &AppState,
     principal: &Principal,
     wanted: Option<&str>,
 ) -> Result<Provider, ApiError> {
+    choice(state, principal, wanted)
+        .await?
+        .map_err(|why| ApiError::fields(vec![body_error("/provider", why)]))
+}
+
+/// [`chosen`], with why there is none apart from a store that fails: a run's start says it beside
+/// what is wrong with its targets.
+pub(crate) async fn choice(
+    state: &AppState,
+    principal: &Principal,
+    wanted: Option<&str>,
+) -> Result<Result<Provider, String>, ApiError> {
     let mut usable = usable(state, principal).await?;
-    match wanted {
-        Some(name) => usable.into_iter().find(|p| p.name == name).ok_or_else(|| {
-            ApiError::fields(vec![body_error(
-                "/provider",
-                format!("no provider {name} that you may use"),
-            )])
-        }),
+    let found = match wanted {
+        Some(name) => usable
+            .into_iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| format!("no provider {name} that you may use")),
         None if usable.len() == 1 => Ok(usable.remove(0)),
-        None => Err(ApiError::fields(vec![body_error(
-            "/provider",
-            if usable.is_empty() {
-                "no provider is set up for you: an admin sets one up"
-            } else {
-                "name the provider: more than one is set up for you"
-            },
-        )])),
-    }
+        None if usable.is_empty() => {
+            Err("no provider is set up for you: an admin sets one up".to_owned())
+        }
+        None => Err("name the provider: more than one is set up for you".to_owned()),
+    };
+    Ok(found.and_then(|p| {
+        if p.key_updated_at == 0 {
+            return Err(format!("the provider {} has no key", p.name));
+        }
+        Ok(p)
+    }))
 }
 
 /// `GET /providers`: `{items: [{name, kind, model}], speech}`, the caller's, by name; `speech`

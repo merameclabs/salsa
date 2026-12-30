@@ -283,8 +283,7 @@ fn run(args: &Args, dial: OwnedFd, recording: Option<Result<std::fs::File, Strin
             } else {
                 profile
             },
-            // And always connects with US.
-            keyboard: if agent { None } else { keyboard },
+            keyboard,
             // And with no scale.
             scale: if agent { None } else { scale },
             session_hosts,
@@ -736,6 +735,8 @@ fn ipc_reader(
                 | ToAdapter::Link { .. }
                 | ToAdapter::LinkFull { .. }
                 | ToAdapter::Jpeg { .. }
+                | ToAdapter::Paced { .. }
+                | ToAdapter::Alive { .. }
                 | ToAdapter::DesktopResize { .. },
             )) => {
                 tracing::warn!("ignoring desktop input in a terminal session");

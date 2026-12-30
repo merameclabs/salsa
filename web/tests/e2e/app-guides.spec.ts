@@ -117,8 +117,7 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await renameIsStale(admin, admin.getByText(/^Make this server’s first admin/), intro, firstRun);
     await admin.getByTestId('app-first-run-submit').click();
     await expect(admin.getByTestId('app-user-menu')).toHaveText('root@example.test');
-    // The identity provider is the config's: what is left is a target and people's roles.
-    await expect(admin.getByTestId('app-checklist-idp')).toHaveAttribute('data-done', 'true');
+    await expect(admin.getByTestId('app-checklist-provider')).toHaveAttribute('data-done', 'false');
     await expect(admin.getByTestId('app-checklist-target')).toHaveAttribute('data-done', 'false');
     await guideShot(admin, 'admin-checklist.png');
     await renameIsStale(admin, admin.getByTestId('app-nav-users'), 'People');
@@ -162,7 +161,7 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await admin.getByTestId('app-agents-nav-providers').click();
     await admin.getByTestId('app-providers-add').click();
     const dialog = admin.getByTestId('app-providers-edit-dialog');
-    await dialog.getByTestId('app-providers-edit-name').fill('claude');
+    await expect(dialog.getByTestId('app-providers-edit-name')).toHaveValue('claude');
     await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor!.port}`);
     await dialog.getByTestId('app-providers-edit-roles').fill('ops');
     await dialog.getByTestId('app-providers-edit-key').fill(vendor!.key);

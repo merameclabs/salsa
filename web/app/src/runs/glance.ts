@@ -4,15 +4,21 @@
 // runs view's chunk: the entry has runs/model.ts alone, for the navigation's count.
 //
 // - **The pill** says the run's state in a word, its colour repeating it: a run that needs the
-//   person `warning`, one at work `info`, done `success`, failed, over its budget or killed
+//   person `warning`, with what for (`Needs you: sign in`), one at work `info`, done `success`, failed, over its budget or killed
 //   `danger`, stopped, waiting for a change or for its provider (`retrying`) `neutral`.
 // - **Its time:** how long it has waited for the person, while it does and Salsa knows since when
 //   (a confirmation, a reply, a request for a person: `waitedFrom`, the run's `since`, which a
 //   restart of the server doesn't reset);
 //   how long it has waited for a change, or for its provider; else how long it has run, or ran.
+// - **What it did last** (`stepOf`): and for one at work that took no step for two minutes (since
+//   it could: a reply or a Confirm it waited for starts them anew), how long it hasn't, or for one
+//   whose same step changes nothing how often it took it, so that among several at work the one
+//   that hangs is seen.
 // - **A check that waited its turn**: a sleeping run's
 //   card says how long its last check waited, past when it was due, for the instance's checks a
 //   second (`turnOf`).
+// - **What its checks see** (`checkOf`): how often Salsa has looked and when last, or since when it
+//   can't and why, so that a wait that sees nothing doesn't look like one where nothing has come.
 // - **The lists don't move under the person** (`arrange`): while the pointer is on them or the
 //   focus is in them, each row stays where it is (its words change in place) and a new run waits;
 //   once the person is off them, every run goes to its list, a new one at the top of its own.
@@ -22,14 +28,30 @@ import type { Run } from '@salsa/api';
 import type { MessageKey, Params } from '../messages/index.ts';
 import type { Tone } from '../ds/pill.tsx';
 import { ended } from '../workspace/agent-model.ts';
-import { type Lists, type Row, waitedFrom } from './model.ts';
+import { type Lists, type Need, type Row, waitedFrom } from './model.ts';
+
+/** The pill of a run that needs the person: what it needs them for. */
+function needPill(need: Need): MessageKey {
+  if (need.kind !== 'request') return `runs.pill.needs.${need.kind}`;
+  switch (need.request.kind) {
+    case 'login':
+    case '2fa':
+    case 'captcha':
+    case 'approval':
+      return `runs.pill.needs.${need.request.kind}`;
+    default:
+      return 'runs.pill.needs';
+  }
+}
 
 /** A run's pill: its tone and its word. */
 export function pillOf(row: Row): { readonly tone: Tone; readonly key: MessageKey } {
-  if (row.need !== null) return { tone: 'warning', key: 'runs.pill.needs' };
+  if (row.need !== null) return { tone: 'warning', key: needPill(row.need) };
   switch (row.run.state) {
     case 'done':
-      return { tone: 'success', key: 'runs.pill.done' };
+      // Not green, which would say that it is right: Done is its agent's word, and nobody checked
+      // it. One whose last change failed is unfinished, whatever its agent says.
+      return row.run.failed_step != null ? { tone: 'warning', key: 'runs.pill.unfinished' } : { tone: 'neutral', key: 'runs.pill.done' };
     case 'failed':
       return { tone: 'danger', key: 'runs.pill.failed' };
     case 'budget':
@@ -88,8 +110,25 @@ export function timeOf(row: Row, now: number): { readonly key: MessageKey; reado
     return { key: 'runs.time.ran', params: { time: spanText(end - started) }, from: run.created_at };
   }
   const slept = run.state === 'sleeping' || run.state === 'retrying' ? at(run.since) : null;
-  if (slept !== null && run.since !== null) return { key: `runs.time.${run.state === 'retrying' ? 'retrying' : 'sleeping'}`, params: { time: spanText(now - slept) }, from: run.since };
+  if (slept !== null && run.since !== null) return { key: run.state === 'retrying' ? 'runs.time.retrying' : 'runs.time.sleeping', params: { time: spanText(now - slept) }, from: run.since };
   return { key: 'runs.time.running', params: { time: spanText(now - started) }, from: run.created_at };
+}
+
+/** A run at work that took no step for this long says so: its step hangs, or its model does. */
+const STILL = 2 * MINUTE;
+
+/** What a run did last, in words, and whether it gets nowhere: it has taken no step for a while, or takes the same one
+ * again and again and nothing changes (a run at work: one
+ * that waits, or needs the person, says for what). Null before its first step, and once it is done, when its summary
+ * says more; but for a row kept in place (`kept`), which grows and shrinks by no line. */
+export function stepOf({ run, need }: Row, now: number, kept: boolean): { readonly key: MessageKey; readonly params: Params; readonly still: boolean } | null {
+  const { step } = run;
+  if (step === null || (run.state === 'done' && !kept)) return null;
+  // A node not updated yet, in a rolling update, sends no `still_from`: since the step, as it says.
+  const span = now - (at(step.still_from ?? step.at) ?? now);
+  const working = need === null && run.state === 'running';
+  const key = working && span >= STILL ? 'runs.step.still' : working && step.again ? 'runs.step.again' : 'runs.step';
+  return { key, params: { step: step.text, time: spanText(span), count: step.again ?? 0 }, still: key !== 'runs.step' };
 }
 
 /** What a sleeping run's card says when its last check waited its turn a second or more:
@@ -98,6 +137,19 @@ export function timeOf(row: Row, now: number): { readonly key: MessageKey; reado
 export function turnOf(run: Run): { readonly key: MessageKey; readonly params: Params } | null {
   const waited = run.state === 'sleeping' ? (run.wait?.turn_waited_s ?? null) : null;
   return waited === null ? null : { key: 'runs.turn', params: { time: spanText(waited * SECOND) } };
+}
+
+/** What a sleeping run's card says of its checks: how often Salsa has looked and when last, or
+ * (`blind`) for how long it hasn't been able to, and why. Null before the first, or when it
+ * doesn't sleep. */
+export function checkOf(run: Run, now: number): { readonly key: MessageKey; readonly params: Params; readonly blind: boolean } | null {
+  const wait = run.state === 'sleeping' ? run.wait : null;
+  // A node not updated yet, in a rolling update, sends neither.
+  const last = at(wait?.last_check ?? null);
+  if (wait === null || last === null) return null;
+  const since = at(wait.failing_since ?? null);
+  if (since !== null) return { key: 'runs.check.blind', params: { time: spanText(now - since), why: wait.last_failure ?? '' }, blind: true };
+  return { key: 'runs.check', params: { count: wait.checks, time: spanText(now - last) }, blind: false };
 }
 
 /** A run's targets in its order, each with its kind: its session's there once one opened, else

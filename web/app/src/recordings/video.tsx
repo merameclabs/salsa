@@ -29,6 +29,7 @@ import { Button } from '../ds/button.tsx';
 import { t } from '../messages/index.ts';
 import { askStepUp, stepUpRequired } from '../step-up.ts';
 import { fittedBox, marksAt, pointerMarks } from '../trajectory.ts';
+import type { Seek } from './recording.tsx';
 import { TrajectoryList, useTrajectory } from './trajectory.tsx';
 
 type VideoState = 'making' | 'ready' | 'error';
@@ -46,7 +47,7 @@ export function videoUrl(id: string, playback: string): string {
 /** How many times the player starts again by itself after a failure, before it says why. */
 export const AUTOMATIC_TRIES = 1;
 
-export function VideoPlayer({ id }: { readonly id: string }) {
+export function VideoPlayer({ id, seek: asked }: { readonly id: string; readonly seek: Seek }) {
   const [playback, setPlayback] = useState(newPlayback);
   const [state, setState] = useState<VideoState>('making');
   const [error, setError] = useState<string | null>(null);
@@ -108,12 +109,18 @@ export function VideoPlayer({ id }: { readonly id: string }) {
     el.currentTime = ms / 1000;
     setPosition(ms);
   };
+  // The moment the page asks for, once the video can go there; its own end, for the end.
+  const ready = state === 'ready';
+  useEffect(() => {
+    const end = (element.current?.duration ?? 0) * 1000;
+    if (ready && asked !== null && end > 0) seek(Math.min(asked.ms, end));
+  }, [ready, asked]);
   const shownMarks = picture === null ? [] : marksAt(marks, position);
   const fitted = picture === null ? null : fittedBox(box, picture);
   const word = state === 'making' ? t('video.making') : state === 'ready' ? t('player.state.ready') : t('player.state.error');
   return (
     <>
-    <section data-testid="app-video" class="player" aria-label={t('video.region')}>
+    <section class="player" aria-label={t('video.region')}>
       <div class="player-frame video-frame">
         <video
           ref={element}
@@ -138,7 +145,6 @@ export function VideoPlayer({ id }: { readonly id: string }) {
         />
         {fitted !== null && shownMarks.length > 0 && (
           <div
-            data-testid="app-video-marks"
             class="video-marks"
             aria-hidden="true"
             style={{ left: `${fitted.left}px`, top: `${fitted.top}px`, width: `${fitted.width}px`, height: `${fitted.height}px` }}

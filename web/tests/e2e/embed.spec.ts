@@ -468,6 +468,11 @@ test("a close while connecting, or an assets base that doesn't serve the files, 
   // A host that doesn't serve one of the files (here the codec worker) fails the desktop as well.
   await page.route('**/vendor/client/codec-worker.js', (route) => route.fulfill({ status: 404, body: '' }));
   await page.goto(hostUrl('dev-ssh', 'embed-missing-codec-worker'));
+  // Its ticket never comes: the backend's 404 for this target could end the attempt before the
+  // worker's does.
+  await page.evaluate(() => {
+    (document.querySelector('salsa-desktop') as any).tickets = () => new Promise(() => {});
+  });
   await page.getByTestId('host-desktop-connect').click();
   await expect.poll(() => statusOf(page, 'host-desktop').then((s) => s.status), { timeout: 10_000 }).toBe('error');
   expect((await statusOf(page, 'host-desktop')).error).toBe('assets_failed');

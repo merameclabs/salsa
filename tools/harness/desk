@@ -494,7 +494,7 @@ def screen_size(s: dict) -> tuple[int, int]:
     return int(w), int(h)
 
 
-# How a Chromium starts on a desktop target: shared with web/tests/e2e/app-yardstick.spec.ts.
+# How a Chromium starts on a desktop target: shared with web/tests/e2e/yardstick-helpers.ts.
 DESKTOP_CHROMIUM = Path(__file__).resolve().parent / "desktop-chromium.json"
 
 

@@ -67,7 +67,7 @@ new screen once it settles (`settled=false`: it timed out). `observe` with `if_c
 Pass `step` or `call_id`. `stale_observation`: the screen under your act changed since you
 looked (if confirmed, since held); nothing ran: look, then act (it asks again). Your
 model's safety checks go in `model_safety`: the user confirms; `acknowledged` returns them.
-`stopped`: the policy halted it where its window changed; resend the rest. `invalid_request`
+`stopped` says why it ended early, on a new page say: look, send the rest. `invalid_request`
 and `out_of_bounds` ran nothing. If a person takes over or pauses, calls fail with
 `control_revoked` or `paused`; `wait_event` (the handle alone) returns `lease_returned` and a
 new step.

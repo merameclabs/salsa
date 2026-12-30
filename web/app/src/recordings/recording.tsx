@@ -3,6 +3,9 @@
 // isn't there, says so alike. Its heading is `TARGET · STARTED` once read (the Heading context).
 // Its look: the details in one strip (the kind with its icon, the state a pill),
 // the verification beside a check, and the player with its controls in one bar under its screen.
+// With `?run=`, the steps of the run whose session it is are beside the player (run.tsx), each at its
+// moment (`&at=`, where the players go). With no moment they go to its end: the screen as the run left
+// it says what its summary may not.
 // A desktop's is played two ways, a tab each: its video (video.tsx), which an auditor
 // playing someone else's recording sees first, and the forensic replay, its records decoded in the
 // page (player.tsx), which everyone else sees first.
@@ -13,9 +16,9 @@
 
 import type { Recording } from '@salsa/api';
 import type { ComponentChildren } from 'preact';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
-import { api, isCode, messageOf, signedOut } from '../api.ts';
+import { api, isCode, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
 import { bot, circleCheck, monitor, squareTerminal } from '../ds/icons.ts';
@@ -23,14 +26,18 @@ import { StatusPill, type Tone } from '../ds/pill.tsx';
 import { TabPanel, Tabs } from '../ds/tabs.tsx';
 import { t } from '../messages/index.ts';
 import { NO_FILTER, elsewhereNode, firstView, length, removedNode } from '../recordings.ts';
-import { href } from '../routes.ts';
+import { type RecordingsRoute, href } from '../routes.ts';
 import { askStepUp, onStepUpDeclined } from '../step-up.ts';
 import { Heading } from '../views/heading.ts';
+import { Chunk, sessionClient } from '../views/chunk.tsx';
 import { ErrorState, Loading, Locked } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { kindText, stateText } from './list.tsx';
+import { offsetOf } from './moments.ts';
 import { Player } from './player.tsx';
+import { RunResult } from './result.tsx';
+import { RunSteps } from './run.tsx';
 import { VideoPlayer } from './video.tsx';
 
 type Read =
@@ -64,9 +71,12 @@ function size(bytes: number): string {
 
 type View = 'video' | 'forensic';
 
+/** Where the page has the players go, in ms, Infinity for the end: a new one at each navigation. */
+export type Seek = { readonly ms: number } | null;
+
 /** A desktop recording's players: its video and its forensic replay, a tab each, the video first
  * for an auditor (or an admin) who plays someone else's recording. */
-function DesktopPlayers({ recording }: { readonly recording: Recording }) {
+function DesktopPlayers({ recording, seek }: { readonly recording: Recording; readonly seek: Seek }) {
   const { user } = useContext(User);
   const [view, setView] = useState<View>(firstView(user.state === 'ready' ? user.me : null, recording.principal));
   const views: readonly { readonly key: View; readonly label: string }[] = [
@@ -85,7 +95,7 @@ function DesktopPlayers({ recording }: { readonly recording: Recording }) {
       />
       {views.map((v) => (
         <TabPanel id="app-recording-view" tabKey={v.key} selected={v.key === view} key={v.key}>
-          {v.key === view && (v.key === 'video' ? <VideoPlayer id={recording.id} /> : <Player recording={recording} />)}
+          {v.key === view && (v.key === 'video' ? <VideoPlayer id={recording.id} seek={seek} /> : <Player recording={recording} seek={seek} />)}
         </TabPanel>
       ))}
     </>
@@ -121,30 +131,34 @@ function Played({ children }: { readonly children: ComponentChildren }) {
 /** How often a recording whose node is away is asked for again: it plays once the node is back. */
 const ELSEWHERE_RETRY_MS = 5000;
 
-export function RecordingPage({ id }: { readonly id: string }) {
-  const { signedOut: onSignedOut } = useContext(User);
+export function RecordingPage({ route }: { readonly route: Extract<RecordingsRoute, { readonly view: 'recording' }> }) {
+  const { id, run } = route;
   const setHeading = useContext(Heading);
   const [read, setRead] = useState<Read>({ state: 'loading' });
 
+  // The recording shown now: an answer about the one before it is dropped.
+  const shown = useRef(id);
+  shown.current = id;
   // `quiet`: asked again while its node is away, the message kept until the answer.
   const load = (quiet = false) => {
     if (!quiet) setRead({ state: 'loading' });
     api.recordingGet(id).then(
       (recording) => {
+        if (shown.current !== id) return;
         setRead({ state: 'ready', recording });
         setHeading(t('recording.heading', { target: recording.target, started: when(recording.started_at) }));
       },
       (e: unknown) => {
+        if (shown.current !== id) return;
         const removed = isCode(e, 404) ? removedNode(e.detail) : null;
-        if (signedOut(e)) onSignedOut();
-        else if (removed) setRead({ state: 'removed', ...removed });
+        if (removed) setRead({ state: 'removed', ...removed });
         else if (isCode(e, 403) || isCode(e, 404)) setRead({ state: 'missing' });
         else if (isCode(e, 503, 'target_unavailable')) setRead({ state: 'elsewhere', node: elsewhereNode(e.detail) });
         else setRead({ state: 'error', message: messageOf(e) });
       },
     );
   };
-  useEffect(() => load(), []);
+  useEffect(() => load(), [id]);
   // A recording whose node is away is asked for again until that node answers.
   const away = read.state === 'elsewhere';
   useEffect(() => {
@@ -153,21 +167,60 @@ export function RecordingPage({ id }: { readonly id: string }) {
     return () => clearInterval(timer);
   }, [away]);
 
+  // Where the players go once it is read: the moment the address names, else for a run how it left
+  // its screen, beside what it says of that, and for an agent's commands all of them, which are a
+  // black screen at the start.
+  const ready = read.state === 'ready' ? read.recording : null;
+  const seek = useMemo<Seek>(
+    () => {
+      if (ready === null) return null;
+      if (route.at !== undefined) return { ms: offsetOf(route.at, ready.started_at) };
+      return run !== undefined || ready.kind === 'agent' ? { ms: Infinity } : null;
+    },
+    [route, ready],
+  );
+
+  // What came of the run comes first, but for an address that names a moment: that is what it shows.
+  const judged = useRef(route.at === undefined);
+  const result = run !== undefined && <RunResult key={run} id={run} />;
   const back = (
+    <>
     <p>
-      <a href={href({ view: 'recordings', filter: NO_FILTER })} data-testid="app-recording-back">
-        {t('recording.back')}
+      <a href={href(run === undefined ? { view: 'recordings', filter: NO_FILTER } : { view: 'runs' })} data-testid="app-recording-back">
+        {t(run === undefined ? 'recording.back' : 'home.see.runs')}
       </a>
     </p>
+    {judged.current && result}
+    </>
   );
-  if (read.state === 'loading') return <Loading />;
+  // The run's steps, there whether or not its recording is, and kept as they are from one of its
+  // recordings to the next.
+  const beside = (played: ComponentChildren) =>
+    run === undefined ? (
+      played
+    ) : (
+      <div class="session-main" key="run">
+        <Chunk chunk={sessionClient} render={() => <RunSteps id={run} recording={id} />} />
+        <div class="recording-played">{played}</div>
+      </div>
+    );
+  if (read.state === 'loading') {
+    return run === undefined ? (
+      <Loading />
+    ) : (
+      <>
+        {back}
+        {beside(<Loading />)}
+      </>
+    );
+  }
   if (read.state === 'error') return <ErrorState message={read.message} onRetry={() => load()} />;
   if (read.state === 'elsewhere') {
     const message = read.node === null ? t('recording.elsewhere.unnamed') : t('recording.elsewhere', { node: read.node });
     return (
       <>
         {back}
-        <ErrorState message={message} onRetry={() => load()} />
+        {beside(<ErrorState message={message} onRetry={() => load()} />)}
       </>
     );
   }
@@ -175,10 +228,12 @@ export function RecordingPage({ id }: { readonly id: string }) {
     return (
       <>
         {back}
-        <p data-testid="app-recording-removed">
-          {t('recording.removed', { node: read.node })}
-          {read.fetch ? ` ${t('recording.removed.fetch')}` : ''}
-        </p>
+        {beside(
+          <p data-testid="app-recording-removed">
+            {t('recording.removed', { node: read.node })}
+            {read.fetch ? ` ${t('recording.removed.fetch')}` : ''}
+          </p>,
+        )}
       </>
     );
   }
@@ -186,15 +241,16 @@ export function RecordingPage({ id }: { readonly id: string }) {
     return (
       <>
         {back}
-        <p data-testid="app-recording-missing">{t('recording.missing')}</p>
+        {beside(<p data-testid="app-recording-missing">{t('recording.missing')}</p>)}
       </>
     );
   }
   const r = read.recording;
   const v = r.verification;
-  return (
+  // A run's page has its recording's details last, unless it doesn't verify.
+  const below = run !== undefined && v?.ok === true;
+  const details = (
     <>
-      {back}
       <dl data-testid="app-recording-details" class="recording-details">
         <div>
           <dt>{t('recording.target')}</dt>
@@ -245,7 +301,15 @@ export function RecordingPage({ id }: { readonly id: string }) {
           {t('recording.invalid', { error: v.error ?? '' })}
         </p>
       )}
-      {v !== null && v.ok && <Played>{r.kind === 'desktop' ? <DesktopPlayers recording={r} /> : <Player recording={r} />}</Played>}
+    </>
+  );
+  return (
+    <>
+      {back}
+      {!below && details}
+      {beside(v !== null && v.ok && <Played key={id}>{r.kind === 'desktop' ? <DesktopPlayers recording={r} seek={seek} /> : <Player recording={r} seek={seek} />}</Played>)}
+      {!judged.current && result}
+      {below && details}
     </>
   );
 }

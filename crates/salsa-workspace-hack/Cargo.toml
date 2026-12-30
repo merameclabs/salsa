@@ -103,6 +103,7 @@ tracing-core = { version = "0.1" }
 typenum = { version = "1", default-features = false, features = ["const-generics"] }
 url = { version = "2", features = ["serde"] }
 x509-cert = { version = "0.3", features = ["builder", "hazmat"] }
+x509-parser = { version = "0.18" }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zeroize = { version = "1", features = ["serde", "zeroize_derive"] }
 
@@ -111,7 +112,6 @@ cc = { version = "1", default-features = false, features = ["parallel"] }
 crc32fast = { version = "1" }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["std"] }
 digest-93f6ce9d446188ac = { package = "digest", version = "0.10", features = ["mac", "std"] }
-displaydoc = { version = "0.2" }
 either = { version = "1", features = ["use_std"] }
 hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"] }
 indexmap = { version = "2" }

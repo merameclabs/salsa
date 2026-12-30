@@ -109,6 +109,7 @@ def observation(
         "region": None,
         "cursor": None,
         "age_ms": 0,
+        "silent_ms": None,
         "settle": None,
         "events": [],
         "active_regions": [],

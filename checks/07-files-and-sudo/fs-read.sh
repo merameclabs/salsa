@@ -6,15 +6,16 @@ trap 'fs_cleanup; jobs_cleanup' EXIT
 fs_env
 open_session
 
-KEYS='["content","encoding","next_offset","offset","path","sha256","size"]'
+KEYS='["content","encoding","next_offset","offset","path","sha256","size","truncated"]'
 
-# read_ok BODY FILTER [JQ ARGS…]: fs_read BODY is 200, with exactly the result's keys, and FILTER holds.
+# read_ok BODY FILTER [JQ ARGS…]: fs_read BODY is 200, with exactly the result's keys, `truncated` is
+# right, and FILTER holds.
 read_ok() {
   local body=$1 filter=$2
   shift 2
   fs_read "$body"
   expect 200
-  jq -e --argjson keys "$KEYS" "$@" "(keys == \$keys) and ($filter)" "$RESP" >/dev/null ||
+  jq -e --argjson keys "$KEYS" "$@" "(keys == \$keys) and (.truncated == (.next_offset < .size)) and ($filter)" "$RESP" >/dev/null ||
     fail "fs_read $body: $(head -c 400 "$RESP")"
 }
 

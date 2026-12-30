@@ -120,7 +120,13 @@ fn an_invitation_makes_a_local_account_once_with_its_roles() {
     // Used: the account, its passkey, the grants, and the invitation marked used.
     let before = rows(&store);
     let user = store
-        .accept_invitation(&made.id, &passkey(b"cred-1"), &admins(), 200)
+        .accept_invitation(
+            &made.id,
+            &passkey(b"cred-1"),
+            &admins(),
+            "198.51.100.7",
+            200,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -174,7 +180,13 @@ fn an_invitation_makes_a_local_account_once_with_its_roles() {
     let before = rows(&store);
     assert_eq!(
         store
-            .accept_invitation(&made.id, &passkey(b"cred-2"), &admins(), 202)
+            .accept_invitation(
+                &made.id,
+                &passkey(b"cred-2"),
+                &admins(),
+                "198.51.100.7",
+                202
+            )
             .unwrap(),
         Err(NotAccepted::Gone(Some(Standing::Used {
             at: 200,
@@ -195,6 +207,7 @@ fn an_invitation_makes_a_local_account_once_with_its_roles() {
                 "i-000000000000000000000000",
                 &passkey(b"cred-3"),
                 &admins(),
+                "198.51.100.7",
                 204
             )
             .unwrap(),
@@ -245,7 +258,13 @@ fn an_invitation_is_withdrawn_or_expires_before_it_is_used() {
     let before = rows(&store);
     assert_eq!(
         store
-            .accept_invitation(&made.id, &passkey(b"cred-1"), &admins(), 140)
+            .accept_invitation(
+                &made.id,
+                &passkey(b"cred-1"),
+                &admins(),
+                "198.51.100.7",
+                140
+            )
             .unwrap(),
         Err(NotAccepted::Gone(Some(Standing::Withdrawn { at: 120 })))
     );
@@ -261,7 +280,13 @@ fn an_invitation_is_withdrawn_or_expires_before_it_is_used() {
     assert_eq!(late.standing(after), Standing::Expired);
     assert_eq!(
         store
-            .accept_invitation(&late.id, &passkey(b"cred-2"), &admins(), after)
+            .accept_invitation(
+                &late.id,
+                &passkey(b"cred-2"),
+                &admins(),
+                "198.51.100.7",
+                after
+            )
             .unwrap(),
         Err(NotAccepted::Gone(Some(Standing::Expired)))
     );
@@ -331,7 +356,13 @@ fn an_invitation_is_blocked_while_its_email_is_taken_or_its_author_is_no_admin()
     let before = rows(&store);
     assert_eq!(
         store
-            .accept_invitation(&erin.id, &passkey(b"cred-1"), &admins(), 111)
+            .accept_invitation(
+                &erin.id,
+                &passkey(b"cred-1"),
+                &admins(),
+                "198.51.100.7",
+                111
+            )
             .unwrap(),
         Err(NotAccepted::Blocked(Blocked::Taken))
     );
@@ -362,7 +393,7 @@ fn an_invitation_is_blocked_while_its_email_is_taken_or_its_author_is_no_admin()
     let before = rows(&store);
     assert_eq!(
         store
-            .accept_invitation(&yy.id, &passkey(b"cred-2"), &admins(), 120)
+            .accept_invitation(&yy.id, &passkey(b"cred-2"), &admins(), "198.51.100.7", 120)
             .unwrap(),
         Err(NotAccepted::Blocked(Blocked::InviterNotAdmin))
     );
@@ -407,7 +438,7 @@ fn an_invitation_is_blocked_while_its_email_is_taken_or_its_author_is_no_admin()
     assert_eq!(store.invitation_blocked(&yy, &ops).unwrap(), None);
     assert!(
         store
-            .accept_invitation(&yy.id, &passkey(b"cred-2"), &ops, 123)
+            .accept_invitation(&yy.id, &passkey(b"cred-2"), &ops, "198.51.100.7", 123)
             .unwrap()
             .is_ok()
     );
@@ -421,6 +452,96 @@ fn an_invitation_is_blocked_while_its_email_is_taken_or_its_author_is_no_admin()
             .map(|p| p.blocked)
             .collect::<Vec<_>>(),
         [None]
+    );
+}
+
+/// A sign-in link adds a passkey to the local account it names, once, and makes and grants nothing:
+/// the first admin's with no email given. The account's next link withdraws it; Users' list has
+/// neither; and an account of the identity provider's, one turned off, and an email nobody has
+/// get none.
+#[test]
+fn a_sign_in_link_adds_a_passkey_to_an_account_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = with_admin(dir.path());
+    let link = |store: &mut Store, email: Option<&str>, now| {
+        store
+            .create_sign_in_link(email, &Code::generate().digest(), "cli:0", now)
+            .unwrap()
+    };
+    assert_eq!(link(&mut store, None, 10), Err(NoLink::NoFirstAdmin));
+    let first = "INSERT INTO first_run (id, user_id, done_at) VALUES (1, 'u-admin', 1)";
+    store.conn.execute(first, []).unwrap();
+    let old = link(&mut store, None, 100).unwrap();
+    let made = link(&mut store, Some("ada@example.test"), 101).unwrap();
+    assert_eq!(made.link_for(), Some("u-admin"));
+    assert_eq!(made.expires_at, 101 + LINK_TTL_S);
+    assert!(store.pending_invitations().unwrap().is_empty());
+    let accept = |store: &mut Store, id: &str, credential: &[u8], now| {
+        store
+            .accept_invitation(id, &passkey(credential), &admins(), "198.51.100.7", now)
+            .unwrap()
+    };
+    let before = rows(&store);
+    assert_eq!(
+        accept(&mut store, &old.id, b"c0", 102),
+        Err(NotAccepted::Gone(Some(Standing::Withdrawn { at: 101 })))
+    );
+    assert_eq!(
+        accept(&mut store, &made.id, b"c0", 101 + LINK_TTL_S),
+        Err(NotAccepted::Gone(Some(Standing::Expired)))
+    );
+    assert_eq!(rows(&store), before);
+    assert_eq!(
+        accept(&mut store, &made.id, b"c1", 103),
+        Ok("u-admin".into())
+    );
+    assert_eq!(
+        rows(&store),
+        [before[0], before[1] + 1, before[2], before[3] + 1]
+    );
+    let last = store.audit_entries(0).unwrap().pop().unwrap();
+    assert_eq!(
+        (last.actor.as_str(), last.action.as_str(), &last.detail),
+        (
+            "u-admin",
+            "passkey.added",
+            &serde_json::json!({"address": "198.51.100.7"})
+        )
+    );
+    assert!(matches!(
+        accept(&mut store, &made.id, b"c2", 104),
+        Err(NotAccepted::Gone(Some(Standing::Used { .. })))
+    ));
+
+    // Turned off after its link was made: the link is refused, and no other is made.
+    let made = link(&mut store, None, 110).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO disabled_users VALUES ('u-admin', 2, 'u-x')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        accept(&mut store, &made.id, b"c3", 111),
+        Err(NotAccepted::Blocked(Blocked::AccountOff))
+    );
+    assert_eq!(link(&mut store, None, 112), Err(NoLink::Off));
+    let erin = crate::users::Identity {
+        issuer: "https://idp.example".into(),
+        subject: "erin".into(),
+        email: Some("erin@example.test".into()),
+        email_verified: true,
+        name: None,
+    };
+    store.upsert_user(&erin, 113).unwrap();
+    assert_eq!(
+        link(&mut store, Some("erin@example.test"), 114),
+        Err(NoLink::NotLocal)
+    );
+    assert_eq!(
+        link(&mut store, Some("no@example.test"), 115),
+        Err(NoLink::NoAccount)
     );
 }
 
@@ -498,7 +619,7 @@ fn an_invitation_accepted_on_two_connections_at_once_is_used_once() {
                         };
                         start.wait();
                         store
-                            .accept_invitation(id, &passkey, &admins(), 200)
+                            .accept_invitation(id, &passkey, &admins(), "198.51.100.7", 200)
                             .unwrap()
                     })
                 })

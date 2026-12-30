@@ -3,7 +3,7 @@
 // Preferences with a code they send to Salsa's bot (Slack's `link CODE`, Discord's `/link` command);
 // a run of alice's on a prod desktop has its act held, and the message in her chat confirms it; the
 // run's message_person to bob is held for her, confirmed from her chat too, and reaches bob's chat
-// with its link; they unlink.
+// with its link; it asks alice a question, and she replies from her chat; they unlink.
 //
 // The spec has its own login-mode server, test IdP and stand-ins (beforeAll, once per worker), so
 // that its people's links, chats and runs are its own beside its repeats on other workers: alice
@@ -25,6 +25,7 @@ import { type Desktop, desktopFor } from './desktop-helpers.ts';
 import { webRoot } from './web-root.ts';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
+const QUESTION = 'Bob has it. Shall I close the window?';
 const LINK = 'https://changedesk.example.test/change/CHG0001';
 
 interface Line {
@@ -229,7 +230,7 @@ for (const chat of ['slack', 'discord'] as const) {
     vendor = await startVendor([
       'say', 'I type it.', 'click', 683, 384, '+', 'type', 'salsa',
       'say', 'I tell bob.', 'message_person', 'bob@example.test', 'Please approve the *change* request.', 'with', 'link', JSON.stringify(LINK),
-      'say', 'Done.', 'done',
+      'chat', QUESTION, 'say', 'Done.', 'done',
     ]);
     desk = await desktopFor(state, [], ['--tag', 'prod', '--role', 'ops']);
     const providerName = `e2e-${chat}`;
@@ -259,7 +260,7 @@ for (const chat of ['slack', 'discord'] as const) {
     // The act's message: what is held, Confirm, Decline, and the confirmation in Salsa.
     const act = await held(1);
     expect(words(act).join('\n')).toMatch(new RegExp(`(pointer|keyboard): .* on ${desk.target}`));
-    expect(act.buttons.map((b) => b.title)).toEqual(['Confirm', 'Decline', 'Open in Salsa']);
+    expect(act.buttons.map((b) => b.title)).toEqual(['Confirm', 'Decline', 'Open in Salsa', 'Stop run']);
     expect(act.buttons[2]!.url).toMatch(new RegExp(`^${base}/app/confirmations/ap-[0-9a-f]{24}$`));
     // Confirmed from the chat: the bot says so, and the run goes on to its message.
     expect((await standIn(chat, 'POST', '/press', { user: aliceChat.id, title: 'Confirm' })).status).toBe(200);
@@ -278,6 +279,13 @@ for (const chat of ['slack', 'discord'] as const) {
     expect(got.title).toBe("A message from alice@example.test's agent");
     expect(words(got)[0]).toBe('Please approve the *change* request.');
     expect(got.buttons).toEqual([expect.objectContaining({ title: 'Open the link', url: LINK })]);
+    // The run asks alice: her chat has its question, and takes her reply.
+    await expect
+      .poll(async () => (await messages(chat, aliceChat)).filter((m) => m.title === 'An agent waits for your reply').map((m) => words(m).at(-1)), { timeout: 30_000 })
+      .toEqual([expect.stringContaining(QUESTION)]);
+    expect((await standIn(chat, 'POST', '/press', { user: aliceChat.id, title: chat === 'slack' ? 'Send reply' : 'Reply', text: 'No, leave it.' })).status).toBe(200);
+    await expect.poll(async () => (await messages(chat, aliceChat)).map((m) => m.text), { timeout: 15_000 }).toContainEqual(expect.stringMatching(/^Sent to the agent of /));
+    expect(await events()).toContainEqual('message: No, leave it.');
     await expect
       .poll(async () => ((await call(alice, 'GET', '/runs')).body as { items: { id: string; state: string }[] }).items.find((r) => r.id === run.id)?.state, { timeout: 60_000 })
       .toBe('done');

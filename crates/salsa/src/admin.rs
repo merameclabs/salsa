@@ -17,17 +17,67 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use salsa_control::audit::Event;
 use salsa_control::inventory::{Added, Osc52, RdpLogin, RdpLoginInput, TargetInput, TargetKind};
+use salsa_control::invitations::NoLink;
 use salsa_control::oauth::{cimd, clients};
 use salsa_control::policy;
 use salsa_control::principals;
 use salsa_control::rdp_login::Refusal;
-use salsa_control::store::{self, Store};
+use salsa_control::store::{self, Location, Store};
 use salsa_control::validate;
 use salsa_ipc::HostTrust;
+use salsa_ipc::keys::Precondition;
 use serde_json::{Value, json};
+
+#[derive(clap::Args, Debug)]
+pub struct CertArgs {
+    /// The server's name, the host of its public URL.
+    name: String,
+    /// Where to write cert.pem, key.pem and ca.pem. Those there for NAME are kept until their last
+    /// 30 days.
+    #[arg(long, value_name = "DIR")]
+    out: PathBuf,
+}
+
+/// `salsa cert`.
+pub fn cert(args: &CertArgs) -> ExitCode {
+    let make = || -> Result<String> {
+        // The name a public URL may have, and no port or path with it.
+        let url = crate::public_url(&format!("https://{}", args.name)).map_err(|_| {
+            anyhow!(
+                "{:?} isn't a DNS name such as salsa.home.example",
+                args.name
+            )
+        })?;
+        let name = url.trim_start_matches("https://");
+        if name.contains(':') {
+            return Err(anyhow!(
+                "{:?}: give the name alone, with no port",
+                args.name
+            ));
+        }
+        let made = salsa_edge::tls::private_cert(&args.out, name, store::now())?;
+        let at = |file: &str| args.out.join(file).display().to_string();
+        Ok(format!(
+            "{} a certificate for {name}, good until {}{}: {} and {}, for [tls]\n\
+             Trust {} on each phone and computer that opens Salsa.\nIts SHA-256: {}\n",
+            if made.made { "Made" } else { "Kept" },
+            store::rfc3339(made.until),
+            if made.until > made.info.not_after {
+                ", renewed by itself"
+            } else {
+                ""
+            },
+            at("cert.pem"),
+            at("key.pem"),
+            at("ca.pem"),
+            made.ca_sha256
+        ))
+    };
+    finish("cert", make())
+}
 
 /// `--state-dir` and `--config`.
 #[derive(clap::Args, Debug)]
@@ -43,12 +93,33 @@ pub struct StateArgs {
 }
 
 impl StateArgs {
+    /// The same options, for a command this one names: each with a space before it.
+    fn again(&self) -> String {
+        [("--state-dir", &self.state_dir), ("--config", &self.config)]
+            .into_iter()
+            .filter_map(|(flag, path)| Some(format!(" {flag} {}", path.as_ref()?.display())))
+            .collect()
+    }
+
     /// The state directory; with `--config`, its `[store]` made this process's store first.
     pub(crate) fn resolve(&self, default: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
         if let Some(config) = &self.config {
             use_config_store(config)?;
         }
-        crate::cli::state_dir(self.state_dir.as_ref(), default)
+        let mut fell_back = false;
+        let state = crate::cli::state_dir(self.state_dir.as_ref(), || {
+            fell_back = true;
+            default()
+        })?;
+        // No one said where, and nothing is there: a command that made a store of its own here
+        // would say it did its work, and no server would ever read it.
+        if fell_back && self.config.is_none() && !state.exists() {
+            new_state(
+                &state,
+                std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+            )?;
+        }
+        Ok(state)
     }
 
     /// [`Self::resolve`], for a CLI that keeps the instance's keys in the state directory:
@@ -76,6 +147,27 @@ pub struct RemoteArgs {
     pub agent_file: Option<PathBuf>,
 }
 
+/// The default state directory `state` isn't there yet, and no other was named: refused when the
+/// quick start's server (README, "Quick start") has one in `home`, whose commands name it; else a
+/// line on stderr says that it is new.
+fn new_state(state: &Path, home: Option<&Path>) -> Result<()> {
+    let quick = home.map(|home| home.join(".salsa/state"));
+    if let Some(quick) = quick.filter(|quick| quick.join(store::DB_FILE).exists()) {
+        bail!(
+            "which server? There is no state directory at {}, salsa serve's default, and the \
+             quick start's is {quick}: give --state-dir {quick}, or export SALSA_STATE_DIR={quick}",
+            state.display(),
+            quick = quick.display()
+        );
+    }
+    eprintln!(
+        "salsa: {} is new: if your salsa serve runs with another --state-dir, name it here too, or \
+         it never sees this",
+        state.display()
+    );
+    Ok(())
+}
+
 /// Makes the `[store]` of the config file `config` this process's store, when it names one.
 pub(crate) fn use_config_store(config: &Path) -> Result<()> {
     let settings = salsa_edge::config::load_store(config)?;
@@ -83,6 +175,21 @@ pub(crate) fn use_config_store(config: &Path) -> Result<()> {
         store::use_location(salsa_edge::cluster::absolute(&location)?);
     }
     Ok(())
+}
+
+/// Makes the store that `salsa serve` on `state` with `config` opens this process's: the config's
+/// `[store]`, or `salsa.db` in `state`, whatever an earlier start recorded there. A config it can't
+/// read is left for the server's own refusal.
+pub(crate) fn use_serve_store(state: &Path, config: Option<&Path>) {
+    let given = config.map_or(Ok(None), |c| {
+        salsa_edge::config::load_store(c)?
+            .location
+            .map(|at| salsa_edge::cluster::absolute(&at))
+            .transpose()
+    });
+    if let Ok(at) = given {
+        store::use_location(at.unwrap_or_else(|| Location::File(state.join(store::DB_FILE))));
+    }
 }
 
 #[derive(clap::Args, Debug)]
@@ -119,7 +226,7 @@ enum TargetCommand {
         state: StateArgs,
     },
     /// Enrolment keys: one key enrols many computers' Salsa clients, each as a
-    /// client target of its own in a folder (`salsa-client enrol URL --key KEY` on each).
+    /// client target of its own in a folder (`salsa-client enrol … --key KEY` on each, a command it prints whole).
     Key {
         #[command(subcommand)]
         command: KeyCommand,
@@ -267,28 +374,15 @@ fn duration_s(text: &str) -> Result<i64> {
     n.checked_mul(unit).filter(|s| *s > 0).ok_or_else(bad)
 }
 
-/// The SHA-256 of the self-signed certificate in `state_dir`, when the server serves one.
-fn dev_cert_pin(state_dir: &Path) -> Option<String> {
-    let cert = salsa_edge::tls::DevCertPaths::new(state_dir).cert;
-    salsa_edge::tls::read_cert_info(&cert)
-        .ok()
-        .map(|i| i.sha256)
-}
-
 /// What `salsa target key add` prints: the key, then what it does and the command for each
 /// computer.
 fn client_key_text(
     made: &salsa_control::client_keys::NewKey,
     input: &salsa_control::client_keys::KeyInput,
-    state_dir: &Path,
+    served: Option<&salsa_edge::tls::ServedAt>,
 ) -> String {
     use salsa_control::client_keys::Offers;
     let key = made.key.as_str();
-    let pin = dev_cert_pin(state_dir);
-    let mut command = format!("salsa-client enrol URL --key {key}");
-    if let Some(pin) = &pin {
-        command.push_str(&format!(" --pin {pin}"));
-    }
     let offers = match input.offers {
         Offers::Desktop => "its desktop",
         Offers::Shell => "its shell",
@@ -303,28 +397,29 @@ fn client_key_text(
     };
     let mut text = format!(
         "{key}\nThe key {} enrols up to {} computers into {} until {}, {} a minute at most, \
-         each offering {offers}{admit}. On each computer, run:\n  {command}\nwith URL the \
-         server's address as browsers reach it (https://HOST[:PORT]).",
+         each offering {offers}{admit}.",
         made.id,
         input.cap,
         input.folder,
         store::rfc3339(made.expires_at),
         input.per_minute,
     );
-    if pin.is_none() {
-        text.push_str(
-            " With [tls], add --pin with the SHA-256 the app shows, unless the web's authorities \
-             sign the server's certificate.",
-        );
+    match enrol_command(&format!("--key {key}"), served, "Enrolment keys") {
+        Ok((command, note)) => {
+            text.push_str(&format!(" On each computer, run:\n  {command}\n"));
+            if !note.is_empty() {
+                text.push_str(&format!("{note}\n"));
+            }
+        }
+        Err(why) => text.push_str(&format!(" {why}\n")),
     }
     if let Some(user) = &input.shell_user {
         text.push_str(&format!(
-            " Each computer's sshd trusts Salsa's user CA (salsa ca show) and lists \
+            "Each computer's sshd trusts Salsa's user CA (salsa ca show) and lists \
              NAME-shell/{user} in its AuthorizedPrincipalsFile: give the client --principals \
-             FILE to write that line."
+             FILE to write that line.\n"
         ));
     }
-    text.push('\n');
     text
 }
 
@@ -362,15 +457,16 @@ fn run_updates(
     match command {
         UpdatesCommand::Set { mode, state } => {
             let mode = Mode::parse(&mode)?;
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             store.client_updates_set(mode, &cli_actor(), store::now())?;
             let said = match mode {
                 Mode::Off => {
                     "the Salsa clients' updates are off: no client is offered a build\n".to_owned()
                 }
-                Mode::On => "the Salsa clients' updates are on: each linked client takes the \
-                             signed build in [client] downloads for its system, two first, then \
-                             the rest, each once no session of its is open\n"
+                Mode::On => "the Salsa clients' updates are on: each linked client takes this \
+                             server's build for its system (the one that came with it, or the \
+                             signed one in [client] downloads), two first, then the rest, each \
+                             once no session of its is open\n"
                     .to_owned(),
                 Mode::Share(n) => format!(
                     "the Salsa clients' updates are on for {n}% of each system's fleet: no more \
@@ -380,7 +476,7 @@ fn run_updates(
             Ok(said + &share_of_none(mode, &store.client_builds()?))
         }
         UpdatesCommand::Show { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let updates = store.client_updates()?;
             let mut builds: std::collections::BTreeMap<(String, String, String), usize> =
                 std::collections::BTreeMap::new();
@@ -446,7 +542,7 @@ fn run_updates(
                     .with_context(|| format!("writing {}", sig.display()))?;
                 out.push_str(&format!("signed {name} ({sha}): {}\n", sig.display()));
             }
-            let mut store = Store::open(&dir)?;
+            let mut store = crate::opened::to_write(&dir)?;
             store.client_build_key_set(&key.public())?;
             out.push_str(&format!(
                 "the clients check it with this instance's client build key, {}\n",
@@ -472,14 +568,18 @@ fn run_key(command: KeyCommand, default: impl FnOnce() -> Result<PathBuf>) -> Re
                 per_minute: add.per_minute,
                 expires_at: now.saturating_add(duration_s(&add.expires)?),
             };
-            let mut store = Store::open(&dir)?;
+            let mut store = crate::opened::to_write(&dir)?;
             let made = store
                 .client_key_make(&input, &cli_actor(), now)?
                 .map_err(|why| anyhow!(why))?;
-            Ok(client_key_text(&made, &input, &dir))
+            Ok(client_key_text(
+                &made,
+                &input,
+                salsa_edge::tls::ServedAt::read(&dir).as_ref(),
+            ))
         }
         KeyCommand::List { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let keys = store.client_keys()?;
             let now = store::now();
             if json {
@@ -528,7 +628,7 @@ fn run_key(command: KeyCommand, default: impl FnOnce() -> Result<PathBuf>) -> Re
             Ok(out)
         }
         KeyCommand::Revoke { id, state } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             match store.client_key_revoke(&id, &cli_actor(), store::now())? {
                 None => Err(anyhow!("no enrolment key {id} (salsa target key list)")),
                 Some(false) => Ok(format!("{id} was revoked already\n")),
@@ -760,6 +860,19 @@ enum UserCommand {
         #[command(flatten)]
         state: StateArgs,
     },
+    /// Make a link that adds a passkey to a local account and signs its person in, once, within a
+    /// day: for passkeys that no longer work, since the server's name changed (passkeys are bound
+    /// to it) or the device is lost. The account keeps its roles and all it has. Whoever opens the
+    /// link is signed in as them: give it to nobody else.
+    Link {
+        /// Whose [default: the first admin, made at first run].
+        email: Option<String>,
+        /// The URL browsers use, as salsa serve's.
+        #[arg(long, value_name = "URL", env = "SALSA_PUBLIC_URL")]
+        public_url: String,
+        #[command(flatten)]
+        state: StateArgs,
+    },
     /// List the users who have signed in, and every grant.
     List {
         /// Print JSON: {"users":[…],"grants":[…]}.
@@ -802,6 +915,37 @@ enum PrincipalCommand {
     /// Remove a service principal: its tokens are refused from their next request.
     Remove {
         name: String,
+        #[command(flatten)]
+        state: StateArgs,
+    },
+    /// Give a service principal roles, beside those it has.
+    Grant {
+        name: String,
+        #[arg(required = true, value_name = "ROLE")]
+        roles: Vec<String>,
+        #[command(flatten)]
+        state: StateArgs,
+    },
+    /// Take roles from a service principal. Its sessions on a target its other roles don't let it
+    /// use end within seconds.
+    Revoke {
+        name: String,
+        #[arg(required = true, value_name = "ROLE")]
+        roles: Vec<String>,
+        #[command(flatten)]
+        state: StateArgs,
+    },
+    /// What a service principal still needs to work on a target, and to give Salsa's agents tasks
+    /// there: the principal, the target, a role they share, and an LLM provider, each ok or
+    /// missing, with what to do. Exits 1 when one is missing. It changes nothing.
+    Check {
+        name: String,
+        /// The target it is to work on.
+        #[arg(long, value_name = "TARGET")]
+        target: String,
+        /// The LLM provider its tasks name [default: any it may use].
+        #[arg(long, value_name = "PROVIDER")]
+        provider: Option<String>,
         #[command(flatten)]
         state: StateArgs,
     },
@@ -1027,12 +1171,12 @@ pub(crate) fn cli_actor() -> String {
 
 /// The store in `state`, its changes audited as this process's actor.
 fn audited(state: &std::path::Path) -> Result<Store> {
-    Ok(Store::open(state)?.audited_as(cli_actor()))
+    Ok(crate::opened::to_write(state)?.audited_as(cli_actor()))
 }
 
 /// Appends an entry for a change outside the store (the vault), which has just succeeded.
 pub(crate) fn audit_now(state: &std::path::Path, subject: &str, event: &Event) -> Result<()> {
-    Store::open(state)?
+    crate::opened::to_write(state)?
         .audit_append(&cli_actor(), subject, event, store::now())
         .context("the audit log")?;
     Ok(())
@@ -1117,34 +1261,61 @@ pub fn target(args: TargetArgs, default: impl FnOnce() -> Result<PathBuf>) -> Ex
     }
 }
 
-/// What `salsa target code` prints: the code, then the command that enrols the computer, with
-/// `--pin` when the server serves its self-signed certificate from `state_dir`.
-/// A server with `[tls]` serves a certificate of its own, which the CLI can't see: the app's
-/// enrolment panel shows its pin.
-fn client_code_text(name: &str, code: &str, until: &str, state_dir: &Path) -> String {
-    let cert = salsa_edge::tls::DevCertPaths::new(state_dir).cert;
-    let pin = salsa_edge::tls::read_cert_info(&cert)
-        .ok()
-        .map(|i| i.sha256);
-    let command = match &pin {
-        Some(pin) => format!("salsa-client enrol URL {code} --pin {pin}"),
-        None => format!("salsa-client enrol URL {code}"),
+/// `salsa-client enrol` with `credential` (a code, or `--key KEY`), whole, as the app shows it: with
+/// the address and the pin the server wrote down in its state directory (`served`), and what to
+/// know of that address. An error, a sentence, where the address can't enrol a computer, or none is
+/// written down; `in_app` is where the app shows the command.
+fn enrol_command(
+    credential: &str,
+    served: Option<&salsa_edge::tls::ServedAt>,
+    in_app: &str,
+) -> Result<(String, &'static str), String> {
+    let Some(at) = served else {
+        return Err(format!(
+            "The server's own address isn't known here: a server writes it down in this state \
+             directory as it starts, and none has. Start it once and ask again, or do this in the \
+             app ({in_app}), which shows the whole command."
+        ));
     };
-    let about_pin = match &pin {
-        Some(_) => format!(
-            "--pin is the SHA-256 of the server's self-signed certificate ({}); with [tls], \
-             give the pin the app shows beside a code, or none for a certificate the web's \
-             authorities sign.",
-            cert.display()
-        ),
-        None => "The server has no self-signed certificate here: with [tls], add --pin with the \
-                 SHA-256 the app shows beside a code, unless the web's authorities sign it."
-            .to_owned(),
+    if !at.url.starts_with("https://") {
+        return Err(format!(
+            "But this server is at {}, which only this machine reaches, and a Salsa client \
+             connects to an https address: give the server a name and a certificate first (the \
+             operator's guide, \"From the quick start to your other computers\").",
+            at.url
+        ));
+    }
+    let url = at.url.trim_end_matches('/');
+    let mut command = format!("./salsa-client enrol {url} {credential}");
+    if let Some(pin) = &at.pin {
+        command.push_str(&format!(" --pin {pin}"));
+    }
+    let host = url.trim_start_matches("https://");
+    let here = ["localhost", "127.0.0.1", "[::1]"].iter().any(|name| {
+        let port = host.strip_prefix(name);
+        port.is_some_and(|port| port.is_empty() || port.starts_with(':'))
+    });
+    let note = if here {
+        "That address is this machine alone: no other computer reaches the server there."
+    } else {
+        ""
     };
-    format!(
-        "{code}\nIt enrols {name} until {until}. On the computer, run:\n  {command}\nwith URL \
-         the server's address as browsers reach it (https://HOST[:PORT]). {about_pin}\n"
-    )
+    Ok((command, note))
+}
+
+/// What `salsa target code` prints: the code, then the command that enrols the computer.
+fn client_code_text(
+    name: &str,
+    code: &str,
+    until: &str,
+    served: Option<&salsa_edge::tls::ServedAt>,
+) -> String {
+    let head = format!("{code}\nIt enrols {name} until {until}.");
+    match enrol_command(code, served, &format!("Connections, {name}")) {
+        Ok((command, "")) => format!("{head} On the computer, run:\n  {command}\n"),
+        Ok((command, note)) => format!("{head} On the computer, run:\n  {command}\n{note}\n"),
+        Err(why) => format!("{head} {why}\n"),
+    }
 }
 
 /// What `salsa target remove`, and `add --replace` with an address, add for a client target:
@@ -1186,7 +1357,7 @@ fn run_target(args: TargetArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
         TargetCommand::Key { command } => run_key(command, default),
         TargetCommand::Updates { command } => run_updates(command, default),
         TargetCommand::Waiting { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let waiting = store.waiting_clients()?;
             if json {
                 let waiting: Vec<Value> = waiting
@@ -1222,7 +1393,7 @@ fn run_target(args: TargetArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
                 .collect())
         }
         TargetCommand::Admit { name, state } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             if !store.client_admit(&name, &cli_actor(), store::now())? {
                 return Err(anyhow!(
                     "no computer named {name} waits (salsa target waiting)"
@@ -1231,7 +1402,7 @@ fn run_target(args: TargetArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
             Ok(format!("admitted {name}\n"))
         }
         TargetCommand::Refuse { name, state } => {
-            let mut store = Store::open(&state.resolve(default)?)?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
             if !store.client_refuse(&name, &cli_actor(), store::now())? {
                 return Err(anyhow!(
                     "no computer named {name} waits (salsa target waiting)"
@@ -1243,7 +1414,7 @@ fn run_target(args: TargetArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
         }
         TargetCommand::Code { name, state } => {
             let dir = state.resolve(default)?;
-            let mut store = Store::open(&dir)?;
+            let mut store = crate::opened::to_write(&dir)?;
             let Some(made) = store.client_code(&name, &cli_actor(), store::now())? else {
                 return Err(anyhow!(
                     "no client target named {name}: add one with salsa target add {name} --kind \
@@ -1254,7 +1425,7 @@ fn run_target(args: TargetArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
                 &name,
                 made.code.display().as_str(),
                 &store::rfc3339(made.expires_at),
-                &dir,
+                salsa_edge::tls::ServedAt::read(&dir).as_ref(),
             ))
         }
         TargetCommand::Remove {
@@ -1317,7 +1488,7 @@ fn run_target(args: TargetArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
             ..
         } => crate::admin_http::target_list(&file, json),
         TargetCommand::List { json, state, .. } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let entries = store.list_targets()?;
             if json {
                 let targets: Vec<Value> = entries
@@ -1624,8 +1795,44 @@ fn run_user(args: UserArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result
                 .map(|role| format!("revoked {role} from {email}\n"))
                 .collect())
         }
+        UserCommand::Link {
+            email,
+            public_url,
+            state,
+        } => {
+            let public_url =
+                crate::public_url(&public_url).map_err(|why| anyhow!("--public-url {why}"))?;
+            let email = email
+                .map(|e| validate::check_email(&e).map_err(|e| anyhow!(e)))
+                .transpose()?;
+            let mut store = crate::opened::to_write(&state.resolve(default)?)?;
+            let code = salsa_control::first_run::Code::generate();
+            let made = store.create_sign_in_link(
+                email.as_deref(),
+                &code.digest(),
+                &cli_actor(),
+                store::now(),
+            )?;
+            let who = email.as_deref().unwrap_or("the first admin");
+            let made = made.map_err(|why| match why {
+                NoLink::NoFirstAdmin => anyhow!(
+                    "first run made no admin here: name the account's email (salsa user list)"
+                ),
+                NoLink::NoAccount => anyhow!("nobody has the email {who} (salsa user list)"),
+                NoLink::NotLocal => {
+                    anyhow!("{who} signs in through the identity provider, which needs no link")
+                }
+                NoLink::Off => anyhow!("{who} is turned off: turn them on in the app's Users"),
+            })?;
+            Ok(format!(
+                "{}\nIt adds a passkey for {} and signs them in, once, until {}.\n",
+                salsa_control::invitations::link(&public_url, &code).as_str(),
+                made.email,
+                store::rfc3339(made.expires_at)
+            ))
+        }
         UserCommand::List { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let users = store.list_users()?;
             let grants = store.list_grants()?;
             if json {
@@ -1684,7 +1891,66 @@ fn run_user(args: UserArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result
 
 /// `salsa principal`.
 pub fn principal(args: PrincipalArgs, default: impl FnOnce() -> Result<PathBuf>) -> ExitCode {
+    // What is missing is the command's answer, on stdout, and its exit status says that there is.
+    if let PrincipalCommand::Check {
+        name,
+        target,
+        provider,
+        state,
+    } = &args.command
+    {
+        let checked = check_principal(name, target, provider.as_deref(), state, default);
+        let met = checked.as_ref().is_ok_and(|(_, met)| *met);
+        let printed = finish("principal", checked.map(|(out, _)| out));
+        return if met { printed } else { ExitCode::FAILURE };
+    }
     finish("principal", run_principal(args, default))
+}
+
+fn check_principal(
+    name: &str,
+    target: &str,
+    provider: Option<&str>,
+    state: &StateArgs,
+    default: impl FnOnce() -> Result<PathBuf>,
+) -> Result<(String, bool)> {
+    // Names that a command could be made of: the answer has some to copy.
+    for name in [Some(name), Some(target), provider].into_iter().flatten() {
+        principals::check_name(name).map_err(|e| anyhow!(e))?;
+    }
+    let store = crate::opened::to_read(&state.resolve(default)?)?;
+    crate::needs::report(&store, name, target, provider, &state.again())
+}
+
+/// Changes the roles of the service principal `name` as `change` does.
+fn change_roles(
+    store: &mut Store,
+    name: &str,
+    change: impl FnOnce(&mut Vec<String>),
+) -> Result<()> {
+    let before = store
+        .principal_named(name)?
+        .ok_or_else(|| anyhow!("no principal named {name}"))?;
+    let mut roles = before.roles.clone();
+    change(&mut roles);
+    roles.sort();
+    roles.dedup();
+    if roles == before.roles {
+        return Ok(());
+    }
+    let unchanged = Precondition::Etag(principals::principal_etag(&before));
+    store
+        .put_principal(
+            name,
+            &before.jwk,
+            &roles,
+            &unchanged,
+            None,
+            &cli_actor(),
+            store::now(),
+        )?
+        .map(drop)
+        .map_err(|_| anyhow!("{name} was changed or removed meanwhile: try again"))
 }
 
 fn run_principal(args: PrincipalArgs, default: impl FnOnce() -> Result<PathBuf>) -> Result<String> {
@@ -1723,8 +1989,29 @@ fn run_principal(args: PrincipalArgs, default: impl FnOnce() -> Result<PathBuf>)
             }
             Ok(format!("removed principal {name}\n"))
         }
+        PrincipalCommand::Grant { name, roles, state } => {
+            for role in &roles {
+                validate::check_role("ROLE", role).map_err(|e| anyhow!(e))?;
+            }
+            let mut store = audited(&state.resolve(default)?)?;
+            change_roles(&mut store, &name, |has| has.extend_from_slice(&roles))?;
+            Ok(roles
+                .iter()
+                .map(|role| format!("granted {role} to {name}\n"))
+                .collect())
+        }
+        PrincipalCommand::Revoke { name, roles, state } => {
+            let mut store = audited(&state.resolve(default)?)?;
+            change_roles(&mut store, &name, |has| has.retain(|r| !roles.contains(r)))?;
+            Ok(roles
+                .iter()
+                .map(|role| format!("revoked {role} from {name}\n"))
+                .collect())
+        }
+        // `principal` answers it: its exit status isn't an error's.
+        PrincipalCommand::Check { .. } => Err(anyhow!("check is answered by itself")),
         PrincipalCommand::List { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let listed = store.list_principals()?;
             if json {
                 let principals: Vec<Value> = listed
@@ -1801,7 +2088,7 @@ fn run_client(args: ClientArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
             ))
         }
         ClientCommand::List { json, state } => {
-            let store = Store::open(&state.resolve(default)?)?;
+            let store = crate::opened::to_read(&state.resolve(default)?)?;
             let listed = store.list_clients()?;
             if json {
                 let clients: Vec<Value> = listed
@@ -1891,7 +2178,7 @@ fn run_secret(args: SecretArgs, default: impl FnOnce() -> Result<PathBuf>) -> Re
             let value = read_secret(&name)?;
             // A short value only for desktops alone (a Mac account's password can be short).
             if value.expose().len() < salsa_ipc::control::MASKED_SECRET_MIN
-                && !Store::open(&state)?.only_desktops(&targets)?
+                && !crate::opened::to_read(&state)?.only_desktops(&targets)?
             {
                 return Err(anyhow!(vault::value_rule(&name)));
             }
@@ -1981,7 +2268,7 @@ fn run_template(args: TemplateArgs, default: impl FnOnce() -> Result<PathBuf>) -
         target: &str,
         default: impl FnOnce() -> Result<PathBuf>,
     ) -> Result<Store> {
-        let store = Store::open(&state.resolve(default)?)?;
+        let store = crate::opened::to_write(&state.resolve(default)?)?;
         if store.target(target)?.is_none() {
             return Err(anyhow!("no target {target}"));
         }
@@ -2100,7 +2387,7 @@ fn run_policy(
             let stored = if built_in {
                 None
             } else {
-                Store::open(&state.resolve(default)?)?.policy()?
+                crate::opened::to_read(&state.resolve(default)?)?.policy()?
             };
             let text = stored
                 .as_ref()
@@ -2234,6 +2521,111 @@ pub fn routes(args: RoutesArgs) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key's command is whole too, and what its computers' sshds need is a line after it.
+    #[test]
+    fn a_key_comes_with_the_command_as_it_is_run() {
+        let made = salsa_control::client_keys::NewKey {
+            id: "ek-1".into(),
+            key: "sek_x".to_owned().into(),
+            expires_at: 0,
+        };
+        let input = salsa_control::client_keys::KeyInput {
+            folder: "floor-3".into(),
+            offers: salsa_control::client_keys::Offers::Both,
+            shell_user: Some("ops".into()),
+            admit: false,
+            cap: 4,
+            per_minute: 10,
+            expires_at: 0,
+        };
+        let served = salsa_edge::tls::ServedAt {
+            url: "https://salsa.example.com/".into(),
+            pin: Some("ab12".into()),
+            cert_file: None,
+        };
+        let text = client_key_text(&made, &input, Some(&served));
+        assert!(text.starts_with("sek_x\nThe key ek-1 enrols up to 4 computers into floor-3"));
+        assert!(
+            text.contains(
+                "On each computer, run:\n  ./salsa-client enrol https://salsa.example.com --key \
+                 sek_x --pin ab12\nEach computer's sshd trusts"
+            ),
+            "{text}"
+        );
+        let none = client_key_text(&made, &input, None);
+        assert!(
+            none.contains("address isn't known here") && !none.contains("enrol "),
+            "{none}"
+        );
+    }
+
+    /// The command is whole, to be pasted as it is; an address that enrols nothing, or none known,
+    /// is said, with no placeholder in its place.
+    #[test]
+    fn a_target_s_code_comes_with_the_command_as_it_is_run() {
+        let text = |served: Option<(&str, Option<&str>)>| {
+            let served = served.map(|(url, pin)| salsa_edge::tls::ServedAt {
+                url: url.into(),
+                pin: pin.map(str::to_owned),
+                cert_file: None,
+            });
+            client_code_text("desk", "ABCD-EFGH", "2026-01-01T00:00:00Z", served.as_ref())
+        };
+        let head = "ABCD-EFGH\nIt enrols desk until 2026-01-01T00:00:00Z.";
+        assert_eq!(
+            text(Some(("https://salsa.example.com:8443/", Some("ab12")))),
+            format!(
+                "{head} On the computer, run:\n  ./salsa-client enrol \
+                 https://salsa.example.com:8443 ABCD-EFGH --pin ab12\n"
+            )
+        );
+        let acme = text(Some(("https://salsa.example.com", None)));
+        assert!(
+            acme.ends_with("enrol https://salsa.example.com ABCD-EFGH\n"),
+            "{acme}"
+        );
+        let local = text(Some(("https://localhost:8444", Some("ab12"))));
+        assert!(
+            local.contains("ABCD-EFGH --pin ab12\nThat address is this machine alone"),
+            "{local}"
+        );
+        for (served, says) in [
+            (
+                Some(("http://localhost:8443", None)),
+                "is at http://localhost:8443, which only this",
+            ),
+            (None, "address isn't known here"),
+        ] {
+            let text = text(served);
+            assert!(text.starts_with(head) && text.contains(says), "{text}");
+            assert!(!text.contains("URL") && !text.contains(" enrol "), "{text}");
+        }
+    }
+
+    /// A command that finds no default state directory says so: refused, with the quick start's
+    /// named, when that is the server there is; else it goes on, in a new one. A directory given
+    /// is taken as it is.
+    #[test]
+    fn a_command_doesnt_make_a_store_beside_the_quick_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        new_state(&state, Some(dir.path())).unwrap();
+        new_state(&state, None).unwrap();
+        let quick = dir.path().join(".salsa/state");
+        std::fs::create_dir_all(&quick).unwrap();
+        std::fs::write(quick.join(store::DB_FILE), "").unwrap();
+        let e = new_state(&state, Some(dir.path())).unwrap_err().to_string();
+        assert!(
+            e.contains(&format!("--state-dir {}", quick.display())),
+            "{e}"
+        );
+        let args = StateArgs {
+            state_dir: Some(state.clone()),
+            config: None,
+        };
+        assert_eq!(args.resolve(|| unreachable!()).unwrap(), state);
+    }
 
     /// `salsa target key add --expires`: a number and its unit, or refused with how to give it
     /// (never a panic, whatever its last character).

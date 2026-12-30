@@ -71,3 +71,5 @@ export {
   type FileUploaded,
   fileGrantSource,
 } from './files.ts';
+// How an agent's words are shown to the person who decides on them: `<salsa-agent>` and Salsa's app do.
+export { shown } from './shown.ts';

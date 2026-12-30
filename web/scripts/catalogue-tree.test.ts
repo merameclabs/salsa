@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 import { en } from '../app/src/messages/en.ts';
-import { byMessage, catalogueAsTree, catalogueModule, catalogueTree, wordsModule } from './catalogue-tree.ts';
+import { catalogueAsTree, catalogueModule, catalogueTree, wordsModule } from './catalogue-tree.ts';
 
 /** What a module's code exports as `en`, run as the browser runs it. */
 async function run(code: string): Promise<unknown> {
@@ -105,8 +105,14 @@ test("the numbered keys' messages are a list by their numbers, and a key of anot
   assert.deepEqual(await run(catalogueModule({ 'd.w': 'W' }, { ids: new Map(), range: [0, 0] })), { 'd.w': 'W' });
 });
 
-test("the keys are numbered in their messages' order, a plural by its one, a tie by the key", () => {
-  const keys = byMessage({ 'z.a': 'Remove {name}?', 'a.b': 'Cancel', 'm.c': { one: '{count} job', other: '{count} jobs' }, 'b.d': 'Removed {name}.', 'c.e': 'Cancel' });
-  assert.deepEqual(keys, ['a.b', 'c.e', 'z.a', 'b.d', 'm.c']);
-  assert.deepEqual([...byMessage(en)].sort(), Object.keys(en).sort());
+test("a message that takes its params by position names its placeholders by their places, in the list alone", async () => {
+  const small = { 'a.x': 'Removed {name} from {target}.', 'b.y': { one: '{count} job of {name}', other: '{count} jobs of {name}' }, 'c.z': 'Kept {name}.', 'd.w': 'Hello {name}' };
+  const ids = new Map([['a.x', 0], ['b.y', 1], ['c.z', 2]]);
+  // a.x's calls give the target first; b.y is a plural, its count first; c.z keeps its names.
+  const positional = new Map([[0, ['target', 'name']], [1, ['count', 'name']]]);
+  const built = catalogueModule(small, { ids, range: [0, 3], positional });
+  assert.deepEqual(await run(built), { 0: 'Removed {1} from {0}.', 1: { one: '{0} job of {1}', other: '{0} jobs of {1}' }, 2: 'Kept {name}.', 'd.w': 'Hello {name}' });
+  // A placeholder the order hasn't, and a text that says a number in braces itself, are refused.
+  assert.throws(() => catalogueModule(small, { ids, range: [0, 3], positional: new Map([[0, ['name']]]) }), /a placeholder \{target\} that its calls' params don't/);
+  assert.throws(() => catalogueModule({ 'a.x': 'Press {0}' }, { ids: new Map([['a.x', 0]]), range: [0, 1], positional }), /holds a number in braces/);
 });

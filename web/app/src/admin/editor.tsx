@@ -14,7 +14,8 @@
 //   target or doesn't exist.
 // - The form is in three sections: what it reaches (the kind, the
 //   address, and how its host is trusted), how Salsa signs in, and its policy (what a session may
-//   do, and the roles that may open it). A member the schema gains goes in the last.
+//   do, and the roles that may open it). A member the schema gains goes in the last. A new
+//   target starts with its kind's port and the admin's own roles, so that they can open it.
 // - A secret under 8 bytes is taken only for a stored vnc or rdp target (a Mac account's password
 //   may be short). When the form is one that isn't stored as one yet, the secret dialog saves the
 //   form first (targetFirst), then the secret; a new target then opens as saved, naming the secret
@@ -32,7 +33,7 @@
 import { type AdminTarget, type Secret, TargetSettingsSchema, type TargetSettings } from '@salsa/api';
 import { useContext, useEffect, useState } from 'preact/hooks';
 
-import { allPages, api, fieldErrors, isCode, messageOf, notFound, signedOut } from '../api.ts';
+import { allPages, api, fieldErrors, isCode, messageOf, notFound } from '../api.ts';
 import { pathOf as folderPath, pathProblem } from '../folders.ts';
 import { Button } from '../ds/button.tsx';
 import { Field, TextArea } from '../ds/field.tsx';
@@ -44,13 +45,13 @@ import { useFocusReloaded } from '../views/focus-reloaded.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { ClientEnrol } from './client-enrol.tsx';
-import { consoleFields, setFlash, takeFlash } from './common.ts';
+import { consoleFields, setFlash, takeFlash, withPort } from './common.ts';
 import { HostFetch } from './host-fetch.tsx';
 import { SshHostSetup } from './ssh-host-setup.tsx';
 import { TargetTest } from './target-test.tsx';
 import { FieldTemplates } from './templates.tsx';
 import { ClientLeaveDialog, DeleteDialog, type DeleteResult, RenameDialog, type RenameResult, SecretDialog, type SecretRequest, type TargetFirst, isDesktop } from './dialogs.tsx';
-import { type Json, type Values, build, fieldFor, fieldId, fields, fromDocument, idPath, initial, pathOf, toDocument } from './schema-form.ts';
+import { type Json, type Values, build, fieldFor, fieldId, fields, fromDocument, idPath, initial, pathOf, toDocument, withoutPointer } from './schema-form.ts';
 import { type FormSection, SchemaForm, type SecretFieldProps, label } from './schema-form.tsx';
 
 const tree = build(TargetSettingsSchema as unknown as Record<string, unknown>);
@@ -112,7 +113,7 @@ interface Errors {
 }
 
 export function Editor({ mode }: { readonly mode: EditorMode }) {
-  const { signedOut: onSignedOut } = useContext(User);
+  const { user } = useContext(User);
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [values, setValues] = useState<Values>(() => initial(tree));
   const [errors, setErrors] = useState<Errors>({ list: [], at: new Map(), seq: 0 });
@@ -139,8 +140,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
   const readOnlyTarget = target?.source === 'config' && editing;
 
   const failed = (e: unknown) => {
-    if (signedOut(e)) onSignedOut();
-    else if (notFound(e) && source !== null) setLoaded({ state: 'not-found', name: source });
+    if (notFound(e) && source !== null) setLoaded({ state: 'not-found', name: source });
     else setLoaded({ state: 'error', message: messageOf(e) });
   };
 
@@ -149,7 +149,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
     setErrors((old) => ({ list: [], at: new Map(), seq: old.seq }));
     setGroupError(undefined);
     if (source === null) {
-      setValues(initial(tree));
+      setValues(withPort({ ...DEFAULTS, '/roles': user.state === 'ready' ? user.me.roles.join(' ') : '' }));
       setGroup('');
       setLoaded({ state: 'ready', target: null });
       return;
@@ -166,10 +166,9 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
   useEffect(load, []);
 
   const loadSecrets = () => {
-    allPages((cursor) => api.adminSecretList(cursor === undefined ? { limit: 200 } : { limit: 200, cursor })).then(setSecrets, (e: unknown) => {
-      if (signedOut(e)) onSignedOut();
+    allPages((page) => api.adminSecretList(page)).then(setSecrets, () => {
       // Without the list, a secret field has no suggestions and no note; it still works.
-      else setSecrets(null);
+      setSecrets(null);
     });
   };
   useEffect(loadSecrets, []);
@@ -200,10 +199,6 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
       },
       (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) {
-          onSignedOut();
-          return { refused: [] };
-        }
         if (isCode(e, 412, 'exists')) {
           failName(t('admin.exists', { name }));
           return { refused: [t('admin.form.error', { label: label('name'), detail: t('admin.exists', { name }) })] };
@@ -223,8 +218,9 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
             list.push({ field: null, text: error.detail });
             continue;
           }
-          if (!at.has(field)) at.set(field, error.detail);
-          list.push({ field: fieldId(field), text: t('admin.form.error', { label: label(pathOf(field)), detail: error.detail }) });
+          const detail = withoutPointer(error.detail, error.name);
+          if (!at.has(field)) at.set(field, detail);
+          list.push({ field: fieldId(field), text: t('admin.form.error', { label: label(pathOf(field)), detail }) });
         }
         if (list.length === 0) list.push({ field: null, text: messageOf(e) });
         fail(list, at);
@@ -259,10 +255,6 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
       setBusy(true);
       api.adminTargetGroupSet(name, { group: wanted === '' ? null : wanted }).then(finish, (e: unknown) => {
         setBusy(false);
-        if (signedOut(e)) {
-          onSignedOut();
-          return;
-        }
         // The target is saved, in its old folder: it shows as saved, saying why.
         const text = t('admin.saved.group-failed', { name, error: fieldErrors(e)[0]?.detail ?? messageOf(e) });
         if (mode.kind === 'edit') {
@@ -318,11 +310,10 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
         setLoaded((old) => (old.state === 'ready' && old.target !== null ? { state: 'ready', target: { ...old.target, client } } : old));
         setLeaving(true);
       },
-      (e: unknown) => {
+      () => {
         setBusy(false);
-        if (signedOut(e)) onSignedOut();
         // Deleted or changed meanwhile: the put's etag refuses it, and says so.
-        else write();
+        write();
       },
     );
   };
@@ -582,7 +573,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
           <SchemaForm
             tree={tree}
             values={values}
-            onChange={setValues}
+            onChange={(next) => setValues(next[KIND] === values[KIND] ? next : withPort(next, values[KIND]))}
             errors={errors.at}
             readOnly={editing ? new Set([NAME]) : new Set()}
             disabled={readOnlyTarget}

@@ -18,13 +18,20 @@
 //! - **Withdrawn** ([`Store::withdraw_invitation`]) before it is used, audited as the admin. A row
 //!   stays once used or withdrawn, so that its link is refused with the reason.
 //!
-//! [`Code`]: crate::first_run::Code
+//! **A sign-in link** (`salsa user link`, [`Store::create_sign_in_link`]) is an invitation to an
+//! account that is there: a local account whose passkeys no longer work (the server moved to
+//! another name, which passkeys are bound to, or the device is lost) gets a passkey more, and
+//! nothing else changes. Its row names the account from the start (`user_id`, with no `used_at`).
+//! It is valid for [`LINK_TTL_S`], the account's next one withdraws it, and it is made on the
+//! server's own computer alone, by whoever may write the store: no route makes one, and Users
+//! doesn't list it.
 
 use crate::db::{Connection, OptionalExtension, params};
 use anyhow::Result;
+use zeroize::Zeroizing;
 
 use crate::audit::{self, Event};
-use crate::first_run::LOCAL_ISSUER;
+use crate::first_run::{Code, LOCAL_ISSUER};
 use crate::passkey::store::{HANDLE_LEN, insert_passkey};
 use crate::people::AdminRoles;
 use crate::principals::PRINCIPAL_ROLES;
@@ -33,6 +40,9 @@ use crate::users::{self, USER_ROLES};
 
 /// How long an invitation is valid, in seconds: seven days.
 pub const TTL_S: i64 = 7 * 24 * 3600;
+
+/// How long a sign-in link is valid, in seconds: a day.
+pub const LINK_TTL_S: i64 = 24 * 3600;
 
 /// An invitation's id: `i-` and 24 lowercase hex digits.
 pub fn new_invitation_id() -> String {
@@ -89,6 +99,12 @@ impl Invitation {
         }
     }
 
+    /// The account a sign-in link is for: `None` for an invitation, which makes one, and once
+    /// used.
+    pub fn link_for(&self) -> Option<&str> {
+        self.user_id.as_deref().filter(|_| self.used_at.is_none())
+    }
+
     /// Neither used nor withdrawn: listed, and an admin may withdraw it (expired too).
     pub fn is_pending(&self) -> bool {
         self.used_at.is_none() && self.withdrawn_at.is_none()
@@ -119,6 +135,21 @@ pub enum Blocked {
     Taken,
     /// Who made it holds none of the admin roles now (revoked, or disabled).
     InviterNotAdmin,
+    /// A sign-in link's account is turned off, or was removed.
+    AccountOff,
+}
+
+/// Why no sign-in link was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoLink {
+    /// No email was given, and first run made no admin here whose account it could be for.
+    NoFirstAdmin,
+    /// Nobody has that email.
+    NoAccount,
+    /// They sign in through the identity provider.
+    NotLocal,
+    /// An admin turned the account off.
+    Off,
 }
 
 /// Why an invitation wasn't used.
@@ -211,6 +242,10 @@ fn actor_roles(conn: &Connection, id: &str) -> Result<Vec<String>> {
 /// could no longer make it (`admins`: no longer an admin or a sysadmin, or a sysadmin whose
 /// invitation gives a role that makes a kind of admin).
 fn blocked(conn: &Connection, i: &Invitation, admins: &AdminRoles) -> Result<Option<Blocked>> {
+    if let Some(user) = i.link_for() {
+        let on = local_account(conn, "u.id = ?1", user)?.is_some_and(|a| a.local && !a.off);
+        return Ok((!on).then_some(Blocked::AccountOff));
+    }
     if user_with_email(conn, &i.email)?.is_some() {
         return Ok(Some(Blocked::Taken));
     }
@@ -219,6 +254,48 @@ fn blocked(conn: &Connection, i: &Invitation, admins: &AdminRoles) -> Result<Opt
         return Ok(Some(Blocked::InviterNotAdmin));
     }
     Ok(None)
+}
+
+/// The link an invitation's code makes, and a sign-in link's: the code is in its fragment, so that
+/// no request line or proxy log holds it.
+pub fn link(public_url: &str, code: &Code) -> Zeroizing<String> {
+    Zeroizing::new(format!(
+        "{}/app/invite#code={}",
+        public_url.trim_end_matches('/'),
+        code.display().as_str()
+    ))
+}
+
+/// An account, as a sign-in link asks about it.
+struct LinkAccount {
+    id: String,
+    email: String,
+    name: String,
+    local: bool,
+    off: bool,
+}
+
+/// The oldest account that `which` (SQL over `users u`, with `value` as `?1`) names, a local one
+/// before an identity provider's.
+fn local_account(conn: &Connection, which: &str, value: &str) -> Result<Option<LinkAccount>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT u.id, coalesce(u.email, ''), coalesce(u.name, u.email, ''), u.issuer, \
+               (SELECT count(*) FROM disabled_users d WHERE d.user_id = u.id) \
+             FROM users u WHERE {which} \
+             ORDER BY CASE WHEN u.issuer = '{LOCAL_ISSUER}' THEN 0 ELSE 1 END, u.created_at \
+             LIMIT 1"
+        ))?
+        .query_row(params![value], |r| {
+            Ok(LinkAccount {
+                id: r.get(0)?,
+                email: r.get(1)?,
+                name: r.get(2)?,
+                local: r.get::<_, String>(3)? == LOCAL_ISSUER,
+                off: r.get::<_, i64>(4)? != 0,
+            })
+        })
+        .optional()?)
 }
 
 /// Actor `id`'s name: a user's name, else their email; a service principal's name.
@@ -288,12 +365,74 @@ impl Store {
         Ok(Ok(made))
     }
 
-    /// The invitations neither used nor withdrawn (expired ones too), by `created_at` then id.
+    /// A sign-in link for the local account with `email` (lowercased), or with none for the first
+    /// admin's, in one transaction with its audit entry: the account's earlier link, if one is
+    /// unused, is withdrawn. `code_sha256` as [`create_invitation`](Self::create_invitation)'s.
+    pub fn create_sign_in_link(
+        &mut self,
+        email: Option<&str>,
+        code_sha256: &[u8; 32],
+        actor: &str,
+        now: i64,
+    ) -> Result<Result<Invitation, NoLink>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(crate::db::TransactionBehavior::Immediate)?;
+        let account = match email {
+            Some(email) => match local_account(&tx, "lower(u.email) = ?1", email)? {
+                Some(account) => account,
+                None => return Ok(Err(NoLink::NoAccount)),
+            },
+            None => {
+                let first = "u.id = (SELECT user_id FROM first_run WHERE id = 1) AND ?1 = ''";
+                match local_account(&tx, first, "")? {
+                    Some(account) => account,
+                    None => return Ok(Err(NoLink::NoFirstAdmin)),
+                }
+            }
+        };
+        if !account.local {
+            return Ok(Err(NoLink::NotLocal));
+        }
+        if account.off {
+            return Ok(Err(NoLink::Off));
+        }
+        tx.execute(
+            "UPDATE invitations SET withdrawn_at = ?2, withdrawn_by = ?3 \
+             WHERE user_id = ?1 AND used_at IS NULL AND withdrawn_at IS NULL",
+            params![account.id, now, actor],
+        )?;
+        let id = new_invitation_id();
+        tx.execute(
+            "INSERT INTO invitations (id, code_sha256, email, name, roles, created_by, created_at, \
+               expires_at, user_id) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8)",
+            params![
+                id,
+                code_sha256.to_vec(),
+                account.email,
+                account.name,
+                actor,
+                now,
+                now + LINK_TTL_S,
+                account.id
+            ],
+        )?;
+        let event = Event::SignInLinkCreated {
+            email: account.email.clone(),
+        };
+        audit::append(&tx, actor, &account.id, &event, now)?;
+        let made = by_id(&tx, &id)?.expect("written in this transaction");
+        tx.commit()?;
+        Ok(Ok(made))
+    }
+
+    /// The invitations neither used nor withdrawn (expired ones too; sign-in links aside), by `created_at` then id.
     pub fn pending_invitations(&self) -> Result<Vec<Invitation>> {
         Ok(self
             .conn
             .prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM invitations WHERE used_at IS NULL AND withdrawn_at IS NULL \
+                   AND user_id IS NULL \
                  ORDER BY created_at, id"
             ))?
             .query_map([], invitation_of)?
@@ -388,12 +527,14 @@ impl Store {
     /// [blocked](Self::invitation_blocked) (no user has its email, and its author could still
     /// make it, by `admins`), the local account with `passkey`, the grants of its roles to its email (`role.granted` as the
     /// admin who invited), and the invitation marked used (`invitation.accepted` as the new
-    /// account). The new account's id.
+    /// account). The new account's id. A sign-in link's `passkey` is added to its account instead,
+    /// audited with the `address` it came from, and the account's id answered.
     pub fn accept_invitation(
         &mut self,
         id: &str,
         passkey: &NewPasskey,
         admins: &AdminRoles,
+        address: &str,
         now: i64,
     ) -> Result<Result<String, NotAccepted>> {
         let tx = self
@@ -408,6 +549,22 @@ impl Store {
         }
         if let Some(why) = blocked(&tx, &invitation, admins)? {
             return Ok(Err(NotAccepted::Blocked(why)));
+        }
+        if let Some(user) = invitation.link_for() {
+            let added = insert_passkey(&tx, user, &passkey.credential_id, &passkey.passkey, now)?;
+            let Some(added) = added else {
+                return Ok(Err(NotAccepted::AlreadyRegistered));
+            };
+            tx.execute(
+                "UPDATE invitations SET used_at = ?2 WHERE id = ?1",
+                params![id, now],
+            )?;
+            let event = Event::PasskeyAdded {
+                address: address.to_owned(),
+            };
+            audit::append(&tx, user, &added.id, &event, now)?;
+            tx.commit()?;
+            return Ok(Ok(user.to_owned()));
         }
         let user = users::new_user_id();
         tx.execute(

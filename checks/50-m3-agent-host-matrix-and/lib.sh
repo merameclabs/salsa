@@ -22,6 +22,8 @@
 #                           logs in $W/NAME.{tap,model}.jsonl, its stream-json in $W/NAME.out, its
 #                           stderr in $W/NAME.err, status in RC. VAR=VALUE go into its environment.
 #                           claude_start runs it in the background (sets CC_PID, its pid)
+#   codex_find              sets CODEX, the pinned Codex, or fails and says how to fetch it
+#   codex_start NAME SCRIPT [EXTRA]   the same for real Codex (codex exec)
 #   wait_pid PID SECONDS    waits for PID, its status in RC; after SECONDS it TERMs it, sets RC
 #                           to 124 and returns 1
 #   s8py ARGS...            python3 -I s8.py ARGS...
@@ -46,22 +48,9 @@ s8_env() {
 }
 
 hosts_install() {
-  local dir=$REPO_ROOT/target/s8-hosts stamp
-  stamp=$(sha256sum "$C50/hosts/package-lock.json" | cut -c1-16)
-  if [[ ! -f $dir/.stamp || $(cat "$dir/.stamp") != "$stamp" ]]; then
-    rm -rf "$dir"
-    mkdir -p "$dir"
-    cp "$C50/hosts/package.json" "$C50/hosts/package-lock.json" "$dir/"
-    # The update notifier can outlive npm and hold its output open.
-    if ! (cd "$dir" && NO_UPDATE_NOTIFIER=1 npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier \
-      >"$W/npm-ci.log" 2>&1 </dev/null); then
-      tail -n 30 "$W/npm-ci.log" >&2
-      fail "npm ci of the S8 hosts failed (registry.npmjs.org must be reachable)"
-    fi
-    echo "$stamp" >"$dir/.stamp"
-  fi
-  cp "$C50/hosts/ts-host.mjs" "$dir/ts-host.mjs"
-  TS_HOST=$dir/ts-host.mjs
+  bash "$C50/hosts/install.sh" "$W/npm-ci.log" ||
+    fail "npm ci of the S8 hosts failed (registry.npmjs.org must be reachable)"
+  TS_HOST=$REPO_ROOT/target/s8-hosts/ts-host.mjs
 }
 
 tap_cmd() { # NAME
@@ -123,6 +112,52 @@ claude_start() { # NAME SCRIPT [VAR=VALUE...]
   (cd "$CC_CWD" && exec env -i "${CC_ENV[@]}" "$SALSA_CLAUDE" -p go --mcp-config "$W/$name.mcp.json" \
     --strict-mcp-config --allowedTools mcp__salsa --output-format stream-json --verbose \
     >"$W/$name.out" 2>"$W/$name.err" </dev/null) &
+  CC_PID=$!
+  PROCS50+=("$CC_PID")
+}
+
+# Codex, of the nixpkgs that flake.lock pins, sets CODEX. It is 1.0 GB with what it needs, so the dev
+# shell doesn't bring it, and a check doesn't fetch it.
+codex_find() {
+  local out
+  out=$(cd "$REPO_ROOT" && nix build --offline --no-link --print-out-paths --inputs-from . nixpkgs#codex 2>"$W/codex.find") ||
+    fail "Codex isn't on this machine: fetch it once with: nix build --no-link --inputs-from . nixpkgs#codex ($(tail -c 300 "$W/codex.find"))"
+  CODEX=$out/bin/codex
+}
+
+# Real Codex (codex exec) against the scripted model's SCRIPT, through the tap, with a HOME of its own, on
+# a network that has the model and Salsa and nothing else. Salsa is added as the guide says (codex mcp
+# add), and EXTRA goes under it in config.toml. As claude_start: NAME's logs, and CC_PID.
+codex_start() { # NAME SCRIPT [EXTRA]
+  local name=$1 script=$2 extra=${3:-} scratch cmd
+  local -a args env
+  : >"$W/$name.tap.jsonl"
+  : >"$W/$name.model.jsonl"
+  model_start "$name" "$script"
+  scratch=$(mktemp -d /tmp/s8-codex.XXXXXX)
+  SCRATCH50+=("$scratch")
+  mkdir -p "$scratch/home/.codex" "$scratch/cwd"
+  cmd=$(tap_cmd "$name")
+  mapfile -t args < <(jq -r '.[]' <<<"$cmd")
+  env=(PATH="$PATH" HOME="$scratch/home" SCRIPTED_KEY=s8-scripted)
+  cat >"$scratch/home/.codex/config.toml" <<TOML
+model = "gpt-5.5"
+model_provider = "scripted"
+[analytics]
+enabled = false
+[model_providers.scripted]
+name = "scripted"
+base_url = "http://127.0.0.1:$MODEL_PORT/v1"
+wire_api = "responses"
+env_key = "SCRIPTED_KEY"
+TOML
+  env -i "${env[@]}" "$CODEX" mcp add salsa -- "${args[@]}" >"$W/$name.add" 2>&1 ||
+    fail "codex mcp add: $(tail -c 400 "$W/$name.add")"
+  grep -qxF '[mcp_servers.salsa]' "$scratch/home/.codex/config.toml" || fail "codex mcp add wrote no [mcp_servers.salsa]"
+  [[ -z $extra ]] || sed -i "/^\[mcp_servers.salsa\]\$/a $extra" "$scratch/home/.codex/config.toml"
+  (cd "$scratch/cwd" && exec env -i "${env[@]}" \
+    "$REPO_ROOT/tools/harness/own-network" --out "$MODEL_PORT" --out "${SALSA_URL##*:}" \
+    "$CODEX" exec --json --skip-git-repo-check go >"$W/$name.out" 2>"$W/$name.err" </dev/null) &
   CC_PID=$!
   PROCS50+=("$CC_PID")
 }

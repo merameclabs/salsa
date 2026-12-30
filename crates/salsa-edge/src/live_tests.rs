@@ -550,7 +550,10 @@ async fn a_live_view_slot_is_view_only() {
     assert_eq!(err.code.as_str(), "precondition_failed");
     assert_eq!(
         err.message,
-        format!("viewer {live_id} is a live view: take over from Salsa's page")
+        format!(
+            "viewer {live_id} is a live view: take over from Salsa's page, or, for a view in an \
+             embedder's own page, ask for its ticket with \"control\": true (embed_ticket)"
+        )
     );
     agent.lease.op(Op::Pause, "dev").await;
     assert_eq!(lease_now(&mut live, LeaseState::Paused).await, Role::Viewer);

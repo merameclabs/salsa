@@ -252,6 +252,7 @@ pub(crate) fn document(edge: &crate::EdgeConfig) -> Value {
                             .collect::<Vec<_>>()
                     ),
                 ),
+                key("agent_words", json!(t.agent_words)),
             ],
         },
     ));
@@ -264,6 +265,7 @@ pub(crate) fn document(edge: &crate::EdgeConfig) -> Value {
             Some(s) => vec![
                 secret("bot_token"),
                 secret("signing_secret"),
+                key("agent_words", json!(s.agent_words)),
                 key(
                     "api",
                     json!(s.api.as_ref().map(config::PushService::origin)),
@@ -280,6 +282,7 @@ pub(crate) fn document(edge: &crate::EdgeConfig) -> Value {
                 key("application_id", json!(d.application_id)),
                 key("public_key", json!(salsa_ipc::hex(&d.public_key))),
                 secret("bot_token"),
+                key("agent_words", json!(d.agent_words)),
                 key(
                     "api",
                     json!(d.api.as_ref().map(config::PushService::origin)),

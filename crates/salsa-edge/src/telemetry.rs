@@ -51,6 +51,7 @@ use crate::AppState;
 use crate::audit::Counts;
 use crate::config::Telemetry;
 use crate::pre_auth::{PreAuth, Reason, Transport};
+use crate::siem::attr;
 use salsa_ipc::control::GpuState;
 
 /// How long one export may take, connecting included.
@@ -345,11 +346,6 @@ fn gpu_metrics(gpu: &GpuState, now: &str) -> Vec<Value> {
         }
     }
     metrics
-}
-
-/// An OTLP string attribute.
-pub(crate) fn attr(key: &str, value: &str) -> Value {
-    json!({"key": key, "value": {"stringValue": value}})
 }
 
 /// The export task: the metrics every `interval_s`, the first after one interval, and the spans

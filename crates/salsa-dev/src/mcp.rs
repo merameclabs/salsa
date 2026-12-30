@@ -89,6 +89,7 @@ fn with_meta(mut params: Map<String, Value>, traceparent: Option<&str>) -> Value
     let mut meta = json!({
         "io.modelcontextprotocol/protocolVersion": VERSION,
         "io.modelcontextprotocol/clientCapabilities": {},
+        "salsa/structuredContent": true,
         "io.modelcontextprotocol/clientInfo": {"name": CLIENT, "version": env!("CARGO_PKG_VERSION")},
     });
     if let Some(traceparent) = traceparent {
@@ -643,6 +644,8 @@ mod tests {
             meta["_meta"]["io.modelcontextprotocol/clientCapabilities"],
             json!({})
         );
+        // Its callers read a result's structuredContent, which only who asks gets.
+        assert_eq!(meta["_meta"]["salsa/structuredContent"], true);
     }
 
     #[test]

@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { Skill } from '@salsa/api';
 
-import { INPUT, LIMITS, NAME, firstOf, inputErrorsNow, inputFaults, lostTargets, namesOf, runRequest, targetsFor, wrongNames } from './model.ts';
+import { INPUT, LIMITS, NAME, aboutOf, firstOf, inputErrorsNow, inputFaults, inputName, lineChanges, lostTargets, namesOf, runRequest, targetsFor, wrongNames } from './model.ts';
 
 const skill: Skill = {
   name: 'restart',
@@ -35,6 +35,36 @@ test("a skill's inputs left empty or too long are what is wrong, in its order", 
   // The server's most is 1,000 characters, trimmed, counted as it counts them (code points).
   assert.deepEqual(inputFaults(skill, { service: ` ${'a'.repeat(1000)} `, host_name: 'é'.repeat(1001) }), [{ name: 'host_name', fault: 'long', length: 1001 }]);
   assert.deepEqual(inputFaults(skill, { service: '😀'.repeat(1000), host_name: 'a' }), []);
+});
+
+test("an input's name is made of the words a person gives it", () => {
+  assert.equal(inputName(' Change number '), 'change_number');
+  assert.equal(inputName('Prénom (client)'), 'prenom_client');
+  assert.equal(inputName('2nd reason'), 'nd_reason');
+  assert.equal(inputName('42'), '');
+  assert.equal(inputName('change_id'), 'change_id');
+});
+
+test('a rewrite is told by the lines it added and removed, whatever their numbers', () => {
+  const said = (was: string, now: string) => lineChanges(was, now).map((c) => `${c.kind}: ${c.line}`);
+  assert.deepEqual(said('1. Open it.\n2. Save.', '1. Open it.\n2. Ask how risky it is.\n\n3. Save.'), ['added: Ask how risky it is.']);
+  assert.deepEqual(said('1. Pick Low.', '1. Pick High.'), ['removed: Pick Low.', 'added: Pick High.']);
+  assert.deepEqual(said('1. A\n2. B', '1. A\n2. B'), []);
+  // A step moved, one said twice, and one of two the same taken away.
+  assert.deepEqual(said('1. Open\n2. Fill\n3. Check\n4. Send', '1. Open\n2. Check\n3. Fill\n4. Send'), ['moved: Fill']);
+  assert.deepEqual(said('1. Send\n2. Open\n3. Fill', '1. Open\n2. Fill\n3. Send'), ['moved: Send']);
+  assert.deepEqual(said('1. Wait\n2. Send', '1. Wait\n2. Send\n3. Wait'), ['added: Wait']);
+  assert.deepEqual(said('1. Wait\n2. Send\n3. Wait', '1. Wait\n2. Send'), ['removed: Wait']);
+  assert.deepEqual(said('1. Open\n2. Press Submit', '1. Open\n2. Fill in the cost centre\n3. Press Send'), ['removed: Press Submit', 'added: Fill in the cost centre', 'added: Press Send']);
+  // The longest there can be are compared too, line by line where they aren't the same.
+  const many = (n: string) => Array.from({ length: 5000 }, (_, i) => `${n}${i}`).join('\n');
+  assert.equal(lineChanges(many('a'), many('b')).length, 10_000);
+  assert.deepEqual(said(many('a'), `${many('a')}\nend`), ['added: end']);
+});
+
+test('what the person says is their answers, each with its question, then their words', () => {
+  assert.equal(aboutOf(['Which risk?', 'Who?'], [' Low ', ' '], ' Check it. '), 'You asked: “Which risk?” My answer: Low\n\nCheck it.');
+  assert.equal(aboutOf(['Which risk?'], [], '  '), '');
 });
 
 test('a list of names says its first bad name, else that they are too many', () => {

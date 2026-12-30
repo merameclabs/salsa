@@ -30,8 +30,9 @@ use crate::picture::Rect;
 /// [`FromFrame::Exact`]; version 18 (a small change of a still screen goes as it is)
 /// [`ToFrame::Direct`] and [`FromFrame::Direct`]; version 19 (a held open's stream starts at the
 /// frame its picture stands on) [`FromFrame::Whole`]; version 20 (exact parts as zstd frames,
-/// and none of what the viewer has) [`ToFrame::Exact`]'s `zstd`, `have` and `sure`.
-pub const FRAME_IPC_VERSION: u32 = 20;
+/// and none of what the viewer has) [`ToFrame::Exact`]'s `zstd`, `have` and `sure`; version 21
+/// (an act stops before a press on a page its agent never saw) [`Observation::cells`].
+pub const FRAME_IPC_VERSION: u32 = 21;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright
 /// picture.
@@ -78,6 +79,23 @@ pub fn grid(width: u16, height: u16) -> (usize, usize) {
         usize::from(width).div_ceil(usize::from(TILE)),
         usize::from(height).div_ceil(usize::from(TILE)),
     )
+}
+
+/// The side of a cell of the picture's finer grid ([`Observation::cells`]): small enough that a
+/// few of them are one line of text, without its neighbours.
+pub const CELL: u16 = 8;
+
+/// The cells of a `width` × `height` picture that `r` overlaps, row by row; none when `r`,
+/// clipped to the picture, is empty.
+pub fn cells_of(r: Rect, width: u16, height: u16) -> impl Iterator<Item = usize> {
+    let side = usize::from(CELL);
+    let cols = usize::from(width).div_ceil(side);
+    let span = |from: u16, to: u32, size: u16| {
+        let (from, to) = (usize::from(from), (to as usize).min(usize::from(size)));
+        from / side..if from < to { to.div_ceil(side) } else { 0 }
+    };
+    let (tx, ty) = (span(r.x, r.right(), width), span(r.y, r.bottom(), height));
+    ty.flat_map(move |ty| tx.clone().map(move |tx| ty * cols + tx))
 }
 
 /// How long a Progressive tile whose newest pass isn't final counts as refining,
@@ -525,7 +543,7 @@ impl std::fmt::Debug for Image {
 /// Why an observation has no image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Omitted {
-    /// The newest frame composed is the request's `unless_frame`.
+    /// The picture hasn't changed since the request's `unless_frame`, which the answer's `frame` is.
     Unchanged,
     /// The image is over the request's `max_bytes` as a PNG and as a JPEG.
     MaxBytes,
@@ -545,7 +563,8 @@ impl Omitted {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Observation {
     pub id: u64,
-    /// The newest `FrameEnd.frame` composed (0 before any).
+    /// The newest `FrameEnd.frame` that changed the picture (0 before any), or the request's
+    /// `unless_frame` when nothing has since.
     pub frame: u64,
     /// The picture's size (0 × 0 before there is one).
     pub width: u16,
@@ -559,6 +578,10 @@ pub struct Observation {
     /// The picture's tile hashes at `frame`, row-major: empty without a picture, and
     /// between a `Layout` that resized it and its `FrameEnd` (their grid is still the old size's).
     pub tiles: Vec<u64>,
+    /// How the picture's [`CELL`] × [`CELL`] squares look, row-major, all of them whatever the
+    /// region: the mean luma of the left half in the high byte, of the right half in the low one.
+    /// Empty when `tiles` is.
+    pub cells: Vec<u16>,
     /// Where the image has what the request's `inks` drew painted over: the boxes of each where
     /// it was found, in picture pixels, each once. Empty when nothing was painted (no image was
     /// made, [`Omitted::Unchanged`]). At most [`MAX_INKS_PAINTED`].
@@ -581,6 +604,7 @@ impl std::fmt::Debug for Observation {
             .field("image", &self.image)
             .field("omitted", &self.omitted)
             .field("tiles", &self.tiles.len())
+            .field("cells", &self.cells.len())
             .field("inks", &self.inks)
             .finish()
     }

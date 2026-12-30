@@ -196,6 +196,9 @@ struct Holder {
     viewer: String,
     by: String,
     job: Option<String>,
+    /// An embed view's: the embedder's user, for whom `by` took it over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
 }
 
 /// Since the lease left the agent.
@@ -779,10 +782,15 @@ impl Lease {
         if watcher.live {
             return Err(ApiError::new(
                 Code::PreconditionFailed,
-                format!("viewer {viewer} is a live view: take over from Salsa's page"),
+                format!(
+                    "viewer {viewer} is a live view: take over from Salsa's page, or, for a \
+                     view in an embedder's own page, ask for its ticket with \"control\": true \
+                     (embed_ticket)"
+                ),
             ));
         }
         let job = watcher.job;
+        let user = watcher.embed.map(|user| user.to_string());
         self.touch();
         let view = self
             .apply(
@@ -792,6 +800,7 @@ impl Lease {
                     viewer: viewer.to_owned(),
                     by: by.to_owned(),
                     job,
+                    user,
                 }),
             )
             .await;
@@ -855,6 +864,7 @@ impl Lease {
                     viewer: viewer.to_owned(),
                     by: by.clone(),
                     job: None,
+                    user: None,
                 }),
             )
             .await;
@@ -916,6 +926,11 @@ impl Lease {
             }
             ends.push((job.clone(), end));
         }
+        // The embedder's user a take-over is for.
+        let user = match op {
+            Op::TakeOver => holder.as_ref().and_then(|h| h.user.clone()),
+            _ => None,
+        };
         let (view, refusal, leaving_agent, job, holder_left) = {
             let mut inner = self.inner();
             let leaving_agent = inner.state == LeaseState::Agent;
@@ -1053,6 +1068,7 @@ impl Lease {
                 state: view.state.as_str(),
                 epoch: view.epoch,
                 job: job.clone(),
+                user,
             },
         );
         let mark = json!({

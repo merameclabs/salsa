@@ -15,7 +15,8 @@
 // - **The steps are a conversation** (a list that is a log, so a screen reader hears each): the
 //   task and the person's messages on the person's side, the agent's words as its messages, its
 //   actions as compact rows with an icon for their kind, each opening to its whole words and the
-//   raw action, what came of them under them (an error as Salsa's sentence for its code, then the
+//   raw action, what came of them under them (of an action that only looked, two lines until its
+//   row is opened, so that what may have changed something stands out; an error as Salsa's sentence for its code, then the
 //   server's words; a refusal someone decided on in a quiet tone; a decline once, as the
 //   decision's step), and its request for a person as a message that
 //   stands out. The steps' list takes the keyboard as one stop: Enter moves from it to the newest
@@ -57,6 +58,8 @@
 //   they say, and the words go into the box for them to read, edit and send (@salsa/client's
 //   `microphone`). Why no words came is said on the box.
 // - **Watch:** with `link`, a link to where the host shows the run's session, while there is one.
+// - **When each was:** with `moment`, a step's time, a link to where the host shows that moment (its
+//   session's recording).
 // - **Its size:** the element is a column as tall as the host makes it; the task form scrolls in
 //   its own box where that is too short for it, and its steps scroll in their
 //   own list, which follows the newest step unless the person scrolled back, is at its end when a
@@ -71,14 +74,14 @@
 // - **The slots:** `actions` goes after the head's controls, and `details` between the head and
 //   the steps: a host's own controls and words for the run.
 
-import { type Microphone, type MicrophoneWords, microphone } from '@salsa/client';
+import { type Microphone, type MicrophoneWords, microphone, shown } from '@salsa/client';
 
 // The words first: the bundler writes modules in the order they are imported, and in
 // salsa-elements.js the agent's words then follow the confirmations', which are much like them
 // (0.03 kB gzipped).
 import { FAILURES } from './agent-words.ts';
 import { markdown } from './markdown.ts';
-import { type ActionKind, type AgentEvent, type AgentRun, type AgentSkill, type AgentStep, type AgentWatch, RUN_ENDED, agentSteps, asksOf, goesOn, heldOf, leaseOf, ofTarget, pillOf, sessionOf, skillsOn, toneOf, watchIn } from './agent-model.ts';
+import { type ActionKind, type AgentEvent, type AgentRun, type AgentSkill, type AgentStep, type AgentWatch, RUN_ENDED, agentSteps, asksOf, endOf, goesOn, heldOf, leaseOf, ofTarget, pillOf, sessionOf, skillsOn, toneOf, watchIn } from './agent-model.ts';
 import * as icons from './icons.ts';
 import { arrange, busy, callable, draw, failureText, h, isBusy, uiRoot } from './ui.ts';
 
@@ -92,6 +95,12 @@ export interface AgentEvents {
   readonly events: readonly AgentEvent[];
   /** The `after` of the next read. */
   readonly after: number;
+}
+
+/** A step's time, as its link says it, and the link: where the host shows that moment. */
+export interface AgentMoment {
+  readonly time: string;
+  readonly href: string;
 }
 
 export interface AgentProvider {
@@ -119,6 +128,9 @@ export interface AgentSource {
   stop(run: string): Promise<unknown>;
   /** Decides its held action (`run_decide`). */
   decide(run: string, approval: string, decision: 'confirm' | 'decline'): Promise<unknown>;
+  /** All that a held action does, in words (`run_confirmation`'s `text`), asked for when its event is
+   * `cut`: with it the card shows the whole and has Confirm. */
+  confirmation?(run: string, approval: string): Promise<string>;
   /** Sends the person's words to the run (`run_message`): with it, the panel has its message box. */
   message?(run: string, text: string): Promise<unknown>;
   /** Wakes a sleeping run (`run_wake`): with it, the panel has Wake. */
@@ -180,6 +192,8 @@ export interface AgentMessages {
   /** What a held action will do, in plain words: the action's words, and its target (`''` when
    * the words say it). */
   readonly heldWhat: (what: string, target: string) => string;
+  /** Said in place of Confirm when the card doesn't have all of a held action. */
+  readonly heldCut: string;
   /** What opens the held call as the policy saw it. */
   readonly details: string;
   /** The run's state, in words: `run` has a sleeping run's `wait`. */
@@ -195,6 +209,8 @@ export interface AgentMessages {
   readonly wake: string;
   /** The link to where the host shows the run's session. */
   readonly watch: string;
+  /** A step's time's name, for its link (`moment`). */
+  readonly moment: (time: string) => string;
   /** What Pause, Take over and Hand back are a group of. */
   readonly leaseLabel: string;
   readonly pause: string;
@@ -228,6 +244,7 @@ const STATES: Readonly<Record<string, string>> = {
   sleeping: 'It waits for a change: Salsa checks for it, and wakes the agent when it comes.',
   retrying: 'Its provider can’t answer just now: Salsa asks it again, and the agent goes on once it answers.',
   done: 'Done.',
+  unfinished: 'It ended, but its last change failed.',
   failed: 'It failed.',
   stopped: 'Stopped.',
   budget: 'It used its token budget.',
@@ -245,6 +262,7 @@ const PILLS: Readonly<Record<string, string>> = {
   sleeping: 'Sleeping',
   retrying: 'Retrying',
   done: 'Done',
+  unfinished: 'Unfinished',
   failed: 'Failed',
   stopped: 'Stopped',
   budget: 'Out of tokens',
@@ -262,6 +280,10 @@ const STEPS: Readonly<Record<string, string>> = {
   confirmation: 'Confirm?',
   confirmed: 'You confirmed it.',
   declined: 'You declined it.',
+  'confirmed-other': 'An approver confirmed it.',
+  'declined-other': 'An approver declined it.',
+  'confirmed-by': 'Confirmed by:',
+  'declined-by': 'Declined by:',
   expired: 'Nobody answered in time: the confirmation expired.',
   ended: 'Ended:',
   lease: 'Control:',
@@ -270,6 +292,7 @@ const STEPS: Readonly<Record<string, string>> = {
   sleeping: 'It waits for:',
   woke: 'Woke:',
   resumed: 'Salsa restarted, and the run went on from where it was.',
+  'resumed-held': 'Salsa restarted. The action you were asked to confirm didn’t run, and its confirmation is gone: the agent asks you again if it still needs it.',
   retrying: 'Waiting for the provider:',
   skill: 'It uses your skill:',
 };
@@ -312,16 +335,18 @@ export const AGENT_MESSAGES: AgentMessages = typeof __SALSA_ELEMENTS_WORDS__ ===
   approver: 'An approver other than you confirms it.',
   decline: 'Decline',
   heldWhat: (what, target) => (target === '' ? what : `${what} on ${target}`),
+  heldCut: 'Not all shown: it can’t be confirmed here.',
   details: 'Details',
   state: (state, run) =>
     state === 'sleeping' && run.wait != null
       ? `It waits for ${run.wait.what}, until ${new Date(run.wait.until).toLocaleString()}. Salsa checks for it and wakes the agent when it comes.`
-      : (STATES[state] ?? state),
+      : (STATES[endOf(run)] ?? state),
   step: (kind) => STEPS[kind] ?? `${kind}:`,
   failure: (code) => FAILURES[code] ?? (code === '' ? 'It didn’t work.' : `It didn’t work (${code}).`),
   trouble: (message, seconds) => `Not following the run: ${message} Trying again in ${seconds} s.`,
   wake: 'Wake',
   watch: 'Watch its screen',
+  moment: (time) => `See ${time} in the recording`,
   leaseLabel: 'Who acts on its session',
   pause: 'Pause',
   takeOver: 'Take over',
@@ -376,6 +401,9 @@ interface SkillInput {
 /** How near its end (in CSS pixels) the steps' list counts as following the newest step. */
 const FOLLOW_WITHIN = 32;
 
+/** Where a field's refusal is said, by the field's id. */
+const refusal = (id: string, of = id) => h('span', { className: 'field-error', id: `${id}-error`, testid: `salsa-agent-${of}-error` });
+
 /**
  * `<salsa-agent>`: an agent on `target`, through `source`. Attributes: `target`, and `run` (the run
  * followed: set it to follow a run already going). Properties: `source`, `messages`, `link` and
@@ -399,6 +427,7 @@ export class SalsaAgentElement extends HTMLElement {
   #messages: AgentMessages = AGENT_MESSAGES;
   #link: ((watch: AgentWatch) => string) | null = null;
   #takeOver: ((watch: AgentWatch) => void) | null = null;
+  #moment: ((event: AgentEvent) => AgentMoment | null) | null = null;
   #providers: readonly AgentProvider[] | null = null;
   #providersAsk = 0;
   /** Whether the person may speak (`provider_list`'s `speech`), and the boxes' microphones. */
@@ -441,6 +470,8 @@ export class SalsaAgentElement extends HTMLElement {
   /** The held action's card, and the confirmation it is of. */
   #card: HTMLElement | null = null;
   #carded = '';
+  /** The confirmation whose whole was asked for (its event is `cut`), and the whole once it came. */
+  #whole: readonly [approval: string, text: string] = ['', ''];
   readonly #head: HTMLDivElement;
   readonly #heading: HTMLHeadingElement;
   readonly #pill: HTMLSpanElement;
@@ -528,7 +559,7 @@ textarea, select, input { width: 100%; max-width: 100%; }
   border-radius: var(--_r); padding: var(--_s2) var(--_s3); }
 ol { display: flex; flex-direction: column; gap: var(--_s2); margin: 0; padding: 0; list-style: none; font-size: var(--_f1); }
 li { overflow-wrap: anywhere; }
-.text, .words { white-space: pre-wrap; }
+.text, .words, .held-what, .held pre { white-space: pre-wrap; }
 .md { white-space: normal; }
 .md p { margin: 0; white-space: pre-wrap; }
 .md > * + * { margin-top: var(--_s1); }
@@ -557,21 +588,25 @@ summary:hover { background: var(--_sunken); }
 .act svg, .act summary::after { color: var(--_muted); }
 .act .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act [open] .text { white-space: pre-wrap; }
+.moment { float: inline-start; margin-inline-end: var(--_s2); color: var(--_muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; line-height: 1.75; white-space: nowrap; flex: none; }
+:has(> .moment) { text-align: start; }
 .act pre, .res { color: var(--_muted); font-size: 0.8125rem; }
 .act pre { margin: var(--_s1) 0 0 1.625rem; }
 .res { display: flex; gap: var(--_s2); margin-top: calc(0px - var(--_s1)); }
 .res svg { margin-top: 0.15em; }
 .res .text { min-width: 0; }
 .res .label { flex: none; }
+.look + .res .text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.look:has([open]) + .res .text { display: block; }
 .bad { color: var(--_bad); }
 .held { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--_s2); max-height: 100%; margin-top: var(--_s2); overflow-y: auto;
   padding: var(--_s2) var(--_s3); border: 1px solid var(--_warn);
   border-radius: var(--_rl); background: var(--_warn-bg); color: var(--_text);
   font-size: var(--_f1); overflow-wrap: anywhere; }
-.held p, .held [open] { flex: 1 1 100%; }
+.held p, .held pre, .held [open] { flex: 1 1 100%; }
 .held details { margin-inline-start: auto; }
 .held-title { margin-bottom: calc(0px - var(--_s1)); color: var(--_warn); font-size: 0.8125rem; font-weight: 600; }
-.held-what { font-weight: 600; white-space: pre-wrap; }
+.held-what { font-weight: 600; }
 .held summary { width: max-content; font-size: 0.8125rem; }
 .held summary:hover { background: none; text-decoration: underline; }
 .confirm { display: flex; gap: var(--_s2); }
@@ -620,18 +655,19 @@ summary:hover { background: var(--_sunken); }
     this.#troubleLine = h('p', { role: 'status', className: 'trouble muted', ...piece('trouble') });
     this.#noProvider = h('p', { className: 'no-provider', ...piece('no-provider') });
 
-    this.#skillLabel = h('label', { htmlFor: 'skill' });
-    this.#skillHelp = h('span', { className: 'help', id: 'skill-help' });
-    this.#skillError = h('span', { className: 'field-error', id: 'skill-error', testid: 'salsa-agent-skill-error' });
-    this.#skill = h('select', { id: 'skill', ...piece('skill') });
-    this.#skill.setAttribute('aria-describedby', 'skill-help');
+    /** A field's label and its help, by its id. */
+    const label = (htmlFor: string, className = '') => h('label', { htmlFor, className });
+    const help = (of: string, className = 'help') => h('span', { className, id: `${of}-help` });
+    this.#skillLabel = label('skill');
+    this.#skillHelp = help('skill');
+    this.#skillError = refusal('skill');
+    this.#skill = h('select', { id: 'skill', ...piece('skill'), 'aria-describedby': 'skill-help' });
     this.#skill.addEventListener('change', () => this.#chooseSkill());
     this.#skillField = h('div', { className: 'field' }, this.#skillLabel, this.#skill, this.#skillHelp);
-    this.#taskLabel = h('label', { htmlFor: 'task' });
-    this.#taskHelp = h('span', { className: 'help', id: 'task-help' });
-    this.#taskError = h('span', { className: 'field-error', id: 'task-error', testid: 'salsa-agent-task-error' });
-    this.#task = h('textarea', { id: 'task', rows: 4, ...piece('task') });
-    this.#task.setAttribute('aria-describedby', 'task-help');
+    this.#taskLabel = label('task');
+    this.#taskHelp = help('task');
+    this.#taskError = refusal('task');
+    this.#task = h('textarea', { id: 'task', rows: 4, ...piece('task'), 'aria-describedby': 'task-help' });
     this.#taskField = h('div', { className: 'field' }, this.#taskLabel, this.#task, this.#taskHelp);
     /** A box's microphone: made at its first press, its words in the box, why none came on it. */
     const mic = (field: HTMLTextAreaElement, say: (why: string | null) => void, testid: string) => {
@@ -659,9 +695,9 @@ summary:hover { background: var(--_sunken); }
       },
       'salsa-agent-task-mic',
     );
-    this.#providerLabel = h('label', { htmlFor: 'provider' });
+    this.#providerLabel = label('provider');
     this.#provider = h('select', { id: 'provider', ...piece('provider') });
-    this.#providerError = h('span', { className: 'field-error', id: 'provider-error', testid: 'salsa-agent-provider-error' });
+    this.#providerError = refusal('provider');
     this.#providerField = h('div', { className: 'field' }, this.#providerLabel, this.#provider);
     this.#start = h('button', { type: 'submit', className: 'primary', ...piece('start') });
     this.#form = h('form', { className: 'task-form', part: 'form' });
@@ -675,13 +711,13 @@ summary:hover { background: var(--_sunken); }
     this.#used = h('i');
     this.#meter = h('div', { className: 'meter', role: 'meter', ...piece('tokens'), 'aria-valuemin': '0' }, this.#used);
     this.#details = h('slot', { name: 'details' });
-    this.#stepsHelp = h('span', { className: 'unseen', id: 'steps-help' });
+    this.#stepsHelp = help('steps', 'unseen');
     this.#steps = h('ol', { ...piece('steps') });
-    this.#messageLabel = h('label', { className: 'unseen', htmlFor: 'message' });
-    this.#messageHelp = h('span', { className: 'unseen', id: 'message-help' });
-    this.#messageError = h('span', { className: 'field-error', id: 'message-error', role: 'alert', testid: 'salsa-agent-message-error' });
-    this.#message = h('textarea', { id: 'message', rows: 1, ...piece('message') });
-    this.#message.setAttribute('aria-describedby', 'message-help');
+    this.#messageLabel = label('message', 'unseen');
+    this.#messageHelp = help('message', 'unseen');
+    this.#messageError = refusal('message');
+    this.#messageError.role = 'alert';
+    this.#message = h('textarea', { id: 'message', rows: 1, ...piece('message'), 'aria-describedby': 'message-help' });
     this.#message.addEventListener('input', () => {
       if (this.#messageError.textContent !== '') this.#messageRefused(null);
     });
@@ -703,7 +739,7 @@ summary:hover { background: var(--_sunken); }
     // The steps are one stop for Tab, so that Confirm is the next one however many actions there
     // are: Enter on them goes to the newest action, the arrows between actions, Escape back.
     this.#log.addEventListener('keydown', (e) => {
-      const rows = Array.from(this.#steps.querySelectorAll('summary'));
+      const rows = Array.from(this.#steps.querySelectorAll<HTMLElement>('summary, .moment'));
       const at = rows.indexOf(root.activeElement as HTMLElement);
       if (at < 0 && (e.key !== 'Enter' || e.target !== this.#log)) return;
       const to = at < 0 ? rows.at(-1) : e.key === 'ArrowUp' ? rows[at - 1] : e.key === 'ArrowDown' ? rows[at + 1] : e.key === 'Escape' ? this.#log : null;
@@ -827,6 +863,18 @@ summary:hover { background: var(--_sunken); }
     this.#render();
   }
 
+  /** When a step was, and where the host shows it (`(event) => {time, href}`, or null for a step it
+   * has no place for): with it, each step starts with that time, a link there. Set it before the
+   * run. Null (the default): no times. */
+  get moment(): ((event: AgentEvent) => AgentMoment | null) | null {
+    return this.#moment;
+  }
+
+  set moment(value: ((event: AgentEvent) => AgentMoment | null) | null) {
+    callable(value, 'moment');
+    this.#moment = value;
+  }
+
   /** Reads the providers again (an admin may have set one up). The one chosen stays chosen while
    * it is still there. */
   refreshProviders(): void {
@@ -948,7 +996,7 @@ summary:hover { background: var(--_sunken); }
       if (kept !== undefined) return kept;
       const id = `input-${++this.#made}`;
       const input = h('input', { id, type: 'text', part: 'input', testid: `salsa-agent-input-${name}`, 'aria-required': 'true' });
-      const error = h('span', { className: 'field-error', id: `${id}-error`, testid: `salsa-agent-input-${name}-error` });
+      const error = refusal(id, `input-${name}`);
       return { name, input, error, field: h('div', { className: 'field' }, h('label', { htmlFor: id }, name), input) };
     });
   }
@@ -1532,6 +1580,25 @@ summary:hover { background: var(--_sunken); }
         this.#carded = '';
       } else if (this.#carded !== holds.approval) {
         const approval = holds.approval;
+        if (holds.cut && !holds.approver && this.#whole[0] !== approval && source?.confirmation) {
+          this.#whole = [approval, ''];
+          source
+            .confirmation(run.id, approval)
+            .then((text) => {
+              this.#whole = [approval, text];
+              this.#carded = '';
+              this.#render();
+            })
+            .catch(() => {
+              // The card stays without Confirm, and a draw asks again no sooner than in 5 s.
+              setTimeout(() => {
+                if (this.#whole[0] === approval) [this.#whole, this.#carded] = [['', ''], ''];
+                if (this.isConnected) this.#render();
+              }, 5000);
+            });
+        }
+        const whole = this.#whole[0] === approval ? this.#whole[1] : '';
+        const more = whole || holds.more;
         const button = (decision: 'confirm' | 'decline') => {
           const b = h('button', { type: 'button', className: decision === 'confirm' ? 'primary' : '', part: decision, testid: `salsa-agent-${decision}` }, m[decision]);
           b.addEventListener('click', () => this.#decide(approval, decision, b));
@@ -1541,10 +1608,12 @@ summary:hover { background: var(--_sunken); }
           'section',
           { className: 'held', role: 'group', ...piece('held'), 'aria-labelledby': 'held-title' },
           h('p', { className: 'held-title', id: 'held-title' }, m.step('confirmation')),
-          h('p', { className: 'held-what', testid: 'salsa-agent-held-what' }, m.heldWhat(holds.what, holds.on)),
+          h('p', { className: 'held-what', testid: 'salsa-agent-held-what' }, shown(m.heldWhat(holds.what, holds.on))),
+          // All of it is above Confirm; what isn't shown whole has no Confirm here.
+          more && h('pre', {}, shown(more)),
           // Confirm is the first stop after the steps; the details are beside it, and open under it.
-          holds.approver ? h('p', { testid: 'salsa-agent-held-approver' }, m.approver) : h('div', { className: 'confirm' }, button('confirm'), button('decline')),
-          h('details', {}, h('summary', {}, m.details), h('pre', { testid: 'salsa-agent-held-raw' }, holds.raw)),
+          holds.approver ? h('p', { testid: 'salsa-agent-held-approver' }, m.approver) : h('div', { className: 'confirm' }, holds.cut && !whole ? m.heldCut : button('confirm'), button('decline')),
+          h('details', {}, h('summary', {}, m.details), h('pre', { testid: 'salsa-agent-held-raw' }, shown(holds.raw))),
         );
         this.#carded = approval;
         // A confirmation is shown as it comes, wherever the person had scrolled to.
@@ -1615,7 +1684,7 @@ summary:hover { background: var(--_sunken); }
     const m = this.#messages;
     // A result that failed, or that someone's decision kept from running (`refused`, quiet).
     const failed = s.as === 'result' && (s.label === 'failed' || s.label === 'refused');
-    const side = s.as === 'person' ? 'bubble me' : s.as === 'agent' ? 'bubble' : s.as === 'request' ? 'bubble ask' : s.as === 'action' ? 'act' : s.as === 'result' ? `res${s.label === 'failed' ? ' bad' : ''}` : 'note';
+    const side = s.as === 'person' ? 'bubble me' : s.as === 'agent' ? 'bubble' : s.as === 'request' ? 'bubble ask' : s.as === 'action' ? `act${s.looks ? ' look' : ''}` : s.as === 'result' ? `res${s.label === 'failed' ? ' bad' : ''}` : 'note';
     const li = h('li', { className: side, part: `step step-${s.kind}`, testid: `salsa-agent-step-${s.kind}` });
     const seen = s.as === 'note' || failed;
     const label = h('span', { className: seen ? 'label' : 'label unseen' }, m.step(s.label));
@@ -1630,6 +1699,11 @@ summary:hover { background: var(--_sunken); }
     } else if (text !== '') {
       // The model's words, and a run's end (its summary, in the model's words), are its Markdown.
       words.push(' ', s.as === 'agent' || s.kind === 'ended' ? markdown(text, 'text') : h('span', { className: 'text' }, text));
+    }
+    const event = this.#events.find((e) => e.seq === s.seq);
+    const moment = event === undefined || s.kind === 'skill' ? null : (this.#moment?.(event) ?? null);
+    if (moment !== null) {
+      li.append(h('a', { className: 'moment', href: moment.href, tabIndex: -1, title: m.moment(moment.time), testid: 'salsa-agent-moment' }, moment.time), ' ');
     }
     if (s.action !== null) {
       // Its details are the raw action, which is in the tree once it is opened: a step's words are

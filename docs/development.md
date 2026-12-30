@@ -20,6 +20,13 @@ nix develop       # or enter it by hand
 - Web dependencies are installed only with `npm ci --ignore-scripts`, which the recipes do
   (`just web-install`). Never run a plain `npm install`.
 
+**What a first build takes: about 30 GB of disk.** The dev shell is 10 GB of it, unpacked. Nix
+downloads most of the shell (2.3 GB from its public cache, and the Rust toolchain) and compiles two
+programs with this repository's patches, FreeRDP and Kerberos; how long that takes wasn't timed. With
+the shell there, on a 7-core aarch64 machine with 24 GB of memory that was doing other work too, the
+first `just dev` served after 6 minutes and the next one after 9 seconds. After `just check` and `just
+test` the checkout held 19 GB, nearly all of it `target/`, and `~/.cargo` and `~/.cache` 1.4 GB.
+
 ## Building and running
 
 `just` lists every recipe, and each recipe's comment in the `justfile` says what it starts and
@@ -40,7 +47,7 @@ uses.
 | `just demo-local` | Salsa with this machine as its targets (`self-ssh`, `self-vnc`, `self-rdp`), at <https://127.0.0.1:8447>: [the agents' guide](guides/agents.md) |
 | `just bundle`, `just image` | The quick start's tarball and the container image, from the release binary |
 | `just client-windows`, `just client-downloads DIR` | The Salsa client's builds |
-| `just packages` | `@salsa/client`, `@salsa/elements`, `@salsa/api` and `@salsa/sdk` as tarballs, in `target/packages/` |
+| `just packages` | `@salsa/client`, `@salsa/elements`, `@salsa/api` and `@salsa/sdk` as npm tarballs and the Python SDK as a wheel, in `target/packages/`: what a release has |
 | `just sdk-gen` | Regenerates the REST clients (Python and TypeScript) from `api/openapi.json` |
 | `just notices` | Writes `THIRD-PARTY-NOTICES` again from the lockfiles (`tools/notices/generate.py`) |
 | `just web-build`, `just fmt` | Builds the web client into `web/dist`; formats the Rust code |
@@ -79,7 +86,7 @@ just e2e app-live.spec.ts  # extra arguments go to Playwright: one spec file, -g
 just sdk-test              # the Python SDK: the generated client is current, ruff, mypy, pytest
 just gate                  # the gate: every check the change affects
 just gate --plan           # what that would run, without running it
-just gate --only NAME      # one check by its name, such as 12.tickets.handshake
+just gate --only NAME      # one check by its name, such as 12.tickets.handshake (e2e.changed: with --base REF)
 just gate --all            # every check, the deep ones too
 just gate --list           # every check and its areas
 ```
@@ -101,6 +108,9 @@ affects, which checks are quick and which are deep, and where a run's logs are.
 Other things worth knowing:
 
 - A Rust test that runs for 180 s is ended and fails as `TIMEOUT` (`.config/nextest.toml`).
+- `just test` and `just gate` keep the tests' temporary files in RAM (`/dev/shm`): on a disk that
+  something else keeps busy, a test waits for its writes until a time limit ends it. `just test`
+  uses the ordinary temporary directory when less than 2,000 MB are free, and its first line says which.
 - `just e2e` keeps each run (its output, the servers' logs, a failed test's trace) in
   `web/e2e-runs/`.
 - `just walk` runs the browser walk (sign in, a terminal, an agent run…) in Chromium
@@ -120,7 +130,7 @@ Other things worth knowing:
 
 | Path | What is there |
 |---|---|
-| `crates/` | The Rust workspace. `salsa` is the binary; `salsa-edge` the HTTPS, WSS and WebTransport front door; `salsa-control` the store, inventory, users and sign-in; `salsa-adapter` the per-session process; `salsa-keys` the keys process; `salsa-supervisor`, `salsa-ipc` and `salsa-sandbox` the process tree, its messages and its sandboxes; `salsa-proto` the wire protocol ([its README](../crates/salsa-proto/README.md) is the protocol reference); `salsa-term`, `salsa-frame`, `salsa-encode`, `salsa-codecs`, `salsa-h264` and `salsa-broker` terminals and media; `salsa-rec` recordings; `salsa-web` the web client built into the binary; `salsa-notices` the licence and third-party notices built into the programs (`salsa licences`, `/licences/`); `salsa-client` the downloadable client; `salsa-dev` and `salsa-devkit` developer probes, benches and test environments; `salsa-fuzz` the fuzz targets |
+| `crates/` | The Rust workspace. `salsa` is the binary; `salsa-edge` the HTTPS, WSS and WebTransport front door, built on `salsa-config` (the `--config` file and the rules its tables hold), `salsa-ledger` (what a node keeps and sends away: the store's connections, the keys process's client, the audit log, recordings' anchors and upload, the SIEM, its certificate) and `salsa-session` (one session below its hub: its processes, certificates and recording); `salsa-dialer` the process that opens connections to targets; `salsa-control` the store, inventory, users and sign-in; `salsa-adapter` the per-session process; `salsa-keys` the keys process; `salsa-supervisor`, `salsa-ipc` and `salsa-sandbox` the process tree, its messages and its sandboxes; `salsa-proto` the wire protocol ([its README](../crates/salsa-proto/README.md) is the protocol reference); `salsa-term`, `salsa-frame`, `salsa-encode`, `salsa-codecs`, `salsa-h264` and `salsa-broker` terminals and media; `salsa-rec` recordings; `salsa-web` the web client built into the binary; `salsa-notices` the licence and third-party notices built into the programs (`salsa licences`, `/licences/`); `salsa-client` the downloadable client; `salsa-dev` and `salsa-devkit` developer probes, benches and test environments; `salsa-fuzz` the fuzz targets |
 | `web/` | The TypeScript side: `app/` (the web application), `packages/` (`@salsa/client`, `@salsa/elements`, `@salsa/api`, `@salsa/sdk`), `examples/` (the embed kit's example hosts), `tests/e2e/` (the Playwright suite) |
 | `sdk/python/` | The Python SDK |
 | `api/` | The contracts: `openapi.json` and the MCP tools' schemas. The REST clients are generated from them (`just sdk-gen`) |

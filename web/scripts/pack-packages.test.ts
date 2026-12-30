@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import { reachedDeclarations } from './declarations.mjs';
-import { BUNDLED, PACKAGES, RUST_STD, bundledWork, crateWorks, licenceText, manifest, notices, stdWorks } from './pack-packages.mjs';
+import { BUNDLED, PACKAGES, RUST_STD, bundledWork, crateWorks, licenceText, manifest, notices, stamped, stdWorks } from './pack-packages.mjs';
 
 const packages = path.resolve(import.meta.dirname, '..', 'packages');
 const workspace = (which: string) => JSON.parse(readFileSync(path.join(packages, which, 'package.json'), 'utf8'));
@@ -19,6 +19,12 @@ const versions = {
   '@salsa/sdk': workspace('sdk').version,
 };
 const bundledOf = (which: 'client' | 'elements' | 'api' | 'sdk') => BUNDLED[which].flatMap((entry: { package?: string }) => (entry.package === undefined ? [] : [entry.package]));
+
+test('a release\'s SDK says the release\'s version, in the one place its module says it', () => {
+  assert.equal(stamped('a("0.2.0")', '0.2.0', '0.2.0-dev.25'), 'a("0.2.0-dev.25")');
+  assert.throws(() => stamped('a("0.1.0")', '0.2.0', '0.3.0'), /0 times/);
+  assert.throws(() => stamped('a("0.2.0", "0.2.0")', '0.2.0', '0.3.0'), /2 times/);
+});
 
 test('a published manifest: no dependency a host would have to fetch, nothing of the workspace, no internal entry', () => {
   const client = manifest('client', workspace('client'), versions, bundledOf('client'));

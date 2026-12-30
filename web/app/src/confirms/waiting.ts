@@ -141,7 +141,6 @@ let inFlight: AbortController | null = null;
 /** The version of what was read last, and the lists it is of. */
 let version: string | null = null;
 let lists: Lists | null = null;
-let onSignedOut: () => void = () => {};
 
 /** Those waiting for the end of the next read (`readNow`). */
 let settled: ((w: Waiting) => void)[] = [];
@@ -192,9 +191,9 @@ function ask(after: string | null, wait = false): void {
     (e: unknown) => {
       if (!running || seq !== asked) return;
       inFlight = null;
+      // Signed out: api.ts tells the shell, which shows sign-in.
       if (signedOut(e)) {
         stop();
-        onSignedOut();
         return;
       }
       // A failed read keeps what was shown; the next one may succeed.
@@ -241,9 +240,8 @@ function visible(): void {
   if (document.visibilityState === 'visible' && inFlight === null) refresh();
 }
 
-/** Starts reading, for a signed-in person; `signedOutThen` runs when a read answers 401. */
-export function start(signedOutThen: () => void): void {
-  onSignedOut = signedOutThen;
+/** Starts reading, for a signed-in person. */
+export function start(): void {
   if (running) return;
   running = true;
   document.addEventListener('visibilitychange', visible);
@@ -314,21 +312,8 @@ export function agentOf(session: AgentSession, runs: readonly Run[]): string {
  * token's, its agent by name ("Paused nightly on dev-ssh"). A task is no agent's name: put where
  * one goes, the sentence read wrongly. */
 export function sessionSays(what: 'paused' | 'handed-back' | 'pause' | 'hand-back' | 'watch', session: AgentSession, runs: readonly Run[]): string {
-  const target = session.target;
-  const task = runOfSession(runs, session.handle)?.task;
-  if (task === undefined) {
-    const agent = session.agent_name;
-    if (what === 'paused') return t('inbox.sessions.paused', { agent, target });
-    if (what === 'handed-back') return t('inbox.sessions.handed-back', { agent, target });
-    if (what === 'pause') return t('inbox.sessions.pause.label', { agent, target });
-    if (what === 'hand-back') return t('inbox.sessions.hand-back.label', { agent, target });
-    return t('inbox.sessions.watch.label', { agent, target });
-  }
-  if (what === 'paused') return t('inbox.sessions.run-paused', { task, target });
-  if (what === 'handed-back') return t('inbox.sessions.run-handed-back', { task, target });
-  if (what === 'pause') return t('inbox.sessions.run-pause.label', { task, target });
-  if (what === 'hand-back') return t('inbox.sessions.run-hand-back.label', { task, target });
-  return t('inbox.sessions.run-watch.label', { task, target });
+  const run = runOfSession(runs, session.handle);
+  return t(`inbox.sessions.says.${what}`, { who: run === null ? session.agent_name : t('confirm.run', { task: run.task }), target: session.target });
 }
 
 /** Calls `listener` at each read; returns its removal. */

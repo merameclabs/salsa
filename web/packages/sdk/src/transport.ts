@@ -6,7 +6,9 @@
 //   it. Each token request reads the agent file and its key again, since a restarted
 //   `salsa serve --dev` writes a new key.
 // - **A 401:** with `invalid_token`, a new token and the request sent once more with a new proof;
-//   any other 401, or a second one, is answered as it is (REST's `ApiError`, MCP's `SalsaError`).
+//   any other 401, or a second one, is the answer.
+// - **REST's refusals:** `fetch` rejects with the server's error as a `SalsaError`, so that REST, MCP
+//   and the network all fail with one class.
 // - **TLS:** the agent file's `ca_file` as the only trust anchors, else the system's.
 // - **`httpSeconds`:** the wall time spent inside HTTP requests to the server, token requests
 //   included (overlapping requests each count).
@@ -31,6 +33,26 @@ export interface TransportOptions {
   readonly timeoutMs: number;
   /** What sends each request (the HTTPS one that trusts the agent file's `ca_file` by default). */
   readonly fetch: typeof fetch;
+}
+
+/** A REST refusal: problem details, or the agent API's envelope, whose members are `data`. */
+async function restError(response: Response): Promise<SalsaError> {
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Not JSON: a proxy's page, say.
+  }
+  const { status } = response;
+  const after = Number(response.headers.get('retry-after') ?? NaN);
+  const retryAfter = Number.isFinite(after) && after >= 0 ? after : null;
+  const error = isObject(body) && isObject(body.error) ? body.error : body;
+  if (!isObject(error) || typeof error.code !== 'string') {
+    return new SalsaError('http_error', `HTTP ${status}: ${oneLine(text, 200)}`, { status, retryAfter });
+  }
+  const detail = String(error.detail ?? error.message ?? error.code);
+  return new SalsaError(error.code, detail, { status, retryable: error.retryable === true, retryAfter, data: error });
 }
 
 /** HTTPS to the server, with tokens and proofs. */
@@ -167,12 +189,14 @@ export class Transport {
     }
   }
 
-  /** The `fetch` @salsa/api makes its calls with: `request`, and `lastResumed` from each answer. */
+  /** The `fetch` @salsa/api makes its calls with: `request`, and `lastResumed` from each answer. A
+   * refusal rejects with its `SalsaError`, which @salsa/api passes on unchanged. */
   readonly fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = input instanceof Request ? input.url : String(input);
     this.lastResumed = false;
     const response = await this.request(url, init);
-    this.lastResumed = response.ok && response.headers.get('salsa-resumed') === 'true';
+    if (!response.ok) throw await restError(response);
+    this.lastResumed = response.headers.get('salsa-resumed') === 'true';
     return response;
   }) as typeof fetch;
 }

@@ -53,6 +53,15 @@ fn a_slack_request_is_checked_by_its_signature() {
     assert!(slack::verify(b"secret", Some("1000"), None, body, 1000).is_err());
 }
 
+/// What a held confirmation's message offers.
+fn holding(approval: &str, what: &str) -> Offer {
+    Offer {
+        decides: Some(approval.into()),
+        held: Some(what.into()),
+        ..Offer::default()
+    }
+}
+
 /// An Ed25519 key pair, as a Discord application's.
 fn key_pair() -> ring::signature::Ed25519KeyPair {
     let rng = ring::rand::SystemRandom::new();
@@ -116,7 +125,7 @@ fn untrusted_words_are_text_in_each_chat() {
     let m = discord::note_message(
         &note,
         "https://salsa.example",
-        Some(("ap-1", "rm -rf ``` /")),
+        &holding("ap-1", "rm -rf ``` /"),
     );
     assert_eq!(m["allowed_mentions"], json!({"parse": []}));
     let buttons = &m["components"][0]["components"];
@@ -146,7 +155,7 @@ fn untrusted_words_are_text_in_each_chat() {
     let blocks = slack::note_blocks(
         &note,
         "https://salsa.example",
-        Some(("ap-1", "<!channel> *x*")),
+        &holding("ap-1", "<!channel> *x*"),
     );
     assert_eq!(blocks[1]["text"]["type"], "plain_text");
     assert_eq!(
@@ -269,12 +278,14 @@ async fn with_bots(dir: &std::path::Path, key: [u8; 32]) -> (AppState, Sent) {
     config.targets.slack = Some(Slack {
         bot_token: secret("xoxb-1"),
         signing_secret: secret("signing"),
+        agent_words: true,
         api: api.clone(),
     });
     config.targets.discord = Some(Discord {
         application_id: "42".into(),
         public_key: key,
         bot_token: secret("bot-1"),
+        agent_words: true,
         api,
     });
     state.config = Arc::new(config);
@@ -667,6 +678,303 @@ async fn discord_links_tells_and_confirms() {
     );
     let refused = call(signed(&key_pair(), &now, ping)).await;
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// Links `dev` to the account `user` of `chat`.
+async fn link_dev(state: &AppState, chat: Chat, user: &str) {
+    let link = ChatLink {
+        principal: "dev".into(),
+        chat: chat.as_str().into(),
+        user_id: user.into(),
+        workspace: String::new(),
+        name: "Dev Person".into(),
+        channel: format!("DM-{user}"),
+        linked_at: 1,
+    };
+    assert_eq!(put_link(state, chat, link).await, LINKED);
+}
+
+/// A run of `owner`'s that asked `question` and waits for the reply, and that news.
+fn asked(state: &AppState, owner: &str, question: &str) -> (Arc<crate::runs::Run>, Note, Value) {
+    let run = state.runs.asking_for_test(owner, question);
+    let event = json!({"kind": "asking", "text": "", "detail": {}});
+    let note = crate::notify::note(Kind::Reply, &run.id, &run.spec.task, "dev-ssh", &event);
+    (run, note, event)
+}
+
+/// The messages of its person's `run` has.
+async fn heard(run: &crate::runs::Run) -> Vec<String> {
+    let (events, _) = run.events_after(None, Duration::ZERO).await;
+    events
+        .iter()
+        .filter(|e| e["kind"] == "message")
+        .filter_map(|e| e["text"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// A run's question reaches its person's Slack with its words, a field for the reply and Stop run;
+/// what they write to the bot is the reply while one run alone waits.
+#[tokio::test]
+async fn slack_replies_to_a_run_and_stops_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, mut sent) = with_bots(dir.path(), [0; 32]).await;
+    link_dev(&state, Chat::Slack, "U1").await;
+    let (run, note, event) = asked(&state, "dev", "Which *one*?");
+    notify(&state, "dev", Kind::Reply, &note, &event).await;
+    let (_, _, body) = sent.recv().await.unwrap();
+    let blocks = &body["blocks"];
+    assert_eq!(
+        blocks[2]["elements"][0]["elements"][0]["text"],
+        "Which *one*?"
+    );
+    assert_eq!(blocks[3]["type"], "input");
+    let titles: Vec<&str> = blocks[4]["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["text"]["text"].as_str())
+        .collect();
+    assert_eq!(titles, ["Send reply", "Open in Salsa", "Stop run"]);
+
+    // The field's reply: a stranger's isn't sent, nor an empty one, nor one to another's run.
+    let shown = blocks[4]["elements"][0]["value"].as_str().unwrap();
+    let send = |user: &str, id: &str, text: &str| {
+        let state = state.clone();
+        let mut pressed = slack_pressed(user, slack::REPLY, id);
+        pressed["state"]["values"][slack::REPLY][slack::REPLY_TEXT]["value"] = json!(text);
+        async move { slack::answer(&state, &pressed).await.unwrap().1 }
+    };
+    assert!(send("U9", shown, "x").await.contains("isn't linked"));
+    assert!(send("U1", shown, " ").await.contains("Write your reply"));
+    let theirs = asked(&state, "u-else", "And you?").0;
+    assert!(send("U1", &theirs.id, "x").await.contains("can't reach it"));
+    assert!(heard(&run).await.is_empty() && heard(&theirs).await.is_empty());
+    let said = send("U1", shown, "The blue one").await;
+    assert!(said.starts_with("Sent to the agent of"), "{said}");
+    assert_eq!(heard(&run).await, ["The blue one"]);
+
+    // The message answers its own question alone: not while the run works on, nor the next one it
+    // asks, nor from a message that names no question.
+    let late = send("U1", shown, "The red one").await;
+    assert!(late.contains("answered already"), "{late}");
+    run.asks_for_test("Delete it?");
+    for old in [shown, run.id.as_str()] {
+        let late = send("U1", old, "Yes").await;
+        assert!(late.contains("asks something else now"), "{late}");
+    }
+    assert_eq!(heard(&run).await, ["The blue one"]);
+    notify(&state, "dev", Kind::Reply, &note, &event).await;
+    let (_, _, body) = sent.recv().await.unwrap();
+    let newest = body["blocks"][4]["elements"][0]["value"].as_str().unwrap();
+    let said = send("U1", newest, "No").await;
+    assert!(said.starts_with("Sent to the agent of"), "{said}");
+    assert_eq!(heard(&run).await, ["The blue one", "No"]);
+
+    // Written to the bot: no run waits, one does, and two do.
+    let write = |text: &str| {
+        let (state, said) = (state.clone(), slack_said("U1", text));
+        async move { slack::answer(&state, &said).await.unwrap().1 }
+    };
+    assert!(write("hi").await.contains("You're linked"));
+    let second = asked(&state, "dev", "Save it?").0;
+    assert!(write("Yes, if x &lt; 3").await.starts_with("Sent to"));
+    assert_eq!(heard(&second).await, ["Yes, if x < 3"]);
+    let (a, b) = (asked(&state, "dev", "A?").0, asked(&state, "dev", "B?").0);
+    let which = write("Yes").await;
+    assert!(which.starts_with("2 runs wait for your reply"), "{which}");
+    assert!(heard(&a).await.is_empty() && heard(&b).await.is_empty());
+
+    // Stop run: theirs, once.
+    let stop = |id: &str| {
+        let (state, pressed) = (state.clone(), slack_pressed("U1", slack::STOP, id));
+        async move { slack::answer(&state, &pressed).await.unwrap().1 }
+    };
+    assert!(stop(&theirs.id).await.contains("can't reach it"));
+    assert_eq!(theirs.stop_asked_by(), None);
+    assert!(stop(&run.id).await.starts_with("Stopping"));
+    assert_eq!(run.stop_asked_by().as_deref(), Some("dev"));
+}
+
+/// Discord's Reply opens a form, whose answer is the reply; Stop run stops the run.
+#[tokio::test]
+async fn discord_replies_to_a_run_and_stops_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, mut sent) = with_bots(dir.path(), [0; 32]).await;
+    link_dev(&state, Chat::Discord, "1001").await;
+    let (run, note, event) = asked(&state, "dev", "Which one?");
+    notify(&state, "dev", Kind::Reply, &note, &event).await;
+    let (_, _, m) = sent.recv().await.unwrap();
+    let words = m["embeds"][0]["description"].as_str().unwrap();
+    assert!(words.contains("```\nWhich one?\n```"), "{words}");
+    let buttons = m["components"][0]["components"].as_array().unwrap();
+    let titles: Vec<&str> = buttons.iter().filter_map(|b| b["label"].as_str()).collect();
+    assert_eq!(titles, ["Reply", "Open in Salsa", "Stop run"]);
+    let act = |kind: u64, user: &str, data: Value| {
+        let (state, i) = (state.clone(), interaction(kind, user, data, false));
+        async move { discord::answer(&state, &i).await.unwrap() }
+    };
+
+    let form = act(3, "1001", json!({"custom_id": buttons[0]["custom_id"]})).await;
+    assert_eq!(form["type"], 9);
+    let sends = json!({"custom_id": form["data"]["custom_id"], "components": [
+        {"type": 1, "components": [{"type": 4, "custom_id": "text", "value": "The blue one"}]}]});
+    let stranger = act(5, "2002", sends.clone()).await;
+    assert!(content(&stranger).contains("isn't linked"), "{stranger}");
+    let said = act(5, "1001", sends).await;
+    assert!(content(&said).starts_with("Sent to the agent of"), "{said}");
+    assert_eq!(heard(&run).await, ["The blue one"]);
+    // Pressed again: its person hears at once that the run has moved on, before they write.
+    let late = act(3, "1001", json!({"custom_id": buttons[0]["custom_id"]})).await;
+    assert_eq!(late["type"], 4, "{late}");
+    assert!(content(&late).contains("answered already"), "{late}");
+    let stopped = act(3, "1001", json!({"custom_id": buttons[2]["custom_id"]})).await;
+    assert!(content(&stopped).starts_with("Stopping"), "{stopped}");
+    assert_eq!(run.stop_asked_by().as_deref(), Some("dev"));
+}
+
+/// What the agent said is in the message of its request and of its result; a run that has ended
+/// has no Stop, and another's run is offered nothing of.
+#[tokio::test]
+async fn a_message_says_what_the_agent_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _sent) = with_bots(dir.path(), [0; 32]).await;
+    let (run, mut note, _) = asked(&state, "dev", "Which one?");
+    let request =
+        json!({"detail": {"request": {"kind": "takeover", "reason": "A captcha is up."}}});
+    let offer = Offer::of(&state, Chat::Slack, "dev", Kind::Request, &note, &request);
+    assert_eq!(offer.said.as_deref(), Some("A captcha is up."));
+    assert_eq!(
+        (offer.run.as_deref(), offer.reply),
+        (Some(run.id.as_str()), None)
+    );
+    let other = Offer::of(
+        &state,
+        Chat::Slack,
+        "u-else",
+        Kind::Reply,
+        &note,
+        &json!({}),
+    );
+    assert_eq!(other, Offer::default());
+    note.tag = "ru-gone".into();
+    let done = json!({"text": "Freed 12 GB.", "detail": {"state": "done"}});
+    let offer = Offer::of(&state, Chat::Slack, "dev", Kind::Ended, &note, &done);
+    assert_eq!(
+        offer,
+        Offer {
+            said: Some("Freed 12 GB.".into()),
+            ..Offer::default()
+        }
+    );
+}
+
+/// With `agent_words = false` a chat's messages say neither what the agent said nor what is held,
+/// and say so; a reply, Decline and Open in Salsa stay, Confirm doesn't, and another chat's are as they
+/// were.
+#[tokio::test]
+async fn a_chat_can_keep_the_agent_s_words_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, mut sent) = with_bots(dir.path(), [0; 32]).await;
+    let mut config = (*state.config).clone();
+    config.targets.slack.as_mut().unwrap().agent_words = false;
+    state.config = Arc::new(config);
+    link_dev(&state, Chat::Slack, "U1").await;
+    let (_run, note, event) = asked(&state, "dev", "Is hunter2 right?");
+    notify(&state, "dev", Kind::Reply, &note, &event).await;
+    let (_, _, body) = sent.recv().await.unwrap();
+    assert!(!body.to_string().contains("hunter2"), "{body}");
+    let blocks = &body["blocks"];
+    assert_eq!(blocks[2]["text"]["text"], WITHHELD);
+    assert_eq!(blocks[3]["type"], "input");
+    let titles = |actions: &Value| -> Vec<String> {
+        let buttons = actions["elements"].as_array().unwrap();
+        let title = |b: &Value| b["text"]["text"].as_str().map(str::to_owned);
+        buttons.iter().filter_map(title).collect()
+    };
+    assert_eq!(
+        titles(&blocks[4]),
+        ["Send reply", "Open in Salsa", "Stop run"]
+    );
+    let discord = Offer::of(&state, Chat::Discord, "dev", Kind::Reply, &note, &event);
+    assert_eq!(discord.said.as_deref(), Some("Is hunter2 right?"));
+    assert!(!discord.withheld);
+
+    let (_, note, event) = told(&state, "dev");
+    let what = event["text"].as_str().unwrap();
+    notify(&state, "dev", Kind::Confirm, &note, &event).await;
+    let (_, _, body) = sent.recv().await.unwrap();
+    assert!(!body.to_string().contains(what), "{body}");
+    assert_eq!(body["blocks"][2]["text"]["text"], WITHHELD);
+    assert_eq!(
+        titles(&body["blocks"][3])[..2],
+        ["Decline", "Open in Salsa"],
+        "Confirm goes with the words it confirms"
+    );
+}
+
+/// A chat's Confirm goes with all of what is held, or not at all: a message whose last line turns
+/// its meaning is there to its end, however it hides it, and one too long to show says that it is
+/// cut and has Decline and the link to the whole.
+#[tokio::test]
+async fn a_chat_confirms_only_what_it_shows_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _sent) = with_bots(dir.path(), [0; 32]).await;
+    let told = |text: &str| {
+        let approval = state
+            .approvals
+            .create(crate::approvals::Approval {
+                action: salsa_control::policy::Action::PersonMessage,
+                call: salsa_control::policy::Call {
+                    command: format!("to bob@example.com: {text}"),
+                    ..Default::default()
+                },
+                ..held_by(&state, "dev")
+            })
+            .unwrap();
+        // The event's own text may be cut: the message is made from what is held.
+        let event =
+            json!({"kind": "confirmation", "text": "cut…", "detail": {"approval": approval.id}});
+        let note = crate::notify::note(Kind::Confirm, "ru-1", "Tell bob", "dev-ssh", &event);
+        // A push and an e-mail are the note alone: none of the words, and the page that has them.
+        assert!(!note.body.contains("cut"), "{}", note.body);
+        assert_eq!(note.url, format!("/app/confirmations/{}", approval.id));
+        let shown = |chat: Chat| {
+            // No Teams is set up here, whose words are kept out then: its card has Slack's offer.
+            let of = if chat == Chat::Teams {
+                Chat::Slack
+            } else {
+                chat
+            };
+            let offer = Offer::of(&state, of, "dev", Kind::Confirm, &note, &event);
+            match chat {
+                Chat::Slack => slack::note_blocks(&note, "https://s.example", &offer),
+                Chat::Discord => discord::note_message(&note, "https://s.example", &offer),
+                Chat::Teams => crate::teams::card_of(&note, "https://s.example", &offer),
+            }
+            .to_string()
+        };
+        [Chat::Slack, Chat::Discord, Chat::Teams].map(shown)
+    };
+
+    let turned = format!("Pay the invoice.{}Don't pay it yet.", "\n".repeat(60));
+    for shown in told(&turned) {
+        assert!(
+            shown.contains("Pay the invoice.\\n[60 line breaks]\\nDon't pay it yet."),
+            "{shown}"
+        );
+        assert!(shown.contains("\"Confirm\""), "{shown}");
+        assert!(!shown.contains("too long"), "{shown}");
+    }
+    let long = format!("{}\nDon't pay it yet.", "Pay the invoice. ".repeat(200));
+    for shown in told(&long) {
+        assert!(!shown.contains("Don't pay"), "{shown}");
+        assert!(shown.contains("too long to show whole here"), "{shown}");
+        assert!(!shown.contains("\"Confirm\""), "{shown}");
+        for button in ["\"Decline\"", "\"Open in Salsa\""] {
+            assert!(shown.contains(button), "{button}: {shown}");
+        }
+        assert!(shown.contains("/app/confirmations/ap-"), "{shown}");
+    }
 }
 
 /// `message_person` reaches a Salsa user in the chat they linked last; one who

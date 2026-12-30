@@ -6,7 +6,7 @@ export * from './lists.ts';
 import { SalsaAgentElement } from './agent.ts';
 import { type FileTransfer, type TransferDetail } from './files.ts';
 export { type FileTransfer, MAX_FILE_BYTES, MAX_TRANSFERS, type TransferDetail, type TransferState } from './files.ts';
-export { AGENT_MESSAGES, type AgentEvent, type AgentEvents, type AgentMessages, type AgentProvider, type AgentRun, type AgentSource, type AgentWatch, RUN_ENDED, SalsaAgentElement, type SalsaAgentElementEventMap, agentWatch, } from './agent.ts';
+export { AGENT_MESSAGES, type AgentEvent, type AgentEvents, type AgentMessages, type AgentProvider, type AgentRun, type AgentSource, type AgentMoment, type AgentWatch, RUN_ENDED, SalsaAgentElement, type SalsaAgentElementEventMap, agentWatch, } from './agent.ts';
 /** The events the elements dispatch, each a `CustomEvent` that bubbles and is composed. */
 export interface SalsaElementEventMap<Size> {
     'salsa-status': CustomEvent<StatusDetail>;
@@ -585,6 +585,10 @@ export interface ConfirmationItem {
     readonly target?: string;
     /** Its detail (a command, a path), shown as it is, one line per line. */
     readonly detail?: string | null;
+    /** The words above aren't all of what is held (the `cut` of the run's `confirmation` event and of
+     * `confirmation.pending`): it can be declined, not confirmed. A backend reads the rest with
+     * `run_confirmation`, and gives it as `detail` without `cut`. */
+    readonly cut?: boolean;
     /** When it expires (RFC 3339), if it does; for a run that sleeps, when its wait runs out (its
      * `wait`'s `until`). */
     readonly expires_at?: string | null;
@@ -606,6 +610,8 @@ export interface ConfirmationsMessages {
     readonly empty: string;
     readonly confirm: string;
     readonly decline: string;
+    /** Said in place of Confirm on an item that is `cut`. */
+    readonly cut: string;
     /** What a run that asks is, over its words. */
     readonly asking: string;
     /** What a run that sleeps is, over its words. */
@@ -674,6 +680,11 @@ export interface AgentEvents {
     /** The `after` of the next read. */
     readonly after: number;
 }
+/** A step's time, as its link says it, and the link: where the host shows that moment. */
+export interface AgentMoment {
+    readonly time: string;
+    readonly href: string;
+}
 export interface AgentProvider {
     readonly name: string;
     readonly model: string;
@@ -707,6 +718,9 @@ export interface AgentSource {
     stop(run: string): Promise<unknown>;
     /** Decides its held action (`run_decide`). */
     decide(run: string, approval: string, decision: 'confirm' | 'decline'): Promise<unknown>;
+    /** All that a held action does, in words (`run_confirmation`'s `text`), asked for when its event is
+     * `cut`: with it the card shows the whole and has Confirm. */
+    confirmation?(run: string, approval: string): Promise<string>;
     /** Sends the person's words to the run (`run_message`): with it, the panel has its message box. */
     message?(run: string, text: string): Promise<unknown>;
     /** Wakes a sleeping run (`run_wake`): with it, the panel has Wake. */
@@ -769,6 +783,8 @@ export interface AgentMessages {
     /** What a held action will do, in plain words: the action's words, and its target (`''` when
      * the words say it). */
     readonly heldWhat: (what: string, target: string) => string;
+    /** Said in place of Confirm when the card doesn't have all of a held action. */
+    readonly heldCut: string;
     /** What opens the held call as the policy saw it. */
     readonly details: string;
     /** The run's state, in words: `run` has a sleeping run's `wait`. */
@@ -784,6 +800,8 @@ export interface AgentMessages {
     readonly wake: string;
     /** The link to where the host shows the run's session. */
     readonly watch: string;
+    /** A step's time's name, for its link (`moment`). */
+    readonly moment: (time: string) => string;
     /** What Pause, Take over and Hand back are a group of. */
     readonly leaseLabel: string;
     readonly pause: string;
@@ -869,6 +887,11 @@ export declare class SalsaAgentElement extends HTMLElement {
      * no Take over. */
     get takeOver(): ((watch: AgentWatch) => void) | null;
     set takeOver(value: ((watch: AgentWatch) => void) | null);
+    /** When a step was, and where the host shows it (`(event) => {time, href}`, or null for a step it
+     * has no place for): with it, each step starts with that time, a link there. Set it before the
+     * run. Null (the default): no times. */
+    get moment(): ((event: AgentEvent) => AgentMoment | null) | null;
+    set moment(value: ((event: AgentEvent) => AgentMoment | null) | null);
     /** Reads the providers again (an admin may have set one up). The one chosen stays chosen while
      * it is still there. */
     refreshProviders(): void;
@@ -912,10 +935,17 @@ export interface AgentRun {
         readonly what: string;
         readonly until: string;
     } | null;
+    /** For a run that is `done` though its last change failed: that change. Its pill says
+     * `unfinished`, not `done`. */
+    readonly failed_step?: {
+        readonly text: string;
+    } | null;
 }
 /** One of a run's events, as the API's `RunEvent`. */
 export interface AgentEvent {
     readonly seq: number;
+    /** When (RFC 3339): what a host's `moment` reads. */
+    readonly at?: string;
     readonly kind: string;
     readonly text: string;
     readonly detail: Readonly<Record<string, unknown>>;

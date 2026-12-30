@@ -291,7 +291,7 @@ _ids = itertools.count(1000)
 
 
 def meta(client="salsa-gate", progress=None, info=True):
-    m = {"io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientCapabilities": {}}
+    m = {"io.modelcontextprotocol/protocolVersion": V, "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": {}}
     if info:
         m["io.modelcontextprotocol/clientInfo"] = {"name": client, "version": "8"}
     if progress is not None:
@@ -361,7 +361,7 @@ LINE_KEYS = {
     "shell_run": ["job", "status", "exit_code", "timed_out", "offset", "next_offset", "replayed", "step"],
     "shell_write": ["job", "status", "exit_code", "timed_out", "offset", "next_offset", "replayed", "step"],
     "wait_event": ["event", "job", "status", "exit_code", "timed_out", "offset", "next_offset", "step"],
-    "fs_read": ["size", "sha256", "offset", "next_offset", "encoding", "step"],
+    "fs_read": ["size", "sha256", "offset", "next_offset", "truncated", "encoding", "step"],
     "fs_write": ["size", "sha256", "created", "replacements", "replayed", "step"],
 }
 SC_KEYS = {
@@ -370,7 +370,7 @@ SC_KEYS = {
     "shell_run": set(JOB) | {"handle", "run_id", "step", "replayed"},
     "shell_write": set(JOB) | {"handle", "run_id", "step", "replayed"},
     "wait_event": set(JOB) | {"event", "handle", "run_id", "step"},
-    "fs_read": {"path", "size", "sha256", "offset", "next_offset", "encoding", "content", "handle", "run_id", "step"},
+    "fs_read": {"path", "size", "sha256", "offset", "next_offset", "truncated", "encoding", "content", "handle", "run_id", "step"},
     "fs_write": {"path", "size", "sha256", "created", "replacements", "handle", "run_id", "step", "replayed"},
 }
 ERROR_LINE = re.compile(r"^error code=([a-z_]+) retryable=(true|false): (.+)$", re.S)
@@ -401,7 +401,12 @@ def expected_body(name, sc):
                     "for your login or 2fa request: each shows as *]\n")
         return out
     if name == "fs_read":
-        return sc["content"]
+        out, left = sc["content"], sc["size"] - sc["next_offset"]
+        want(sc["truncated"] is (left > 0), f"fs_read: truncated {sc['truncated']} with {left} bytes left")
+        if out and left:
+            out += "" if out.endswith("\n") else "\n"
+            out += f"[salsa: the file goes on for {left} bytes; read them with offset {sc['next_offset']}]\n"
+        return out
     return ""
 
 
@@ -978,7 +983,15 @@ def cmd_tools():
     r = tool(srv, "fs_read", {"handle": H, "path": str(g)}).ok()
     want(r.sc["encoding"] == "base64" and base64.b64decode(r.body) == raw, f"a binary file: {short(r.sc)}")
     tool(srv, "fs_read", {"handle": H, "path": str(d / "missing")}).error("not_found")
-    say("fs_write and fs_read: create, read, edit, a stale if_match, binary, not_found")
+    # A model gets a long file in parts, and is told.
+    long = d / "long.txt"
+    long.write_bytes(b"0123456789abcde\n" * 1500)
+    r = tool(srv, "fs_read", {"handle": H, "path": str(long)}).ok()
+    want(r.sc["next_offset"] == 20000 and r.sc["truncated"] is True and "read them with offset 20000]" in r.body,
+         f"a long file: {short(r.sc)}")
+    r = tool(srv, "fs_read", {"handle": H, "path": str(long), "offset": 20000}).ok()
+    want(r.sc["next_offset"] == 24000 and r.sc["truncated"] is False, f"the rest of it: {short(r.sc)}")
+    say("fs_write and fs_read: create, read, edit, a stale if_match, binary, not_found, a long file in parts")
 
     t = run(srv, H, "cat", stdin=True, env={"GATE_ENV": "zzenv-4b1c9e"}, yield_ms=0).ok()
     tool(srv, "shell_write", {"handle": H, "job": t.sc["job"], "chars": "zzchars-7d2e01\n", "eof": True, "yield_ms": 3000}).ok()

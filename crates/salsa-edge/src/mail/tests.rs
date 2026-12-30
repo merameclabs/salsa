@@ -6,7 +6,7 @@ use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::*;
-use crate::notify::{self, note};
+use crate::notify::{self, Kind, note};
 use crate::oauth::cimd::{Dialing, refused_for_tests};
 
 /// An egress that dials the mail server at `at`, and counts its dials.
@@ -488,6 +488,113 @@ async fn a_person_with_no_browser_subscribed_is_mailed_and_one_with_a_browser_is
     state.config = Arc::new(config);
     notify::send(&state, &alice, Kind::Confirm, &n, &held).await;
     assert_eq!(*egress.dials.lock().unwrap(), 1);
+}
+
+/// The server's own news, its disk near its end: every admin and sysadmin is mailed, one with a
+/// browser subscribed too, and nobody else; and the program of the principal whose `[[webhook]]`
+/// has `server` gets `server.disk`, and no other's.
+#[tokio::test]
+async fn the_disk_s_news_is_mailed_to_every_admin_and_told_to_their_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = crate::lease::tests::dev_state(dir.path()).await;
+    let (at, heard) = mail_server(Server {
+        starttls: None,
+        rcpt: 250,
+    })
+    .await;
+    let egress = Arc::new(ToMail {
+        at,
+        dials: Mutex::default(),
+    });
+    state.runs = Arc::new(crate::runs::Runs::new(
+        Some(egress.clone()),
+        crate::runs::Spawner::InProcess,
+    ));
+    let (watcher, portal) = state
+        .db
+        .run(|s| {
+            for (sub, role) in [("alice", "admin"), ("bob", "ops"), ("carol", "staff")] {
+                let email = format!("{sub}@example.test");
+                s.upsert_user(
+                    &Identity {
+                        issuer: "https://idp.test".into(),
+                        subject: sub.into(),
+                        email: Some(email.clone()),
+                        email_verified: true,
+                        name: None,
+                    },
+                    1,
+                )?;
+                s.grant(&email, role, 1)?;
+            }
+            let mut principal = |name: &str| {
+                let jwk = salsa_control::oauth::client::ClientKey::from_pkcs8(
+                    &salsa_control::oauth::client::ClientKey::generate_pkcs8(),
+                )
+                .unwrap()
+                .jwk()
+                .clone();
+                anyhow::Ok(s.add_principal(name, &jwk, &["staff".to_owned()], 1)?)
+            };
+            Ok((principal("watcher")?, principal("portal")?))
+        })
+        .await
+        .unwrap();
+    let hook = |principal: &str, server: bool| salsa_config::config::Webhook {
+        principal: principal.into(),
+        url: "https://a.example/".parse().unwrap(),
+        key: Arc::new(vec![7; 32].into()),
+        ca_file: None,
+        server,
+    };
+    let mut config = (*state.config).clone();
+    config.dev = false;
+    config.targets.smtp = Some(smtp(SmtpSecurity::None, false));
+    config.targets.admin_roles = vec!["admin".into()];
+    config.targets.sysadmin_roles = vec!["ops".into()];
+    config.targets.webhooks = vec![hook("watcher", true), hook("portal", false)];
+    state.config = Arc::new(config);
+
+    let disk = json!({"free_bytes": 60_000_000_000_u64, "total_bytes": 500_000_000_000_u64,
+        "low": true, "full_in_hours": 9});
+    let (title, body) = (
+        "Salsa's disk is full in about 9 hours at today's pace",
+        "Make room.",
+    );
+    notify::server(&state, title.into(), body.into(), disk).await;
+    {
+        let heard = heard.lock().unwrap();
+        let mut to: Vec<&String> = heard
+            .commands
+            .iter()
+            .filter(|c| c.starts_with("RCPT TO"))
+            .collect();
+        // Mailed in the order of their ids, which are random.
+        to.sort();
+        assert_eq!(
+            to,
+            ["RCPT TO:<alice@example.test>", "RCPT TO:<bob@example.test>"]
+        );
+        // The second mail, after its own head.
+        let second = heard.data.iter().rposition(|l| l.starts_with("Subject:"));
+        let text = text_in(&heard.data[second.expect("a subject")..]);
+        assert!(text.contains("Make room."), "{text}");
+        assert!(text.contains("/app/admin/operations"), "{text}");
+    }
+    let told = |owner: String| {
+        let events = state.events.clone();
+        async move {
+            let page = events.after(&owner, None, std::time::Duration::ZERO).await;
+            page.unwrap().events
+        }
+    };
+    let told_watcher = told(watcher).await;
+    assert_eq!(told_watcher.len(), 1, "{told_watcher:?}");
+    assert_eq!(told_watcher[0]["type"], "server.disk");
+    assert_eq!(told_watcher[0]["full_in_hours"], 9);
+    assert_eq!(told_watcher[0]["node"], state.db.node());
+    assert_eq!(told_watcher[0].get("low"), None);
+    assert_eq!(told(portal).await, Vec::<serde_json::Value>::new());
 }
 
 /// An admin sets the mail server in the app, its

@@ -149,7 +149,7 @@ makes a new one, which you accept again.
   with `host`, `port` and an optional `password_ref`; or `kind = "rdp"` with `host`, `port`,
   `user`, `password_ref` and `cert_sha256`), and they
   provision the inventory at startup. A target holds no key: `private_key_file` is refused.
-  See `crates/salsa-edge/src/config.rs`.
+  See `crates/salsa-config/src/config.rs`.
 - **`salsa target`** manages the inventory: `salsa target add NAME --host HOST --port PORT
   --user USER (--host-key SHA256:… | --host-ca FILE) [--role ROLE]… [--tag TAG]…`, or for
   a VNC desktop `salsa target add NAME --kind vnc --host HOST --port PORT
@@ -301,8 +301,8 @@ makes a new one, which you accept again.
   (`shell_run`, `shell_write` with `chars`, `eof` or `signal`, `fs_write`, `act`) are refused
   with `recording_behind` (503, retryable; an MCP tool error), never run later, while reads and
   polls carry on; at twice that the session ends. Agent recordings play in the same player
-  as a transcript (`→ #N TOOL` and the request, the jobs' output, `← #N STATUS` and the
-  reply), and verify and export as terminal recordings do.
+  as a transcript (each command and what it printed, each file read or written, and why a call
+  failed), and verify and export as terminal recordings do.
 - **The history view:** when a slow browser can't keep up with a flood, the server skips
   lines and the terminal shows a faint `--- N lines skipped ---` marker in their place. In a
   live session, clicking the marker (Shift-click while a program tracks the mouse) opens a
@@ -353,7 +353,8 @@ makes a new one, which you accept again.
   [--json]` shows it, and `salsa audit verify [--json]` catches an entry edited, removed or
   rewritten after the fact.
 - **`salsa user`** grants roles by verified email: `salsa user grant EMAIL ROLE…`,
-  `salsa user revoke EMAIL ROLE…` and `salsa user list [--json]`.
+  `salsa user revoke EMAIL ROLE…` and `salsa user list [--json]`. `salsa user link [EMAIL]
+  --public-url URL` prints a link that adds a passkey to a local account.
 - They all take `--state-dir DIR` (else `$SALSA_STATE_DIR`, else `salsa serve`'s default),
   and a change reaches a running server at its next request.
 - Without `--dev`, `salsa serve` needs `--public-url` (the URL browsers use, whose host is a
@@ -484,7 +485,8 @@ makes a new one, which you accept again.
   unreached. **`[limits]`** gives every agent the same budgets: `calls_per_minute` (1200 by
   default), open `sessions` (40) and running or queued `jobs` (64), and an agent run's longest
   wait for a change (`run_wait_s`, a week), and how long a run asks its LLM provider again after a
-  rate limit, an overload or a connection that failed (`run_provider_wait_s`, 10 minutes). A call over one is
+  rate limit, an overload or a connection that failed (`run_provider_wait_s`, 10 minutes), and how long a person's run stays
+  put on an action nobody confirmed in time (`run_unanswered_s`, a day). A call over one is
   **`rate_limited`**, runs nothing, and says when to retry: MCP's `retry_after` and `limit`,
   REST's 429 with `Retry-After`. Kills and lifts are audited. See
   [`homelab.md`](homelab.md).

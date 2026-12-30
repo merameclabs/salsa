@@ -55,9 +55,9 @@
 
 import type { Run } from '@salsa/api';
 import type { AgentEvent, AgentMessages, AgentRun, AgentSource, AgentWatch, SalsaAgentElement } from '@salsa/elements';
-import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, notFound, signedOut } from '../api.ts';
+import { api, fieldErrors, isCode, messageOf, notFound } from '../api.ts';
 import { readNow, refresh as refreshWaiting } from '../confirms/waiting.ts';
 import { Icon } from '../ds/icon.tsx';
 import { mic, volume2 } from '../ds/icons.ts';
@@ -66,9 +66,11 @@ import { go, onNavigate } from '../navigate.ts';
 import { href } from '../routes.ts';
 import { onReadAloud, readAloud, readingRun, say, setReadAloud, silence, voice } from '../read-aloud.ts';
 import { sessionClient } from '../views/chunk.tsx';
-import { User } from '../views/user.ts';
 import { aloudOf } from './agent-aloud.ts';
 import { othersOf } from './agent-others.ts';
+import { Button } from '../ds/button.tsx';
+import { Once } from '../runs/once.ts';
+import { improveAfter } from '../skills/handoff.ts';
 import { LIMITS, lengthOf } from '../skills/model.ts';
 import { speechWords, transcribe } from '../speech.ts';
 import { pauses, startTalk } from '../talking.ts';
@@ -135,6 +137,7 @@ function words(): AgentMessages {
     approver: t('agent.approver'),
     decline: t('agent.decline'),
     heldWhat: (what, target) => (target === '' ? what : t('agent.held.what', { what, target })),
+    heldCut: t('agent.held.cut'),
     details: t('agent.held.details'),
     // The element's run is the API's, as the app's source read it.
     state: (_state, run) => t(stateKey(run as unknown as Run), stateParams(run as unknown as Run)),
@@ -146,6 +149,7 @@ function words(): AgentMessages {
     trouble: (message, seconds) => t('agent.trouble', { message, seconds }),
     wake: t('agent.wake'),
     watch: t('agent.watch'),
+    moment: (time) => t('agent.moment', { time }),
     leaseLabel: t('lease.label'),
     pause: t('agent.pause'),
     takeOver: t('lease.take-over'),
@@ -169,6 +173,12 @@ function words(): AgentMessages {
 // `messages`): the client isn't there yet as this module loads (workspace/client.ts).
 let worded = false;
 
+/** Gives the element the app's words, before the first is made. */
+export function wordAgent(): void {
+  if (!worded) Object.assign(sessionClient.value!.AGENT_MESSAGES, words());
+  worded = true;
+}
+
 /** Where the workspace watches `watch`: the session's own tab. */
 function watchHref(watch: { readonly id: string; readonly kind: 'desktop' | 'terminal' }): string {
   return href({ view: 'join', session: watch.id, kind: watch.kind });
@@ -187,9 +197,7 @@ function takeOver(watch: AgentWatch): void {
 }
 
 export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, onFocused, onRun }: AgentPanelProps) {
-  if (!worded) Object.assign(sessionClient.value!.AGENT_MESSAGES, words());
-  worded = true;
-  const { signedOut: onSignedOut } = useContext(User);
+  wordAgent();
   const element = useRef<SalsaAgentElement>(null);
   // The run and its events as the element last read them: what Also on is drawn from.
   const [run, setRun] = useState<AgentRun | null>(null);
@@ -218,9 +226,10 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
 
   // Made once: the element reads its providers and its run again with a new source.
   const source = useMemo<AgentSource>(() => {
+    // Start pressed again after no answer is the run that the first one began.
+    const once = new Once();
     /** A refusal in the app's words, and the sign-in when it says the browser is signed out. */
     const refuse = (e: unknown, more: { readonly retryable?: boolean } = {}): never => {
-      if (signedOut(e)) onSignedOut();
       throw Object.assign(new Error(messageOf(e)), more);
     };
     /** The server's own reason (`you have 16 runs going…`), when a refusal that is no field's has one. */
@@ -244,7 +253,7 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
         );
         if (Object.keys(inputs).length > 0) return Promise.reject(Object.assign(new Error(Object.values(inputs).join(' ')), { inputs }));
         // From a skill, the task may be no words: the run's task is then the skill's description.
-        return api.runCreate(request).then((made) => {
+        return once.start(request, (keyed) => api.runCreate(keyed)).then((made) => {
           started.current = made.id;
           return made;
         }, (e: unknown) => {
@@ -282,6 +291,7 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
           // The banner's Inbox counts it no more, now rather than at its next read.
           refreshWaiting();
         }, refuse),
+      confirmation: (id, approval) => api.runConfirmation(id, approval).then((held) => held.text),
       message: (id, text) => {
         const long = tooLong(text);
         if (long !== null) return Promise.reject(new Error(t('agent.text.long', long)));
@@ -471,6 +481,20 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
     }
   };
 
+  // An ended run that its person put right: its skill can learn that, while it is as the run had it
+  // and theirs to change. A failed read offers nothing here; the run's row in Runs still does.
+  const done = run as Run | null;
+  const lesson = shown && done?.skill?.corrected === true ? done.id : null;
+  const [learns, setLearns] = useState<string | null>(null);
+  useEffect(() => {
+    if (lesson === null) return;
+    const had = done!.skill!;
+    api.skillList().then(
+      ({ items }) => items.some((s) => s.name === had.name && s.editable && s.version === had.version) && setLearns(lesson),
+      () => undefined,
+    );
+  }, [lesson]);
+
   return (
     <aside class="agent-panel" id={`${id}-agent`} hidden={!shown} aria-label={t('agent.title')} data-testid="app-agent-panel">
       <salsa-agent
@@ -553,6 +577,14 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
           </p>
         )}
       </salsa-agent>
+      {lesson && learns === lesson && (
+        <div role="status" class="agent-learns" data-testid="app-agent-learns">
+          <p>{t('runs.corrected', { name: done!.skill!.name })}</p>
+          <Button testId="app-agent-improve" onClick={() => improveAfter(done!)}>
+            {t('runs.improve')}
+          </Button>
+        </div>
+      )}
     </aside>
   );
 }

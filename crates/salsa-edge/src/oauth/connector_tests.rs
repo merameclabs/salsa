@@ -611,7 +611,11 @@ async fn mcp_takes_connector_tokens_within_their_scope() {
     );
     assert!(error);
     assert_eq!(sc["code"], "not_found");
-    assert_eq!(sc["message"], "no target is named \"lab-box\"");
+    // It names the targets the token may open, and nothing of alice's others.
+    assert_eq!(
+        sc["message"],
+        "no target is named \"lab-box\". You may open: ops-box (ssh)"
+    );
 
     // The principal ct-…/for:u-… owns its sessions; nobody else finds them.
     let owner = format!("{id}/for:{alice_id}");

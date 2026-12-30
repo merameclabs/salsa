@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::Instant;
 
-use crate::desktop::{BLINK_STATES, Base, Blinks, Now};
+use crate::desktop::{BLINK_STATES, Base, Blinks, Look, Now};
 use crate::settle::TileSet;
 
 /// How long a call without a `call_id` is remembered after it ends.
@@ -145,7 +145,17 @@ struct Lane {
     /// Its base is from before the session's latest resume: another
     /// connection's, which an act may not build on.
     resumed: bool,
+    /// The whole screens returned in it, each once, the newest last: an act stops before it
+    /// presses on a page that is none of them ([`crate::desktop::unseen`]).
+    looks: Vec<Look>,
+    /// Its next act is one its person asked for again: see [`Memory::asked_again`].
+    asked_again: bool,
 }
+
+/// How many screens a lane keeps ([`Lane::looks`]), more than a model's conversation holds; and
+/// how many cells of them in all, two bytes each: of a 4K screen, 16.
+const LOOKS: usize = 32;
+const LOOK_CELLS: usize = 1 << 21;
 
 #[derive(Debug)]
 struct Call {
@@ -399,6 +409,28 @@ impl Memory {
         lane.resumed = false;
     }
 
+    /// Notes the whole screen an observation in the lane showed.
+    pub(crate) fn looked(&self, run_id: Option<&str>, look: Look) {
+        let mut inner = lock(&self.inner);
+        let lane = inner.lanes.entry(run_id.map(str::to_owned)).or_default();
+        lane.looks.retain(|l| *l != look);
+        lane.looks.push(look);
+        while lane.looks.len() > LOOKS
+            || lane.looks.iter().map(|l| l.cells.0.len()).sum::<usize>() > LOOK_CELLS
+        {
+            lane.looks.remove(0);
+        }
+    }
+
+    /// The whole screens the lane was shown.
+    pub(crate) fn looks(&self, run_id: Option<&str>) -> Vec<Look> {
+        lock(&self.inner)
+            .lanes
+            .get(&run_id.map(str::to_owned))
+            .map(|l| l.looks.clone())
+            .unwrap_or_default()
+    }
+
     /// A hold's screen `now` (`Desk::approval_screen`), whose watch saw tiles come back to their
     /// state at the hold (`blinks`): the lane's counted look keeps the states the screen shows in
     /// place of its own, in the tiles not active then, as what the person confirmed; and those
@@ -453,6 +485,25 @@ impl Memory {
             .lanes
             .get(&run_id.map(str::to_owned))
             .and_then(|l| l.base.clone())
+    }
+
+    /// The lane's next act is one that nobody confirmed in time and that its person asked for
+    /// again: it is checked against the lane's base before it is held, since the screen may have
+    /// changed in the hours between.
+    pub(crate) fn asked_again(&self, run_id: Option<&str>) {
+        lock(&self.inner)
+            .lanes
+            .entry(run_id.map(str::to_owned))
+            .or_default()
+            .asked_again = true;
+    }
+
+    /// Whether the act now is one asked for again: once.
+    pub(crate) fn take_asked_again(&self, run_id: Option<&str>) -> bool {
+        lock(&self.inner)
+            .lanes
+            .get_mut(&run_id.map(str::to_owned))
+            .is_some_and(|l| std::mem::take(&mut l.asked_again))
     }
 
     /// An act ran in the lane: the acts after it aren't checked against its tiles.

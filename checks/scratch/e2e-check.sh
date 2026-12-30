@@ -43,6 +43,10 @@ test('each target is a name and a kind', async ({ request }) => {
   const item = await (await request.get('/api/v1/targets')).json();
   expect(Object.keys(item).sort()).toEqual(['kind', 'name']);
 });
+
+test('an H.264 desktop plays', async () => {
+  await desktopFor(env('SALSA_E2E_VIDEO_STATE'));
+});
 EOF2
 printf '{"required": ["name", "kind"]}\n' >"$W/root/api/openapi.json"
 G=(git -C "$W/root" -c user.name=t -c user.email=t@t)
@@ -185,6 +189,26 @@ grep -qF "lists: web/tests/e2e/app-home.spec.ts:5 pins a list api/openapi.json c
   fail "the log didn't say which list pins the change: $out"
 grep -qF "e2e.changed: 1 spec file(s) the change adds or edits, 1 test(s) or file(s) that pin what it changes" <<<"$out" ||
   fail "the log didn't count what it runs: $out"
+
+# Salsa's own H.264 is built (by cargo, here one that only says it ran) for a picked test that is on
+# the `video` server, and not for another test of its file, as the pick above was.
+[[ $(cat "$W/npm-h264.txt") == "SALSA_H264_BIN=
+SALSA_H264_DEV_BIN=" ]] || fail "for a picked test off the video server, the H.264 build was: $(cat "$W/npm-h264.txt")"
+printf '#!/bin/sh\necho "$*" >"%s"\n' "$W/cargo.txt" >"$W/bin/cargo"
+chmod +x "$W/bin/cargo"
+home=$W/root/web/tests/e2e/app-home.spec.ts
+sed -i.off "4s/^/  await desktopFor(env('SALSA_E2E_VIDEO_STATE'));/" "$home"
+suite GATE_SCOPE=merge GATE_CHANGED="$W/changed-pin.txt"
+((rc == 0)) || fail "for a picked test on the video server it exited $rc: $out"
+grep -qx "args=--prefix web run e2e -- tests/e2e/terminal.spec.ts tests/e2e/app-home.spec.ts:3 $once" "$W/npm.txt" ||
+  fail "for a picked test on the video server, the suite was run with: $(cat "$W/npm.txt")"
+grep -q -- "--target-dir target/h264" "$W/cargo.txt" 2>/dev/null || fail "for a picked test on the video server no H.264 build was made: $out"
+grep -qxF "e2e.changed: Salsa's own H.264 is built, for tests/e2e/app-home.spec.ts:3" <<<"$out" ||
+  fail "the log didn't say what the H.264 build is for: $out"
+[[ $(cat "$W/npm-h264.txt") == "SALSA_H264_BIN=$W/root/target/h264/release/salsa
+SALSA_H264_DEV_BIN=$W/root/target/h264/release/salsa-dev" ]] || fail "for a picked test on the video server, the H.264 build was: $(cat "$W/npm-h264.txt")"
+mv "$home.off" "$home"
+rm "$W/bin/cargo" "$W/cargo.txt"
 
 # Without a main to read the change against, it fails, and says so: it doesn't run less.
 "${G[@]}" branch -q -m main old-main

@@ -10,7 +10,7 @@
 
 import { type Browser, type Locator, type Page, expect, test } from '@playwright/test';
 
-import { type Theme, appUrl, axeViolations, panel, themed } from './app-helpers.ts';
+import { type Theme, appUrl, axeViolations, panel, themed, withoutTestId } from './app-helpers.ts';
 import { type SshTarget, env, sshTargetFor } from './desktop-helpers.ts';
 import { salsaUrl } from './helpers.ts';
 import { type Step, type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn, vendorRequests } from './app-runs-helpers.ts';
@@ -38,6 +38,8 @@ test.afterEach(async () => {
 const ANSWER = 'The kernel is **7.0.0-38-generic**, and `/etc` holds *212* entries.';
 /** The same words as a card shows them. */
 const PLAIN = 'The kernel is 7.0.0-38-generic, and /etc holds 212 entries.';
+/** A longer one, of twenty lines: more than a card shows. */
+const LONG = ['Its hostname is **box**.', ...Array.from({ length: 19 }, (_, i) => `It has been up for *${i + 2} days*.`)].join('\n');
 /** A model's answer in words, with no task_done: a look, then the answer. */
 const ANSWERS = (answer: string): Step[] => ['say', 'I look.', 'shell', 'uname -r', 'chat', answer];
 
@@ -53,9 +55,10 @@ function sshTarget(): string {
   return x.target;
 }
 
-/** A provider of its own on a fake vendor replaying `steps`: its name and its vendor. */
-async function providerFor(page: Page, steps: readonly Step[]): Promise<{ name: string; vendor: Vendor }> {
-  const vendor = await startVendor(steps);
+/** A provider of its own on a fake vendor replaying `steps`, to each of its runs with `byTurn`: its
+ * name and its vendor. */
+async function providerFor(page: Page, steps: readonly Step[], byTurn = false): Promise<{ name: string; vendor: Vendor }> {
+  const vendor = await startVendor(steps, [], 'anthropic', [], byTurn);
   vendors.push(vendor);
   const name = providerName();
   providers.push(name);
@@ -89,27 +92,44 @@ test('a run that answers in words: its card and home show the answer, Mark done 
   const first = sshTarget();
   const second = sshTarget();
   const a = await providerFor(page, ANSWERS(ANSWER));
-  const b = await providerFor(page, ANSWERS(`Its hostname is **box**.\nIt has been up for *3 days*.\nThe load is low.\nNothing else runs.`));
+  const b = await providerFor(page, ANSWERS(LONG));
   await onlyRunsOn(page, new Set([first, second]), new Set([a.name, b.name]));
   const one = await startRun(page, first, a.name, 'Find the kernel version and count /etc');
   const two = await startRun(page, second, b.name, 'Run hostname and uptime');
   await expect.poll(async () => [(await runOf(page, one)).state, (await runOf(page, two)).state], { timeout: 30_000 }).toEqual(['asking', 'asking']);
 
-  // Runs: the card says it answered, and shows the answer as plain text, with Reply and Mark done.
+  // Runs: the card says it answered, and shows the answer as plain text, with a field for
+  // the reply, Steps and Mark done.
   await page.goto(appUrl('runs'));
   const card = row(page, one);
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('app-runs-needs').getByTestId('app-runs-run')).toHaveCount(2);
   await expect(card.getByTestId('app-runs-run-state')).toHaveText('It answered, and waits for you: reply, or mark the task done.');
   await expect(card.getByTestId('app-runs-run-said')).toHaveText(`It said: ${PLAIN}`);
-  await expect(card.getByTestId('app-runs-run-open')).toHaveText('Reply');
+  await expect(card.getByTestId('app-runs-run-open')).toHaveText('Steps');
+  await expect(card.getByTestId('app-run-reply')).toHaveAccessibleName(`Your reply to the run “Find the kernel version and count…” on ${first}`);
   const done = card.getByTestId('app-runs-run-done');
-  await expect(done).toHaveText('Mark done');
-  await expect(done).toHaveAccessibleName(`Mark done: end the run “Find the kernel version and count…” on ${first} with its answer`);
+  await expect(done).toHaveText('That’s all: mark done');
+  await expect(done).toHaveAccessibleName(`That’s all: mark done. Ends the run “Find the kernel version and count…” on ${first} with its answer`);
+  // It is beside Send; on a phone too, both under the field, and neither reaches past the row.
+  const send = card.getByTestId('app-run-reply-send');
+  const boxes = async () => Promise.all([send, done, card, card.getByTestId('app-run-reply')].map(async (l) => (await l.boundingBox())!));
+  const [sendAt, doneAt] = await boxes();
+  expect(doneAt!.x).toBeGreaterThan(sendAt!.x + sendAt!.width);
+  expect(Math.abs(doneAt!.y - sendAt!.y)).toBeLessThan(2);
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [sendBelow, doneBelow, card390, field390] = await boxes();
+  expect(Math.abs(doneBelow!.y - sendBelow!.y)).toBeLessThan(2);
+  expect(sendBelow!.y).toBeGreaterThan(field390!.y + field390!.height - 1);
+  for (const b of [sendBelow!, doneBelow!]) expect(b.x + b.width).toBeLessThanOrEqual(card390!.x + card390!.width);
+  await page.setViewportSize(size);
   // A long answer is its first lines: the card stays a card.
   const long = row(page, two).getByTestId('app-runs-run-said');
   await expect(long).toContainText('It said: Its hostname is box.');
-  // Its four lines are cut to three: the rest is hidden, not drawn over what follows.
+  // The choices it asks for are in sight, over the reply; the lines after the fourteenth are hidden,
+  // not drawn over what follows.
+  expect(await long.evaluate((e) => e.clientHeight / parseFloat(getComputedStyle(e).lineHeight))).toBeGreaterThan(13);
   expect(await long.evaluate((e) => e.scrollHeight > e.clientHeight + 2)).toBe(true);
   const found: string[] = [];
   for (const v of await axeViolations(page)) found.push(`light: ${v}`);
@@ -132,13 +152,17 @@ test('a run that answers in words: its card and home show the answer, Mark done 
 
   // Home's Needs you: the other run's answer, and Mark done there.
   await page.goto(appUrl());
-  const need = page.locator(`[data-testid="app-home-need"][data-run="${two}"]`);
+  const need = page.locator(`[data-testid="app-home-needs"] [data-testid="app-runs-run"][data-run="${two}"]`);
   await expect(need).toBeVisible({ timeout: 15_000 });
-  await expect(need.getByTestId('app-home-need-said')).toContainText('It said: Its hostname is box.');
-  await expect(need.getByTestId('app-home-need-act')).toHaveText('Reply');
-  await need.getByTestId('app-home-need-done').click();
+  await expect(need.getByTestId('app-runs-run-said')).toContainText('It said: Its hostname is box.');
+  await expect(need.getByTestId('app-runs-run-open')).toHaveText('Steps');
+  await expect(need.getByTestId('app-run-reply')).toHaveAccessibleName(`Your reply to the run “Run hostname and uptime” on ${second}`);
+  await need.getByTestId('app-runs-run-done').click();
   await expect(page.getByTestId('app-home-now-status')).toHaveText(`Marked the run “Run hostname and uptime” on ${second} done.`, { timeout: 15_000 });
-  await expect(need).toHaveCount(0);
+  // The row stays while the person is on it.
+  await page.locator('main h1').focus();
+  await page.locator('main h1').hover();
+  await expect(need).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByTestId('app-home-needs-empty')).toBeVisible();
   expect(await runOf(page, two)).toEqual(expect.objectContaining({ state: 'done', summary: expect.stringContaining('Its hostname is **box**.') }));
 
@@ -209,7 +233,7 @@ test("the agent panel draws a model's Markdown, and never its HTML; an ended run
   await expect(end.locator('img, b')).toHaveCount(0);
 });
 
-test('two runs on one target, both waiting with an answer: Runs and home name each one’s Reply, Mark done and Stop by its task @app', async ({ browser }) => {
+test('two runs on one target, both waiting with an answer: Runs and home name each one’s reply field, Steps, Mark done and Stop by its task @app', async ({ browser }) => {
   test.setTimeout(120_000);
   const page = await pageFor(browser);
   const target = sshTarget();
@@ -227,24 +251,187 @@ test('two runs on one target, both waiting with an answer: Runs and home name ea
   await expect(page.getByTestId('app-runs-needs').getByTestId('app-runs-run')).toHaveCount(2, { timeout: 15_000 });
   for (const id of [one, two]) {
     const card = row(page, id);
-    await expect(card.getByTestId('app-runs-run-open')).toHaveAccessibleName(`Reply to the run ${words[id]} on ${target}, in its agent panel`);
-    await expect(card.getByTestId('app-runs-run-done')).toHaveAccessibleName(`Mark done: end the run ${words[id]} on ${target} with its answer`);
+    await expect(card.getByTestId('app-runs-run-open')).toHaveAccessibleName(`Steps of the run ${words[id]} on ${target}, in its agent panel`);
+    await expect(card.getByTestId('app-run-reply')).toHaveAccessibleName(`Your reply to the run ${words[id]} on ${target}`);
+    await expect(card.getByTestId('app-runs-run-done')).toHaveAccessibleName(`That’s all: mark done. Ends the run ${words[id]} on ${target} with its answer`);
     await expect(card.getByTestId('app-runs-run-stop')).toHaveAccessibleName(`Stop the run ${words[id]} on ${target}`);
   }
   // A screen reader's list of links tells the two apart.
-  await expect(page.getByRole('link', { name: `Reply to the run ${words[one]} on ${target}, in its agent panel`, exact: true })).toHaveCount(1);
-  await expect(page.getByRole('link', { name: `Reply to the run ${words[two]} on ${target}, in its agent panel`, exact: true })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: `Steps of the run ${words[one]} on ${target}, in its agent panel`, exact: true })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: `Steps of the run ${words[two]} on ${target}, in its agent panel`, exact: true })).toHaveCount(1);
 
   // Home's Needs you: the same names.
   await page.goto(appUrl());
   for (const id of [one, two]) {
-    const need = page.locator(`[data-testid="app-home-need"][data-run="${id}"]`);
-    await expect(need.getByTestId('app-home-need-act')).toHaveAccessibleName(`Reply to the run ${words[id]} on ${target}, in its agent panel`, { timeout: 15_000 });
-    await expect(need.getByTestId('app-home-need-done')).toHaveAccessibleName(`Mark done: end the run ${words[id]} on ${target} with its answer`);
+    const need = page.locator(`[data-testid="app-home-needs"] [data-testid="app-runs-run"][data-run="${id}"]`);
+    await expect(need.getByTestId('app-runs-run-open')).toHaveAccessibleName(`Steps of the run ${words[id]} on ${target}, in its agent panel`, { timeout: 15_000 });
+    await expect(need.getByTestId('app-runs-run-done')).toHaveAccessibleName(`That’s all: mark done. Ends the run ${words[id]} on ${target} with its answer`);
   }
 
   // Stopped from Runs: the status names which.
   await page.goto(appUrl('runs'));
   await row(page, two).getByTestId('app-runs-run-stop').click();
   await expect(page.getByTestId('app-runs-status')).toHaveText(`Stopped the run ${words[two]} on ${target}.`, { timeout: 15_000 });
+});
+
+test('a run that waits for a reply is answered where it is listed: in Runs by keyboard, on home and in the Inbox, and a refused reply keeps its words @app', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const page = await pageFor(browser);
+  const made: { readonly target: string; readonly name: string; readonly vendor: Vendor }[] = [];
+  for (let k = 0; k < 3; k++) made.push({ target: sshTarget(), ...(await providerFor(page, ['chat', 'Which file?', 'say', 'Done with it.', 'done'])) });
+  await onlyRunsOn(page, new Set(made.map((m) => m.target)), new Set(made.map((m) => m.name)));
+  const ids: string[] = [];
+  for (const [k, m] of made.entries()) ids.push(await startRun(page, m.target, m.name, `Read a file, ${k}`));
+  await expect.poll(() => Promise.all(ids.map(async (id) => (await runOf(page, id)).state)), { timeout: 30_000 }).toEqual(['asking', 'asking', 'asking']);
+  const [one = '', two = '', three = ''] = ids;
+  const sent = (k: number) => `Sent your reply to the run “Read a file, ${k}” on ${made[k]?.target}.`;
+
+  // Runs, by keyboard: refused, the field says why and keeps the words; sent, the status says so
+  // and the focus stays on the row, where the person was.
+  await page.goto(appUrl('runs'));
+  const card = row(page, one);
+  const reply = card.getByTestId('app-run-reply');
+  await reply.focus({ timeout: 15_000 });
+  const refuse = `**/api/v1/runs/${one}/messages`;
+  await page.route(refuse, (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'not now', retryable: false } }) }));
+  await page.keyboard.type('notes.txt');
+  await page.keyboard.press('Enter');
+  await expect(reply).toHaveAccessibleDescription('The request failed (conflict).');
+  await expect(reply).toHaveValue('notes.txt');
+  await page.unroute(refuse);
+  await reply.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('app-runs-status')).toHaveText(sent(0), { timeout: 15_000 });
+  await expect(card.getByTestId('app-runs-run-task')).toBeFocused();
+  await expect.poll(async () => (await runOf(page, one)).state, { timeout: 30_000 }).toBe('done');
+  const first = made[0]?.vendor;
+  if (first === undefined) throw new Error('no vendor');
+  expect(vendorRequests(first)[1]?.body.messages.at(-1)).toEqual({ role: 'user', content: [{ type: 'text', text: 'notes.txt' }] });
+
+  // Home's Needs you, then the Inbox: the same field, and each says what became of the reply.
+  await page.goto(appUrl());
+  const need = page.locator(`[data-testid="app-home-needs"] [data-testid="app-runs-run"][data-run="${two}"]`);
+  await need.getByTestId('app-run-reply').fill('todo.txt', { timeout: 15_000 });
+  await need.getByTestId('app-run-reply-send').click();
+  await expect(page.getByTestId('app-home-now-status')).toHaveText(sent(1), { timeout: 15_000 });
+  // The row stays while the person is on it.
+  await page.locator('main h1').focus();
+  await page.locator('main h1').hover();
+  await expect(need).toHaveCount(0, { timeout: 15_000 });
+  await expect.poll(async () => (await runOf(page, two)).state, { timeout: 30_000 }).toBe('done');
+
+  await page.goto(appUrl('inbox'));
+  const asking = page.locator(`[data-testid="app-inbox-replies"] [data-testid="app-runs-run"][data-run="${three}"]`);
+  await asking.getByTestId('app-run-reply').fill('plan.txt', { timeout: 15_000 });
+  await asking.getByTestId('app-run-reply-send').click();
+  await expect(page.getByTestId('app-inbox-replies-status')).toHaveText(sent(2), { timeout: 15_000 });
+  await expect(asking).toHaveCount(0);
+  await expect(page.locator('#app-inbox-replies-heading')).toBeFocused();
+  await expect.poll(async () => (await runOf(page, three)).state, { timeout: 30_000 }).toBe('done');
+});
+
+test('two runs with tasks longer than a line need the person: the press after a reply is not lost, and home names each once it is done @app', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const page = await pageFor(browser);
+  const said = 'Deployed the shop to the test host, not the live one.';
+  const provider = await providerFor(page, ['chat', 'Which branch?', 'say', said, 'done'], true);
+  const on = [sshTarget(), sshTarget()];
+  await onlyRunsOn(page, new Set(on), new Set([provider.name]));
+  // Longer than a line of a row, as most tasks are.
+  const task = (n: number) => `Deploy shop ${n}. ${'Ask me which branch before you build it, and say what you did. '.repeat(4)}`.trim();
+  const ids: string[] = [];
+  for (const [n, target] of on.entries()) {
+    const id = await startRun(page, target, provider.name, task(n));
+    await expect.poll(async () => (await runOf(page, id)).state, { timeout: 30_000 }).toBe('asking');
+    ids.push(id);
+  }
+  // The newest is the first row; the other is under it.
+  const [below, above] = ids as [string, string];
+  await page.goto(appUrl());
+  await expect(page.getByTestId('app-home-needs').getByTestId('app-runs-run')).toHaveCount(2, { timeout: 15_000 });
+
+  // Answered from the keyboard, the first keeps its row, with the focus on its task.
+  await row(page, above).getByRole('textbox').fill('main');
+  await page.keyboard.press('Enter');
+  const answered = row(page, above).getByTestId('app-runs-run-task');
+  await expect(answered).toBeFocused();
+  await expect(row(page, above).getByTestId('app-runs-run-pill')).toHaveText('Done', { timeout: 30_000 });
+
+  // The press that takes the focus off it: nothing moves between the button's going down and up.
+  const done = row(page, below).getByTestId('app-runs-run-done');
+  await done.hover();
+  const before = await done.boundingBox();
+  await page.mouse.down();
+  await expect(answered).not.toBeFocused();
+  expect(await done.boundingBox()).toEqual(before);
+  await page.mouse.up();
+  await expect.poll(async () => (await runOf(page, below)).state, { timeout: 15_000 }).toBe('done');
+
+  // Off the rows, both are named under Done with what the agent said, each a link to what came of it.
+  await page.locator('main h1').focus();
+  await page.locator('main h1').hover();
+  await expect(page.getByTestId('app-home-done').locator('li')).toHaveCount(2, { timeout: 15_000 });
+  const first = page.getByTestId('app-home-done').locator(`[data-run="${above}"]`);
+  await expect(first.getByTestId('app-home-done-says')).toHaveText(said);
+  expect(await withoutTestId(page), 'controls with no test id').toEqual([]);
+  expect(await axeViolations(page)).toEqual([]);
+  await first.getByRole('link').click();
+  await expect(page).toHaveURL(new RegExp(`/app/recordings/[^/?]+\\?run=${above}$`));
+});
+
+test('a run answered from its row that ends done though its last change failed says so in the row it keeps, on one line @app', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const page = await pageFor(browser);
+  const provider = await providerFor(page, ['chat', 'Which branch?', 'shell', 'echo "no space left" >&2; exit 28', 'done'], true);
+  const target = sshTarget();
+  await onlyRunsOn(page, new Set([target]), new Set([provider.name]));
+  const id = await startRun(page, target, provider.name, 'Deploy the shop');
+  await expect.poll(async () => (await runOf(page, id)).state, { timeout: 30_000 }).toBe('asking');
+  await page.goto(appUrl());
+  await row(page, id).getByRole('textbox').fill('main', { timeout: 15_000 });
+  await page.keyboard.press('Enter');
+  await expect(row(page, id).getByTestId('app-runs-run-pill')).toHaveText('Unfinished', { timeout: 30_000 });
+  // Still where the person answered it, in place of why it ended.
+  const says = row(page, id).getByTestId('app-runs-run-state');
+  await expect(says).toHaveText('Its last change failed: run echo "no space left" >&2; exit 28');
+  await expect(says).toHaveAttribute('data-kept', '');
+  await expect(says).toBeVisible();
+  expect(await says.evaluate((e) => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)))).toBe(1);
+});
+
+test('on a phone the bar says what waits for the person on every page, in a session too, and leads to it @app', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const page = await pageFor(browser);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const provider = await providerFor(page, ['chat', 'Which branch?', 'done'], true);
+  const on = [sshTarget(), sshTarget()];
+  await onlyRunsOn(page, new Set(on), new Set([provider.name]));
+  await page.goto(appUrl('recordings'));
+  const bar = page.getByTestId('app-nav-waits');
+  await expect(page.getByTestId('app-nav-toggle')).toBeVisible();
+  await expect(bar).toHaveCount(0);
+  for (const target of on) {
+    const id = await startRun(page, target, provider.name, `Deploy the shop on ${target}`);
+    await expect.poll(async () => (await runOf(page, id)).state, { timeout: 30_000 }).toBe('asking');
+  }
+  await expect(bar).toHaveText('2 runs need you', { timeout: 15_000 });
+  await expect(bar).toBeInViewport({ ratio: 1 });
+  expect(await axeViolations(page)).toEqual([]);
+
+  // In a session, whose own bar names the next of them, from its beginning.
+  await page.goto(appUrl(`targets/${on[0]}`));
+  await expect(panel(page, on[0]!).getByTestId('app-session-next')).toBeInViewport({ ratio: 1, timeout: 30_000 });
+  await expect(bar).toBeInViewport({ ratio: 1 });
+  expect(await axeViolations(page)).toEqual([]);
+
+  // Pressed, it leads to them, and from further down home back to its top.
+  await bar.click();
+  await expect(page.getByTestId('app-home-needs').getByTestId('app-runs-run')).toHaveCount(2, { timeout: 15_000 });
+  await page.evaluate(() => scrollTo(0, 300));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+  await bar.click();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  // Beside the page, the navigation's own counts say it.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(bar).toHaveCount(0);
 });

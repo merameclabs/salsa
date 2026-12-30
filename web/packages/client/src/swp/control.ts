@@ -65,6 +65,8 @@ export const CLOSE_REASONS = [
   'client_closed',
   'adapter_failed',
   'target_closed',
+  // An RDP host ended the session because its account signed in from somewhere else.
+  'signed_in_elsewhere',
   'recording_failed',
   'display_failed',
   'display_lost',

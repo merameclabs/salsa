@@ -127,7 +127,7 @@ test("a terminal run's agent asks for a person: they take over its terminal from
     'Control: Handed back: the agent acts again.',
   ]);
   const asked = readFileSync(vendor.log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { body: { tools: { name?: string }[]; messages: { content: unknown }[] } });
-  expect(asked[0]?.body.tools.map((t) => t.name)).toEqual(['shell', 'read_file', 'write_file', 'ask_person', 'wait_for', 'message_person', 'task_done']);
+  expect(asked[0]?.body.tools.map((t) => t.name)).toEqual(['shell', 'read_file', 'write_file', 'terminal', 'ask_person', 'wait_for', 'message_person', 'task_done']);
   const result = JSON.stringify(asked[1]?.body.messages[2]?.content);
   expect(result).toContain('toolu_0_0');
   expect(result).toContain('The person took over and has handed the session back');

@@ -5,14 +5,13 @@
 // else's set made stale says so, and keeps the text.
 
 import type { AdminPolicy } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { api, fieldErrors, isCode, messageOf, signedOut } from '../api.ts';
+import { api, fieldErrors, isCode, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { TextArea } from '../ds/field.tsx';
 import { t } from '../messages/index.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
-import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { AgentsNav } from './nav.tsx';
 
@@ -35,7 +34,6 @@ function versionText(p: AdminPolicy): string {
 }
 
 export function PolicyView() {
-  const { signedOut: onSignedOut } = useContext(User);
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<'check' | 'save' | null>(null);
@@ -49,18 +47,13 @@ export function PolicyView() {
         setText(policy.text);
       },
       (e: unknown) => {
-        if (signedOut(e)) onSignedOut();
-        else setRead({ state: 'error', message: messageOf(e) });
+        setRead({ state: 'error', message: messageOf(e) });
       },
     );
   };
   useEffect(load, []);
 
   const failed = (e: unknown) => {
-    if (signedOut(e)) {
-      onSignedOut();
-      return;
-    }
     const problems = fieldErrors(e)
       .filter((f) => f.name === '/text')
       .map((f) => f.detail);

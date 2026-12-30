@@ -133,6 +133,9 @@ c.commit()
 c.close()
 PY
 STATE=$V3
+# A command that writes upgrades it (a list leaves the store as it is: gate 11's store.sh).
+tcli v3write target remove not-there
+want_rc v3write 1
 tcli v3list target list --json
 want_rc v3list 0
 jq -e --arg pin "$PIN" '.targets == [{name: "old-ssh", kind: "ssh", host: "127.0.0.1", port: 22, user: "u",

@@ -10,13 +10,13 @@
 import type { ComponentChildren, Ref } from 'preact';
 
 import { Icon } from './icon.tsx';
-import type { Shapes } from './icons.ts';
+import type { Path } from './icons.ts';
 
 export interface ButtonProps {
   readonly variant?: 'primary' | 'secondary' | 'quiet' | 'danger';
   readonly size?: 'small';
   /** An icon before the text, or alone with `iconOnly`. */
-  readonly icon?: Shapes;
+  readonly icon?: Path;
   /** The icon alone: `label` names the button, and is its tooltip. */
   readonly iconOnly?: boolean;
   /** `submit` submits its form (the design system's Form); `button` by default. */

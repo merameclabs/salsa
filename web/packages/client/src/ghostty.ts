@@ -3,4 +3,4 @@
 // alone). Its WebAssembly is fetched from the assets (assets.ts), never the data: URL ghostty-web
 // would otherwise use.
 
-export { FitAddon, type GhosttyCell, Terminal } from 'ghostty-web';
+export { type GhosttyCell, Terminal } from 'ghostty-web';

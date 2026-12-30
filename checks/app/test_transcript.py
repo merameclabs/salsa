@@ -322,6 +322,8 @@ class TheRunnersTools(unittest.TestCase):
         self.assertIn(f"const MAX_MESSAGE: usize = {t.MAX_MESSAGE};", chats)
         for tool in ("shell", "read_file", "write_file"):
             self.assertIn(f'"name": "{tool}"', src)
+        terminal = (ROOT / "crates/salsa-edge/src/runner/terminal.rs").read_text()
+        self.assertIn('const TERMINAL_TOOL: &str = "terminal";', terminal)
         for member in ("left_click", "type", "key", "screenshot"):
             self.assertRegex(src, rf'"{member}"\s*(=>|\|)')
         self.assertEqual(re.findall(r'"toolset_name"\)\.and_then\(Value::as_str\) == Some\("(\w+)"\)', src), ["computer"])
@@ -347,8 +349,8 @@ class TheRunnersTools(unittest.TestCase):
         self.assertIn(f"const MAX_REQUEST_REASON_BYTES: usize = {t.MAX_REASON_BYTES};", proto)
         # A run over several targets has these of the runner's tools, each with a target, and
         # wait_for naming the target it checks.
-        self.assertIn('Some("shell" | "read_file" | "write_file")', src)
-        self.assertEqual(t.TERMINAL_TOOLS, ("shell", "read_file", "write_file"))
+        self.assertIn('Some("shell" | "read_file" | "write_file" | TERMINAL_TOOL)', src)
+        self.assertEqual(t.TERMINAL_TOOLS, ("shell", "read_file", "write_file", "terminal"))
         self.assertIn('wait["input_schema"]["required"] = json!(["target", "what"]);', src)
         self.assertIn('"wait_for needs target, one of {}: the target Salsa checks"', src)
 

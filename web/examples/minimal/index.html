@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <title>A session in your page</title>
+  <script type="importmap">
+    { "imports": { "@salsa/client": "/salsa/client/salsa-client.js", "@salsa/elements": "/salsa/elements/salsa-elements.js" } }
+  </script>
+  <style>
+    salsa-terminal { display: block; height: 30rem; }
+  </style>
+  <h1>A session in your page</h1>
+  <salsa-terminal target="dev-ssh" assets="/salsa/client/"></salsa-terminal>
+  <p role="status"></p>
+  <script type="module">
+    import '@salsa/elements';
+    import { TicketError } from '@salsa/client';
+
+    const terminal = document.querySelector('salsa-terminal');
+    terminal.addEventListener('salsa-error', (e) => {
+      document.querySelector('[role=status]').textContent = e.detail.message;
+    });
+    terminal.tickets = async (request, signal) => {
+      const response = await fetch('/tickets', { method: 'POST', body: JSON.stringify(request), signal });
+      const answer = await response.json();
+      if (!response.ok) throw new TicketError(answer.code, answer.message);
+      return answer;
+    };
+    terminal.connect();
+  </script>
+</html>
