@@ -53,21 +53,21 @@ Both products, recorded one after the other on the same shaped link and shown at
 
 | | Salsa | Guacamole | |
 |---|--:|--:|---|
-| Frames a second of a video, over a phone's hotspot | **26 fps** | 6.5 fps | 4× more |
-| Frames a second of a video, on a 1 Mbit/s link | **30 fps** | 4 fps | 7.5× more |
-| How far behind the desktop that video is shown, on a 1 Mbit/s link | **184 ms** | 5.8 s | 32× faster |
-| Bandwidth that video takes on broadband | **3.6 Mbit/s** | 9.5 Mbit/s | 2.6× less |
-| A key typed in SSH to its letter on screen, over a phone's hotspot | **12 ms** | 158 ms | 14× faster |
-| A click to an RDP desktop's first picture, on broadband | **407 ms** | 2.8 s | 6.8× faster |
-| The same on a first visit, nothing cached, over a phone's hotspot | **2.9 s** | 13 s | 4.3× faster |
-| Back after the network drops for 5 s | **669 ms** | 3.2 s | 4.8× faster |
-| Server CPU while that video plays | **50 %** | 78 % | 1.6× less |
-| Server memory with one SSH session open | **95 MB** | 277 MB | 2.9× less |
-| Server start to its first answer | **22 ms** | 3.3 s | 148× faster |
+| Frames a second of a video, over a phone's hotspot | **26 fps** | 6.5 fps | 3.9× more |
+| Frames a second of a video, on a 1 Mbit/s link | **29 fps** | 3 fps | 9.7× more |
+| How far behind the desktop that video is shown, on a 1 Mbit/s link | **190 ms** | 5.8 s | 30× faster |
+| Bandwidth that video takes on broadband | **3.5 Mbit/s** | 9.5 Mbit/s | 2.7× less |
+| A key typed in SSH to its letter on screen, over a phone's hotspot | **13 ms** | 169 ms | 13× faster |
+| A click to an RDP desktop's first picture, on broadband | **429 ms** | 2.7 s | 6.4× faster |
+| The same on a first visit, nothing cached, over a phone's hotspot | **3.2 s** | 12 s | 3.6× faster |
+| Back after the network drops for 5 s | **598 ms** | 3.3 s | 5.5× faster |
+| Server CPU while that video plays | **57 %** | 89 % | 1.6× less |
+| Server memory with one SSH session open | **94 MB** | 323 MB | 3.4× less |
+| Server start to its first answer | **25 ms** | 4.1 s | 167× faster |
 | Web client download (JS, WASM, CSS) | **299 kB** | 1.4 MB | 4.7× less |
 | Installed size | **221 MB** | 924 MB | 4.2× less |
 
-Each number is the median of the run below. **Salsa leads 204, level 15, Guacamole leads 4, of 223 rows.** Every row on every link, and each row where Guacamole leads, is in [the full report](docs/reports/bench.md).
+Each number is the median of the run below. **Salsa leads 205, level 13, Guacamole leads 4, of 222 rows.** Every row on every link, and each row where Guacamole leads, is in [the full report](docs/reports/bench.md).
 
 **A line typed in an SSH terminal, over a phone's hotspot (5 Mbit/s, 150 ms, 1 % loss)** (`mobile`)
 
@@ -77,7 +77,7 @@ Each number is the median of the run below. **Salsa leads 204, level 15, Guacamo
 
 [![An RDP connection opened from the home page, over home broadband (50 Mbit/s, 20 ms): Salsa on the left, Guacamole on the right](https://github.com/merameclabs/salsa/raw/bench-media/open-rdp-broadband.webp)](https://github.com/merameclabs/salsa/raw/bench-media/open-rdp-broadband.webm)
 
-<sub>Run `2026-12-28T01:52:57Z`: Salsa `salsa 0.2.0` at `a35a07cc56bc`; Guacamole (docker mode: guacd guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f, guacamole guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40, nginx 1.30.6); chromium 158.0.8127.88 (chrome), headless; 4 cores, x86_64, Linux 7.0.0-1020-azure.</sub>
+<sub>Run `2026-12-30T03:07:03Z`: Salsa `salsa 0.2.0` at `3a524083362a`; Guacamole (docker mode: guacd guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f, guacamole guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40, nginx 1.30.6); chromium 158.0.8127.88 (chrome), headless; 4 cores, x86_64, Linux 7.0.0-1020-azure.</sub>
 <!-- bench:end -->
 
 **Measure it yourself.** [`bench/`](bench/README.md) is the whole tool, and a workflow runs it
