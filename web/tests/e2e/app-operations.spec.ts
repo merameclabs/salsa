@@ -83,7 +83,7 @@ test("an --acme server's certificate needs the admin until it comes, and when it
   await expect(page.getByTestId('app-ops-cert')).toHaveAttribute('data-ok', 'false');
   answer = late;
   await page.reload();
-  await expect(needs).toHaveText([/^The HTTPS certificate from the ACME server ends .+, and renewing it has failed for over an hour: the log's/]);
+  await expect(needs).toHaveText([/^The HTTPS certificate from the ACME server ends .+, and renewing it has failed for over an hour: the log’s/]);
   await expect(page.getByTestId('app-ops-cert-kind')).toHaveText('From the ACME server, renewed by the server');
   await page.context().close();
 });
