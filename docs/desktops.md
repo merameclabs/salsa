@@ -95,7 +95,8 @@ the screen stops changing, what changed is sent again at a finer quality until t
 
 - **Browsers:** Chrome, Edge and Firefox decode AV1. Safari does only on a device with a hardware
   AV1 decoder (Apple's M3 and later, iPhone 15 Pro and later). A browser without AV1 gets a VNC
-  desktop as lossless rectangles, and an RDP desktop as passthrough ([RDP desktops](#rdp-desktops)).
+  desktop as lossless rectangles, and an RDP desktop as passthrough ([RDP desktops](#rdp-desktops)),
+  or as stills when it only watches one.
 - **Exact pixels:** add `?egress=rects` to the app's address (`https://HOST/app/?egress=rects`)
   and each VNC desktop opened from that page comes as lossless rectangles instead
   (`Picture: Lossless rectangles`). It costs more bytes on a busy screen. RDP desktops have no
