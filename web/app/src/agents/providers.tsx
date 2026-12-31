@@ -1,4 +1,4 @@
-// LLM providers (Agents in the app): the providers an admin set up so that Salsa starts agents itself
+// Model providers (under Agents): the providers an admin set up so that Salsa starts agents itself
 // (`admin_provider_list`), each with its model, base URL, roles, a run's token budget and whether its
 // key is set; Set up a provider (a dialog: its name, model, base URL, roles, budget and key,
 // `admin_provider_put` with `If-None-Match: *`); Change (the same dialog, by the tag the list read:

@@ -1,6 +1,6 @@
 // The agents' sub-navigation (Agents' access): Agents (those with a key of their own), Providers,
-// Clients, Tokens, Policy and Settings, the current one marked, as People's is. Its words are short:
-// each page's own title says the rest (LLM providers, Hosted clients, Connector tokens).
+// Apps, Tokens, Policy and Settings, the current one marked, as People's is. Its words are short:
+// each page's own title says the rest (Model providers, Connector tokens).
 
 import { useLayoutEffect, useRef } from 'preact/hooks';
 

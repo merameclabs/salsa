@@ -5896,7 +5896,7 @@ p.agents-command,
   max-inline-size: 10rem;
 }
 
-/* Service principals' word that the server has no LLM provider yet:
+/* The Agents page's word that the server has no model provider yet:
  * the sentence, and Set up a provider beside it, under it where the page is narrow. */
 .agents-no-provider {
   justify-content: space-between;

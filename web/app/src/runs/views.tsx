@@ -23,7 +23,7 @@
 //   words and waits shows the answer's first lines (the model's Markdown as plain text, runs/plain.ts),
 //   and **That’s all: mark done** beside the reply's field ends it done, the answer its summary (`run_done`). An ended
 //   run says why it ended (a failed run whose reason Salsa knows, whose it is to mend: its provider
-//   is an admin's, under Agents, LLM providers), and shows
+//   is an admin's, under Agents, Model providers), and shows
 //   its summary's first lines: what it did, or why it ended. A row kept in place while the person
 //   is on the lists says both on its one state line (a run that failed, used its budget or was
 //   killed: why in words, then its summary), whole in its title, and its first lines while the

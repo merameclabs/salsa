@@ -1,5 +1,5 @@
-// Hosted clients: every hosted MCP client, registered or CIMD, with how
-// many people allowed each (`admin_client_list`); Pre-register a client (the page header's action,
+// Apps: every hosted MCP client, registered or CIMD, with how
+// many people allowed each (`admin_client_list`); Pre-register an app (the page header's action,
 // which asks this view for its dialog: its client ID, name and redirect
 // URIs, `admin_client_put` with `If-None-Match: *`); Remove (a dialog, Cancel
 // focused: `admin_client_delete` by the tag the list read, every person's consent with it). Under
