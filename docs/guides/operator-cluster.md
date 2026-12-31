@@ -474,7 +474,8 @@ docker compose logs | grep 'first run: open'
 - `secrets/` holds the instance's three secrets, each a file only the image's user (uid 10001)
   reads: the TLS key, Postgres's password, and the instance's file. Compose gives each node and
   Postgres the ones it needs as Docker secrets: none of them is in `compose.yaml`, an image, or a
-  container's environment.
+  container's environment (from a checkout, `tools/container/no-secrets` looks for them there on
+  the Docker host).
 
 One of the nodes prints the first-run link: open it, and make the first admin as on one server.
 `docker compose ps` shows the five containers, the nodes `(healthy)`, and the CLI runs in any

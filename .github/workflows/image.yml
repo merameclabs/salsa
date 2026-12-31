@@ -285,7 +285,7 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ vars.DOCKERHUB_REPO }}
-          short-description: Salsa, a browser-native gateway for RDP, SSH and VNC, for arm64 and amd64
+          short-description: AI agents that use computers as people do, with a person in charge. For arm64 and amd64.
           readme-filepath: tools/container/dockerhub.md
 
       # What `attest` names: the image as the registry has it, by digest.

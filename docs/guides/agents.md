@@ -393,8 +393,8 @@ While a run works on a desktop, its head has **Pause**, **Take over** and **Watc
 
 - **Watch** opens the agent's desktop session in a tab of its own.
 - **Pause** stops the agent before its next action.
-- **Take over** opens its desktop in a tab of its own with the keyboard and pointer yours (`You
-  are in control`).
+- **Take over** opens its desktop in a tab of its own with the keyboard and pointer yours (`You're
+  in control`).
 - **Hand back**, in the panel or in that tab, lets it go on. **Tell the agent**, beside it in the
   tab, sends it your words with the hand-back.
 
@@ -447,8 +447,8 @@ action `guide.ask`.
 - **Talk**, the microphone in the panel's head, keeps the microphone open: say something and
   pause, and your words are sent as a message to the run (or as the task when no run goes on).
   **Read aloud** turns on with it, and Salsa doesn't listen while it speaks. "Stop" or "pause"
-  said alone pauses the agent. It turns off when you press it again or Escape, when the panel or
-  the tab is hidden, and after 3 minutes of silence.
+  said alone pauses the agent. It turns off when you press it again or Escape, when the panel is
+  hidden or the tab has been for a minute, and after 3 minutes of silence.
 
 ### On an SSH target
 
@@ -663,8 +663,8 @@ and `sdk/python/examples/task.py` and `web/packages/sdk/examples/task.ts` are wh
 ### What has to be there first
 
 The program signs in with an agent file (`$SALSA_AGENT_FILE`). Beside `salsa serve --dev` it
-needs none: it finds the dev agent's. Otherwise an admin's **Agents**, **Add a service
-principal** downloads one, or, in a shell on the server:
+needs none: it finds the dev agent's. Otherwise an admin's **Agents**, **Add an agent**
+downloads one, or, in a shell on the server:
 
 ```sh
 salsa principal keygen ci.pem >ci.jwk

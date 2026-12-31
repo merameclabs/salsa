@@ -34,7 +34,7 @@ most 16 MiB.
 SWP in TypeScript (`web/packages/client/src/swp/`). Both are held to the same golden vectors
 (`testdata/swp/vectors.json`). Messages are tag-length-value, and a reader skips a tag it doesn't
 know, so a newer end can talk to an older one. The client's `Hello` names the protocol versions
-it speaks and what it can do (its video decoders, for one).
+it speaks and what it can take (exact pixels over the video, for one).
 
 ## 2. WebTransport
 
@@ -138,8 +138,8 @@ A WebSocket over TLS carries the same SWP frames, for networks that drop UDP and
    page and kept only in its memory. A client may ask for the nonce ahead of its `Hello`
    (`?challenge=early`): the `Hello`, the proof and the attachment then go in one flight, a round
    trip sooner. A stolen ticket is of no use without the key.
-3. **What the client says of itself.** `Hello` names the client's mode, the video codecs it
-   decodes, its screen and its scale.
+3. **What the client says of itself.** `Hello` names the client's mode and what it can take.
+   The `Open` that follows names the video codecs it decodes, its size and its scale.
 
 Agents and programs don't use tickets. They call the API with a token:
 [`security.md`](security.md) §5.

@@ -23,13 +23,6 @@ port_idp_lan := `echo $((5557 + ${SALSA_SLOT:-0} * 100))`
 port_embed_plain := `echo $((8453 + ${SALSA_SLOT:-0} * 100))`
 port_embed_react := `echo $((8454 + ${SALSA_SLOT:-0} * 100))`
 port_embed_iframe := `echo $((8463 + ${SALSA_SLOT:-0} * 100))`
-# The Windows client's build (`just client-windows`).
-client_windows := "target/x86_64-pc-windows-gnu/release/salsa-client.exe"
-# The x86 server's CPU baseline for `just release`: AVX2, FMA, BMI2 and MOVBE, which
-# every x86 server CPU since Intel's Haswell (2013) and AMD's Excavator (2015) has.
-# tools/quick-start/quick-start.sh refuses a CPU without AVX2. `just release_x86_cpu=x86-64 release`
-# builds for the baseline instead (for an old against new measure).
-release_x86_cpu := "x86-64-v3"
 # The origin `just dev-embed` lists with no host on it: tools/harness/embed-page serves a page there.
 port_embed_page := `echo $((8473 + ${SALSA_SLOT:-0} * 100))`
 # `just dev-cluster`'s fronts (dev, then --login), and its nodes after the first: dev's on 8482–8489,
@@ -38,6 +31,13 @@ port_front := `echo $((8448 + ${SALSA_SLOT:-0} * 100))`
 port_front_login := `echo $((8449 + ${SALSA_SLOT:-0} * 100))`
 port_nodes := `echo $((8480 + ${SALSA_SLOT:-0} * 100))`
 port_nodes_login := `echo $((8490 + ${SALSA_SLOT:-0} * 100))`
+# The Windows client's build (`just client-windows`).
+client_windows := "target/x86_64-pc-windows-gnu/release/salsa-client.exe"
+# The x86 server's CPU baseline for `just release`: AVX2, FMA, BMI2 and MOVBE, which
+# every x86 server CPU since Intel's Haswell (2013) and AMD's Excavator (2015) has.
+# tools/quick-start/quick-start.sh refuses a CPU without AVX2. `just release_x86_cpu=x86-64 release`
+# builds for the baseline instead (for an old against new measure).
+release_x86_cpu := "x86-64-v3"
 
 # List the recipes.
 default:
@@ -51,6 +51,7 @@ default:
 # On a terminal the server runs as its own foreground job (`set -m`), so Ctrl-C reaches only the
 # server and jq, never just (which reports any SIGINT it catches as an error). jq ignores SIGINT
 # and exits when the server closes the pipe, so a clean shutdown exits 0.
+# Build the web client and run `salsa serve --dev` on https://127.0.0.1:8443: no sign-in, no targets.
 dev: web-build
     if [[ -t 0 ]]; then set -m; fi; \
     state=${XDG_STATE_HOME:-$HOME/.local/state}/salsa${SALSA_SLOT:+-slot$SALSA_SLOT}; \
@@ -107,7 +108,7 @@ dev: web-build
 # `SALSA_DEV_RDP_CLASS=lean|full just dev-ssh` writes `class` into the rdp targets' tables
 # (each target's own): with `lean`, a page in desktop mode opens dev-rdp and
 # dev-rdp-progressive over passthrough with no salsa frame and no salsa encode (the session's adapter
-# alone, which only its opener views); `full`, the default, runs both, as before.
+# alone, which only its opener views); `full`, the default, runs both.
 # A target's sessions take the Video profile, and forced Epochs, from what `salsa rdp
 # probe` stored of its host. Once salsa serve has the config's targets, dev-ssh probes those it can
 # (vaulted NTLM: not dev-rdp under Kerberos, which the probe doesn't speak yet) in the background, and
@@ -118,8 +119,8 @@ dev: web-build
 # (preferring one with cpu too), as a systemd service with Delegate=yes runs it: each session's
 # adapter then gets a cgroup of its own with its class's limits. It prints `cgroup: DIR`, and
 # removes DIR when the server stops.
-# `SALSA_DEV_TAGS=TAG[,TAG…] just dev-ssh` gives dev-ssh, dev-vnc, dev-rdp and dev-rdp-progressive
-# those tags, which the agent policy reads: with `prod`, the built-in policy holds
+# `SALSA_DEV_TAGS=TAG[,TAG…] just dev-ssh` gives dev-ssh, dev-vnc and the RDP desktops (dev-rdp,
+# dev-rdp-you, dev-rdp-progressive, dev-rdp-avc) those tags, which the agent policy reads: with `prod`, the built-in policy holds
 # the dev agent's commands and file writes there, and its pointer and keyboard on the desktops,
 # until the page confirms them. A server's tags are fixed when it starts, so there is always a
 # second target on the sshd, prod-ssh, tagged prod (and only prod): what the tag does to an agent's
@@ -493,7 +494,7 @@ _dev-ssh mode: (_dev-settings if mode == "embed" { "dev-embed" } else { "dev-ssh
       "$tmp/sshd.json" >>"$tmp/salsa.toml"
     if [[ -n ${SALSA_DEV_TAGS:-} ]]; then
       jq -rn --arg t "$SALSA_DEV_TAGS" '"tags = \($t | split(",") | tojson)"' >>"$tmp/salsa.toml"
-      echo "dev-ssh's, dev-vnc's, dev-rdp's and dev-rdp-progressive's tags: $SALSA_DEV_TAGS"
+      echo "dev-ssh's, dev-vnc's and the RDP desktops' tags: $SALSA_DEV_TAGS"
     fi
     if [[ -n ${SALSA_DEV_SUDO:-} ]]; then
       sudo_path=$SALSA_DEV_SUDO
@@ -554,7 +555,7 @@ _dev-ssh mode: (_dev-settings if mode == "embed" { "dev-embed" } else { "dev-ssh
     fi
     # The desktops' clipboard policy: `salsa serve` checks the value.
     clipboard=${SALSA_DEV_CLIPBOARD:-both}
-    # dev-vnc, last of all: an X desktop with an xterm, over VNC with an 8-character
+    # dev-vnc: an X desktop with an xterm, over VNC with an 8-character
     # random password. It reaches files only through printf, a builtin, and the vault through
     # stdin: never a process's argument.
     vnc_pw=$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 8)
@@ -1120,18 +1121,22 @@ dev-login: (_dev-settings "dev-login") web-build client-windows
     # The public URL: the server's, or `just dev-cluster --login`'s front's.
     public=https://localhost:{{ port_login }}
     if [[ -n ${SALSA_DEV_NODES:-} ]]; then public=https://localhost:$SALSA_DEV_FRONT; fi
-    target/debug/salsa-dev testenv idp --json --port {{ port_idp }}       --redirect-uri "$public/auth/oidc/callback" >"$tmp/idp.json" &
+    target/debug/salsa-dev testenv idp --json --port {{ port_idp }} \
+      --redirect-uri "$public/auth/oidc/callback" >"$tmp/idp.json" &
     pids+=($!)
     wait_json idp "$tmp/idp.json" "${pids[-1]}"
     for t in "dev-ssh ops" "lab-ssh lab" "prod-ssh ops prod"; do
       read -r name role tag <<<"$t"
-      target/debug/salsa target add "$name" --replace --state-dir "$state" --role "$role" ${tag:+--tag "$tag"}         --host 127.0.0.1 --port "$(jq -r .port "$tmp/sshd.json")" --user "$(jq -r .user "$tmp/sshd.json")"         --host-key "$(jq -r .host_key_sha256 "$tmp/sshd.json")" >/dev/null
+      target/debug/salsa target add "$name" --replace --state-dir "$state" --role "$role" ${tag:+--tag "$tag"} \
+        --host 127.0.0.1 --port "$(jq -r .port "$tmp/sshd.json")" --user "$(jq -r .user "$tmp/sshd.json")" \
+        --host-key "$(jq -r .host_key_sha256 "$tmp/sshd.json")" >/dev/null
     done
     target/debug/salsa user grant alice@example.test ops --state-dir "$state" >/dev/null
     target/debug/salsa user grant bob@example.test lab --state-dir "$state" >/dev/null
     target/debug/salsa user grant carol@example.test audit --state-dir "$state" >/dev/null
     target/debug/salsa user grant frank@example.test admin --state-dir "$state" >/dev/null
-    jq -r '"[recording]\nauditor_role = \"audit\"\n\n[admin]\nroles = [\"admin\"]\nstep_up = false\n\n[oidc]\nissuer = \(.issuer | tojson)\nclient_id = \(.client_id | tojson)\nclient_secret_file = \(.client_secret_file | tojson)\nca_file = \(.ca_file | tojson)\n\n[dialer]\nallow_loopback = true"'       "$tmp/idp.json" >"$tmp/salsa.toml"
+    jq -r '"[recording]\nauditor_role = \"audit\"\n\n[admin]\nroles = [\"admin\"]\nstep_up = false\n\n[oidc]\nissuer = \(.issuer | tojson)\nclient_id = \(.client_id | tojson)\nclient_secret_file = \(.client_secret_file | tojson)\nca_file = \(.ca_file | tojson)\n\n[dialer]\nallow_loopback = true"' \
+      "$tmp/idp.json" >"$tmp/salsa.toml"
     jq -rn --arg p "$witness" '"\n[[witness]]\nname = \"local-file\"\nkind = \"file\"\npath = \($p | tojson)"' >>"$tmp/salsa.toml"
     if [[ -n $store_toml ]]; then printf '\n%s\n' "$store_toml" >>"$tmp/salsa.toml"; fi
     echo "witness: $witness (target/debug/salsa anchor verify --state-dir $state --witness $witness)"
@@ -1185,7 +1190,9 @@ dev-login: (_dev-settings "dev-login") web-build client-windows
         ${SALSA_DEV_WEBTRANSPORT:+--webtransport "$SALSA_DEV_WEBTRANSPORT"} "${serve_args[@]}"
       exit
     fi
-    target/debug/salsa serve --listen 127.0.0.1:{{ port_login }} --public-url https://localhost:{{ port_login }}       --state-dir "$state" --web-root web/dist --config "$tmp/salsa.toml" "${serve_args[@]}" |       (trap '' INT; exec jq --unbuffered -r '"Open https://localhost:{{ port_login }} (SWP at wss://localhost:{{ port_login }}/swp)"')
+    target/debug/salsa serve --listen 127.0.0.1:{{ port_login }} --public-url https://localhost:{{ port_login }} \
+      --state-dir "$state" --web-root web/dist --config "$tmp/salsa.toml" "${serve_args[@]}" | \
+      (trap '' INT; exec jq --unbuffered -r '"Open https://localhost:{{ port_login }} (SWP at wss://localhost:{{ port_login }}/swp)"')
 
 # Login mode beyond loopback: `salsa serve` on 0.0.0.0:8445 as https://salsa.test:8445,
 # with its own certificate for salsa.test from a test CA ([tls]), a throwaway sshd and a test IdP
@@ -1286,6 +1293,7 @@ release: web-build
 
 # The salsa binary's link order (crates/salsa/link/idle-order.txt; tools/idle-order says when): the
 # functions the idle server runs, read from an instrumented build of its own in target/idle-profile.
+# Write the salsa binary's link order again (tools/idle-order).
 [positional-arguments]
 idle-order *args:
     tools/idle-order "$@"
@@ -1308,6 +1316,7 @@ bundle url="https://github.com/merameclabs/salsa/releases/latest/download": rele
 # The container image (docs/guides/operator.md, "Build from source"; tools/container/image.py): the
 # release binary and the Nix store paths it links, as target/image/salsa-VERSION-linux-ARCH.tar.gz,
 # which `docker load` takes as merameclabs/salsa:VERSION and :latest, for this machine's architecture.
+# The container image, from the release binary, in target/image/.
 image: release (client-downloads "target/clients")
     tools/container/image --bin target/release/salsa --clients target/clients --out target/image
 
@@ -1356,6 +1365,7 @@ _demo-local-free flags:
 
 # The vision demo with first run open: as `just demo`, but nobody is granted a role, so the
 # first-run link salsa serve prints (shown before the last line) makes the first admin in the app.
+# `demo` with nobody granted a role: the first-run link makes the first admin.
 demo-first-run: release
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1366,6 +1376,7 @@ demo-first-run: release
 
 # Formatting, clippy and the web typecheck, with what the typecheck reads made first where it is
 # missing or old (a fresh checkout has none of it).
+# cargo fmt --check, clippy with -D warnings, and the TypeScript typecheck.
 check: web-install
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -1383,6 +1394,7 @@ gate *args:
 # The Rust tests (nextest, no retries) and the web unit tests, with what these read made first, as
 # for `check`. The Rust tests' temporary files go where the gate's do, in RAM when 2000 MB of it are
 # free (tools/checks/scratch.py): all the Rust tests at once were seen to hold 951 MB.
+# The Rust tests (cargo-nextest, no retries) and the web unit tests.
 test: web-install
     tools/checks/scratch.py 2000 cargo nextest run --workspace --locked --retries 0
     node web/scripts/needs.mjs tests
@@ -1413,6 +1425,7 @@ _e2e *args: web-build
 # feature `h264`, OpenH264 from source, which the build that ships doesn't have), into target/h264.
 # The tests of an RDP host's AVC decoded by salsa frame run on it (desktop-h264.spec.ts), and
 # with its salsa-dev (desktop-interop.spec.ts's H.264 fixtures).
+# `e2e` with a second server built with Salsa's own H.264 (the cargo feature `h264`).
 [positional-arguments]
 e2e-h264 *args:
     tools/checks/turn --why "just e2e-h264 in {{ justfile_directory() }}" -- {{ just_executable() }} _e2e-h264 "$@"
@@ -1453,6 +1466,7 @@ _walk *args: web-build
 # `just scale waiting` measures the waiting runs' part alone (about 6 minutes: a waiting run's
 # check, and a crowd of them against the instance's checks a second) and writes that part; `just
 # scale turns` a running run's turn (about 10 minutes: its statements, by Postgres's count).
+# Measure the scale report (docs/reports/scale.md) on three release nodes: about 20 minutes.
 [positional-arguments]
 scale *args:
     tools/checks/turn --alone --why "just scale in {{ justfile_directory() }}" -- {{ just_executable() }} _scale "$@"
@@ -1468,6 +1482,7 @@ _scale *args:
 # writing into docs/guides/images/ each picture that is missing or stale there, to be committed, and
 # leaving the others byte for byte (checks/embed/shots.py holds the guides to them). It ends with the
 # list of what it wrote.
+# Take the guides' pictures that are missing or stale again, into docs/guides/images/.
 guide-shots:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -1504,8 +1519,6 @@ clips *names: release
     fi
     for name in "${names[@]}"; do node tools/clips/record.mjs "$name"; done
 
-# Regenerate the REST clients from api/openapi.json: the Python SDK's (sdk/python/src/salsa_sdk/api.py)
-# and @salsa/api's (web/packages/api/src/api.ts).
 # A release build of the Salsa client, stripped and made to run on any glibc
 # distribution by tools/client/bundle.sh, into DIR, which a server's `[client] downloads` names,
 # and the Windows build beside it.
@@ -1522,8 +1535,10 @@ client-windows:
     CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo zigbuild --release --target x86_64-pc-windows-gnu -p salsa-client --locked
 
-# Both generated clients from api/openapi.json, and @salsa/api's version, which is the API's
+# The Python SDK's client (sdk/python/src/salsa_sdk/api.py) and @salsa/api's
+# (web/packages/api/src/api.ts), and @salsa/api's version, which is the API's
 # (checks/embed/stability.py holds it there).
+# Regenerate the REST clients from api/openapi.json.
 sdk-gen:
     python3 -I sdk/python/gen.py api/openapi.json sdk/python/src/salsa_sdk/api.py
     python3 -I sdk/python/gen.py --lang typescript api/openapi.json web/packages/api/src/api.ts
@@ -1539,11 +1554,13 @@ sdk-test:
 # cargo fuzz build: it reads crates/salsa-fuzz/corpus/TARGET and regressions/TARGET, writes
 # new inputs to target/fuzz/corpus/TARGET, and a finding to crates/salsa-fuzz/artifacts/TARGET/.
 # crates/salsa-fuzz/README.md has the rest.
+# Fuzz one parser (swp, vt, rfb or gfx) for SECONDS.
 fuzz target seconds="3600":
     crates/salsa-fuzz/fuzz.sh run {{ target }} {{ seconds }}
 
 # Merge target/fuzz/corpus/TARGET and the committed corpus into a minimized
 # crates/salsa-fuzz/corpus/TARGET (libFuzzer's -merge=1 into a fresh directory).
+# Minimize a fuzz target's corpus into crates/salsa-fuzz/corpus/TARGET.
 fuzz-cmin target:
     crates/salsa-fuzz/fuzz.sh cmin {{ target }}
 
@@ -1585,6 +1602,7 @@ packages: web-build
 # its own, not web/dist, so it runs beside a `just e2e` or `just dev-ssh` serving that: the codecs
 # and the packages (web/package.json's `build`, less its web/dist steps; each package's dist/ is
 # swapped in whole, and measured where it is), then the app.
+# Where each bundle budget stands; --against REV says where a change's bytes went.
 [positional-arguments]
 bundle-size *args: web-install
     #!/usr/bin/env bash
