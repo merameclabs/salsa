@@ -50,15 +50,15 @@ test('an admin reads what needs them on the Operations page @app', async ({ brow
     const needs = page.getByTestId('app-ops-needs').getByRole('listitem');
     await expect(needs).toHaveText([
       /^The HTTPS certificate ends in 3 days \(.+\): replace \[tls\] cert_file and key_file, then restart salsa serve\.$/,
-      /^The disk with node n1's recordings is full in about 9 hours at today's pace: 1\.2 GB left of 30 GB\. Once it is full no session opens/,
-      /^Node n1 is fenced: it hasn't read its store's kill log for 412 s/,
-      '3 agent calls wait for a person\'s confirmation.',
+      /^The disk with node n1’s recordings is full in about 9 hours at today’s pace: 1\.2 GB left of 30 GB\. Once it is full no session opens/,
+      /^Node n1 is fenced: it hasn’t read its store’s kill log for 412 s/,
+      '3 agent calls wait for a person’s confirmation.',
     ]);
     await expect(page.getByTestId('app-ops-nothing')).toHaveCount(0);
     await expect(page.getByTestId('app-ops-cert')).toHaveAttribute('data-ok', 'false');
     await expect(page.getByTestId('app-ops-cert-kind')).toHaveText('Configured ([tls])');
     await expect(page.getByTestId('app-ops-disk')).toHaveAttribute('data-ok', 'false');
-    await expect(page.getByTestId('app-ops-disk')).toHaveText(/state directory\. Full in about 9 hours at today's pace\.$/);
+    await expect(page.getByTestId('app-ops-disk')).toHaveText(/state directory\. Full in about 9 hours at today’s pace\.$/);
     await expect(page.getByTestId('app-ops-outage')).toHaveAttribute('data-ok', 'false');
     await expect(page.getByTestId('app-ops-outage-state')).toHaveText('Fenced: no new session, resume or join');
     await expect(page.getByTestId('app-ops-approver-u-aaaaaaaaaaaaaaaaaaaaaaaa')).toHaveText('alice@example.test');
@@ -78,8 +78,8 @@ test("an --acme server's certificate needs the admin until it comes, and when it
   await page.route((u) => u.pathname === '/api/v1/admin/operations', (route) => route.fulfill({ json: answer }));
   await page.goto(appUrl('admin/operations'));
   const needs = page.getByTestId('app-ops-needs').getByRole('listitem');
-  await expect(needs).toHaveText([/^No HTTPS certificate from the ACME server yet: browsers are shown the self-signed one, and warn\. The log's “ACME: the order failed” says why/]);
-  await expect(page.getByTestId('app-ops-cert-kind')).toHaveText("Self-signed, until the ACME server's first comes");
+  await expect(needs).toHaveText([/^No HTTPS certificate from the ACME server yet: browsers are shown the self-signed one, and warn\. The log’s “ACME: the order failed” says why/]);
+  await expect(page.getByTestId('app-ops-cert-kind')).toHaveText('Self-signed, until the ACME server’s first comes');
   await expect(page.getByTestId('app-ops-cert')).toHaveAttribute('data-ok', 'false');
   answer = late;
   await page.reload();
