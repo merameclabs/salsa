@@ -1,5 +1,5 @@
 // A pending confirmation decided where it is listed (the Inbox's cards, the runs view's rows,
-// home's Needs you): the decision sent, then the words that say how it went, and the app's lists
+// home's Waiting for you): the decision sent, then the words that say how it went, and the app's lists
 // without it, read again; and what the views that list what waits share: what waits, as they are
 // drawn (`useWaiting`), and one answer at a time (`useAnswers`). A module that the Inbox's chunk and the runs view's share.
 

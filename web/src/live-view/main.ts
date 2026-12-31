@@ -19,7 +19,8 @@ import type { PictureStats } from './picture.ts';
 import { View, failedCall, plainError, requestOf } from './view.ts';
 import type { Part } from './view.ts';
 
-const VERSION = '46';
+/** The view's version, as its build defines it (vite.live-view.config.ts): the client's. */
+declare const __SALSA_VERSION__: string;
 
 function part(testid: string): HTMLElement {
   const el = document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
@@ -391,7 +392,7 @@ function stats(): Json {
 
 (window as unknown as { __salsaLiveView: { stats(): Json } }).__salsaLiveView = { stats };
 
-void bridge.initialize(VERSION).then(
+void bridge.initialize(__SALSA_VERSION__).then(
   () => {
     // The first size, now that the host listens.
     bridge.notify('ui/notifications/size-changed', documentSize());

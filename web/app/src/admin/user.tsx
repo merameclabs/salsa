@@ -325,7 +325,7 @@ function Opens({ user, known }: { readonly user: AdminUser; readonly known: Read
               <div key={name} data-testid={`app-admin-user-opens-${name}`}>
                 <dt>{t('users.user.opens.role', { role: name })}</dt>
                 <dd>
-                  {role != null && role.kind !== null && <span class="user-opens-kind">{t(`roles.kind.${role.kind}`)}</span>}
+                  {role != null && role.kind !== null && <span>{t(`roles.kind.${role.kind}`)}</span>}
                   {role != null && role.targets.length > 0 && (
                     <ul class="roles-targets">
                       {role.targets.map((target) => (

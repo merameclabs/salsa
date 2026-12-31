@@ -4,8 +4,9 @@
 // runs view's chunk: the entry has runs/model.ts alone, for the navigation's count.
 //
 // - **The pill** says the run's state in a word, its colour repeating it: a run that needs the
-//   person `warning`, with what for (`Waiting for you: sign in`), one at work `info`, done `success`, failed, over its budget or killed
-//   `danger`, stopped, waiting for a change or for its provider (`retrying`) `neutral`.
+//   person `warning`, with what for (`Waiting for you: sign in`), one at work `info`, failed, over its budget or killed
+//   `danger`, done, stopped, waiting for a change or for its provider (`retrying`) `neutral` (a done
+//   run whose last change failed `warning`).
 // - **Its time:** how long it has waited for the person, while it does and Salsa knows since when
 //   (a confirmation, a reply, a request for a person: `waitedFrom`, the run's `since`, which a
 //   restart of the server doesn't reset);

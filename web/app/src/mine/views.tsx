@@ -151,7 +151,7 @@ export function MineView() {
               is no app, and folded once one is connected. */}
           <details class="providers-more" open={ready.apps.length === 0}>
             <summary data-testid="app-mine-connect-show">{t('mine.connect')}</summary>
-            <div class="providers-more-fields">
+            <div>
               <p class="view-text">{t('mine.connect.command')}</p>
               <p class="agents-command" data-testid="app-mine-connect">
                 {t('mine.connect.run', { url: `${window.location.origin}/mcp` })}
@@ -171,7 +171,7 @@ export function MineView() {
               </h2>
               <p>{t('mine.tokens.text')}</p>
             </div>
-            <div class="ds-page-header-action">
+            <div>
               <Button variant="primary" icon={plus} testId="app-mine-token-new" onClick={() => setMaking(true)}>
                 {t('mine.tokens.new')}
               </Button>

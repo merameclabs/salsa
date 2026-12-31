@@ -1,4 +1,4 @@
-// A service principal's files (Agents' access): the server's URL, the agent file, the PEM and the key.
+// A service principal's files: the server's URL, the agent file, the PEM and the key.
 
 import assert from 'node:assert/strict';
 import { createPublicKey, createPrivateKey, sign, verify } from 'node:crypto';

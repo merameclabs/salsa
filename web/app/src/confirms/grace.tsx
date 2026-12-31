@@ -17,6 +17,16 @@ import { t } from '../messages/index.ts';
 import { decideListed, useAnswers } from './decide.ts';
 import { graceLabel, graceLeft, graceText } from './model.ts';
 
+/** A double-click on a card's or a row's buttons decides once: its second press, which lands on
+ * the next one's button when the first one's card has gone from under the pointer, does nothing.
+ * (A key's press counts 0.) */
+export function onePress(e: MouseEvent): void {
+  if (e.detail > 1 && e.target instanceof Element && e.target.closest('button') !== null) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+}
+
 /** How often a countdown reads the clock. */
 const TICK_MS = 250;
 

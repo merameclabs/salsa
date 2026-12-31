@@ -137,10 +137,9 @@ export function Forbidden({ text }: { readonly text: string }) {
 /** A view's root and its heading, which takes the focus on navigation; with `text` (one line on
  * what the page is for) or `action` (the page's main action, at the heading's end), the design
  * system's page header (the admin's pages have both). */
-export function Page({ testId, title, headingTestId, text, textTestId, action, children }: {
+export function Page({ testId, title, text, textTestId, action, children }: {
   readonly testId: string;
   readonly title: string;
-  readonly headingTestId?: string | undefined;
   readonly text?: string | undefined;
   /** The line's test id: `${testId}-text` unless set. */
   readonly textTestId?: string | undefined;
@@ -148,7 +147,7 @@ export function Page({ testId, title, headingTestId, text, textTestId, action, c
   readonly children?: ComponentChildren;
 }) {
   const heading = (
-    <h1 tabIndex={-1} data-testid={headingTestId}>
+    <h1 tabIndex={-1}>
       {title}
     </h1>
   );
@@ -166,7 +165,7 @@ export function Page({ testId, title, headingTestId, text, textTestId, action, c
               <p data-testid={textTestId ?? `${testId}-text`}>{text}</p>
             </div>
           )}
-          {action !== undefined && <div class="ds-page-header-action">{action}</div>}
+          {action !== undefined && <div>{action}</div>}
         </header>
       )}
       {children}

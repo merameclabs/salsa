@@ -324,6 +324,24 @@ test("a held call's link opens its confirmation, which says once it was answered
   expect(decided.status()).toBe(200);
   await expect(page.getByTestId('app-confirm-state')).toHaveText('Declined: the agent was told.', { timeout: 10_000 });
 
+  // One read of it that fails meanwhile (the server away for a moment) doesn't end the page's reads.
+  const third = await holdAct(page, desk.target, 320, 220);
+  await page.goto(third.url);
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
+  let failed = 0;
+  const reads = (u: URL) => u.pathname === `/api/v1/me/approvals/${third.id}`;
+  await page.route(reads, (route) =>
+    route.request().method() === 'GET' && failed++ === 0
+      ? route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Away', status: 503, code: 'store_away', detail: 'away' }) })
+      : route.continue(),
+  );
+  await expect.poll(() => failed, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
+  const declined = await page.request.post(`${salsaUrl()}/api/v1/me/approvals/${third.id}`, { data: { decision: 'decline' } });
+  expect(declined.status()).toBe(200);
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Declined: the agent was told.', { timeout: 10_000 });
+  await page.unroute(reads);
+
   // One that isn't there.
   await page.goto(appUrl('confirmations/ap-000000000000000000000000'));
   await expect(page.getByTestId('app-confirm-gone')).toBeVisible();

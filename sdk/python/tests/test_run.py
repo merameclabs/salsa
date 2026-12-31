@@ -224,6 +224,14 @@ def test_reads_go_on_after_a_failure_that_may_pass(fake: FakeSalsa, salsa: Salsa
     assert len(script.reads) == 1
 
 
+NO_KEY = {
+    "code": "invalid_request",
+    "status": 400,
+    "detail": "the request breaks a rule",
+    "errors": [{"in": "body", "name": "/start_key", "detail": "isn't a member of RunRequest"}],
+}
+
+
 def test_a_start_with_no_answer_is_sent_again_with_its_key(fake: FakeSalsa, salsa: Salsa) -> None:
     script = Script(fake)
     script.starts = [httpx.Response(504, text="<html>"), httpx.Response(503, json=BUSY)]
@@ -242,6 +250,26 @@ def test_a_start_with_no_answer_is_sent_again_with_its_key(fake: FakeSalsa, sals
     with pytest.raises(SalsaError, match="precondition_failed"):
         salsa.start_run("x", target="t")
     assert len(script.keys) == 6
+
+
+def test_a_server_from_before_keys_gets_a_start_without_one_unless_one_went_unanswered(
+    fake: FakeSalsa, salsa: Salsa
+) -> None:
+    script = Script(fake)
+    script.starts = [httpx.Response(400, json=NO_KEY)]
+    assert salsa.start_run("x", target="t").id == ID
+    assert script.keys[0] is not None and script.keys[1:] == [None]
+    # An earlier try may have started it: that one's failure is raised, and nothing sent.
+    script.starts = [httpx.Response(504, text="<html>"), httpx.Response(400, json=NO_KEY)]
+    with pytest.raises(SalsaError) as raised:
+        salsa.start_run("x", target="t")
+    assert raised.value.status == 504
+    assert len(script.keys) == 4
+    # One's own key is never left out.
+    script.starts = [httpx.Response(400, json=NO_KEY)]
+    with pytest.raises(SalsaError) as raised:
+        salsa.start_run("x", target="t", start_key="nightly-7")
+    assert raised.value.status == 400
 
 
 def test_a_run_that_does_not_end_done_raises_why(fake: FakeSalsa, salsa: Salsa) -> None:

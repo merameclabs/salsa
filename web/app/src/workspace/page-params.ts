@@ -1,13 +1,12 @@
-// The page's own connection parameters, as the old page reads them: read once,
-// from the URL the app was loaded at, and applied to every session the app makes.
+// The page's own connection parameters: read once, from the URL the app was loaded at, and
+// applied to every session the app makes. Join links carry none of them.
 //
 // - `?transport=webtransport|wss` forces one of the client's transports; anything else is the race.
 //   The sessions' elements take it as their `transport`.
-// - `?egress=v|rects|passthrough|stills` is the egress each desktop asks for (as
-//   the old page's query); anything else is the library's choice. Desktops take it as their
-//   `egress`. Join links don't carry it either.
+// - `?egress=v|rects|passthrough|stills` is the egress each desktop asks for; anything else is
+//   the library's choice. Desktops take it as their `egress`.
 // - `?dev_latency_ms=N` goes to the SWP URL of each ticket, as it is: only a `--dev` server honours
-//   it, and a bad value fails there the same way. Join links don't carry either.
+//   it, and a bad value fails there the same way.
 
 import type { DesktopEgress, Ticket, TicketSource, Transport } from '@salsa/client';
 
