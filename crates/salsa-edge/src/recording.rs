@@ -583,14 +583,25 @@ async fn elsewhere(state: &AppState, plays: &Plays, id: &str) -> ApiError {
     }
 }
 
+/// The data key `key` holds.
+pub(crate) fn data_key_of(
+    key: &salsa_ipc::Secret,
+) -> Result<salsa_rec::DataKey, salsa_rec::ReadError> {
+    salsa_rec::DataKey::from_bytes(key.expose())
+        .ok_or_else(|| salsa_rec::ReadError::Key("a malformed data key".into()))
+}
+
 /// The data key `key` holds, for [`salsa_rec::verify`] and what is built on it.
 pub(crate) fn data_key(
     key: salsa_ipc::Secret,
 ) -> impl FnOnce(&salsa_rec::Header) -> Result<salsa_rec::DataKey, salsa_rec::ReadError> {
-    move |_| {
-        salsa_rec::DataKey::from_bytes(key.expose())
-            .ok_or_else(|| salsa_rec::ReadError::Key("a malformed data key".into()))
-    }
+    move |_| data_key_of(&key)
+}
+
+/// The answer for a recording whose file can't be read, `reason` in the log.
+pub(crate) fn unreadable(path: &Path, reason: &str) -> ApiError {
+    tracing::warn!(path = %path.display(), %reason, "recording unreadable");
+    ApiError::new(Code::Internal, "the recording can't be read")
 }
 
 /// Reads the recording at `path`, opens its data key and runs `read` (which verifies it whole)
@@ -616,10 +627,7 @@ async fn read_verified<T: Send + 'static>(
     let data = match data {
         Ok(Ok(data)) => data,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return Err(missing()),
-        Ok(Err(e)) => {
-            tracing::warn!(path = %path.display(), reason = %e, "recording unreadable");
-            return Err(ApiError::new(Code::Internal, "the recording can't be read"));
-        }
+        Ok(Err(e)) => return Err(unreadable(path, &e.to_string())),
         Err(e) => return Err(ApiError::new(Code::Internal, e.to_string())),
     };
     let invalid = |reason: String| {

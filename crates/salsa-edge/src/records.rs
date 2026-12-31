@@ -54,7 +54,7 @@ use tokio::sync::mpsc;
 
 use crate::AppState;
 use crate::api::{ApiError, Code};
-use crate::recording::{Access, is_live, open_key};
+use crate::recording::{Access, data_key_of, is_live, open_key, unreadable};
 
 /// The body's media type.
 pub(crate) const CONTENT: &str = "application/vnd.salsa.records";
@@ -430,12 +430,6 @@ impl Had {
     }
 }
 
-/// The data key `key` holds.
-fn data_key(key: &salsa_ipc::Secret) -> Result<salsa_rec::DataKey, salsa_rec::ReadError> {
-    salsa_rec::DataKey::from_bytes(key.expose())
-        .ok_or_else(|| salsa_rec::ReadError::Key("a malformed data key".into()))
-}
-
 /// Pass 1: the recording `id` at `path`, from `file`, verified as `verify_reader` does and
 /// indexed: kept from an earlier request when the file is as it was then, the segments that follow
 /// when it only grew, or the whole file read (see the module's docs). Stops when `cancel` is set.
@@ -467,7 +461,7 @@ pub(crate) fn pass1(
         let grown =
             old.stamp.ino == stamp.ino && stamp.len > old.stamp.len && !old.verified().complete;
         if grown {
-            let data_key = data_key(key).map_err(Failed::Read)?;
+            let data_key = data_key_of(key).map_err(Failed::Read)?;
             file.seek(SeekFrom::Start(old.verified().bytes_verified))
                 .map_err(io)?;
             let reader = std::io::BufReader::with_capacity(256 * 1024, &mut *file);
@@ -492,7 +486,7 @@ pub(crate) fn pass1(
     file.seek(SeekFrom::Start(0)).map_err(io)?;
     let reader = std::io::BufReader::with_capacity(256 * 1024, &mut *file);
     let key = |_: &salsa_rec::Header| match key {
-        Some(key) => data_key(key),
+        Some(key) => data_key_of(key),
         None => Err(salsa_rec::ReadError::Key(
             "the recording's header changed while it was read".into(),
         )),
@@ -737,7 +731,7 @@ pub(crate) async fn open(state: &AppState, id: &str, access: &Access) -> Result<
         }
         Err(e) => return Err(ApiError::new(Code::Internal, e.to_string())),
     };
-    let Some(key) = key.as_ref().and_then(|k| data_key(k).ok()) else {
+    let Some(key) = key.as_ref().and_then(|k| data_key_of(k).ok()) else {
         // Pass 1 read a header that `access` couldn't: it changed meanwhile.
         return Err(unreadable(path, "the header changed while it was read"));
     };
@@ -908,9 +902,4 @@ pub(crate) async fn checkpoint(
     Ok(body(head, move |tx| {
         pass_shot(file, &rid, &key, &indexed, &parts, tx)
     }))
-}
-
-pub(crate) fn unreadable(path: &std::path::Path, reason: &str) -> ApiError {
-    tracing::warn!(path = %path.display(), %reason, "recording unreadable");
-    ApiError::new(Code::Internal, "the recording can't be read")
 }
