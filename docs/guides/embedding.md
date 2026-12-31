@@ -981,6 +981,7 @@ useEffect(() => {
   const element = ref.current;
   if (!['idle', 'closed', 'error'].includes(element.status.status)) element.close();
   element.target = opened.name;
+  if (kind === 'desktop') element.protocol = opened.protocol;
   element.connect();
   element.focus();
 }, [opened]);
