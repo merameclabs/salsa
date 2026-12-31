@@ -197,8 +197,9 @@ pub trait Picture {
     /// surface, whose viewer is sent no exact parts.
     fn exact(&mut self, _rects: &[Rect]) {}
 
-    /// Refinement of the picture ended: what the stream shows is as good as it makes it. OpenH264's
-    /// picture encodes only what changes after it ([`crate::shown`]); the others ignore it.
+    /// Refinement of the picture ended: what the stream shows is as good as it makes it. A
+    /// picture that is given only what changed ([`crate::shown`]) encodes only what changes
+    /// after it; the others ignore it.
     fn settled(&mut self) {}
 
     /// Whether refining the picture as it is now would sharpen it: false once its last access
@@ -218,7 +219,8 @@ pub fn bitrate(geometry: &Geometry) -> u32 {
 }
 
 /// Why a build without the `h264` feature makes no H.264.
-pub const NO_H264: &str = "this build has no H.264 encoder: Salsa's streams are AV1, and its H.264      encoder (OpenH264) is a cargo feature, `h264`, that the builds Salsa ships leave out";
+pub const NO_H264: &str = "this build has no H.264 encoder: Salsa's streams are AV1, and its \
+     H.264 encoder (OpenH264) is a cargo feature, `h264`, that the builds Salsa ships leave out";
 
 /// A software encoder of one stream, in one of the codecs `salsa encode` makes.
 pub enum Coder {
@@ -705,6 +707,10 @@ mod tests {
         let mut software = Software::default();
         let h264 = software.set_codec(VideoCodec::H264);
         assert_eq!(h264.is_ok(), cfg!(feature = "h264"));
+        if let Err(StreamError::Encoder(why)) = h264 {
+            // What a person reads in the session's failure: one sentence, spaced as one.
+            assert!(why == NO_H264 && !why.contains("  "), "{why:?}");
+        }
         assert_eq!(CODECS.contains(&VideoCodec::H264), cfg!(feature = "h264"));
         assert_eq!(CODECS[0], DEFAULT_CODEC);
     }

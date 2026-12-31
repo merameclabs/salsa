@@ -71,7 +71,7 @@ file's. It is found in this order:
 5. `dev-agent.json` in `$XDG_STATE_HOME/salsa`;
 6. `dev-agent.json` in `~/.local/state/salsa`.
 
-An admin makes one in the app: **Agents**, then **Add a service principal**, downloads the key and
+An admin makes one in the app: **Agents**, then **Add an agent**, downloads the key and
 its agent file. Give the principal a role that opens the target and, for `start_run`, one that may
 use an LLM provider. (`docs/homelab.md`, step 7, does the same from a shell.) `salsa serve --dev`
 writes `dev-agent.json`, the page's own dev agent, at each start. A missing or bad file raises
@@ -362,7 +362,7 @@ desk.close()
 
 **The adapters' contract tests.** `tests/transcripts/{anthropic,openai,gemini}/` hold vendor transcripts, which the tests replay
 through each vendor's own SDK against a scripted Salsa: the SDK must parse every response and
-send every result the adapter makes. Until real ones are recorded, they are built from the
+send every result the adapter makes. They are built from the
 vendors' published examples: their `source` starts `docs:`, with the page's URL, or for OpenAI
 the SDK versions whose types they follow. To record one against a real vendor, run the fake
 vendor as a recorder in front of it, wait for its port file, and point an example at it:

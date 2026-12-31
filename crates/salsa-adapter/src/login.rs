@@ -7,7 +7,7 @@
 //!    back to the target. Agent sessions never start it.
 //!
 //! [`Chain`] decides the order from the server's answers alone. Passwords and answers stay
-//! [`Secret`]s; the `String`s russh needs are made just before each call and zeroized after it.
+//! [`salsa_ipc::Secret`]s; the `String`s russh needs are made just before each call and zeroized after it.
 
 use std::time::Duration;
 

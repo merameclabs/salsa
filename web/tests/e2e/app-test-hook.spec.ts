@@ -111,7 +111,7 @@ test('the hook exposes no secret @app', async ({ page }) => {
   expect(shape.session.every(([, type]) => type === 'function')).toBe(true);
   expect(shape.frozen).toBe(true);
   const members = shape.session.map(([name]) => name!);
-  // No key: an element's session keeps its own pair, and the old page's `popKey` isn't here.
+  // No key: an element's session keeps its own pair, and the hook has no `popKey`.
   expect(members).not.toContain('popKey');
 
   // Every member's answer (a desktop's members fail on a terminal), as JSON: none holds a secret,

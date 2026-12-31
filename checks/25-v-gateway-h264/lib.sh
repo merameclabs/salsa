@@ -17,7 +17,7 @@
 #                                   CPU) and waits for its loops: no CPU goes idle until
 #                                   let_sleep, or until the script ends. For a window that
 #                                   measures the CPU time of processes that wake many times a
-#                                   second (README §11: the host slows a vCPU that just woke)
+#                                   second (tools/keep-awake says why: the host slows a vCPU that just woke)
 #   let_sleep                       stops it
 #   cleanup25                       the EXIT trap: let_sleep, gate 24's cleanup, then a delegated
 #                                   cgroup

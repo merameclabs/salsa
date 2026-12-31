@@ -21,7 +21,7 @@
 #   issue NAME KEY URL TARGET launch then redeem at URL for TARGET with the key file KEY: sets
 #                             TICKET, EDGE and HASH (the first offered certificate hash, or "")
 #   want NAME FILTER [WHAT]   fails unless jq -e FILTER holds on $WT/NAME.json
-WT=$(mktemp -d "${GATE_TMP:-/tmp}/phase28.XXXXXX")
+WT=$(mktemp -d "${GATE_TMP:-/tmp}/gate28.XXXXXX")
 TICKET=""
 EDGE=""
 HASH=""

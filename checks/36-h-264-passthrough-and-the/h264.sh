@@ -56,7 +56,6 @@ secrets() {
   secret_for a-pw "$A_PASSWORD" dev-rdp-a dev-rdp-a-lean
   secret b-pw dev-rdp-b "$B_PASSWORD"
 }
-codecs_of() { jq -c '.gfx.codecs | keys' "$1" 2>/dev/null; }
 
 # --- T: before the probes, the Text profile -----------------------------------------------------------------
 {

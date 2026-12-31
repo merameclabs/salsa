@@ -6,8 +6,8 @@
 //!   segments form a chain from the header.
 //! - **Writing:** [`Header::to_bytes`] makes the header, [`encode_record`] appends records to a
 //!   plaintext, and a [`Sealer`] seals plaintexts into segments, numbering and chaining them.
-//! - **Reading:** [`scan`] reads the header and the segments' plaintext fields, without the key,
-//!   and [`list`] does so for every recording in the spool.
+//! - **Reading:** [`scan`] reads the header and the segments' plaintext fields, without the key;
+//!   [`ids`] names the spool's recordings, and opens none.
 //!   [`verify`] opens every seal and checks everything; [`verify_reader`] and
 //!   [`Segments`] do so from an `io::Read`, a segment at a time. The exports
 //!   ([`export_jsonl`], [`export_cast`]) verify first.

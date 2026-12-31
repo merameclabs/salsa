@@ -23,9 +23,10 @@
 
 import type { Exact, Screen, Still, VideoColor, VideoConfig, VideoMessage } from '../swp/index.ts';
 
-/** The colour the gateway tags H.264 with: BT.709 primaries, sRGB transfer, BT.709 matrix, full
- * range. V's decoder is configured with it, and so is passthrough's (h264.ts): RDP's
- * AVC is BT.709 at full range, which the gateway's SPS rewrite tags too. */
+/** The colour of the gateway's video unless its `VideoConfig` says otherwise: BT.709 primaries,
+ * sRGB transfer, BT.709 matrix, full range. V's decoder is configured with it, and so is
+ * passthrough's H.264 (h264.ts): RDP's AVC is BT.709 at full range, which the gateway's SPS
+ * rewrite tags too. */
 export const COLOR_SPACE: VideoColorSpaceInit = {
   primaries: 'bt709',
   transfer: 'iec61966-2-1',

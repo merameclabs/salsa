@@ -1322,7 +1322,7 @@ enum Probe {
         target: Option<String>,
         /// Join this session as a viewer instead of opening one: wait for the first diff, then
         /// close the connection (or, with --expect-error, expect Join to fail).
-        #[arg(long, value_name = "SESSION_ID", conflicts_with_all = ["open_then_close", "open_then_drop", "cmd", "script"])]
+        #[arg(long, value_name = "SESSION_ID", conflicts_with_all = ["open_then_close", "cmd", "script"])]
         join: Option<String>,
         /// A header for the launch, the redeem and the WebSocket upgrade, such as 'Cookie: …' or
         /// 'Origin: …'; repeat it for more.
@@ -1339,15 +1339,20 @@ enum Probe {
         #[arg(long, value_name = "COLSxROWS", default_value = "80x24", value_parser = parse_size)]
         size: (u16, u16),
         /// Succeed only if Open (or Join) fails with this error code.
-        #[arg(long, value_name = "CODE", conflicts_with_all = ["open_then_close", "open_then_drop", "cmd", "script"])]
+        #[arg(long, value_name = "CODE", conflicts_with_all = ["open_then_close", "cmd", "script"])]
         expect_error: Option<String>,
         /// Type this command and Enter, wait until no diff arrives for 500 ms, write every
         /// diff's data to --dump-diffs, then Close.
-        #[arg(long, value_name = "STRING", requires = "dump_diffs", conflicts_with_all = ["open_then_close", "open_then_drop", "script"])]
+        #[arg(long, value_name = "STRING", requires = "dump_diffs", conflicts_with_all = ["open_then_close", "script"])]
         cmd: Option<String>,
         /// Run the steps in this script (JSON lines; see `salsa_dev::script`), writing what the
         /// client received to --out, then Close.
-        #[arg(long, value_name = "FILE", requires = "out", conflicts_with_all = ["open_then_close", "open_then_drop"])]
+        #[arg(
+            long,
+            value_name = "FILE",
+            requires = "out",
+            conflicts_with = "open_then_close"
+        )]
         script: Option<std::path::PathBuf>,
         /// Where --script writes session.json, events.jsonl, snapshots and saved endpoints.
         #[arg(long, value_name = "DIR", requires = "script")]
@@ -1356,11 +1361,8 @@ enum Probe {
         #[arg(long, value_name = "FILE")]
         dump_diffs: Option<std::path::PathBuf>,
         /// After the first output, hold, then send Close and wait for Closed.
-        #[arg(long, conflicts_with = "open_then_drop")]
-        open_then_close: bool,
-        /// After the first output, hold, then drop the TCP connection without a Close.
         #[arg(long)]
-        open_then_drop: bool,
+        open_then_close: bool,
         /// How long to hold the session open, in milliseconds.
         #[arg(long, value_name = "N", default_value_t = 0)]
         hold_ms: u64,
@@ -1730,7 +1732,6 @@ fn main() -> ExitCode {
                 size,
                 expect_error,
                 open_then_close,
-                open_then_drop,
                 hold_ms,
                 cmd,
                 dump_diffs,
@@ -1751,18 +1752,11 @@ fn main() -> ExitCode {
                     anyhow::bail!("--dump-diffs needs --cmd or --script");
                 }
                 let hold = std::time::Duration::from_millis(hold_ms);
-                let mode = match (
-                    expect_error,
-                    open_then_close,
-                    open_then_drop,
-                    cmd,
-                    dump_diffs,
-                ) {
+                let mode = match (expect_error, open_then_close, cmd, dump_diffs) {
                     (Some(code), ..) => TermMode::ExpectError(code),
                     (None, true, ..) => TermMode::OpenThenClose { hold },
-                    (None, false, true, ..) => TermMode::OpenThenDrop { hold },
-                    (None, false, false, Some(cmd), Some(dump)) => TermMode::Command { cmd, dump },
-                    (None, false, false, ..) => TermMode::Exit,
+                    (None, false, Some(cmd), Some(dump)) => TermMode::Command { cmd, dump },
+                    (None, false, ..) => TermMode::Exit,
                 };
                 let target = target.unwrap_or_default();
                 let report = with_transport(

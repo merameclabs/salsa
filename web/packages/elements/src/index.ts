@@ -42,7 +42,7 @@
 //   fed by host functions so that the host's backend stays the only caller of Salsa's API:
 //   `<salsa-targets>` (targets.ts), `<salsa-recordings>` (recordings.ts), `<salsa-confirmations>`
 //   (confirmations.ts) and `<salsa-agent>` (agent.ts). What they share is ui.ts. The three lists are
-//   also the entry `@salsa/elements/lists` (lists.ts), which doesn't import @salsa/client. Built,
+//   also the entry `@salsa/elements/lists` (lists.ts), whose built file imports nothing (it has its own copy of @salsa/client's `shown`). Built,
 //   this entry is one file that imports nothing but @salsa/client, with its own copy of the lists
 //   (web/scripts/build-package.mjs).
 // - A desktop's `aria-describedby` (the host's hint, say) describes

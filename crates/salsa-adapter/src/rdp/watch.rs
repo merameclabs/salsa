@@ -284,7 +284,7 @@ pub struct Watched {
     pub epoch: Option<EpochSeen>,
     /// With [`Watch::window`]: what the hold saw.
     pub window: Option<WindowSeen>,
-    /// xrdp hosts: the host draws without the graphics pipeline (Legacy RDP hosts), and what its
+    /// xrdp hosts: the host draws without the graphics pipeline, and what its
     /// Bitmap Updates held. `None` for a host whose pipeline opened, or that drew nothing.
     pub legacy: Option<super::legacy::LegacyCounts>,
     /// The host named Windows in its Demand Active ([`connect::server_is_windows`]): a

@@ -982,8 +982,8 @@ struct Engine {
     released: watch::Sender<u64>,
     /// The tty jobs' emulators, by job id. Only this thread touches them.
     screens: RefCell<HashMap<String, Emulator>>,
-    /// The tty jobs whose watch's lease holder resized their terminal, by job id: the newest size
-    /// (watching in depth). Their screens are at it.
+    /// The tty jobs whose watch's lease holder resized their terminal, by job id: the newest size.
+    /// Their screens are at it.
     sizes: RefCell<HashMap<String, TtySize>>,
     /// The jobs whose terminal a resize script is resizing on the target now.
     resizing: RefCell<HashSet<String>>,

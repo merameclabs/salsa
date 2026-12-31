@@ -136,17 +136,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-
       # The dev shell's Nix closure (about 9 GB) and cargo's release build don't fit beside what
       # the runner image comes with.
-      - name: Free disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
-          sudo docker image prune --all --force >/dev/null
-          df -h /
+      - uses: ./.github/actions/dev-shell
+        with:
+          free-disk: "true"
 
       # SALSA_COMMIT and SALSA_VERSION: `salsa version` (and /version) names them, and so do the
       # image's labels. The quick start's files download from this run's release. Nothing is

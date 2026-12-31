@@ -26,9 +26,9 @@ pub const BLOCK: u32 = 16;
 
 /// The largest H.264 picture given only what changed, in pixels: 2560 × 1600. OpenH264's decoder,
 /// which says what its access units show, holds about as much as its encoder (94 MB at
-/// 3840 × 2160), more than a 4K native rung and its watch rung together were given; a larger
-/// picture is encoded whole, as before this module. (An AV1 picture of any size is given only
-/// what changed: its encoder says what it shows.)
+/// 3840 × 2160), more than a 4K native rung and its watch rung together are given; a larger
+/// picture is encoded whole. (An AV1 picture of any size is given only what changed: its encoder
+/// says what it shows.)
 pub const MAX_PIXELS: u32 = 2560 * 1600;
 
 /// Whether a picture of `geometry` is given only what changed.
@@ -397,7 +397,7 @@ impl Shown {
     /// key frame's every block is changed, for refinement to sharpen. When every changed block
     /// decodes within [`GOOD_MSE`] of the picture, they are settled. Should it not decode to a
     /// picture of the geometry's size (it always does), there is no reference until the next key
-    /// frame, and each input is the picture whole, as before this module.
+    /// frame, and each input is the picture whole.
     pub fn sent(&mut self, key: bool, sent: Sent<'_>, picture: &I420) {
         if key {
             // A key frame starts the stream afresh, as for a viewer's joining decoder.

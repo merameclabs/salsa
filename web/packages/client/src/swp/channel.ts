@@ -27,7 +27,7 @@ export const Channel = {
 export const FIRST_DYNAMIC_CHANNEL = 16;
 /** `display/0`: the display channel of output 0, a desktop session's main channel. */
 export const DISPLAY_CHANNEL = 16;
-/** `video/0`: the gateway's H.264 stream of a desktop session. Server → client only. */
+/** `video/0`: the gateway's video stream of a desktop session. Server → client only. */
 export const VIDEO_CHANNEL = 17;
 
 /** A decoded message, tagged with the channel registry that decoded it. */
