@@ -130,7 +130,11 @@ cmp -s "$W/got" "$W/masked" || fail "a new session's window: $(cat "$W/got")"
 
 # The fake sudo saw nothing before its prompt, and found the secret in no process's arguments or
 # environment.
-for pid in $(fake_pid "$J") $(fake_pid "$J2"); do
+# (Assigned first: a fake_pid that failed inside the loop's word list would leave it no pid to read.)
+PID1=$(fake_pid "$J")
+PID2=$(fake_pid "$J2")
+[[ -n $PID1 && -n $PID2 ]] || fail "a fake sudo left no pid: '$PID1', '$PID2'"
+for pid in "$PID1" "$PID2"; do
   events=$(fake_events "$pid" | tr '\n' ' ')
   [[ $events == *match* ]] || fail "the fake sudo (pid $pid) never matched: $events"
   [[ $events != *early* ]] || fail "the gateway wrote the secret before the prompt: $events"

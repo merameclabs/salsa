@@ -57,7 +57,10 @@ fi
 cpu=false
 if grep -qw cpu "$CG/cgroup.controllers"; then cpu=true; fi
 
-for p in "$SALSA_PID" $(tree_role edge) $(tree_role dialer); do
+EDGE_PID=$(tree_role edge)
+DIALER_PID=$(tree_role dialer)
+[[ -n $EDGE_PID && -n $DIALER_PID ]] || fail "salsa serve's tree has no edge ('$EDGE_PID') or no dialer ('$DIALER_PID')"
+for p in "$SALSA_PID" $EDGE_PID $DIALER_PID; do
   [[ $(cat "/proc/$p/cgroup") == "0::$REL/salsa" ]] || fail "$(role "$p") $p is in $(cat "/proc/$p/cgroup"), not $REL/salsa"
 done
 

@@ -20,7 +20,9 @@ for bad in hyper axum rustls tokio-rustls russh rusqlite libsqlite3-sys salsa-co
 done
 grep -qxF ssh-key <<<"$keys" || fail "salsa-keys doesn't depend on ssh-key"
 for crate in salsa-edge salsa-adapter salsa-supervisor; do
-  if tree "$crate" | grep -qxF salsa-keys; then fail "$crate's dependency tree contains salsa-keys"; fi
+  # Read whole first: in a pipeline, a cargo tree that failed would read as "not there".
+  deps=$(tree "$crate")
+  if grep -qxF salsa-keys <<<"$deps"; then fail "$crate's dependency tree contains salsa-keys"; fi
 done
 n=$(grep -c '^name = "ssh-key"$' Cargo.lock)
 [[ $n == 1 ]] || fail "Cargo.lock has $n ssh-key packages; want one, the =0.7.0-rc.11 that russh pins"

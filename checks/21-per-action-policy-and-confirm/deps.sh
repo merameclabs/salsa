@@ -14,7 +14,9 @@ jq -e '.uses_default_features == false' <<<"$dep" >/dev/null ||
   fail "salsa-control takes cedar-policy with its default features: $dep"
 tree() { cargo tree --locked -p "$1" -e normal --prefix none --format '{p}' | awk '{ print $1 }' | sort -u; }
 for crate in salsa-adapter salsa-supervisor salsa-keys; do
-  if tree "$crate" | grep -qE '^cedar-policy'; then fail "$crate's dependency tree contains Cedar"; fi
+  # Read whole first: in a pipeline, a cargo tree that failed would read as "no Cedar".
+  deps=$(tree "$crate")
+  if grep -qE '^cedar-policy' <<<"$deps"; then fail "$crate's dependency tree contains Cedar"; fi
 done
 grep -A1 '^name = "cedar-policy"$' Cargo.lock | grep -qE '^version = "4\.' ||
   fail "Cargo.lock's cedar-policy isn't a 4.x: $(grep -A1 '^name = "cedar-policy"$' Cargo.lock | tail -n 1)"

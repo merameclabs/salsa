@@ -366,6 +366,11 @@ def main():
     links = check_links()
     commands = check_commands()
     check_web_root()
+    # A count of none is a doc that moved or a fence this stopped reading, not a doc with no fault.
+    if not links:
+        problem("the guides have no relative link to check")
+    if not commands:
+        problem("the guides have no salsa command in a fenced block to check")
     if problems:
         for p in problems:
             print(f"FAIL: {p}", file=sys.stderr)

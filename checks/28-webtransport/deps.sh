@@ -38,15 +38,19 @@ users=$(cargo metadata --format-version 1 --locked --no-deps |
   fail "the workspace crates that name quinn or web-transport-quinn are '${users//$'\n'/, }'; want salsa-devkit and salsa-edge"
 
 tree() { cargo tree --locked -p "$1" -e normal --prefix none --format '{p}' | awk '{ print $1 }' | sort -u; }
+# Each tree is read whole first: inside `$(tree | grep || true)` a cargo tree that failed would
+# read as "none found".
 for crate in salsa-supervisor salsa-adapter salsa-keys salsa-frame salsa-encode salsa-control; do
-  found=$(tree "$crate" | grep -xE 'quinn|quinn-proto|quinn-udp|web-transport-quinn|web-transport-proto' || true)
+  deps=$(tree "$crate")
+  found=$(grep -xE 'quinn|quinn-proto|quinn-udp|web-transport-quinn|web-transport-proto' <<<"$deps" || true)
   [[ -z $found ]] || fail "$crate's tree has ${found//$'\n'/, }"
 done
 edge=$(tree salsa-edge)
 { grep -qx quinn <<<"$edge" && grep -qx web-transport-quinn <<<"$edge"; } ||
   fail "salsa-edge's tree lacks quinn or web-transport-quinn"
 for crate in salsa salsa-dev salsa-devkit; do
-  found=$(tree "$crate" | grep -xE 'aws-lc-rs|aws-lc-sys|aws-lc-fips-sys' || true)
+  deps=$(tree "$crate")
+  found=$(grep -xE 'aws-lc-rs|aws-lc-sys|aws-lc-fips-sys' <<<"$deps" || true)
   [[ -z $found ]] || fail "$crate's tree has ${found//$'\n'/, }: ring is the only crypto provider"
 done
 echo "ok: quinn and web-transport-quinn, on ring, in the edge and the dev tools alone"
