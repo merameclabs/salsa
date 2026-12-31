@@ -220,8 +220,8 @@ SSH from there, `HOST` being this machine's address, and open the links there as
 ssh -N -L 8443:127.0.0.1:8443 HOST
 ```
 
-1. **Make the first admin.** Open the first-run link, type your email and name, and click Make the
-   admin with a passkey.
+1. **Make the first admin.** Open the first-run link, type your email and name, and click Add a
+   passkey and continue.
 2. **Add a first connection.** Connections, then Add a connection. For this machine's own SSH
    server: Name `this-machine`, Host `172.17.0.1` (this machine, as the container reaches it on
    Docker's default network) and your User on this machine. For the Host key pin, click Fetch
@@ -365,8 +365,8 @@ functionality works end to end, thin but real.
   device with a hardware AV1 decoder (Apple's M3 and later, iPhone 15 Pro and later). Elsewhere
   it gets a VNC desktop's exact pixels and an RDP desktop as passthrough: a VP9 fallback isn't
   built.
-- **Thin today:** the vault's files aren't encrypted at rest, and recordings aren't uploaded or
-  deleted by Salsa, so their spool grows.
+- **Thin today:** the vault's files aren't encrypted at rest, and Salsa never deletes a
+  recording, so the spool grows.
 
 ## Development
 

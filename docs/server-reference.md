@@ -154,8 +154,9 @@ What to know before you turn it on:
   (the log says `gpu broker full`).
 - **Salsa starts without the GPU.** If the driver or the device is missing, the log says `gpu
   broker unavailable: REASON; desktops encode in software` and the server serves as if `[gpu]`
-  were absent. If the broker dies, the desktops it encoded end with `display_failed`, the others
-  go on, and new ones encode in software until `salsa serve` restarts (`gpu broker exited`).
+  were absent. If the broker dies (`gpu broker exited`), `salsa serve` starts it again by itself:
+  the desktops it encoded go on, each on a software encoder of its own or on the broker again
+  ([When a process dies](guides/operator-upkeep.md#when-a-process-dies)).
 - **When it works,** the log says `gpu broker ready backend=nvenc device=0 name="…" …` at start.
 - **The driver is yours to install,** under NVIDIA's license. Salsa ships no part of it and
   loads it at run time.
