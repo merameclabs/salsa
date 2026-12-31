@@ -95,7 +95,8 @@ the screen stops changing, what changed is sent again at a finer quality until t
 
 - **Browsers:** Chrome, Edge and Firefox decode AV1. Safari does only on a device with a hardware
   AV1 decoder (Apple's M3 and later, iPhone 15 Pro and later). A browser without AV1 gets a VNC
-  desktop as lossless rectangles, and an RDP desktop as passthrough ([RDP desktops](#rdp-desktops)).
+  desktop as lossless rectangles, and an RDP desktop as passthrough ([RDP desktops](#rdp-desktops)),
+  or as stills when it only watches one.
 - **Exact pixels:** add `?egress=rects` to the app's address (`https://HOST/app/?egress=rects`)
   and each VNC desktop opened from that page comes as lossless rectangles instead
   (`Picture: Lossless rectangles`). It costs more bytes on a busy screen. RDP desktops have no
@@ -139,7 +140,7 @@ printf '%s\n' "$RDP_PASS" | salsa secret set win1-pw --target win1
 | `--credentials vault\|prompt` | Whose account: the vault's, or the person's own, typed as the session opens |
 | `--logon restricted-admin\|delegate` | Whether the host receives the password |
 | `--audio on\|off` | Whether sessions take the host's sound ([Sound](#sound)); `on` by default |
-| `--class full\|lean` | `lean` runs a person's session with no server-side picture: only its opener sees it ([A host's own H.264](#a-hosts-own-h264)); `full` by default |
+| `--class full\|lean` | `lean` runs a person's session with no server-side picture until someone joins to watch ([A host's own H.264](#a-hosts-own-h264)); `full` by default |
 | `--session-host HOST[:PORT]=SHA256` | For an RD Connection Broker ([below](#an-rds-farm-behind-a-broker)) |
 | `--role`, `--tag`, `--group`, `--clipboard…` | As for a VNC target |
 
@@ -406,4 +407,4 @@ An RDP desktop's sound plays in the browser. A VNC desktop has none.
 - **Turning it off for a target:** `salsa target add … --audio off` (**Sound** in the target's
   form). No session then takes the host's sound, and the Session menu has no Mute.
 - **Agents' sessions** take no sound.
-- **Recordings hold the sound,** and the player plays it with the picture at 1× speed.
+- **Recordings hold the sound,** and the player plays it in step with the picture, at 1× to 8×.

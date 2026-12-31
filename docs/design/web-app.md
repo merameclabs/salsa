@@ -77,7 +77,7 @@ home. The rest loads on first use (`views/chunk.tsx`):
 
 | Chunk | What is in it | Loaded |
 |---|---|---|
-| The person's views (`person-views.ts`) | Runs, the Inbox and a confirmation, Skills, Recordings, Preferences, Your agents, the consent page, home's task box, the workspace, the command palette | by home, after its first paint |
+| The person's views (`person-views.ts`) | Runs, the Inbox and a confirmation, Skills, Recordings, Preferences, Your agents, the consent page, home's task box, the workspace, the command palette | at the page's start, beside `me`, on every page for a signed-in person but a session's |
 | The admin's views (`admin/views.tsx`) | Connections, Users, Agents, Nodes, Operations, Live sessions, the Audit log, the gallery | the first time one of their routes shows |
 | The client (`@salsa/client` with `@salsa/elements`) | the terminal and desktop elements and the code behind them | the first time a session route shows, or once the page is idle |
 
@@ -96,7 +96,7 @@ development (`crates/salsa-edge/src/http.rs`):
 
 | Route | Answer |
 |---|---|
-| `GET /` | 303 to `/app/`. A root link with a query (`/?join=ID`, `/?confirm=ID`, `/?consent=ID`, `/?play=ID`, `/?login_error=CODE`) goes to the app's page for the same thing. |
+| `GET /` | 303 to `/app/`, and `/?login_error=CODE`, where a sign-in that failed lands, to `/app/sign-in?login_error=CODE`. |
 | `GET /app` | 308 to `/app/` |
 | `GET /app/` and `GET /app/{*path}` | `index.html`, `Cache-Control: no-cache`, so every route of the app has a deep link. A path under `assets/` with no file is 404, never the page. |
 | `GET /app/assets/{*path}` | the file, `public, max-age=31536000, immutable`: each name carries a hash of its content |
@@ -145,12 +145,15 @@ The views use the parts below them in this list; none of those reaches back up t
   navigation. They aren't stored: a reload starts with none.
 - **Preferences:** kept by the server per person (`preferences_get`, `preferences_put`), so they
   follow the person to another device: the escape chord, the keyboard layout, Cmd as Ctrl, whether
-  Ctrl+K opens the search, sound in new desktops, screen-reader mode in new terminals, recent
-  targets on home, and which news of their runs notifies them. Until they are read, the schema's
+  Ctrl+K opens the search, sound in new desktops, screen-reader mode in new terminals, whether
+  a click or a key on a desktop an agent is using takes it over, recent targets on home, and
+  which news of their runs notifies them. Until they are read, the schema's
   defaults are in force.
 - **The device's own choices** are in `localStorage`: the theme (`salsa.theme`, applied before
   the first render so it never flashes), whether the navigation is collapsed (`salsa.nav`,
-  `salsa.nav.session`), and hints already shown.
+  `salsa.nav.session`), hints already shown, the setup checklist hidden, Read aloud, Live
+  sessions' view, and what the last connection learnt of WebTransport here
+  (`salsa.transport.*`).
 - **What a person typed but hasn't sent** (a task, a skill's changes) survives a sign-in that
   leaves the page, in the tab's `sessionStorage` for a short time (`kept.ts`). A skill's input
   values, any of which may be a secret, are never written.
@@ -206,7 +209,7 @@ inverse.
 | `/app/admin/targets` (`?q=`, `?folder=`), `/new` (`?from=`), `/NAME` | Connections; a new connection; one connection | an admin |
 | `/app/admin/enrolment-keys` | Enrolment keys | an admin |
 | `/app/admin/users` (`?q=`), `/app/admin/users/ID`, `/app/admin/roles` | Users; a user; Roles | an admin |
-| `/app/admin/agents`, `/agents/new`, `/policy`, `/clients`, `/providers`, `/connector-tokens`, `/settings` | Agents: service principals, the policy, hosted clients, LLM providers, connector tokens, the server's settings | an admin |
+| `/app/admin/agents`, `/agents/new`, `/policy`, `/clients`, `/providers`, `/connector-tokens`, `/settings` | Agents: the agents (service principals), the policy, Apps (hosted clients), model providers, connector tokens, the server's settings | an admin |
 | `/app/admin/nodes`, `/app/admin/operations` | Nodes; Operations | an admin |
 | `/app/gallery` | the design system's gallery | anyone |
 | anything else under `/app/` | not found | |
@@ -233,7 +236,7 @@ inverse.
   the history's addresses (the entry's state keeps it, for a reload), and doesn't ask for it: its
   form asks for an email and a name, and makes the first admin, a local account with a new
   passkey. Opened without a code, or with one the server refuses, it has a field for it. Home then
-  shows that admin a checklist (a connection, an LLM provider, people with roles) until it is done
+  shows that admin a checklist (a connection, a model provider, people with roles) until it is done
   or hidden.
 - **An invitation's link** (`/app/invite#code=`) works the same way: the page says who is invited
   and by whom, and Add a passkey and sign in makes the account.

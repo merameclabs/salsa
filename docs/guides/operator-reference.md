@@ -30,7 +30,7 @@ entry links the page that explains it. [Running Salsa](operator.md) is the way i
 
 It prints one JSON line on stdout when it listens,
 `{"event":"listening","url":…,"swp":…,"webtransport":…,"pid":…,"version":"0.2.0"}`, and logs to
-stderr. `GET /healthz` answers `ok` while it serves, and `GET /readyz` also says whether the node
+stderr, at `info` unless `RUST_LOG` says otherwise (`RUST_LOG=debug`). `GET /healthz` answers `ok` while it serves, and `GET /readyz` also says whether the node
 takes new work ([Draining a node](operator-cluster.md#draining-a-node)).
 
 ## The config file
@@ -204,9 +204,10 @@ The classes' defaults:
 
 ### What the config file doesn't hold
 
-Connections, their secrets, people's roles, the agents' policy, model providers and the mail server
-are in the store, set in the app or with the CLI below: not in the config. `[[target]]`,
-`[terminal]` and `[jobs]` are read with `--dev` alone, and `[secrets]` is refused.
+Connections, their secrets, people's roles, the agents' policy and model providers are in the
+store, set in the app or with the CLI below: not in the config. The mail server is set in the app
+too, unless `[smtp]` gives one. `[[target]]`,
+`[terminal]` and `[jobs]` are read with `--dev` alone.
 
 ## The CLI
 

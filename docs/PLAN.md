@@ -151,7 +151,7 @@ salsa serve        SUPERVISOR  binds the listening sockets, starts every process
      ├─ salsa adapter          the RDP, VNC or SSH client. Holds the session's credentials and
      │                         protocol state, runs a terminal's emulator, writes the recording
      ├─ salsa frame            a desktop that needs its picture on the server: decodes it once
-     └─ salsa encode           while someone views video: AV1 from that picture
+     └─ salsa encode           beside it: AV1 from that picture, while someone views video
 ```
 
 Two more are short-lived: `salsa agent-run`, one for each agent run a person starts in the
@@ -217,8 +217,8 @@ Terminals need none of this. For desktops, `salsa frame` (the server's decoded c
 every VNC session, every agent's desktop, and every RDP session whose target's class is `full`,
 the default. An RDP target set to `lean` runs the adapter alone, for a person on passthrough.
 
-A VNC desktop is served as V, and its opener gets the server's own rectangles (passthrough)
-once their link's round trip is 5 ms or less. For RDP:
+A VNC desktop is served as V. An opener whose page asks for the server's own rectangles
+(passthrough) gets them once their link's round trip is 5 ms or less. For RDP:
 
 | Viewer | `full` | `lean` |
 |---|---|---|
@@ -250,7 +250,7 @@ What the adapter tells an RDP host it can take decides what the host sends.
 | Profile | What the host sends | When |
 |---|---|---|
 | **Text** (H.264 off) | ClearCodec, Planar and Progressive: lossless or refined to lossless | Every agent's desktop, with a small cache. Every `full` session in a shipped build |
-| **Video** (H.264 allowed) | The same, and H.264 (AVC420 or AVC444) where the host's policy uses it | A person's `lean` session, when a probe found the host sends H.264 and the browser decodes it |
+| **Video** (H.264 allowed) | The same, and H.264 (AVC420 or AVC444) where the host's policy uses it | A person's `lean` session in a browser that decodes H.264, on a host whose probe (`salsa rdp probe --profile video --epoch`) found H.264 allowed, and either sent or the page's scale 200% or more |
 
 In the Video profile the host's H.264 goes to the browser's own decoder, and the server
 decodes none of it. Shipped builds contain no H.264 decoder or encoder of Salsa's, which is why
@@ -268,7 +268,7 @@ machine's numbers on test content, not a sizing guide.
 
 | | Terminal | RDP `lean` | RDP `full`, passthrough | Desktop on V | Agent's desktop |
 |---|---|---|---|---|---|
-| Processes for the session | adapter | adapter | adapter, frame | adapter, frame, encode | adapter, frame |
+| Processes for the session | adapter | adapter | adapter, frame, encode | adapter, frame, encode | adapter, frame, encode |
 | Server pixel work | none | none | decode once | decode once, encode for each stream | decode once; a screenshot on request |
 | Memory | 4 MB | 14.5 MB | + 70 MB for the picture at 1080p | The picture, and an AV1 encoder held under 110 MB at 1080p | 34 MB in all, at 1280 × 800 |
 | CPU | | 2.2 vCPU for each Gbit/s relayed | Up to 0.9 of a core while the whole 1080p screen changes | Encoding held under 6% of a core on office content | 4% of a core, observed every 3 s |
@@ -301,8 +301,8 @@ A node's capacity is whichever runs out first. The edge itself adds about 0.2 MB
 
 - Salsa has its own RFB client. It takes ZRLE, Tight, Raw and CopyRect, the cursor and resizes,
   and signs in with a VNC password, Apple's ARD, or VeNCrypt with X.509.
-- A VNC desktop is decoded on the server and served as V. On a LAN its opener gets the
-  server's own rectangles instead, and so does a browser that can't decode the video.
+- A VNC desktop is decoded on the server and served as V. A browser that can't decode the
+  video gets lossless rectangles instead, and a page on a LAN can ask for the server's own.
 - Keys are sent as keysyms, or as QEMU's extended key events where the server takes them.
 - A Proxmox VM's console is opened through Proxmox's API.
 

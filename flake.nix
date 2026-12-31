@@ -1,5 +1,5 @@
 {
-  description = "Salsa: a browser-native remote-access gateway for RDP, SSH and VNC";
+  description = "Salsa: AI agents that use computers as people do, with a person in charge";
 
   inputs = {
     # flake.lock pins nixos-unstable to 3ec636362e18 (2026-10), the rev the checks were
@@ -285,7 +285,6 @@
             '';
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
           SALSA_PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
-          GH_REPO = "merameclabs/salsa";
           # Dex's login page templates, for salsa-dev testenv idp.
           SALSA_DEX_WEB = "${pkgs.dex-oidc}/share/web";
           # util-linux's unshare (--map-current-user), for the private network namespace checks.
