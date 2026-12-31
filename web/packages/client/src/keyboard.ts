@@ -2,14 +2,13 @@
 // sends, the user's setting for them, and the lock states sent when the desktop takes the
 // keyboard.
 //
-// - **The mode** is decided at each `Open` of an rdp target and kept for the session: the query
-//   (`?keyboard=physical|translated`) first, then the setting, then the detected layout.
+// - **The mode** is decided at each `Open` of an rdp target and kept for the session: the setting
+//   first, then the detected layout.
 //   *Physical* sends scancodes and names its layout in `Open.keyboard` when it knows one;
 //   *translated* sends keysyms and names none, so the host connects with US. A vnc target, and a
 //   session the page joins, are always translated, with no layout.
-// - **The setting** is `localStorage`'s `salsa.keyboard.layout` (`auto`, `translated` or a layout
-//   id; absent or unknown is `auto`) and `salsa.keyboard.cmd-ctrl` (`on` or `off`; absent is on
-//   for an Apple platform). A storage that throws leaves the defaults.
+// - **The setting** is the session's `keyboardLayout` (`auto`, the default, `translated` or a
+//   layout id) and `cmdCtrl` (on by default for an Apple platform): the host keeps them.
 // - **The lock states** (`LockSync`): when the desktop's text field gains focus a `Sync` is due.
 //   It goes before the first key or pointer event after that which isn't a lock key's own, with
 //   that event's `getModifierState()`. A lock key's own event can't be trusted for the state
@@ -22,10 +21,6 @@ import { isLayoutId } from './layouts.ts';
 import type { KeyboardLayoutId } from './swp/control.ts';
 import { Locks } from './swp/input.ts';
 
-/** `localStorage`'s keys. */
-export const LAYOUT_KEY = 'salsa.keyboard.layout';
-export const CMD_CTRL_KEY = 'salsa.keyboard.cmd-ctrl';
-
 /** The setting: detection, translated mode, or a layout the user chose. */
 export type LayoutSetting = 'auto' | 'translated' | KeyboardLayoutId;
 
@@ -36,17 +31,9 @@ export interface KeyboardChoice {
   layout: KeyboardLayoutId | null;
 }
 
-/** The keyboard's mode, from the query's `keyboard` (or `null`), the setting, and the detected layout. */
-export function keyboardMode(
-  query: string | null,
-  setting: LayoutSetting,
-  detected: KeyboardLayoutId | null,
-): KeyboardChoice {
-  if (query === 'physical') {
-    const layout = isLayoutId(setting) ? setting : detected;
-    return { mode: 'physical', layout };
-  }
-  if (query === 'translated' || setting === 'translated') return { mode: 'translated', layout: null };
+/** The keyboard's mode, from the setting and the detected layout. */
+export function keyboardMode(setting: LayoutSetting, detected: KeyboardLayoutId | null): KeyboardChoice {
+  if (setting === 'translated') return { mode: 'translated', layout: null };
   if (setting !== 'auto') return { mode: 'physical', layout: setting };
   return detected === null ? { mode: 'translated', layout: null } : { mode: 'physical', layout: detected };
 }
@@ -54,37 +41,6 @@ export function keyboardMode(
 /** Whether `value` is a setting's value. */
 export function isLayoutSetting(value: string): value is LayoutSetting {
   return value === 'auto' || value === 'translated' || isLayoutId(value);
-}
-
-/** The storage the settings live in: `localStorage`, or a stand-in. */
-export interface SettingsStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-/** The stored settings, or their defaults: `auto`, and the remap on for an Apple platform. */
-export function loadSettings(storage: SettingsStorage, apple: boolean): { layout: LayoutSetting; cmdCtrl: boolean } {
-  let layout: LayoutSetting = 'auto';
-  let cmdCtrl = apple;
-  try {
-    const stored = storage.getItem(LAYOUT_KEY);
-    if (stored !== null && isLayoutSetting(stored)) layout = stored;
-    const remap = storage.getItem(CMD_CTRL_KEY);
-    if (remap === 'on') cmdCtrl = true;
-    else if (remap === 'off') cmdCtrl = false;
-  } catch {
-    // Storage refused: the defaults.
-  }
-  return { layout, cmdCtrl };
-}
-
-/** Stores a setting; a storage that throws keeps it for this page only. */
-export function saveSetting(storage: SettingsStorage, key: string, value: string): void {
-  try {
-    storage.setItem(key, value);
-  } catch {
-    // Storage refused.
-  }
 }
 
 /** The lock keys, whose own events don't send the lock states. */

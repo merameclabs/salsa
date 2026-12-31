@@ -1,5 +1,5 @@
-// Agents in the app (Agents in the app): axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules and its best-practice
-// rules find nothing on the LLM providers page (its list, and its dialog with an error) and on the
+// Agents in the app: axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules and its best-practice
+// rules find nothing on the Model providers page (its list, and its dialog with an error) and on the
 // agent panel beside a desktop (its form, then a run waiting for a confirmation), in either theme,
 // on the --dev server. As in app-a11y.spec.ts, axe's context bypasses the CSP.
 

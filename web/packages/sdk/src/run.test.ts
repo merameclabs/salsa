@@ -148,11 +148,6 @@ test('a confirmation that is cut is decided on the whole of it', async () => {
   assert.deepEqual([heard, script.posts.length], [[whole], 1]);
 });
 
-const NO_KEY = (): Response =>
-  Response.json(
-    { code: 'invalid_request', status: 400, detail: 'the request breaks a rule', errors: [{ in: 'body', name: '/start_key', detail: "isn't a member of RunRequest" }] },
-    { status: 400 },
-  );
 const GONE = (): Response => new Response('<html>', { status: 504 });
 
 test('a start with no answer is sent again with its key', async (t) => {
@@ -182,31 +177,6 @@ test('a start with no answer is sent again with its key', async (t) => {
   script.starts = [refusal(409, 'precondition_failed')];
   assert.equal((await refused(salsa.startRun('x', { target: 't' }))).status, 409);
   assert.equal(script.keys.length, 6);
-});
-
-test('a server from before keys gets a start without one, unless one went unanswered', async (t) => {
-  const fake = new FakeSalsa();
-  const salsa = await fake.salsa(writeAgent(scratch()));
-  const script = new Script(fake);
-  script.starts = [NO_KEY()];
-  assert.equal((await salsa.startRun('x', { target: 't' })).id, ID);
-  assert.notEqual(script.keys[0], undefined);
-  assert.deepEqual(script.keys.slice(1), [undefined]);
-  // One's own key is never left out.
-  script.starts = [NO_KEY()];
-  assert.equal((await refused(salsa.startRun('x', { target: 't', startKey: 'nightly-7' }))).status, 400);
-  // An earlier try may have started it: that one's failure is thrown, and nothing sent.
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  script.starts = [GONE(), NO_KEY()];
-  const asked = refused(salsa.startRun('x', { target: 't' }));
-  let done = false;
-  void asked.finally(() => (done = true));
-  while (!done) {
-    await new Promise((next) => setImmediate(next));
-    t.mock.timers.tick(1000);
-  }
-  assert.equal((await asked).status, 504);
-  assert.equal(script.keys.length, 5);
 });
 
 test('a decision is for the action that was shown, whatever waits by then', async () => {

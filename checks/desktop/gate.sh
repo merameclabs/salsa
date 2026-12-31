@@ -340,7 +340,7 @@ check degraded.link --timeout 240 -- bash "$C/degraded-link.sh"
 # fast link's stream alone), what it tells the encoder and a new attachment; an encoder paced to 15
 # a second (text nobody types at) grows back on a fast link, a still screen doesn't; the hub's
 # `Rate` from its slot's `VideoReceived`s, its hold while too much is in flight, and that hold's end
-# by time with nothing arriving; and `salsa encode` retargeting OpenH264 with no key frame.
+# by time with nothing arriving; and `salsa encode` retargeting its encoder with no key frame.
 check rate.tests-required -- bash "$C0/require-rust-tests.sh" \
   the_target_falls_to_the_link_and_the_queue_stays_short the_target_follows_a_link_that_slows \
   the_target_grows_on_a_faster_link a_key_frame_is_not_a_slow_link \
@@ -353,7 +353,7 @@ check rate.tests-required -- bash "$C0/require-rust-tests.sh" \
 # V under constraint's required Rust tests (they run in gate 00's rust.test): the native rung's
 # steps from its CBR's QP over a window (15 pictures a second, then half the picture at 15; a QP
 # weighed by the pixels each access unit coded), back with a margin, a step back that fails waiting
-# twice as long, and no constraint (or a still screen) as they say; on OpenH264 against a simulated
+# twice as long, and no constraint (or a still screen) as they say; on the encoder against a simulated
 # link, a 20 s scroll at 300 kbit/s taking each step, paced to it, the halved picture a new stream
 # with a finer QP, the full picture back on a faster link and every picture over the rule; an
 # encoder made on a slow link taking a faster one; and over WebTransport a late page clock (a busy
@@ -431,12 +431,12 @@ check wss.control --timeout 120 -- bash "$C/wss-control.sh"
 # queued, other access units don't), its targets (an interval less half the queue; a key frame a
 # quarter second of the link), its model's QP for a key frame and a content access unit, a
 # refinement's steps under the QP shown (one to four, as far as the link pays for), and a key frame
-# coded again where it would have fit; and on OpenH264 against a simulated link: a key frame within
+# coded again where it would have fit; and on the encoder against a simulated link: a key frame within
 # its target, no access unit made over a full VBV, a scroll after a still screen at the link's rate,
 # refinement sharpening within the link (on a slow link and at 1920 x 1080 too, for every still
 # picture as for the first, and at the rate in force when it goes), a link over the rule left to
-# OpenH264's rate control, no burst where the edge's rate crosses the rule, and the CBR taking over
-# from OpenH264's rate control where it left the stream.
+# the encoder's own rate control, no burst where the edge's rate crosses the rule, and the CBR taking
+# over from the encoder's rate control where it left the stream.
 check cbr.tests-required -- bash "$C0/require-rust-tests.sh" \
   the_vbv_drains_at_the_link_s_rate a_refinement_waits_for_the_link \
   targets_are_an_interval_and_a_key_frame_a_quarter_second \
@@ -476,7 +476,7 @@ check watch-frames.web.unit-required -- bash "$C0/require-web-tests.sh" \
 check watch-frames --timeout 120 -- bash "$C/watch-frames.sh"
 
 # L1T3 on V's watch rung's required Rust tests (they run in gate 00's rust.test): the watch rung
-# encodes three temporal layers, each access unit naming its own, and OpenH264's decoder takes the
+# encodes three temporal layers, each access unit naming its own, and a decoder takes the
 # stream with the middle layer missed; a congested watcher misses the top layer at 64 KiB, the
 # middle one at 128 KiB (and every upper-layer access unit after a missed middle-layer one until the
 # base layer's next, on a frame stream or not), and goes behind only at a base-layer one.

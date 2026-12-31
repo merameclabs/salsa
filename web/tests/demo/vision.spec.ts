@@ -158,7 +158,7 @@ async function openOver(page: Page, url: string, target: string): Promise<void> 
   expect((await hookOf(page).net())?.status).toContain('connected');
 }
 
-/** Alice's desktop step: over WebTransport, as H.264 video (V) or, for an RDP desktop,
+/** Alice's desktop step: over WebTransport, as video (V) or, for an RDP desktop,
  * over passthrough, composed in the page; the picture matches the X screen (over passthrough
  * the composite, which `psnrAtLeast` reads); the command she types, `echo WORD >D/FILE`, writes
  * D/`file`. */

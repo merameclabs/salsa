@@ -948,7 +948,7 @@ struct Serve<'a> {
     /// Since a reconnect, until its graphics pipeline confirms: the GFX wait's time holds again.
     rejoining: bool,
     /// The H.264 IDRs forwarded when a non-IDR first frame last reconnected: one more before any
-    /// new IDR ends the session, as before ARC.
+    /// new IDR ends the session, as it does where no reconnect is tried.
     idr_fallback: Option<u64>,
 }
 
@@ -1490,7 +1490,7 @@ impl<'a> Serve<'a> {
             .as_ref()
             .is_none_or(|r| r.pending_bytes() < RECORDER_HOLD);
         self.recorder_held = !recorder_ok;
-        // A legacy host's frame markers (RemoteFX and NSCodec), on the io channel.
+        // A legacy host's frame markers, on the io channel.
         if let Some(legacy) = &mut self.legacy {
             if self.stage.reactivating() {
                 return Ok(());

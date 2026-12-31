@@ -5,8 +5,8 @@
 //   (borders, buttons, muted text, spacing) reads Salsa's design tokens, the `--salsa-color-*`,
 //   `--salsa-font-size-1`, `--salsa-space-*` and `--salsa-radius` custom properties, each with
 //   Salsa's own value when the host sets none. The look is Salsa's: a raised
-//   surface for buttons, cards and tables, a sunken one for fields, light lines between rows. The
-//   two tokens that look added fall back to the ones a host may already set: a field's background
+//   surface for buttons, cards and tables, a sunken one for fields, light lines between rows. Two
+//   tokens fall back to another when unset: a field's background
 //   is `--salsa-color-sunken`, else `--salsa-color-bg`; a line `--salsa-color-border-subtle`, else
 //   `--salsa-color-border`. The embedder's guide lists each
 //   (`checks/embed/theme.py`). Their markup is in an open shadow root, its pieces named by `part`.
@@ -34,7 +34,7 @@ export function callable(value: unknown, name: string): void {
 
 /** The style the list elements' shadow roots adopt, made once. */
 let sheet: CSSStyleSheet | null = null;
-export function uiStyle(): CSSStyleSheet {
+function uiStyle(): CSSStyleSheet {
   if (sheet !== null) return sheet;
   sheet = new CSSStyleSheet();
   sheet.replaceSync(`

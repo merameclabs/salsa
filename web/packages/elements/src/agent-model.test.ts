@@ -100,8 +100,6 @@ test('what only looked is told from what may have changed something, and its exi
     listed.map((s) => [s.label, s.looks]),
     [['action', true], ['result', false], ['action', false], ['failed', false], ['action', true], ['failed', false]],
   );
-  // The mark is Salsa's own: the raw action doesn't show it.
-  assert.equal(listed[0]?.action?.raw, '{"tool":"shell_run"}');
 });
 
 test("a terminal whose shell ended is no longer watched, and its session's lease is still the run's", () => {
@@ -319,7 +317,7 @@ test('a step is drawn as whose it is: the person\'s words, the agent\'s, an acti
     steps(events, null).map((s) => s.as),
     ['person', 'agent', 'action', 'result', 'person', 'request', 'note', 'note'],
   );
-  assert.deepEqual(steps(events, null)[2]?.action, { kind: 'type', raw: '{"tool":"act"}' });
+  assert.deepEqual(steps(events, null)[2]?.action, { kind: 'type' });
   assert.equal(steps(events, null)[1]?.action, null);
 });
 

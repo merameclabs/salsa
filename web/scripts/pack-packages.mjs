@@ -189,7 +189,7 @@ export function manifest(which, pkg, versions, bundled) {
   out.license = 'SEE LICENSE IN LICENSE.md';
   out.exports = {};
   for (const [entry, target] of Object.entries(pkg.publishConfig?.exports ?? pkg.exports ?? {})) {
-    if (entry === './internal' || entry.startsWith('./internal/')) continue;
+    if (entry.startsWith('./internal/')) continue;
     const files = typeof target === 'string' ? [target] : Object.values(target);
     if (!files.every((file) => typeof file === 'string' && file.startsWith('./dist/'))) {
       throw new Error(`${which}: exports[${JSON.stringify(entry)}] names a file outside dist/, which the tarball doesn't have`);

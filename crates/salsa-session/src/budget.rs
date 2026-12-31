@@ -1,5 +1,5 @@
 //! The frame budget: the edge keeps it for its own node, from the config and
-//! fixed costs per rung, until the node agent does (a registered shortcut).
+//! fixed costs per rung.
 //!
 //! - **Desktops:** at most `[budget] desktops` desktop sessions with a `salsa frame` at once.
 //! - **Encode units:** V encoding, in units of 640 × 360 at 30 frames a second. A wanted native
@@ -7,7 +7,7 @@
 //!   its level's cost: `full` 30 frames a second, `half_rate` 15, `off` 0. A desktop the GPU
 //!   encode broker encodes still takes a place, but its rungs count 0
 //!   units: its watch rung stays at `full`, and the broker's load is bounded by `[gpu] sessions`
-//!   alone (a shortcut, until the node agent's measured capacity).
+//!   alone (a shortcut: nothing measures the broker's capacity).
 //!
 //! The pure part: the costs, the plan, and how a level moves towards its target. Then the
 //! [`Ledger`], which keeps the edge's places and rungs: an open takes a [`Place`] before it
@@ -324,7 +324,7 @@ impl Ledger {
             })
             .collect();
         // A GPU broker session's wanted watch rung runs at full: the broker's load is bounded by
-        // [gpu] sessions alone (the shortcut, until the node agent).
+        // [gpu] sessions alone (the module's shortcut).
         for e in inner.entries.values_mut() {
             if e.encoder != Encoder::Process && e.watch.is_some() {
                 e.applied = Some(Applied {

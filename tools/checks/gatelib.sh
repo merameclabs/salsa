@@ -2,11 +2,11 @@
 # Helpers for the gate files (checks/*/gate.sh). A gate.sh runs with:
 #   GATE_ID (01 for checks/01-ssh-terminal, docs for checks/docs) · GATE_DIR (its directory)
 #   GATE_RESULTS · GATE_LOGDIR · GATE_TMP · GATE_RUN_DIR
-#   GATE_MODE (only | list) · GATE_STAGE (any | checks | measures) · REPO_ROOT
+#   GATE_MODE (list, or unset) · REPO_ROOT
 #   GATE_NAMES (the only check and measure lines to run, space-separated)
 #
-# `just gate` runs one line at a time (tools/checks/gate-line.sh sets GATE_NAMES to it, and
-# GATE_STAGE to `any`). With GATE_MODE=list, a gate.sh runs nothing and prints
+# `just gate` runs one line at a time (tools/checks/gate-line.sh sets GATE_NAMES to it).
+# With GATE_MODE=list, a gate.sh runs nothing and prints
 # `KIND<TAB>NAME<TAB>TIMEOUT<TAB>USES` for each check, measure and budget line:
 # tools/checks/discover.py lists the checks that way. With GATE_LIST=argv as well, each of those
 # lines has a fifth column, the command as bash was given it (quoted, on one line), and each metric
@@ -22,15 +22,10 @@
 #                                                        to run (a bundle's size)
 #   metric  MEASURE NAME JQ_PATH OP LIMIT [UNIT [NOTE]]  a number from a measure's JSON;
 #                                                        OP is le, lt, ge or gt
-#   built                                                gate 00's: the later gates may start
 #
 # CMD runs from the repo root with stdin closed and must be an executable, so wrap pipelines
 # and shell syntax in `bash -c '…'`. The default timeout is 900 s. CMD output goes to
 # $GATE_LOGDIR/<id>.<name>.log (a measure's stdout goes to <id>.<name>.json).
-#
-# The stages `checks` and `measures` split a gate into the lines before its first measure and the
-# rest. `just gate` doesn't use them (GATE_STAGE=any): it runs measures one at a time, in a run of
-# every check.
 #
 # A budget is a measure in everything but when it runs. It times nothing and reads only what the
 # build left, so it needs no quiet machine: it runs before a merge, as a check does
@@ -41,14 +36,6 @@ if [[ -z ${GATE_ID:-} || -z ${GATE_RESULTS:-} ]]; then
   exit 2
 fi
 cd "$REPO_ROOT" || exit 2
-_gate_measured=0
-
-# _gate_skip: true when this line belongs to the other stage, or the gate is only being listed.
-_gate_skip() {
-  [[ ${GATE_MODE:-} == list ]] && return 0
-  [[ ${GATE_STAGE:-} == any ]] && return 1
-  if ((_gate_measured)); then [[ $GATE_STAGE == checks ]]; else [[ $GATE_STAGE == measures ]]; fi
-}
 
 # _gate_unwanted NAME: true when GATE_NAMES names other lines than this one. A metric
 # goes with its measure.
@@ -69,7 +56,7 @@ _gate_record() {
     --arg duration "$4" --arg log "$5" --arg value "$6" --arg op "$7" --arg limit "$8" \
     --arg unit "$9" --arg message "${10}" --arg note "${11}" '
     def num: if . == "" then null else (try tonumber catch .) end;
-    {phase: $gate, kind: $kind, name: $name, status: $status, duration_s: ($duration | num),
+    {gate: $gate, kind: $kind, name: $name, status: $status, duration_s: ($duration | num),
      log: $log, value: ($value | num), op: $op, threshold: ($limit | num), unit: $unit,
      message: $message, note: $note}' >>"$GATE_RESULTS"
 }
@@ -155,17 +142,13 @@ _gate_list_metric() {
   printf 'metric\t%s\t0\t\t%s\n' "$measure" "${*@Q}"
 }
 
-check() { _gate_list check "$@" || _gate_skip || _gate_unwanted "$1" || _gate_run check "$@"; }
-measure() {
-  _gate_measured=1
-  _gate_list measure "$@" || _gate_skip || _gate_unwanted "$1" || _gate_run measure "$@"
-}
-budget() { _gate_list budget "$@" || _gate_skip || _gate_unwanted "$1" || _gate_run measure "$@"; }
-built() { _gate_skip || touch "$GATE_RUN_DIR/built"; }
+check() { _gate_list check "$@" || _gate_unwanted "$1" || _gate_run check "$@"; }
+measure() { _gate_list measure "$@" || _gate_unwanted "$1" || _gate_run measure "$@"; }
+budget() { _gate_list budget "$@" || _gate_unwanted "$1" || _gate_run measure "$@"; }
 
 metric() {
   _gate_list_metric "$@" && return 0
-  _gate_skip || _gate_unwanted "$1" && return 0
+  [[ ${GATE_MODE:-} == list ]] || _gate_unwanted "$1" && return 0
   if [[ $# -lt 5 ]]; then
     _gate_misuse "${2:-metric}" "usage: metric MEASURE NAME JQ_PATH OP LIMIT [UNIT [NOTE]]"
     return 0

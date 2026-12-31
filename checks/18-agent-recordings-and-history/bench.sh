@@ -20,7 +20,7 @@ agent_serve bench
 new_value "$W/secret"
 vset s1 "$STATE" bench-secret "$W/secret" --target dev-ssh
 want_rc s1 0
-ar_open o1 phase18-bench
+ar_open o1 gate18-bench
 for i in 1 2 3; do
   ar_act warm "POST" "/sessions/$HANDLE/jobs" '{"cmd": "true", "login": false}'
   arj warm '.status == 201' >/dev/null || fail "a warm-up call: $(cat "$W/warm.json")"
