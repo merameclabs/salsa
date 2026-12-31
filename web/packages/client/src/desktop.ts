@@ -494,11 +494,6 @@ export class DesktopView {
     this.#marks.show(marks, this.#canvas);
   }
 
-  /** Where the remote pointer is drawn, for the test hook: null while it is hidden. */
-  remotePointerAt(): { x: number; y: number } | null {
-    return this.#remote.hidden ? null : this.#remoteAt;
-  }
-
   /** Draws the remote pointer: hidden while the page controls the session, and before the first
    * position. */
   #drawRemote(): void {

@@ -168,10 +168,6 @@ export class Link {
     if (this.#framing) cancelAnimationFrame(this.#frame);
   }
 
-  get terminated(): boolean {
-    return this.#ended;
-  }
-
   #onFrame(): void {
     this.#framing = false;
     if (this.#stopped) return;

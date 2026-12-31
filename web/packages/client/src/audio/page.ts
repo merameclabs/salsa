@@ -103,20 +103,6 @@ export class PageAudio {
     return this.#muted ? 'muted' : 'playing';
   }
 
-  /** The session bar's text: null while hidden. */
-  get barText(): string | null {
-    switch (this.state) {
-      case 'none':
-        return null;
-      case 'suspended':
-        return 'audio: click to play';
-      case 'muted':
-        return 'audio: muted';
-      case 'playing':
-        return 'audio: playing';
-    }
-  }
-
   /** In a click that opens or joins a desktop, or into one, or on Mute: the page's one context,
    * made now (a user gesture lets it start), or resumed if the browser holds it suspended. A page
    * that joins at load makes it there, suspended until a click. None is made for a desktop

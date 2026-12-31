@@ -413,11 +413,6 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     return this.#term;
   }
 
-  /** @internal The compiled ghostty WebAssembly (the cast player uses it too). */
-  get wasmModule(): Promise<WebAssembly.Module> {
-    return compiledWasm(this.assets.ghosttyWasm);
-  }
-
   /** @internal The current epoch. */
   get epoch(): number {
     return this.#view.epoch;
