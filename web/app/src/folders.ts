@@ -3,9 +3,7 @@
 // Connections browse them by the URL's `folder`; the editor puts a target in one.
 
 import type { MessageKey } from './messages/index.ts';
-
-/** A folder's name: as a target's. */
-const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+import { NAME } from './names.ts';
 
 /** The deepest a folder may be. */
 export const MAX_DEPTH = 8;

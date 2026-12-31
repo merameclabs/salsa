@@ -22,9 +22,10 @@ import { EmptyState } from '../ds/empty-state.tsx';
 import { plug, plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { NAME, splitOnce } from '../names.ts';
 import { loadText } from '../mine/model.ts';
 import { Unread } from '../views/states.tsx';
-import { CLIENT_ID, MAX_REDIRECT_URIS, grantRows, urisOf } from './admin-views.ts';
+import { MAX_REDIRECT_URIS, grantRows } from './admin-views.ts';
 import { AgentsNav } from './nav.tsx';
 import { RowActions, killState, part, timeOf, useRows } from './parts.tsx';
 
@@ -176,9 +177,9 @@ function AddDialog({ open, onClose, onAdded }: {
   const save = () => {
     const { client, name, uris } = form.values;
     const id = client.trim();
-    const redirects = urisOf(uris);
+    const redirects = splitOnce(uris);
     const right = form.check({
-      ...(CLIENT_ID.test(id) ? {} : { client: t('clients.new.client-invalid') }),
+      ...(NAME.test(id) ? {} : { client: t('clients.new.client-invalid') }),
       ...(redirects.length === 0 || redirects.length > MAX_REDIRECT_URIS ? { uris: t('clients.new.uris-required') } : {}),
     });
     if (!right) return;
