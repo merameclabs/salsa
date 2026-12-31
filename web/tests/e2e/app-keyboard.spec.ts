@@ -52,19 +52,15 @@ test("the demo from the keyboard alone, in the dark theme, at a tablet's width @
   await expect(page.getByTestId('app-user-menu')).toBeFocused();
 
   // Home's task box and what needs the person first, each control with its ring (what the
-  // box holds depends on the providers and skills other tests add meanwhile); then an admin's count
-  // of the live sessions (Live sessions and the audit log) and its link, then the search, then the
-  // desktop's link, by Tab; Enter opens it.
-  await expect(page.getByTestId('app-live-now-link')).toBeVisible();
+  // box holds depends on the providers and skills other tests add meanwhile); then, while a session
+  // is live (another test's: with none, home has no line for them), an admin's count of the live
+  // sessions and its link; then the search, then the desktop's link, by Tab; Enter opens it.
   await keys.press('Tab');
   await expect(page.getByTestId('app-runs-new').or(page.getByTestId('app-home-now')).or(page.getByTestId('app-home-at-work')).locator(':focus')).toHaveCount(1);
-  for (let k = 0; k < 20 && (await focused(page)) !== 'app-live-now-link'; k += 1) {
+  for (let k = 0; k < 20 && (await focused(page)) !== 'salsa-targets-search'; k += 1) {
     await ringed(page);
     await keys.press('Tab');
   }
-  await expect(page.getByTestId('app-live-now-link')).toBeFocused();
-  await ringed(page);
-  await keys.press('Tab');
   await expect(page.getByTestId('salsa-targets-search')).toBeFocused();
   await ringed(page);
   await keys.type(desktop.target);

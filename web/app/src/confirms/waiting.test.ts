@@ -23,7 +23,7 @@ globalThis.fetch = ((input: string | URL | Request) => {
 }) as typeof fetch;
 Object.assign(globalThis, { document: page });
 
-const { decided, merged, refresh, refreshIfIdle, start, stop, waiting } = await import('./waiting.ts');
+const { agentOf, decided, merged, refresh, refreshIfIdle, runOf, start, stop, waiting } = await import('./waiting.ts');
 
 const lists = (version: string) => ({ version, approvals: [], sessions: [], runs: [] });
 const unchanged = (version: string) => ({ version, approvals: null, sessions: null, runs: null });
@@ -140,4 +140,14 @@ test('a read at once shows the lists as they are, even when nothing changed', as
   assert.deepEqual(after.items, [pending], 'the confirmation still pending is shown again');
   stop();
   answers.splice(0);
+});
+
+// A run that slept and woke works in a session newer than those it lists: its session is still
+// named by its task, found by its agent's id (`RUN/for:USER`), not `Agent run ru-…`.
+test("a run's session it doesn't list is still named by the run's task", () => {
+  const woke = { id: 'ru-0123456789abcdef01234567', task: 'Wait for the backup', session: null, sessions: [{ handle: 'sh-old', target: 'dev-ssh' }] } as unknown as Run;
+  const open = { handle: 'sh-new', agent: `${woke.id}/for:u-1`, agent_name: `Agent run ${woke.id}`, target: 'dev-ssh' } as unknown as Parameters<typeof agentOf>[0];
+  assert.equal(runOf(open, [woke]), woke);
+  assert.equal(agentOf(open, [woke]), 'Wait for the backup');
+  assert.equal(agentOf({ ...open, agent: 'ct-1/for:u-1', agent_name: 'nightly' }, [woke]), 'nightly');
 });

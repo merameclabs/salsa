@@ -83,6 +83,13 @@ function MakeKeyDialog({ open, onClose, onMade }: {
   const [made, setMade] = useState<ClientKeyMade | null>(null);
   // Closing forgets the key.
   useLayoutEffect(() => setMade(null), [open]);
+  // More options (the cap and the rate, which few change): closed as the dialog opens, and opened
+  // when the server refuses one of them. It looks as a provider's More options does (its classes).
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => setMore(false), [open]);
+  useLayoutEffect(() => {
+    if (form.at('cap') !== undefined || form.at('per-minute') !== undefined) setMore(true);
+  }, [form.seq]);
 
   const make = () => {
     const { folder, offers, 'shell-user': shellUser, admit, cap, 'per-minute': perMinute, lasts } = form.values;
@@ -123,7 +130,7 @@ function MakeKeyDialog({ open, onClose, onMade }: {
         made && (
           <div class="admin-client-code">
             <p>{t('keys.made.text', { id: made.client_key.id, folder: made.client_key.folder, when: when(made.client_key.expires_at) })}</p>
-            <Field id="app-keys-key" label={t('keys.made.key')} value={made.key} readOnly />
+            <Field id="app-keys-key" label={t('keys.made.key')} value={made.key} description={t('keys.made.once')} readOnly />
             <EnrolSteps
               id="app-keys"
               downloads={made.downloads}
@@ -133,7 +140,6 @@ function MakeKeyDialog({ open, onClose, onMade }: {
             />
             {made.client_key.shell_user !== null && <p class="admin-secret-note">{t('keys.made.on.linux.shell')}</p>}
             {made.client_key.admit && <p class="admin-secret-note">{t('keys.made.admit')}</p>}
-            <p class="admin-secret-note">{t('keys.made.once')}</p>
           </div>
         )
       }
@@ -149,9 +155,14 @@ function MakeKeyDialog({ open, onClose, onMade }: {
         { value: 'no', label: t('keys.admit.no') },
         { value: 'yes', label: t('keys.admit.yes') },
       ])}
-      {form.field('cap', t('keys.cap'), { type: 'number', description: t('keys.cap.help'), required: true })}
-      {form.field('per-minute', t('keys.per-minute'), { type: 'number', description: t('keys.per-minute.help'), required: true })}
       {form.select('lasts', t('keys.lasts'), LASTS.map(([value, key]) => ({ value, label: t(key) })))}
+      <details class="providers-more" data-testid="app-keys-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary data-testid="app-keys-more-summary">{t('keys.more')}</summary>
+        <div class="providers-more-fields">
+          {form.field('cap', t('keys.cap'), { type: 'number', description: t('keys.cap.help'), required: true })}
+          {form.field('per-minute', t('keys.per-minute'), { type: 'number', description: t('keys.per-minute.help'), required: true })}
+        </div>
+      </details>
     </FormDialog>
   );
 }
@@ -204,31 +215,33 @@ export function KeysView() {
             id="app-keys-table"
             wraps
             caption={t('keys.caption')}
-            columns={[t('keys.key'), t('keys.folder'), t('keys.offers'), t('keys.enrolled'), t('keys.state'), t('keys.made-by')]}
+            captionHidden
+            columns={[t('keys.key'), t('keys.folder'), t('keys.offers.short'), t('keys.enrolled'), t('keys.state')]}
             actions={t('keys.actions')}
             rows={list.items.map((key) => {
               const pill = standing(key);
               return {
                 key: key.id,
                 header: (
-                  <code class="admin-client-code-value" data-testid={`app-keys-id-${key.id}`}>
-                    {key.id}
-                  </code>
+                  <span class="admin-two">
+                    <code class="admin-client-code-value" data-testid={`app-keys-id-${key.id}`}>
+                      {key.id}
+                    </code>
+                    <span class="admin-two-more" data-testid={`app-keys-by-${key.id}`}>
+                      {t('keys.by', { who: key.who })} {timeOf(key.made_at)}
+                    </span>
+                  </span>
                 ),
                 cells: [
                   <span data-testid={`app-keys-folder-${key.id}`}>{key.folder}</span>,
-                  <span class="agents-state">
+                  <span class="admin-two">
                     <span>{t(`keys.offers.${key.offers}`)}</span>
-                    {key.admit && <span class="agents-state-when">{t('keys.admit.short')}</span>}
+                    {key.admit && <span class="admin-two-more">{t('keys.admit.short')}</span>}
                   </span>,
                   <span data-testid={`app-keys-enrolled-${key.id}`}>{t('keys.enrolled.count', { count: key.enrolled, cap: key.cap })}</span>,
                   <StatusPill tone={pill.tone} testId={`app-keys-state-${key.id}`}>
                     {pill.text}
                   </StatusPill>,
-                  <span class="agents-state" data-testid={`app-keys-by-${key.id}`}>
-                    <span>{key.who}</span>
-                    <span class="agents-state-when">{timeOf(key.made_at)}</span>
-                  </span>,
                 ],
                 actions:
                   key.state === 'revoked' ? null : (
@@ -261,7 +274,7 @@ export function KeysView() {
         id="app-keys-revoke"
         item={revoking}
         title={(key) => t('keys.revoke.title', { id: key.id })}
-        message={(key) => t('keys.revoke.message', { count: key.enrolled })}
+        message={(key) => (key.enrolled === 0 ? t('keys.revoke.message.none') : t('keys.revoke.message', { count: key.enrolled }))}
         confirm={t('keys.revoke.confirm')}
         onCancel={() => setRevoking(null)}
         onConfirm={(key, fail) => {
@@ -271,7 +284,7 @@ export function KeysView() {
               revoked.current = true;
               setList((shownList) => (shownList.state === 'ready' ? { ...shownList, items: shownList.items.map((k) => (k.id === now.id ? now : k)) } : shownList));
               setRevoking(null);
-              setStatus(t('keys.revoked', { id: key.id, count: key.enrolled }));
+              setStatus(key.enrolled === 0 ? t('keys.revoked.none', { id: key.id }) : t('keys.revoked', { id: key.id, count: key.enrolled }));
               load();
             },
             (e: unknown) => {

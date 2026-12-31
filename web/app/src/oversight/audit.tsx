@@ -3,14 +3,15 @@
 // (`audit.jsonl`) with the same filters. The filters are the URL's query: Find pushes it, and the
 // list reads it again.
 // At a glance: the filters in one row at one height, their hints and To's error in
-// a line under it; each entry's time how long ago (its exact time on hover), its action a short
+// a line under it (on a phone, folded under Filters until one is in use, and each entry a block:
+// what and when, then who, the subject and the detail, each on its line); each entry's time how long ago (its exact time on hover), its action a short
 // phrase with its family's icon (the action's name on hover), and who by their email.
 
 import { useEffect, useState } from 'preact/hooks';
 
 import { usePages } from '../admin/pages.ts';
 import { api, messageOf } from '../api.ts';
-import { type AuditFilter, NO_AUDIT_FILTER, auditBackwards, auditQuery, detailParts } from '../audit.ts';
+import { type AuditFilter, NO_AUDIT_FILTER, auditBackwards, auditFilterQuery, auditQuery, detailParts } from '../audit.ts';
 import { saveAs } from '../download.ts';
 import { Button } from '../ds/button.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
@@ -82,6 +83,10 @@ function actionText(action: string): string {
   return has(key) ? t(key) : action;
 }
 
+/** A phone's width, where the filters are folded away under Filters until asked for, or in use
+ * (base.css's is the same): the entries have the screen. */
+const PHONE = '(max-width: 40rem)';
+
 /** How often the times ago are said again. */
 const AGO_MS = 30_000;
 
@@ -95,6 +100,17 @@ export function AuditLog({ filter }: { readonly filter: AuditFilter }) {
   const [subject, setSubject] = useState(filter.subject ?? '');
   const [from, setFrom] = useState(filter.from ?? '');
   const [to, setTo] = useState(filter.to ?? '');
+  // The filters show, but on a phone, where they are folded until one is in use or they are asked
+  // for; a window grown wider than a phone shows them again (Filters, which folds them, is gone).
+  const [open, setOpen] = useState(() => auditFilterQuery(filter) !== '' || !matchMedia(PHONE).matches);
+  useEffect(() => {
+    const phone = matchMedia(PHONE);
+    const widened = () => {
+      if (!phone.matches) setOpen(true);
+    };
+    phone.addEventListener('change', widened);
+    return () => phone.removeEventListener('change', widened);
+  }, []);
   // The times ago are said again now and then: the list isn't read again by itself.
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -134,42 +150,50 @@ export function AuditLog({ filter }: { readonly filter: AuditFilter }) {
   return (
     <>
       <form role="search" aria-label={t('audit.filters')} data-testid="app-audit-filters" class="audit-filters" onSubmit={find}>
-        <div class="audit-filter-row">
-          <Field id="app-audit-action" label={t('audit.action')} describedBy="app-audit-action-hint" value={action} onInput={setAction} />
-          <Field id="app-audit-actor" label={t('audit.actor')} describedBy="app-audit-actor-hint" value={actor} onInput={setActor} />
-          <Field id="app-audit-subject" label={t('audit.subject')} value={subject} onInput={setSubject} />
-          <Field id="app-audit-from" type="date" label={t('audit.from')} value={from} onInput={setFrom} />
-          <Field
-            id="app-audit-to"
-            type="date"
-            label={t('audit.to')}
-            value={to}
-            onInput={setTo}
-            invalid={backwards}
-            describedBy={backwards ? 'app-audit-to-error' : undefined}
-          />
-          <div class="audit-filter-actions">
-            <Button type="submit" variant="primary" testId="app-audit-find">
-              {t('audit.find')}
-            </Button>
-            <a href={href({ view: 'audit', filter: NO_AUDIT_FILTER })} data-testid="app-audit-clear">
-              {t('audit.clear')}
-            </a>
+        <details class="audit-fold" open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+          <summary data-testid="app-audit-fold">{t('audit.fold')}</summary>
+          <div class="audit-filter-row">
+            <Field id="app-audit-action" label={t('audit.action')} describedBy="app-audit-action-hint" value={action} onInput={setAction} />
+            <Field id="app-audit-actor" label={t('audit.actor')} describedBy="app-audit-actor-hint" value={actor} onInput={setActor} />
+            <Field id="app-audit-subject" label={t('audit.subject')} value={subject} onInput={setSubject} />
+            <Field id="app-audit-from" type="date" label={t('audit.from')} value={from} onInput={setFrom} />
+            <Field
+              id="app-audit-to"
+              type="date"
+              label={t('audit.to')}
+              value={to}
+              onInput={setTo}
+              invalid={backwards}
+              describedBy={backwards ? 'app-audit-to-error' : undefined}
+            />
+            <div class="audit-filter-actions">
+              <Button type="submit" variant="primary" testId="app-audit-find">
+                {t('audit.find')}
+              </Button>
+              <a href={href({ view: 'audit', filter: NO_AUDIT_FILTER })} data-testid="app-audit-clear">
+                {t('audit.clear')}
+              </a>
+            </div>
           </div>
-        </div>
-        <p class="ds-description audit-filter-notes" data-testid="app-audit-hints">
-          <span id="app-audit-action-hint">{t('audit.action.hint')}</span> <span id="app-audit-actor-hint">{t('audit.actor.hint')}</span>
-        </p>
-        {backwards && (
-          <p id="app-audit-to-error" class="ds-error" role="alert" data-testid="app-audit-to-error">
-            {t('audit.to.before')}
+          <p class="ds-description audit-filter-notes" data-testid="app-audit-hints">
+            <span id="app-audit-action-hint">{t('audit.action.hint')}</span> <span id="app-audit-actor-hint">{t('audit.actor.hint')}</span>
           </p>
-        )}
+          {backwards && (
+            <p id="app-audit-to-error" class="ds-error" role="alert" data-testid="app-audit-to-error">
+              {t('audit.to.before')}
+            </p>
+          )}
+        </details>
       </form>
       <div class="audit-bar">
-        <p role="status" data-testid="app-audit-count" class="view-text">
-          {!backwards && list.state === 'ready' ? t('audit.count', { count: list.items.length }) : ''}
-        </p>
+        <div class="audit-bar-words">
+          <p role="status" data-testid="app-audit-count" class="view-text">
+            {!backwards && list.state === 'ready' ? t('audit.count', { count: list.items.length }) : ''}
+          </p>
+          <p role="status" data-testid="app-audit-said" class="view-text">
+            {said}
+          </p>
+        </div>
         <Button testId="app-audit-export" busy={saving} disabled={backwards} onClick={save}>
           {t('audit.export')}
         </Button>
@@ -179,9 +203,6 @@ export function AuditLog({ filter }: { readonly filter: AuditFilter }) {
           {exportError}
         </p>
       )}
-      <p role="status" data-testid="app-audit-said" class="view-text">
-        {said}
-      </p>
       {backwards ? null : list.state === 'loading' ? (
         <Loading />
       ) : list.state === 'error' ? (
@@ -196,6 +217,7 @@ export function AuditLog({ filter }: { readonly filter: AuditFilter }) {
               // the table fits a tablet's width.
               wraps
               caption={t('audit.table.caption')}
+              captionHidden
               columns={[t('audit.table.at'), t('audit.table.who'), t('audit.table.action'), t('audit.table.subject'), t('audit.table.detail')]}
               rows={list.items.map((e) => ({
                 key: String(e.seq),
@@ -222,7 +244,8 @@ export function AuditLog({ filter }: { readonly filter: AuditFilter }) {
                   <span key="detail" class="audit-detail" data-testid="app-audit-detail">
                     {detailParts(e.detail, e.names).map((part, i) => (
                       <>
-                        {`${i === 0 ? '' : ', '}${part.key}: `}
+                        {i === 0 ? '' : ', '}
+                        <span class="audit-detail-key">{`${part.key}: `}</span>
                         {part.id === null ? part.text : <span title={part.id}>{part.text}</span>}
                       </>
                     ))}

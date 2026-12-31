@@ -89,7 +89,7 @@ test('a skill learns what its person put right in a run, once they have read wha
   await agent.getByTestId('salsa-agent-take-over').click();
   const watch = panel(page, `join.${handle}`);
   await panelOpen(watch);
-  await expect(watch.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(watch.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await watch.getByTestId('app-lease-note').fill('It is 4711 for orders.');
   await watch.getByTestId('app-lease-hand-back').click();
   await expect.poll(() => vendorRequests(vendor).length, { timeout: 30_000 }).toBe(3);
@@ -123,10 +123,10 @@ test('a skill learns what its person put right in a run, once they have read wha
   await expect(changes.getByRole('listitem')).toHaveText([
     'Description: File a change for review (it was: File a change)',
     'Inputs: title centre (it was: title)',
-    'Gone: Press Submit.',
+    'Removed: Press Submit.',
     'Moved: Tick Urgent.',
-    'New: Set Cost centre to `centre`.',
-    'New: Press Send for review.',
+    'Added: Set Cost centre to `centre`.',
+    'Added: Press Send for review.',
   ]);
   expect(await skillNow(page, skill), 'nothing is saved yet').toMatchObject({ version: 1, ...FIRST });
   await dialog.getByTestId('app-skills-save').click();
@@ -140,7 +140,7 @@ test('a skill learns what its person put right in a run, once they have read wha
   await earlier.selectOption('1');
   await expect(dialog.getByTestId('app-skills-edit-said')).toContainText('Version 1 is in the fields below.');
   await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(FIRST.instructions);
-  await expect(changes).toContainText('Gone: Set Cost centre to `centre`.');
+  await expect(changes).toContainText('Removed: Set Cost centre to `centre`.');
   await expect(changes).toContainText('Inputs: title (it was: title centre)');
   await earlier.selectOption('');
   await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(SECOND.instructions);
@@ -151,7 +151,7 @@ test('a skill learns what its person put right in a run, once they have read wha
   await dialog.getByTestId('app-skills-edit-about').fill('Read the number at the end.');
   await dialog.getByTestId('app-skills-edit-write').click();
   await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(THIRD, { timeout: 15_000 });
-  await expect(changes).toContainText('New: Read the number.');
+  await expect(changes).toContainText('Added: Read the number.');
   await dialog.getByTestId('app-skills-edit-undo').click();
   await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(FIRST.instructions);
   await expect(earlier).toHaveValue('1');

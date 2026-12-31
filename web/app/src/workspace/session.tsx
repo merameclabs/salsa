@@ -74,7 +74,7 @@ import { Button } from '../ds/button.tsx';
 import { Dialog } from '../ds/dialog.tsx';
 import { useFocusKept } from '../ds/focus-kept.ts';
 import { Icon } from '../ds/icon.tsx';
-import { bot, circle, ellipsis, maximize, rotateCw, x } from '../ds/icons.ts';
+import { bot, circleQuestionMark, ellipsis, maximize, rotateCw, x } from '../ds/icons.ts';
 import { Menu, type MenuItem } from '../ds/menu.tsx';
 import { safeId } from '../ds/tabs.tsx';
 import { addToast, TOAST_MS, type ToastItem, Toasts } from '../ds/toast.tsx';
@@ -266,10 +266,9 @@ function firstHint(key = HINT_KEY): boolean {
 function Starting({ name, status }: { readonly name: string; readonly status: SessionStatus }) {
   return (
     <div class="session-skeleton" data-testid="app-session-skeleton" aria-hidden="true">
-      <p class="session-skeleton-name">{name}</p>
       <p class="session-skeleton-state">
         <span class="session-spinner" />
-        {t(`session.status.${status}`)}
+        {t(status === 'prompt' ? 'session.starting.prompt' : 'session.starting', { name })}
       </p>
     </div>
   );
@@ -318,6 +317,8 @@ function Session({
   const [why, setWhy] = useState<Why | null>(null);
   const { user } = useContext(User);
   const admin = user.state === 'ready' && user.me.admin;
+  // Whoever reads the live sessions (an admin, an auditor) watches from that list.
+  const reads = user.state === 'ready' && (user.me.admin || user.me.auditor);
   // A sign-in by Guacamole's encrypted JSON opens its connections, and has no agent, no share
   // and no skill to teach.
   const person = !isJsonSignIn(user);
@@ -865,19 +866,24 @@ function Session({
   useEffect(() => {
     if (!(open && controls)) setTeaching(false);
   }, [open, controls]);
-  const items: MenuItem[] = [];
+  // The menu, in groups a line apart: what goes to the computer (its keys, the clipboard, files),
+  // how the screen shows, showing it to others (people by a link, an agent by teaching), and what
+  // any session has.
+  const toComputer: MenuItem[] = [];
+  const view: MenuItem[] = [];
+  const others: MenuItem[] = [];
   if (open && kind === 'desktop' && controls) {
-    items.push(
+    toComputer.push(
       { id: 'ctrl-alt-del', text: t('session.menu.ctrl-alt-del'), testId: 'app-session-menu-ctrl-alt-del', onSelect: () => send('Ctrl+Alt+Delete') },
       { id: 'win', text: t('session.menu.win'), testId: 'app-session-menu-win', onSelect: () => send('Meta') },
       { id: 'alt-tab', text: t('session.menu.alt-tab'), testId: 'app-session-menu-alt-tab', onSelect: () => send('Alt+Tab') },
       { id: 'paste', text: t('session.menu.paste'), testId: 'app-session-menu-paste', onSelect: paste },
-      // Pointer lock (design §9): full screen, where a click on the desktop locks the pointer.
-      { id: 'pointer-lock', text: t('session.menu.pointer-lock'), testId: 'app-session-menu-pointer-lock', onSelect: () => fullscreen(true) },
     );
+    // Pointer lock (design §9): full screen, where a click on the desktop locks the pointer.
+    view.push({ id: 'pointer-lock', text: t('session.menu.pointer-lock'), testId: 'app-session-menu-pointer-lock', onSelect: () => fullscreen(true) });
   }
   if (open && kind === 'desktop' && details !== null && details.sound !== 'none') {
-    items.push({
+    view.push({
       id: 'mute',
       text: t('session.menu.mute'),
       kind: 'checkbox',
@@ -890,7 +896,7 @@ function Session({
     });
   }
   if (open && kind === 'terminal') {
-    items.push({
+    view.push({
       id: 'screen-reader',
       text: t('session.menu.screen-reader'),
       kind: 'checkbox',
@@ -903,21 +909,21 @@ function Session({
     });
   }
   if (open && kind === 'terminal' && gapCount > 0) {
-    items.push({ id: 'skipped', text: t('session.menu.skipped'), testId: 'app-session-menu-skipped', onSelect: () => showSkipped(null) });
+    view.push({ id: 'skipped', text: t('session.menu.skipped'), testId: 'app-session-menu-skipped', onSelect: () => showSkipped(null) });
   }
   // A person's own terminal moves files; a join (another's session, or a watched one) doesn't. The
   // menu offers what the target's setting allows.
   const movesFiles = open && kind === 'terminal' && controls && tab.kind === 'target';
   const uploads = movesFiles && allows(files, 'upload');
-  if (uploads) items.push({ id: 'upload', text: t('session.menu.upload'), testId: 'app-session-menu-upload', onSelect: () => setFilesAsk('upload') });
+  if (uploads) toComputer.push({ id: 'upload', text: t('session.menu.upload'), testId: 'app-session-menu-upload', onSelect: () => setFilesAsk('upload') });
   if (movesFiles && allows(files, 'download')) {
-    items.push({ id: 'download', text: t('session.menu.download'), testId: 'app-session-menu-download', onSelect: () => setFilesAsk('download') });
+    toComputer.push({ id: 'download', text: t('session.menu.download'), testId: 'app-session-menu-download', onSelect: () => setFilesAsk('download') });
   }
-  if (open) items.push({ id: 'copy-link', text: t('session.menu.copy-link'), testId: 'app-session-menu-copy-link', onSelect: copyLink });
+  if (open) others.push({ id: 'copy-link', text: t('session.menu.copy-link'), testId: 'app-session-menu-copy-link', onSelect: copyLink });
   // Only the person who opened it shares it: a join (another's, or a watched one) doesn't.
-  if (open && tab.kind === 'target' && person) items.push({ id: 'share', text: t('session.menu.share'), testId: 'app-session-menu-share', onSelect: share });
+  if (open && tab.kind === 'target' && person) others.push({ id: 'share', text: t('session.menu.share'), testId: 'app-session-menu-share', onSelect: share });
   if (open && kind === 'desktop' && controls && tab.kind === 'target' && person && !teaching) {
-    items.push({
+    others.push({
       id: 'teach',
       text: t('session.menu.teach'),
       testId: 'app-session-menu-teach',
@@ -932,13 +938,13 @@ function Session({
       setZoom(to);
       back();
     };
-    items.push(
+    // Last of its group: the group's label reads over the two sizes alone.
+    view.push(
       {
         id: 'zoom-fit',
         text: t('session.menu.zoom-fit'),
         kind: 'radio',
         group: t('session.menu.zoom'),
-        separated: true,
         checked: zoom === 'fit',
         testId: 'app-session-menu-zoom-fit',
         onSelect: zoomTo('fit'),
@@ -948,18 +954,13 @@ function Session({
   }
   // What any session has, whatever its state: Details, and Close (the tab's close button's, for the
   // keyboard as much as Delete on the tab).
-  items.push(
-    {
-      id: 'details',
-      text: t('session.details'),
-      kind: 'checkbox',
-      checked: showDetails,
-      separated: items.length > 0,
-      testId: 'app-session-details',
-      onSelect: () => setShowDetails((d) => !d),
-    },
+  const always: MenuItem[] = [
+    { id: 'details', text: t('session.details'), kind: 'checkbox', checked: showDetails, testId: 'app-session-details', onSelect: () => setShowDetails((d) => !d) },
     { id: 'close', text: t('session.close'), testId: 'app-session-close', onSelect: close },
-  );
+  ];
+  const items: MenuItem[] = [toComputer, view, others, always]
+    .filter((group) => group.length > 0)
+    .flatMap((group, i) => group.map((item, j) => (i > 0 && j === 0 ? { ...item, separated: true } : item)));
 
   // What the terminal and the desktop share.
   const screen = {
@@ -999,6 +1000,9 @@ function Session({
   const asked = run?.state === 'waiting' || run?.state === 'asking';
   const watchersLine = state === 'open' ? watchersText(watchers) : null;
 
+  // A paused agent is resumed; a session a person took over is handed back.
+  const goOn = t(lease?.state === 'paused' ? 'lease.resume' : 'lease.hand-back');
+  const inControl = watchers?.participants.find((p) => p.role === 'controller' && !p.you)?.name;
   const hint = t('session.hint', { chord: chordLabel(preferences.escape_chord) });
   // How a terminal's shell ended, once it has: its exit status or the signal that killed it.
   const exitLine = state !== 'closed' ? null : exitWords(status);
@@ -1018,6 +1022,21 @@ function Session({
       {/* The actions: drawn at the end of the workspace's bar, over the room it keeps for them; and
           before them who watches and the recording's paused input, which never move the screen. */}
       <div class="session-actions" ref={actions} hidden={!visible}>
+        {/* A watcher of a person's session: the way back to the list they watch from, and that they
+            only watch (a watched agent's session says who is in control in its strip). In the bar,
+            so that the screen keeps its room. */}
+        {open && tab.kind === 'join' && role === 'viewer' && lease === null && (
+          <>
+            {reads && (
+              <a class="session-next" href={href({ view: 'live' })} data-testid="app-session-live">
+                {t('nav.live')}
+              </a>
+            )}
+            <p data-testid="app-session-view-only" class="session-watchers" title={inControl === undefined ? t('session.view-only.hint') : t('session.view-only.named', { name: inControl })}>
+              {t('session.view-only')}
+            </p>
+          </>
+        )}
         {/* Who watches this attachment: none once it has ended or failed (a join of the wrong kind). */}
         {watchersLine !== null && (
           <p data-testid="app-session-watchers" class="session-watchers" title={watchersLine}>
@@ -1068,7 +1087,7 @@ function Session({
           )}
           {askable && open && (
             <button type="button" class="ds-button quiet session-action" data-testid="app-session-ask" title={t('session.ask')} onClick={() => setAsking(true)}>
-              <Icon icon={circle} />
+              <Icon icon={circleQuestionMark} />
               <span class="session-action-name">{t('session.ask')}</span>
             </button>
           )}
@@ -1115,7 +1134,7 @@ function Session({
         )}
         {lease !== null && offered !== null && open && (
           <div role="group" aria-label={t('lease.label')} class="session-lease" data-testid="app-lease" tabIndex={-1} ref={leaseGroup}>
-            <p role="status" data-testid="app-lease-state" class="session-lease-state">
+            <p role="status" data-testid="app-lease-state" class="session-lease-state" data-state={lease.state}>
               {t(leaseKey(lease.state, role))}
             </p>
             {offered.pause && (
@@ -1131,14 +1150,14 @@ function Session({
             {offered.handBack &&
               (going === null ? (
                 <Button testId="app-lease-hand-back" busy={leaseBusy} onClick={() => changeLease('hand_back')}>
-                  {t('lease.hand-back')}
+                  {goOn}
                 </Button>
               ) : (
                 <SendBox
                   id={`${id}-note`}
                   testId="app-lease-note"
                   label={t('lease.note')}
-                  button={t('lease.hand-back')}
+                  button={goOn}
                   buttonTestId="app-lease-hand-back"
                   primary={role === 'controller'}
                   optional
@@ -1151,28 +1170,6 @@ function Session({
                   }}
                 />
               ))}
-            {kind === 'desktop' && lease.state !== 'person' && (
-              <button
-                type="button"
-                class="ds-button session-follow"
-                aria-pressed={follow ? 'true' : 'false'}
-                title={t('lease.follow.hint')}
-                data-testid="app-lease-follow"
-                onClick={() => setFollow(!follow)}
-              >
-                {t('lease.follow')}
-              </button>
-            )}
-            {going !== null && (
-              <>
-                <a class="ds-button" href={stepsHref(going, runTarget)} aria-label={t('runs.open.label', runWords(going, runTarget))} data-testid="app-lease-steps">
-                  {t('runs.open')}
-                </a>
-                <Button testId="app-lease-stop" busy={stopping} label={t('runs.stop.label', runWords(going, runTarget))} onClick={() => answer(going.id, (said) => stopRun(going, said))}>
-                  {t('runs.stop')}
-                </Button>
-              </>
-            )}
             {request === null && hears}
             {lease.state === 'agent' && going?.step != null && (
               <p class="run-step" title={going.step.text} data-testid="app-lease-step">
@@ -1182,6 +1179,33 @@ function Session({
             <p role="alert" data-testid="app-lease-error" class="ds-error" hidden={leaseError === null}>
               {leaseError ?? ''}
             </p>
+            {/* At the row's end, apart from who is in control: the agent's pace, its steps, and Stop. */}
+            {((kind === 'desktop' && lease.state !== 'person') || going !== null) && (
+              <div class="session-lease-run">
+              {kind === 'desktop' && lease.state !== 'person' && (
+                <button
+                  type="button"
+                  class="ds-button session-follow"
+                  aria-pressed={follow ? 'true' : 'false'}
+                  title={t('lease.follow.hint')}
+                  data-testid="app-lease-follow"
+                  onClick={() => setFollow(!follow)}
+                >
+                  {t('lease.follow')}
+                </button>
+              )}
+              {going !== null && (
+                <>
+                  <a class="ds-button" href={stepsHref(going, runTarget)} aria-label={t('runs.open.label', runWords(going, runTarget))} data-testid="app-lease-steps">
+                    {t('runs.open')}
+                  </a>
+                  <Button testId="app-lease-stop" busy={stopping} label={t('runs.stop.label', runWords(going, runTarget))} onClick={() => answer(going.id, (said) => stopRun(going, said))}>
+                    {t('runs.stop')}
+                  </Button>
+                </>
+              )}
+              </div>
+            )}
           </div>
         )}
         {/* What the run waits for the person to answer: its held action, or its agent's words. */}
@@ -1324,7 +1348,10 @@ function Session({
               ) : (
                 <div class="session-ended-card">
                   <p class="session-ended-title" data-testid="app-session-ended-title">
-                    {t(state === 'error' ? 'session.ended.failed' : 'session.ended.closed', { name: tabTitle(tab) })}
+                    {/* A join that never learnt its session's name (a link to one that is gone) has none to say. */}
+                    {tab.kind === 'join' && tab.joined === undefined
+                      ? t(state === 'error' ? 'session.ended.failed.unnamed' : 'session.ended.closed.unnamed')
+                      : t(state === 'error' ? 'session.ended.failed' : 'session.ended.closed', { name: tabTitle(tab) })}
                   </p>
                   {exitLine !== null && <p data-testid="app-session-exit">{exitLine}</p>}
                   {errorLine}
@@ -1344,6 +1371,11 @@ function Session({
                       <Button variant={taker === null ? 'primary' : 'secondary'} icon={rotateCw} testId="app-session-reconnect" buttonRef={reopen} onClick={start}>
                         {t('session.reconnect')}
                       </Button>
+                      {tab.kind === 'join' && reads && lease === null && (
+                        <a class="ds-button" href={href({ view: 'live' })} data-testid="app-session-live">
+                          {t('nav.live')}
+                        </a>
+                      )}
                     </>
                   )}
                 </div>

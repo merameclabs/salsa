@@ -12,7 +12,7 @@ import { appSignIn, appSignOut, appSignedIn, appUrl, expire, idpSignIn, openFrom
 import { desktopFor, env, sshTargetFor } from './desktop-helpers.ts';
 import { loginUrl } from './helpers.ts';
 
-const PAUSED = 'You are signed out, so this session is paused. Sign in again, and it goes on where it was. Sign in in a new tab';
+const PAUSED = 'You’re signed out, so this session is paused. Sign in again and it continues where it was. Sign in in a new tab';
 
 /** Both panels say they are paused, their sessions waiting for the sign-in. */
 async function paused(panels: readonly Locator[]): Promise<void> {

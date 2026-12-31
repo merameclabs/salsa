@@ -6,17 +6,32 @@
 // Every text from the API is the agent's, or an app's metadata, and is shown as text, never as
 // markup: these functions only put words together.
 
-import type { AgentSession, Approval } from '@salsa/api';
+import type { AgentSession, Approval, Run } from '@salsa/api';
 
 import { type MessageKey, t } from '../messages/index.ts';
 import { shown } from '@salsa/client';
 import { requestKey, taskWords } from '../workspace/agent-model.ts';
+import { hour, when } from '../when.ts';
 
-/** `AGENT (KIND) · ACTION · TARGET`, as the old page says it. A run's is `ACTION · TARGET`: its
- * name is its id, and its card says its task. */
+/** The card's small print under its heading: what kind of agent asks, and the action as the
+ * policy names it: `Connector token · shell.run`. (Who asks, and on which target, is the heading's:
+ * `wantsText`.) */
 export function whatText(a: Approval): string {
-  if (a.agent.kind === 'run') return `${a.action} · ${a.target}`;
-  return `${a.agent.name} (${a.agent.kind}) · ${a.action} · ${a.target}`;
+  return `${t(`confirm.kind.${a.agent.kind}`)} · ${a.action}`;
+}
+
+/** Who asks, as a card's heading names them: an app's or a token's agent by its name; a run's as
+ * the person's own agent, or to an approver as its person's. */
+function asker(a: Approval): string {
+  if (a.agent.kind !== 'run') return a.agent.name;
+  if (a.hold === 'approver' && a.may_decide) return a.user === null ? t('confirm.who.agent') : t('confirm.who.of', { user: a.user });
+  return t('confirm.who.yours');
+}
+
+/** A card's heading: who wants to do what, on which target, in plain words: `nightly wants to run
+ * a command on prod-ssh`, a run's `Your agent wants to …`. */
+export function wantsText(a: Approval): string {
+  return t('confirm.wants', { who: asker(a), what: plainLower(a) });
 }
 
 /** What the action does, in plain words, on its target: `Run a command on
@@ -85,10 +100,23 @@ export function heldAll(a: Approval): string | null {
 const FEW_LINES = 4;
 const FEW_CHARS = 300;
 
-/** `text`'s first lines; all of it when it is short. */
-export function fewOf(text: string): string {
-  const few = [...text.split('\n').slice(0, FEW_LINES).join('\n')];
-  return few.length > FEW_CHARS ? few.slice(0, FEW_CHARS).join('') : few.join('');
+/** `text`'s first lines (a run's row's few, unless told); all of it when it is short. */
+export function fewOf(text: string, lines: number = FEW_LINES, chars: number = FEW_CHARS): string {
+  const few = [...text.split('\n').slice(0, lines).join('\n')];
+  return few.length > chars ? few.slice(0, chars).join('') : few.join('');
+}
+
+/** The most lines, and characters, of a detail that a card in a list shows before the rest is
+ * asked for: a command and a short file are whole. */
+export const CARD_LINES = 12;
+export const CARD_CHARS = 1200;
+
+/** When a confirmation was held, or expires, as its card says it: the time of day alone while it
+ * is today's (a held action is answered within minutes), the day with it otherwise. */
+export function heldWhen(iso: string, now: number = Date.now()): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  return at.toDateString() === new Date(now).toDateString() ? hour(iso) : when(iso);
 }
 
 /** A numbered marker on a confirmation's screen: its centre in percent of the image's size, so that
@@ -169,11 +197,15 @@ export function approverText(a: Approval): string | null {
 }
 
 /** A decision's outcome, for the status line, in the words the card showed: "Confirmed: run a
- * command on dev-ssh." (not the tool's name, `shell.run`); a grace hold's, "Stopped: …"
- * or "Let go now: …". */
-export function decidedText(a: Approval): string {
-  if (a.grace_until !== null) return t(a.status === 'confirmed' ? 'confirm.grace.went' : 'confirm.grace.stopped', { what: plainLower(a) });
-  return t(a.status === 'confirmed' ? 'confirm.confirmed' : 'confirm.declined', { what: plainLower(a) });
+ * command on dev-ssh." (not the tool's name, `shell.run`), and whose it was, from its run's `task`
+ * when the list knows it ("…, for the run “Check the disk”."); a grace hold's, "Stopped: …"
+ * or "Ran now: …". */
+export function decidedText(a: Approval, task: string | null = null): string {
+  // Which run's it was, where the list knows: two runs held on one target read alike else.
+  const who = task === null ? null : whose(a, task);
+  const what = who === null ? plainLower(a) : t('confirm.for', { what: plainLower(a), who });
+  if (a.grace_until !== null) return t(a.status === 'confirmed' ? 'confirm.grace.went' : 'confirm.grace.stopped', { what });
+  return t(a.status === 'confirmed' ? 'confirm.confirmed' : 'confirm.declined', { what });
 }
 
 /** A grace hold's whole seconds left at `now` (Unix ms), rounded up, never below 0; null for a
@@ -189,7 +221,7 @@ export function graceText(a: Approval, left: number): string {
   return left > 0 ? t('confirm.grace', { what: plainLower(a), left }) : t('confirm.grace.now', { what: plainLower(a) });
 }
 
-/** The name of a grace hold's Stop or Go now, in the card's words and whose it is, as
+/** The name of a grace hold's Stop or Run now, in the card's words and whose it is, as
  * `decideLabel`'s. */
 export function graceLabel(a: Approval, decision: 'stop' | 'go', task: string | null = null): string {
   const who = whose(a, task);
@@ -274,4 +306,44 @@ export function suspendedText(s: AgentSession): string | null {
 /** The agent's open request for a person, in Salsa's words; `null` without one. */
 export function requestText(s: AgentSession): string | null {
   return s.request === null ? null : t(requestKey(s.request.kind));
+}
+
+/** One thing that waits for the person in the Inbox's first list: a held action to confirm, or an
+ * agent's request for a person at the keyboard (a sign-in, a code, a CAPTCHA). What the banner's
+ * Inbox counts of these, the list shows, each a card. */
+export type Asked = { readonly kind: 'confirm'; readonly approval: Approval } | { readonly kind: 'request'; readonly session: AgentSession };
+
+/** When what `asked` waits for is lost if no one answers: a grace hold runs, a confirmation or a
+ * request expires; never (Infinity) for a request with no end. */
+function endsAt(asked: Asked): number {
+  const iso = asked.kind === 'confirm' ? (asked.approval.grace_until ?? asked.approval.expires_at) : (asked.session.request?.expires_at ?? null);
+  const at = iso === null ? Number.NaN : Date.parse(iso);
+  return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
+}
+
+/** Since when `asked` has waited. */
+function askedAt(asked: Asked): number {
+  return Date.parse(asked.kind === 'confirm' ? asked.approval.created_at : (asked.session.request?.created ?? asked.session.created));
+}
+
+/** The Inbox's cards: every pending confirmation and every agent's pending request for a person,
+ * the one that ends soonest first (what runs or lapses in a minute before what has an hour), and
+ * of two that end together the one that has waited longer. */
+export function askedOf(approvals: readonly Approval[], sessions: readonly AgentSession[]): Asked[] {
+  const all: Asked[] = [
+    ...approvals.map((approval) => ({ kind: 'confirm', approval }) as const),
+    ...sessions.filter((s) => s.request?.state === 'pending').map((session) => ({ kind: 'request', session }) as const),
+  ];
+  return all.sort((a, b) => {
+    const [ea, eb] = [endsAt(a), endsAt(b)];
+    return ea === eb ? askedAt(a) - askedAt(b) : ea - eb;
+  });
+}
+
+/** A request card's heading, as a confirmation's says who wants to do what: `Your agent wants you
+ * to sign in on dev-vnc` for a run's, an app's or a token's agent by its name. */
+export function requestWants(s: AgentSession, run: Run | null): string {
+  const kind = s.request?.kind;
+  const known = kind === 'login' || kind === '2fa' || kind === 'captcha' || kind === 'approval' ? kind : 'other';
+  return t(`inbox.request.${known}`, { who: run === null ? s.agent_name : t('confirm.who.yours'), target: s.target });
 }

@@ -16,7 +16,7 @@
 //
 // A server's 400s are shown at their fields and in the form's summary.
 //
-// Invitations is always shown, an empty state when none waits; whether a
+// Invitations is always shown, one quiet line when none waits; whether a
 // link works is a status pill (pending until its date, expired, or can't be used and why); Withdraw,
 // its one action, is the row's button, and its dialog's is the danger button.
 
@@ -26,8 +26,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { allPages, api, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
-import { EmptyState } from '../ds/empty-state.tsx';
-import { circleUser } from '../ds/icons.ts';
 import { StatusPill, type Tone } from '../ds/pill.tsx';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
@@ -70,10 +68,10 @@ export function InviteDialog({ open, onClose, onMade }: {
       done={t('users.invite.made.done')}
       made={
         made && (
-          <>
+          <div class="admin-client-code">
             <p>{t('users.invite.made.text', { email: made.invitation.email })}</p>
             <Once id="app-admin-invite-link" label={t('users.invite.made.link')} value={made.link} />
-          </>
+          </div>
         )
       }
     >
@@ -110,7 +108,9 @@ export function Invitations({ version, onStatus }: { readonly version: number; r
       <h2 id="app-admin-invitations-title">{t('users.invitations.title')}</h2>
       <Unread read={list} onRetry={load} />
       {list.state === 'ready' && list.items.length === 0 && (
-        <EmptyState icon={circleUser} text={t('users.invitations.empty')} hint={t('users.invitations.empty.hint')} />
+        <p class="view-text" data-testid="app-admin-invitations-empty">
+          {t('users.invitations.empty')}
+        </p>
       )}
       {list.state === 'ready' && list.items.length > 0 && (
       <div ref={table}>
@@ -118,6 +118,7 @@ export function Invitations({ version, onStatus }: { readonly version: number; r
         id="app-admin-invitations-table"
         wraps
         caption={t('users.invitations.caption')}
+        captionHidden
         columns={[t('users.invitations.email'), t('users.invitations.name'), t('users.invitations.roles'), t('users.invitations.by'), t('users.invitations.expires')]}
         actions={t('users.invitations.withdraw')}
         rows={list.items.map((invitation) => ({
@@ -125,7 +126,7 @@ export function Invitations({ version, onStatus }: { readonly version: number; r
           header: <span data-testid={`app-admin-invitation-${invitation.email}`}>{invitation.email}</span>,
           cells: [
             invitation.name,
-            invitation.roles.length === 0 ? t('users.roles.none') : invitation.roles.join(', '),
+            invitation.roles.length === 0 ? <span class="admin-none">{t('users.roles.none')}</span> : invitation.roles.join(', '),
             invitation.created_by_name ?? t('users.invitations.by.unknown'),
             <Standing invitation={invitation} />,
           ],

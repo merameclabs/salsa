@@ -1,8 +1,9 @@
 // Recordings and a recording, as they look at a laptop's 1280 × 800 and a tablet's
 // 768 × 1024, in both themes. A recording is a row with its target beside its kind's icon, who,
-// when, how long, and its state as a pill; none matching is an empty state with an icon; and a
-// recording's page has its details in one strip and its player's controls (Play, the position,
-// the time, Speed and Download) in one bar under its screen, on the screen at once. Nothing
+// when, how long, and its state as a pill (on a phone, three short lines with nothing off the
+// screen's side); none matching is an empty state with an icon; and a
+// recording's page has its details in one line and its player's controls (Play, the position,
+// the time, Speed, Download and Full screen) in one bar under its screen, on the screen at once. Nothing
 // scrolls sideways, long names neither (the test's own list, `page.route`), and axe finds nothing.
 
 import { type Page, expect, test } from '@playwright/test';
@@ -55,6 +56,9 @@ test('Recordings and a recording at 1280 × 800 and 768 × 1024, in both themes:
       await expect(p.getByTestId('app-recordings-scope')).toHaveText('Every recording in Salsa.');
       const row = p.getByRole('row').filter({ has: p.getByTestId(`salsa-recording-${id}`) });
       await expect(row).toBeVisible();
+      // The page's heading says Recordings: the list's caption is a screen reader's alone.
+      await expect(p.locator('caption')).toHaveText('Recordings');
+      expect((await p.locator('caption').boundingBox())!.width, `${at}: the caption is unseen`).toBeLessThanOrEqual(1);
       await expect(p.getByTestId(`salsa-recording-${id}`).locator('time')).toHaveAttribute('datetime', /^\d{4}-/);
       const target = row.locator('[part="target"]');
       await expect(target).toHaveText('dev-ssh');
@@ -101,12 +105,20 @@ test('Recordings and a recording at 1280 × 800 and 768 × 1024, in both themes:
       await expect(empty.locator('svg')).toBeVisible();
       await axe(p, `Recordings, none matching (${at})`);
 
-      // A recording: its details in one strip, the kind with its icon and the state a pill; then the
+      // None at all, with nothing narrowing the list: it says so, not that a search found nothing.
+      await p.route(list, (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
+      await p.goto(appUrl('recordings'));
+      await expect(p.getByTestId('salsa-recordings-empty')).toHaveText('No recordings yet');
+      await p.unroute(list);
+
+      // A recording: its details in one line, the kind with its icon and the state a pill; then the
       // player, its controls in one bar under the screen, all of it on the screen without scrolling.
       await p.goto(appUrl(`recordings/${id}`));
       await expect(p.getByTestId('app-player-state')).toHaveText('Ready', { timeout: 15_000 });
       await p.evaluate(laidOut);
       const details = p.getByTestId('app-recording-details');
+      expect((await details.boundingBox())!.height, `${at}: the details are one line`).toBeLessThan(40);
+      await expect(details).toContainText('dev-ssh');
       await expect(details.locator('dd', { hasText: 'Terminal' }).locator('svg')).toBeVisible();
       await expect(details.locator('.ds-pill')).toHaveText('Complete');
       await expect(details.locator('.ds-pill')).toHaveAttribute('data-tone', 'success');
@@ -115,7 +127,7 @@ test('Recordings and a recording at 1280 × 800 and 768 × 1024, in both themes:
       expect(bar!.y, `${at}: the bar is under the screen`).toBeGreaterThanOrEqual(screen!.y + screen!.height - 1);
       expect(bar!.y + bar!.height, `${at}: the bar shows without scrolling`).toBeLessThanOrEqual(size.height);
       const centres: number[] = [];
-      for (const control of ['app-player-toggle', 'app-player-seek', 'app-player-time', 'app-player-speed', 'app-player-download']) {
+      for (const control of ['app-player-toggle', 'app-player-seek', 'app-player-time', 'app-player-speed', 'app-player-download', 'app-player-fullscreen']) {
         const box = (await p.getByTestId(control).boundingBox())!;
         expect(box.y, `${at}: ${control} is in the bar`).toBeGreaterThanOrEqual(bar!.y);
         expect(box.y + box.height, `${at}: ${control} is in the bar`).toBeLessThanOrEqual(bar!.y + bar!.height);
@@ -128,12 +140,55 @@ test('Recordings and a recording at 1280 × 800 and 768 × 1024, in both themes:
       // Playing, Play is Pause, in the same place.
       const toggle = p.getByTestId('app-player-toggle');
       const before = (await toggle.boundingBox())!;
+      await expect(toggle).toHaveAccessibleName('Play');
+      await expect(toggle.locator('svg')).toBeVisible();
       await toggle.click();
-      await expect(toggle).toHaveText(/^(Pause|Play)$/);
+      await expect(toggle).toHaveAccessibleName(/^(Pause|Play)$/);
       await expect(p.getByTestId('app-player-state')).toHaveText(/^(Playing|Ended)$/);
       const after = (await toggle.boundingBox())!;
       expect(Math.abs(after.y - before.y), `${at}: Pause stands where Play stood`).toBeLessThan(1);
     }
+    await p.context().close();
+  }
+  expect(found).toEqual([]);
+});
+
+test("on a phone a recording is three short lines: nothing is off the screen's side, long names neither, and it is still a table's row @app", async ({ browser }) => {
+  const found: string[] = [];
+  for (const theme of THEMES) {
+    const p = await themed(browser, theme);
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.route((url: URL) => url.pathname === '/api/v1/recordings', (route) => route.fulfill({ json: { items: longRows(), next_cursor: null } }));
+    await p.goto(appUrl('recordings'));
+    await expect(p.getByTestId('salsa-recording-s-look-4')).toBeVisible();
+    await p.evaluate(laidOut);
+    const seen = await p.getByTestId('salsa-recordings-table').evaluate((e) => {
+      const region = e.parentElement!;
+      const box = region.getBoundingClientRect();
+      const inside = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 1 && r.left >= box.left - 1 && r.right <= box.right + 1;
+      };
+      return {
+        scroll: region.scrollWidth,
+        client: region.clientWidth,
+        states: [...e.querySelectorAll('[part="state"]')].filter(inside).length,
+        times: [...e.querySelectorAll('time')].filter(inside).length,
+        whos: [...e.querySelectorAll('[part="who"]')].filter(inside).length,
+        head: e.querySelector('thead')!.getBoundingClientRect().width,
+        rows: [...e.querySelectorAll('tbody tr')].map((tr) => Math.round(tr.getBoundingClientRect().height)),
+      };
+    });
+    expect(seen.scroll, `${theme}: the list scrolls sideways`).toBeLessThanOrEqual(seen.client);
+    expect([seen.states, seen.times, seen.whos], `${theme}: every state, time and name on the screen`).toEqual([4, 4, 4]);
+    expect(seen.head, `${theme}: the columns' heads are unseen`).toBeLessThanOrEqual(1);
+    for (const height of seen.rows) expect(height, `${theme}: a recording is a few lines`).toBeLessThan(200);
+    // Still a table to a screen reader: its rows and their cells, under the heads.
+    await expect(p.getByRole('row')).toHaveCount(5);
+    await expect(p.getByRole('columnheader')).toHaveCount(6);
+    await expect(p.getByRole('row').nth(1).getByRole('cell')).toHaveCount(5);
+    await noSidewaysScroll(p);
+    for (const v of await axeViolations(p)) found.push(`Recordings on a phone (${theme}): ${v}`);
     await p.context().close();
   }
   expect(found).toEqual([]);

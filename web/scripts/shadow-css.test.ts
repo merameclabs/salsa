@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { minifyCss, rootProperties, shadowStylesMinified, withoutFallbacks, withStylesMinified } from './shadow-css.ts';
+import { minifyCss, rootProperties, shadowStylesMinified, withoutFallbacks, withStylesMinified, withStylesTogether } from './shadow-css.ts';
 
 test('a style handed to replaceSync is minified, and one with ${…} or a backslash is left as it is', () => {
   const code = `sheet.replaceSync(\`
@@ -107,4 +107,20 @@ test("the plugin takes the fallbacks from the modules it is given alone", () => 
   plugin.buildStart();
   assert.equal(plugin.transform(code, '/repo/web/packages/elements/src/ui.ts')?.code, 'sheet.replaceSync(`.a{margin:var(--salsa-space-4)}`);');
   assert.equal(plugin.transform(code, '/repo/web/packages/elements/src/index.ts')?.code, 'sheet.replaceSync(`.a{margin:var(--salsa-space-4,1rem)}`);');
+});
+
+test("a chunk's styles go side by side after its imports, each call reading its variable", () => {
+  const code = 'import{a as b}from"@salsa/client";var e=1;class A{f(t){t.replaceSync(`:host{display:block}`)}}class B{f(t){t.replaceSync(`p{margin:0}`);t.replaceSync(`i{width:${e}px}`)}}export{A,B};';
+  const out = withStylesTogether(code, 'x.js');
+  assert.equal(out.styles, 2);
+  assert.equal(
+    out.code,
+    'import{a as b}from"@salsa/client";var _0=`:host{display:block}`,_1=`p{margin:0}`;var e=1;class A{f(t){t.replaceSync(_0)}}class B{f(t){t.replaceSync(_1);t.replaceSync(`i{width:${e}px}`)}}export{A,B};',
+  );
+  // A chunk with no import has them first; one with no style is left as it is.
+  assert.equal(withStylesTogether('x.replaceSync(`a{b:c}`)', 'x.js').code, 'var _0=`a{b:c}`;x.replaceSync(_0)');
+  assert.deepEqual(withStylesTogether('var a=1;', 'x.js'), { code: 'var a=1;', styles: 0 });
+  // A name the chunk has already is not taken: the next prefix is.
+  assert.equal(withStylesTogether('var _0=2,_17=3;x.replaceSync(`a{b:c}`)', 'x.js').code, 'var $0=`a{b:c}`;var _0=2,_17=3;x.replaceSync($0)');
+  assert.throws(() => withStylesTogether('var _1,$1,_$1,$_1,__1;x.replaceSync(`a{b:c}`)', 'x.js'), /x\.js has every name/);
 });

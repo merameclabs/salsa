@@ -43,7 +43,7 @@ test('no axe violation on the inbox or a confirmation, in either theme @app', as
       await check('the inbox with a held act and a session', theme, page);
 
       await page.goto(held.url);
-      await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+      await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
       await expect.poll(() => c.getByTestId('app-confirm-screen-image').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
       await check('a pending confirmation', theme, page);
       await c.getByTestId('app-confirm-no').click();

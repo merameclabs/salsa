@@ -632,14 +632,14 @@ say "2. Add a first connection: Connections, then Add a connection. For this mac
 if [ -n "$pin" ]; then
   say "     Name this-machine, Host 127.0.0.1, User $user,"
   say "     Host key pin $pin;"
-  say "     Password secret: New secret, your password on this machine as its Value. Then Save."
+  say "     Password: Set a password, your password on this machine, Save. Then Save."
 else
   say "     no SSH server answered on 127.0.0.1:22. Install one (sudo apt install openssh-server)"
   say "     and run the quick start again, or add another machine's: its host key's pin is what"
   say "     ssh-keyscan -t ed25519 HOST | ssh-keygen -lf - prints (SHA256:…)."
 fi
 say "3. Open it: Targets, then this-machine: its terminal, in the browser."
-say "4. Set up an LLM provider: Agents, LLM providers, Set up a provider, with your API key."
+say "4. Set up a model provider: Agents, Model providers, Set up a provider, with your API key."
 say "5. Give an agent a task: Targets, then What should an agent do?"
 say "6. Or use an agent of your own, with no provider. For Claude Code, then /mcp in it to sign in:"
 say "     claude mcp add --transport http salsa http://localhost:$PORT/mcp"

@@ -51,6 +51,7 @@ export function TokensView() {
           id="app-tokens-table"
           wraps
           caption={t('tokens.caption')}
+          captionHidden
           columns={[t('tokens.name'), t('tokens.person'), t('tokens.tools'), t('tokens.targets'), t('tokens.expires'), t('admin-agents.load'), t('admin-agents.state')]}
           actions={t('tokens.actions')}
           rows={ready.tokens.map((k) => {

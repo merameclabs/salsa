@@ -64,7 +64,7 @@ async function startTask(page: Page, name: string, task: string) {
   return { agent, target: t.target };
 }
 
-const STATUS = 'Its provider can’t answer just now: Salsa asks it again, and the agent goes on once it answers.';
+const STATUS = 'The provider isn’t answering. Salsa keeps trying, and the agent continues when it answers.';
 
 test("a run whose provider answers 429, then 529, says it waits for its provider, goes on by itself and ends done @app", async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -84,7 +84,7 @@ test("a run whose provider answers 429, then 529, says it waits for its provider
   await expect(agent.getByTestId('salsa-agent-state')).toHaveText('Retrying');
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText(STATUS);
   await expect(steps.getByTestId('salsa-agent-step-retrying')).toHaveText(
-    `Waiting for the provider: The provider ${name} couldn't answer: it answered 429 (rate_limit_error: Number of requests has exceeded your rate limit). Salsa asks it again in 1 s.`,
+    'Waiting for the provider: Salsa asks it again in 1 s.',
   );
   await expect(agent.getByTestId('salsa-agent-stop')).toBeVisible();
   // The Runs view: among those at work, waiting for its provider.
@@ -100,10 +100,10 @@ test("a run whose provider answers 429, then 529, says it waits for its provider
   writeFileSync(go, '');
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
   await expect(steps.getByTestId('salsa-agent-step-retrying')).toHaveText(
-    `Waiting for the provider: The provider ${name} couldn't answer: it answered 529 (overloaded_error: Overloaded). Salsa asks it again in 2 s.`,
+    'Waiting for the provider: Salsa asks it again in 2 s.',
   );
   await expect(steps.getByTestId('salsa-agent-step-result')).toContainText('P-DONE');
-  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended: Printed.');
+  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended');
   // The same request each time, then the command's result.
   const requests = vendorRequests(vendor);
   expect(requests).toHaveLength(4);

@@ -107,7 +107,11 @@ test('a connector token made in the app is shown once, works at /mcp, and is ref
   await expectTitle(page, 'Your agents · Salsa');
   await headingFocused(page);
   await expect(page.getByTestId('app-mine-apps')).toBeVisible();
-  await expect(page.getByTestId('app-mine-connect')).toHaveText(`claude mcp add --transport http salsa ${loginUrl()}/mcp`);
+  // How to connect an app is under Connect an app, which shows it when pressed while folded.
+  const how = page.getByTestId('app-mine-connect');
+  if (!(await how.isVisible())) await page.getByTestId('app-mine-connect-show').click();
+  await expect(how).toBeVisible();
+  await expect(how).toHaveText(`claude mcp add --transport http salsa ${loginUrl()}/mcp`);
   await expect(page.getByTestId('app-mine-tokens')).toBeVisible();
 
   // The dialog: a modal, five tools, dave's targets; Make with nothing chosen names what it lacks.
@@ -214,14 +218,14 @@ test("a token's agent is killed from the app, its session closed and its calls r
 
   // Its load follows its session within the page's poll.
   const load = page.getByTestId(`app-mine-load-${part(agent)}`);
-  await expect(load).toHaveText('1 session · 0 jobs', { timeout: 10_000 });
+  await expect(load).toHaveText('1 session · 0 running commands', { timeout: 10_000 });
 
   // Kill: the answer comes once it is enforced. Lift takes Kill's place, with the focus.
   await page.getByTestId(`app-mine-kill-${part(agent)}`).click();
-  await expect(page.getByTestId('app-mine-status')).toHaveText(`Killed ${name}: 1 session closed, 0 jobs stopped.`);
+  await expect(page.getByTestId('app-mine-status')).toHaveText(`Killed ${name}: 1 session closed, 0 running commands stopped.`);
   await expect(page.getByTestId(`app-mine-state-${part(agent)}`)).toHaveText(/^Killed /);
   await expect(page.getByTestId(`app-mine-lift-${part(agent)}`)).toBeFocused();
-  await expect(load).toHaveText('0 sessions · 0 jobs');
+  await expect(load).toHaveText('0 sessions · 0 running commands');
   const refused = await mcp(page, token, 'tools/call', { name: 'fs_read', arguments: { handle, path: '/etc/hostname' } });
   expect(refused.body.result.isError).toBe(true);
   expect(refused.body.result.structuredContent.code).toBe('agent_killed');

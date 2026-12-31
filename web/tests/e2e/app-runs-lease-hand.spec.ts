@@ -137,7 +137,7 @@ test("a click on a watched run's desktop takes it over and isn't sent, the next 
 
   // A click: the session is the person's, with the keyboard, and the click reached nothing.
   await page.mouse.click(middle.x, middle.y);
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
   await expect(w.getByTestId('app-lease-take-over')).toHaveCount(0);
   await expect.poll(() => focused(page)).toBe('app-session-desktop');
 
@@ -180,7 +180,7 @@ test('a key on a watched desktop takes it over and isn\'t sent; Escape once does
 
   // A key: the session is the person's, and the key wasn't sent; their next one is.
   await page.keyboard.press('KeyX');
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
   await expect.poll(() => focused(page)).toBe('app-session-desktop');
   // Under the X pointer, xev's window has the keyboard.
   await page.mouse.move(middle.x, middle.y, { steps: 3 });

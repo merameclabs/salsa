@@ -4,8 +4,9 @@
 // find a role with an email and a target), and `checklist.ts` decides each item. A failed read shows
 // nothing: the checklist is a help, not a view.
 //
-// Its progress, in words and as a bar, and each item's state by an icon beside
-// its word.
+// Its progress, in words and as a bar. Each item is its state (an icon, with its word for a screen
+// reader), what to do (a link while it is open) and what it is for; a done one is quiet. Hide, at
+// the head's end, puts the list away on this browser.
 
 import { useContext, useLayoutEffect, useState } from 'preact/hooks';
 
@@ -31,6 +32,13 @@ const WORDS = {
   target: 'checklist.target',
   provider: 'checklist.provider',
   people: 'checklist.people',
+} as const satisfies Record<string, MessageKey>;
+
+/** What each item is for, after its words. */
+const WHY = {
+  target: 'checklist.target.why',
+  provider: 'checklist.provider.why',
+  people: 'checklist.people.why',
 } as const satisfies Record<string, MessageKey>;
 
 const LINKS: Readonly<Record<Item, string>> = {
@@ -78,6 +86,9 @@ export function Checklist() {
         <span class="checklist-progress" data-testid="app-checklist-progress">
           {t('checklist.progress', { done: finished, all: ITEMS.length })}
         </span>
+        <Button variant="quiet" size="small" testId="app-checklist-hide" label={t('checklist.hide.label')} onClick={hide}>
+          {t('checklist.hide')}
+        </Button>
       </div>
       <progress class="checklist-bar" value={finished} max={ITEMS.length} aria-labelledby="app-checklist-title" />
       <ul>
@@ -85,23 +96,21 @@ export function Checklist() {
           <li key={item} data-testid={`app-checklist-${item}`} data-done={done[item] ? 'true' : 'false'}>
             <span class="checklist-status">
               <Icon icon={done[item] ? circleCheck : circle} />
-              <span class="checklist-status-word">{t(done[item] ? 'checklist.done' : 'checklist.open')}</span>
-            </span>{' '}
-            {done[item] ? (
-              <span>{t(WORDS[item])}</span>
-            ) : (
-              <a href={LINKS[item]} data-testid={`app-checklist-${item}-link`} {...(item === 'provider' ? { onClick: askOnClick('provider') } : {})}>
-                {t(WORDS[item])}
-              </a>
-            )}
+              <span class="visually-hidden">{t(done[item] ? 'checklist.done' : 'checklist.open')}</span>
+            </span>
+            <span class="checklist-item">
+              {done[item] ? (
+                <span class="checklist-what">{t(WORDS[item])}</span>
+              ) : (
+                <a class="checklist-what" href={LINKS[item]} data-testid={`app-checklist-${item}-link`} {...(item === 'provider' ? { onClick: askOnClick('provider') } : {})}>
+                  {t(WORDS[item])}
+                </a>
+              )}
+              <span class="checklist-why">{t(WHY[item])}</span>
+            </span>
           </li>
         ))}
       </ul>
-      <p>
-        <Button testId="app-checklist-hide" onClick={hide}>
-          {t('checklist.hide')}
-        </Button>
-      </p>
     </section>
   );
 }

@@ -21,6 +21,21 @@ export function takeFlash(): string {
   return text;
 }
 
+let testOnOpen: string | null = null;
+
+/** Asks the page of the target `name`, opened next, to test its connection as it opens (Save and
+ * test, from a new target's form). */
+export function setTestOnOpen(name: string): void {
+  testOnOpen = name;
+}
+
+/** Whether the page of `name` was asked to test as it opens: once. */
+export function takeTestOnOpen(name: string): boolean {
+  const asked = testOnOpen === name;
+  testOnOpen = null;
+  return asked;
+}
+
 /** A target's address: `host:port` (an IPv6 address in brackets), or its URL without the query. */
 export function addressOf(target: AdminTarget): string {
   const address = target.settings.address;

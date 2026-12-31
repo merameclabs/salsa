@@ -90,7 +90,7 @@ scale for the desktop's own text on a HiDPI screen. Jobs and files (`salsa exec`
 ### Video (V)
 
 By default a desktop reaches the browser as **AV1 video**, which the browser decodes with
-WebCodecs. Salsa calls this egress **V**; the session's **Details** show it as `Egress: V`. When
+WebCodecs. Salsa calls this egress **V**; the session's **Details** show it as `Picture: V`. When
 the screen stops changing, what changed is sent again at a finer quality until text is sharp.
 
 - **Browsers:** Chrome, Edge and Firefox decode AV1. Safari does only on a device with a hardware
@@ -98,16 +98,16 @@ the screen stops changing, what changed is sent again at a finer quality until t
   desktop as lossless rectangles, and an RDP desktop as passthrough ([RDP desktops](#rdp-desktops)).
 - **Exact pixels:** add `?egress=rects` to the app's address (`https://HOST/app/?egress=rects`)
   and each VNC desktop opened from that page comes as lossless rectangles instead
-  (`Egress: Lossless rectangles`). It costs more bytes on a busy screen. RDP desktops have no
+  (`Picture: Lossless rectangles`). It costs more bytes on a busy screen. RDP desktops have no
   rects. `?egress=v` asks for V.
 - **Size and bitrate:** V goes up to 3840 × 2160 (a larger desktop is scaled down), at 8 Mbps for
   1920 × 1080, in proportion to the area, from 1 to 16 Mbps.
 - **Watchers** (a join link, your other tabs) share one encoder of their own, at up to
   1920 × 1080 and 30 frames a second, so they never slow the person at the keyboard. A watcher
   sees a still at once and moving video within about 2 s; one on a slow link gets fewer frames,
-  then stills (`Egress: V (catching up)`).
+  then stills (`Picture: V (catching up)`).
 - **Stills alone:** add `&egress=stills` to a join link for a dashboard or a weak device: a JPEG
-  at most twice a second (`Egress: Stills`).
+  at most twice a second (`Picture: Stills`).
 - **Cost on the server:** two more sandboxed processes per desktop session
   ([Sandboxes, uids and cgroups](server-reference.md#sandboxes-uids-and-cgroups)); an NVIDIA GPU can
   take the encoding ([GPU encoding](server-reference.md#gpu-encoding)).
@@ -175,7 +175,7 @@ Windows 10 and 11 and KDE's KRDP haven't been run: probe a host before you rely 
 
 **How the picture arrives.** When the browser has WebGL2 and WebAssembly SIMD (current Chrome,
 Edge and Firefox on a desktop) and is near Salsa on the network, the host's own codec payloads go
-to the browser, which decodes them (`Egress: Passthrough` in the Details): exact pixels, at the
+to the browser, which decodes them (`Picture: Passthrough` in the Details): exact pixels, at the
 cost of some CPU on the person's machine. Further away, in any other browser, and for everyone
 who joins to watch, the desktop comes as [V](#video-v).
 

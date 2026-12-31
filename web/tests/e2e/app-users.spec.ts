@@ -80,7 +80,7 @@ test('an admin gives a user a role, turns them off, which ends their session and
   await expect(warning).toBeEmpty();
   await frank.getByTestId('app-admin-user-account-off').check();
   await expect(warning).toHaveText(
-    `Saving this signs ${who} out at once, and ends their sessions and all their agents do. They can’t sign in until you turn them back on.`,
+    `Saving this signs ${who} out at once, and ends their sessions and all their agents do. Their roles, passkeys and recordings stay, and they can sign in again once you turn them back on.`,
   );
   await frank.getByTestId('app-admin-user-account-active').check();
   await expect(warning).toBeEmpty();
@@ -95,7 +95,7 @@ test('an admin gives a user a role, turns them off, which ends their session and
   await user.getByTestId('app-nav-targets').click();
   await expect(user.getByTestId('app-sign-in')).toBeVisible();
   await oidcAgain(user, email);
-  await expect(user.getByTestId('app-sign-in-error')).toHaveText('An admin has turned off your account.');
+  await expect(user.getByTestId('app-sign-in-error')).toHaveText('An admin has turned off your account. Ask an admin to turn it back on.');
   await expect(user.getByTestId('app-user-menu')).toHaveCount(0);
 
   // frank turns them on and takes lab away: they sign in, and have no targets.

@@ -3,13 +3,16 @@
 // near its end (a `[tls]` one is theirs to replace; a self-signed one the server renews itself),
 // `--acme`'s renewal failing, or the self-signed one served while no ACME certificate has come,
 // the state directory's disk nearly full or full within two days at its pace, a node fenced from its store, confirmations waiting. Then
-// the parts in full: the confirmations waiting by approver, the HTTPS certificate, the node's outage
-// model and its disk. All but the first are the answering node's, which the page names.
+// the parts in full, each a card with its health beside its heading (a dot and a word): the HTTPS
+// certificate, the node's outage model and its disk, which are the answering node's (the page names
+// it), and the confirmations waiting by approver.
 
 import type { AdminOperations, OutageState, ServedCertificate } from '@salsa/api';
+import type { ComponentChildren } from 'preact';
 import { useEffect } from 'preact/hooks';
 
 import { api } from '../api.ts';
+import { StatusPill, type Tone } from '../ds/pill.tsx';
 import { Table } from '../ds/table.tsx';
 import { type MessageKey, t } from '../messages/index.ts';
 import { when } from '../when.ts';
@@ -60,10 +63,28 @@ const KINDS: Readonly<Record<ServedCertificate['kind'], MessageKey>> = {
   acme_waiting: 'ops.cert.acme.waiting',
 };
 
+/** A part's health, a dot and a word beside its heading: the word says it, the colour repeats it. */
+function Health({ tone, children }: { readonly tone: Tone; readonly children: string }) {
+  return <StatusPill tone={tone}>{children}</StatusPill>;
+}
+
+/** A part of the page: its heading with its health beside it, then what it has to say. */
+function Part({ title, health, children }: { readonly title: string; readonly health?: ComponentChildren; readonly children: ComponentChildren }) {
+  return (
+    <section class="ops-part ds-card">
+      <div class="ops-part-head">
+        <h2>{title}</h2>
+        {health}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 function Certificate({ cert }: { readonly cert: ServedCertificate | null }) {
   if (cert === null) return <p class="view-text">{t('ops.cert.none')}</p>;
   return (
-    <div class="admin-fetch-result" data-ok={String(!cert.due)} data-testid="app-ops-cert">
+    <div class="ops-facts" data-ok={String(!cert.due)} data-testid="app-ops-cert">
       <dl>
         <dt>{t('ops.cert.kind')}</dt>
         <dd data-testid="app-ops-cert-kind">{t(KINDS[cert.kind])}</dd>
@@ -78,11 +99,18 @@ function Certificate({ cert }: { readonly cert: ServedCertificate | null }) {
   );
 }
 
+/** A node's store in a word: the pill's. */
+function outageWord(outage: OutageState): readonly [Tone, string] {
+  if (outage.ending) return ['danger', t('ops.health.ending')];
+  if (outage.fenced) return ['danger', t('ops.health.fenced')];
+  return ['success', t('ops.health.ok')];
+}
+
 function Outage({ outage }: { readonly outage: OutageState | null }) {
   if (outage === null) return <p class="view-text">{t('ops.outage.none')}</p>;
   const state = outage.ending ? t('ops.outage.ending') : outage.frozen ? t('ops.outage.frozen') : outage.fenced ? t('ops.outage.fenced') : t('ops.outage.ok');
   return (
-    <div class="admin-fetch-result" data-ok={String(!outage.fenced)} data-testid="app-ops-outage">
+    <div class="ops-facts" data-ok={String(!outage.fenced)} data-testid="app-ops-outage">
       <dl>
         <dt>{t('ops.outage.state')}</dt>
         <dd data-testid="app-ops-outage-state">{state}</dd>
@@ -109,10 +137,15 @@ export function OperationsView() {
   if (read.state === 'error') return <ErrorState message={read.message} onRetry={load} />;
   const { ops } = read;
   const lines = needs(ops);
+  const waiting = ops.confirmations.reduce((n, a) => n + a.pending, 0);
+  const cert = ops.certificate;
   return (
     <>
-      <section data-testid="app-ops-needs">
-        <h2>{t('ops.needs.title')}</h2>
+      <section class={`ops-needs ds-card${lines.length > 0 ? ' needs' : ''}`} data-testid="app-ops-needs" aria-labelledby="app-ops-needs-title">
+        <div class="ops-part-head">
+          <h2 id="app-ops-needs-title">{t('ops.needs.title')}</h2>
+          {lines.length === 0 ? <Health tone="success">{t('ops.health.all')}</Health> : <Health tone="warning">{t('ops.health.count', { count: lines.length })}</Health>}
+        </div>
         {lines.length === 0 ? (
           <p class="view-text" data-testid="app-ops-nothing">
             {t('ops.needs.nothing')}
@@ -125,42 +158,42 @@ export function OperationsView() {
           </ul>
         )}
       </section>
-      <section>
-        <h2>{t('ops.confirmations.title')}</h2>
-        {ops.confirmations.length === 0 ? (
-          <p class="view-text">
-            {t('ops.confirmations.none')}
-          </p>
-        ) : (
-          <Table
-            id="app-ops-confirmations"
-            caption={t('ops.confirmations.title')}
-            columns={[t('ops.confirmations.approver'), t('ops.confirmations.waiting'), t('ops.confirmations.oldest')]}
-            rows={ops.confirmations.map((a) => ({
-              key: a.approver,
-              header: <span data-testid={`app-ops-approver-${a.approver}`}>{a.name}</span>,
-              cells: [String(a.pending), when(a.oldest_at)],
-            }))}
-          />
+      <div class="ops-parts">
+        <Part
+          title={t('ops.cert.title')}
+          health={cert !== null && (cert.due ? <Health tone={cert.days_left < 0 ? 'danger' : 'warning'}>{t('ops.health.due')}</Health> : <Health tone="success">{t('ops.health.ok')}</Health>)}
+        >
+          <Certificate cert={cert} />
+        </Part>
+        <Part title={t('ops.outage.title', { node: ops.node })} health={ops.outage !== null && <Health tone={outageWord(ops.outage)[0]}>{outageWord(ops.outage)[1]}</Health>}>
+          <Outage outage={ops.outage} />
+        </Part>
+        {ops.disk !== null && (
+          <Part title={t('ops.disk.title', { node: ops.node })} health={ops.disk.low ? <Health tone="warning">{t('ops.health.low')}</Health> : <Health tone="success">{t('ops.health.ok')}</Health>}>
+            <p class="view-text" data-testid="app-ops-disk" data-ok={String(!ops.disk.low)}>
+              {t('ops.disk.free', { free: gb(ops.disk.free_bytes), total: gb(ops.disk.total_bytes) })}
+              {ops.disk.full_in_hours !== null && ` ${t('ops.disk.pace', { time: span(ops.disk.full_in_hours) })}`}
+            </p>
+          </Part>
         )}
-      </section>
-      <section>
-        <h2>{t('ops.cert.title')}</h2>
-        <Certificate cert={ops.certificate} />
-      </section>
-      <section>
-        <h2>{t('ops.outage.title', { node: ops.node })}</h2>
-        <Outage outage={ops.outage} />
-      </section>
-      {ops.disk !== null && (
-        <section>
-          <h2>{t('ops.disk.title', { node: ops.node })}</h2>
-          <p class="view-text" data-testid="app-ops-disk" data-ok={String(!ops.disk.low)}>
-            {t('ops.disk.free', { free: gb(ops.disk.free_bytes), total: gb(ops.disk.total_bytes) })}
-            {ops.disk.full_in_hours !== null && ` ${t('ops.disk.pace', { time: span(ops.disk.full_in_hours) })}`}
-          </p>
-        </section>
-      )}
+        <Part title={t('ops.confirmations.title')} health={waiting > 0 && <Health tone="warning">{t('ops.health.waiting', { count: waiting })}</Health>}>
+          {ops.confirmations.length === 0 ? (
+            <p class="view-text">{t('ops.confirmations.none')}</p>
+          ) : (
+            <Table
+              id="app-ops-confirmations"
+              caption={t('ops.confirmations.title')}
+              captionHidden
+              columns={[t('ops.confirmations.approver'), t('ops.confirmations.waiting'), t('ops.confirmations.oldest')]}
+              rows={ops.confirmations.map((a) => ({
+                key: a.approver,
+                header: <span data-testid={`app-ops-approver-${a.approver}`}>{a.name}</span>,
+                cells: [String(a.pending), when(a.oldest_at)],
+              }))}
+            />
+          )}
+        </Part>
+      </div>
     </>
   );
 }

@@ -18,8 +18,9 @@
 //   first lines of its agent's words: one that did the wrong thing often says so there.
 // - **See all:** Runs, and the Inbox.
 //
-// When nothing needs them one line under the task box says so, and for a person with no target (who
-// has no task box) it isn't there at all while nothing needs them or runs.
+// While a run is at work or ended in the last day and nothing needs them, one line under the task
+// box says so. With nothing to show at all (nothing needs them, runs or ended), none of it is
+// there: the page is the task box and the targets, and Runs and the Inbox are in the navigation.
 
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
@@ -28,7 +29,7 @@ import { decideListed, useAnswers, useWaiting } from '../confirms/decide.ts';
 import { t } from '../messages/index.ts';
 import { href, stepsHref } from '../routes.ts';
 import { stepOf } from '../runs/glance.ts';
-import { type Row, doneOf, lists as listsOf, unfinishedOf } from '../runs/model.ts';
+import { type Row, doneOf, lists as listsOf, soonestFirst, unfinishedOf } from '../runs/model.ts';
 import { NewRun, type NewRunProps } from '../runs/new-run.tsx';
 import { RunRow, rowsOf, useStill } from '../runs/row.tsx';
 import { RunWords, useNow } from '../runs/words.tsx';
@@ -45,8 +46,6 @@ export interface HomeAgentsProps {
   readonly preset: NonNullable<NewRunProps['preset']> | null;
   /** The sessions open in this browser's workspace. */
   readonly sessions: readonly WorkspaceTab[];
-  /** The person has no target. */
-  readonly none: boolean;
 }
 
 /** Whether the person writes a task: the focus is in a field of its form that has words. */
@@ -55,7 +54,7 @@ function writing(): boolean {
   return (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) && active.value !== '' && active.closest('.home-task') !== null;
 }
 
-export function HomeAgents({ preset, sessions, none }: HomeAgentsProps) {
+export function HomeAgents({ preset, sessions }: HomeAgentsProps) {
   const { user } = useContext(User);
   const read = useWaiting();
   const now = useNow();
@@ -73,7 +72,10 @@ export function HomeAgents({ preset, sessions, none }: HomeAgentsProps) {
     cards.current = new Set(others.map((a) => a.id));
   });
   const rows = rowsOf(lists);
-  const needs = shown?.needs.flatMap((id) => rows.get(id) ?? []) ?? [];
+  const waiting = new Map(approvals.map((a) => [a.id, a]));
+  // What runs out first is first: home shows a few, and a confirmation about to expire is not
+  // left behind a reply that waits as long as it takes.
+  const needs = soonestFirst(shown?.needs.flatMap((id) => rows.get(id) ?? []) ?? [], (id) => waiting.get(id)?.expires_at);
   const more = Math.max(needs.length - NEEDS_SHOWN, 0) + Math.max(others.length - NEEDS_SHOWN, 0);
   // Once shown it stays while the person is on it, saying nothing needs them: the focus has its
   // heading to go to when the last of them goes.
@@ -87,7 +89,6 @@ export function HomeAgents({ preset, sessions, none }: HomeAgentsProps) {
   const unfinished = ended.slice(0, NEEDS_SHOWN).flatMap((r) => rows.get(r.id) ?? []);
   const done = ready === null ? [] : doneOf(ready.runs, now).filter((r) => !shown?.needs.includes(r.id));
   const quiet = done.length === 0 && running.length === 0 && sessions.length === 0 && unfinished.length === 0;
-  const waiting = new Map(approvals.map((a) => [a.id, a]));
   const list = (of: readonly Row[], testId: string) => (
     <ul class="run-list" data-testid={testId}>
       {of.map((row) => (
@@ -133,8 +134,8 @@ export function HomeAgents({ preset, sessions, none }: HomeAgentsProps) {
         )}
       </div>
       <NewRun place="home" preset={preset} />
-      {(!none || !quiet || first) && (
-        <section class={`home-now${quiet ? ' quiet' : ''}`} data-testid="app-home-at-work" aria-label={t('home.running.title')}>
+      {(!quiet || first || read.state === 'error') && (
+        <section class="home-now" data-testid="app-home-at-work" aria-label={t('home.running.title')}>
           {read.state === 'error' && (
             <p class="view-text" data-testid="app-home-now-failed">
               {t('runs.failed')}

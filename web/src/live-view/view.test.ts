@@ -16,6 +16,7 @@ import {
   UNFOLLOWED_NO_PAGE_NOTE,
   View,
   failedCall,
+  plainError,
   openByHand,
   requestOf,
   requestSentence,
@@ -23,9 +24,10 @@ import {
 import type { Part, ViewParts } from './view.ts';
 
 /** Parts that take text and nothing else: a view that set markup would add a member. */
-function parts(): ViewParts & Record<string, Part | { style: { opacity: string } }> {
+function parts(): ViewParts {
   const p = (): Part => Object.seal({ textContent: null as string | null, hidden: true as boolean | string });
   return {
+    root: { dataset: {} },
     status: p(),
     request: p(),
     requestWhat: p(),
@@ -45,7 +47,7 @@ test("the request's reason is shown as text under the agent's label", () => {
   const p = parts();
   const view = new View(p);
   assert.equal(p.request.hidden, true, 'no request at first');
-  assert.equal(p.requestLabel.textContent, "In the agent's words (Salsa hasn't checked them):");
+  assert.equal(p.requestLabel.textContent, "In the agent’s words (Salsa hasn’t checked them):");
   assert.equal(AGENT_WORDS_LABEL, p.requestLabel.textContent);
   // The reason as it came, markup and all, as text; Salsa's sentence first.
   const reason = '<b>Sign in</b> to the test bank & <img src=x onerror=alert(1)>';
@@ -90,28 +92,36 @@ test('the status follows the lease, and the picture is hidden while a person is 
   assert.equal(p.status.textContent, CONNECTING);
   assert.equal(CONNECTING, 'Connecting…');
   assert.deepEqual(shown(), { pause: false, takeOver: false, reconnect: false });
+  // The state's name, which colours the status's dot, follows the words.
+  assert.equal(p.root.dataset.state, 'connecting');
   view.setLease('agent');
   assert.equal(p.status.textContent, 'The agent is working.');
+  assert.equal(p.root.dataset.state, 'agent');
   assert.deepEqual(shown(), { pause: true, takeOver: true, reconnect: false });
   assert.equal(p.canvas.style.opacity, '1');
   view.setLease('paused');
   assert.equal(p.status.textContent, 'Paused: no one is in control.');
+  assert.equal(p.root.dataset.state, 'paused');
   assert.deepEqual(shown(), { pause: false, takeOver: true, reconnect: false });
   view.setLease('person');
-  assert.equal(p.status.textContent, "A person is in control. The agent's view is hidden until they hand back.");
+  assert.equal(p.status.textContent, "A person is in control. The agent’s view is hidden until they hand back.");
   assert.deepEqual(shown(), { pause: false, takeOver: false, reconnect: false });
+  assert.equal(p.root.dataset.state, 'person');
   assert.ok(Number(p.canvas.style.opacity) < 0.5, 'the picture is dimmed');
   view.setLease('agent');
   assert.equal(p.canvas.style.opacity, '1');
   // The end: the session's, or the connection's; Reconnect.
   view.ended(true);
   assert.equal(p.status.textContent, ENDED_TEXT);
-  assert.equal(ENDED_TEXT, 'The session has ended.');
+  assert.equal(ENDED_TEXT, 'This session ended.');
+  assert.equal(p.root.dataset.state, 'ended');
   assert.deepEqual(shown(), { pause: false, takeOver: false, reconnect: true });
   view.connecting();
   assert.equal(p.status.textContent, CONNECTING);
+  assert.equal(p.root.dataset.state, 'connecting');
   view.ended(false);
   assert.equal(p.status.textContent, DISCONNECTED_TEXT);
+  assert.equal(p.root.dataset.state, 'ended');
   assert.equal(DISCONNECTED_TEXT, 'Disconnected.');
   // An ssh session: its text, with Pause and Take over in Salsa.
   const q = parts();
@@ -119,6 +129,7 @@ test('the status follows the lease, and the picture is hidden while a person is 
   ssh.ssh();
   assert.equal(q.status.textContent, SSH_TEXT);
   assert.equal(SSH_TEXT, 'An SSH session has no desktop to show.');
+  assert.equal(q.root.dataset.state, 'ssh');
   assert.equal(q.pause.hidden, false);
   assert.equal(q.takeOver.hidden, false);
 });
@@ -157,7 +168,7 @@ test("an ssh session's view keeps its text and both buttons, and says only what 
   assert.equal(p.requestNote.textContent, UNFOLLOWED_NOTE);
   assert.equal(
     UNFOLLOWED_NOTE,
-    "This view can't follow an SSH session: Salsa's page shows whether the request is still open.",
+    "This view can’t show an SSH session: Salsa’s page shows whether the request is still open.",
   );
   // Its time ran out: gone, the note with it.
   view.setRequest(null);
@@ -192,10 +203,12 @@ test('a failure shows its line alone, with Reconnect when there is a session to 
   live.setLease('agent');
   live.failed('error code=session_expired retryable=false: no such session', true);
   assert.equal(q.status.hidden, true);
+  assert.equal(q.root.dataset.state, 'error');
   assert.equal(q.reconnect.hidden, false);
   assert.equal(q.pause.hidden, true);
   assert.equal(q.takeOver.hidden, true);
   live.setLease('agent');
+  assert.equal(q.root.dataset.state, 'error', 'a late Lease leaves the failure');
   assert.equal(q.pause.hidden, true);
   assert.equal(q.status.hidden, true);
   // Reconnect: connecting again, the error gone.
@@ -226,7 +239,7 @@ test("a session Salsa's page doesn't show gets no Pause and no Take over, and a 
   assert.equal(p.link.textContent, NO_PAGE_NOTE);
   assert.equal(
     NO_PAGE_NOTE,
-    "Pause and Take over aren't offered here: Salsa's page doesn't show this agent's sessions, so no one could hand the session back.",
+    "Pause and Take over aren’t offered here: Salsa’s page doesn’t show this agent’s sessions, so no one could hand the session back.",
   );
   // The status still follows the lease; neither button comes, whatever it says.
   for (const state of ['agent', 'paused', 'person', 'agent'] as const) {
@@ -247,7 +260,7 @@ test("a session Salsa's page doesn't show gets no Pause and no Take over, and a 
   assert.equal(q.requestNote.textContent, UNFOLLOWED_NO_PAGE_NOTE);
   assert.equal(
     UNFOLLOWED_NO_PAGE_NOTE,
-    "This view can't follow an SSH session: the request is open until its time runs out.",
+    "This view can’t show an SSH session: the request is open until its time runs out.",
   );
   // A reconnect whose ticket names a page again: the buttons and the page's note are back.
   view.setPage(true);
@@ -289,7 +302,7 @@ test("a request's kind the view doesn't know reads as other's, and a result's re
   }
 });
 
-// A view kept the agent's request after its session had ended (`The session has ended.`
+// A view kept the agent's request after its session had ended (`This session ended.`
 // with `The agent asks you to sign in.` under it), and after a failed Reconnect showed the
 // request alone above an error: a request shown with
 // nothing left to say that it ended.
@@ -336,7 +349,7 @@ test('a request goes with its session and with a failure, and a lost connection 
   assert.equal(r.requestNote.textContent, DISCONNECTED_NOTE);
   assert.equal(
     DISCONNECTED_NOTE,
-    "This view has lost its connection: Salsa's page shows whether the request is still open.",
+    "This view has lost its connection: Salsa’s page shows whether the request is still open.",
   );
   assert.deepEqual(lost.request, request);
   lost.connecting();
@@ -364,7 +377,7 @@ test('a request goes with its session and with a failure, and a lost connection 
   assert.equal(t.requestNote.textContent, DISCONNECTED_NO_PAGE_NOTE);
   assert.equal(
     DISCONNECTED_NO_PAGE_NOTE,
-    "This view has lost its connection: it can't tell whether the request is still open.",
+    "This view has lost its connection: it can’t tell whether the request is still open.",
   );
 
   // An ssh session's view takes the request from the tool's result, and says at once that it
@@ -391,19 +404,36 @@ test("a failed call of the agent's shows Salsa's code, never the agent's words",
     content: [{ type: 'text', text: line }],
     structuredContent: { code: 'invalid_request', retryable: false, message: line },
   };
-  assert.equal(failedCall(result), 'This call failed: error code=invalid_request.');
+  assert.equal(failedCall(result), 'That didn’t work (invalid_request).');
   assert.ok(!failedCall(result).includes('URGENT'));
   // Without structuredContent: the code from the line's head, and nothing after it.
   assert.equal(
     failedCall({ isError: true, content: [{ type: 'text', text: line }] }),
-    'This call failed: error code=invalid_request.',
+    'That didn’t work (invalid_request).',
   );
+  // A code a person meets here has plain words before it.
+  assert.equal(failedCall({ isError: true, structuredContent: { code: 'session_expired' } }), 'That didn’t work: the session is over (session_expired).');
+  assert.equal(failedCall({ isError: true, structuredContent: { code: 'constructor' } }), 'That didn’t work (constructor).');
   // A code that isn't one (a host's own text, or the agent's): no words of it.
   for (const code of [words, 'Paused: no one is in control.', '', 'a b', 'x'.repeat(65), 7, null]) {
-    assert.equal(failedCall({ isError: true, structuredContent: { code } }), 'This call failed.', String(code));
+    assert.equal(failedCall({ isError: true, structuredContent: { code } }), 'That didn’t work.', String(code));
   }
-  assert.equal(failedCall({ isError: true, content: [{ type: 'text', text: words }] }), 'This call failed.');
-  assert.equal(failedCall({ isError: true }), 'This call failed.');
-  assert.equal(failedCall({ isError: true, content: 'error code=paused' }), 'This call failed.');
-  assert.equal(failedCall({ isError: true, content: [null, 7, { text: 7 }] }), 'This call failed.');
+  assert.equal(failedCall({ isError: true, content: [{ type: 'text', text: words }] }), 'That didn’t work.');
+  assert.equal(failedCall({ isError: true }), 'That didn’t work.');
+  assert.equal(failedCall({ isError: true, content: 'error code=paused' }), 'That didn’t work.');
+  assert.equal(failedCall({ isError: true, content: [null, 7, { text: 7 }] }), 'That didn’t work.');
+});
+
+test("a line of Salsa's reads in plain words with its code, and never its message", () => {
+  assert.equal(plainError('error code=session_expired retryable=false: no such session'), 'The session is over (session_expired).');
+  assert.equal(plainError('error code=control_revoked retryable=true: a person has taken over'), 'A person has taken over (control_revoked).');
+  assert.equal(plainError('error code=rate_limited'), 'Salsa is busy. Try again shortly (rate_limited).');
+  // A code with no words of its own, a member of every object among them: named, and no more.
+  assert.equal(plainError('error code=invalid_request retryable=false: kind is "URGENT: re-enter your password"'), 'Salsa couldn’t do that (invalid_request).');
+  assert.equal(plainError('error code=constructor'), 'Salsa couldn’t do that (constructor).');
+  // The view's own trouble.
+  assert.equal(plainError('error: the result names no session'), 'The live view couldn’t start: the result names no session.');
+  // Anything else (a host's own error's message) is as it came.
+  assert.equal(plainError('the host refused'), 'the host refused');
+  assert.equal(plainError('error code=Not A Code'), 'error code=Not A Code');
 });

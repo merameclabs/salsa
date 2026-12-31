@@ -1,8 +1,12 @@
 // First run: a new server's first admin, made from the
 // link `salsa serve` printed. The view reads the code from the URL's fragment and takes it out of the
-// URL, asks `GET /auth/methods` whether first run is open, and completes it with the email, the name
-// and a new passkey (`sign-in.ts`'s `completeFirstRun`). The new admin is then signed in: the shell
-// loads `me`, and the app goes home.
+// URL (the history entry keeps it, so a reload still has it), asks `GET /auth/methods` whether first
+// run is open, and completes it with the email, the name and a new passkey (`sign-in.ts`'s
+// `completeFirstRun`). The new admin is then signed in: the shell loads `me`, and the app goes home.
+//
+// It asks for what it doesn't know: the link's code isn't a field unless the page was opened
+// without one, or the server refused it. An empty email or name is said at its field, before
+// anything is asked of the server.
 //
 // Its steps show where the admin is: their passkey (this page), then the server's
 // set-up (home's checklist, whose title the second step's is).
@@ -32,10 +36,19 @@ interface Errors {
   readonly seq: number;
 }
 
-/** The fragment's code, read once as the module first renders the view, and taken out of the URL. */
+/** Where the history entry keeps the code once it is out of the URL, so that a reload of the tab
+ * still has it (and the URL, its title and the address bar don't). */
+const KEPT = 'salsaSetupCode';
+
+/** The fragment's code, else the one this history entry kept, read once as the module first renders
+ * the view; taken out of the URL, and kept in the entry's state. */
 function takeCode(): string {
-  const code = codeFromFragment(location.hash);
-  if (location.hash !== '') history.replaceState(history.state, '', location.pathname + location.search);
+  const kept: unknown = (history.state as Record<string, unknown> | null)?.[KEPT];
+  const code = codeFromFragment(location.hash) ?? (typeof kept === 'string' ? kept : null);
+  if (location.hash !== '' || code !== null) {
+    const state = code === null ? history.state : { ...((history.state as object | null) ?? {}), [KEPT]: code };
+    history.replaceState(state, '', location.pathname + location.search);
+  }
   return code ?? '';
 }
 
@@ -59,6 +72,8 @@ export function FirstRunView() {
   const { user, reload } = useContext(User);
   const [open, setOpen] = useState<boolean | null>(null);
   const [code, setCode] = useState(takeCode);
+  // The link's code isn't asked for again, until the server refuses it.
+  const [askCode, setAskCode] = useState(() => code === '');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -86,6 +101,18 @@ export function FirstRunView() {
   const fail = (list: FormError[], at: Partial<Record<FieldName, string>>) => setErrors((old) => ({ list, at, seq: old.seq + 1 }));
 
   const submit = () => {
+    // What is missing is said here, in the form's words: the server's are for what it alone knows.
+    const missing = (['code', 'email', 'name'] as const).filter((field) => ({ code, email, name })[field].trim() === '');
+    if (missing.length > 0) {
+      if (missing.includes('code')) setAskCode(true);
+      const at: Partial<Record<FieldName, string>> = {};
+      for (const field of missing) at[field] = t(`first-run.missing.${field}`);
+      fail(
+        missing.map((field) => ({ field: FIELDS[field], text: t(`first-run.missing.${field}`) })),
+        at,
+      );
+      return;
+    }
     setBusy(true);
     completeFirstRun(code, email, name).then(
       () => {
@@ -105,6 +132,7 @@ export function FirstRunView() {
         }
         if (e.status === 403 && e.code === 'forbidden') {
           const text = t('first-run.wrong-code');
+          setAskCode(true);
           fail([{ field: FIELDS.code, text }], { code: text });
           return;
         }
@@ -153,17 +181,19 @@ export function FirstRunView() {
             submitTestId="app-first-run-submit"
             summaryTestId="app-first-run-errors"
           >
-            <Field
-              id={FIELDS.code}
-              label={t('first-run.code')}
-              value={code}
-              onInput={setCode}
-              description={t('first-run.code.help')}
-              error={errors.at.code}
-              required
-            />
-            <Field id={FIELDS.email} label={t('first-run.email')} value={email} onInput={setEmail} error={errors.at.email} required />
-            <Field id={FIELDS.name} label={t('first-run.name')} value={name} onInput={setName} error={errors.at.name} required />
+            {askCode && (
+              <Field
+                id={FIELDS.code}
+                label={t('first-run.code')}
+                value={code}
+                onInput={setCode}
+                description={t('first-run.code.help')}
+                error={errors.at.code}
+                required
+              />
+            )}
+            <Field id={FIELDS.email} type="email" label={t('first-run.email')} value={email} onInput={setEmail} error={errors.at.email} required />
+            <Field id={FIELDS.name} autocomplete="name" label={t('first-run.name')} value={name} onInput={setName} error={errors.at.name} required />
           </Form>
         </>
       )}

@@ -174,7 +174,7 @@ test('a sysadmin has the settings and nothing an auditor reads, and gives or tak
     await expect(dave.getByTestId('app-nav-live')).toHaveCount(0);
     await expect(dave.getByTestId('app-nav-audit')).toHaveCount(0);
     await dave.goto(`${url}/app/audit`);
-    await expect(dave.getByTestId('app-forbidden')).toContainText('The live sessions and the audit log are an admin’s or an auditor’s.');
+    await expect(dave.getByTestId('app-forbidden')).toContainText('Only an admin or an auditor can see live sessions and the audit log.');
 
     // An admin isn't theirs to remove, turn off or take the role from: the page says so in place
     // of Remove, and Save refuses each in the server's words.

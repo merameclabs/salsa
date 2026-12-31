@@ -505,7 +505,7 @@ export async function signInOnTheDesktop(alice: Page, handle: string): Promise<v
   const w = alice.getByTestId(`app-panel-join.${handle}`);
   await expect(w.getByTestId('app-session-status')).toHaveText('Open', { timeout: 15_000 });
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await expect.poll(() => focused(alice)).toBe('app-session-desktop');
   // The sign-in page's user field has the focus: her user name, Tab, her password, Return.
   await typeKeys(alice, 'alice');

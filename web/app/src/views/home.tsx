@@ -3,16 +3,18 @@
 // gets: each change of the search asks target_list, and an older answer that comes later is
 // dropped; Show more follows next_cursor; a live region says how many show. The search is the URL's
 // `q` (kept there with replaceState). Above them, an admin may have the checklist
-// (views/checklist.tsx), and how many sessions are live now, with a link to them. Below
+// (views/checklist.tsx), and, while any is, how many sessions are live now, with a link to them. Below
 // the search and above the list (the element's slot `above`), the targets the person opened last
-// (views/recent.tsx), while the search is empty and unless their preferences
-// hide them: so the search is still the first stop by Tab, and a search's Tab goes on to what
-// matches. While Recent shows, the full list has its own heading, "All targets" (the slot
+// (views/recent.tsx), while the search is empty, unless their preferences
+// hide them, and once the person has more targets than Recent holds (`RECENT_FROM`: with fewer, the
+// list under it is as short, and Recent would only say it twice): so the search is still the first
+// stop by Tab, and a search's Tab goes on to what matches. While Recent shows, the full list has its own heading, "All targets" (the slot
 // `heading`), with the count beside it, as Guacamole's "All Connections": the count is always just
 // above the list it counts.
 //
 // Above it all, from the agent views' chunk (views/home-agents.tsx), the task box, "What should
-// an agent do?" (the runs view's form), and what needs the person and what runs now. Each target
+// an agent do?" (the runs view's form), and what needs the person and what runs now (nothing of
+// them while there is nothing to say). Each target's card says Open, and
 // has Give a task (the element's `tasks`, and Recent's own), which chooses it in the task box. A
 // person with no targets sees the element's empty state, which says who gives them; an admin, with
 // Add a connection under it.
@@ -39,6 +41,9 @@ import { LiveNow } from './live-now.tsx';
 import { RecentTargets, useRecentTargets } from './recent.tsx';
 import { User, isJsonSignIn } from './user.ts';
 
+/** Recent shows once the person has more targets than this, as many as it holds. */
+export const RECENT_FROM = 6;
+
 /** The performance mark home's first list sets (the app's measure). */
 export const HOME_READY_MARK = 'salsa-app-home';
 
@@ -59,6 +64,7 @@ function messages(): TargetsMessages {
     loading: t('state.loading'),
     retry: t('state.retry'),
     kind: (kind) => (kind === 'ssh' || kind === 'vnc' || kind === 'rdp' ? t(`kind.${kind}`) : kind),
+    open: t('home.open'),
     task: t('home.task.give'),
     taskLabel: (target) => t('home.task.give.label', { target }),
   };
@@ -76,7 +82,9 @@ export function HomeView({ q: initial, folder, sessions }: { readonly q: string;
   const tasks = !isJsonSignIn(user);
   const [q, setQ] = useState(initial);
   // Recent is the top's: a folder's list is the folder's alone.
-  const recent = useRecentTargets(q !== '' || folder !== '');
+  // Whether the person has more targets than Recent holds (null until the first page says).
+  const [many, setMany] = useState<boolean | null>(null);
+  const recent = useRecentTargets(q !== '' || folder !== '' || many !== true);
   // The target Give a task chose last; `n` counts the presses, so the same one again is a new press.
   const [preset, setPreset] = useState<{ readonly target: string; readonly n: number } | null>(null);
   const give = (target: string) => setPreset((was) => ({ target, n: (was?.n ?? 0) + 1 }));
@@ -97,7 +105,10 @@ export function HomeView({ q: initial, folder, sessions }: { readonly q: string;
             marked.current = true;
             performance.mark(HOME_READY_MARK);
           }
-          if (folder === '' && text === '' && cursor === null) setNone(page.items.length === 0);
+          if (folder === '' && text === '' && cursor === null) {
+            setNone(page.items.length === 0);
+            setMany(page.items.length > RECENT_FROM || page.next_cursor !== null);
+          }
           noteTargets(page.items);
           return page;
         },
@@ -121,9 +132,9 @@ export function HomeView({ q: initial, folder, sessions }: { readonly q: string;
 
   return (
     <>
-      {tasks && <Chunk chunk={personViews} render={(m) => <m.HomeAgents preset={preset} sessions={sessions} none={none} />} />}
+      {tasks && <Chunk chunk={personViews} render={(m) => <m.HomeAgents preset={preset} sessions={sessions} />} />}
       <Checklist />
-      <LiveNow />
+      <LiveNow quiet />
       <salsa-targets
         q={initial}
         source={source}
@@ -138,7 +149,7 @@ export function HomeView({ q: initial, folder, sessions }: { readonly q: string;
         onsalsa-task={(e) => give(e.detail.target.name)}
       >
         <div slot="above">
-          <HomeFolders path={folder} searching={q !== ''} link={folderLink} />
+          <HomeFolders path={folder} searching={q !== ''} link={folderLink} headed={recent !== null} />
           {recent !== null && <RecentTargets items={recent} {...(tasks ? { onTask: give } : {})} />}
         </div>
         {recent !== null && (

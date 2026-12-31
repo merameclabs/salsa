@@ -8,7 +8,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 import { type Theme, axeViolations, appUrl, themed, chooseTarget } from './app-helpers.ts';
 import { type Desktop, desktopFor, env } from './desktop-helpers.ts';
-import { type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn } from './app-runs-helpers.ts';
+import { type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn, formProvider } from './app-runs-helpers.ts';
 
 const THEMES = ['light', 'dark'] as const;
 
@@ -57,7 +57,7 @@ test('no axe violation on the runs view, empty and with a run in each list, in e
 
       for (const [k, target] of targets.entries()) {
         await chooseTarget(page, 'app-runs-new-target', target);
-        await page.getByTestId('app-runs-new-provider').selectOption(names[k] ?? '');
+        await formProvider(page, names[k] ?? '');
         await page.getByTestId('app-runs-new-task').fill('Type salsa in the window');
         await page.getByTestId('app-runs-new-start').click();
         await expect(page.getByTestId('app-runs-new-status')).toHaveText(`Started a run on ${target}.`);

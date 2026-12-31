@@ -8,7 +8,7 @@
 // the focus on the agent's lease, never on the page's body.
 //
 // An agent run's (Agents in the app) typing, held so, is counted down on its row in the Runs view,
-// with Stop and Go now: Stop declines it there, the focus staying on the row, and Go now lets the
+// with Stop and Run now: Stop declines it there, the focus staying on the row, and Run now lets the
 // next one run at once.
 //
 // The policy is the server's, and the suite's workers share the server: the spec adds its one
@@ -125,9 +125,10 @@ test("an agent's typing a grace holds counts down on the watching tab with its t
   await expect(bar.getByTestId('app-confirm-grace')).toBeVisible({ timeout: 4000 });
   await bar.getByRole('button', { name: `Stop: type on ${target}` }).focus();
   const c = inbox.getByTestId('app-confirm').filter({ hasText: target });
-  await expect(c.getByTestId('app-confirm-grace')).toHaveText(new RegExp(`^The agent will type on ${target} in [1-5] s$`), { timeout: 4000 });
+  await expect(c.getByTestId('app-confirm-plain')).toHaveText(`dev wants to type on ${target}`, { timeout: 4000 });
+  await expect(c.getByTestId('app-confirm-grace')).toHaveText(/^It runs in [1-5] s unless you stop it$/, { timeout: 4000 });
   await expect(c.getByRole('button', { name: `Stop: type on ${target}` })).toBeVisible();
-  await expect(c.getByRole('button', { name: `Go now: type on ${target}` })).toBeVisible();
+  await expect(c.getByRole('button', { name: `Run now: type on ${target}` })).toBeVisible();
   // It says when it was held, but no time it expires: it runs long before.
   await expect(c.getByTestId('app-confirm-held')).toBeVisible();
   await expect(c.getByTestId('app-confirm-expires')).toHaveCount(0);
@@ -143,7 +144,7 @@ test("an agent's typing a grace holds counts down on the watching tab with its t
   await inbox.close();
 });
 
-test("an agent run's typing a grace holds counts down on its row in the Runs view, with Stop and Go now @app", async ({ page }) => {
+test("an agent run's typing a grace holds counts down on its row in the Runs view, with Stop and Run now @app", async ({ page }) => {
   test.setTimeout(120_000);
   const state = env('SALSA_E2E_STATE');
   withGrace(state);
@@ -162,10 +163,10 @@ test("an agent run's typing a grace holds counts down on its row in the Runs vie
   const row = page.locator(`[data-testid="app-runs-run"][data-run="${id}"]`);
   const countdown = row.getByTestId('app-confirm-grace');
 
-  // The run's typing, held: its row counts it down, with Stop and Go now named for the run.
+  // The run's typing, held: its row counts it down, with Stop and Run now named for the run.
   await expect(countdown).toHaveText(new RegExp(`^The agent will type on ${target} in [1-5] s$`), { timeout: 30_000 });
   const stop = row.getByRole('button', { name: `Stop: type on ${target}, for the run “${task}”` });
-  await expect(row.getByRole('button', { name: `Go now: type on ${target}, for the run “${task}”` })).toBeVisible();
+  await expect(row.getByRole('button', { name: `Run now: type on ${target}, for the run “${task}”` })).toBeVisible();
   const runState = async () => {
     const got = await page.request.get(`${salsaUrl()}/api/v1/runs`);
     return ((await got.json()) as { items: { id: string; state: string }[] }).items.find((x) => x.id === id)?.state ?? null;
@@ -178,11 +179,11 @@ test("an agent run's typing a grace holds counts down on its row in the Runs vie
   await expect(countdown).toHaveCount(0);
   await expect(row.getByTestId('app-runs-run-task')).toBeFocused();
 
-  // The person's reply: it presses Return, held again; Go now lets it run, and the run ends.
+  // The person's reply: it presses Return, held again; Run now lets it run, and the run ends.
   const said = await page.request.post(`${salsaUrl()}/api/v1/runs/${id}/messages`, { headers: { 'sec-fetch-site': 'same-origin' }, data: { text: 'Yes.' } });
   expect(said.status(), await said.text()).toBe(200);
   await expect(countdown).toHaveText(new RegExp(`^The agent will type on ${target} in [1-5] s$`), { timeout: 30_000 });
-  await row.getByRole('button', { name: `Go now: type on ${target}, for the run “${task}”` }).click();
+  await row.getByRole('button', { name: `Run now: type on ${target}, for the run “${task}”` }).click();
   await expect.poll(runState, { timeout: 30_000 }).toBe('done');
   await expect(countdown).toHaveCount(0);
 });

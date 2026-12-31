@@ -1,11 +1,15 @@
 // A recording: its details, whether it verifies (recording_get), and,
 // while it does, its player and an agent's calls. A recording the person may not read, or that
 // isn't there, says so alike. Its heading is `TARGET · STARTED` once read (the Heading context).
-// Its look: the details in one strip (the kind with its icon, the state a pill),
-// the verification beside a check, and the player with its controls in one bar under its screen.
+// Its look, top to bottom: one line of its details under the heading (the kind with its icon, who,
+// how long, its size, the state a pill; its target and start, which the heading says, are there for
+// a screen reader alone), the player with its controls in one bar under its screen, and last, in
+// small print, that it verifies, beside a check. One that doesn't verify says so first, and has no player.
 // With `?run=`, the steps of the run whose session it is are beside the player (run.tsx), each at its
-// moment (`&at=`, where the players go). With no moment they go to its end: the screen as the run left
-// it says what its summary may not.
+// moment (`&at=`, where the players go). With no moment it opens at its start, ready to play, as any
+// recording does. What was asked and what the agent said are two lines over the
+// player (under it for an address that names a moment), and what the run changed is under it
+// (result.tsx). The steps say how the run ended, so a complete recording's state isn't a second pill.
 // A desktop's is played two ways, a tab each: its video (video.tsx), which an auditor
 // playing someone else's recording sees first, and the forensic replay, its records decoded in the
 // page (player.tsx), which everyone else sees first.
@@ -36,7 +40,7 @@ import { when } from '../when.ts';
 import { kindText, stateText } from './list.tsx';
 import { offsetOf } from './moments.ts';
 import { Player } from './player.tsx';
-import { RunResult } from './result.tsx';
+import { RunChanges, RunResult, useResult } from './result.tsx';
 import { RunSteps } from './run.tsx';
 import { VideoPlayer } from './video.tsx';
 
@@ -71,12 +75,12 @@ function size(bytes: number): string {
 
 type View = 'video' | 'forensic';
 
-/** Where the page has the players go, in ms, Infinity for the end: a new one at each navigation. */
+/** Where the page has the players go, in ms: a new one at each navigation. */
 export type Seek = { readonly ms: number } | null;
 
 /** A desktop recording's players: its video and its forensic replay, a tab each, the video first
  * for an auditor (or an admin) who plays someone else's recording. */
-function DesktopPlayers({ recording, seek }: { readonly recording: Recording; readonly seek: Seek }) {
+function DesktopPlayers({ recording, seek, folded }: { readonly recording: Recording; readonly seek: Seek; readonly folded: boolean }) {
   const { user } = useContext(User);
   const [view, setView] = useState<View>(firstView(user.state === 'ready' ? user.me : null, recording.principal));
   const views: readonly { readonly key: View; readonly label: string }[] = [
@@ -95,7 +99,7 @@ function DesktopPlayers({ recording, seek }: { readonly recording: Recording; re
       />
       {views.map((v) => (
         <TabPanel id="app-recording-view" tabKey={v.key} selected={v.key === view} key={v.key}>
-          {v.key === view && (v.key === 'video' ? <VideoPlayer id={recording.id} seek={seek} /> : <Player recording={recording} seek={seek} />)}
+          {v.key === view && (v.key === 'video' ? <VideoPlayer id={recording.id} seek={seek} /> : <Player recording={recording} seek={seek} folded={folded} />)}
         </TabPanel>
       ))}
     </>
@@ -167,30 +171,27 @@ export function RecordingPage({ route }: { readonly route: Extract<RecordingsRou
     return () => clearInterval(timer);
   }, [away]);
 
-  // Where the players go once it is read: the moment the address names, else for a run how it left
-  // its screen, beside what it says of that, and for an agent's commands all of them, which are a
-  // black screen at the start.
+  // Where the players go once it is read: the moment the address names, else nowhere: a recording
+  // opens at its start, ready to play, as a video does (an agent's transcript with its last screen
+  // as its picture: player.tsx).
   const ready = read.state === 'ready' ? read.recording : null;
-  const seek = useMemo<Seek>(
-    () => {
-      if (ready === null) return null;
-      if (route.at !== undefined) return { ms: offsetOf(route.at, ready.started_at) };
-      return run !== undefined || ready.kind === 'agent' ? { ms: Infinity } : null;
-    },
-    [route, ready],
-  );
+  const seek = useMemo<Seek>(() => (ready === null || route.at === undefined ? null : { ms: offsetOf(route.at, ready.started_at) }), [route, ready]);
 
-  // What came of the run comes first, but for an address that names a moment: that is what it shows.
+  // What was asked and said come first, but for an address that names a moment: that is what it shows.
   const judged = useRef(route.at === undefined);
-  const result = run !== undefined && <RunResult key={run} id={run} />;
-  const back = (
-    <>
-    <p>
+  const came = useResult(run);
+  const result = run !== undefined && <RunResult result={came} />;
+  const link = (
+    <p class="recording-back">
       <a href={href(run === undefined ? { view: 'recordings', filter: NO_FILTER } : { view: 'runs' })} data-testid="app-recording-back">
         {t(run === undefined ? 'recording.back' : 'home.see.runs')}
       </a>
     </p>
-    {judged.current && result}
+  );
+  const back = (
+    <>
+      {link}
+      {judged.current && result}
     </>
   );
   // The run's steps, there whether or not its recording is, and kept as they are from one of its
@@ -204,6 +205,13 @@ export function RecordingPage({ route }: { readonly route: Extract<RecordingsRou
         <div class="recording-played">{played}</div>
       </div>
     );
+  // After the player: the words, for an address that names a moment, and what the run changed.
+  const after = (
+    <>
+      {!judged.current && result}
+      {run !== undefined && <RunChanges result={came} />}
+    </>
+  );
   if (read.state === 'loading') {
     return run === undefined ? (
       <Loading />
@@ -211,6 +219,7 @@ export function RecordingPage({ route }: { readonly route: Extract<RecordingsRou
       <>
         {back}
         {beside(<Loading />)}
+        {after}
       </>
     );
   }
@@ -221,6 +230,7 @@ export function RecordingPage({ route }: { readonly route: Extract<RecordingsRou
       <>
         {back}
         {beside(<ErrorState message={message} onRetry={() => load()} />)}
+        {after}
       </>
     );
   }
@@ -234,6 +244,7 @@ export function RecordingPage({ route }: { readonly route: Extract<RecordingsRou
             {read.fetch ? ` ${t('recording.removed.fetch')}` : ''}
           </p>,
         )}
+        {after}
       </>
     );
   }
@@ -242,52 +253,67 @@ export function RecordingPage({ route }: { readonly route: Extract<RecordingsRou
       <>
         {back}
         {beside(<p data-testid="app-recording-missing">{t('recording.missing')}</p>)}
+        {after}
       </>
     );
   }
   const r = read.recording;
   const v = r.verification;
-  // A run's page has its recording's details last, unless it doesn't verify.
-  const below = run !== undefined && v?.ok === true;
+  // Beside a run's steps, which say how it ended, a complete recording's state says nothing more.
+  const stated = run === undefined || r.state !== 'complete';
   const details = (
-    <>
-      <dl data-testid="app-recording-details" class="recording-details">
+    <dl data-testid="app-recording-details" class="recording-details">
+      <div class="visually-hidden">
+        <dt class="visually-hidden">{t('recording.target')}</dt>
+        <dd>{r.target}</dd>
+      </div>
+      <div class="visually-hidden">
+        <dt class="visually-hidden">{t('recording.started')}</dt>
+        <dd>
+          <time dateTime={r.started_at}>{when(r.started_at)}</time>
+        </dd>
+      </div>
+      <div>
+        <dt class="visually-hidden">{t('recording.kind')}</dt>
+        <dd>
+          <Icon icon={kindIcon(r.kind)} />
+          {kindText(r.kind)}
+        </dd>
+      </div>
+      <div>
+        <dt class="visually-hidden">{t('recording.who')}</dt>
+        <dd>{r.who}</dd>
+      </div>
+      <div>
+        <dt class="visually-hidden">{t('recording.length')}</dt>
+        <dd>{length(r.duration_ms)}</dd>
+      </div>
+      <div>
+        <dt class="visually-hidden">{t('recording.size')}</dt>
+        <dd>{size(r.bytes)}</dd>
+      </div>
+      {stated && (
         <div>
-          <dt>{t('recording.target')}</dt>
-          <dd>{r.target}</dd>
-        </div>
-        <div>
-          <dt>{t('recording.who')}</dt>
-          <dd>{r.who}</dd>
-        </div>
-        <div>
-          <dt>{t('recording.kind')}</dt>
-          <dd>
-            <Icon icon={kindIcon(r.kind)} />
-            {kindText(r.kind)}
-          </dd>
-        </div>
-        <div>
-          <dt>{t('recording.started')}</dt>
-          <dd>
-            <time dateTime={r.started_at}>{when(r.started_at)}</time>
-          </dd>
-        </div>
-        <div>
-          <dt>{t('recording.length')}</dt>
-          <dd>{length(r.duration_ms)}</dd>
-        </div>
-        <div>
-          <dt>{t('recording.state')}</dt>
+          <dt class="visually-hidden">{t('recording.state')}</dt>
           <dd>
             <StatusPill tone={stateTone(r.state)}>{stateText(r.state)}</StatusPill>
           </dd>
         </div>
-        <div>
-          <dt>{t('recording.size')}</dt>
-          <dd>{size(r.bytes)}</dd>
-        </div>
-      </dl>
+      )}
+    </dl>
+  );
+  return (
+    <>
+      {link}
+      {details}
+      {v !== null && !v.ok && (
+        <p data-testid="app-recording-verification" data-ok="false" role="alert" class="recording-invalid">
+          {t('recording.invalid', { error: v.error ?? '' })}
+        </p>
+      )}
+      {judged.current && result}
+      {beside(v !== null && v.ok && <Played key={id}>{r.kind === 'desktop' ? <DesktopPlayers recording={r} seek={seek} folded={run !== undefined} /> : <Player recording={r} seek={seek} folded={run !== undefined} />}</Played>)}
+      {after}
       {v !== null && v.ok && (
         <p data-testid="app-recording-verification" data-ok="true" class="recording-verified">
           <Icon icon={circleCheck} />
@@ -296,20 +322,6 @@ export function RecordingPage({ route }: { readonly route: Extract<RecordingsRou
             : t('recording.verified.unanchored', { count: v.segments ?? 0 })}
         </p>
       )}
-      {v !== null && !v.ok && (
-        <p data-testid="app-recording-verification" data-ok="false" role="alert" class="recording-invalid">
-          {t('recording.invalid', { error: v.error ?? '' })}
-        </p>
-      )}
-    </>
-  );
-  return (
-    <>
-      {back}
-      {!below && details}
-      {beside(v !== null && v.ok && <Played key={id}>{r.kind === 'desktop' ? <DesktopPlayers recording={r} seek={seek} /> : <Player recording={r} seek={seek} />}</Played>)}
-      {!judged.current && result}
-      {below && details}
     </>
   );
 }

@@ -145,7 +145,7 @@ test('on a phone, by touch: a run’s notifications open its confirmation and it
   expect(reply.url).toBe(`/app/targets/${desk.target}?focus=agent&run=${run}`);
   await phone.goto(new URL(reply.url, base).href);
   const agent = phone.getByTestId('app-agent-panel');
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   await expect(agent.getByTestId('salsa-agent-step-model')).toHaveText(`It said: ${QUESTION}`);
   await sessionOpen(phone, 30_000);
   // The panel is under the session, and the page is the screen's height: the question, the reply
@@ -179,6 +179,9 @@ test('on a phone, by touch: a run’s notifications open its confirmation and it
   // Its task is whole, on a line of its own: a phone has no hover to read a cut one's title.
   expect(await row.getByTestId('app-runs-run-task').evaluate((h) => h.scrollWidth <= h.clientWidth)).toBe(true);
   await fits(phone, 'Runs', found);
+  // Stop is two taps in place: the first asks, the second stops.
+  await row.getByTestId('app-runs-run-stop').tap();
+  await expect(row.getByTestId('app-runs-run-stop')).toHaveText('Stop the run');
   await row.getByTestId('app-runs-run-stop').tap();
   await expect(phone.getByTestId('app-runs-status')).toHaveText(`Stopped the run “${TASK}” on ${desk.target}.`, { timeout: 15_000 });
   await expect.poll(runState, { timeout: 15_000 }).toBe('stopped');

@@ -480,7 +480,7 @@ async function draft(alice: Page, p: Locator, task: Taught, shot: (what: string)
   }
   const saved = await edit.getByTestId('app-skills-edit-instructions').inputValue();
   await edit.getByTestId('app-skills-save').click();
-  await expect(alice.getByTestId('app-skills-status')).toContainText('Created', { timeout: 15_000 });
+  await expect(alice.getByTestId('app-skills-status')).toContainText('Saved', { timeout: 15_000 });
   keep('steps.txt', steps.join('\n'));
   keep('skill.md', `${questions.join('\n')}\n\n--- first\n${first}\n\n--- saved\n${saved}\n`);
   return { steps: steps.length, secrets, questions: questions.length };

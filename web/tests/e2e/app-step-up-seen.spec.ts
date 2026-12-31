@@ -77,7 +77,7 @@ test('an admin confirms with their passkey before they watch a session, play a r
     await addVirtualAuthenticator(page);
     await signIn(page, url, 'preferences', 'frank@example.test');
     await page.getByTestId('app-passkey-add').click();
-    await expect(page.getByTestId('app-passkeys-status')).toHaveText('Passkey added');
+    await expect(page.getByTestId('app-passkeys-status')).toHaveText('Added a passkey.');
 
     // Live lists alice's session; its thumbnail waits for his passkey, and the page says so.
     const dialog = page.getByTestId('app-step-up');
@@ -92,7 +92,7 @@ test('an admin confirms with their passkey before they watch a session, play a r
     // Watch asks. Cancel: the watch failed, and says what it needs.
     await page.getByTestId('app-live-watch').click();
     await expect(dialog).toBeVisible();
-    await expect(message).toHaveText('Watching someone else’s session needs your passkey. Use it, and the session opens.');
+    await expect(message).toHaveText('Watching someone else’s session needs your passkey.');
     await expect(page.getByTestId('app-step-up-use')).toBeFocused();
     await page.getByTestId('app-step-up-cancel').click();
     await expect(dialog).toBeHidden();
@@ -115,7 +115,7 @@ test('an admin confirms with their passkey before they watch a session, play a r
     await appSignOut(page);
     await signIn(page, url, `recordings/${session}`, 'frank@example.test');
     await expect(dialog).toBeVisible();
-    await expect(message).toHaveText('Playing someone else’s recording needs your passkey. Use it, and the recording plays.');
+    await expect(message).toHaveText('Playing someone else’s recording needs your passkey.');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId('app-recording-details')).toBeVisible();
@@ -147,7 +147,7 @@ test('an admin confirms with their passkey before they watch a session, play a r
     expect(await axeViolations(page)).toEqual([]);
     await page.getByTestId('app-live-confirm').click();
     await expect(dialog).toBeVisible();
-    await expect(message).toHaveText('Seeing other people’s screens needs your passkey. Use it, and their screens show.');
+    await expect(message).toHaveText('Seeing other people’s screens needs your passkey.');
     await page.getByTestId('app-step-up-use').click();
     await expect(dialog).toBeHidden();
     await expect(thumb).toHaveAttribute('data-state', 'text');

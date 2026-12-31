@@ -119,6 +119,9 @@ test('a run that answers in words: its card and home show the answer, Mark done 
   expect(Math.abs(doneAt!.y - sendAt!.y)).toBeLessThan(2);
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
+  // The shell takes a phone's layout a moment after the window does its width: measured before,
+  // the four are of two layouts.
+  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-layout', 'phone');
   const [sendBelow, doneBelow, card390, field390] = await boxes();
   expect(Math.abs(doneBelow!.y - sendBelow!.y)).toBeLessThan(2);
   expect(sendBelow!.y).toBeGreaterThan(field390!.y + field390!.height - 1);
@@ -223,14 +226,14 @@ test("the agent panel draws a model's Markdown, and never its HTML; an ended run
   // No Markdown mark is left as typed.
   expect(await said.textContent()).not.toMatch(/\*\*|`|##/);
 
-  // Ended done from the API, as Mark done does: the panel's end is the answer, drawn the same.
+  // Ended done from the API, as Mark done does: the panel's end is the answer, which the step
+  // before it said, so the end says it no second time.
   const r = await page.request.post(`${salsaUrl()}/api/v1/runs/${id}/done`, { headers: { 'sec-fetch-site': 'same-origin' } });
   expect(r.status(), await r.text()).toBe(200);
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 15_000 });
   const end = agent.getByTestId('salsa-agent-step-ended');
-  await expect(end).toContainText('Ended:');
-  await expect(end.locator('strong')).toHaveText(['Result', '7.0.0-38-generic']);
-  await expect(end.locator('img, b')).toHaveCount(0);
+  await expect(end).toHaveText('Ended');
+  await expect(agent.getByTestId('salsa-agent-steps').locator('strong')).toHaveText(['Result', '7.0.0-38-generic']);
 });
 
 test('two runs on one target, both waiting with an answer: Runs and home name each one’s reply field, Steps, Mark done and Stop by its task @app', async ({ browser }) => {
@@ -270,6 +273,7 @@ test('two runs on one target, both waiting with an answer: Runs and home name ea
 
   // Stopped from Runs: the status names which.
   await page.goto(appUrl('runs'));
+  await row(page, two).getByTestId('app-runs-run-stop').click();
   await row(page, two).getByTestId('app-runs-run-stop').click();
   await expect(page.getByTestId('app-runs-status')).toHaveText(`Stopped the run ${words[two]} on ${target}.`, { timeout: 15_000 });
 });

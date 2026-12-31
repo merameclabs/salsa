@@ -96,7 +96,7 @@ test("home lists the user's targets by role, and the search filters them @app", 
 
   // carol (no role): the empty state, not none-match.
   const carol = await appSignedIn(browser, 'carol@example.test');
-  await expect(carol.getByTestId('salsa-targets-empty')).toHaveText('You have no targets yet: an administrator gives you targets through your roles.');
+  await expect(carol.getByTestId('salsa-targets-empty')).toHaveText('You have no targets yet. Ask an admin to give you access.');
   await expect(carol.getByTestId('salsa-targets-list')).toHaveCount(0);
   await expect(carol.getByTestId('salsa-targets-none-match')).toHaveCount(0);
   await expect(carol.getByTestId('salsa-targets-count')).toHaveText('0 targets shown');
@@ -110,7 +110,8 @@ test("home's tiles show each target's host in muted text, and a long one wraps @
   const page = await appSignedIn(browser, 'alice@example.test', '', { bypassCSP: true });
   await page.route(
     (url) => url.pathname === '/api/v1/targets' && !url.searchParams.has('q'),
-    (route) => route.fulfill({ json: { items: [{ name: 'dev-ssh', kind: 'ssh', host }], next_cursor: null } }),
+    // With six more, so that Recent shows: more targets than it holds.
+    (route) => route.fulfill({ json: { items: [{ name: 'dev-ssh', kind: 'ssh', host }, ...Array.from({ length: 6 }, (_, i) => ({ name: `pad-${i}`, kind: 'ssh', host: null }))], next_cursor: null } }),
   );
   await page.route(
     (url) => url.pathname === '/api/v1/me/recent-targets',

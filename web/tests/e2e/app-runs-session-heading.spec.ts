@@ -11,7 +11,7 @@ import { type Locator, type Page, expect, test } from '@playwright/test';
 
 import { appUrl, panel, panelOpen, chooseTarget } from './app-helpers.ts';
 import { type Desktop, desktopFor, env } from './desktop-helpers.ts';
-import { type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn } from './app-runs-helpers.ts';
+import { type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn, formProvider } from './app-runs-helpers.ts';
 
 let desktops: Desktop[] = [];
 let vendors: Vendor[] = [];
@@ -47,7 +47,7 @@ async function height(el: Locator): Promise<number> {
 async function start(page: Page, target: string, name: string, task: string): Promise<void> {
   const form = page.getByTestId('app-runs-new');
   await chooseTarget(form, 'app-runs-new-target', target);
-  await form.getByTestId('app-runs-new-provider').selectOption(name);
+  await formProvider(form, name);
   await form.getByTestId('app-runs-new-task').fill(task);
   await form.getByTestId('app-runs-new-start').click();
   await expect(form.getByTestId('app-runs-new-status')).toHaveText(`Started a run on ${target}.`);
@@ -90,11 +90,22 @@ test("a run's session with a task of 250 characters has a heading of one line, t
       await watch.click();
       await panelOpen(panel(page, `join.${handle}`));
       const heading = page.getByTestId('app-session-target');
-      // The whole task is its text and its title; it shows one line of it, cut short.
+      // The whole task is the heading's text and its title: a screen reader's, which takes no room
+      // in the bar. The tab shows the name: one line of it, cut short, the whole in its tooltip.
       await expect(heading).toHaveText(whole);
       await expect(heading).toHaveAttribute('title', whole);
       expect(await height(heading)).toBeLessThanOrEqual((await lines(heading, 1)) + 1);
-      expect(await heading.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+      const tab = page.getByTestId(`app-tab-join.${handle}`);
+      await expect(tab).toHaveAttribute('title', whole);
+      const bar = (await page.getByTestId('app-tabs').boundingBox())!;
+      const box = (await tab.boundingBox())!;
+      // In the bar (the selected tab is scrolled into its view), on its one line.
+      expect(box.x, JSON.stringify({ bar, box })).toBeGreaterThanOrEqual(bar.x - 1);
+      expect(box.x + box.width, JSON.stringify({ bar, box })).toBeLessThanOrEqual(bar.x + bar.width + 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height + 1);
+      const name = tab.locator('.ds-tab-label');
+      expect(await height(name)).toBeLessThanOrEqual((await lines(name, 1)) + 1);
+      expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
       // Nothing scrolls sideways.
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }

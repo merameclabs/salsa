@@ -101,7 +101,7 @@ test('the Nodes page drains and undrains a node, asks before the last one, and k
   await page.keyboard.press('Enter');
   await expect(page.getByTestId(`app-nodes-undrain-${LONG}`)).toBeFocused();
   await expect(page.getByTestId('app-nodes-status')).toHaveText(`Draining ${LONG}: it takes nothing new, and what it holds goes on.`);
-  await expect(page.getByTestId(`app-nodes-state-${LONG}`)).toHaveText('Drained: it can be stopped', { timeout: 15_000 });
+  await expect(page.getByTestId(`app-nodes-state-${LONG}`)).toHaveText('Drained Safe to stop', { timeout: 15_000 });
   expect(await overflows(page)).toEqual([]);
   await page.setViewportSize({ width: 1280, height: 800 });
 

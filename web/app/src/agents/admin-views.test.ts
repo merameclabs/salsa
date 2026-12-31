@@ -61,5 +61,5 @@ test('a save while the config names [smtp] says the config still wins, as the in
   const app: AdminMail = { in_use: 'app', config: null, app: appMail('app.example', 25), etag: '"a"' };
   assert.equal(mailInUseText(app), 'Mail goes through app.example:25, set here.');
   assert.equal(mailSavedText(app), 'Saved. Mail goes out through it from now on.');
-  assert.equal(mailInUseText({ in_use: 'none', config: null, app: null, etag: null }), 'No mail server is set up: no one is e-mailed.');
+  assert.equal(mailInUseText({ in_use: 'none', config: null, app: null, etag: null }), 'No mail server is set up: no one gets email.');
 });

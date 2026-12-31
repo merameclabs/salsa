@@ -372,6 +372,61 @@ async function unlistedPage(): Promise<{ url: string; stop: () => void }> {
   return { url: `http://127.0.0.1:${port}/`, stop: () => server.close() };
 }
 
+// The frame's one line (app/src/frame/notice.ts): a person who looks at the frame alone reads
+// where the session is, and has one thing to do about it.
+test('the frame says where its session is in one line: nothing while it is open, its end with Reopen, and why one never opened with Try again @embed', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto(site());
+  const status = page.getByTestId('site-frame-status');
+  const line = frame(page).getByTestId('frame-notice-text');
+  const action = frame(page).getByTestId('frame-notice-action');
+  // Nothing shown: no line. An open session: none over it.
+  await expect(frame(page).locator('script[type="module"]')).toHaveCount(1);
+  await expect(line).toHaveCount(0);
+  await page.getByTestId('site-open-dev-ssh').click();
+  await expect(status).toHaveText('terminal open', { timeout: 15_000 });
+  await expect(line).toHaveCount(0);
+  const first = (await status.getAttribute('data-session'))!;
+  // The shell exits: the session has ended, and Reopen opens the target again, a new session.
+  await frame(page).locator('salsa-terminal').click();
+  await page.keyboard.type('exit');
+  await page.keyboard.press('Enter');
+  await expect(line).toHaveText('This session ended.', { timeout: 15_000 });
+  await expect(line).toHaveRole('status');
+  await expect(status).toHaveText('terminal closed');
+  await expect(action).toHaveText('Reopen');
+  await action.click();
+  await expect(status).toHaveText('terminal open', { timeout: 15_000 });
+  await expect(line).toHaveCount(0);
+  expect(await status.getAttribute('data-session')).not.toBe(first);
+  // A target the site's backend may not open never opens: why, and Try again, which asks again.
+  await page.evaluate(() => {
+    const f = document.querySelector<HTMLIFrameElement>('[data-testid="site-frame"]')!;
+    f.contentWindow!.postMessage({ type: 'salsa:open', target: 'no-such-target', kind: 'ssh' }, new URL(f.src).origin);
+  });
+  await expect(line).toHaveText('Couldn’t connect: it isn’t available to this page.', { timeout: 15_000 });
+  await expect(status).toHaveText(/^terminal error /);
+  await expect(action).toHaveText('Try again');
+  const asked = page.waitForRequest((r) => r.url().endsWith('/tickets') && r.method() === 'POST');
+  await action.click();
+  await asked;
+  await expect(line).toHaveText('Couldn’t connect: it isn’t available to this page.', { timeout: 15_000 });
+  // The line and its button are within the frame at a phone's width, where the site's columns stack.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByTestId('site-frame').scrollIntoViewIfNeeded();
+  await expect(action).toBeVisible();
+  const box = (await frame(page).getByTestId('frame-notice').locator('.frame-notice-card').boundingBox())!;
+  const framed = (await page.getByTestId('site-frame').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(framed.x);
+  expect(box.x + box.width).toBeLessThanOrEqual(framed.x + framed.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the site has no sideways scroll').toBe(true);
+  // Close takes the line away.
+  await page.getByTestId('site-close').click();
+  await expect(line).toHaveCount(0);
+});
+
 test("Salsa's iframe page is shown in a listed origin's page, and refused in any other @embed", async ({ page }) => {
   const consoled: string[] = [];
   page.on('console', (m) => consoled.push(m.text()));
@@ -409,4 +464,24 @@ test.describe('axe', () => {
     await expect(page.getByTestId('site-frame-status')).toHaveText('desktop open', { timeout: 15_000 });
     expect(await axeViolations(page)).toEqual([]);
   });
+
+  // The frame's one line is on a card of its own colours, light or dark as the browser is, over
+  // whatever colour the site gave the box: both pass, with the line's button.
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`the frame's line over a session that never opened passes axe in the ${scheme} scheme @embed`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(site());
+      await expect(frame(page).locator('script[type="module"]')).toHaveCount(1);
+      await page.evaluate(() => {
+        const f = document.querySelector<HTMLIFrameElement>('[data-testid="site-frame"]')!;
+        f.contentWindow!.postMessage({ type: 'salsa:open', target: 'no-such-target', kind: 'ssh' }, new URL(f.src).origin);
+      });
+      await expect(frame(page).getByTestId('frame-notice-action')).toHaveText('Try again', { timeout: 15_000 });
+      const card = frame(page).locator('.frame-notice-card');
+      const background = await card.evaluate((e) => getComputedStyle(e).backgroundColor);
+      expect(background).toBe(scheme === 'dark' ? 'rgb(27, 27, 31)' : 'rgb(255, 255, 255)');
+      expect(await axeViolations(page)).toEqual([]);
+    });
+  }
 });

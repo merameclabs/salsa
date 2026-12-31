@@ -1,8 +1,9 @@
-// What came of a run that ended, first on its page (`?run=`), for the person who judges it: what they
-// asked, what its agent says it did (or why it ended, when it isn't done), both whole, and what it changed, in order: each form it sent, what it typed
-// and the screen it was shown after (changes.ts), and on a host each command that may have changed
-// something (`looks`) with its output. The screens are the images the agent itself was sent, so what
-// Salsa covered on them is covered here.
+// What came of a run that ended, on its page (`?run=`), for the person who judges it. First, over
+// its player: what they asked and what its agent says it did (or why it ended, when it isn't done),
+// both whole. Under the player: what it changed, in order: each form it sent, what it typed and a
+// look at the screen it was shown after (changes.ts), and on a host each command that may have
+// changed something (`looks`) with its output. The screens are the images the agent itself was
+// sent, so what Salsa covered on them is covered here.
 
 import type { Run, RunEvent } from '@salsa/api';
 import { useContext, useEffect, useState } from 'preact/hooks';
@@ -44,11 +45,18 @@ async function itemsOf(run: Run, events: readonly RunEvent[]): Promise<Item[]> {
   return [...commandsOf(events), ...read.flat()].sort((a, b) => a.at - b.at);
 }
 
-export function RunResult({ id }: { readonly id: string }) {
-  const { user } = useContext(User);
+/** What came of a run, once it is read: null until then, and for one that hasn't ended or is gone. */
+export interface Result {
+  readonly run: Run;
+  readonly items: readonly Item[];
+}
+
+/** Reads what came of the run `id` (none: null). */
+export function useResult(id: string | undefined): Result | null {
   const [run, setRun] = useState<Run | null>(null);
   const [items, setItems] = useState<readonly Item[]>([]);
   useEffect(() => {
+    if (id === undefined) return;
     let shown = true;
     // A run that is gone has nothing here, as the steps have nothing.
     api.runEvents(id).then(
@@ -63,17 +71,34 @@ export function RunResult({ id }: { readonly id: string }) {
       shown = false;
     };
   }, [id]);
-  if (run === null) return null;
+  return run === null ? null : { run, items };
+}
+
+/** What was asked and what its agent said (or why it ended): two short lines, each whole. */
+export function RunResult({ result }: { readonly result: Result | null }) {
+  const { user } = useContext(User);
+  if (result === null) return null;
+  const { run } = result;
   return (
-    <section class="run-result" data-testid="app-run-result">
+    <section class="run-result recording-words" data-testid="app-run-result">
       <h2>{t('result.asked')}</h2>
       <p>{run.task}</p>
       {/* The summary is the agent's words only when it is done: else why it ended, Salsa's or its provider's. */}
       <h2 data-testid="app-run-result-how">{run.state === 'done' ? t('runs.said') : <EndedWhy run={run} admin={user.state === 'ready' && user.me.admin} testId="app-run-result-why" />}</h2>
       {run.summary !== null && run.summary.trim() !== '' && <p data-testid="app-run-result-said">{plainOf(run.summary)}</p>}
-      {items.length > 0 && <h2>{t('result.changed')}</h2>}
+    </section>
+  );
+}
+
+/** What the run sent or changed, under its player: each with a look at the screen after it, where
+ * the act pressed (the player beside has the screen whole; the look opens the picture whole). */
+export function RunChanges({ result }: { readonly result: Result | null }) {
+  if (result === null || result.items.length === 0) return null;
+  return (
+    <section class="run-result" data-testid="app-run-result-changes">
+      <h2>{t('result.changed')}</h2>
       <ol>
-        {items.map((i, k) => (
+        {result.items.map((i, k) => (
           <li key={k} data-testid="app-run-result-change">
             <time dateTime={new Date(i.at).toISOString()}>{time(new Date(i.at).toISOString())}</time>{' '}
             {'change' in i ? (
@@ -86,6 +111,7 @@ export function RunResult({ id }: { readonly id: string }) {
                     onLoad={({ currentTarget: img }) => {
                       const box = img.parentElement!;
                       box.scrollLeft = i.change.x * box.scrollWidth - box.clientWidth / 2;
+                      box.scrollTop = i.change.y * box.scrollHeight - box.clientHeight / 2;
                     }}
                   />
                 </a>

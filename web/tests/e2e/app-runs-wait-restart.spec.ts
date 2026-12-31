@@ -128,7 +128,7 @@ test("a run's wait for its reply counts from its question across a server restar
   const card = page.locator(`[data-testid="app-runs-run"][data-run="${id}"]`);
   await page.goto(`${base}/app/runs`);
   await expect(card.getByTestId('app-runs-run-time')).toHaveAttribute('datetime', since);
-  await expect(card.getByTestId('app-runs-run-time')).toHaveText(/^Waiting \d+ s for you$/);
+  await expect(card.getByTestId('app-runs-run-time')).toHaveText(/^\d+ s$/);
 
   // The server is killed under the run, and started again on the same state and port.
   await killed(server, 'SIGKILL');
@@ -155,7 +155,7 @@ test("a run's wait for its reply counts from its question across a server restar
   await page.goto(`${base}/app/inbox`);
   const reply = page.getByTestId('app-inbox-replies').locator(card);
   await expect(reply.getByTestId('app-runs-run-time')).toHaveAttribute('datetime', since);
-  await expect(reply.getByTestId('app-runs-run-time')).toHaveText(/^Waiting .+ for you$/);
+  await expect(reply.getByTestId('app-runs-run-time')).toHaveText(/^\d+ (s|min)( \d+ (s|min))?$/);
 
   // The reply, and the run goes on to its end.
   const said = await client.post(`/api/v1/runs/${id}/messages`, { data: { text: 'salsa' } });

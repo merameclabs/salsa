@@ -8,7 +8,7 @@ import type { AgentSession, Run } from '@salsa/api';
 
 import { t } from '../messages/index.ts';
 import { agentOf, appTitle, inboxCount, ownJoined, pendingCount, runsWords, sessionSays, waitingCount, waitingWords } from '../confirms/waiting.ts';
-import { blockedCount, doneOf, endedWords, keptSummary, lists, needKey, needOf, needingCount, openOf, replies, type Row, sessionOf, unfinishedOf, waitedFrom } from './model.ts';
+import { blockedCount, doneOf, endedWords, keptSummary, lists, needKey, needOf, needingCount, openOf, replies, type Row, sessionOf, soonestFirst, unfinishedOf, waitedFrom } from './model.ts';
 import { nextNeed, sessionsOf, watchOf } from './sessions.ts';
 
 const run = (id: string, more: Partial<Run> = {}): Run => ({
@@ -296,7 +296,7 @@ test("a request's need says what the agent asks, not only that it asks", () => {
 
 test('a failed run says why, and whose it is to mend: its provider an admin’s; home lists the runs that ended unfinished in the last day', () => {
   const refused = run('p', { state: 'failed', ended_reason: 'provider', provider: 'claude', ended_at: '2026-11-29T10:00:00Z', summary: 'the provider answered 400: out of credit' });
-  assert.equal(t(endedWords(refused, false).key, endedWords(refused, false).params), 'It failed: its LLM provider claude refused it, or couldn’t be reached. An admin mends that under Agents, LLM providers.');
+  assert.equal(t(endedWords(refused, false).key, endedWords(refused, false).params), 'It failed: the model provider claude refused it or couldn’t be reached. Ask an admin to check it.');
   assert.equal(endedWords(refused, true).key, 'runs.why.provider.admin');
   assert.equal(endedWords(run('t', { state: 'failed', ended_reason: 'turns' }), false).key, 'runs.why.turns');
   // A target's refusal and the model giving up, each its own.
@@ -375,5 +375,26 @@ test('Ended has the last run to end first, whenever each began', () => {
   assert.deepEqual(
     lists(runs, []).ended.map((r) => r.run.id),
     ['long', 'quick', 'b', 'a'],
+  );
+});
+
+test('home lists what waits with the confirmation that expires soonest first, then what waits as long as it takes, in its order', () => {
+  const row = (id: string, need: Row['need']): Row => ({ run: run(id), need, session: null, open: [] });
+  const rows = [
+    row('reply', { kind: 'reply' }),
+    row('late', { kind: 'confirm', approval: 'ap-late' }),
+    row('paused', { kind: 'paused' }),
+    row('soon', { kind: 'confirm', approval: 'ap-soon' }),
+    row('unknown', { kind: 'confirm', approval: 'ap-unknown' }),
+  ];
+  const expires = (id: string) => ({ 'ap-late': '2026-11-24T10:09:00Z', 'ap-soon': '2026-11-24T10:03:00Z' })[id];
+  assert.deepEqual(
+    soonestFirst(rows, expires).map((r) => r.run.id),
+    ['soon', 'late', 'reply', 'paused', 'unknown'],
+  );
+  // Nothing expires: the order they came in.
+  assert.deepEqual(
+    soonestFirst([rows[0]!, rows[2]!], expires).map((r) => r.run.id),
+    ['reply', 'paused'],
   );
 });

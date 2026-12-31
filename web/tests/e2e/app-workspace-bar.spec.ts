@@ -1,4 +1,4 @@
-// A session's screen under one slim bar. The bar is the heading, the tabs (each with
+// A session's screen under one slim bar. The bar is the tabs (each with
 // its kind's icon, its state's dot and a close button) and the session's actions (Agent, Full
 // screen, the Session menu, which holds Details, Close and the escape chord's hint); the screen
 // takes the rest of the window. Its state shows over it: a skeleton with the target's name while
@@ -56,13 +56,26 @@ test("a terminal's screen and a desktop's start at most 120 px down at 1280 × 8
   const ssh = panel(page, 'dev-ssh');
   await panelOpen(ssh);
   await fills(ssh);
-  // The bar is one line, above the screen: the heading, the tab, the actions.
+  // The bar is one line, above the screen: the tab, the actions.
   const top = (await boxes(ssh)).top;
-  for (const id of ['app-session-target', 'app-tab-dev-ssh', 'app-tab-close-dev-ssh', 'app-session-agent', 'app-session-fullscreen', 'app-session-menu']) {
+  for (const id of ['app-tab-dev-ssh', 'app-tab-close-dev-ssh', 'app-session-agent', 'app-session-fullscreen', 'app-session-menu']) {
     const box = (await page.getByTestId(id).boundingBox())!;
     expect(box.y + box.height, id).toBeLessThanOrEqual(top);
     expect(box.y, id).toBeLessThan(60);
   }
+  // The session's name is said once, by its tab, which starts the bar: the heading is there for a
+  // screen reader (its name, in the page's outline), and takes no room and no click.
+  const heading = page.getByTestId('app-session-target');
+  await expect(heading).toHaveText('dev-ssh');
+  await expect(page.getByRole('heading', { level: 1, name: 'dev-ssh' })).toHaveCount(1);
+  const bar = (await page.getByTestId('app-tabs').boundingBox())!;
+  const first = (await page.getByTestId('app-tab-dev-ssh').boundingBox())!;
+  expect(first.x - bar.x).toBeLessThanOrEqual(1);
+  expect(bar.x - (await boxes(ssh)).mainLeft).toBeLessThanOrEqual(1);
+  expect(await heading.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).includes(e);
+  })).toBe(false);
 
   desktop = await desktopFor(env('SALSA_E2E_STATE'));
   await page.goto(appUrl(`targets/${desktop.target}`));
@@ -154,6 +167,23 @@ test('every action is in the bar or the Session menu, by mouse and by keyboard @
   await menu.focus();
   await page.keyboard.press('ArrowUp');
   await expect(ssh.getByTestId('app-session-close')).toBeFocused();
+  // It is in groups, a line between them: what goes to the computer (dev-ssh's files), how the
+  // screen shows, showing it to others, and what any session has.
+  const groups = await ssh.getByTestId('app-session-menu-list').evaluate((list) =>
+    [...list.querySelectorAll('[role="separator"], [role^="menuitem"]')].map((e) => (e.getAttribute('role') === 'separator' ? '-' : (e as HTMLElement).dataset['testid'])),
+  );
+  expect(groups).toEqual([
+    'app-session-menu-upload',
+    'app-session-menu-download',
+    '-',
+    'app-session-menu-screen-reader',
+    '-',
+    'app-session-menu-copy-link',
+    'app-session-menu-share',
+    '-',
+    'app-session-details',
+    'app-session-close',
+  ]);
   await page.keyboard.press('ArrowUp');
   await expect(ssh.getByTestId('app-session-details')).toBeFocused();
   await ringed(page);
@@ -192,8 +222,12 @@ async function whole(page: Page, testId: string): Promise<{ inView: boolean; cut
   return page.getByTestId(testId).evaluate((e) => {
     const tab = e.parentElement!.getBoundingClientRect();
     const list = e.closest('[role="tablist"]')!.getBoundingClientRect();
-    const label = e.querySelector('.ds-tab-text') as HTMLElement;
-    return { inView: tab.left >= list.left - 1 && tab.right <= list.right + 1, cut: label.scrollWidth > label.clientWidth, width: tab.width };
+    // The name is what a tab cuts short (its word for a tab that waits stays whole), in its text's room.
+    const cut = ['.ds-tab-text', '.ds-tab-label'].some((part) => {
+      const el = e.querySelector(part) as HTMLElement;
+      return el.scrollWidth > el.clientWidth;
+    });
+    return { inView: tab.left >= list.left - 1 && tab.right <= list.right + 1, cut, width: tab.width };
   });
 }
 
@@ -378,8 +412,7 @@ test("connecting, reconnecting and ended show over the screen, in both themes, a
     const ssh = panel(page, 'dev-ssh');
     const skeleton = ssh.getByTestId('app-session-skeleton');
     await expect(skeleton).toBeVisible();
-    await expect(skeleton).toContainText('dev-ssh');
-    await expect(skeleton).toContainText('Connecting…');
+    await expect(skeleton).toHaveText('Connecting to dev-ssh…');
     await expect(page.getByTestId('app-tab-dev-ssh')).toHaveAttribute('data-status', 'connecting');
     await check(page, 'connecting', theme);
     await launches.release();

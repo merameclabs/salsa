@@ -1,14 +1,15 @@
 // Sign-in: a
-// welcome card with Salsa's mark and name, a line about what Salsa is, and the ways this server signs
-// people in, read from `GET /auth/methods` first (on a failure, as an identity provider's and no
-// first run), the primary one first: the identity provider's, else a passkey's (where the browser has
-// passkeys); and a note and a link while first run is open. A link to the identity provider comes
-// back to `return_to`.
+// welcome card with Salsa's mark and name, and the ways this server signs people in, read from
+// `GET /auth/methods` first (on a failure, as an identity provider's and no first run), the primary
+// one first: the identity provider's, else a passkey's (where the browser has passkeys). While
+// first run is open nobody can sign in yet, so the card says the server is new and its primary
+// action is Set up this server; the ways to sign in come after it. A link to the identity provider
+// comes back to `return_to`.
 //
 // A sign-in that failed says why in the card, with Try again where trying again can help: a passkey's
 // tries the passkey again, and the identity provider's (`login_error`, on the way back from it) goes
 // to it again. The focus stays on a control as the alert goes: Try again's passkey sign-in moves it to
-// Sign in with a passkey, which then is busy.
+// Use a passkey, which then is busy.
 
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
@@ -114,26 +115,35 @@ export function SignInView({ loginError, returnTo }: { readonly loginError: stri
         <Loading />
       ) : (
         <>
+          {methods.first_run && (
+            <p data-testid="app-sign-in-first-run" class="view-text sign-in-new">
+              {t('sign-in.first-run')}
+            </p>
+          )}
           <div class="sign-in-methods">
+            {methods.first_run && (
+              <a class="ds-button primary" href={href({ view: 'first-run' })} data-testid="app-sign-in-setup">
+                {t('sign-in.setup')}
+              </a>
+            )}
             {oidc && (
-              <a class="ds-button primary" href={signInHref(returnTo)} data-testid="app-sign-in-oidc">
+              <a class={`ds-button ${methods.first_run ? 'secondary' : 'primary'}`} href={signInHref(returnTo)} data-testid="app-sign-in-oidc">
                 {t('sign-in.button')}
               </a>
             )}
             {passkey && (
-              <Button variant={oidc ? 'secondary' : 'primary'} icon={keyRound} busy={busy} testId="app-sign-in-passkey" buttonRef={passkeyButton} onClick={withPasskey}>
+              <Button
+                variant={oidc || methods.first_run ? 'secondary' : 'primary'}
+                icon={keyRound}
+                busy={busy}
+                testId="app-sign-in-passkey"
+                buttonRef={passkeyButton}
+                onClick={withPasskey}
+              >
                 {t('sign-in.passkey')}
               </Button>
             )}
           </div>
-          {methods.first_run && (
-            <p data-testid="app-sign-in-first-run" class="view-text welcome-note">
-              {t('sign-in.first-run')}{' '}
-              <a href={href({ view: 'first-run' })} data-testid="app-sign-in-setup">
-                {t('sign-in.setup')}
-              </a>
-            </p>
-          )}
         </>
       )}
     </Welcome>

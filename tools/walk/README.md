@@ -109,7 +109,7 @@ failure's screenshot beside the record, and the walk goes on:
 
 | Step | What it does |
 |---|---|
-| `sign_in` | Home, *Sign in with your identity provider*, the provider's form, back signed in |
+| `sign_in` | Home, *Continue with single sign-on*, the provider's form, back signed in |
 | `ssh` | Opens the SSH target from home and types `echo walk-$((A+B))` (shifted keys too); the output is on the screen |
 | `copy` | Selects that output with the mouse; this computer's paste keys paste it into a field of the page |
 | `paste` | Copies a word on this computer (a field of the page, Ctrl+C); `echo ` and the paste keys in the terminal echo it |

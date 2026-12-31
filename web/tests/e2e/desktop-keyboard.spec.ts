@@ -94,10 +94,12 @@ function shadowCount(rdp: Rdp, pattern: string): number {
   return readFileSync(rdp.log_file, 'utf8').split('\n').filter((l) => l.includes(pattern)).length;
 }
 
-/** Clicks the session bar's text: the desktop loses the keyboard. */
+/** Clicks the session bar's empty room: the desktop loses the keyboard. */
 async function blurDesktop(page: Page): Promise<void> {
-  // A click on the bar's heading, outside the desktop (the status in words is a screen reader's).
-  await page.getByTestId('app-session-target').click();
+  // A click in the bar after its one tab, outside the desktop (the heading is a screen reader's).
+  const tabs = page.getByTestId('app-tabs');
+  const bar = (await tabs.boundingBox())!;
+  await tabs.click({ position: { x: bar.width - 8, y: bar.height / 2 } });
   await expect(desktopInput(page)).not.toBeFocused();
 }
 
@@ -427,7 +429,7 @@ test('full screen locks the keyboard, and the escape chord leaves it', async ({ 
   desktop = await desktopFor(env('SALSA_E2E_STATE'));
   await openDesktop(page, desktop.target);
   // The session's actions (Agent, Ask, Full screen, the Session menu), and its menu's keys
-  // and Paste, Pointer lock (the drawn cursor and pointer lock), the join link, Share to watch,
+  // and Paste, Pointer lock (the drawn cursor and pointer lock), the join link, Share a watch link,
   // Teach a skill, then Close.
   // Ask shows once the server says the policy allows it there.
   await expect(page.getByTestId('app-session-ask')).toBeVisible({ timeout: 15_000 });

@@ -34,6 +34,13 @@ test('a closed terminal session is found in Recordings by its target, kind and d
   await expect(row).toContainText('dev-ssh');
   await expect(row).toContainText('Terminal');
 
+  // Who or target, Kind and Find show; one target by its name and the days are under More filters,
+  // and with no filter there is nothing to clear.
+  await expect(page.getByTestId('app-recordings-q')).toBeVisible();
+  await expect(page.getByTestId('app-recordings-target')).toBeHidden();
+  await expect(page.getByTestId('app-recordings-from')).toBeHidden();
+  await expect(page.getByTestId('app-recordings-clear')).toHaveCount(0);
+  await page.getByTestId('app-recordings-more').click();
   // Filtered by dev-ssh, Terminal and today: listed, and the URL holds the filter.
   await page.getByTestId('app-recordings-target').fill('dev-ssh');
   await page.getByTestId('app-recordings-kind').selectOption('terminal');
@@ -42,6 +49,9 @@ test('a closed terminal session is found in Recordings by its target, kind and d
   await page.getByTestId('app-recordings-find').click();
   await expect(page).toHaveURL(appUrl(`recordings?target=dev-ssh&kind=terminal&from=${today}&to=${today}`));
   await expect(page.getByTestId(`salsa-recording-${id}`)).toBeVisible();
+  // The list narrowed by them, More filters stays open, and Clear is there.
+  await expect(page.getByTestId('app-recordings-target')).toHaveValue('dev-ssh');
+  await expect(page.getByTestId('app-recordings-clear')).toBeVisible();
   // By yesterday: not.
   await page.getByTestId('app-recordings-from').fill(yesterday);
   await page.getByTestId('app-recordings-to').fill(yesterday);
@@ -70,7 +80,7 @@ test('a closed terminal session is found in Recordings by its target, kind and d
   await page.goto(appUrl(`recordings/${id}`));
   await expect(page.getByTestId('app-recording')).toBeVisible();
   await expect(page.getByTestId('app-recording-verification')).toHaveAttribute('data-ok', 'true');
-  await expect(page.getByTestId('app-recording-verification')).toHaveText(/^Verified: \d+ segments?, /);
+  await expect(page.getByTestId('app-recording-verification')).toHaveText(/^Verified: unchanged since it was recorded \(\d+ segments?, /);
   await expect(page.getByTestId('app-player-state')).toHaveText('Ready', { timeout: 15_000 });
   await page.getByTestId('app-player-speed').selectOption('16');
   await page.getByTestId('app-player-toggle').click();
@@ -85,6 +95,18 @@ test('a closed terminal session is found in Recordings by its target, kind and d
   await expect.poll(async () => (await screenText(page)).trim()).toBe('');
   await page.keyboard.press('End');
   await expect.poll(() => screenText(page)).toContain(line);
+
+  // Full screen: the screen with its bar, and back.
+  const full = page.getByTestId('app-player-fullscreen');
+  const fullNow = () => page.evaluate(() => document.fullscreenElement?.contains(document.querySelector('[data-testid="app-player-controls"]')) ?? false);
+  await expect(full).toHaveAccessibleName('Full screen');
+  await full.click();
+  await expect(full).toHaveAccessibleName('Leave full screen');
+  expect(await fullNow()).toBe(true);
+  await expect(page.getByTestId('app-player-toggle')).toBeVisible();
+  await full.click();
+  await expect(full).toHaveAccessibleName('Full screen');
+  expect(await fullNow()).toBe(false);
 
   // Download saves ID.cast, asciicast v2.
   const saved = page.waitForEvent('download');
@@ -115,6 +137,7 @@ test('a search or a target longer than the server takes is refused at its field,
   const reason = 'Too long to search: at most 128 bytes (fewer characters in some scripts). Shorten it.';
   const q = page.getByTestId('app-recordings-q');
   const target = page.getByTestId('app-recordings-target');
+  await page.getByTestId('app-recordings-more').click();
   // 129 bytes in the search, 43 characters of three bytes each as the target: each said at its
   // field as it is typed, and Find leaves the URL and asks nothing, the focus on the first too long.
   await q.fill('a'.repeat(129));
@@ -128,8 +151,12 @@ test('a search or a target longer than the server takes is refused at its field,
   await expect(page).toHaveURL(appUrl('recordings?kind=terminal'));
   await q.fill('a'.repeat(128));
   await expect(page.getByTestId('app-recordings-q-error')).toHaveCount(0);
+  // (The target folded away: Find opens More filters for it.)
+  await page.getByTestId('app-recordings-more').click();
+  await expect(target).toBeHidden();
   await page.getByTestId('app-recordings-find').click();
   await expect(target).toBeFocused();
+  await expect(page.getByTestId('app-recordings-target-error')).toHaveText(reason);
   await expect(page).toHaveURL(appUrl('recordings?kind=terminal'));
   expect(listed).toBe(0);
   // Within it: asked, and answered.
@@ -168,15 +195,18 @@ test("an agent's desktop recording plays back, and its calls beside it seek to e
   await expect(page.getByTestId('app-player-state')).toHaveText('Ready', { timeout: 15_000 });
   const calls = page.getByTestId('app-recording-call');
   await expect(calls).toHaveCount(4);
-  await expect(page.getByTestId('app-recording-calls')).toHaveAttribute('aria-label', 'Calls and marks');
+  await expect(page.getByTestId('app-recording-calls')).toHaveAttribute('aria-label', 'Actions and marks');
+  // With no run's steps beside them, they are open.
+  await expect(page.getByTestId('app-recording-calls-summary')).toHaveText('Actions and marks (4)');
+  await expect(calls.first()).toBeVisible();
   const texts = await calls.allTextContents();
   // The dev agent calls REST, whose replies were 201 for the open and 204 for the close (an MCP
   // host's calls are each 200).
   expect(texts.map((t) => t.replace(/^\d+:\d\d · /, ''))).toEqual([
-    '#1 session_open · 201',
-    '#2 observe · 200',
-    '#3 act · 200',
-    '#4 session_close · 204',
+    'Opened the session #1 session_open · 201',
+    'Looked at the screen #2 observe · 200',
+    'Used the mouse or keyboard #3 act · 200',
+    'Closed the session #4 session_close · 204',
   ]);
   // The focus on #3 act's button, and Enter: Paused at that call's time, the row current.
   const act = calls.nth(2);
@@ -218,8 +248,8 @@ async function recordDesktop(page: Page, target: string): Promise<string> {
 }
 
 /** The player's desktop: its box, its shown canvas, the recorded surface's size, whether the box
- * scrolls, and the recorded pointer's left edge in the box and its scale (its CSS width over its
- * own, in desktop pixels). */
+ * scrolls, and the recorded pointer's left edge from the shown canvas's (which stands in the
+ * box's middle when it is smaller) and its scale (its CSS width over its own, in desktop pixels). */
 interface PlayerShown {
   box: { left: number; top: number; width: number; height: number };
   canvas: { left: number; top: number; width: number; height: number };
@@ -245,7 +275,7 @@ function playerShown(page: Page): Promise<PlayerShown> {
       canvas: rect(canvas),
       surface: player.records.stats().surface,
       scrolls: box.scrollWidth > box.clientWidth || box.scrollHeight > box.clientHeight,
-      pointerLeft: pointer === null || pointer.hidden ? null : parseFloat(pointer.style.left),
+      pointerLeft: pointer === null || pointer.hidden ? null : parseFloat(pointer.style.left) - canvas.offsetLeft,
       pointerScale: pointer === null || pointer.hidden || pointer.width === 0 ? null : parseFloat(pointer.style.width) / pointer.width,
     };
   });
@@ -297,6 +327,8 @@ test('a desktop recording, VNC or RDP, plays fitted to its player, and at Actual
       const fit = await playerAt(page, 'fit');
       const [w] = fit.surface!;
       expect(fit.canvas.width, target).toBeLessThan(w);
+      // It stands in the middle of its box, as a live desktop does in its pane.
+      expect(Math.abs(fit.canvas.left - fit.box.left - (fit.box.width - fit.canvas.width) / 2), target).toBeLessThanOrEqual(1);
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
       const bar = (await page.getByTestId('app-player-controls').boundingBox())!;
       expect(bar.y + bar.height).toBeLessThanOrEqual(800);
@@ -344,7 +376,7 @@ test('a tampered recording shows that it fails verification, and plays nothing @
     const verification = page.getByTestId('app-recording-verification');
     await expect(verification).toHaveAttribute('data-ok', 'false');
     await expect(verification).toHaveAttribute('role', 'alert');
-    await expect(verification).toHaveText(/^This recording fails verification: segment 0: .*\. It can’t be played\.$/);
+    await expect(verification).toHaveText(/^This recording failed its integrity check \(segment 0: .*\) and can’t be played\. Tell an admin\.$/);
     await expect(page.getByTestId('app-player')).toHaveCount(0);
   } finally {
     writeFileSync(file, original);
@@ -376,11 +408,11 @@ test('a recording whose node is away says which node has it, and plays without a
   });
   await page.goto(appUrl(`recordings/${id}`));
   const error = page.getByTestId('app-error');
-  await expect(error).toContainText('This recording is on node n1, which is away. It plays here once n1 is back.');
+  await expect(error).toContainText('The server that holds this recording (n1) can’t be reached. It plays once that server is back.');
   await expect(page.getByTestId('app-recording-verification')).toHaveCount(0);
   // Asked again on its own, the message kept while it waits.
   await expect.poll(() => asked, { timeout: 15_000 }).toBeGreaterThan(1);
-  await expect(error).toContainText('which is away');
+  await expect(error).toContainText('can’t be reached');
   // The node is back: the page plays it, no Retry clicked.
   away = false;
   await expect(page.getByTestId('app-recording-verification')).toHaveAttribute('data-ok', 'true', { timeout: 15_000 });
@@ -418,11 +450,11 @@ test("a removed node's recording says its node was removed, in the list and on i
     });
   });
   await page.goto(appUrl('recordings'));
-  await expect(page.locator('tr', { has: page.getByTestId(`salsa-recording-${id}`) }).locator('[part="state"]')).toHaveText('Node removed');
+  await expect(page.locator('tr', { has: page.getByTestId(`salsa-recording-${id}`) }).locator('[part="state"]')).toHaveText('Server removed');
   await page.getByTestId(`salsa-recording-${id}`).click();
   await expect(page).toHaveURL(appUrl(`recordings/${id}`));
   await expect(page.getByTestId('app-recording-removed')).toHaveText(
-    'This recording was on node node-3-081d, which was removed, and its file went with that node. It can’t be played.',
+    'This recording can’t be played: the server that held it (node-3-081d) was removed, and its file with it.',
   );
   await expect(page.getByTestId('app-error')).toHaveCount(0);
   await expect(page.getByTestId('app-recording-verification')).toHaveCount(0);
@@ -462,7 +494,7 @@ test("a person reads only their own recordings, and an admin and an auditor read
   await expect(alice.getByTestId(`salsa-recording-${b}`)).toHaveCount(0);
   for (const who of await alice.getByTestId('salsa-recordings-who').allTextContents()) expect(who).toBe('alice@example.test');
   await alice.goto(appUrl(`recordings/${b}`, loginUrl()));
-  await expect(alice.getByTestId('app-recording-missing')).toHaveText('This recording doesn’t exist, or you may not read it.');
+  await expect(alice.getByTestId('app-recording-missing')).toHaveText('This recording doesn’t exist, or you can’t see it.');
   await expect(alice.getByTestId('app-player')).toHaveCount(0);
 
   // quinn (an auditor) and frank (an admin): both, and every recording's scope.
@@ -544,6 +576,7 @@ test('every request the recordings walk makes is an operation of api/openapi.jso
   // Recordings, a filter, Show more.
   await page.goto(appUrl());
   await page.getByTestId('app-nav-recordings').click();
+  await page.getByTestId('app-recordings-more').click();
   await page.getByTestId('app-recordings-target').fill('dev-ssh');
   await page.getByTestId('app-recordings-find').click();
   await expect(page).toHaveURL(appUrl('recordings?target=dev-ssh'));

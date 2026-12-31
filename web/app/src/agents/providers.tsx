@@ -10,14 +10,15 @@
 // it came, or why not. The dialog's fields are a form: Enter in one saves, as its
 // button does. Set up a provider is the page header's, which asks this
 // view for the dialog. The table wraps what was typed, so that a row's buttons are on the page at a
-// laptop's width; a provider with no role says "None yet" in a pill, and a line under the table
-// says what to do; its key's state is a pill. A row's Change is its button, and its menu has
+// laptop's width; a provider with no role says "No one yet" in a pill under Who can use it, and a
+// line under the table says what to do (but not in `--dev`, whose one user may use every provider:
+// "You (dev mode)"); its key's state is a pill. A row's Change is its button, and its menu has
 // Change, Test and Remove, as Connections' rows have Duplicate and their menu; where the table is narrow
 // (a tablet's width), the button goes (`ds-table-spare`), and the menu is the row's. Under the
 // table, Speech to text (speech.tsx): the provider that transcribes what people say aloud.
 
 import type { AdminProvider } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useState } from 'preact/hooks';
 
 import { useAsked } from '../admin/ask.ts';
 import { FormDialog, useForm } from '../admin/form.tsx';
@@ -30,6 +31,7 @@ import { bot, plus } from '../ds/icons.ts';
 import { StatusPill } from '../ds/pill.tsx';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { href } from '../routes.ts';
 import { Unread } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { AgentsNav } from './nav.tsx';
@@ -64,8 +66,13 @@ export function ProvidersView() {
     read: () => api.adminProviderList().then((list) => ({ providers: list.items })),
     missed: (how, name) => t(how === 'gone' ? 'providers.gone' : 'providers.stale', { name }),
   });
+  // `--dev`'s one user, who may use every provider: a provider's roles limit no one there.
+  const { user } = useContext(User);
+  const dev = user.state === 'ready' && user.me.kind === 'dev';
   // The last test: its provider, and what came of it (null while it is asked).
   const [tested, setTested] = useState<{ readonly name: string; readonly said: { readonly ok: boolean; readonly message: string } | null } | null>(null);
+  // The provider this visit added: once it answers, a line leads back to giving an agent a task.
+  const [added, setAdded] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AdminProvider | null>(null);
   // The dialog: a new provider (null), or one to change.
   const [editing, setEditing] = useState<{ readonly provider: AdminProvider | null } | null>(null);
@@ -93,12 +100,21 @@ export function ProvidersView() {
   return (
     <>
       <AgentsNav current="providers" />
-      <p role="status" data-testid="app-providers-status" class="admin-status">
-        {status}
-      </p>
-      <p role="status" data-testid="app-providers-tested" class={tested?.said?.ok === false ? 'state-error' : 'admin-status'}>
-        {tested !== null && (tested.said === null ? t('providers.testing', { name: tested.name }) : tested.said.ok ? t('providers.answers', { name: tested.name }) : tested.said.message)}
-      </p>
+      <div class="agents-buttons">
+        <p role="status" data-testid="app-providers-status" class="admin-status">
+          {status}
+        </p>
+        <p role="status" data-testid="app-providers-tested" class={tested?.said?.ok === false ? 'state-error' : 'admin-status'}>
+          {tested !== null && (tested.said === null ? t('providers.testing', { name: tested.name }) : tested.said.ok ? t('providers.answers', { name: tested.name }) : tested.said.message)}
+        </p>
+        {added !== null && tested?.name === added && tested.said?.ok === true && (
+          <p data-testid="app-providers-next">
+            <a href={href({ view: 'home', q: '' })} data-testid="app-providers-next-task">
+              {t('providers.next.task')}
+            </a>
+          </p>
+        )}
+      </div>
       <Unread read={lists} onRetry={load} />
       {ready?.providers.length === 0 && (
         <EmptyState
@@ -118,7 +134,8 @@ export function ProvidersView() {
           id="app-providers-table"
           wraps
           caption={t('providers.caption')}
-          columns={[t('providers.name'), t('providers.model'), t('providers.base-url'), t('providers.roles'), t('providers.budget'), t('providers.key')]}
+          captionHidden
+          columns={[t('providers.name'), t('providers.model'), t('providers.base-url'), t('providers.who'), t('providers.budget'), t('providers.key')]}
           actions={t('providers.actions')}
           rows={ready.providers.map((p) => ({
             key: p.name,
@@ -137,17 +154,19 @@ export function ProvidersView() {
               <code key="url" data-testid={`app-providers-url-${part(p.name)}`}>
                 {p.settings.base_url}
               </code>,
-              // No role: no one may use it, which its pill says (and the line under the table).
-              p.settings.roles.length === 0 ? (
+              // Who can use it: the people of its roles. With no role, no one, which its pill says (and
+              // the line under the table); but `--dev`'s one user may use every provider, roles or none.
+              p.settings.roles.length === 0 && !dev ? (
                 <StatusPill key="roles" tone="warning" testId={`app-providers-roles-${part(p.name)}`}>
                   {t('providers.roles.none')}
                 </StatusPill>
               ) : (
                 <span key="roles" data-testid={`app-providers-roles-${part(p.name)}`}>
-                  {p.settings.roles.join(', ')}
+                  {p.settings.roles.length === 0 ? t('providers.roles.dev') : p.settings.roles.join(', ')}
                 </span>
               ),
-              t('providers.budget.tokens', { count: p.settings.run_tokens }),
+              // At least 1,000: never one.
+              t('providers.budget.tokens', { tokens: p.settings.run_tokens.toLocaleString('en') }),
               // Its key's state as a pill, and when it was set beside it.
               <span key="key" class="agents-state" data-testid={`app-providers-key-${part(p.name)}`}>
                 {p.key.set && p.key.updated_at !== null ? (
@@ -175,12 +194,12 @@ export function ProvidersView() {
           }))}
         />
       )}
-      {ready?.providers.some((p) => p.settings.roles.length === 0) === true && (
+      {!dev && ready?.providers.some((p) => p.settings.roles.length === 0) === true && (
         <p class="view-text" data-testid="app-providers-roles-hint">
           {t('providers.roles.hint')}
         </p>
       )}
-      {ready !== null && <SpeechSetting providers={ready.providers} />}
+      {ready !== null && ready.providers.length > 0 && <SpeechSetting providers={ready.providers} />}
       <ConfirmDialog
         id="app-providers-remove"
         item={removing}
@@ -208,6 +227,7 @@ export function ProvidersView() {
         onClose={() => setEditing(null)}
         onSaved={(p, created) => {
           setEditing(null);
+          setAdded((was) => (created || was === p.name ? p.name : null));
           test(p.name);
           done(t(created ? 'providers.added' : 'providers.changed', { name: p.name }), 'change', part(p.name));
         }}
@@ -227,7 +247,12 @@ const MAX_CA = 65_536;
 /** The most bytes of a model's name (`providers::MAX_MODEL`). */
 const MAX_MODEL = 128;
 
-/** Set up a provider, its key's field focused, or change one, its model's. */
+/** More options' fields: what a new provider starts with as its API's, and what few change. */
+const FOLDED = ['name', 'model', 'url', 'roles', 'budget', 'ca'] as const;
+
+/** Add a provider, its key's field focused, or change one, its model's. A new provider shows its
+ *  API and key; a change, its model too. The rest is under More options, which opens by itself
+ *  when one of its fields is refused. */
 function EditDialog({ editing, onClose, onSaved, onFailed }: {
   readonly editing: { readonly provider: AdminProvider | null } | null;
   readonly onClose: () => void;
@@ -255,6 +280,14 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
     true,
   );
   const { values } = form;
+  // More options: closed as a new provider's dialog opens and open as a change's does, and opened
+  // whenever one of its fields is refused.
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => setMore(current !== null), [editing]);
+  useLayoutEffect(() => {
+    if (FOLDED.some((name) => (current === null || name !== 'model') && form.at(name) !== undefined)) setMore(true);
+  }, [form.seq]);
+  const open = more;
 
   const changeKind = (kind: string) => {
     const was = KINDS.find((k) => k.kind === values.kind);
@@ -319,25 +352,34 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
       buttons="app-providers"
       open={editing !== null}
       title={current === null ? t('providers.new.title') : t('providers.change.title', { name: current.name })}
-      message={<p>{t('providers.new.text')}</p>}
+      message={current === null ? <p>{t('providers.new.text')}</p> : undefined}
       onClose={onClose}
       onSubmit={save}
       submit={current === null ? t('providers.new.create') : t('providers.change.save')}
       send="save"
     >
-      {form.select('kind', t('providers.kind'), KINDS.map((k) => ({ value: k.kind, label: kindLabel(k.kind) })), { description: t('providers.new.kind.help'), onChange: changeKind })}
+      {form.select('kind', t('providers.kind'), KINDS.map((k) => ({ value: k.kind, label: kindLabel(k.kind) })), {
+        description: current === null && !open ? t('providers.new.kind.model', { model: values.model }) : t('providers.new.kind.help'),
+        onChange: changeKind,
+      })}
       {form.field('key', t('providers.key'), {
         description: current === null ? t('providers.new.key.help') : t('providers.change.key.help'),
         type: 'password',
         required: current === null,
         first: current === null,
       })}
-      {current === null && form.field('name', t('providers.name'), { description: t('providers.new.name.help'), required: true })}
-      {form.field('model', t('providers.model'), { description: t('providers.new.model.help'), required: true, first: current !== null })}
-      {form.field('url', t('providers.base-url'), { description: t('providers.new.url.help'), required: true })}
-      {form.field('roles', t('providers.roles'), { description: t('providers.new.roles.help') })}
-      {form.field('budget', t('providers.budget'), { description: t('providers.new.budget.help'), type: 'number', required: true })}
-      {form.field('ca', t('providers.ca'), { description: t('providers.new.ca.help'), rows: 4 })}
+      {current !== null && form.field('model', t('providers.model'), { description: t('providers.new.model.help'), required: true, first: true })}
+      <details class="providers-more" data-testid="app-providers-edit-more" open={open} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary data-testid="app-providers-edit-more-summary">{t('providers.new.more')}</summary>
+        <div class="ds-form">
+          {current === null && form.field('name', t('providers.name'), { description: t('providers.new.name.help'), required: true })}
+          {current === null && form.field('model', t('providers.model'), { description: t('providers.new.model.help'), required: true })}
+          {form.field('url', t('providers.base-url'), { description: t('providers.new.url.help'), required: true })}
+          {form.field('roles', t('providers.roles'), { description: t('providers.new.roles.help') })}
+          {form.field('budget', t('providers.budget'), { description: t('providers.new.budget.help'), type: 'number', required: true })}
+          {form.field('ca', t('providers.ca'), { description: t('providers.new.ca.help'), rows: 4 })}
+        </div>
+      </details>
     </FormDialog>
   );
 }

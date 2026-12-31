@@ -38,7 +38,7 @@ async function addPasskey(page: Page): Promise<string> {
     };
   });
   await page.getByTestId('app-passkey-add').click();
-  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Passkey added');
+  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Added a passkey.');
   const id = await page.evaluate(() => (window as unknown as { __added: Promise<string> }).__added);
   await expect(page.getByTestId(`app-passkey-${id}`)).toHaveCount(1);
   return id;
@@ -90,7 +90,7 @@ test('registers a passkey and signs in with it alone', async ({ page }) => {
   page.on('request', (r) => {
     if (new URL(r.url()).origin !== login) elsewhere.push(r.url());
   });
-  await expect(page.getByTestId('app-sign-in-passkey')).toHaveText('Sign in with a passkey');
+  await expect(page.getByTestId('app-sign-in-passkey')).toHaveText('Use a passkey');
   await page.getByTestId('app-sign-in-passkey').click();
   await expect(page.getByTestId('app-user-menu')).toHaveText('alice@example.test');
   expect(elsewhere).toEqual([]);
@@ -118,7 +118,7 @@ test("lists passkeys and removes one, which then can't sign in", async ({ page }
 
   await page.getByTestId(`app-passkey-remove-${id}`).click();
   await page.getByTestId('app-passkey-remove-confirm').click();
-  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Passkey removed');
+  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Removed the passkey.');
   await expect(item).toHaveCount(0);
 
   await signOut(page);

@@ -91,6 +91,30 @@ test('from home, Ctrl+K and a few letters of a target’s name open its session,
   await expect(page).toHaveURL(appUrl(`targets/${host.target}`));
   await sessionOpen(page);
 
+  // From home again, with nothing typed: the target just opened is first, then the actions, then
+  // the pages; Enter opens the target again.
+  await page.goto(appUrl());
+  await headingFocused(page);
+  await search(page, '');
+  await expect(option(page, host.target, 'Terminal')).toHaveAttribute('aria-selected', 'true');
+  // Each kind under its name, a group of the list; typing puts the results in one ranked list.
+  await expect(page.getByTestId('app-palette-group')).toHaveText(['Recent', 'Actions', 'Pages']);
+  await expect(page.getByRole('group', { name: 'Recent' }).getByRole('option').first()).toHaveAccessibleName(`${host.target} Terminal`);
+  await expect(page.getByRole('group', { name: 'Actions' }).getByRole('option').first()).toHaveAccessibleName('New task Action');
+  await page.keyboard.type('new');
+  await expect(option(page, 'New task', 'Action')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('app-palette-group')).toHaveCount(0);
+  for (let k = 0; k < 3; k += 1) await page.keyboard.press('Backspace');
+  await expect(page.getByTestId('app-palette-group')).toHaveCount(3);
+  const kinds = await page.getByRole('option').locator('.palette-kind').allTextContents();
+  const lastOf = (kind: string) => kinds.lastIndexOf(kind);
+  expect(kinds.indexOf('Action'), 'the actions after the recent targets').toBeGreaterThan(Math.max(lastOf('Terminal'), lastOf('Desktop')));
+  expect(kinds.indexOf('Page'), 'the pages after the actions').toBeGreaterThan(lastOf('Action'));
+  expect(kinds.filter((kind) => kind === 'Terminal' || kind === 'Desktop').length).toBeLessThanOrEqual(5);
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toBeHidden();
+  await expect(page).toHaveURL(appUrl(`targets/${host.target}`));
+
   // From home again, a word of the run's task: the run, which has ended, opens beside its recording.
   await expect
     .poll(async () => ((await (await page.request.get(`${salsaUrl()}/api/v1/runs`)).json()) as { items: { id: string; state: string }[] }).items.find((r) => r.id === run)?.state, { timeout: 30_000 })
@@ -143,7 +167,7 @@ test('as an admin, "providers" and Enter open LLM providers, one of the Agents p
   try {
     await headingFocused(frank);
     await search(frank, 'providers');
-    await expect(option(frank, 'LLM providers', 'Page')).toHaveAttribute('aria-selected', 'true');
+    await expect(option(frank, 'Model providers', 'Page')).toHaveAttribute('aria-selected', 'true');
     await frank.keyboard.press('Enter');
     await expect(frank).toHaveURL(appUrl('admin/providers', loginUrl()));
     await headingFocused(frank);
@@ -319,6 +343,16 @@ test('a long search with no space in it wraps, and nothing scrolls sideways @app
     expect(sizes.scroll, `${width} px: the dialog scrolls sideways`).toBeLessThanOrEqual(sizes.client);
     expect(sizes.field, `${width} px: the field past the dialog's edge`).toBeLessThanOrEqual(sizes.right);
     expect(sizes.status, `${width} px: the status past the dialog's edge`).toBeLessThanOrEqual(sizes.right);
+    // The foot names the keys beside the status, inside the dialog; a phone's width has none.
+    const keys = page.getByTestId('app-palette-keys');
+    if (width >= 640) {
+      await expect(keys.locator('span')).toHaveText(['↑↓ Move', 'Enter Open', 'Esc Close']);
+      await expect(keys).toHaveAttribute('aria-hidden', 'true');
+      const box = await keys.boundingBox();
+      expect(box!.x + box!.width, `${width} px: the keys past the dialog's edge`).toBeLessThanOrEqual(sizes.right);
+    } else {
+      await expect(keys).toBeHidden();
+    }
     expect(sizes.page, `${width} px: the page scrolls sideways`).toBeLessThanOrEqual(0);
     await page.keyboard.press('Escape');
     await expect(palette(page)).toBeHidden();

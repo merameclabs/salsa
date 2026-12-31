@@ -248,8 +248,14 @@ Each change of the search asks the source again, and an older answer that comes 
 search, a `refresh()`), so a list never mixes the pages of two reads. A live region says how many show. Events:
 `salsa-open` (`{target}`, cancelable: `preventDefault()` keeps a link from being followed),
 `salsa-search` (`{q}`, at each change the person makes) and, with `tasks`, `salsa-task` (`{target}`:
-the host gives the target to its own task box, as Salsa's home does). Each target shows its kind's
-icon (a terminal for `ssh`, a screen for a desktop) beside its name, its kind and, when it has one, its host, in muted text (`part="target-host"`). Focusing the element focuses its search.
+the host gives the target to its own task box, as Salsa's home does). Each target is a card
+(`part="item"`): its kind's icon (a terminal for `ssh`, a screen for a desktop) beside its name,
+with its kind and, when it has one, its host on one line of muted text under it
+(`part="target-kind"`, `part="target-host"`), and the word Open (`part="open"`, `messages.open`).
+Open is the card's link or button drawn as its action, not a control of its own: a press anywhere
+on the card opens the target, and a screen reader hears one link, named by the target. Give a task
+stands beside it (`part="task"`). The search's label is its placeholder; the label itself is for
+a screen reader. Focusing the element focuses its search.
 A target still listed when a read answers keeps its element, updated in place when what it shows
 changed, so a read again (a `refresh()` on a timer, say) keeps the focus where it is. When the
 focused target is no longer listed, the focus goes to the target in its place (or the last), else to

@@ -25,9 +25,9 @@ test('a person adds a passkey in Preferences, signs in with it, and removes it @
   await expect(page.getByTestId('app-passkeys-list').or(page.getByTestId('app-passkeys-empty'))).toBeVisible();
   const before = (await page.getByTestId('app-passkeys-list').count()) === 0 ? [] : await listed(page);
 
-  // Add: "Passkey added", and the list has it, never used.
+  // Add: "Added a passkey.", and the list has it, never used.
   await page.getByTestId('app-passkey-add').click();
-  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Passkey added');
+  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Added a passkey.');
   await expect.poll(async () => (await listed(page)).filter((id) => !before.includes(id)).length).toBe(1);
   const id = (await listed(page)).find((one) => !before.includes(one))!;
   expect(id).toMatch(/^pk-[0-9a-f]{24}$/);
@@ -50,7 +50,7 @@ test('a person adds a passkey in Preferences, signs in with it, and removes it @
   await expect(page.getByTestId('app-passkey-remove-cancel')).toBeFocused();
   await page.getByTestId('app-passkey-remove-confirm').click();
   await expect(page.getByTestId('app-passkey-remove-dialog')).toBeHidden();
-  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Passkey removed');
+  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Removed the passkey.');
   await expect(page.getByTestId(`app-passkey-${id}`)).toHaveCount(0);
 
   // Signed out, the removed passkey no longer signs in: the alert says so.

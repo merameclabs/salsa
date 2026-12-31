@@ -1,15 +1,18 @@
 // The inbox and one confirmation, a chunk of their own.
 //
-// - **The inbox** (`/app/inbox`, the banner's Inbox): the person's pending confirmations, newest
-//   first, from the app's one poller (waiting.ts), each a card with Confirm and Decline in place;
-//   then, while any agent run waits for the person's reply, or for a change (its model's
-//   `wait_for`), those runs, each the row Runs has (runs/row.tsx); then their agents' open sessions (`agent_session_list`, read every 5 s while the page is
-//   visible), each with its agent, target, kind, who is in control and the agent's request for a
-//   person (Salsa's sentence, then the agent's words as text), and Watch: the workspace's join of
-//   a desktop, or of each tty job of a terminal, which watches (Take over, Hand back and Pause are
-//   the watching tab's). A session with nothing to watch (an agent's SSH session with no tty job)
-//   has Pause and Hand back in its row instead (`agent_session_lease`), so that a person can hand
-//   back a session the agent's live view in an MCP Apps host paused.
+// - **The inbox** (`/app/inbox`, the banner's Inbox): a card for each thing its badge counts, from
+//   the app's one poller (waiting.ts). First the person's pending confirmations, with Confirm and
+//   Decline in place, and their agents' pending requests for a person (a sign-in, a code, a
+//   CAPTCHA: request.tsx), with the way to the session, in one list, the one that ends soonest
+//   first (`askedOf`); then, while any agent run waits for the person's reply, or for a change (its
+//   model's `wait_for`), those runs, each the row Runs has (runs/row.tsx); then their agents' open
+//   sessions (`agent_session_list`, read every 5 s while the page is visible), each with its
+//   agent, target, kind, its run's state in the words Runs has (else who is in control), how long
+//   it has been open, and Watch: the workspace's join of a desktop, or of each tty job of a
+//   terminal, which watches (Take over, Hand back and Pause are the watching tab's). A session
+//   with nothing to watch (an agent's SSH session with no tty job) has Pause and Hand back in its
+//   row instead (`agent_session_lease`), so that a person can hand back a session the agent's live
+//   view in an MCP Apps host paused. On a phone the table's rows are blocks (`stacks`).
 // - **One confirmation** (`/app/confirmations/ID`, the link a held MCP call gives the person):
 //   read at once and every 2 s while it is pending, so a decision made elsewhere shows; Confirm and
 //   Decline while it is pending, and its state in words once it isn't; for a run's, the run's task
@@ -19,17 +22,19 @@
 //
 // A decision answered 412 was made elsewhere first; the item is read again. Focus: when the card or
 // row that has it goes (decided here or elsewhere, expired, ended), the focus goes to the next
-// card's Confirm or the next row's Watch, else the list's heading; a row's Pause, once it has
+// confirmation's Confirm or the next row's Watch, else the list's heading; a row's Pause, once it has
 // paused, gives the focus to the Hand back in its place, and back; on a confirmation's own page,
 // when its buttons go, to its state (ds/focus-kept.ts).
 
 import type { AgentSession, Approval, Run } from '@salsa/api';
+import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 import { allPages, api, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
 import { inbox } from '../ds/icons.ts';
+import { StatusPill } from '../ds/pill.tsx';
 import { useFocusKept } from '../ds/focus-kept.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
@@ -42,12 +47,14 @@ import { when } from '../when.ts';
 import { ConfirmationCard } from './card.tsx';
 import { decideListed, useAnswers, useWaiting } from './decide.ts';
 import { RememberField } from './remember.tsx';
-import { decidable, decidedText, kindText, leaseText, rememberable, requestText, rowLease, statusKey, suspendedText, watches } from './model.ts';
-import { lists, sessionOf } from '../runs/model.ts';
+import { askedOf, decidable, decidedText, kindText, leaseText, rememberable, requestText, rowLease, statusKey, suspendedText, watches } from './model.ts';
+import { RequestCard } from './request.tsx';
+import { lists, replies, sessionOf } from '../runs/model.ts';
+import { pillOf, spanText } from '../runs/glance.ts';
 import { RunRow } from '../runs/row.tsx';
 import { hrefOfRun } from '../runs/sessions.ts';
 import { useNow } from '../runs/words.tsx';
-import { agentOf, decided, refresh, sessionSays } from './waiting.ts';
+import { agentOf, decided, refresh, runOf, sessionSays } from './waiting.ts';
 
 /** How often the agents' sessions are read while the inbox is visible: the old page's 5 s. */
 export const SESSIONS_POLL_MS = 5000;
@@ -71,6 +78,22 @@ export function InboxView() {
   );
 }
 
+/** A section's heading, and beside it on its line what was just done there (a live region): said
+ * where the eye is, it moves nothing under the pointer, so that the next card's Confirm is where
+ * the last one's was. */
+function Head({ id, status, statusId, children }: { readonly id: string; readonly status: string; readonly statusId: string; readonly children: ComponentChildren }) {
+  return (
+    <div class="confirm-meta inbox-head">
+      <h2 id={id} tabIndex={-1}>
+        {children}
+      </h2>
+      <p role="status" data-testid={statusId}>
+        {status}
+      </p>
+    </div>
+  );
+}
+
 /** The runs whose agent is in `state`, from the app's one poller, each the row Runs has: those that
  * wait for the person's reply, with a field for it, and those that wait for a change. Shown while
  * there is one, or something to say of the last. */
@@ -90,12 +113,9 @@ function Waiters({ state, name }: { readonly state: Run['state']; readonly name:
   if (rows.length === 0 && status === '') return null;
   return (
     <section class="inbox-section" data-testid={`app-inbox-${name}`} aria-labelledby={heading} ref={section}>
-      <h2 id={heading} tabIndex={-1}>
+      <Head id={heading} status={status} statusId={`app-inbox-${name}-status`}>
         {t(name === 'replies' ? 'inbox.replies.title' : 'inbox.sleeping.title')}
-      </h2>
-      <p role="status" class="admin-status" data-testid={`app-inbox-${name}-status`}>
-        {status}
-      </p>
+      </Head>
       {rows.length > 0 && (
         <ul class="run-list">
           {rows.map((row) => (
@@ -125,39 +145,55 @@ function heldFor(a: Approval, runs: readonly Run[], sessions: readonly AgentSess
 
 function Confirmations() {
   const list = useWaiting();
+  const now = useNow();
   const [status, setStatus] = useState('');
   const [busy, answer] = useAnswers(setStatus);
   const section = useRef<HTMLElement>(null);
 
-  // A card that goes with the focus (decided here or elsewhere, expired): the next card's Confirm
-  // (the one now at its place), else the heading.
+  // A confirmation that goes with the focus (decided here or elsewhere, expired): the next
+  // confirmation's Confirm (the one now at its place among them), else the heading. Never a
+  // request's Watch between them: a second Enter would leave the page.
   useFocusKept(
     { root: () => section.current, item: '[data-testid="app-confirm"]', control: '[data-testid="app-confirm-yes"]', fallback: 'app-inbox-confirms-heading' },
     [list],
   );
 
-  const onDecide = (a: Approval, decision: 'confirm' | 'decline') => answer(a.id, (said) => decideListed(a, decision, said));
+  const runs = list.state === 'ready' ? list.runs : [];
+  const cards = list.state === 'ready' ? askedOf(list.items, list.sessions) : [];
+  const onDecide = (a: Approval, decision: 'confirm' | 'decline') =>
+    answer(a.id, (said) => decideListed(a, decision, said, list.state === 'ready' ? heldFor(a, list.runs, list.sessions).task : null));
+  /** Hands a session with nothing to watch back to its agent, which ends its request. */
+  const onHandBack = (s: AgentSession) =>
+    answer(s.handle, (said) => {
+      api.agentSessionLease(s.handle, { op: 'hand_back' }).then(
+        () => {
+          said(sessionSays('handed-back', s, runs));
+          refresh();
+        },
+        (e: unknown) => {
+          said(notFound(e) ? t('inbox.sessions.gone') : messageOf(e));
+          refresh();
+        },
+      );
+    });
 
   return (
     <section class="inbox-section" data-testid="app-inbox-confirms" aria-labelledby="app-inbox-confirms-heading" ref={section}>
-      <h2 id="app-inbox-confirms-heading" tabIndex={-1}>
+      <Head id="app-inbox-confirms-heading" status={status} statusId="app-inbox-status">
         {t('inbox.confirms.title')}
-      </h2>
-      <p role="status" class="admin-status" data-testid="app-inbox-status">
-        {status}
-      </p>
+      </Head>
       {list.state === 'loading' && <Loading />}
       {list.state === 'error' && (
         <p class="view-text" data-testid="app-inbox-confirms-failed">
           {t('inbox.confirms.failed')}
         </p>
       )}
-      {list.state === 'ready' && list.items.length === 0 && (
+      {/* Nothing waits: no card here, and no reply under it. */}
+      {list.state === 'ready' && cards.length === 0 && replies(list.runs).length === 0 && (
         <EmptyState
           icon={inbox}
           testId="app-inbox-confirms-empty"
           text={t('inbox.confirms.empty')}
-          hint={t('inbox.confirms.empty.hint')}
           action={
             <p class="ds-empty-links">
               <a href={href({ view: 'runs' })} data-testid="app-inbox-empty-runs">
@@ -170,9 +206,18 @@ function Confirmations() {
           }
         />
       )}
-      {list.state === 'ready' && list.items.length > 0 && (
+      {list.state === 'ready' && cards.length > 0 && (
         <ul class="confirm-list" data-testid="app-inbox-confirm-list">
-          {list.items.map((a) => {
+          {cards.map((card) => {
+            if (card.kind === 'request') {
+              const s = card.session;
+              return (
+                <li key={s.handle}>
+                  <RequestCard session={s} run={runOf(s, list.runs)} busy={busy === s.handle} now={now} onHandBack={onHandBack} />
+                </li>
+              );
+            }
+            const a = card.approval;
             const { task, see, since } = heldFor(a, list.runs, list.sessions);
             return (
               <li key={a.id}>
@@ -201,14 +246,22 @@ function AgentSessions() {
   const [status, setStatus] = useState('');
   // The person's runs, from what waits: a run's session is named by its task (`agentOf`).
   const read = useWaiting();
+  const now = useNow();
   const runs = read.state === 'ready' ? read.runs : [];
   const agent = (s: AgentSession) => agentOf(s, runs);
   const says = (what: Parameters<typeof sessionSays>[0], s: AgentSession) => sessionSays(what, s, runs);
+  // A run's session says the run's state, in the words and the pill its row in Runs has.
+  const rows = read.state === 'ready' ? lists(read.runs, read.sessions) : null;
+  const pill = (s: AgentSession) => {
+    const run = runOf(s, runs);
+    const row = run === null || rows === null ? undefined : [...rows.needs, ...rows.running].find((r) => r.run.id === run.id);
+    return row === undefined ? null : pillOf(row);
+  };
   // A row that goes with the focus (its session ended): the next row's Watch, or its Pause or Hand
   // back when it has nothing to watch, else the heading; a Pause or Hand back pressed gives it to the
   // other one, in its place.
   useFocusKept(
-    { root: () => section.current, item: 'tbody > tr', control: ':is(button, .inbox-session-watch)', fallback: 'app-inbox-sessions-heading' },
+    { root: () => section.current, item: 'tbody > tr', control: ':is(button, [data-testid="app-inbox-session-watch"])', fallback: 'app-inbox-sessions-heading' },
     [list],
   );
 
@@ -271,12 +324,9 @@ function AgentSessions() {
 
   return (
     <section class="inbox-section" data-testid="app-inbox-sessions" aria-labelledby="app-inbox-sessions-heading" ref={section}>
-      <h2 id="app-inbox-sessions-heading" tabIndex={-1}>
+      <Head id="app-inbox-sessions-heading" status={status} statusId="app-inbox-sessions-status">
         {t('inbox.sessions.title')}
-      </h2>
-      <p role="status" class="admin-status" data-testid="app-inbox-sessions-status">
-        {status}
-      </p>
+      </Head>
       {list.state === 'loading' && <Loading />}
       {list.state === 'error' && <ErrorState message={list.message} onRetry={load} />}
       {list.state === 'ready' && list.items.length === 0 && (
@@ -290,9 +340,12 @@ function AgentSessions() {
         <Table
           id="app-inbox-sessions-table"
           caption={t('inbox.sessions.caption')}
-          columns={[t('inbox.sessions.since'), t('inbox.sessions.agent'), t('inbox.sessions.target'), t('inbox.sessions.kind'), t('inbox.sessions.control')]}
+          captionHidden
+          stacks
+          columns={[t('inbox.sessions.agent'), t('inbox.sessions.target'), t('inbox.sessions.kind'), t('inbox.sessions.control'), t('inbox.sessions.since')]}
           actions={t('inbox.sessions.actions')}
           rows={list.items.map((s) => {
+            const state = pill(s);
             const request = requestText(s);
             const suspended = suspendedText(s);
             const links = watches(s);
@@ -301,17 +354,22 @@ function AgentSessions() {
               key: s.handle,
               header: (
                 <span data-testid={`app-inbox-session-${s.handle}`}>
-                  <time dateTime={s.created}>{when(s.created)}</time>
+                  <span class="inbox-session-agent" data-testid="app-inbox-session-agent" title={agent(s)}>
+                    {agent(s)}
+                  </span>
                 </span>
               ),
               cells: [
-                <span key="agent" class="inbox-session-agent" data-testid="app-inbox-session-agent" title={agent(s)}>
-                  {agent(s)}
-                </span>,
                 s.target,
                 kindText(s),
                 <span key="control" data-testid="app-inbox-session-control">
-                  {leaseText(s)}
+                  {state === null ? (
+                    leaseText(s)
+                  ) : (
+                    <StatusPill tone={state.tone} testId="app-inbox-session-state">
+                      {t(state.key)}
+                    </StatusPill>
+                  )}
                   {suspended !== null && (
                     <>
                       {' '}
@@ -323,7 +381,7 @@ function AgentSessions() {
                   {request !== null && s.request !== null && (
                     <>
                       {' '}
-                      {/* The request under who is in control, in words that wrap: a reason may be
+                      {/* The request (a card above has it too), in words that wrap: a reason may be
                           500 bytes, and on one line it would push the row's buttons off-screen. */}
                       <span class="inbox-session-request">
                         <strong data-testid="app-inbox-session-request">{request}</strong>{' '}
@@ -336,12 +394,15 @@ function AgentSessions() {
                     </>
                   )}
                 </span>,
+                <time key="since" dateTime={s.created} title={when(s.created)} data-testid="app-inbox-session-since">
+                  {spanText(now - Date.parse(s.created))}
+                </time>,
               ],
               actions: (
                 <>
-                  {links.length === 0 && <span class="inbox-session-no-watch" data-testid="app-inbox-session-no-watch">{t('inbox.sessions.no-watch')}</span>}
                   {lease.pause && (
                     <Button
+                      size="small"
                       busy={busy === s.handle}
                       testId="app-inbox-session-pause"
                       label={says('pause', s)}
@@ -352,6 +413,7 @@ function AgentSessions() {
                   )}
                   {lease.handBack && (
                     <Button
+                      size="small"
                       busy={busy === s.handle}
                       testId="app-inbox-session-hand-back"
                       label={says('hand-back', s)}
@@ -364,7 +426,7 @@ function AgentSessions() {
                     <a
                       key={w.id}
                       href={href({ view: 'join', session: w.id, kind: w.kind })}
-                      class="inbox-session-watch"
+                      class={`inbox-session-watch${w.kind === 'desktop' ? ' ds-button' : ''} small`}
                       data-testid="app-inbox-session-watch"
                       aria-label={w.kind === 'desktop' ? says('watch', s) : undefined}
                     >
@@ -481,7 +543,11 @@ export function ConfirmView({ id }: { readonly id: string }) {
       {shown.state === 'ready' && (
         <>
           <p id="app-confirm-state" class="confirm-state" data-testid="app-confirm-state" data-status={shown.approval.status} tabIndex={-1} ref={stateRef}>
-            {t(decidable(shown.approval) || shown.approval.status !== 'pending' ? statusKey(shown.approval.status) : 'confirm.status.approver')}
+            {shown.approval.status === 'pending' ? (
+              <StatusPill tone="warning">{t(decidable(shown.approval) ? 'confirm.status.pending' : 'confirm.status.approver')}</StatusPill>
+            ) : (
+              t(statusKey(shown.approval.status))
+            )}
           </p>
           <ConfirmationCard approval={shown.approval} busy={busy} onDecide={onDecide} level={2} {...heldNow(shown.approval)} />
           {rememberable(shown.approval, admin) && <RememberField key={shown.approval.id} approval={shown.approval} />}

@@ -102,7 +102,7 @@ test("a confirmation's own page from the keyboard: Decline with Space, the focus
   const held = await holdAct(page, prod.target);
   handles.push(held.handle);
   await page.goto(held.url);
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
   await headingFocused(page);
   await tabTo(page, 'app-confirm-yes');
   await tabTo(page, 'app-confirm-no');
@@ -169,7 +169,7 @@ test('a card or a row that goes while it has the focus passes it on, and so do t
 
   // Its own page: decided elsewhere while its Confirm has the focus, the focus on its state.
   await page.goto(second.url);
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
   await tabTo(page, 'app-confirm-yes');
   await declineElsewhere(page, second.id);
   await expect(page.getByTestId('app-confirm-state')).toHaveText('Declined: the agent was told.', { timeout: 10_000 });

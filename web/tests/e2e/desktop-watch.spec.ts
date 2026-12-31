@@ -141,6 +141,13 @@ test('the opener sees who is watching, and a banner when someone joins', async (
   await expect(toasts(viewer, 'watching')).toHaveCount(0);
   const listed = await hookOf(viewer).watchers();
   expect(listed).toEqual({ count: 2, numbers: [1, 2], names: ['dev', 'dev'], roles: ['controller', 'viewer'], you: 2 });
+  // The viewer is told, in its bar, that it only watches (and, as its tip, who is in control); the opener isn't.
+  await expect(viewer.getByTestId('app-session-view-only')).toHaveText('View only');
+  await expect(viewer.getByTestId('app-session-view-only')).toHaveAttribute('title', 'View only: dev is in control.');
+  await expect(page.getByTestId('app-session-view-only')).toHaveCount(0);
+  // Whoever reads the live sessions (the dev user does) has the way back to them beside it.
+  await viewer.getByTestId('app-session-live').click();
+  await expect(viewer).toHaveURL(/\/app\/live$/);
   await viewer.close();
   await expect(page.getByTestId('app-session-watchers')).toBeHidden({ timeout: 10_000 });
 });

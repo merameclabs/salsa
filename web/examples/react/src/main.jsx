@@ -130,7 +130,11 @@ function Recordings({ log }) {
           return response;
         },
       );
-    const show = () => setStatus(`${p.state} ${Math.round(p.position)}/${p.duration} ms${p.error === null ? '' : ` ${p.error.code}`}`);
+    const show = () => {
+      setStatus(`${p.state} ${Math.round(p.position)}/${p.duration} ms${p.error === null ? '' : ` ${p.error.code}`}`);
+      // The page's style sheet draws the box small and light until a recording is in it.
+      p.toggleAttribute('data-used', p.state !== 'idle');
+    };
     p.addEventListener('salsa-player-state', show);
     p.addEventListener('salsa-player-time', show);
     list();

@@ -57,18 +57,38 @@ test("an ended run's steps are beside its recording, and each step's time shows 
   await steps.click();
 
   const run = page.getByTestId('app-recording-run');
-  await expect(run.getByTestId('salsa-agent-step-ended')).toContainText('The invoice is filed.', { timeout: 30_000 });
+  await expect(run.getByTestId('salsa-agent-step-model').last()).toContainText('The invoice is filed.', { timeout: 30_000 });
   await expect(run.getByTestId('salsa-agent-step-decided')).toHaveText([/^\d\d?:\d\d:\d\d [AP]M You confirmed it\.$/, /^\d\d?:\d\d:\d\d [AP]M You declined it\.$/]);
   await expect(run.getByTestId('salsa-agent-again')).toBeHidden();
   const time = page.getByTestId('app-player-time');
   await expect(page.getByTestId('app-player-toggle')).toBeEnabled({ timeout: 30_000 });
-  // At its end: the screen as the run left it, beside what it says of it.
-  await expect(time).toHaveText(/^(?!0:00)(\d+:\d\d) \/ \1$/);
+  // At its start, ready to play, of its whole length.
+  await expect(time).toHaveText(/^0:00 \/ (?!0:00)\d+:\d\d$/);
+  await expect(page.getByTestId('app-player-state')).toHaveText('Ready');
+  // The page, top to bottom: the recording's details in one line, the player, and under it the
+  // calls folded away (the steps beside say them in words) and that it verifies. The steps say how
+  // the run ended: the complete recording's state is no second pill.
+  const details = page.getByTestId('app-recording-details');
+  const played = page.locator('.recording-played');
+  await expect(details).toContainText('Desktop');
+  await expect(details.locator('.ds-pill')).toHaveCount(0);
+  expect((await details.boundingBox())!.height).toBeLessThan(40);
+  expect((await details.boundingBox())!.y).toBeLessThan((await played.boundingBox())!.y);
+  const verified = page.getByTestId('app-recording-verification');
+  await expect(verified).toHaveAttribute('data-ok', 'true');
+  expect((await verified.boundingBox())!.y).toBeGreaterThan((await page.getByTestId('app-player-controls').boundingBox())!.y);
+  const calls = page.getByTestId('app-recording-calls-summary');
+  await expect(calls).toHaveText(/^Actions and marks \(\d+\)$/);
+  await expect(page.getByTestId('app-recording-calls')).toBeHidden();
+  await calls.click();
+  await expect(page.getByTestId('app-recording-call').first()).toBeVisible();
+  await calls.click();
   // Its video too.
   await page.getByRole('tab', { name: 'Video' }).click();
   const video = page.getByTestId('app-video-element');
-  await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).duration - (v as HTMLVideoElement).currentTime), { timeout: 60_000 }).toBeLessThan(0.1);
-  await page.getByRole('tab', { name: 'Forensic' }).click();
+  // At its start too, once made: -1 until it has a length.
+  await expect.poll(() => video.evaluate((v) => ((v as HTMLVideoElement).duration > 0 ? (v as HTMLVideoElement).currentTime : -1)), { timeout: 60_000 }).toBe(0);
+  await page.getByRole('tab', { name: 'Exact replay' }).click();
   await expect(page.getByTestId('app-player-toggle')).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId('app-player-seek').press('Home');
   await expect(time).toHaveText(/^0:00 /);
@@ -99,6 +119,15 @@ test("an ended run's steps are beside its recording, and each step's time shows 
   const toggle = page.getByTestId('app-player-toggle');
   await expect(toggle).toBeEnabled({ timeout: 30_000 });
   expect((await run.boundingBox())!.y).toBeLessThan((await page.locator('.recording-played').boundingBox())!.y);
+  // The player's bar there is two lines: the position with the time, then Play and the rest.
+  const line = async (id: string) => {
+    const box = (await page.getByTestId(id).boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  expect(Math.abs((await line('app-player-seek')) - (await line('app-player-time')))).toBeLessThan(3);
+  expect(Math.abs((await line('app-player-toggle')) - (await line('app-player-fullscreen')))).toBeLessThan(3);
+  expect(Math.abs((await line('app-player-toggle')) - (await line('app-player-zoom')))).toBeLessThan(3);
+  expect(await line('app-player-toggle')).toBeGreaterThan(await line('app-player-seek'));
   await page.evaluate(() => scrollTo(0, 0));
   await moment.click();
   await expect(toggle).toBeInViewport({ ratio: 1 });

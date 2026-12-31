@@ -56,17 +56,18 @@ export function SettingsView() {
       {read.state === 'error' && <ErrorState message={read.message} onRetry={load} />}
       {ready !== null && (
         <div class="agents-settings">
-          <p class="view-text" data-testid="app-settings-mode">
-            {t(ready.mode === 'dev' ? 'settings.mode.dev' : 'settings.mode.login')}
-          </p>
+          <h2>{t('settings.started.title')}</h2>
+          <p class="view-text">{t('settings.started.text')}</p>
+          <p data-testid="app-settings-mode">{t(ready.mode === 'dev' ? 'settings.mode.dev' : 'settings.mode.login')}</p>
           <section data-testid="app-settings-budgets" aria-labelledby="app-settings-budgets-heading">
-            <h2 id="app-settings-budgets-heading">{t('settings.budgets.title')}</h2>
+            <h3 id="app-settings-budgets-heading">{t('settings.budgets.title')}</h3>
             <p class="view-text">{t('settings.budgets.text')}</p>
             {budgets.map((section) => (
               <Table
                 key={idOf(section)}
                 id={`app-settings-${idOf(section)}`}
                 caption={sectionTitle(section)}
+                stacks
                 columns={[t('settings.key'), t('settings.value'), t('settings.default'), t('settings.range')]}
                 rows={section.keys.map((key) => ({
                   key: key.key,
@@ -75,20 +76,23 @@ export function SettingsView() {
                     <span key="value" data-testid={`app-settings-${idOf(section)}-${key.key}`}>
                       {settingText(key)}
                     </span>,
-                    key.default === null ? '' : String(key.default),
+                    key.default === null ? '' : typeof key.default === 'boolean' ? t(key.default ? 'settings.true' : 'settings.false') : String(key.default),
                     rangeText(key),
                   ],
                 }))}
               />
             ))}
           </section>
-          <section aria-labelledby="app-settings-rest-heading">
-            <h2 id="app-settings-rest-heading">{t('settings.rest.title')}</h2>
+          <details class="agents-settings-rest" data-testid="app-settings-rest">
+            <summary data-testid="app-settings-rest-summary">
+              {t('settings.rest.title')} <span class="agents-state-when">{t('settings.rest.count', { count: rest.length })}</span>
+            </summary>
             {rest.map((section) => (
               <Table
                 key={idOf(section)}
                 id={`app-settings-${idOf(section)}`}
                 caption={sectionTitle(section)}
+                stacks
                 columns={[t('settings.key'), t('settings.value')]}
                 rows={section.keys.map((key) => ({
                   key: key.key,
@@ -101,7 +105,7 @@ export function SettingsView() {
                 }))}
               />
             ))}
-          </section>
+          </details>
         </div>
       )}
     </>

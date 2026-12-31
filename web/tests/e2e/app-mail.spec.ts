@@ -132,7 +132,7 @@ async function mails(): Promise<Mail[]> {
 test('an admin sets the mail server in the app and a test mail reaches them, or says why not', async ({ browser }) => {
   const page = await signedIn(browser, 'alice@example.test');
   const section = page.getByTestId('app-settings-mail');
-  await expect(page.getByTestId('app-mail-in-use')).toHaveText('No mail server is set up: no one is e-mailed.');
+  await expect(page.getByTestId('app-mail-in-use')).toHaveText('No mail server is set up: no one gets email.');
 
   // With none set, a test mail says so.
   await page.getByTestId('app-mail-test').click();
@@ -205,6 +205,6 @@ test('an admin sets the mail server in the app and a test mail reaches them, or 
   await expect(page.getByTestId('app-mail-said')).toHaveText('Removed the mail server and its password.');
   await expect(page.getByTestId('app-mail-remove')).toHaveCount(0);
   await expect(page.getByTestId('app-mail-host')).toBeFocused();
-  await expect(page.getByTestId('app-mail-in-use')).toHaveText('No mail server is set up: no one is e-mailed.');
+  await expect(page.getByTestId('app-mail-in-use')).toHaveText('No mail server is set up: no one gets email.');
   await page.context().close();
 });

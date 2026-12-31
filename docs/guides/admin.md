@@ -10,9 +10,10 @@ A new server takes four steps to be useful to a team:
 1. [Make the first admin](#first-run), with the link the server prints.
 2. [Add a connection](#connections): an SSH server, or a VNC or RDP desktop.
 3. [Let people in and give them roles](#people-and-roles), so that they may open it.
-4. [Set up an LLM provider](#llm-providers), so that they can give agents tasks.
+4. [Set up a model provider](#model-providers), so that they can give agents tasks.
 
-After that, an admin's pages are under **Administration** in the navigation:
+After that, an admin's pages are in two groups of the navigation: **Oversight** (what goes on
+now, and what went on) and **Administration** (what the server is set up with):
 
 | Page | What you do there |
 |---|---|
@@ -20,11 +21,11 @@ After that, an admin's pages are under **Administration** in the navigation:
 | **Audit log** | Find who did what, and export it ([below](#the-audit-log)) |
 | **Connections** | Add and change the machines, their folders, and the computers that run the Salsa client ([below](#connections)) |
 | **Users** | Invite people, give them roles, turn them off or remove them; **Roles** is its second tab ([below](#people-and-roles)) |
-| **Agents** | Service principals, the policy, people's MCP clients and tokens, LLM providers, settings ([below](#agents-access)) |
+| **Agents** | Agents with a key of their own, the policy, people's MCP clients and tokens, model providers, settings ([below](#agents-access)) |
 | **Nodes**, **Operations** | The server's own health ([below](#nodes-and-operations)) |
 
 The pictures are of a test server on which the first admin, `root@example.test`, adds a terminal
-`web-1` and a desktop `desk-1` for the role `ops`, sets up an LLM provider for `ops`, and gives
+`web-1` and a desktop `desk-1` for the role `ops`, sets up a model provider for `ops`, and gives
 `ops` to `alice@example.test`.
 
 ## First run
@@ -44,27 +45,27 @@ While nobody is an admin, it writes the **first-run link** to its log as it star
 salsa serve: first run: open https://salsa.example.com:8443/app/setup#code=K7QM-3XPA-9VHT-2DWR-6NBE to make the first admin
 ```
 
-Open the link. The page, **Set up Salsa**, has the code filled in. Type your email and your name,
-and press **Make the admin with a passkey**:
+Open the link. The page, **Set up Salsa**, takes the code from it. Type your email and your name,
+and press **Add a passkey and continue**:
 
-![Set up Salsa: its steps, Your admin passkey then Set up this server; the first-run code, the email and the name, and Make the admin with a passkey](images/admin-first-run.png)
+![Set up Salsa: its steps, Your admin passkey then Set up this server; your email and your name, and Add a passkey and continue](images/admin-first-run.png)
 
 Your browser makes a passkey, and you are signed in as the server's first admin, a local account
 that signs in with that passkey. Add a second passkey on another device, in **Preferences**, so
 that losing this one doesn't lock you out.
 
 - The code is new at each start and is never stored. Once there is an admin, the link no longer
-  works.
+  works. Opened without its code (`/app/setup`), the page asks for it as **First-run code**.
 - To make the first admin from the server's shell instead:
   `salsa user grant you@example.com admin --state-dir /var/lib/salsa` (in the container,
   `docker exec salsa salsa user grant you@example.com admin`).
 
 Your home page, **Targets**, now shows **Set up this server**: the three things left to do, each
-with its link, and how many are done.
+with its link and what it is for, and how many are done.
 
-![Home with Set up this server, 0 of 3 done: Add a connection, Set up an LLM provider, and Give people roles](images/admin-checklist.png)
+![Home with Set up this server, 0 of 3 done: Add a connection, Set up a model provider, and Give people roles, and Hide at its end](images/admin-checklist.png)
 
-On a server that is yours alone there is nobody to give roles to: **Hide this list** hides it.
+On a server that is yours alone there is nobody to give roles to: **Hide** puts the list away.
 
 [![The Set up Salsa card with the first-run code filled in; an email and a name are typed and Make the admin with a passkey opens the app with its Set up this server list. Add a connection: name web-01, host and port, Fetch the key from the host shows the key's fingerprint, Pin this key, a user, Save. On Targets, web-01 opens a terminal and git log prints.](https://github.com/merameclabs/salsa/raw/docs-media/first-run.webp)](https://github.com/merameclabs/salsa/raw/docs-media/first-run.webm)
 
@@ -79,16 +80,18 @@ sign-in** step, which a host of yours needs once.
 A **connection** is a machine people and agents open, and how Salsa reaches it: an SSH server (a
 terminal), or a VNC or RDP desktop. The people who may open it see it as a **target**, on
 **Targets**. **Connections** lists them all, with each one's kind, address, how its host is
-trusted, its roles and where it came from.
+trusted and its roles.
 
 ### Add a connection
 
-**Add a connection** opens the form. It has three parts, and shows only the fields its **Kind**
-needs.
+**Add a connection** opens the form. It asks three things: where the machine is, how Salsa
+signs in, and who may open it. It shows only the fields its **Kind** needs, and keeps what few
+people change folded under **More options**. **Save** and **Save and test** stay at the foot of
+the view as you scroll.
 
 ![New connection: web-1, an SSH connection on 127.0.0.1, its user, its host key pin, and the role ops](images/admin-new-target.png)
 
-**What it reaches**
+**Where it is**
 
 - **Name**: 1 to 63 lowercase letters, digits and dashes. People see it.
 - **Kind**: SSH, VNC or RDP.
@@ -99,7 +102,8 @@ needs.
 - **Host trust**. Salsa trusts nothing on first use, so a connection needs its host's pin, and a
   wrong pin refuses the session.
   - SSH: the **Host key pin** (`SHA256:…`, as `ssh-keygen -lf` prints it), or a host CA's public
-    key. **Fetch the key from the host** shows the key the host presents now.
+    key. **Fetch the key from the host**, over the pin's field in a new form, shows the key the
+    host presents now.
   - RDP: the **Certificate pin (SHA-256)**. **Fetch the certificate from the host** shows the one
     it presents.
   - Compare what was fetched with the host's own before you pin it. On Windows, PowerShell run as
@@ -112,16 +116,18 @@ needs.
 
 - **User**: the account Salsa logs in as.
 - **SSH** needs no password or key. Salsa logs in with a short-lived certificate from its own CA,
-  which the host must trust once. Under **User**, **Set up the host for Salsa's sign-in** shows
-  the three things to put on the host, each with **Copy**: the CA's public key, this connection's
-  principal (`NAME/USER`), and two lines for `sshd_config`
-  ([Terminals: SSH targets](operator.md#terminals-ssh-targets) explains them).
-- **VNC and RDP** take a password from Salsa's vault. **New secret**, beside **Password secret**,
-  writes it, bound to this connection; nobody sees it again.
+  which the host must trust once. Under **Password**, **Set up the host for Salsa's sign-in**
+  shows the three things to put on the host, each with **Copy**: the CA's public key, this
+  connection's principal (`NAME/USER`), and two lines for `sshd_config`
+  ([Terminals: SSH targets](operator.md#terminals-ssh-targets) explains them). It is open on a new
+  connection with no password, and when a test's sign-in is refused; its heading folds it.
+- **VNC and RDP** take a password from Salsa's vault. **Password** says **No password** until
+  **Set a password** writes one as a secret bound to this connection; nobody sees it again. The
+  list then shows the secret's name, never the password, and nothing is typed there.
 - **Protocol**, for RDP: **Kerberos** for a computer in a domain, with its realm and KDC;
   **NTLM** for a Windows computer in none (a PC at home, a server in a workgroup, a cloud VM).
 
-**Policy**
+**Who may open it**
 
 - **Roles**: who may open it ([People and roles](#people-and-roles)). A new connection starts
   with your own roles. With no role, nobody sees it on Targets.
@@ -130,6 +136,10 @@ needs.
 - **Tags**, such as `prod`: the agents' policy reads them. Unless you change the policy, an
   agent's commands, typing and clicks on a connection tagged `prod` wait for its person's
   confirmation ([Policy](#policy)).
+
+**More options** holds what a session may do, and its limits. Its defaults suit most connections;
+on a saved connection it is open from the start when one of them was changed.
+
 - **Clipboard**, for a desktop: both directions, one, or off, and the largest transfer.
 - **Sound**, for RDP: **Off** for a desktop nobody should hear (a kiosk, a shared lab machine).
   Salsa then doesn't take the host's sound at all.
@@ -137,8 +147,9 @@ needs.
   download, one of them, or off. Each transfer, and each one refused, is in the audit log as
   `file.transferred`.
 
-**Save**, and the list says "Saved web-1". In the pictures' walk, a second connection `desk-1` is
-a VNC desktop with the role `ops` and the tag `prod`.
+**Save**, and the list says "Saved web-1". What the server refuses is listed over the form and
+said under its field, until you change that field. In the pictures' walk, a second connection
+`desk-1` is a VNC desktop with the role `ops` and the tag `prod`.
 
 ### Test, change, rename and delete
 
@@ -146,17 +157,19 @@ Open a connection from the list to change it. Edits apply to the next session op
 
 - **Test connection**, on a saved connection's page, connects as a session would and says how far
   it got: the host reached, its key or certificate the trusted one, the credentials taken.
-  Nothing runs on the host. It tests the connection as saved, not the form's unsaved changes.
-- **Duplicate**, in the list, copies a connection into a new form. Its secret isn't bound to the
-  copy until you **Replace value**.
+  Nothing runs on the host. It tests the connection as saved, not the form's unsaved changes:
+  **Save and test**, beside **Save**, saves them and shows the test's result on the connection's
+  page. A test that passes offers **Open NAME**, the connection's session.
+- **Duplicate**, in a row's menu in the list, copies a connection into a new form. Its secret isn't bound to the
+  copy until you **Change the password**.
 - **Rename** gives it a new name. Its secrets, roles and folder go with it, a policy that names it
   is saved as a new version with the new name, and its recordings and audit entries are found by
   either name. Sessions open on it end. An SSH host must accept the new principal, `NEW/USER`,
   before the next session. A Salsa client's connection can't be renamed.
 - **Delete** removes it. Sessions open on it end within seconds ("An admin took away your access
   to this target"), and a secret bound to it alone is deleted with it: the dialog lists them.
-- Connections from the server's config file show **Config file** as their source and can't be
-  changed here. Those added with `salsa target add` can.
+- Connections from the server's config file say **From the server's config file** beside their
+  name and can't be changed here. Those added with `salsa target add` can.
 
 ### Folders
 
@@ -220,7 +233,7 @@ For RDP:
 3. Fetch its certificate, compare it ([above](#add-a-connection)), and pin it. Windows makes
    itself a new one every six months: sessions are then refused until you compare and pin that
    one.
-4. Give the account's user name and, with **New secret**, its password.
+4. Give the account's user name and, with **Set a password**, its password.
 
 What to expect of Windows:
 
@@ -253,7 +266,7 @@ What to add depends on the desktop, and the way in must be turned on at the comp
 - **A desktop on X11** (XFCE, MATE, Cinnamon): install `x11vnc`, choose a password with
   `x11vnc -storepasswd ~/.vncpw`, and in that desktop run
   `x11vnc -display :0 -rfbauth ~/.vncpw -forever -shared -add_keysyms`. In Salsa add a **VNC**
-  connection with the computer's address, and that password with **New secret**; **User** stays
+  connection with the computer's address, and that password with **Set a password**; **User** stays
   empty. x11vnc sends the screen and keys unencrypted, so do this only on a network you trust.
 - **Elsewhere, or with no inbound port:** the same x11vnc with `-localhost` in place of
   `-rfbauth ~/.vncpw`, and the Salsa client beside it
@@ -265,9 +278,9 @@ An agent works in the desktop that is on the screen, with whoever sits there.
 
 For a fleet, one **enrolment key** enrols every computer with the same command, by hand or from a
 deployment tool, with no connection added or code made for each. **Enrolment keys**, beside **New
-folder** in Connections, lists the keys: each one's folder, what its computers offer, how many it
-has enrolled, whether it still enrols (**Until** a date, **Revoked**, **Ended** or **Full**), and
-who made it.
+folder** in Connections, lists the keys: each one with who made it and when under it, its folder, what its computers
+offer, how many it has enrolled, and whether it still enrols (**Until** a date, **Revoked**,
+**Ended** or **Full**).
 
 **Make a key** asks for:
 
@@ -275,7 +288,8 @@ who made it.
 - **Each computer offers**: its desktop, its shell, or both. With a shell, the **Shell user**
   Salsa logs in as to each computer's SSH server, which must trust Salsa's CA.
 - **When a computer enrols**: it joins the folder at once, or it waits for an admin to admit it.
-- **Most computers**, **Most a minute**, and how long it **Lasts** (an hour to a year).
+- How long it **Lasts** (an hour to a year).
+- Under **More options**: **Most computers** and **Most a minute**.
 
 The key is shown once, with the client's downloads and the command to run on each computer: copy
 it then, as Salsa keeps only its hash. Each computer becomes a connection named from its host
@@ -320,9 +334,9 @@ There are two ways for people to sign in, and a server may use both:
 
 ### Give a person roles
 
-**Users** lists everyone who has signed in, with how they sign in (**Identity provider** or
-**Passkey only**), their roles, their last sign-in and their status. Search by name or email, and
-open a person's page:
+**Users** lists everyone who has signed in, with their email, their roles, their last sign-in and
+their status. Search by name or email, and open a person's page. It says how they sign in, and
+under **What they can open** each role they hold with the connections that admit it:
 
 ![User alice@example.test: her details, the roles ops, saved, and her account Active](images/admin-user.png)
 
@@ -331,12 +345,12 @@ request: when alice reloads, Targets lists `web-1` and `desk-1`
 ([the user's guide](user.md#opening-a-connection)). Taking a role away ends the sessions, theirs
 and their agents', that only it allowed.
 
-For someone who hasn't signed in yet, **Roles** has **Grant a role to an email**: they have the
+For someone who hasn't signed in yet, **Roles** has **Grant a role**, to an email: they have the
 roles from their first sign-in. From the server's shell, the same is
 `salsa user grant alice@example.test ops --state-dir /var/lib/salsa`.
 
-**Roles** also lists each role with the kind of admin it makes, if any, and the people, agents
-and connections that hold it.
+**Roles** also lists each role, with the kind of admin it makes under its name, if any, and the
+people, agents and connections that hold it.
 
 ### Turn someone off, or remove them
 
@@ -444,7 +458,7 @@ What is there already is left alone:
 
 - A connection of the same name that the import didn't add is kept as it is, and gets no roles
   and no password, since it may be another host. The report says what it lacks: if it is the same
-  host, give it those `guac-` roles and the **Password secret** the report names, and run the
+  host, give it those `guac-` roles and the **Password** secret the report names, and run the
   import again.
 - A secret of the same name is kept unless it is bound to that connection and holds Guacamole's
   password. Otherwise the password goes to `web-1-password-2`, and the report says so.
@@ -458,16 +472,22 @@ Admins and auditors see both pages.
 ### Live sessions
 
 **Live sessions** shows every session running now as a card: a picture of its screen, kept up to
-date, who opened it, the target and its kind, since when, who is in control and who is watching.
+date (a terminal's is what is written on it), who opened it, the target and its kind, since when,
+who is in control and who is watching.
+One word beside the name says its state: **Watched** (someone is watching it), **Connected**
+(someone is in control of it and no one watches), or **Unattended** (no one is attached, as when an
+agent works alone).
 
 ![Live sessions: alice's terminal on web-1 as a card, with its screen, Watch and End](images/admin-live.png)
 
-- **Watch** joins a session as a viewer. Everyone in it sees your name.
+- **Watch** joins a session as a viewer. Everyone in it sees your name. Its bar says
+  **View only**, beside who is watching and who is in control, and **Live sessions** there brings
+  you back here.
 - **End** ends it after you confirm, and its people are told an admin ended it.
-- **Search** finds sessions by who, whose, the target or the server that holds them. **Show**
-  keeps one kind: people's terminals, people's desktops, agents' sessions, or the agents'
-  sessions that need a person.
-- **Show as Table** lists them in rows, for many at once. The newest 50 show first, and **Show
+- The search box finds sessions by who, whose, the target or the server that holds them. The
+  list beside it keeps one kind: people's terminals, people's desktops, agents' sessions, or the
+  agents' sessions waiting for a person.
+- **Table** lists them in rows, for many at once. The newest 50 show first, and **Show
   more** adds 50 at a time, up to 200.
 
 Watching and ending are audited. A server whose config sets `[admin] unlisted_watch = true` also
@@ -516,29 +536,35 @@ Admins and auditors also see every recording, in **Recordings**
 
 | Tab | What it holds |
 |---|---|
-| **Service principals** | Agents that run on their own and sign in with a key, such as a CI job |
+| **Agents** | Agents that run on their own and sign in with a key of their own, such as a CI job. The CLI, the config file and the API call one a *service principal* |
+| **Providers** | Model providers: the models Salsa starts agents on ([below](#model-providers)) |
+| **Apps** | The apps (MCP clients) people have connected (Claude Code, claude.ai and others) |
+| **Tokens** | Connector tokens: every person's tokens for MCP connectors that send a fixed token |
 | **Policy** | The rules for each agent action on a target: allow, deny, or hold for a person |
-| **Hosted clients** | The MCP clients people have connected (Claude Code, claude.ai and others) |
-| **Connector tokens** | Every person's tokens for MCP connectors that send a fixed token |
-| **LLM providers** | The models Salsa starts agents on ([below](#llm-providers)) |
 | **Settings** | The mail server, and what the server started with |
 
 An agent a person directs (in the app, or through an MCP client they connected) acts for that
-person, and may use only the targets their roles give them. A service principal acts for no one
-and has roles of its own.
+person, and may use only the targets their roles give them. An agent with a key of its own (a
+service principal) acts for no one and has roles of its own.
 
 ### Stop an agent
 
 Every kind of agent has **Kill**, which closes its sessions, stops its jobs and refuses its calls
-at once, with an optional reason that its refusals and the audit log repeat. **Agents killed
-now**, under Service principals, lists every kill in force, of every kind, with **Lift the
-kill**. People can kill their own agents too, on **Your agents**.
+at once, with an optional reason that its refusals and the audit log repeat. While any
+kill is in force, **Agents killed now**, on the **Agents** tab, lists them all, of every kind,
+with **Lift the kill**. People can kill their own agents too, on **Your agents**.
 
-### Service principals
+### Agents with a key of their own
 
-**Add a service principal** takes a name and roles. Your browser makes its key, and Salsa keeps
-only the public half: save the key and the agent file it offers, into one directory on the
-agent's machine, and `chmod 600` the key. The agent then runs
+This is for an agent that runs without a person, not the way to give an agent a task yourself:
+for that, people need a provider ([below](#model-providers)), and until one exists the **Agents**
+tab says so, with **Set up a provider**.
+
+**Add an agent** takes a name and roles (and, under **More options**, the path of a CA file,
+when the server's certificate isn't from a public CA). Your browser makes its key, and Salsa
+keeps only the public half: save the key and the agent file it offers, into one directory on
+the agent's machine, and `chmod 600` the key (each command it shows has **Copy** beside it).
+The agent then runs
 `salsa exec --agent-file FILE TARGET -- COMMAND`, or an MCP client starts
 `salsa mcp --agent-file FILE`
 ([Connecting another MCP client](agents.md#connecting-another-mcp-client)).
@@ -555,9 +581,10 @@ Each row has **Kill**, and in its **⋯** menu:
 
 The policy is written in [Cedar](https://www.cedarpolicy.com/). It decides each agent action on a
 target: allow it, deny it, or hold it. **Check** reads your text and reports its problems, and
-**Save as the next version** puts it in force. The schema under the field, **What a decision
-knows**, lists the actions and what a rule can test (the target's name, tags and folder, the
-command, a desktop window's title).
+**Save as the next version** puts it in force at once, from every agent's next action. Under
+the field, **How a policy holds an action** lists the annotations below, **An example** is a
+policy to start from, and the schema, **What a decision knows**, lists the actions and what a
+rule can test (the target's name, tags and folder, the command, a desktop window's title).
 
 Until you save one, the built-in policy is in force. It allows what an agent's roles allow, and
 holds for the confirmation of the person the agent acts for:
@@ -638,8 +665,8 @@ and lands on this one stops there. The person isn't held by it: they take over a
 
 ### People's MCP clients and tokens
 
-- **Hosted clients** lists the MCP clients people have connected. Each person allows a client for
-  themselves, and it then acts for them. **Pre-register a client** adds one that can't publish a
+- **Apps** lists the apps (MCP clients) people have connected. Each person allows an app for
+  themselves, and it then acts for them. **Pre-register an app** adds one that can't publish a
   metadata document of its own. **People's agents**, below, lists each person's agent of each
   client, with **Kill**. **Remove** removes a client and every person's consent to it.
 - **Connector tokens** lists every person's tokens, with **Kill** and **Revoke**. A person makes
@@ -654,23 +681,23 @@ password, and the **From** address, with **Send a test mail**. With one set, a p
 browser shows no notifications gets their runs' news by email. A `[smtp]` table in the server's
 config wins over what is set here.
 
-Below it, read-only and without secrets, is what the server started with from its config file
-and flags: each agent's limits, the frame budget, and the rest. Change those in the config file,
-and restart.
+Below it, read-only and without secrets, is **What this server started with** from its config
+file and flags: each agent's limits and the frame budget, and the rest under **Everything else**.
+Change those in the config file, and restart.
 
-## LLM providers
+## Model providers
 
 A provider is a model Salsa starts agents on: a person types a task, and an agent on a provider
 their roles may use does it ([the user's guide](user.md#directing-an-agent)). A new server has
 none, and until it has one nobody can give an agent a task in Salsa. Agents that people connect
 themselves, such as Claude Code, don't need one.
 
-Under **Agents**, **LLM providers**, press **Set up a provider**:
+Under **Agents**, **Providers**, press **Set up a provider**:
 
 ![Set up a provider: the API Anthropic and its key, the name claude, the model claude-opus-5-5, the base URL, the role ops, the tokens per run and no CA certificates](images/admin-provider.png)
 
-Choose the **API**, paste its **key**, and press **Set up**. The rest is filled in, and you may
-change it:
+Choose the **API**, paste its **key**, and press **Set up**. The rest is filled in, under **More
+options**, and you may change it:
 
 | Field | What to give |
 |---|---|
@@ -679,29 +706,32 @@ change it:
 | **Name** | Lowercase letters, digits and hyphens, such as `claude` |
 | **Model** | Such as `claude-opus-5-5`, `gpt-6.2-sol` or `gemini-3.8-flash` |
 | **Base URL** | The vendor's API (`https://api.anthropic.com`, `https://api.openai.com/v1`, `https://generativelanguage.googleapis.com`), or a gateway or compatible endpoint: `https://`, or `http://` on this machine |
-| **Roles** | The roles whose people may use it, yours at first. With none, nobody can |
+| **Roles** | The roles whose people may use it, yours at first. With none, nobody can: the list says **No one yet** under **Who can use it** until you add one |
 | **Tokens per run** | A run ends when it has used this many (at least 1000). Cached tokens count as any other |
 | **CA certificates** (optional) | For a gateway on a private CA: its certificate in PEM, trusted for this provider alone |
 
 Once it is set up or changed, Salsa asks the provider for a short answer and says whether it
 came, or why not: a wrong key, a model it doesn't have, an account with no credit, an address or
-a certificate that fails. **Test**, in the row's **⋯** menu, asks again.
+a certificate that fails. When a new provider answers, **Give an agent a task** leads back to
+home. **Test**, in the row's **⋯** menu, asks again.
 
 **Change** edits a provider. Leave the key empty to keep it; a new base URL or CA needs the key
 again, so that a kept key never goes to a new address. **Remove** removes it and its key, and
 runs on it end at their next request to it.
 
-**Speech to text**, under the list, lets people say a task or a message aloud and send what was
-written down. Choose the provider that transcribes (an OpenAI or Gemini one) and its model.
+**Speech to text**, under the list once there is a provider, lets people say a task or a
+message aloud and send what was written down. Choose the provider that transcribes (an OpenAI or Gemini one) and its model.
 Salsa keeps no recording of what was said.
 
 ## Nodes and Operations
 
 Two pages are about the server itself, and belong with [Running Salsa](operator.md):
 
-- **Nodes** lists each `salsa serve` of this instance, with its version and what it holds.
+- **Nodes** lists each `salsa serve` of this instance, with its state (a dot and a word:
+  **Serving**, **Draining**, **Drained**, **Gone**), what it has open and its version.
   **Drain** a node before you stop it: it takes nothing new, and what it holds goes on
   ([Draining a node](operator-cluster.md#draining-a-node)).
-- **Operations** says what needs you: agent calls waiting for a confirmation, an HTTPS
-  certificate near its end, a disk filling with recordings, a node that can't read its store
+- **Operations** says what needs you, or **All good**: agent calls waiting for a confirmation, an
+  HTTPS certificate near its end, a disk filling with recordings, a node that can't read its
+  store. Each part has its health beside its heading
   ([What needs you](operator-upkeep.md#what-needs-you-the-operations-page)).

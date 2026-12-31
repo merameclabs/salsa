@@ -293,10 +293,11 @@ test("the README's quick start, followed as written: one command, the first admi
   await page.getByTestId('app-agents-nav-providers').click();
   await page.getByTestId('app-providers-add').click();
   const dialog = page.getByTestId('app-providers-edit-dialog');
+  await dialog.getByTestId('app-providers-edit-more-summary').click();
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
   await dialog.getByTestId('app-providers-save').click();
-  await expect(page.getByTestId('app-providers-tested')).toHaveText('claude answers.');
+  await expect(page.getByTestId('app-providers-tested')).toHaveText('claude works: it answered.');
 
   // 5. An agent's first task, from home, to its result.
   await page.getByTestId('app-nav-targets').click();
@@ -305,7 +306,7 @@ test("the README's quick start, followed as written: one command, the first admi
   await task.getByTestId('app-runs-new-task').fill('Which Linux is this, and how full is its disk?');
   await task.getByTestId('app-runs-new-start').click();
   await task.getByTestId('app-runs-new-status').getByRole('link').click();
-  await expect(page.getByTestId('salsa-agent-steps').getByTestId('salsa-agent-step-ended')).toHaveText('Ended: It printed salsa-task.', { timeout: 30_000 });
+  await expect(page.getByTestId('salsa-agent-steps').getByTestId('salsa-agent-step-model').last()).toHaveText('It said: It printed salsa-task.', { timeout: 30_000 });
   // Back to the terminal the next steps type in.
   await page.getByTestId('app-nav-targets').click();
   await page.getByTestId('salsa-target-this-machine').click();

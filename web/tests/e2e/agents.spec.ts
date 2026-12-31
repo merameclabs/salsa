@@ -97,7 +97,7 @@ test('an agent is killed and lifted from the page', async ({ browser }) => {
   const row = page.locator('tr', { has: item.state });
   await expect(row.locator('th')).toHaveText(name);
   await expect(row).toContainText('prod-ssh');
-  await expect(item.load).toHaveText('1 session · 0 jobs', { timeout: 6000 });
+  await expect(item.load).toHaveText('1 session · 0 running commands', { timeout: 6000 });
   await expect(item.state).toHaveText('Active');
   await expect(item.lift).toBeHidden();
   // The old page's section kept one height (128 px) above the person's terminal. Your agents is a
@@ -106,11 +106,11 @@ test('an agent is killed and lifted from the page', async ({ browser }) => {
 
   // Kill: the outcome, the item killed with Lift, and its calls refused.
   await item.kill.click();
-  await expect(page.getByTestId('app-mine-status')).toHaveText(`Killed ${name}: 1 session closed, 0 jobs stopped.`);
+  await expect(page.getByTestId('app-mine-status')).toHaveText(`Killed ${name}: 1 session closed, 0 running commands stopped.`);
   await expect(item.state).toHaveText(/^Killed .*\d{1,2}:\d{2}/);
   await expect(item.lift).toBeVisible();
   await expect(item.kill).toBeHidden();
-  await expect(item.load).toHaveText('0 sessions · 0 jobs');
+  await expect(item.load).toHaveText('0 sessions · 0 running commands');
   const refused = await mcp(page, token, 'fs_read', { handle, path: '/etc/passwd' });
   expect(refused.isError).toBe(true);
   expect(refused.sc.code).toBe('agent_killed');

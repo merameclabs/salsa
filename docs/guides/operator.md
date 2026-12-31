@@ -24,7 +24,7 @@ up](#the-state-directory). The operator's other pages go deeper, one subject eac
 | [Keeping Salsa running](operator-upkeep.md) | The Operations page, a changed config without a restart, what happens when a process dies or the store can't be read, connection limits before sign-in, sizing |
 | [Recordings, the audit log and telemetry](operator-records.md) | What recordings take, a full disk, recordings in an S3 bucket, the audit log in a SIEM, OpenTelemetry metrics and traces |
 | [The Salsa client](operator-clients.md) | Computers Salsa can't dial: enrolling one, enrolling a fleet, updating the fleet's clients |
-| [Agents: providers, notifications and chat](operator-agents.md) | LLM providers, speech to text, Web Push and e-mail, Microsoft Teams, Slack and Discord |
+| [Agents: providers, notifications and chat](operator-agents.md) | Model providers, speech to text, Web Push and e-mail, Microsoft Teams, Slack and Discord |
 | [Several nodes](operator-cluster.md) | One instance on more than one machine: nodes, the store on Postgres, draining and upgrading, the compose cluster |
 | [Guacamole's encrypted JSON](operator-guacamole-json.md) | An application that signs its users in to Guacamole with `guacamole-auth-json`, pointed at Salsa |
 | [Configuration and CLI reference](operator-reference.md) | Every flag of `salsa serve`, every table of the config file, every command |
@@ -1080,14 +1080,14 @@ The app is at `/app/`, and the server's root (`https://NAME/`) opens it ([The we
 application](../homelab.md#the-web-application)). [Using Salsa](user.md) walks a person through
 it, and [Administering Salsa](admin.md) an admin. What an operator is asked about most:
 
-- **The transport:** a session's details (its Session menu's Details) say `Transport: WebTransport`
-  where UDP gets through, and `Transport: WSS` (a WebSocket) otherwise. Browsers try only the
+- **The transport:** a session's details (its Session menu's Details) say `Connection: WebTransport`
+  where UDP gets through, and `Connection: WSS` (a WebSocket) otherwise. Browsers try only the
   first address of a name for WebTransport: use a name that resolves to an address Salsa listens
   on ([WebTransport](../homelab.md#webtransport)).
-- **Desktops** come as AV1 video decoded by the browser (`Egress: V` in the session's details).
+- **Desktops** come as AV1 video decoded by the browser (`Picture: V` in the session's details).
   Chrome, Edge and Firefox decode AV1; Safari does only on a device with a hardware AV1 decoder
   (Apple's M3 and later, iPhone 15 Pro and later). A browser without it gets a VNC desktop's exact
-  pixels (`Egress: Lossless rectangles`) and an RDP desktop as passthrough (`Egress:
+  pixels (`Picture: Lossless rectangles`) and an RDP desktop as passthrough (`Picture:
   Passthrough`), the host's own codecs decoded in the page ([Video (V)](../desktops.md#video-v),
   [RDP desktops](../desktops.md#rdp-desktops)).
 - **The clipboard** carries text both ways, and on RDP HTML and images, as each target's
@@ -1112,7 +1112,7 @@ files, and see and drive desktops, as the user who allowed them or as a service 
 - **Know the kill switch:** **Your agents** (`/app/me/agents`) has **Kill**, which stops an agent
   at once, and `salsa agent kill ID` does the same from the server ([Stopping agents and limiting
   them](../agent-reference.md#stopping-agents-and-limiting-them)).
-- **Set up an LLM provider,** if people are to give tasks to agents Salsa starts itself, and the
+- **Set up a model provider,** if people are to give tasks to agents Salsa starts itself, and the
   ways a run reaches its person when it needs them: browser notifications, e-mail, Microsoft
   Teams, Slack or Discord. [Agents: providers, notifications and chat](operator-agents.md) has
   each.

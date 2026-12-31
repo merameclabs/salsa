@@ -195,7 +195,7 @@ test('the app shows its loading and error states, and retries @app', async ({ pa
   const loading = page.getByTestId('app-loading');
   await expect(loading).toBeVisible();
   await expect(loading).toHaveAttribute('role', 'status');
-  await expect(loading).toHaveText('Loading…');
+  await expect(loading).toHaveAccessibleName('Loading…');
   await expect(page.getByTestId('app-home')).toBeVisible();
   await headingFocused(page);
   // Failed: the error, an alert with the problem's words, and Retry.

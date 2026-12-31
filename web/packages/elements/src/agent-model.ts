@@ -18,6 +18,9 @@ export interface AgentRun {
   readonly state: string;
   /** The confirmation it waits for, or null. */
   readonly waiting: string | null;
+  /** The confirmation nobody answered in time, and its action in words: it didn't run, and the
+   * run waits for the person to ask again or decline. */
+  readonly lapsed?: { readonly approval: string; readonly text: string } | null;
   readonly tokens: number;
   readonly budget: number;
   /** Its targets, for a run over several (the first is `target`): its `session` and `lease`
@@ -209,6 +212,13 @@ export function agentSteps(events: readonly AgentEvent[], waiting: string | null
       if (e.detail['held'] === true) label = 'resumed-held';
     }
     if (e.kind === 'session') text = word(e, 'handle');
+    // Of the server's sentence, when Salsa asks again: which provider and why are an admin's to read.
+    if (e.kind === 'retrying') text = text.replace(/^.*\. (?=Salsa )/s, '');
+    // An end in the agent's last words, which are the step before it, says them once.
+    if (e.kind === 'ended' && out.at(-1)?.kind === 'model' && out.at(-1)!.text === text) {
+      label = 'ended-said';
+      text = '';
+    }
     if (e.kind === 'decided') {
       // A confirmation nobody answered in time is neither the person's yes nor their no.
       const decision = word(e, 'decision');
@@ -229,6 +239,8 @@ export function agentSteps(events: readonly AgentEvent[], waiting: string | null
       const id = word(e, 'approval');
       approval = id !== '' && id === waiting ? id : null;
       if (word(e, 'hold') === 'approver') others.add(id);
+      // Decided, it is said by its action before it and the decision after it.
+      if (approval === null && out.at(-1)?.as === 'action' && out.at(-1)!.text !== '') continue;
     }
     const as = request !== null ? 'request' : e.kind === 'started' || e.kind === 'message' ? 'person' : e.kind === 'model' ? 'agent' : e.kind === 'action' || e.kind === 'result' ? e.kind : 'note';
     out.push({ seq: e.seq, kind: e.kind, label, text, code, as, action: e.kind === 'action' ? { kind: actionKind(e), raw: JSON.stringify({ ...e.detail, looks: undefined }) } : null, looks: e.kind === 'action' && looks, approval, request });

@@ -4,7 +4,8 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #1a1b26;
+  /* The box's colour, which a host's theme sets (`salsa:theme`): the frame's own until then. */
+  background: var(--salsa-background, #1a1b26);
 }
 
 salsa-terminal,
@@ -15,38 +16,130 @@ salsa-player {
   height: 100%;
 }
 
-/* Guacamole's addresses: a plain message, or the list of the
- * sign-in's connections, on the frame's own background. */
-.guacamole-message,
+/* Guacamole's addresses: the list of the sign-in's connections, on the frame's own background
+ * (a plain message is the frame's one line, below). */
 .guacamole-list {
   box-sizing: border-box;
-  max-width: 40rem;
-  margin: 0 auto;
+  height: 100%;
+  overflow: auto;
   padding: 2rem 1.5rem;
-  color: #c0caf5;
-  font: 1rem/1.5 system-ui, sans-serif;
+  background: light-dark(#f7f7f8, #111113);
+  color: light-dark(#18181b, #f4f4f5);
+  color-scheme: light dark;
+  font: 0.875rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 .guacamole-list h1 {
-  margin: 0 0 1rem;
-  font-size: 1.25rem;
+  max-width: 28rem;
+  margin: 0 auto 0.75rem;
+  font-size: 1rem;
+  font-weight: 600;
 }
 
+/* A connection: a row of the app's surface with a hairline, its name at the start. */
 .guacamole-list button {
   display: block;
   width: 100%;
-  margin: 0 0 0.5rem;
+  max-width: 28rem;
+  margin: 0 auto 0.5rem;
   padding: 0.75rem 1rem;
-  border: 1px solid #414868;
-  border-radius: 0.375rem;
-  background: #24283b;
+  border: 1px solid light-dark(#e2e2e6, #2f2f35);
+  border-radius: 0.5rem;
+  background: light-dark(#ffffff, #1b1b1f);
   color: inherit;
   font: inherit;
+  font-weight: 500;
   text-align: start;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.guacamole-list button:hover,
 .guacamole-list button:focus-visible {
-  border-color: #7aa2f7;
+  outline: 2px solid light-dark(#1d4ed8, #93c5fd);
+  outline-offset: 2px;
+}
+
+/* The frame's one line (notice.ts): in the middle of the frame, over a session that isn't open.
+ * The session's last picture stays behind it, dimmed. The card has its own surface and text (the
+ * app's tokens' values, by the browser's scheme), so it reads on any colour a host's theme gives
+ * the box. */
+.frame-notice {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: var(--salsa-background, #1a1b26);
+  color-scheme: light dark;
+}
+
+/* Over a session that was open: its last picture stays behind, dimmed. */
+.frame-notice-over {
+  background: color-mix(in srgb, var(--salsa-background, #1a1b26) 72%, transparent);
+}
+
+.frame-notice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: min(28rem, 100%);
+  padding: 1rem 1.25rem;
+  border: 1px solid light-dark(#e2e2e6, #2f2f35);
+  border-radius: 0.5rem;
+  background: light-dark(#ffffff, #1b1b1f);
+  color: light-dark(#18181b, #f4f4f5);
+  font: 0.875rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.frame-notice-card p {
+  margin: 0;
+}
+
+/* Something is under way: a dot that breathes before the words. */
+.frame-notice-busy::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.5rem;
+  border-radius: 50%;
+  background: light-dark(#5d5d68, #a1a1aa);
+  animation: frame-wait 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes frame-wait {
+  to {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame-notice-busy::before {
+    animation: none;
+  }
+}
+
+.frame-notice-card button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid light-dark(#85858f, #71717a);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.frame-notice-card button:hover,
+.guacamole-list button:hover {
+  background: light-dark(#f0f0f2, #26262b);
+}
+
+.frame-notice-card button:focus-visible {
+  outline: 2px solid light-dark(#1d4ed8, #93c5fd);
+  outline-offset: 2px;
 }

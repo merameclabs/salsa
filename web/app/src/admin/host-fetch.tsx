@@ -87,7 +87,7 @@ export function HostFetch({ kind, host, port, pinned, onPin }: HostFetchProps) {
       (e: unknown) => {
         if (ticket !== latest.current) return;
         const message = isCode(e, 403, 'target_denied')
-          ? t('admin.fetch.denied', { detail: e.detail })
+          ? t('admin.fetch.denied', { host: `${at}:${String(number)}` })
           : isCode(e, 503)
             ? t(kind === 'ssh' ? 'admin.fetch.unavailable.ssh' : 'admin.fetch.unavailable.rdp', { detail: e.detail })
             : isCode(e, 400)

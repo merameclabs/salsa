@@ -21,7 +21,7 @@ might be doing with it.
   [run it from a checkout](../../README.md#try-it-from-a-checkout).
 - **To set it up for a team**, go through [Running Salsa](operator.md) until the server prints
   its first-run link, then [Administering Salsa](admin.md) from
-  [First run](admin.md#first-run): a connection, people and roles, and an LLM provider. Send
+  [First run](admin.md#first-run): a connection, people and roles, and a model provider. Send
   your users [Using Salsa](user.md).
 - **On a home or lab network**, [Salsa in a homelab](../homelab.md) runs it on one host name.
 - **To move from Apache Guacamole**,

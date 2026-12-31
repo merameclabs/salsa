@@ -91,7 +91,14 @@ test("an agent's request counts in the banner's Inbox and the tab's title on eve
   await openInbox(page);
   const row = page.locator('tr', { has: page.getByTestId(`app-inbox-session-${handle}`) });
   await expect(row.getByTestId('app-inbox-session-request')).toHaveText('The agent asks you to solve a CAPTCHA.');
+  // What the badge counts has a card: who wants what of the person, the agent's words, and, with
+  // nothing to watch, Hand back.
+  const card = page.locator(`[data-testid="app-request"][data-handle="${handle}"]`);
+  await expect(card.getByTestId('app-request-plain')).toHaveText('dev wants you to solve a CAPTCHA on dev-ssh');
+  await expect(card.getByTestId('app-request-reason')).toHaveText('Solve the <b>CAPTCHA</b>');
+  await expect(card.getByTestId('app-request-hand-back')).toBeVisible();
   await row.getByTestId('app-inbox-session-hand-back').click();
+  await expect(card).toHaveCount(0);
   await expect(row.getByTestId('app-inbox-session-request')).toHaveCount(0);
   await shows(page, '', 'Inbox', 'Inbox · Salsa');
 

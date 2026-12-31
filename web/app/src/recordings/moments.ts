@@ -26,3 +26,13 @@ export function recordingOf(run: Pick<Run, 'sessions'>, events: readonly RunEven
 export function offsetOf(at: number, started: string): number {
   return Math.max(0, at - Date.parse(started) - LEAD_MS);
 }
+
+/** Where the player's position has its ticks, each a share of the recording's length (0 to 1): one
+ * for each moment (a call's, a mark's, in ms), those that would stand on one another (within a
+ * two-hundredth of the length) as one, in order. None while the length is 0. */
+export function ticks(moments: readonly number[], duration: number): readonly number[] {
+  if (!(duration > 0)) return [];
+  const at = new Set<number>();
+  for (const ms of moments) at.add(Math.round((Math.max(0, Math.min(duration, ms)) / duration) * 200) / 200);
+  return [...at].sort((a, b) => a - b);
+}

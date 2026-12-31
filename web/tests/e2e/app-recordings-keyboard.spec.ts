@@ -36,13 +36,15 @@ test('a recording is found, played, sought and its speed changed with the keyboa
   await expect(page.getByTestId('app-nav-recordings')).toHaveAttribute('aria-current', 'page');
   await noSidewaysScroll(page);
 
-  // The filters: dev-ssh, Terminal, Find.
-  await tabTo(page, 'app-recordings-target');
-  await keys.type('dev-ssh');
+  // The filters: Terminal; More filters, opened with Enter, for dev-ssh; Find.
   await tabTo(page, 'app-recordings-kind');
   await keys.press('ArrowDown');
   await expect(page.getByTestId('app-recordings-kind')).toHaveValue('terminal');
-  await tabTo(page, 'app-recordings-find');
+  await tabTo(page, 'app-recordings-more');
+  await keys.press('Enter');
+  await tabTo(page, 'app-recordings-target');
+  await keys.type('dev-ssh');
+  await tabTo(page, 'app-recordings-find', true);
   await keys.press('Enter');
   await expect(page).toHaveURL(appUrl('recordings?target=dev-ssh&kind=terminal'));
   await expect(page.getByTestId(`salsa-recording-${id}`)).toBeVisible();

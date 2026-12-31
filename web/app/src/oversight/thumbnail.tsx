@@ -1,5 +1,9 @@
 // A live session's thumbnail: a desktop's newest still, or a terminal's
-// screen as text, read again every second while its card or row is on screen, with how old it is.
+// screen as text (what is written on it: the blank rows under its last line and the blanks after
+// each line's end are left out, so that a screen with a few lines on it shows them at a size to
+// read, not as a speck in a corner), read again every second while its card or row is on screen,
+// with how old it is once it is stale (STALE_MS; a fresh one says nothing: "Now" under every
+// picture told no one anything).
 // The server asks a desktop for stills while its thumbnail is read, at most two a second, so a
 // changing desktop's is at most about a second old. A session with no screen (an agent's shell
 // session) or no picture yet says so. A thumbnail scrolled away is read no more, and keeps what it
@@ -31,16 +35,32 @@ type Shown =
   | { readonly state: 'image'; readonly url: string; readonly age: number }
   | { readonly state: 'text'; readonly text: string; readonly age: number };
 
-/** How old a thumbnail is, in words: "now" under a second. */
+/** How old a picture is before its thumbnail says so: one read again every second, of a desktop
+ * asked for stills twice a second, is younger unless something is behind. A fresh one says nothing. */
+export const STALE_MS = 2000;
+
+/** How old a stale thumbnail is, in words. */
 export function ageText(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  return s < 1 ? t('live.thumb.now') : t('live.thumb.age', { count: s });
+  return t('live.thumb.age', { count: Math.floor(ms / 1000) });
+}
+
+/** The most a terminal's text is grown: a screen with a line or two on it is drawn at a size to
+ * read (its 10 px at 1.3), not as wide as the frame. */
+const TEXT_MOST_ZOOM = 1.3;
+
+/** What is written on a terminal's screen: its rows without the blanks after their ends, and
+ * without the blank rows under the last one written. */
+function written(text: string): string {
+  const rows = text.split('\n').map((row) => row.trimEnd());
+  while (rows.length > 0 && rows.at(-1) === '') rows.pop();
+  return rows.join('\n');
 }
 
 /**
- * A terminal's screen as text, the whole of it (every row, the widest line) scaled to fit the
- * frame: its size is measured as laid out at its own size, and a zoom shrinks it (or grows it, a
- * small screen) to the frame's width or height, whichever is reached first. A zoom, not a
+ * A terminal's screen as text, the whole of what is written on it (every row, the widest line)
+ * scaled to fit the frame: its size is measured as laid out at its own size, and a zoom shrinks it
+ * (or grows it, a small screen, up to TEXT_MOST_ZOOM) to the frame's width or height, whichever is
+ * reached first. A zoom, not a
  * transform: a transform draws it small but lays it out at its whole width, which the frame then
  * holds hidden, past its edge (the Live page's frames "clipped" a long line by
  * hundreds of px, and a find in the page could scroll a frame sideways).
@@ -61,7 +81,7 @@ function ScreenText({ text, label }: { readonly text: string; readonly label: st
       const height = p.offsetHeight;
       p.style.zoom = zoom;
       if (width === 0 || height === 0) return;
-      setScale(Math.min(b.clientWidth / width, b.clientHeight / height));
+      setScale(Math.min(TEXT_MOST_ZOOM, b.clientWidth / width, b.clientHeight / height));
     };
     fit();
     // The monospace font may arrive after the first measure, with other widths.
@@ -172,10 +192,17 @@ export function Thumbnail({ session, confirmed, onLocked }: {
 
   const words = { who: session.who, target: session.target };
   return (
-    <figure ref={frame} class="live-thumb" data-testid="app-live-thumb" data-state={shown.state} data-on-screen={onScreen ? 'true' : 'false'}>
+    <figure
+      ref={frame}
+      class="live-thumb"
+      data-testid="app-live-thumb"
+      data-state={shown.state}
+      data-on-screen={onScreen ? 'true' : 'false'}
+      data-age-ms={shown.state === 'image' || shown.state === 'text' ? shown.age : undefined}
+    >
       {shown.state === 'image' && <img src={shown.url} alt={t('live.thumb.desktop', words)} data-testid="app-live-thumb-image" />}
       {shown.state === 'text' && (
-        <ScreenText text={shown.text} label={t('live.thumb.terminal', words)} />
+        <ScreenText text={written(shown.text)} label={t('live.thumb.terminal', words)} />
       )}
       {shown.state === 'none' && <span class="live-thumb-none">{t('live.thumb.none')}</span>}
       {shown.state === 'locked' && (
@@ -186,8 +213,8 @@ export function Thumbnail({ session, confirmed, onLocked }: {
       {/* Its frame before its first picture, of the picture's size: a card far down, never yet on
           screen, is as tall as when it is, so that the cards below don't move as it fills. */}
       {shown.state === 'loading' && <span class="live-thumb-wait" aria-hidden="true" />}
-      {(shown.state === 'image' || shown.state === 'text') && (
-        <figcaption data-testid="app-live-thumb-age" data-age-ms={shown.age}>
+      {(shown.state === 'image' || shown.state === 'text') && shown.age >= STALE_MS && (
+        <figcaption data-testid="app-live-thumb-age">
           {ageText(shown.age)}
         </figcaption>
       )}

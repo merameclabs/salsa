@@ -67,3 +67,11 @@ test('an rdp test’s report says what a session gets: the pipeline’s version,
   assert.equal(closed.codecs, null);
   assert.equal(closed.rate, 'At most 1 frame in a second (40 in 2.5 s)');
 });
+
+test("an ssh host's sshd that refuses the credentials is told of the host's setup too", () => {
+  const host = 'web-1.example.com:22';
+  const said = why('auth_failed', host, null, 'pin', true);
+  assert.match(said, /refused the credentials/);
+  assert.match(said, /set up for Salsa’s sign-in/);
+  assert.doesNotMatch(why('auth_failed', host, null, null), /set up for Salsa/);
+});

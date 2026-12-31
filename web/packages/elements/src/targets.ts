@@ -3,9 +3,12 @@
 // older answer that comes later is dropped. Show more follows the source's `next_cursor`, with the
 // search it listed with. A live region says how many show. A target is a link when the host gives
 // `link`, else a button; either way its activation is the cancelable `salsa-open` event, which the
-// host answers (it opens the target in a `<salsa-terminal>` or `<salsa-desktop>`, say). Each shows its
-// kind's icon beside its name, its kind and its host. With `tasks`, each has Give a task too, the `salsa-task`
-// event, which the host answers with its own task box. Salsa's own app draws its home with it.
+// host answers (it opens the target in a `<salsa-terminal>` or `<salsa-desktop>`, say). Each is a card:
+// its kind's icon beside its name, with its kind and its host on one muted line under it, and the
+// word Open, which is the card's own link or button drawn as its action (the whole card is it, so
+// a click anywhere on it opens). With `tasks`, each has Give a task beside Open, the `salsa-task`
+// event, which the host answers with its own task box. The search's label is its placeholder too
+// (the label itself is for a screen reader). Salsa's own app draws its home with it.
 
 import { monitor, squareTerminal } from './icons.ts';
 import { Pager, type Shown, arrange, busy, callable, draw, h, holdFocus, isBusy, keep, modified, uiRoot } from './ui.ts';
@@ -18,7 +21,7 @@ export interface TargetItem {
   readonly name: string;
   /** `ssh`, a terminal; `vnc` or `rdp`, a desktop. */
   readonly kind: string;
-  /** Its host, shown under its kind in muted text; none (absent or null) for one with no address. */
+  /** Its host, shown after its kind in muted text; none (absent or null) for one with no address. */
   readonly host?: string | null;
 }
 
@@ -57,6 +60,8 @@ export interface TargetsMessages {
   readonly retry: string;
   /** A target's kind, in words. */
   readonly kind: (kind: string) => string;
+  /** The word on each target that says a press opens it. */
+  readonly open: string;
   /** Give a task's words (with `tasks`). */
   readonly task: string;
   /** Give a task's accessible name, for the target `name`. */
@@ -74,6 +79,7 @@ export const TARGETS_MESSAGES: TargetsMessages = typeof __SALSA_ELEMENTS_WORDS__
   loading: 'Loading…',
   retry: 'Retry',
   kind: (kind) => kind.toUpperCase(),
+  open: 'Open',
   task: 'Give a task',
   taskLabel: (name) => `Give a task on ${name}`,
 } : ({} as TargetsMessages);
@@ -150,7 +156,7 @@ export class SalsaTargetsElement extends HTMLElement {
     this.#retry.addEventListener('click', () => this.refresh());
     this.#error = h('div', { role: 'alert', className: 'error', ...piece('error') }, this.#errorText, this.#retry);
     this.#empty = h('p', { part: 'empty' });
-    this.#list = h('ul', { className: 'targets', ...piece('list') });
+    this.#list = h('ul', { className: 'cards targets', ...piece('list') });
     this.#more = h('button', { type: 'button', ...piece('more') });
     this.#more.addEventListener('click', () => {
       if (isBusy(this.#more)) return;
@@ -159,23 +165,28 @@ export class SalsaTargetsElement extends HTMLElement {
     });
     this.#moreBox = h('p', {}, this.#more);
     const style = new CSSStyleSheet();
+    // A card is its target's whole: the link's (or button's) `::after` covers it, so a press anywhere
+    // on it opens, the word Open (drawn as a button, no control of its own) included; Give a task
+    // stands above it.
     style.replaceSync(`
-.targets { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--salsa-space-3, 0.75rem);
-  margin: 0 0 var(--salsa-space-4, 1rem); padding: 0; list-style: none; }
-.item { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--_line); border-radius: var(--salsa-radius, 0.375rem);
-  background: var(--salsa-color-surface, #ffffff); }
+label span { position: absolute; clip-path: inset(50%); }
+.targets { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+.item { position: relative; display: flex; flex-wrap: wrap; min-width: 0; }
 .item:hover { border-color: var(--salsa-color-accent, #b23c0b); }
-.target { display: flex; align-items: center; gap: var(--salsa-space-3, 0.75rem); width: 100%;
-  min-height: 0; padding: var(--salsa-space-3, 0.75rem) var(--salsa-space-4, 1rem); border: 0; border-radius: inherit;
-  background: none; color: inherit; font: inherit; font-weight: 500; text-align: start; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
-.target:hover { background: none; text-decoration: none; }
-.target svg { width: 1.25rem; height: 1.25rem; stroke: var(--salsa-color-text-muted, #52525b); }
-.words { display: grid; min-width: 0; }
-.kind { color: var(--salsa-color-text-muted, #52525b); font-size: var(--salsa-font-size-1, 0.875rem); font-weight: 400; }
-.task { align-self: flex-start; min-height: 1.75rem; margin: calc(-1 * var(--salsa-space-1, 0.25rem)) var(--salsa-space-4, 1rem) var(--salsa-space-3, 0.75rem);
-  padding: 0 var(--salsa-space-2, 0.5rem); font-size: 0.8125rem; }
-.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--salsa-space-2, 0.5rem) var(--salsa-space-4, 1rem); }
-.head p { margin-bottom: var(--salsa-space-4, 1rem); }
+.target { flex: 100%; align-items: start; justify-content: start; min-width: 0; min-height: 0; padding: 0; border: 0;
+  background: none; color: inherit; font-size: inherit; text-align: start; overflow-wrap: anywhere; }
+.target:hover { background: none; }
+.target::after { content: ""; position: absolute; inset: 0; }
+.target svg { flex: none; width: 1.25rem; height: 1.25rem; stroke: var(--salsa-color-text-muted, #5d5d68); }
+.words { display: flex; flex-wrap: wrap; column-gap: var(--salsa-space-2, 0.5rem); min-width: 0; }
+.name { width: 100%; }
+.kind { font-weight: 400; }
+.kind, .open, .task { font-size: 0.8125rem; }
+.open, .task { min-height: 1.75rem; padding: 0 var(--salsa-space-2, 0.5rem); }
+.task { position: relative; border-color: transparent; background: none; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--salsa-space-1, 0.25rem) var(--salsa-space-3, 0.75rem);
+  margin-bottom: var(--salsa-space-3, 0.75rem); }
+.head p { margin: 0; font-size: var(--salsa-font-size-1, 0.8125rem); }
 ::slotted([slot="heading"]) { margin: 0; }
 `);
     root.adoptedStyleSheets = [...root.adoptedStyleSheets, style];
@@ -281,6 +292,7 @@ export class SalsaTargetsElement extends HTMLElement {
   #words(): void {
     const m = this.#messages;
     this.#label.textContent = m.search;
+    this.#search.placeholder = m.search;
     this.#list.setAttribute('aria-label', m.list);
     this.#loading.textContent = m.loading;
     this.#retry.textContent = m.retry;
@@ -293,8 +305,8 @@ export class SalsaTargetsElement extends HTMLElement {
     if (!this.dispatchEvent(open)) e.preventDefault();
   }
 
-  /** A target's element: a link to `link`, or a button when it is null; with `tasks`, Give a task
-   * beside it. */
+  /** A target's card: a link to `link`, or a button when it is null, and under it the word Open,
+   * which a press on reaches the link or button through; with `tasks`, Give a task beside it. */
   #target(target: TargetItem, link: string | null, at: { readonly item: TargetItem }): HTMLLIElement {
     const m = this.#messages;
     const words = [
@@ -302,12 +314,12 @@ export class SalsaTargetsElement extends HTMLElement {
       h(
         'span',
         { className: 'words' },
-        h('span', { part: 'target-name' }, target.name),
-        h('span', { className: 'kind', part: 'target-kind' }, m.kind(target.kind)),
-        target.host ? h('span', { className: 'kind', part: 'target-host' }, target.host) : null,
+        h('span', { className: 'name', part: 'target-name' }, target.name),
+        h('span', { className: 'muted kind', part: 'target-kind' }, m.kind(target.kind)),
+        target.host ? h('span', { className: 'muted kind', part: 'target-host' }, target.host) : null,
       ),
     ];
-    const props = { className: 'target', part: 'target', testid: `salsa-target-${target.name}` };
+    const props = { className: 'button target', part: 'target', testid: `salsa-target-${target.name}` };
     const control = link === null ? h('button', { ...props, type: 'button' }, ...words) : h('a', { ...props, href: link }, ...words);
     control.addEventListener('click', (e) => this.#open(e as MouseEvent, at.item));
     let task: HTMLButtonElement | null = null;
@@ -315,7 +327,9 @@ export class SalsaTargetsElement extends HTMLElement {
       task = h('button', { type: 'button', className: 'task', part: 'task', testid: `salsa-task-${target.name}`, 'aria-label': m.taskLabel(target.name) }, m.task);
       task.addEventListener('click', () => this.dispatchEvent(new CustomEvent('salsa-task', { detail: { target: at.item }, bubbles: true, composed: true })));
     }
-    return h('li', { className: 'item', part: 'item' }, control, task);
+    // Not in the accessibility tree: the link or button is named by its target, and is what opens.
+    const open = h('span', { className: 'button open', part: 'open', 'aria-hidden': 'true' }, m.open);
+    return h('li', { className: 'card item', part: 'item' }, control, open, task);
   }
 
   /** Draws what the pager has. When the focused target went (a read no longer lists it), the focus

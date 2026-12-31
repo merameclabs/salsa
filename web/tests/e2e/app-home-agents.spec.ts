@@ -67,7 +67,10 @@ test('from home alone, a person gives an agent a task on a target, sees it runni
     await page.goto(appUrl());
     const box = page.getByTestId('app-runs-new');
     await expect(box.getByRole('heading', { name: 'What should an agent do?' })).toBeVisible();
-    await expect(page.getByTestId('app-home-needs-empty')).toHaveText('Nothing needs you now, and no agent has had a task yet.');
+    // Nothing needs them, runs or has ended: home says none of that, only the task box and the targets.
+    await expect(box.getByTestId('app-runs-new-task')).toBeVisible();
+    await expect(page.getByTestId('app-home-needs-empty')).toHaveCount(0);
+    await expect(page.getByTestId('app-home-at-work')).toHaveCount(0);
     // The one provider is the one a run uses: nothing to choose.
     await expect(box.getByTestId('app-runs-new-task')).toBeVisible();
     await expect(box.getByTestId('app-runs-new-provider')).toHaveCount(0);
@@ -103,7 +106,7 @@ test('from home alone, a person gives an agent a task on a target, sees it runni
     await expect(link).toHaveAttribute('href', new RegExp(`/app/targets/${target}\\?focus=agent&run=ru-`));
     // The run Start's link opens is this one.
     await expect(started).toHaveAttribute('href', (await link.getAttribute('href')) ?? '');
-    await expect(page.getByTestId('app-home-needs-empty')).toHaveText('Nothing needs you now.');
+    await expect(page.getByTestId('app-home-needs-empty')).toHaveText('Nothing is waiting for you.');
     await axeBoth(page, 'home, a run at work', found, () => expect(run).toHaveCount(1));
 
     // The model acts while the person writes another task: the box stays where it is, and the
@@ -141,7 +144,7 @@ test('from home alone, a person gives an agent a task on a target, sees it runni
     await page.locator('main h1').focus();
     await page.locator('main h1').hover();
     await expect(card).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByTestId('app-home-needs-empty')).toHaveText('Nothing needs you now.');
+    await expect(page.getByTestId('app-home-needs-empty')).toHaveText('Nothing is waiting for you.');
     await expect(run).toHaveCount(0);
     await expect(now.getByTestId('app-home-running')).toHaveCount(0);
   } finally {
@@ -154,7 +157,7 @@ test('from home alone, a person gives an agent a task on a target, sees it runni
 
 test('a person with no targets is told an administrator gives them, with no task box @app', async ({ browser }) => {
   const carol = await appSignedIn(browser, 'carol@example.test');
-  await expect(carol.getByTestId('salsa-targets-empty')).toHaveText('You have no targets yet: an administrator gives you targets through your roles.');
+  await expect(carol.getByTestId('salsa-targets-empty')).toHaveText('You have no targets yet. Ask an admin to give you access.');
   await expect(carol.getByTestId('app-runs-new')).toHaveCount(0);
   await expect(carol.getByTestId('app-home-now')).toHaveCount(0);
   await expect(carol.getByTestId('app-home-at-work')).toHaveCount(0);
@@ -164,7 +167,7 @@ test('a person with no targets is told an administrator gives them, with no task
 
 test('an admin with no targets is told to add a connection, and can @app', async ({ browser }) => {
   const frank = await appSignedIn(browser, 'frank@example.test');
-  await expect(frank.getByTestId('salsa-targets-empty')).toHaveText('You have no targets yet: add a connection, and give your people roles to use it.');
+  await expect(frank.getByTestId('salsa-targets-empty')).toHaveText('No targets yet. Add a connection, then give people a role that opens it.');
   await expect(frank.getByTestId('app-runs-new')).toHaveCount(0);
   const add = frank.getByTestId('app-home-add-target');
   await expect(add).toHaveText('Add a connection');
@@ -179,7 +182,7 @@ test('a person with targets and no LLM provider is told who sets one up @app', a
   await expect(alice.getByTestId('salsa-target-dev-ssh')).toBeVisible();
   const box = alice.getByTestId('app-runs-new');
   await expect(box.getByRole('heading', { name: 'What should an agent do?' })).toBeVisible();
-  await expect(box.getByTestId('app-runs-new-no-provider')).toHaveText('No LLM provider is set up for you yet: an admin sets one up under Agents, LLM providers.');
+  await expect(box.getByTestId('app-runs-new-no-provider')).toHaveText('No model provider is set up for you yet. Ask an admin to set one up.');
   await expect(box.getByTestId('app-runs-new-add-provider')).toHaveCount(0);
   await expect(box.getByTestId('app-runs-new-task')).toHaveCount(0);
   // Give a task, though no run can start: the sentence that says why takes the focus, in view.
@@ -188,6 +191,7 @@ test('a person with targets and no LLM provider is told who sets one up @app', a
   const why = box.getByTestId('app-runs-new-no-provider');
   await expect(why).toBeFocused();
   await expect(why).toBeInViewport();
+  await expect(why).toHaveText('To give a task on dev-ssh, an admin has to set up a model provider first.');
   await alice.context().close();
 });
 
@@ -254,7 +258,7 @@ test('home sees a provider set up or removed in another tab, at Give a task and 
     await expect(why).toBeVisible();
     const add = box.getByTestId('app-runs-new-add-provider');
     await expect(add).toBeVisible();
-    // Set up while the focus is on Add a provider: back in this tab, the form that
+    // Set up while the focus is on Set up a provider: back in this tab, the form that
     // replaces the sentence takes the focus, at Target, as no target is chosen.
     await add.focus();
     await setUpProvider(page, provider, vendor);

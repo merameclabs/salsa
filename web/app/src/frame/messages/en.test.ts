@@ -8,7 +8,7 @@ import { en, t, why } from './en.ts';
 
 test('a connection that never opened says why, in words for the codes a person can act on, and names any other', () => {
   assert.equal(why('auth_failed'), en['guacamole.why.auth_failed']);
-  assert.match(t('guacamole.failed', { why: why('auth_failed') }), /^The connection could not be opened: the target refused the sign-in/);
+  assert.match(t('frame.failed', { why: why('auth_failed') }), /^Couldn’t connect: the target refused the sign-in/);
   // Codes that share another's words.
   assert.equal(why('certificate_mismatch'), en['guacamole.why.host_key_mismatch']);
   assert.equal(why('forbidden'), en['guacamole.why.unknown_target']);

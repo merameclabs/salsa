@@ -341,7 +341,7 @@ pub(crate) fn note(kind: Kind, id: &str, task: &str, target: &str, event: &Value
                 _ => match detail["why"].as_str() {
                     Some(crate::runs::WHY_PROVIDER) => format!(
                         "it failed: {}. Its LLM provider {} is an admin's to mend, under Agents, \
-                         LLM providers",
+                         Model providers",
                         reason_of(event),
                         detail["provider"].as_str().unwrap_or("")
                     ),
@@ -1402,7 +1402,7 @@ pub(crate) mod tests {
             n.body,
             "Print it, on box: it failed: the provider answered 400: You have reached your \
              specified API usage limits. Its LLM provider claude is an admin's to mend, under \
-             Agents, LLM providers."
+             Agents, Model providers."
         );
         let long = json!({"text": format!("{}\nmore", "b".repeat(300)), "detail": {"state": "failed", "why": "turns"}});
         let n = note(Kind::Failed, "ru-6", "x", "t", &long);

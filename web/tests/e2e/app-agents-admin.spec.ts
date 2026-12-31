@@ -102,7 +102,7 @@ test('an admin pre-registers a hosted client, kills and lifts a person’s agent
   // Hosted clients, from the Agents area's sub-navigation.
   await frank.getByTestId('app-agents-nav-clients').click();
   await expect(frank).toHaveURL(/\/app\/admin\/clients$/);
-  await expectTitle(frank, 'Hosted clients · Salsa');
+  await expectTitle(frank, 'Apps · Salsa');
   await expect(frank.getByTestId('app-agents-nav-clients')).toHaveAttribute('aria-current', 'page');
 
   // The dialog: its client ID focused; a bad one and no redirect URI are told, nothing is made.
@@ -151,7 +151,7 @@ test('an admin pre-registers a hosted client, kills and lifts a person’s agent
 
   // Kill: answered once enforced; Lift takes Kill's place with the focus, and Enter lifts it.
   await frank.getByTestId(`app-clients-kill-${part(agent)}`).click();
-  await expect(frank.getByTestId('app-clients-status')).toHaveText(`Killed ${name} for dave@example.test: 0 sessions closed, 0 jobs stopped.`);
+  await expect(frank.getByTestId('app-clients-status')).toHaveText(`Killed ${name} for dave@example.test: 0 sessions closed, 0 running commands stopped.`);
   await expect(frank.getByTestId(`app-clients-state-${part(agent)}`)).toHaveText(/^Killed .* by frank@example\.test$/);
   await expect(frank.getByTestId(`app-clients-lift-${part(agent)}`)).toBeFocused();
   // dave sees it killed by frank, and can't lift it.
@@ -208,7 +208,7 @@ test("an admin kills, lifts and revokes a person's connector token, which is ref
 
   // Kill: its calls are refused; Lift, by the keyboard, takes them again.
   await frank.getByTestId(`app-tokens-kill-${part(made.agent)}`).click();
-  await expect(frank.getByTestId('app-tokens-status')).toHaveText(`Killed ${label}: 0 sessions closed, 0 jobs stopped.`);
+  await expect(frank.getByTestId('app-tokens-status')).toHaveText(`Killed ${label}: 0 sessions closed, 0 running commands stopped.`);
   await expect(frank.getByTestId(`app-tokens-state-${part(made.agent)}`)).toHaveText(/^Killed .* by frank@example\.test$/);
   await expect(frank.getByTestId(`app-tokens-lift-${part(made.agent)}`)).toBeFocused();
   const refused = await mcp(dave, made.token, 'tools/call', { name: 'session_open', arguments: { target: 'dev-ssh' } });
@@ -233,7 +233,7 @@ test("an admin kills, lifts and revokes a person's connector token, which is ref
   await expect(frank).toHaveURL(/\/app\/me\/agents$/);
   await expect(frank.getByTestId('app-mine-new-name')).toBeFocused();
   // frank may use no target: Make the token says why it makes none, never nothing at all.
-  await expect(frank.getByTestId('app-mine-new-no-targets')).toHaveText('You may use no target yet.');
+  await expect(frank.getByTestId('app-mine-new-no-targets')).toHaveText('You can’t use any target yet.');
   await frank.getByTestId('app-mine-new-name').fill('frank-e2e');
   await frank.locator('[data-testid="app-mine-new-tool"][data-value="shell_run"]').check();
   await frank.getByTestId('app-mine-new-create').click();
@@ -257,6 +257,9 @@ test("an admin reads the budgets and the server's settings, with no secret in th
   await expect(frank.getByTestId('app-settings-limits-sessions')).toHaveText('40');
   await expect(frank.getByTestId('app-settings-limits-jobs')).toHaveText('64');
   await expect(frank.getByTestId('app-settings-budget-desktops')).toHaveText(/^\d+$/);
+  // The rest of what it started with is folded under the budgets.
+  await expect(frank.getByTestId('app-settings-admin-roles')).toBeHidden();
+  await frank.getByTestId('app-settings-rest-summary').click();
   await expect(frank.getByTestId('app-settings-admin-roles')).toHaveText('admin');
   await expect(frank.getByTestId('app-settings-dialer-allow_loopback')).toHaveText('Yes');
   await expect(frank.getByTestId('app-settings-oidc-client_id')).not.toHaveText('');

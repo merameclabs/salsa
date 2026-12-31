@@ -3,7 +3,8 @@
 // holds the tabs' model (model.ts) and the heading's text; this renders the bar and a panel for
 // each tab, each panel with its element and its controls (session.tsx).
 //
-// - The bar is one line: the heading (the selected session's name) as its title,
+// - The bar is one line: the heading (the selected session's name), which only a screen reader
+//   meets (the selected tab shows the name),
 //   the tabs, each with its kind's icon, its state's dot and its close button, and at its end the
 //   selected panel's actions, which the panel draws over the room the bar keeps for them
 //   (`--ws-actions`, which the panel sets): they stay in the panel, after the tabs in the Tab
@@ -84,6 +85,8 @@ export function WorkspaceView({ ws, shown, heading, full, onSelect, onClose, onN
   const word = (key: string): string | undefined => {
     const state = states[key];
     if (state === undefined) return undefined;
+    // The target's own question is an answer to give; an agent's request is the run's "Waiting for you".
+    if (state.status === 'prompt') return t('workspace.tab.status.prompt');
     if (state.prompt) return t('workspace.tab.needs-you');
     return state.status === 'open' ? undefined : t(`workspace.tab.status.${state.status}`);
   };

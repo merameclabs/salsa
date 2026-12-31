@@ -197,8 +197,9 @@ export function InviteView() {
                 ? t('invite.text.admin', { name: read.invitation.name, server: location.host, email: read.invitation.email })
                 : t('invite.text', { name: read.invitation.name, inviter: read.invitation.invitedBy, server: location.host, email: read.invitation.email })}
             </p>
-            <p class="view-text">{t('invite.passkey')}</p>
-            <p class="view-text welcome-note">{t('invite.expires', { when: when(read.invitation.expiresAt) })}</p>
+            <p class="view-text welcome-note" data-testid="app-invite-note">
+              {t('invite.note', { when: when(read.invitation.expiresAt) })}
+            </p>
             {who !== null && (
               <p class="view-text" data-testid="app-invite-signed-in">
                 {t('invite.signed-in', { who, email: read.invitation.email })}

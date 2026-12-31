@@ -6,9 +6,10 @@
 // when the person has opened nothing they may still use, when the preference is off, when the read
 // fails (the list of every target is below it), or while home's search has text (`hidden`): the
 // search's matches are what home shows then. Home heads its full list "All targets" while Recent
-// shows, so the one doesn't run on into the other. Each is drawn as the list's tiles are:
-// its kind's icon, its name, its kind and its host (muted), and Give a task,
-// which chooses it in home's task box.
+// shows, so the one doesn't run on into the other. Each is drawn as the list's cards are:
+// its kind's icon, its name, its kind and its host on one muted line, the word Open (the card's
+// link drawn as its action: a press anywhere on the card opens) and Give a task, which chooses it
+// in home's task box.
 
 import type { RecentTarget } from '@salsa/api';
 import { useContext, useLayoutEffect, useState } from 'preact/hooks';
@@ -60,15 +61,23 @@ export function RecentTargets({ items, onTask }: { readonly items: readonly Rece
               <Icon icon={target.kind === 'ssh' ? squareTerminal : monitor} />
               <span class="target-words">
                 <span>{target.name}</span>
-                <span class="target-kind">{t(`kind.${target.kind}`)}</span>
-                {target.host ? <span class="target-kind">{target.host}</span> : null}
+                <span class="target-meta">
+                  <span>{t(`kind.${target.kind}`)}</span>
+                  {target.host ? <span>{target.host}</span> : null}
+                </span>
               </span>
             </a>
-            {onTask !== undefined && (
-              <button type="button" class="ds-button small target-task" data-testid={`app-recent-task-${target.name}`} aria-label={t('home.task.give.label', { target: target.name })} onClick={() => onTask(target.name)}>
-                {t('home.task.give')}
-              </button>
-            )}
+            <div class="target-actions">
+              {/* Not in the accessibility tree: the link is named by its target, and is what opens. */}
+              <span class="ds-button small target-open" aria-hidden="true">
+                {t('home.open')}
+              </span>
+              {onTask !== undefined && (
+                <button type="button" class="ds-button small quiet target-task" data-testid={`app-recent-task-${target.name}`} aria-label={t('home.task.give.label', { target: target.name })} onClick={() => onTask(target.name)}>
+                  {t('home.task.give')}
+                </button>
+              )}
+            </div>
           </li>
         ))}
       </ul>

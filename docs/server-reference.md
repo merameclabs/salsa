@@ -112,7 +112,7 @@ lean_launch = true   # false: refuse a person's RDP desktop when every place is 
   9 units at 30 frames a second and 5 at 15, and 3840 × 2160 costs 36. The encoder of the person
   who opened a desktop always runs at full rate, whatever it costs. Watchers share what is left:
   when the total is over the limit, watchers' video steps down to 15 frames a second, then to
-  stills (their session's details say `Egress: V (over capacity)`), and steps back up when there
+  stills (their session's details say `Picture: V (over capacity)`), and steps back up when there
   is room. The server logs `watch rung level` at each change. A desktop that the
   [GPU](#gpu-encoding) encodes costs no units.
 

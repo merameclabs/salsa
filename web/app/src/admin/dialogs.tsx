@@ -77,7 +77,7 @@ export function DeleteDialog({ target, onDone, onCancel }: {
 export type RenameResult = { readonly kind: 'renamed'; readonly target: AdminTarget } | { readonly kind: 'gone' };
 
 /** A target's name's rule, as the API checks it: what is wrong with `name`, or null. */
-function nameProblem(name: string): string | null {
+export function nameProblem(name: string): string | null {
   if (name === '') return t('admin.name-required');
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) return t('admin.rename.rule');
   if (name.startsWith('sbx-')) return t('admin.rename.sandbox');

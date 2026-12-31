@@ -23,8 +23,8 @@ test("the tools go in the tools' order, and only tools", () => {
 });
 
 test("a row's load, a kill's outcome, and its state say who killed it when it wasn't the person", () => {
-  assert.equal(loadText(1, 0), '1 session · 0 jobs');
-  assert.equal(killedText('nightly', 2, 1), 'Killed nightly: 2 sessions closed, 1 job stopped.');
+  assert.equal(loadText(1, 0), '1 session · 0 running commands');
+  assert.equal(killedText('nightly', 2, 1), 'Killed nightly: 2 sessions closed, 1 running command stopped.');
   const at = (s: string) => `at ${s}`;
   assert.equal(stateText(null, at), 'Active');
   const kill = { kill: 3, at: 'T', by: 'u-1', by_who: 'alice@example.test', reason: '', liftable: true };
@@ -63,7 +63,7 @@ test('an allow narrows only when a box is unchecked', () => {
 });
 
 test("an app's identity comes from its administrator or its document's host", () => {
-  assert.equal(kindText(answer), 'Registered by your administrator');
+  assert.equal(kindText(answer), 'Registered by an admin');
   const cimd: ConsentAnswer = { ...answer, client: { ...answer.client, kind: 'cimd', client_id: 'https://doc.test/c.json', host: 'doc.test' } };
   assert.equal(kindText(cimd), 'Its identity comes from doc.test');
 });
@@ -73,10 +73,10 @@ test("an app's identity comes from its administrator or its document's host", ()
 // or a connector token).
 test("a kill's outcome, and the targets it couldn't reach", () => {
   const killed = killedText('nightly', 2, 1);
-  assert.equal(withUnreached(killed, []), 'Killed nightly: 2 sessions closed, 1 job stopped.');
-  assert.equal(withUnreached(killed, ['prod-ssh']), 'Killed nightly: 2 sessions closed, 1 job stopped. Couldn’t reach prod-ssh.');
+  assert.equal(withUnreached(killed, []), 'Killed nightly: 2 sessions closed, 1 running command stopped.');
+  assert.equal(withUnreached(killed, ['prod-ssh']), 'Killed nightly: 2 sessions closed, 1 running command stopped. Couldn’t reach prod-ssh.');
   assert.equal(
     withUnreached(killedText('<b>x</b>', 0, 0), ['a', 'b']),
-    'Killed <b>x</b>: 0 sessions closed, 0 jobs stopped. Couldn’t reach a, b.',
+    'Killed <b>x</b>: 0 sessions closed, 0 running commands stopped. Couldn’t reach a, b.',
   );
 });

@@ -93,7 +93,7 @@ test('a role taken from a person in Users ends their terminal, says so before Sa
     const warning = frank.getByTestId('app-admin-user-roles-warning');
     await expect(warning).toBeEmpty();
     await roles.fill('');
-    await expect(warning).toHaveText(`Saving this ends the sessions of ${email.split('@')[0]} and of their agents on connections that only the roles you took away let them use.`);
+    await expect(warning).toHaveText(`Saving this takes away ${role}: the sessions of ${email.split('@')[0]} and of their agents end on connections that no other role of theirs opens. Their account and their other sessions stay.`);
     await roles.fill(role);
     await expect(warning).toBeEmpty();
     await expect(page.getByTestId('app-session-error')).toBeHidden();

@@ -460,9 +460,10 @@ test("an agent's desktop recording lists its calls, and a click seeks to one", a
   await expect(rows).toHaveCount(4);
   const statuses = [opened.status, observed.status, acted.status, closed.status];
   const tools = ['session_open', 'observe', 'act', 'session_close'];
+  const words = ['Opened the session', 'Looked at the screen', 'Used the mouse or keyboard', 'Closed the session'];
   for (let i = 0; i < 4; i++) {
     await expect(rows.nth(i)).toHaveAttribute('data-kind', 'call');
-    await expect(rows.nth(i)).toHaveText(new RegExp(`^\\d+:\\d\\d · #${i + 1} ${tools[i]} · ${statuses[i]}$`));
+    await expect(rows.nth(i)).toHaveText(new RegExp(`^\\d+:\\d\\d · ${words[i]} #${i + 1} ${tools[i]} · ${statuses[i]}$`));
   }
   expect((await playerView(page)).timeline).toBe(4);
   // A click on the act's row seeks to it, paused.
@@ -517,7 +518,7 @@ test('a tampered desktop recording shows an error and draws nothing', async ({ p
   await page.goto(appUrl(`recordings/${id}`));
   const error = page.getByTestId('app-recording-verification');
   await expect(error).toHaveAttribute('data-ok', 'false', { timeout: 15_000 });
-  await expect(error).toContainText('fails verification: segment 0:');
+  await expect(error).toContainText('failed its integrity check (segment 0:');
   // No player: nothing to play, and nothing drawn.
   await expect(page.getByTestId('app-player-toggle')).toHaveCount(0);
   await expect(page.locator('salsa-player')).toHaveCount(0);

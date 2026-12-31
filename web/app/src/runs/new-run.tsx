@@ -1,7 +1,7 @@
 // The one form that starts a run, which
-// the runs view and home's task box both draw: a skill when the person has some, a target
-// and others it is also on, the skill's inputs, a provider (when there is more than one: the one there
-// is, else the first, is chosen), and the task. Home heads it "What should an agent do?", and its
+// the runs view and home's task box both draw: a skill when the person has some and its inputs, a
+// target and the task, Start, and under More options the others it is also on and a provider (when
+// there is more than one: the one there is, else the first, is chosen). Home heads it "What should an agent do?", and its
 // tiles' Give a task chooses their target here (`preset`), the focus going to the task (with no
 // provider, to the sentence that says who sets one up). Once a run starts, "Started a run on T" links
 // to its agent panel, and the focus stays on Start, for another task.
@@ -112,6 +112,11 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
   const [also, setAlso] = useState<readonly string[]>(had.draft.also);
   // A name left in Also on's field, not added: Start refuses it there rather than go without it.
   const [alsoTyped, setAlsoTyped] = useState('');
+  const [more, setMore] = useState(false);
+  // The runs view's form is one row (the target, the task, Start) until the person is in it or it
+  // holds what they wrote: then More options shows under it, and stays. (The task's help is a
+  // screen reader's, as on home: shown on the first press in the form, it moved the button pressed.)
+  const [used, setUsed] = useState(() => place === 'home' || had.draft.task !== '' || had.draft.skill !== '' || had.draft.also.length > 0);
   const [provider, setProvider] = useState(() => had.draft.provider || (early?.value?.providers[0]?.name ?? ''));
   const [task, setTask] = useState(had.draft.task);
   // Why the microphone brought no words, said under the task.
@@ -133,6 +138,9 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
   const providersAsked = useRef(0);
   // The target Give a task chose while no run could start (no provider): chosen once one is.
   const givenWaiting = useRef<string | null>(null);
+  // The same, as the page shows it: the sentence that says who sets a provider up names the target,
+  // and an admin's Set up a provider is the main action, so that the press is seen to have done something.
+  const [given, setGiven] = useState<string | null>(null);
   // Once the providers go from none to some with the focus in the sentence that said so: the form
   // that replaces it takes the focus (this render's, so that it sees the form as it is now).
   const back = useRef(() => {});
@@ -178,7 +186,10 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
         if (items.length === 0 && document.getElementById('app-runs-new')?.contains(document.activeElement)) setFocusNext('app-runs-new-no-provider');
         if (then !== undefined) then(items);
         else if (items.length > 0 && inSentence) back.current();
-        if (items.length > 0) givenWaiting.current = null;
+        if (items.length > 0) {
+          givenWaiting.current = null;
+          setGiven(null);
+        }
       },
       (e: unknown) => seq === providersAsked.current && failed(e),
     );
@@ -265,6 +276,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
           return;
         }
         givenWaiting.current = name;
+        setGiven(name);
         setFocusNext('app-runs-new-no-provider');
       });
   }, [preset, choices.state]);
@@ -496,7 +508,9 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
         // The lists beside it show the run, if it started.
         if (said.unsure) refresh();
         // Beside a form out of the window nobody reads it: over the page too.
-        const at = says.current?.getBoundingClientRect();
+        // (Empty, the status has no box: the heading over it stands where it will.)
+        const box = says.current;
+        const at = (box === null || box.getClientRects().length > 0 ? box : (box.previousElementSibling ?? box))?.getBoundingClientRect();
         if (at === undefined || at.bottom <= 0 || at.top >= innerHeight) sayRefused(said);
       }
     },
@@ -508,13 +522,16 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
   useLayoutEffect(() => () => showForm(null), []);
 
   const home = place === 'home';
+  // Also on is offered once a target is chosen and there are others; what is chosen or typed in it,
+  // or said of it, keeps More options open.
+  const canAlso = choices.state === 'ready' && target !== '' && (only === null ? choices.targets.length > 1 || choices.more : only.length > 1);
+  const moreHeld = also.length > 0 || alsoTyped !== '' || errors.also !== undefined;
   const none = choices.state === 'ready' && choices.targets.length === 0;
   // On home, a person with no target has no task box: the targets' empty state says what to do.
   if (home && none) return null;
   return (
     <section id="app-runs-new" class={`inbox-section runs-new${home ? ' home-task' : ''}`} data-testid="app-runs-new" aria-labelledby="app-runs-new-heading">
       <h2 id="app-runs-new-heading">{t(home ? 'home.task.title' : 'runs.new.title')}</h2>
-      {!home && <p class="view-text">{t('runs.new.text')}</p>}
       <p ref={says} role="status" class="admin-status" data-testid="app-runs-new-status">
         {typeof status === 'string' ? (
           status
@@ -547,17 +564,17 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
       )}
       {choices.state === 'ready' && !none && choices.providers.length === 0 && (
         <p id="app-runs-new-no-provider" tabIndex={-1} data-testid="app-runs-new-no-provider">
-          {t(admin ? 'agent.no-provider.admin' : 'agent.no-provider')}{' '}
+          {given !== null ? t(admin ? 'runs.new.no-provider.given.admin' : 'runs.new.no-provider.given', { target: given }) : t(admin ? 'agent.no-provider.admin' : 'agent.no-provider')}{' '}
           {admin && (
-            // It opens LLM providers' Set up a provider there.
-            <a href={href({ view: 'admin-providers' })} onClick={askOnClick('provider')} data-testid="app-runs-new-add-provider">
+            // It opens Model providers' Set up a provider there.
+            <a href={href({ view: 'admin-providers' })} onClick={askOnClick('provider')} {...(home ? { class: `ds-button small${given !== null ? ' primary' : ''}` } : {})} data-testid="app-runs-new-add-provider">
               {t('runs.new.add-provider')}
             </a>
           )}
         </p>
       )}
       {choices.state === 'ready' && choices.providers.length === 0 && (
-        <p>
+        <p class="runs-new-own">
           <a href={href({ view: 'mine' })} data-testid="app-runs-new-own-agent">
             {t('runs.new.own-agent')}
           </a>
@@ -566,6 +583,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
       {choices.state === 'ready' && choices.providers.length > 0 && choices.targets.length > 0 && (
         <form
           class={`agent-form runs-form${home ? ' home-task-form' : ''}`}
+          onFocusIn={() => setUsed(true)}
           onSubmit={(e) => {
             e.preventDefault();
             start();
@@ -582,6 +600,17 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
               choices={[{ value: '', label: t('runs.new.skill.none') }, ...choices.skills.map((k) => ({ value: k.name, label: `${k.name}: ${k.description}` }))]}
             />
           )}
+          {skill?.inputs.map((name) => (
+            <Field
+              key={`${skill.name}/${name}`}
+              id={`app-runs-new-input-${name}`}
+              label={name}
+              value={values[name] ?? ''}
+              onInput={(value) => setValues((was) => ({ ...was, [name]: value }))}
+              error={errors.inputs?.[name]}
+              required
+            />
+          ))}
           <TargetPicker
             id="app-runs-new-target"
             testId="app-runs-new-target"
@@ -596,45 +625,6 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
             more={choices.more}
             only={only}
           />
-          {target !== '' && (only === null ? choices.targets.length > 1 || choices.more : only.length > 1) && (
-            <TargetsPicker
-              id="app-runs-new-also"
-              testId="app-runs-new-also"
-              legend={t('runs.new.also')}
-              values={also}
-              onChange={(values) => {
-                setAlso(values);
-                // What was said of Also on isn't about the list as it is now.
-                setErrors(({ also: _, ...rest }) => rest);
-              }}
-              onTyped={setAlsoTyped}
-              error={errors.also}
-              first={choices.targets}
-              more={choices.more}
-              only={only}
-              exclude={[target]}
-            />
-          )}
-          {skill?.inputs.map((name) => (
-            <Field
-              key={`${skill.name}/${name}`}
-              id={`app-runs-new-input-${name}`}
-              label={name}
-              value={values[name] ?? ''}
-              onInput={(value) => setValues((was) => ({ ...was, [name]: value }))}
-              error={errors.inputs?.[name]}
-              required
-            />
-          ))}
-          {choices.providers.length > 1 && (
-            <Select
-              id="app-runs-new-provider"
-              label={t('agent.provider')}
-              value={provider}
-              onChange={setProvider}
-              choices={choices.providers.map((p) => ({ value: p.name, label: t('agent.provider.choice', { name: p.name, model: p.model }) }))}
-            />
-          )}
           <TextArea
             id="app-runs-new-task"
             label={skill === null ? t('runs.new.task') : t('runs.new.task.more')}
@@ -645,7 +635,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
               setHeard(null);
             }}
             error={errors.task ?? heard ?? undefined}
-            rows={3}
+            rows={home ? 3 : 1}
           />
           {choices.speech && (
             <div>
@@ -657,6 +647,53 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
               {t('agent.start')}
             </Button>
           </div>
+          {/* What few tasks need: its other targets, and which provider when there are several. */}
+          {used && (canAlso || choices.providers.length > 1) && (
+            <details
+              class="runs-form-more"
+              open={more || moreHeld}
+              data-testid="app-runs-new-more"
+              onToggle={(e) => {
+                // What is chosen in it keeps it open: closed, it would hide where the run goes.
+                if (!e.currentTarget.open && moreHeld) e.currentTarget.open = true;
+                else setMore(e.currentTarget.open);
+              }}
+            >
+              <summary data-testid="app-runs-new-more-toggle">
+                {t('runs.new.more')}
+              </summary>
+              <div class="runs-form-more-fields">
+              {canAlso && (
+                <TargetsPicker
+                  id="app-runs-new-also"
+                  testId="app-runs-new-also"
+                  legend={t('runs.new.also')}
+                  values={also}
+                  onChange={(values) => {
+                    setAlso(values);
+                    // What was said of Also on isn't about the list as it is now.
+                    setErrors(({ also: _, ...rest }) => rest);
+                  }}
+                  onTyped={setAlsoTyped}
+                  error={errors.also}
+                  first={choices.targets}
+                  more={choices.more}
+                  only={only}
+                  exclude={[target]}
+                />
+              )}
+              {choices.providers.length > 1 && (
+                <Select
+                  id="app-runs-new-provider"
+                  label={t('agent.provider')}
+                  value={provider}
+                  onChange={setProvider}
+                  choices={choices.providers.map((p) => ({ value: p.name, label: t('agent.provider.choice', { name: p.name, model: p.model }) }))}
+                />
+              )}
+              </div>
+            </details>
+          )}
         </form>
       )}
     </section>

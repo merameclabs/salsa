@@ -91,7 +91,7 @@ async function openDesktop(page: Page): Promise<{ p: Locator; target: string; x:
 async function teach(p: Locator, x: number, y: number): Promise<{ x: number; y: number }> {
   await p.getByTestId('app-session-menu').click();
   await p.getByTestId('app-session-menu-teach').click();
-  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 0 steps so far. Do the task, then Stop.');
+  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 0 steps so far. Do the task once, then press Stop to check the steps.');
   let last = await panelPoint(p, x, y);
   await expect
     .poll(async () => {
@@ -132,7 +132,7 @@ test('a person does a task once on a desktop, the model drafts a skill from it, 
   await page.keyboard.type(word);
   await page.keyboard.press('Enter');
   await expect.poll(typed, { timeout: 15_000 }).toBe(`${word}\n`);
-  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 3 steps so far. Do the task, then Stop.');
+  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 3 steps so far. Do the task once, then press Stop to check the steps.');
   await p.getByTestId('app-teach-stop').click();
   const dialog = page.getByTestId('app-teach-dialog');
   // What was typed is a secret, and not said, until the person says it is none.
@@ -158,11 +158,13 @@ test('a person does a task once on a desktop, the model drafts a skill from it, 
   // The draft, in the Skills page's New skill dialog.
   await expect(page.locator('main h1')).toHaveText('Skills', { timeout: 30_000 });
   const edit = page.getByTestId('app-skills-edit-dialog');
-  await expect(edit.getByTestId('app-skills-edit-text')).toHaveText(`Salsa's model drafted this skill from what you did on ${target}. Read it before you save it.`);
+  await expect(edit.getByTestId('app-skills-edit-text')).toHaveText(`Salsa’s model drafted this skill from what you did on ${target}. Read it, change what is wrong, then press Save.`);
   await expect(edit.getByTestId('app-skills-edit-name')).toHaveValue(name);
   await expect(edit.getByTestId('app-skills-edit-description')).toHaveValue(description);
   await expect(edit.getByTestId('app-skills-edit-instructions')).toHaveValue(instructions);
   await expect(edit.getByTestId('app-skills-edit-inputs')).toHaveValue('word');
+  // The draft names its target, so More options is open on it.
+  await expect(edit.getByTestId('app-skills-edit-targets')).toBeVisible();
   await expect(edit.getByTestId('app-skills-edit-targets')).toHaveValue(target);
   await expect(edit.getByTestId('app-skills-edit-name')).toBeFocused();
 
@@ -187,9 +189,9 @@ test('a person does a task once on a desktop, the model drafts a skill from it, 
   // The person edits it, and saves it.
   await edit.getByTestId('app-skills-edit-description').fill('Type a word in the window, then Return');
   await edit.getByTestId('app-skills-save').click();
-  await expect(page.getByTestId('app-skills-status')).toHaveText(`Created ${name}.`);
+  await expect(page.getByTestId('app-skills-status')).toHaveText(`Saved ${name}. To use it, press Give a task.`);
   const card = page.locator(`[data-testid="app-skills-skill"][data-skill="${name}"]`);
-  await expect(card.getByTestId('app-skills-skill-about')).toHaveText(`Inputs: word · On ${target} · Not shared`);
+  await expect(card.getByTestId('app-skills-skill-about')).toHaveText(`Inputs: word · On ${target}`);
 
   // A run from it, with another word: the model is told the instructions and the word, and the
   // window sees it typed.
@@ -225,7 +227,7 @@ test('a draft the provider can not write says why and can be asked for again, an
   // Cancel: no step is kept, and the desktop has the keyboard again.
   const at = await teach(p, x, y);
   await page.mouse.click(at.x, at.y);
-  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 1 step so far. Do the task, then Stop.');
+  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 1 step so far. Do the task once, then press Stop to check the steps.');
   await p.getByTestId('app-teach-cancel').click();
   await expect(p.getByTestId('app-teach')).toHaveCount(0);
   await expect(page.getByTestId('app-teach-dialog')).toBeHidden();
@@ -245,7 +247,7 @@ test('a draft the provider can not write says why and can be asked for again, an
   await page.mouse.click(again.x, again.y);
   await p.getByTestId('app-session-menu').click();
   await p.getByTestId('app-session-menu-win').click();
-  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 2 steps so far. Do the task, then Stop.');
+  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 2 steps so far. Do the task once, then press Stop to check the steps.');
   await p.getByTestId('app-teach-stop').click();
   const dialog = page.getByTestId('app-teach-dialog');
   await expect(dialog.getByTestId('app-teach-step-text')).toHaveText([`Click at (${x}, ${y})`, 'Press super']);
@@ -454,7 +456,7 @@ for (const egress of ['v', 'passthrough'] as const) {
       const edit = page.getByTestId('app-skills-edit-dialog');
       await expect(edit.getByTestId('app-skills-edit-name')).toHaveValue(name, { timeout: 30_000 });
       await edit.getByTestId('app-skills-save').click();
-      await expect(page.getByTestId('app-skills-status')).toHaveText(`Created ${name}.`);
+      await expect(page.getByTestId('app-skills-status')).toHaveText(`Saved ${name}. To use it, press Give a task.`);
 
       const drafts = sent.filter((r) => r.includes('/api/v1/skill-drafts'));
       expect(drafts.length).toBe(1);
@@ -512,7 +514,7 @@ test('a password the screen showed stays a secret until the person unticks what 
   const secret = 'Type a secret: ••••••';
   const [seen, list, press] = [dialog.getByTestId('app-teach-seen'), dialog.getByTestId('app-teach-seen-step'), dialog.getByTestId('app-teach-seen-untick')];
   await expect(typed).toHaveText([secret, secret, secret]);
-  await expect(seen).toContainText('A password that was on the screen may be among them');
+  await expect(seen).toContainText('One may be a password: read them before you untick.');
   await expect(list).toHaveText(['Step 1: s••••••', 'Step 5: s••••••']);
   await expect(press).toHaveText('No secrets: untick these 2');
   // It is what the person comes to first, and not its button: a Return or a Space more, meant for
@@ -556,7 +558,7 @@ test('ten typed values are unticked from the keyboard one after the other, each 
   const dialog = page.getByTestId('app-teach-dialog');
   const typed = dialog.getByTestId('app-teach-step-text').filter({ hasText: /^Type/ });
   await expect(typed).toHaveText(words.map(() => 'Type a secret: ••••••'));
-  await expect(dialog).toContainText('Everything you typed starts as Secret and isn’t sent: untick what the skill should know');
+  await expect(dialog).toContainText('What you typed is marked Secret and isn’t sent: untick what the skill needs to know.');
   const secret = dialog.getByTestId('app-teach-secret');
   await secret.first().focus();
   for (const [i] of words.entries()) {
@@ -604,11 +606,11 @@ test('on an rdp desktop in physical mode what the person types is steps, and Esc
   await expect.poll(async () => (await desktopRgb(page))?.rgb === blank, { timeout: 15_000 }).toBe(false);
   await page.keyboard.press('Enter');
   await fileHolds(desk.vnc, file, 'rdp', 15_000);
-  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 3 steps so far. Do the task, then Stop.');
+  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 3 steps so far. Do the task once, then press Stop to check the steps.');
   // The Session menu's Send the Windows key goes as its scancode: a step as on VNC.
   await p.getByTestId('app-session-menu').click();
   await p.getByTestId('app-session-menu-win').click();
-  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 4 steps so far. Do the task, then Stop.');
+  await expect(p.getByTestId('app-teach-count')).toHaveText('Teaching a skill: 4 steps so far. Do the task once, then press Stop to check the steps.');
   await p.getByTestId('app-teach-stop').click();
   const dialog = page.getByTestId('app-teach-dialog');
   const texts = dialog.getByTestId('app-teach-step-text');
@@ -703,7 +705,8 @@ test('a screen goes to the model only once the secret in it was looked for, and 
   // Stop waits for no look, and asks for none of what the screen showed: that is for a Draft.
   const dialog = page.getByTestId('app-teach-dialog');
   await expect(dialog.getByTestId('app-teach-step-text')).toHaveText(['Click at (200, 100)', 'Type a secret: ••••••', 'Press Return', 'Type a secret: ••••••', 'Press Return']);
-  await expect(dialog.getByTestId('app-teach-seen')).toContainText('Salsa covers them where you typed them');
+  await expect(dialog.getByTestId('app-teach-seen')).toContainText('The screen seems to have shown what you typed in these steps.');
+  await expect(dialog.getByTestId('app-teach-screens-note')).toHaveText('Salsa covers a secret on the screens where it finds it, and can miss some: look, and teach again with a made-up value if one shows.');
   await expect(dialog.getByTestId('app-teach-seen-step')).toHaveText([/^Step 2: /, 'Step 4: e••••••']);
   await dialog.getByTestId('app-teach-secret').nth(1).uncheck();
   await expect(dialog.getByTestId('app-teach-step-text').nth(3)).toHaveText('Type “echo other-words”');

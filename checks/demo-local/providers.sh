@@ -266,7 +266,7 @@ from_the_file() {
   start_demo
   grep -qxF "demo-local: $FILE may be read by others (mode 0644): not read. Make it yours alone (chmod 600 $FILE) and start again" "$W/err" ||
     fail "a file of mode 0644 isn't refused by name: $(cat "$W/err")"
-  grep -q "^Agents: no LLM provider. Put ANTHROPIC_API_KEY (or OPENAI_API_KEY, or GEMINI_API_KEY) in the environment of just demo-local, or as a line ANTHROPIC_API_KEY=… in $FILE" "$W/out" ||
+  grep -q "^Agents: no model provider. Put ANTHROPIC_API_KEY (or OPENAI_API_KEY, or GEMINI_API_KEY) in the environment of just demo-local, or as a line ANTHROPIC_API_KEY=… in $FILE" "$W/out" ||
     fail "with no key it doesn't say where one goes: $(cat "$W/out")"
   api GET /providers | jq -e '.items == []' >/dev/null || fail "with the file refused, the app offers: $(api GET /providers)"
   no_leak refused "$FKEY"
@@ -304,7 +304,7 @@ refused_and_behind_a_ca() {
   grep -qF "OPENAI_API_KEY found (OPENAI_API_KEY in the environment, OPENAI_CA_FILE in the environment): no provider set up: OPENAI_CA_FILE $W/not-pem.crt: the CA certificates must be PEM" "$W/out" ||
     fail "a CA file that isn't PEM isn't said with its variable: $(cat "$W/out")"
   ! grep -qF -- "--ca-file $W" "$W/out" || fail "the demo names the CLI's --ca-file for a variable: $(cat "$W/out")"
-  grep -q "^Agents: no LLM provider" "$W/out" || fail "with the provider refused, the Agents line: $(cat "$W/out")"
+  grep -q "^Agents: no model provider" "$W/out" || fail "with the provider refused, the Agents line: $(cat "$W/out")"
   api GET /providers | jq -e '.items == []' >/dev/null || fail "with the base URL refused, the app offers: $(api GET /providers)"
   no_leak bad-url "$KEY" "$OKEY"
   end_demo bad-url

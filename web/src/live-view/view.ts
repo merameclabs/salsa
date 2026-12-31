@@ -25,7 +25,16 @@ export interface CanvasPart {
   style: { opacity: string };
 }
 
+/** What the view shows, by name, for its look: the status's dot takes its colour from it. */
+export type ViewState = 'connecting' | LeaseState | 'ssh' | 'ended' | 'error';
+
+/** The view's root: its state by name (`data-state`). */
+export interface RootPart {
+  dataset: { state?: string };
+}
+
 export interface ViewParts {
+  root: RootPart;
   status: Part;
   request: Part;
   requestWhat: Part;
@@ -45,7 +54,7 @@ export { AGENT_WORDS_LABEL, KIND_TEXT, requestSentence };
 export const STATUS: Record<LeaseState, string> = {
   agent: 'The agent is working.',
   paused: 'Paused: no one is in control.',
-  person: "A person is in control. The agent's view is hidden until they hand back.",
+  person: "A person is in control. The agent’s view is hidden until they hand back.",
 };
 
 export const CONNECTING = 'Connecting…';
@@ -53,22 +62,22 @@ export const SSH_TEXT = 'An SSH session has no desktop to show.';
 /** An ssh session's status after its Pause or Take over: what the view did, not who is in control. */
 export const SSH_ASKED_TEXT = `${SSH_TEXT} Salsa was asked to pause the agent: its page shows who is in control now.`;
 /** Under a request the view has no connection to follow. */
-export const UNFOLLOWED_NOTE = "This view can't follow an SSH session: Salsa's page shows whether the request is still open.";
+export const UNFOLLOWED_NOTE = "This view can’t show an SSH session: Salsa’s page shows whether the request is still open.";
 /** Where Pause and Take over would be, for a session Salsa's page doesn't show (a service
  * principal's): only that page ends a pause, so the view starts none. */
 export const NO_PAGE_NOTE =
-  "Pause and Take over aren't offered here: Salsa's page doesn't show this agent's sessions, so no one could hand the session back.";
+  "Pause and Take over aren’t offered here: Salsa’s page doesn’t show this agent’s sessions, so no one could hand the session back.";
 /** Under an ssh session's request when no page shows the session either. */
 export const UNFOLLOWED_NO_PAGE_NOTE =
-  "This view can't follow an SSH session: the request is open until its time runs out.";
-export const ENDED_TEXT = 'The session has ended.';
+  "This view can’t show an SSH session: the request is open until its time runs out.";
+export const ENDED_TEXT = 'This session ended.';
 export const DISCONNECTED_TEXT = 'Disconnected.';
 /** Under a request whose view lost its connection. */
-export const DISCONNECTED_NOTE = "This view has lost its connection: Salsa's page shows whether the request is still open.";
+export const DISCONNECTED_NOTE = "This view has lost its connection: Salsa’s page shows whether the request is still open.";
 /** The same, for a session no page shows. */
-export const DISCONNECTED_NO_PAGE_NOTE = "This view has lost its connection: it can't tell whether the request is still open.";
+export const DISCONNECTED_NO_PAGE_NOTE = "This view has lost its connection: it can’t tell whether the request is still open.";
 /** A failed call of the agent's, by its code alone (`failedCall`). */
-export const CALL_FAILED = 'This call failed';
+export const CALL_FAILED = 'That didn’t work';
 
 /** What the view says of a tool call of the agent's that failed: Salsa's code for it, and no
  * more. The result's own line can quote the agent's arguments at any length (`kind is "…"`), and
@@ -83,7 +92,37 @@ export function failedCall(result: Record<string, unknown>): string {
       code = /^error code=([a-z0-9_]+)/.exec(text)?.[1] ?? code;
     }
   }
-  return code !== null && /^[a-z0-9_]{1,64}$/.test(code) ? `${CALL_FAILED}: error code=${code}.` : `${CALL_FAILED}.`;
+  if (code === null || !/^[a-z0-9_]{1,64}$/.test(code)) return `${CALL_FAILED}.`;
+  return Object.hasOwn(WHY, code) ? `${CALL_FAILED}: ${WHY[code]} (${code}).` : `${CALL_FAILED} (${code}).`;
+}
+
+/** Why Salsa refused, for the codes a person meets here, in plain words (no capital, no stop). */
+const WHY: Readonly<Record<string, string>> = {
+  session_expired: 'the session is over',
+  control_revoked: 'a person has taken over',
+  paused: 'the agent is paused',
+  rate_limited: 'Salsa is busy. Try again shortly',
+  at_capacity: 'Salsa is busy. Try again shortly',
+  forbidden: 'this agent may not do that',
+  unauthenticated: 'the agent’s sign-in has ended',
+};
+/** A refusal with no words of its own. */
+export const REFUSED = 'Salsa couldn’t do that';
+/** The view never began: its own trouble (`error: …`), after this. */
+export const NOT_STARTED = 'The live view couldn’t start';
+
+/** A line of Salsa's (`error code=CODE …: MESSAGE`) in plain words, with its code after them for
+ * whoever is asked about it: `The session is over (session_expired).` The message after the code
+ * isn't shown: it can quote a call's arguments. The view's own trouble (`error: WHAT`) reads
+ * `The live view couldn’t start: WHAT.` Any other text is as it came. */
+export function plainError(line: string): string {
+  const code = /^error code=([a-z0-9_]{1,64})(?![a-z0-9_])/.exec(line)?.[1];
+  if (code !== undefined) {
+    const why = Object.hasOwn(WHY, code) ? WHY[code]! : REFUSED;
+    return `${why[0]!.toUpperCase()}${why.slice(1)} (${code}).`;
+  }
+  const own = /^error: (.+)$/s.exec(line)?.[1];
+  return own !== undefined ? `${NOT_STARTED}: ${own}.` : line;
 }
 
 /** The agent's open request in a tool's result (`request_human`'s `structuredContent.request`),
@@ -135,6 +174,7 @@ export class View {
     this.#p.error.hidden = true;
     this.#p.status.textContent = this.#ssh ? SSH_TEXT : CONNECTING;
     this.#p.status.hidden = false;
+    this.#state(this.#ssh ? 'ssh' : 'connecting');
     this.#buttons();
     this.#dim(false);
   }
@@ -145,6 +185,7 @@ export class View {
     this.#ssh = true;
     this.#lease = null;
     this.#p.status.textContent = SSH_TEXT;
+    this.#state('ssh');
     this.#buttons();
     // A request from the tool's result: nothing will follow it.
     if (this.#request !== null) this.setRequest(this.#request, false);
@@ -174,7 +215,10 @@ export class View {
   setLease(state: LeaseState): void {
     if (this.#ssh) return;
     this.#lease = state;
-    if (!this.#over) this.#p.status.textContent = STATUS[state];
+    if (!this.#over) {
+      this.#p.status.textContent = STATUS[state];
+      this.#state(state);
+    }
     this.#buttons();
     this.#dim(state === 'person');
   }
@@ -213,6 +257,7 @@ export class View {
     this.#p.status.textContent = '';
     this.#p.status.hidden = true;
     this.#p.reconnect.hidden = !retry;
+    this.#state('error');
     this.#buttons();
     this.#dim(false);
     this.error(text);
@@ -240,6 +285,7 @@ export class View {
     this.#p.status.textContent = closed ? ENDED_TEXT : DISCONNECTED_TEXT;
     this.#p.status.hidden = false;
     this.#p.reconnect.hidden = false;
+    this.#state('ended');
     this.#buttons();
     this.#dim(false);
   }
@@ -251,6 +297,10 @@ export class View {
     const live = !this.#over && this.#page;
     this.#p.pause.hidden = !(live && (s === 'agent' || this.#ssh));
     this.#p.takeOver.hidden = !(live && (s === 'agent' || s === 'paused' || this.#ssh));
+  }
+
+  #state(state: ViewState): void {
+    this.#p.root.dataset.state = state;
   }
 
   #dim(held: boolean): void {

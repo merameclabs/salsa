@@ -11,6 +11,8 @@ import { type RecordingSource, type Ticket, TicketError, type TicketRequest } fr
 import { PROPERTIES, type SalsaDesktopElement, type SalsaPlayerElement, type SalsaTerminalElement } from '@salsa/elements';
 
 import './frame.css';
+import { whyFramed } from './messages/en.ts';
+import { lineFor, noticeElement } from './notice.ts';
 import { type FrameElement, type HostMessage, closedStatus, elementFor, frameTicket, leaseMessage, parseHostMessage } from './protocol.ts';
 
 type Shown = SalsaTerminalElement | SalsaDesktopElement | SalsaPlayerElement;
@@ -68,9 +70,31 @@ const source: RecordingSource = async (request, signal) => {
   return new Response(answer.body, { headers: { 'Content-Type': answer.contentType } });
 };
 
+/** The frame's line over the session it shows, or none. */
+let notice: HTMLElement | null = null;
+
+/** The frame's line for a session element's state: `Connecting…` until it opens, nothing while it
+ * is open, and its end or why it never opened after that, with `again` (which opens it anew) as
+ * its one action, if any. The host hears each state too (`reportStatus`). */
+function sayStatus(element: SalsaTerminalElement | SalsaDesktopElement, signal: AbortSignal, again: (() => void) | null): void {
+  let opened = false;
+  const say = () => {
+    const { status, error } = element.status;
+    if (status === 'open') opened = true;
+    const line = lineFor(status, error, opened, again !== null, whyFramed);
+    notice?.remove();
+    notice = line === null ? null : noticeElement(line, () => again?.());
+    if (notice !== null) document.body.append(notice);
+  };
+  element.addEventListener('salsa-status', say, { signal });
+  say();
+}
+
 /** Closes what the frame shows, if anything, and tells the host: removing an element closes its
  * session (or disposes its player) without an event of its own, so the frame reports the close. */
 function clear(): void {
+  notice?.remove();
+  notice = null;
   if (shown === null) return;
   const { element, which, session, listening } = shown;
   shown = null;
@@ -111,6 +135,7 @@ function open(target: string, kind: 'ssh' | 'vnc' | 'rdp'): void {
   const { element, signal } = show(made, which, () => made.status.session);
   if (kind === 'rdp') (element as SalsaDesktopElement).protocol = 'rdp';
   reportStatus(element, which, signal);
+  sayStatus(element, signal, () => open(target, kind));
   element.target = target;
   element.tickets = tickets;
   element.connect();
@@ -125,6 +150,8 @@ function watch(session: string): void {
   const made = document.createElement('salsa-desktop');
   const { element, signal } = show(made, 'desktop', () => made.status.session ?? session, session);
   reportStatus(element, 'desktop', signal);
+  // A watched desktop ends with its run: there is nothing to open again.
+  sayStatus(element, signal, null);
   element.addEventListener('salsa-lease', (e) => post(leaseMessage(session, e.detail)), { signal });
   element.tickets = tickets;
   element.join(session);

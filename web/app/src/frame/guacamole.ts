@@ -20,6 +20,7 @@ import type { SalsaDesktopElement, SalsaTerminalElement } from '@salsa/elements'
 import { ticketSource } from '../tickets.ts';
 import { type Connection, type GuacamoleAddress, choose, guacamoleAddress, withoutCredential } from './guacamole-address.ts';
 import { type FrameMessageKey, t, why } from './messages/en.ts';
+import { noticeElement } from './notice.ts';
 import { elementFor } from './protocol.ts';
 
 /** What stops the listeners of what the page shows, so that a replaced element's late events
@@ -35,13 +36,10 @@ function show(node: Element): AbortSignal {
   return showing.signal;
 }
 
-/** A plain message, the page's whole content. */
-function say(key: FrameMessageKey, params: Readonly<Record<string, string>> = {}): void {
-  const p = document.createElement('p');
-  p.className = 'guacamole-message';
-  p.setAttribute('role', 'status');
-  p.textContent = t(key, params);
-  show(p);
+/** A plain message, the page's whole content: the frame's one line (notice.ts), with `again`
+ * as its one action (`action` its label), if any. */
+function say(key: FrameMessageKey, params: Readonly<Record<string, string>> = {}, action: FrameMessageKey | null = null, again: () => void = () => {}): void {
+  show(noticeElement({ text: t(key, params), action, busy: key === 'guacamole.opening', over: false }, again));
 }
 
 /** The ticket source of the sign-in `session`: the app's (a launch that is redeemed at once),
@@ -70,8 +68,10 @@ function open(session: string, connection: Connection): void {
       // A session that was open ends plainly, whatever ended it (a disconnect, the sign-in's
       // expiry); one that never opened says why, from the status's code (its `salsa-error` comes
       // after this event). Removing the element ends what is left of it.
-      if (!opened && error !== null) say('guacamole.failed', { why: why(error) });
-      else say('guacamole.ended');
+      // Either way the one thing to do is to open it again, as the same sign-in.
+      const again = () => open(session, connection);
+      if (!opened && error !== null) say('frame.failed', { why: why(error) }, 'frame.retry', again);
+      else say('frame.ended', {}, 'frame.reconnect', again);
     },
     { signal },
   );

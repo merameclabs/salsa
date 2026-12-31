@@ -211,6 +211,8 @@ const playerStatus = byId('host-player-status');
 const showPlayer = () => {
   const error = player.error === null ? '' : ` ${player.error.code}`;
   playerStatus.textContent = `${player.state} ${Math.round(player.position)}/${player.duration} ms${error}`;
+  // The page's style sheet draws the box small and light until a recording is in it.
+  player.toggleAttribute('data-used', player.state !== 'idle');
 };
 for (const name of ['salsa-player-state', 'salsa-player-time']) player.addEventListener(name, showPlayer);
 

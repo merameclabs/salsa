@@ -4,7 +4,7 @@
 // runs view's chunk: the entry has runs/model.ts alone, for the navigation's count.
 //
 // - **The pill** says the run's state in a word, its colour repeating it: a run that needs the
-//   person `warning`, with what for (`Needs you: sign in`), one at work `info`, done `success`, failed, over its budget or killed
+//   person `warning`, with what for (`Waiting for you: sign in`), one at work `info`, done `success`, failed, over its budget or killed
 //   `danger`, stopped, waiting for a change or for its provider (`retrying`) `neutral`.
 // - **Its time:** how long it has waited for the person, while it does and Salsa knows since when
 //   (a confirmation, a reply, a request for a person: `waitedFrom`, the run's `since`, which a
@@ -107,7 +107,8 @@ export function timeOf(row: Row, now: number): { readonly key: MessageKey; reado
   const started = at(run.created_at) ?? now;
   if (ended(run)) {
     const end = at(run.ended_at) ?? now;
-    return { key: 'runs.time.ran', params: { time: spanText(end - started) }, from: run.created_at };
+    // A run that ended at once (refused, stopped as it began) ran no time worth a number.
+    return { key: end - started < 1000 ? 'runs.time.ran.brief' : 'runs.time.ran', params: { time: spanText(end - started) }, from: run.created_at };
   }
   const slept = run.state === 'sleeping' || run.state === 'retrying' ? at(run.since) : null;
   if (slept !== null && run.since !== null) return { key: run.state === 'retrying' ? 'runs.time.retrying' : 'runs.time.sleeping', params: { time: spanText(now - slept) }, from: run.since };

@@ -56,3 +56,19 @@ export function shownFactor(k: number, box: readonly [number, number] | null, su
   const fit = Math.max(surface[0] / box[0], surface[1] / box[1]);
   return Number.isFinite(fit) && fit > k ? fit : k;
 }
+
+/**
+ * Where a shown desktop of `width` × `height` CSS px stands in its `box`: its left and top
+ * margins, which put one that fits the box in the box's middle. One larger than the box on either
+ * side (at 100%, scrolling) starts at the box's top left, as it does with no box. The margins are
+ * whole device pixels at `ratio` (the page's device pixel ratio), so that a desktop pixel still
+ * lands on a device pixel.
+ */
+export function middle(box: readonly [number, number] | null, width: number, height: number, ratio: number): [number, number] {
+  // A fitted desktop is as wide (or as tall) as its box, give or take the division's rounding.
+  const fits = box !== null && width <= box[0] + 0.01 && height <= box[1] + 0.01;
+  if (!fits) return [0, 0];
+  const r = ratio > 0 && Number.isFinite(ratio) ? ratio : 1;
+  const half = (room: number) => Math.floor((Math.max(room, 0) / 2) * r) / r;
+  return [half(box[0] - width), half(box[1] - height)];
+}

@@ -13,8 +13,9 @@ export function trustLabel(kind: TestAnswer['kind'], hostTrust: string | null): 
 /** Why a test stopped short, in words: by its `why` when it names an RDS broker's redirect that
  * wasn't followed (the broker passed every step: the session page's words for an admin, which name
  * the cause after it and the fix), else by its code; a certificate that doesn't match by its
- * `hostTrust` too (`ca`: a VNC server's CA, not a pin). */
-export function why(code: string | null, host: string, said: TestAnswer['why'] = null, hostTrust: string | null = null): string {
+ * `hostTrust` too (`ca`: a VNC server's CA, not a pin). An ssh host's sshd (`sshd`) that refuses the
+ * credentials may be one not yet set up for Salsa's certificates: its words name that too. */
+export function why(code: string | null, host: string, said: TestAnswer['why'] = null, hostTrust: string | null = null, sshd = false): string {
   // A Proxmox console's `why` has the session page's words for an admin too, each key written out:
   // a key made from `said` would carry every session error's words into this chunk and the page's.
   if (said === 'proxmox_not_running') return t('session.error.proxmox_not_running.admin');
@@ -23,6 +24,7 @@ export function why(code: string | null, host: string, said: TestAnswer['why'] =
   // Every other `why` but a host's drawing and a computer's wait is a redirect's.
   if (said !== null && said !== 'legacy' && said !== 'drawing' && said !== 'waiting') return t(`session.error.redirect.${said}.admin`);
   if (code === 'certificate_mismatch' && hostTrust === 'ca') return t('admin.test.why.certificate_mismatch.ca', { host });
+  if (code === 'auth_failed' && sshd) return t('admin.test.why.auth_failed.ssh', { host });
   // Each code's words are its own, but a broken protocol's: an unsupported server's.
   const key = `admin.test.why.${code === 'target_protocol' ? 'target_unsupported' : code}`;
   return t(has(key) ? key : 'admin.test.why.internal', { host });

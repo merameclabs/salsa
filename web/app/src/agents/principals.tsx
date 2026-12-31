@@ -1,6 +1,6 @@
 // Service principals (Agents' access): every agent that signs in with a key of its own, in a table with
-// its roles, its key's thumbprint, when it was added and whether it is killed; and the agents killed
-// now, of every kind. An admin adds one (its own page, from the page header's action), changes its
+// its roles, its key's thumbprint, when it was added and whether it is killed; and, while any is, the
+// agents killed now, of every kind. An admin adds one (its own page, from the page header's action), changes its
 // roles (a dialog, by its tag), asks what it still needs to work on a target (needs.tsx), kills it with an optional reason (a dialog: the answer comes once
 // the kill is enforced), lifts a kill, and removes one (a dialog, by its tag). A row's Kill or Lift
 // is its button, and its menu has it, What it needs, Change roles and Remove; at a tablet's width the button goes.
@@ -11,9 +11,11 @@
 // menu where the button goes); a lift from the kills' table, whose row goes, focuses that table's
 // heading.
 //
-// While the server has no LLM provider, which a new server needs before any person can give an
-// agent a task, the page says so at its top, with Set up a provider: LLM providers' dialog, there.
-// It reads the providers again when its tab comes back.
+// While the server has no model provider, which a new server needs before any person can give an
+// agent a task, the page says so at its top, with Set up a provider (Model providers' dialog, there)
+// as the page's one main action: the header's Add an agent is plain until a provider exists
+// (provider-known.ts). It reads the providers again when its tab comes back. The agents killed now
+// show while any is.
 
 import type { AdminKill, AdminPrincipal } from '@salsa/api';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -28,13 +30,14 @@ import { ConfirmDialog, useShown } from '../ds/dialog.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
 import { Field } from '../ds/field.tsx';
 import { Icon } from '../ds/icon.tsx';
-import { bot, circleCheck, plus } from '../ds/icons.ts';
+import { bot, plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
 import { href } from '../routes.ts';
 import { Unread } from '../views/states.tsx';
 import { AgentsNav } from './nav.tsx';
 import { NeedsDialog } from './needs.tsx';
+import { providerKnown } from './provider-known.ts';
 import { RowActions, killState, killedText, part, shownOr, timeOf, useRows } from './parts.tsx';
 
 /** What a dialog is open for. */
@@ -61,10 +64,14 @@ export function Principals() {
     const seq = ++providersAsked.current;
     api.adminProviderList().then(
       (list) => {
-        if (seq === providersAsked.current) setNoProvider(list.items.length === 0);
+        if (seq !== providersAsked.current) return;
+        setNoProvider(list.items.length === 0);
+        providerKnown(list.items.length > 0);
       },
       () => {
-        if (seq === providersAsked.current) setNoProvider(null);
+        if (seq !== providersAsked.current) return;
+        setNoProvider(null);
+        providerKnown(null);
       },
     );
   };
@@ -89,8 +96,13 @@ export function Principals() {
         const principal = from === 'principal' ? ready?.principals.find((p) => p.id === agent) : undefined;
         const words = t(gone ? 'agents.lifted.gone' : 'admin-agents.lifted', { name });
         // From the kills' table, whose row goes, the focus goes to its heading.
-        if (principal === undefined) done(words, 'kills-heading');
-        else done(words, 'kill', principal.name);
+        if (principal !== undefined) done(words, 'kill', principal.name);
+        else if (ready?.kills.some((k) => k.agent !== agent) === true) done(words, 'kills-heading');
+        else {
+          // The last one: the table goes with it, and the focus goes to the page's heading.
+          done(words);
+          document.querySelector<HTMLElement>('main h1')?.focus();
+        }
       },
       (e: unknown) => failed(name, e),
     );
@@ -105,7 +117,7 @@ export function Principals() {
             <p>{t('agents.no-provider')}</p>
             <a
               href={href({ view: 'admin-providers' })}
-              class="ds-button secondary"
+              class="ds-button primary"
               data-testid="app-agents-provider-add"
               onClick={askOnClick('provider')}
             >
@@ -140,6 +152,7 @@ export function Principals() {
           id="app-agents-table"
           wraps
           caption={t('agents.table.caption')}
+            captionHidden
           columns={[t('agents.table.name'), t('agents.table.roles'), t('agents.table.key'), t('agents.table.added'), t('agents.table.state')]}
           actions={t('agents.table.actions')}
           rows={ready.principals.map((p) => ({
@@ -175,52 +188,49 @@ export function Principals() {
           }))}
         />
       )}
-      {ready !== null && (
-        <div>
-          <h2 id="app-agents-kills-heading" tabIndex={-1}>
+      {ready !== null && ready.kills.length > 0 && (
+        <div class="agents-section">
+          <h2 id="app-agents-kills-heading" data-testid="app-agents-kills-heading" tabIndex={-1}>
             {t('agents.kills.title')}
           </h2>
           <p class="view-text">{t('agents.kills.text')}</p>
-          {ready.kills.length === 0 ? (
-            <EmptyState icon={circleCheck} text={t('agents.kills.empty')} />
-          ) : (
-            <Table
-              id="app-agents-kills-table"
-              wraps
-              caption={t('agents.kills.caption')}
-              columns={[t('agents.kills.agent'), t('agents.kills.kind'), t('agents.kills.at'), t('agents.kills.by'), t('agents.kills.reason')]}
-              actions={t('agents.kills.actions')}
-              rows={ready.kills.map((k) => {
-                const name = k.name ?? k.agent;
-                return {
-                  key: k.agent,
-                  header: (
-                    <span class="agents-name" data-testid={`app-agents-killed-${k.agent}`}>
-                      {name}
-                    </span>
-                  ),
-                  cells: [
-                    t(`agents.kind.${k.kind}`),
-                    timeOf(k.at),
-                    <span key="by" class="agents-name">
-                      {k.by_who}
-                    </span>,
-                    <span key="reason" class="agents-kill-reason" data-testid="app-agents-kills-reason">
-                      {k.reason === '' ? t('agents.kills.reason.none') : k.reason}
-                    </span>,
-                  ],
-                  actions: (
-                    <RowActions
-                      page="app-agents-kills"
-                      row={part(k.agent)}
-                      name={name}
-                      items={[{ id: 'lift', text: t('admin-agents.lift'), label: t('admin-agents.lift.label', { name }), row: '', onSelect: () => lift(k.agent, name, 'kills', k.name === null) }]}
-                    />
-                  ),
-                };
-              })}
-            />
-          )}
+          <Table
+            id="app-agents-kills-table"
+            wraps
+            caption={t('agents.kills.caption')}
+            captionHidden
+            columns={[t('agents.kills.agent'), t('agents.kills.kind'), t('agents.kills.at'), t('agents.kills.by'), t('agents.kills.reason')]}
+            actions={t('agents.kills.actions')}
+            rows={ready.kills.map((k) => {
+              const name = k.name ?? k.agent;
+              return {
+                key: k.agent,
+                header: (
+                  <span class="agents-name" data-testid={`app-agents-killed-${k.agent}`}>
+                    {name}
+                  </span>
+                ),
+                cells: [
+                  t(`agents.kind.${k.kind}`),
+                  timeOf(k.at),
+                  <span key="by" class="agents-name">
+                    {k.by_who}
+                  </span>,
+                  <span key="reason" class="agents-kill-reason" data-testid="app-agents-kills-reason">
+                    {k.reason === '' ? t('agents.kills.reason.none') : k.reason}
+                  </span>,
+                ],
+                actions: (
+                  <RowActions
+                    page="app-agents-kills"
+                    row={part(k.agent)}
+                    name={name}
+                    items={[{ id: 'lift', text: t('admin-agents.lift'), label: t('admin-agents.lift.label', { name }), row: '', onSelect: () => lift(k.agent, name, 'kills', k.name === null) }]}
+                  />
+                ),
+              };
+            })}
+          />
         </div>
       )}
       <KillDialog

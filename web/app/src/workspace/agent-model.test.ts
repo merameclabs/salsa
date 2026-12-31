@@ -87,13 +87,13 @@ test("a server's reason is said as a sentence", () => {
 });
 
 test("agent-run-conversation: an asking run's state says it waits for the reply, and hasn't ended", () => {
-  assert.equal(t(stateKey(run({ state: 'asking' }))), 'It waits for your reply.');
+  assert.equal(t(stateKey(run({ state: 'asking' }))), 'Waiting for your reply.');
   assert.equal(ended(run({ state: 'asking' })), false);
 });
 
 test("agent-run-provider-trouble: a retrying run says its provider can't answer, and hasn't ended", () => {
   const held = run({ state: 'retrying' });
-  assert.equal(t(stateKey(held), stateParams(held)), 'Its provider can’t answer just now: Salsa asks it again, and the agent goes on once it answers.');
+  assert.equal(t(stateKey(held), stateParams(held)), 'The provider isn’t answering. Salsa keeps trying, and the agent continues when it answers.');
   assert.equal(ended(held), false);
 });
 
@@ -102,7 +102,7 @@ test('agent-tasks-long: a sleeping run says what it waits for and until when', (
   const asleep = run({ state: 'sleeping', wait: { what: 'the file', check_every: 60, until: '2026-11-30T10:00:00Z', next_check: '2026-11-30T09:01:00Z', checks: 3, turn_waited_s: null, region: null, last_check: null, failed_checks: 0, last_failure: null, failing_since: null } });
   assert.equal(stateKey(asleep), 'agent.state.sleeping');
   const said = t(stateKey(asleep), stateParams(asleep));
-  assert.match(said, /^It waits for the file, until .+2026.+\. Salsa checks for it and wakes the agent when it comes\.$/);
+  assert.match(said, /^Sleeping until the file, or .+2026.+ at the latest\. Salsa wakes it then\.$/);
   assert.ok(!ended(asleep));
 });
 

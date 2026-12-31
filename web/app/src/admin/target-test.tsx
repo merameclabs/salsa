@@ -4,6 +4,9 @@
 // the one trusted, its credentials taken. What failed says why in words, with the server's
 // detail.
 //
+// - Save and test, in the form, saves and then opens this panel testing (common.ts's
+//   `setTestOnOpen`): the result is in place, on the connection's own page.
+// - A test that passed offers the next step, Open NAME: its session.
 // - It tests the target as saved: the form's unsaved changes aren't in it, and the panel says so.
 // - A test of another target (the page reloaded for another name) or one a later test replaced
 //   doesn't answer here: only the latest test of this target may.
@@ -15,7 +18,9 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { api, messageOf, signedOut } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { type MessageKey, t } from '../messages/index.ts';
+import { href } from '../routes.ts';
 import { User } from '../views/user.ts';
+import { takeTestOnOpen } from './common.ts';
 import { probeWords, trustLabel, why } from './test-words.ts';
 
 type State =
@@ -25,6 +30,10 @@ type State =
   | { readonly state: 'failed'; readonly message: string };
 
 type Step = TestAnswer['reach'];
+
+/** What a test said of the connection's sign-in: it passed, its host refused the sign-in, or
+ * neither (no test yet, one running, or one that failed elsewhere). */
+export type TestResult = 'passed' | 'refused' | null;
 
 /**
  * What a test that passed established, in words: only what it checked. A host with nothing
@@ -84,30 +93,29 @@ function Probe({ probe }: { readonly probe: NonNullable<TestAnswer['probe']> }) 
 }
 
 /** `hostTrust` is the saved target's `host_trust` type, an ssh target's, or `ca` for a vnc target
- * whose VNC server's certificate its CA checks (else null). */
-export function TargetTest({ name, hostTrust }: { readonly name: string; readonly hostTrust: string | null }) {
+ * whose VNC server's certificate its CA checks (else null).
+ * A page opened by Save and test (`takeTestOnOpen`) tests at once. */
+export function TargetTest({ name, kind, hostTrust, onResult }: {
+  readonly name: string;
+  readonly kind: TestAnswer['kind'];
+  readonly hostTrust: string | null;
+  /** Told each test's result as it comes, and null as one starts. */
+  readonly onResult?: (result: TestResult) => void;
+}) {
   const { signedOut: onSignedOut } = useContext(User);
   const [shown, setShown] = useState<State>({ state: 'idle' });
   // The latest test's number: an answer to any other is dropped.
   const latest = useRef(0);
-  useEffect(() => {
-    latest.current += 1;
-    setShown({ state: 'idle' });
-  }, [name]);
-  useEffect(
-    () => () => {
-      latest.current += 1;
-    },
-    [],
-  );
-
   const test = () => {
     latest.current += 1;
     const ticket = latest.current;
     setShown({ state: 'busy' });
+    onResult?.(null);
     api.adminTargetTest(name).then(
       (answer) => {
-        if (ticket === latest.current) setShown({ state: 'done', answer });
+        if (ticket !== latest.current) return;
+        setShown({ state: 'done', answer });
+        onResult?.(answer.ok ? 'passed' : answer.code === 'auth_failed' ? 'refused' : null);
       },
       (e: unknown) => {
         if (signedOut(e)) {
@@ -118,6 +126,19 @@ export function TargetTest({ name, hostTrust }: { readonly name: string; readonl
       },
     );
   };
+
+  useEffect(() => {
+    latest.current += 1;
+    setShown({ state: 'idle' });
+    // Save and test opened this page: the test of the target as just saved.
+    if (takeTestOnOpen(name)) test();
+  }, [name]);
+  useEffect(
+    () => () => {
+      latest.current += 1;
+    },
+    [],
+  );
 
   const answer = shown.state === 'done' ? shown.answer : null;
   const host = answer === null ? '' : `${answer.host}:${answer.port}`;
@@ -131,11 +152,12 @@ export function TargetTest({ name, hostTrust }: { readonly name: string; readonl
         ];
   return (
     <section class="admin-section" aria-labelledby="admin-test-title">
-      <div class="admin-section-head">
-        <h2 id="admin-test-title">{t('admin.test.title')}</h2>
-        <p>{t('admin.test.text')}</p>
-      </div>
-      <div class="admin-secret-buttons">
+      {/* Its heading and what it does, with its button beside them where there is room. */}
+      <div class="admin-top">
+        <div class="admin-section-head">
+          <h2 id="admin-test-title">{t('admin.test.title')}</h2>
+          <p>{t(kind === 'rdp' ? 'admin.test.text.rdp' : 'admin.test.text')}</p>
+        </div>
         <Button testId="admin-test-button" busy={shown.state === 'busy'} onClick={test}>
           {shown.state === 'busy' ? t('admin.test.busy') : t('admin.test.button')}
         </Button>
@@ -153,7 +175,7 @@ export function TargetTest({ name, hostTrust }: { readonly name: string; readonl
             </p>
           ) : (
             <p role="alert" class="admin-fetch-error" data-testid="admin-test-summary">
-              {why(answer.code, host, answer.why, hostTrust)}
+              {why(answer.code, host, answer.why, hostTrust, answer.kind === 'ssh' && hostTrust !== null && hostTrust !== 'none')}
             </p>
           )}
           <dl>
@@ -173,6 +195,14 @@ export function TargetTest({ name, hostTrust }: { readonly name: string; readonl
             )}
           </dl>
           {answer.probe !== null && <Probe probe={answer.probe} />}
+          {/* It works: the next step is to use it. */}
+          {answer.ok && (
+            <div class="admin-secret-buttons">
+              <a class="ds-button primary" href={href({ view: 'session', target: name })} data-testid="admin-test-open">
+                {t('admin.test.open', { name })}
+              </a>
+            </div>
+          )}
         </div>
       )}
     </section>

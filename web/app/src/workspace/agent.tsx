@@ -74,7 +74,7 @@ import { improveAfter } from '../skills/handoff.ts';
 import { LIMITS, lengthOf } from '../skills/model.ts';
 import { speechWords, transcribe } from '../speech.ts';
 import { pauses, startTalk } from '../talking.ts';
-import { runFor, runWords, sentence, stateKey, stateParams, tooLong } from './agent-model.ts';
+import { ENDED, runFor, runWords, sentence, stateKey, stateParams, tooLong } from './agent-model.ts';
 import { askTakeOver, forgetTakeOver, requestKey } from './lease.ts';
 
 /** How long one events request waits for a new event. */
@@ -137,6 +137,10 @@ function words(): AgentMessages {
     approver: t('agent.approver'),
     decline: t('agent.decline'),
     heldWhat: (what, target) => (target === '' ? what : t('agent.held.what', { what, target })),
+    heldTitle: t('agent.held.title'),
+    heldHelp: t('agent.held.help'),
+    lapsed: t('agent.held.lapsed'),
+    askAgain: t('agent.held.ask-again'),
     heldCut: t('agent.held.cut'),
     details: t('agent.held.details'),
     // The element's run is the API's, as the app's source read it.
@@ -154,6 +158,7 @@ function words(): AgentMessages {
     pause: t('agent.pause'),
     takeOver: t('lease.take-over'),
     handBack: t('lease.hand-back'),
+    resume: t('agent.resume'),
     held: (lease, kind) => t(lease === 'paused' ? 'agent.lease.paused' : lease === 'asks' ? 'agent.lease.asks' : kind === 'terminal' ? 'agent.lease.person.terminal' : 'agent.lease.person'),
     request: (kind) => t(requestKey(kind)),
     requestWords: t('lease.request.words'),
@@ -307,6 +312,7 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
           return reason(e);
         });
       },
+      askAgain: (id) => api.runAskAgain(id).then(() => refreshWaiting(), refuse),
       wake: (id) =>
         api.runWake(id).catch((e: unknown) => {
           // It woke meanwhile (the change came, or a message): its events say so.
@@ -549,6 +555,13 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
               {[talk && t('talk.on'), talkNote].filter(Boolean).join('. ')}
             </span>
           </>
+        )}
+        {/* A run on a terminal acts in a session of its own: the terminal beside the panel is the
+            person's, and stays as it is. */}
+        {run !== null && !(ENDED as readonly string[]).includes(run.state) && events.some((e) => e.kind === 'session' && e.detail['desktop'] !== true) && (
+          <p slot="details" class="agent-others" data-testid="app-agent-own-session">
+            {t('agent.own-session')}
+          </p>
         )}
         {/* A run over several targets: its other sessions, each in its own target's tab (whose
             panel follows the same run), and watched there while it is open. */}

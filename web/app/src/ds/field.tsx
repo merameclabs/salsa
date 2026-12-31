@@ -1,17 +1,24 @@
 // The field: an <input> with its visible
 // <label for>; an optional description and an error, tied to it by aria-describedby; an error sets
-// aria-invalid. Its types are text, search, number (`inputmode="numeric"`) and password
-// (`autocomplete="new-password"`: a value typed here is never offered back). `required` says so
-// with aria-required; the server checks it (the forms are `novalidate`).
+// aria-invalid. Its types are text, search, number (`inputmode="numeric"`), email (a phone's
+// keyboard with an @, and the browser's own email offered) and password
+// (`autocomplete="new-password"`: a value typed here is never offered back). Nothing else is
+// offered back unless `autocomplete` names what the field is (`name`, `username`). `required`
+// says so with aria-required; the server checks it (the forms are `novalidate`). `compact` is a
+// list's search box: a search icon and the label's words as its placeholder, the label itself for
+// a screen reader alone.
 
 import type { Ref } from 'preact';
+
+import { Icon } from './icon.tsx';
+import { search } from './icons.ts';
 
 export interface FieldProps {
   readonly id: string;
   readonly label: string;
   /** Its accessible name, where a list has several with the same label: it holds the label's words. */
   readonly name?: string | undefined;
-  readonly type?: 'text' | 'search' | 'number' | 'password' | 'date';
+  readonly type?: 'text' | 'search' | 'number' | 'password' | 'date' | 'email';
   readonly value: string;
   readonly onInput?: (value: string) => void;
   readonly description?: string | undefined;
@@ -30,6 +37,13 @@ export interface FieldProps {
   readonly required?: boolean;
   /** The id of a <datalist> of suggestions. */
   readonly list?: string | undefined;
+  /** What the browser may fill in (the HTML `autocomplete` token: `name`, `username`, `email`).
+   * Unset, nothing is offered, but an email field's email. */
+  readonly autocomplete?: string | undefined;
+  /** An example of a value, shown while the field is empty. Never the only place something is said. */
+  readonly placeholder?: string | undefined;
+  /** A list's search box: one line, with a search icon, its label as the placeholder. */
+  readonly compact?: boolean;
   /** Its test id: its `id` unless named here. */
   readonly testId?: string;
   readonly inputRef?: Ref<HTMLInputElement>;
@@ -88,19 +102,26 @@ export function Field({
   readOnly = false,
   required = false,
   list,
+  autocomplete,
+  placeholder,
+  compact = false,
   testId = id,
   inputRef,
 }: FieldProps) {
   const notes = [describedBy(id, description, error), elsewhere].filter(Boolean).join(' ');
   return (
-    <div class="ds-field">
-      <label for={id}>{label}</label>
+    <div class={`ds-field${compact ? ' compact' : ''}`}>
+      <label for={id} class={compact ? 'visually-hidden' : undefined}>
+        {label}
+      </label>
+      {compact && <Icon icon={search} />}
       <input
         id={id}
         ref={inputRef ?? null}
         // Preact types an input by its type, one literal at a time.
         type={type as 'search'}
-        inputMode={type === 'number' ? 'numeric' : undefined}
+        inputMode={type === 'number' ? 'numeric' : type === 'email' ? 'email' : undefined}
+        placeholder={placeholder ?? (compact ? label : undefined)}
         value={value}
         disabled={disabled}
         readOnly={readOnly}
@@ -110,7 +131,7 @@ export function Field({
         aria-describedby={notes === '' ? undefined : notes}
         aria-invalid={error !== undefined || invalid ? 'true' : undefined}
         data-testid={testId}
-        autocomplete={type === 'password' ? 'new-password' : 'off'}
+        autocomplete={autocomplete ?? (type === 'password' ? 'new-password' : type === 'email' ? 'email' : 'off')}
         spellcheck={false}
         onInput={(e) => onInput?.((e.currentTarget as HTMLInputElement).value)}
       />

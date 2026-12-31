@@ -131,7 +131,7 @@ the CA there.
 
 Sign in as `alice@example.test`; her targets are `dev-ssh` and `salsa-self` (the server's own
 address, which the dialer refuses). Signed in, **Add a passkey** registers one; signed out,
-**Sign in with a passkey** uses it. The test identity provider listens on loopback only, so
+**Use a passkey** uses it. The test identity provider listens on loopback only, so
 another device signs in with a passkey or not at all. [`homelab.md`](homelab.md) describes the
 same setup for real use.
 
@@ -174,8 +174,8 @@ variables, and listen on `127.0.0.1` alone. `--confirm` tags the three `prod`, s
 policy holds an agent's commands, file writes, clicks and keys until you click Confirm in the
 app.
 
-**Giving an agent a task.** Click Agent on a target. The demo sets up an LLM provider from each
-key it finds; with none, set one up in the app under Agents, LLM providers. It reads
+**Giving an agent a task.** Click Agent on a target. The demo sets up a model provider from each
+key it finds; with none, set one up in the app under Agents, Model providers. It reads
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` from its environment, or from
 `${XDG_CONFIG_HOME:-~/.config}/salsa/providers.env`, which must be readable by you alone:
 

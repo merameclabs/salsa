@@ -1,4 +1,4 @@
-// The views' states: loading, and the four that end a
+// The views' states: loading (a skeleton), and the four that end a
 // view, each a short page of an icon, a sentence and the way on: not found and forbidden (home), an
 // error (Retry), and offline (Retry, and again by itself when the browser is back online). And the
 // two roots: a view's page, and the welcome card of the pages someone sees before they are signed
@@ -12,14 +12,16 @@ import { Icon } from '../ds/icon.tsx';
 import { lock, searchX, triangleAlert, wifiOff } from '../ds/icons.ts';
 import type { Path } from '../ds/icons.ts';
 import { Mark } from '../ds/mark.tsx';
+import { Skeleton } from '../ds/skeleton.tsx';
 import { t } from '../messages/index.ts';
 import { BASE } from '../routes.ts';
 
+/** A view's loading: the grey shapes of what is to come, one status named "Loading…". */
 export function Loading() {
   return (
-    <p data-testid="app-loading" role="status" class="view-text">
-      {t('state.loading')}
-    </p>
+    <div class="state-loading">
+      <Skeleton label={t('state.loading')} testId="app-loading" />
+    </div>
   );
 }
 

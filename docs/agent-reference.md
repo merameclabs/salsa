@@ -261,7 +261,7 @@ A person watches an agent's session live, takes over at any moment, and hands it
 [Watching and taking over](guides/agents.md#watching-and-taking-over) in the guide shows it; these are
 the rules.
 
-![The agent's desktop in its own tab: You are in control, with Hand back](guides/images/user-take-over.png)
+![The agent's desktop in its own tab: You're in control, with Hand back](guides/images/user-take-over.png)
 
 **Who.** The person the agent acts for finds its sessions in their **Inbox**. An admin finds
 every agent's session in **Live sessions**, including service principals', which are in no one's

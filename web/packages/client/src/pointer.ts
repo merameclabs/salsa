@@ -278,14 +278,24 @@ export class PointerOverlay {
     this.#layer.hidden = true;
   }
 
-  /** Shows `shape` at `box` over `over`, the shown canvas: a shape's pixels are desktop pixels,
-   * at `k` to a CSS px; the arrow keeps its CSS size. */
-  show(shape: { width: number; height: number; pixels: ArrayLike<number> } | null, box: PointerBox, k: number, over: HTMLElement): void {
+  /** Covers `over`, the shown canvas, where it is now: at each `show`, and while it shows, when
+   * the canvas's size or place changed (a new size's picture, a box that fits it anew, a desktop
+   * that stands in its box's middle), so that the layer is never left larger than the canvas, or
+   * beside it. */
+  place(over: HTMLElement): void {
+    if (this.#layer.hidden) return;
     const layer = this.#layer.style;
     layer.left = `${over.offsetLeft}px`;
     layer.top = `${over.offsetTop}px`;
     layer.width = `${over.offsetWidth}px`;
     layer.height = `${over.offsetHeight}px`;
+  }
+
+  /** Shows `shape` at `box` over `over`, the shown canvas: a shape's pixels are desktop pixels,
+   * at `k` to a CSS px; the arrow keeps its CSS size. */
+  show(shape: { width: number; height: number; pixels: ArrayLike<number> } | null, box: PointerBox, k: number, over: HTMLElement): void {
+    this.#layer.hidden = false;
+    this.place(over);
     const width = `${box.arrow ? box.width : box.width / k}px`;
     const height = `${box.arrow ? box.height : box.height / k}px`;
     if (this.#painted !== shape) {
@@ -305,7 +315,6 @@ export class PointerOverlay {
       c.style.height = height;
       c.style.transform = transform;
     }
-    this.#layer.hidden = false;
   }
 
   /** Moves to the place its next `show` gives over `ms`, not at once (Follow along's glide). */

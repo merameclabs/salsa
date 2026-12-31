@@ -254,6 +254,7 @@ test("a closed desktop session's recording is listed with a Play link", async ({
   const id = await closeRecorded(page, state);
   // Recordings, found by the target: the row says Desktop and the target, and links to it.
   await page.getByTestId('app-nav-recordings').click();
+  await page.getByTestId('app-recordings-more').click();
   await page.getByTestId('app-recordings-target').fill(desktop.target);
   await page.getByTestId('app-recordings-find').click();
   const link = page.getByTestId(`salsa-recording-${id}`);

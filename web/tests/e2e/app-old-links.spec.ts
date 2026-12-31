@@ -61,7 +61,7 @@ test("an old confirmation link opens the confirmation, through the app's sign-in
   const view = card(page, held.id);
   await expect(view).toBeVisible();
   await expect(view.getByTestId('app-confirm-detail')).toHaveText(`echo old-link-${suffix}`);
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
 
   // Signed out, in a context of its own: the sign-in, then back to the same confirmation.
   const context = await browser.newContext({ ignoreHTTPSErrors: true });

@@ -164,9 +164,10 @@ export function ClientEnrol({ name, client, onClient, leaving }: ClientEnrolProp
   );
 }
 
-/** How a computer enrols, as a code's panel and a new key's dialog show it: the client's downloads
- * (or why there are none), and the command to run there, Linux's and (with the Windows build)
- * Windows', each with Copy. Its test ids start `id`. */
+/** How a computer enrols, as a code's panel and a new key's dialog show it, in two steps: the
+ * client's downloads (or why there are none), and the command to run there, Linux's and (with the
+ * Windows build) Windows', each with Copy beside it; the client's licences last, in small print.
+ * Its test ids start `id`. */
 export function EnrolSteps({ id, downloads, linux, windows, run = t('admin.client.step.run') }: {
   readonly id: string;
   readonly downloads: readonly string[];
@@ -184,6 +185,7 @@ export function EnrolSteps({ id, downloads, linux, windows, run = t('admin.clien
   if (localOnly()) return <LocalOnly />;
   return (
     <>
+      <div class="admin-secret">
       <h3>{t('admin.client.step.download')}</h3>
       {downloads.length === 0 ? (
         <p data-testid={`${id}-no-downloads`}>{t('admin.client.no-downloads')}</p>
@@ -198,7 +200,37 @@ export function EnrolSteps({ id, downloads, linux, windows, run = t('admin.clien
           ))}
         </ul>
       )}
-      <p data-testid={`${id}-licences`}>
+      <p class="admin-secret-note">{t('admin.client.step.save')}</p>
+      </div>
+      <div class="admin-secret">
+      <h3>{run}</h3>
+      {windows !== null && <p>{t('admin.client.on.linux')}</p>}
+      <div class="enrol-command">
+        <pre class="admin-client-command" data-testid={`${id}-command`}>
+          <code>{linux}</code>
+        </pre>
+        <Button size="small" testId={`${id}-copy`} label={t('admin.client.copy.label')} onClick={() => copy(linux)}>
+          {t('admin.client.copy')}
+        </Button>
+      </div>
+      {windows !== null && (
+        <>
+          <p>{t('admin.client.on.windows')}</p>
+          <div class="enrol-command">
+            <pre class="admin-client-command" data-testid={`${id}-command-windows`}>
+              <code>{windows}</code>
+            </pre>
+            <Button size="small" testId={`${id}-copy-windows`} label={t('admin.client.copy.windows.label')} onClick={() => copy(windows)}>
+              {t('admin.client.copy')}
+            </Button>
+          </div>
+        </>
+      )}
+      <p role="status" class="admin-secret-note" data-testid={`${id}-copied`}>
+        {copied === 'yes' ? t('admin.client.copied') : copied === 'failed' ? t('admin.client.copy-failed') : ''}
+      </p>
+      </div>
+      <p class="admin-secret-note" data-testid={`${id}-licences`}>
         {t('admin.client.licences')}{' '}
         {LICENCE_FILES.map(([name, at], i) => (
           <span key={name}>
@@ -208,33 +240,6 @@ export function EnrolSteps({ id, downloads, linux, windows, run = t('admin.clien
             </a>
           </span>
         ))}
-      </p>
-      <p>{t('admin.client.step.save')}</p>
-      <h3>{run}</h3>
-      {windows !== null && <p>{t('admin.client.on.linux')}</p>}
-      <pre class="admin-client-command" data-testid={`${id}-command`}>
-        <code>{linux}</code>
-      </pre>
-      <div class="admin-secret-buttons">
-        <Button testId={`${id}-copy`} label={t('admin.client.copy.label')} onClick={() => copy(linux)}>
-          {t('admin.client.copy')}
-        </Button>
-      </div>
-      {windows !== null && (
-        <>
-          <p>{t('admin.client.on.windows')}</p>
-          <pre class="admin-client-command" data-testid={`${id}-command-windows`}>
-            <code>{windows}</code>
-          </pre>
-          <div class="admin-secret-buttons">
-            <Button testId={`${id}-copy-windows`} label={t('admin.client.copy.windows.label')} onClick={() => copy(windows)}>
-              {t('admin.client.copy')}
-            </Button>
-          </div>
-        </>
-      )}
-      <p role="status" class="admin-secret-note" data-testid={`${id}-copied`}>
-        {copied === 'yes' ? t('admin.client.copied') : copied === 'failed' ? t('admin.client.copy-failed') : ''}
       </p>
     </>
   );

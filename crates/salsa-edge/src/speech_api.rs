@@ -257,7 +257,7 @@ pub(crate) async fn transcribe(
         return Err(ApiError::new(
             Code::Forbidden,
             "speech to text isn't set up for you: an admin chooses a provider that transcribes \
-             under Agents, LLM providers",
+             under Agents, Model providers",
         ));
     };
     let Some(media) = media_of(headers) else {

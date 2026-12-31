@@ -41,6 +41,9 @@ export class BridgeError extends Error {
 }
 
 export interface BridgeHandlers {
+  /** The host's context: `ui/initialize`'s answer's `hostContext`, then what each
+   * `ui/notifications/host-context-changed` says has changed (its `theme`, `light` or `dark`). */
+  hostContext?(context: Record<string, unknown>): void;
   /** `ui/notifications/tool-input`'s `arguments`. */
   toolInput?(args: Record<string, unknown>): void;
   /** `ui/notifications/tool-result`: the `CallToolResult`. */
@@ -91,6 +94,7 @@ export class Bridge {
       protocolVersion: PROTOCOL_VERSION,
     });
     this.#host = isObject(answer) ? (answer as HostInfo) : {};
+    if (isObject(this.#host.hostContext)) this.#handlers.hostContext?.(this.#host.hostContext);
     this.notify('ui/notifications/initialized', {});
     return this.#host;
   }
@@ -146,6 +150,8 @@ export class Bridge {
       this.#handlers.toolInput?.(isObject(params.arguments) ? params.arguments : {});
     } else if (m.method === 'ui/notifications/tool-result') {
       this.#handlers.toolResult?.(params);
+    } else if (m.method === 'ui/notifications/host-context-changed') {
+      this.#handlers.hostContext?.(params);
     }
   }
 

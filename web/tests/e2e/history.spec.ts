@@ -185,12 +185,14 @@ test("an agent session's recording plays as a transcript", async ({ page }) => {
   await expect(row.locator('td').nth(1)).toHaveText('dev');
   await expect(row.locator('td').nth(2)).toHaveText('Agent');
   await page.getByTestId(`salsa-recording-${id}`).click();
-  // It opens at its end, with what the agent did on the screen; Play starts from the top.
+  // It opens with what the agent did as its picture, the time at its start; Play starts from the top.
   await expect(page.getByTestId('app-player-state')).toHaveText('Paused', { timeout: 15_000 });
   await expect.poll(() => playerHook(page).playerText()).toMatch(new RegExp(`^${text}$`, 'm'));
+  await expect(page.getByTestId('app-player-time')).toHaveText(/^0:00 /);
   await page.getByTestId('app-player-speed').selectOption('16');
   await page.getByTestId('app-player-toggle').click();
   await expect(page.getByTestId('app-player-state')).toHaveText('Ended', { timeout: 60_000 });
+  await expect.poll(() => playerHook(page).playerText()).toMatch(new RegExp(`^${text}$`, 'm'));
   // Another run's calls may follow in a session it reused: the screen just after this run's
   // output shows it. That output can be the last event, and the slider ends there.
   const seek = page.getByTestId('app-player-seek');

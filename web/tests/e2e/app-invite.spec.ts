@@ -115,6 +115,8 @@ test('an admin invites a person, who joins with a passkey and sees the targets o
   // A reload keeps the invitation, though the URL has no code.
   await pat.reload();
   await expect(pat.getByTestId('app-invite-who')).toContainText(email);
+  // One note under it: what the passkey is for, and how long the link lasts.
+  await expect(pat.getByTestId('app-invite-note')).toHaveText(/^A passkey on this device signs you in from now on\. This link works once, until .+\.$/);
   expect(pat.url()).not.toContain('code');
   // Straight home, with no sign-in shown on the way.
   const went: string[] = [];
@@ -144,8 +146,12 @@ test('an admin invites a person, who joins with a passkey and sees the targets o
   await expect(frank.getByTestId(`app-admin-invitation-${email}`)).toHaveCount(0);
   await frank.getByTestId('app-admin-users-search').fill(email);
   const row = frank.getByTestId('app-admin-users-table').locator('tr', { hasText: email });
-  await expect(row).toContainText('Passkey only');
   await expect(row).toContainText('lab');
+  await row.getByRole('link').click();
+  await expect(frank.getByTestId('app-admin-user-details')).toContainText('Passkey only');
+  await expect(frank.getByTestId('app-admin-user-opens-lab')).toContainText('lab-ssh');
+  await frank.goBack();
+  await expect(frank.getByTestId('app-admin-users-table')).toBeVisible();
 
   // A second invitation, withdrawn before it is used: Cancel has the focus; then its link is refused.
   const sam = freshEmail('sam');

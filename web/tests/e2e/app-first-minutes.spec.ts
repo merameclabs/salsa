@@ -91,7 +91,7 @@ test('sign-in, an invitation and first run are a welcome card, at a desktop and 
         // A failed one: its reason in the card, and Try again.
         await page.goto(appUrl('sign-in?login_error=login_failed', loginUrl()));
         await welcomed(page, 'app-sign-in', size.width);
-        await expect(page.locator('.welcome-card').getByTestId('app-sign-in-error')).toHaveText('The sign-in failed. Try again, or ask your administrator.');
+        await expect(page.locator('.welcome-card').getByTestId('app-sign-in-error')).toHaveText('The sign-in failed. Try again, or ask an admin.');
         await expect(page.locator('.welcome-card').getByTestId('app-sign-in-again')).toBeVisible();
         await check(page, 'sign-in, failed', theme);
 

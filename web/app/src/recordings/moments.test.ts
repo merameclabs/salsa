@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { RunEvent } from '@salsa/api';
 
-import { offsetOf, recordingOf } from './moments.ts';
+import { offsetOf, recordingOf, ticks } from './moments.ts';
 
 const event = (seq: number, kind: string, detail: Record<string, unknown> = {}): RunEvent => ({ seq, at: '2026-12-28T05:00:00.000Z', kind, text: '', detail }) as RunEvent;
 const session = (target: string, n: number) => ({ target, kind: 'desktop' as const, handle: `sh-${n}`, recording: `s-${n}` });
@@ -30,4 +30,14 @@ test('a moment is shown a second early, and never before the start', () => {
   const started = '2026-12-28T05:00:00Z';
   assert.equal(offsetOf(Date.parse(started) + 61_250, started), 60_250);
   assert.equal(offsetOf(Date.parse(started) + 300, started), 0);
+});
+
+test("the position's ticks: a share of the length each, in order, near ones as one, none past the ends or with no length", () => {
+  assert.deepEqual(ticks([5000, 0, 10_000], 10_000), [0, 0.5, 1]);
+  // Within a two-hundredth of the length: one tick.
+  assert.deepEqual(ticks([5000, 5010, 5020], 10_000), [0.5]);
+  // A moment before the start or after the end (a live recording's, read a moment ago) stands at it.
+  assert.deepEqual(ticks([-5, 12_000], 10_000), [0, 1]);
+  assert.deepEqual(ticks([0, 100], 0), []);
+  assert.deepEqual(ticks([], 10_000), []);
 });

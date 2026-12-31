@@ -35,11 +35,11 @@ test('no axe violation in the agents views, in either theme @app', async ({ brow
     await check(p, "A new principal's files", theme);
     await p.getByTestId('app-agents-files-done').click();
     await expect(p.getByTestId(`app-agents-state-${name}`)).toHaveText('Active');
-    await check(p, 'Service principals', theme);
+    await check(p, 'Agents', theme);
     // The row's menu, open.
     await p.getByTestId(`app-agents-actions-${name}`).click();
     await expect(p.getByTestId(`app-agents-roles-${name}`)).toBeVisible();
-    await check(p, "Service principals, a row's menu", theme);
+    await check(p, "Agents, a row's menu", theme);
     await p.keyboard.press('Escape');
     // Roles and Remove are in the row's menu; Kill is the row's button.
     for (const [menu, open, dialog, cancel] of [
@@ -51,13 +51,13 @@ test('no axe violation in the agents views, in either theme @app', async ({ brow
       if (menu) await p.getByTestId(`app-agents-actions-${name}`).click();
       await p.getByTestId(open).click();
       await expect(p.getByTestId(dialog)).toBeVisible();
-      await check(p, `Service principals, ${dialog}`, theme);
+      await check(p, `Agents, ${dialog}`, theme);
       await p.getByTestId(cancel).click();
     }
     await p.getByTestId(`app-agents-kill-${name}`).click();
     await p.getByTestId('app-agents-kill-confirm').click();
     await expect(p.getByTestId('app-agents-kills-table')).toBeVisible();
-    await check(p, 'Service principals, one killed', theme);
+    await check(p, 'Agents, one killed', theme);
     await p.goto(appUrl('admin/policy'));
     const text = p.getByTestId('app-policy-text');
     await expect(text).not.toHaveValue('');

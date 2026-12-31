@@ -80,7 +80,7 @@ test('a closed session is listed and plays back', async ({ page }) => {
   await page.getByTestId('app-player-toggle').click();
   await expect(page.getByTestId('app-player-state')).toHaveText('Ended', { timeout: 20_000 });
   expect(await playerText(page)).toMatch(new RegExp(`^${text}$`, 'm'));
-  await expect(page.getByTestId('app-player-toggle')).toHaveText('Play');
+  await expect(page.getByTestId('app-player-toggle')).toHaveAccessibleName('Play');
 
   // Download saves ID.cast, the contract's recording_cast, which starts with a version 2 header.
   const cast = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/recordings/${id}/cast`);
@@ -107,8 +107,13 @@ test('seeking shows the screen at that moment', async ({ page }) => {
   await expect(page.getByTestId('app-player-state')).toHaveText('Paused');
   await expect.poll(() => playerText(page)).toMatch(new RegExp(`^${text}$`, 'm'));
   expect(await playerText(page)).toContain('exit');
-  // The slider ends at the last event's time, rounded up.
-  expect(Math.ceil(await playerHook(page).playerPosition())).toBe(Number(end));
+  // The slider ends at the recording's whole length, the one its details say, rounded up: the
+  // player is at its own end there, its last event's time, and the slider shows the end.
+  const played = await page.getByTestId('app-player-element').evaluate((e) => (e as unknown as { duration: number }).duration);
+  const { duration_ms } = (await (await page.request.get(new URL(`/api/v1/recordings/${id}`, page.url()).href)).json()) as { duration_ms: number };
+  expect(Number(end)).toBe(Math.ceil(Math.max(played, duration_ms)));
+  expect(await playerHook(page).playerPosition()).toBe(played);
+  await expect(seek).toHaveValue(end);
 
   // 0: an empty screen.
   await seek.fill('0');
@@ -145,7 +150,7 @@ test("a tampered recording shows an error and doesn't play", async ({ page }) =>
   await expect(error).toHaveAttribute('data-ok', 'false');
   await expect(error).toBeVisible();
   await expect(error).toHaveAttribute('role', 'alert');
-  await expect(error).toContainText('fails verification: segment 0:');
+  await expect(error).toContainText('failed its integrity check (segment 0:');
   // No player, so nothing to play and nothing shown.
   await expect(page.getByTestId('app-player-toggle')).toHaveCount(0);
   await expect(page.locator('salsa-player')).toHaveCount(0);

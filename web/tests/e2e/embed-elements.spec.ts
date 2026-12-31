@@ -282,7 +282,7 @@ test('the agent element replies to a run that asks and wakes one that sleeps, th
   const status = agent.getByTestId('salsa-agent-status');
   // It asks, and waits for the reply: the box is the reply's.
   await expect(steps.getByTestId('salsa-agent-step-model')).toHaveText(`It said: ${question}`, { timeout: 30_000 });
-  await expect(status).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(status).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   const box = agent.getByLabel('Your reply to the agent');
   await expect(box).toBeVisible();
   await box.fill('chat');
@@ -360,7 +360,7 @@ test('the inbox element lists a run that asks and one that sleeps, and opens eac
   await expect(asks.getByTestId('salsa-confirmation-what')).toHaveText(question);
   await expect(asks).toContainText(`On ${deskA.target}`);
   await expect(asks.getByTestId('salsa-confirmation-confirm')).toHaveCount(0);
-  await expect(sleeps.getByTestId('salsa-confirmation-kind')).toHaveText('Waiting for a change', { timeout: 30_000 });
+  await expect(sleeps.getByTestId('salsa-confirmation-kind')).toHaveText('Sleeping', { timeout: 30_000 });
   await expect(sleeps.getByTestId('salsa-confirmation-what')).toHaveText(what);
   await expect(sleeps).toContainText(/Until \d/);
   expect(await agentRun(agent)).toBeNull();
@@ -487,7 +487,7 @@ test('the agent element offers what its host gives it: a watch link, Take over, 
     };
   });
   await expect(agent.getByTestId('salsa-agent-watch')).toHaveAttribute('href', `#watch-${handle}`);
-  await expect(agent.getByTestId('salsa-agent-watch')).toHaveText('Watch its screen');
+  await expect(agent.getByTestId('salsa-agent-watch')).toHaveText('Watch');
   await expect(session).toHaveCount(1);
   const run = (await agentRun(agent))!;
   // Take over is the host's function, with what there is to watch.
@@ -500,7 +500,7 @@ test('the agent element offers what its host gives it: a watch link, Take over, 
   // The message box: an empty one is refused in place, a rejection is said under it and what was
   // typed stays; Enter sends, and the box is empty for the next.
   const box = agent.getByTestId('salsa-agent-message');
-  await expect(agent.getByLabel('Message to the agent')).toBeVisible();
+  await expect(agent.getByLabel('Tell the agent what to change')).toBeVisible();
   await box.focus();
   await page.keyboard.press('Enter');
   await expect(agent.getByTestId('salsa-agent-message-error')).toHaveText('Write something to send.');
@@ -677,8 +677,13 @@ test('the agent element says a refused start where it belongs, puts the focus wh
   await agent.getByTestId('salsa-agent-start').click();
   await expect(agent.getByTestId('salsa-agent-log')).toBeFocused();
   expect(await page.evaluate(() => (window as any).__own.started)).toEqual([{ task: 'Print a word', target: 'box', provider: 'third' }]);
-  await pageOf({ state: 'asking' }, [['started', 'Print a word'], ['model', 'Which word?'], ['asking', '']]);
-  await expect(status).toHaveText('It waits for your reply.');
+  // The tokens used are out of sight until three quarters of the budget are: then a line says them.
+  const tokens = agent.getByTestId('salsa-agent-tokens');
+  await expect(tokens).toHaveClass('unseen');
+  await pageOf({ state: 'asking', tokens: 75 }, [['started', 'Print a word'], ['model', 'Which word?'], ['asking', '']]);
+  await expect(status).toHaveText('Waiting for your reply.');
+  await expect(tokens).toHaveText('75 of 100 tokens used');
+  await expect(tokens).toHaveClass('help');
   await expect(agent.getByLabel('Your reply to the agent')).toBeVisible();
   await agent.evaluate((e) => (e as any).focusRun());
   await expect(agent.getByTestId('salsa-agent-message')).toBeFocused();
@@ -1020,7 +1025,7 @@ test('the inbox element opens a run that waits only through its host, says a ref
     L.confirmations = [{ id: 'ru-1', kind: 'sleeping', run: 'ru-1', task: 'Type the word', what: 'the build', target: 'dev', expires_at: '2026-12-04T10:30:00Z' }, L.confirmations[1]];
   });
   await readAgain(inbox, true);
-  await expect(run.getByTestId('salsa-confirmation-kind')).toHaveText('Waiting for a change');
+  await expect(run.getByTestId('salsa-confirmation-kind')).toHaveText('Sleeping');
   await expect(run.getByTestId('salsa-confirmation-what')).toHaveText('the build');
   await expect(run).toContainText(/Until \d/);
   await expect(open).toHaveText('Open');

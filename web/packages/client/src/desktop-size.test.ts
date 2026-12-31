@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { MAX_DESKTOP_AREA, desktopRequest, desktopSize, shownFactor } from './desktop-size.ts';
+import { MAX_DESKTOP_AREA, desktopRequest, desktopSize, middle, shownFactor } from './desktop-size.ts';
 
 test("an rdp open asks for the panel's size, even and clamped", () => {
   assert.deepEqual(desktopSize(1024, 768), [1024, 768]);
@@ -84,4 +84,24 @@ test('a fitted desktop larger than its box shows at the factor that fits it whol
     const f = shownFactor(1, [bw, bh], [sw, sh]);
     assert.ok(sw / f <= bw + 1e-9 && sh / f <= bh + 1e-9, `${sw}x${sh} in ${bw}x${bh}`);
   }
+});
+
+test('a desktop that fits its box stands in its middle, on whole device pixels; a larger one starts at its top left', () => {
+  // Smaller on both sides: half the room left over, on each.
+  assert.deepEqual(middle([1000, 700], 800, 600, 1), [100, 50]);
+  // Fitted: as wide as the box, the room above and below it.
+  assert.deepEqual(middle([1190, 712], 1190, 500, 1), [0, 106]);
+  assert.deepEqual(middle([1190, 712], 949.3333, 712.0000001, 1), [120, 0]);
+  // Half a pixel of room is not a margin of half a pixel: a desktop pixel stays on a device pixel.
+  assert.deepEqual(middle([1001, 701], 800, 600, 1), [100, 50]);
+  assert.deepEqual(middle([1001, 701], 800, 600, 2), [100.5, 50.5]);
+  assert.deepEqual(middle([1001, 700], 800, 600, 1.25), [100, 49.6]);
+  assert.deepEqual(middle([1003, 700], 800, 600, 1.25), [100.8, 49.6]);
+  // Larger than the box on a side (100%, scrolling), or with no box: where it was.
+  assert.deepEqual(middle([1000, 700], 1600, 600, 1), [0, 0]);
+  assert.deepEqual(middle([1000, 700], 800, 1000, 1), [0, 0]);
+  assert.deepEqual(middle(null, 800, 600, 1), [0, 0]);
+  // A ratio that is none counts as 1.
+  assert.deepEqual(middle([1000, 700], 800, 600, 0), [100, 50]);
+  assert.deepEqual(middle([1000, 700], 800, 600, Number.NaN), [100, 50]);
 });

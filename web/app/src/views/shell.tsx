@@ -82,6 +82,7 @@ import { close as closeTab, EMPTY, hrefOf, type Joined, joinedOf, keyOf, open as
 import { type Refusal, onLeft, onSaid, sayLeft, sayRefused } from '../runs/draft.ts';
 import { newTask } from '../runs/new-task.ts';
 import { ask as askAdmin, askOnClick } from '../admin/ask.ts';
+import { useProviderKnown } from '../agents/provider-known.ts';
 import { adminViews, Chunk, lazy, personViews, sessionClient, useLazy } from './chunk.tsx';
 import { Heading } from './heading.ts';
 import { HomeView, targetPicker } from './home.tsx';
@@ -597,7 +598,8 @@ function View({ route: asked, sessions }: { readonly route: Route; readonly sess
           testId="app-runs"
           title={t('runs.title')}
           action={
-            <Button variant="primary" icon={plus} testId="app-runs-new-open" onClick={newTask}>
+            // The form it leads to is over the lists, and its Start is the page's one main action.
+            <Button icon={plus} testId="app-runs-new-open" onClick={newTask}>
               {t('runs.new.open')}
             </Button>
           }
@@ -607,7 +609,16 @@ function View({ route: asked, sessions }: { readonly route: Route; readonly sess
       );
     case 'skills':
       return (
-        <Gate testId="app-skills" title={t('skills.title')}>
+        <Gate
+          testId="app-skills"
+          title={t('skills.title')}
+          text={t('skills.text')}
+          action={
+            <Button variant="primary" icon={plus} testId="app-skills-add" onClick={() => askAdmin('skill')}>
+              {t('skills.add')}
+            </Button>
+          }
+        >
           <Chunk chunk={personViews} render={(m) => <m.SkillsView />} />
         </Gate>
       );
@@ -710,12 +721,7 @@ function adminHeader(view: AdminRoute['view']): { readonly text?: string; readon
     case 'admin-agents':
       return {
         text: t('agents.text'),
-        action: (
-          <a href={href({ view: 'admin-agent-new' })} class="ds-button primary" data-testid="app-agents-add">
-            <Icon icon={plus} />
-            {t('agents.add')}
-          </a>
-        ),
+        action: <AddAgent />,
       };
     case 'admin-agent-new':
       return { text: t('agents.new.text') };
@@ -750,6 +756,18 @@ function adminHeader(view: AdminRoute['view']): { readonly text?: string; readon
     default:
       return {};
   }
+}
+
+/** Agents' action, Add an agent: the page's main one once the server has a model provider. Until
+ * then the page's own Set up a provider is (agents/principals.tsx), and this one is plain. */
+function AddAgent() {
+  const provider = useProviderKnown();
+  return (
+    <a href={href({ view: 'admin-agent-new' })} class={`ds-button ${provider === true ? 'primary' : 'secondary'}`} data-testid="app-agents-add">
+      <Icon icon={plus} />
+      {t('agents.add')}
+    </a>
+  );
 }
 
 /** Connector tokens' main action: a person's own new token, made on their Your agents page (an

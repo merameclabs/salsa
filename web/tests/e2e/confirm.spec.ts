@@ -89,11 +89,11 @@ test('a held action is confirmed from the page', async ({ browser }) => {
   const item = card(page, id);
   await expect(item).toBeVisible({ timeout: 5000 });
   await expect(page.getByTestId('app-inbox-confirms')).toBeVisible();
-  await expect(item.getByTestId('app-confirm-what')).toContainText('prod-ssh');
-  await expect(item.getByTestId('app-confirm-what')).toHaveText(`e2e-${suffix} (connector) · shell.run · prod-ssh`);
+  await expect(item.getByTestId('app-confirm-plain')).toHaveText(`e2e-${suffix} wants to run a command on prod-ssh`);
+  await expect(item.getByTestId('app-confirm-what')).toHaveText('Connector token · shell.run');
   await expect(item.getByTestId('app-confirm-detail')).toHaveText(`echo e2e-${suffix}`);
   await expect(item.getByTestId('app-confirm-why')).toBeHidden();
-  await expect(item.getByTestId('app-confirm-expires')).toHaveText(/^Expires .*\d{1,2}:\d{2}/);
+  await expect(item.getByTestId('app-confirm-expires')).toHaveText(/^Expires in \d+ (s|min)$/);
   await expect(page.getByTestId('app-nav-inbox-badge')).toHaveText(/^[1-9][0-9]*\+?$/);
   // The old page's section stayed bounded (192 px) above the person's session; the app's Inbox is
   // a view of its own, and a confirmation coming leaves an open terminal's size unchanged
@@ -121,8 +121,9 @@ test('the confirm view declines an action', async ({ browser }) => {
   await page.goto(url);
   const view = card(page, id);
   await expect(view).toBeVisible();
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
-  await expect(view.getByTestId('app-confirm-what')).toHaveText(`e2e-${suffix} (connector) · shell.run · prod-ssh`);
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
+  await expect(view.getByTestId('app-confirm-plain')).toHaveText(`e2e-${suffix} wants to run a command on prod-ssh`);
+  await expect(view.getByTestId('app-confirm-what')).toHaveText('Connector token · shell.run');
   await expect(view.getByTestId('app-confirm-detail')).toHaveText(`echo decline-${suffix}`);
   await expect(view.getByTestId('app-confirm-yes')).toBeVisible();
   await expect(page.getByTestId('app-confirm')).toHaveCount(1);
@@ -137,6 +138,41 @@ test('the confirm view declines an action', async ({ browser }) => {
   expect(denied.isError).toBe(true);
   expect(denied.sc.code).toBe('policy_denied');
   expect(denied.sc['message']).toBe('erin@example.test declined this action');
+  await page.context().close();
+});
+
+test('a long command is its first lines in the Inbox, which say that they are cut, and whole a press away and on its own page', async ({ browser }) => {
+  const page = await appSignedIn(browser, 'erin@example.test', 'me/agents');
+  const { token, handle, suffix } = await setUp(page);
+  const lines = [`cat > note-${suffix} <<END`, ...Array.from({ length: 18 }, (_, k) => `line ${k + 1} of the note`), 'END; rm -rf old'];
+  const long = lines.join('\n');
+  const { id, url } = held(await mcp(page, token, 'shell_run', { handle, cmd: long }));
+
+  await openInbox(page);
+  const item = card(page, id);
+  await expect(item).toBeVisible({ timeout: 5000 });
+  const more = item.getByTestId('app-confirm-more');
+  const summary = more.locator('summary');
+  await expect(summary).toContainText('line 11 of the note');
+  await expect(summary).not.toContainText('line 12 of the note');
+  await expect(summary).toContainText('Cut here. Show all 20 lines');
+  const all = item.getByTestId('app-confirm-detail');
+  await expect(all).toBeHidden();
+  // A press (the keyboard's too: it is a summary) shows all of it, above Confirm, in place of the few.
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await expect(all).toHaveText(long, { useInnerText: true });
+  await expect(item.locator('.confirm-few')).toBeHidden();
+  await expect(summary).toHaveText('Show fewer lines', { useInnerText: true });
+  expect(await all.evaluate((e, c) => (e.compareDocumentPosition(c as Node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, await item.getByTestId('app-confirm-yes').elementHandle())).toBe(true);
+
+  // Its own page has it whole at once.
+  await page.goto(url);
+  const view = card(page, id);
+  await expect(view.getByTestId('app-confirm-detail')).toHaveText(long, { useInnerText: true });
+  await expect(view.getByTestId('app-confirm-more')).toHaveCount(0);
+  await view.getByTestId('app-confirm-no').click();
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Declined: the agent was told.');
   await page.context().close();
 });
 
@@ -163,7 +199,7 @@ test("an agent's text is shown as text", async ({ browser }) => {
   await expect(page.locator('b')).toHaveCount(0);
   await page.goto(url);
   const view = card(page, id);
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
   await expect(view.getByTestId('app-confirm-detail')).toHaveText(cmd);
   await expect(view.getByTestId('app-confirm-why-text')).toHaveText(why);
   await expect(page.locator('img')).toHaveCount(0);

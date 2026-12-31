@@ -15,7 +15,7 @@ import { useForm } from '../admin/form.tsx';
 import { saveAs } from '../download.ts';
 import { Button } from '../ds/button.tsx';
 import { Form } from '../ds/form.tsx';
-import { t } from '../messages/index.ts';
+import { type MessageKey, t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
 import { AgentsNav } from './nav.tsx';
@@ -25,6 +25,30 @@ interface Made {
   readonly principal: AdminPrincipal;
   readonly key: MadeKey;
   readonly agent: string;
+}
+
+/** A step's sentence, which ends with its command after a colon, and Copy, which takes the
+ * command alone and says whether it copied. */
+function Command({ id, text }: { readonly id: string; readonly text: string }) {
+  const [copied, setCopied] = useState<MessageKey>('form.once.copy');
+  return (
+    <div class="agents-buttons">
+      <p class="agents-command" data-testid={id}>
+        {text}
+      </p>
+      <Button
+        testId={`${id}-copy`}
+        onClick={() => {
+          navigator.clipboard.writeText(text.slice(text.lastIndexOf(': ') + 2)).then(
+            () => setCopied('form.once.copied'),
+            () => setCopied('form.once.copy-failed'),
+          );
+        }}
+      >
+        {t(copied)}
+      </Button>
+    </div>
+  );
 }
 
 export function NewPrincipal() {
@@ -75,41 +99,42 @@ export function NewPrincipal() {
           <h2 id="app-agents-files-heading" tabIndex={-1} ref={filesHeading}>
             {t('agents.files.title', { name: made.principal.name })}
           </h2>
-          <p>{t('agents.files.text')}</p>
-          <div class="agents-buttons">
-            <Button
-              variant="primary"
-              testId="app-agents-files-key"
-              onClick={() => {
-                saveAs(new Blob([made.key.pem], { type: 'application/x-pem-file' }), files.key);
-                setSaid(t('agents.files.saved', { file: files.key }));
-              }}
-            >
-              {t('agents.files.key')}
-            </Button>
-            <Button
-              variant="primary"
-              testId="app-agents-files-agent"
-              onClick={() => {
-                saveAs(new Blob([made.agent], { type: 'application/json' }), files.agent);
-                setSaid(t('agents.files.saved', { file: files.agent }));
-              }}
-            >
-              {t('agents.files.agent')}
-            </Button>
-          </div>
-          <p role="status" data-testid="app-agents-files-said">
-            {said}
-          </p>
-          <p class="agents-command" data-testid="app-agents-files-chmod">
-            {t('agents.files.chmod', { file: files.key })}
-          </p>
-          <p class="agents-command" data-testid="app-agents-files-use">
-            {t('agents.files.use', { file: files.agent })}
-          </p>
-          <p class="agents-command" data-testid="app-agents-files-mcp">
-            {t('agents.files.mcp', { file: files.agent })}
-          </p>
+          <ol class="agents-steps">
+            <li>
+              <p>{t('agents.files.text')}</p>
+              <div class="agents-buttons">
+                <Button
+                  variant="primary"
+                  testId="app-agents-files-key"
+                  onClick={() => {
+                    saveAs(new Blob([made.key.pem], { type: 'application/x-pem-file' }), files.key);
+                    setSaid(t('agents.files.saved', { file: files.key }));
+                  }}
+                >
+                  {t('agents.files.key')}
+                </Button>
+                <Button
+                  testId="app-agents-files-agent"
+                  onClick={() => {
+                    saveAs(new Blob([made.agent], { type: 'application/json' }), files.agent);
+                    setSaid(t('agents.files.saved', { file: files.agent }));
+                  }}
+                >
+                  {t('agents.files.agent')}
+                </Button>
+              </div>
+              <p role="status" data-testid="app-agents-files-said">
+                {said}
+              </p>
+            </li>
+            <li>
+              <Command id="app-agents-files-chmod" text={t('agents.files.chmod', { file: files.key })} />
+            </li>
+            <li>
+              <Command id="app-agents-files-use" text={t('agents.files.use', { file: files.agent })} />
+              <Command id="app-agents-files-mcp" text={t('agents.files.mcp', { file: files.agent })} />
+            </li>
+          </ol>
           <p>
             <Button testId="app-agents-files-done" onClick={done}>
               {t('agents.files.done')}
@@ -140,7 +165,10 @@ export function NewPrincipal() {
       >
         {form.field('name', t('agents.new.name'), { description: t('agents.new.name.help'), required: true })}
         {form.field('roles', t('agents.new.roles'), { description: t('agents.new.roles.help') })}
-        {form.field('ca', t('agents.new.ca'), { description: t('agents.new.ca.help') })}
+        <details class="providers-more" data-testid="app-agents-new-more" open={form.at('ca') !== undefined || undefined}>
+          <summary data-testid="app-agents-new-more-summary">{t('agents.new.more')}</summary>
+          <div class="ds-form">{form.field('ca', t('agents.new.ca'), { description: t('agents.new.ca.help') })}</div>
+        </details>
       </Form>
     </>
   );

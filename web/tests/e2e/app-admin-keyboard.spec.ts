@@ -51,7 +51,9 @@ test("an admin adds a target and deletes it with the keyboard alone, at a tablet
   await ringed(page);
   await keys.press('ArrowRight');
   await expect(page.getByTestId('admin-field-kind-vnc')).toBeChecked();
-  await expect(page.getByTestId('admin-field-clipboard.mode')).toBeVisible();
+  // A desktop's fields: its certificate's CA, and its clipboard's settings among More options, folded.
+  await expect(page.getByTestId('admin-field-cert_ca')).toBeVisible();
+  await expect(page.getByTestId('admin-field-clipboard.mode')).toBeHidden();
   await keys.press('ArrowLeft');
   await expect(page.getByTestId('admin-field-kind-ssh')).toBeChecked();
   await expect(page.getByTestId('admin-field-name')).toHaveValue(NAME);

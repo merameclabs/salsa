@@ -6,7 +6,8 @@
 // opens, and saves with that read's tag (`If-Match`): a stale save is refused, and Reload shows the
 // other change, the focus then at the chord's field (views/focus-reloaded.ts). A save's answer updates
 // the shell's context, so that open sessions follow the chord and Cmd as Ctrl at once. The theme
-// stays in the user's menu, in the browser. Below the form, a person who signed in has their
+// stays in the user's menu, in the browser. The form is in four short groups, each under its
+// heading: the keyboard, sessions, home and runs. Below the form, a person who signed in has their
 // passkeys (views/passkeys.tsx), and everyone this browser's notifications
 // (views/notifications.tsx).
 //
@@ -214,6 +215,7 @@ export function PreferencesView() {
         submitTestId="app-prefs-save"
         summaryTestId="app-prefs-errors"
       >
+        <h2 class="prefs-group">{t('prefs.group.keyboard')}</h2>
         <Field
           id="app-prefs-chord"
           label={t('prefs.chord')}
@@ -247,12 +249,14 @@ export function PreferencesView() {
           value={values.keyboard_layout}
           choices={layouts}
           onChange={(value) => set({ keyboard_layout: value as Preferences['keyboard_layout'] })}
+          description={t('prefs.layout.description')}
           error={errors.at.get('app-prefs-layout')}
         />
         <RadioGroup
           id="app-prefs-cmd-ctrl"
           name="app-prefs-cmd-ctrl"
           legend={t('prefs.cmd-ctrl')}
+          description={t('prefs.cmd-ctrl.description')}
           value={values.cmd_as_ctrl}
           choices={cmdCtrl}
           onChange={(value) => set({ cmd_as_ctrl: value as Preferences['cmd_as_ctrl'] })}
@@ -272,6 +276,7 @@ export function PreferencesView() {
           error={errors.at.get('app-prefs-palette-key')}
           choiceTestId="app-prefs-palette-key"
         />
+        <h2 class="prefs-group">{t('prefs.group.sessions')}</h2>
         <RadioGroup
           id="app-prefs-hand"
           name="app-prefs-hand"
@@ -311,6 +316,7 @@ export function PreferencesView() {
           error={errors.at.get('app-prefs-screen-reader')}
           choiceTestId="app-prefs-screen-reader"
         />
+        <h2 class="prefs-group">{t('prefs.group.home')}</h2>
         <RadioGroup
           id="app-prefs-recent"
           name="app-prefs-recent"
@@ -324,6 +330,7 @@ export function PreferencesView() {
           error={errors.at.get('app-prefs-recent')}
           choiceTestId="app-prefs-recent"
         />
+        <h2 class="prefs-group">{t('prefs.group.runs')}</h2>
         <CheckboxGroup
           id="app-prefs-notify"
           legend={t('prefs.notify')}

@@ -2,6 +2,7 @@
 // Users' Invite a person, Roles' Grant a role, LLM providers' Set up a
 // provider, Hosted clients' Pre-register a client and Enrolment keys' Make a key are the shell's (its page header), their
 // dialogs a chunk's view; Connector tokens' New connector token opens a person's own (Your agents).
+// A person's Skills page has its New skill the same way.
 // A link elsewhere may ask too: Service principals' and home's Set up a provider, while there is
 // none, open LLM providers' dialog on that page.
 // A module of the entry's, so that all share it. An ask made while no view listens for it (the
@@ -13,7 +14,7 @@ import { useEffect } from 'preact/hooks';
 
 import { onNavigate } from '../navigate.ts';
 
-export type AdminAsk = 'invite' | 'grant' | 'provider' | 'client' | 'token' | 'key';
+export type AdminAsk = 'invite' | 'grant' | 'provider' | 'client' | 'token' | 'key' | 'skill';
 
 const listeners = new Map<AdminAsk, Set<() => void>>();
 let waiting: { readonly what: AdminAsk; readonly path: string } | null = null;

@@ -275,12 +275,21 @@ def dist() -> None:
     if elements.is_file() and "@salsa/client" not in bare(elements.read_text(encoding="utf-8", errors="replace")):
         problem("web/packages/elements/dist/salsa-elements.js doesn't import @salsa/client (it bundled it)")
     # Each shadow root's style is minified, as the app's build writes it (web/scripts/shadow-css.ts,
-    # in build-package.mjs: 0.9 kB of elements_js_kb).
+    # in build-package.mjs: 0.9 kB of elements_js_kb), and the styles are side by side (0.5 kB).
     for name in ELEMENTS_DIST:
         f = ELEMENTS / "dist" / name
         if not f.is_file():
             continue
-        styles = re.findall(r"\.replaceSync\(`([^`]*)`\)", f.read_text(encoding="utf-8", errors="replace"))
+        js = f.read_text(encoding="utf-8", errors="replace")
+        # A style's text is where it is read, or in a variable of the file's top that the call
+        # names (the build writes the styles side by side there: shadow-css.ts).
+        styles = re.findall(r"\.replaceSync\(`([^`]*)`\)", js)
+        for var in re.findall(r"\.replaceSync\(([\w$]+)\)", js):
+            text = re.search(r"(?<![\w$.])" + re.escape(var) + r"=`([^`]*)`", js)
+            if text is None:
+                problem(f"web/packages/elements/dist/{name} hands `{var}` to replaceSync, which is no variable of a style's text: how do the elements write them now?")
+            else:
+                styles.append(text.group(1))
         if not styles:
             problem(f"web/packages/elements/dist/{name} has no `.replaceSync(`…`)` style: how do the elements write them now?")
         elif any("\n" in css for css in styles):

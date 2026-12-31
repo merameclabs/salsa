@@ -13,8 +13,9 @@ export interface Change {
   readonly typed: readonly string[];
   /** The screen after it: its SHA-256. */
   readonly sha: string;
-  /** Where on it the act pressed last, across, as a fraction of its width. */
+  /** Where on it the act pressed last, across and down, as fractions of its width and height. */
   readonly x: number;
+  readonly y: number;
 }
 
 interface Input {
@@ -54,7 +55,8 @@ export function changesOf({ entries }: Trajectory): Change[] {
     if (sha === undefined) return;
     const end = did.at(-1);
     const next = inputs.slice(k + 1).find((i) => i.length > 0)?.[0];
-    last = { tMs: e.tMs, typed, sha, x: marks.findLast((m) => m.call === e.call)?.x ?? 0 };
+    const mark = marks.findLast((m) => m.call === e.call);
+    last = { tMs: e.tMs, typed, sha, x: mark?.x ?? 0, y: mark?.y ?? 0 };
     if (typed.length > 0 && end !== undefined && (end.type === 'click' || isReturn(end)) && next?.type !== 'type') {
       changes.push(last);
       typed = [];

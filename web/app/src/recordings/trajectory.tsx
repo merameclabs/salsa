@@ -1,6 +1,7 @@
 // What the agent did, beside a desktop recording's video:
 // its calls and the approvals they met (`recording_trajectory`), in the recording's order, each a
-// seek of the video, the one it has reached marked as it plays. Each opens to its body: a call's
+// seek of the video, the one it has reached marked as it plays: what it did in plain words (and how
+// it came out, unless it just worked), then in small print what it was to Salsa. Each opens to its body: a call's
 // arguments, its outcome with its result or error, and the images its reply carried (an
 // observation's screen, `recording_image`); an approval's action, status and the screen it was held
 // on. A recording of no agent's session lists nothing. Where an act's pointer went is drawn over
@@ -11,6 +12,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, messageOf } from '../api.ts';
 import { type MessageKey, t } from '../messages/index.ts';
 import { length } from '../recordings.ts';
+import { toolText } from './player.tsx';
 import { type Trajectory, type TrajectoryEntry, parseTrajectory, reachedEntry, shown } from '../trajectory.ts';
 
 export type TrajectoryRead = { readonly state: 'loading' } | { readonly state: 'error'; readonly message: string } | { readonly state: 'ready'; readonly trajectory: Trajectory };
@@ -39,12 +41,13 @@ export function imageUrl(id: string, sha256: string): string {
   return `/api/v1/recordings/${encodeURIComponent(id)}/image?sha256=${sha256}`;
 }
 
-/** A call's outcome, in words. One that waits for a person's yes didn't fail: it was held. */
-function outcomeText(outcome: string, code: unknown): string {
+/** A call's outcome, in words: none for one that just worked. One that waits for a person's yes
+ * didn't fail: it was held. */
+function outcomeText(outcome: string, code: unknown): string | null {
   if (code === 'approval_required') return t('trajectory.outcome.held');
   switch (outcome) {
     case 'complete':
-      return t('trajectory.outcome.complete');
+      return null;
     case 'error':
       return t('trajectory.outcome.error');
     case 'rpc_error':
@@ -56,12 +59,14 @@ function outcomeText(outcome: string, code: unknown): string {
   }
 }
 
-/** An entry's row. */
-export function rowText(e: TrajectoryEntry): string {
+/** An entry's row: `M:SS · WHAT IT DID[ · HOW IT CAME OUT]`, and in small print the call's number
+ * and tool, or the confirmation's id and its status when it was asked for. */
+export function rowText(e: TrajectoryEntry): { readonly text: string; readonly small: string } {
   const at = length(e.tMs);
-  return e.kind === 'call'
-    ? t('trajectory.call', { at, call: e.call, tool: e.tool, outcome: outcomeText(e.outcome, e.error?.code) })
-    : t('trajectory.approval', { at, approval: e.approval, status: e.status });
+  if (e.kind !== 'call') return { text: t('trajectory.approval', { at }), small: `${e.approval} · ${e.status}` };
+  const outcome = outcomeText(e.outcome, e.error?.code);
+  const what = toolText(e.tool);
+  return { text: outcome === null ? t('recording.mark', { at, text: what }) : t('trajectory.call', { at, what, outcome }), small: `#${e.call} ${e.tool}` };
 }
 
 function Image({ id, sha, alt }: { readonly id: string; readonly sha: string; readonly alt: string }) {
@@ -187,7 +192,8 @@ export function TrajectoryList({
                 onSeek(e.tMs);
               }}
             >
-              {rowText(e)}
+              {rowText(e).text}
+              <small> {rowText(e).small}</small>
             </button>
             <details class="trajectory-body">
               <summary data-testid="app-trajectory-body-show">{e.kind === 'call' ? t('trajectory.body.call', { call: e.call }) : t('trajectory.body.approval', { approval: e.approval })}</summary>

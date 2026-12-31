@@ -60,7 +60,7 @@ test('an admin confirms a risky change with their passkey, which they add when t
     await expect(page).toHaveURL(`${url}/app/preferences`);
     await expect(dialog).toBeHidden();
     await page.getByTestId('app-passkey-add').click();
-    await expect(page.getByTestId('app-passkeys-status')).toHaveText('Passkey added');
+    await expect(page.getByTestId('app-passkeys-status')).toHaveText('Added a passkey.');
 
     // Back in the policy: Use your passkey saves it, and the next save within the window asks nothing.
     await page.goto(`${url}/app/admin/policy`);

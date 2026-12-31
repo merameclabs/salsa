@@ -78,7 +78,7 @@ An admin does this once.
    ```
 
 2. **Register the principal,** with the roles that give it its targets. In the app: Agents →
-   Service principals → Add a service principal, which makes its key and its **agent file**. From
+   Add an agent, which makes its key and its **agent file**. From
    a shell: `salsa principal keygen portal.pem >portal.jwk`, then `salsa principal add portal
    --jwk portal.jwk --role ROLE`. The agent file (`{"url", "principal", "key_file", "ca_file"}`)
    is what your backend loads.
@@ -514,8 +514,8 @@ do: its `source` then fetches the backend's routes and answers their `Response`.
 
 ## Directing an agent
 
-A run is an agent Salsa starts on one target, with an LLM provider, to carry out a task in words.
-It needs a provider set up in Salsa (in the app, Agents → LLM providers) with one of the
+A run is an agent Salsa starts on one target, with a model provider, to carry out a task in words.
+It needs a provider set up in Salsa (in the app, Agents → Model providers) with one of the
 principal's roles: the principal may start runs on the providers its roles hold.
 
 The backend starts the run as its principal (`run_create`): the run has the principal's roles on
@@ -1066,6 +1066,15 @@ The frame takes a message only from its parent window, and answers the origin it
 | `salsa:status` | `element` (`terminal`, `desktop` or `player`), `status`, `session` (a player's: the recording), `error`, `path` (`direct` or `fallback` when the ticket named the session's node's own URL, else null) | at each change of the element's state, and with `status` `closed` when the frame stops showing it (`salsa:close`, or an open, a play or a watch in its place) |
 | `salsa:lease` | `session`, `state` (`agent`, `paused` or `person`), `request` (the agent's open request for a person, `{kind, reason}`, or null) | at a watched session's first lease and at each change: the element's `salsa-lease` |
 
+**What the frame shows by itself.** Over a session that isn't open the frame has one line in its
+middle, so a person who looks at the frame alone knows where they are: **Connecting…** until the
+session opens, **Reconnecting…** after a drop, **This session ended.** with a **Reopen**
+button once it has, and **Couldn't connect:** with why and **Try again** when it never opened. A
+watched run's desktop ends with its run, so its line has no button. The line is on a card of its
+own colours (light or dark as the browser is), over the box's colour, and the host hears each
+state as before (`salsa:status`): its page can say more around the frame, and `salsa:close` or a
+new `salsa:open` takes the line away.
+
 The frame never calls Salsa's API and holds no credential: the host passes each request on to its
 backend, which asks Salsa as for the plain page (its `POST /tickets` asks `embed_ticket`, and its
 recordings' routes `recording_records` or `recording_cast`), and the frame connects to Salsa's
@@ -1183,7 +1192,7 @@ it, since they inherit into the elements' shadow roots, and styles the drawing s
 
 | Property | Read by | Salsa's | What it colours |
 |---|---|---|---|
-| `--salsa-background` | all three | `#1a1b26` | the box around the picture: what shows where the picture doesn't fill the element |
+| `--salsa-background` | all three | `#1a1b26` | the box around the picture: what shows where the picture doesn't fill the element (a desktop smaller than the element stands in its middle) |
 | `--salsa-agent-mark` | desktop, player | `#7c3aed` | an agent's marks over a watched desktop (`annotate`): their outline and their "Agent" badge, behind white text |
 | `--salsa-terminal-foreground` | terminal, player | `#d4d4d4` | text in the default colour |
 | `--salsa-terminal-background` | terminal, player | `#1e1e1e` | the default background, and the terminal's box behind its cells |
@@ -1264,10 +1273,10 @@ tables on a raised surface, fields on a sunken one, and light lines between rows
 | `--salsa-color-surface` | lists, agent | `#ffffff` | the raised surface: a button, a target, an inbox item, a table |
 | `--salsa-color-sunken` | lists, agent | `#f0f0f2` | the sunken surface: a field's background, a table's head, a button under the pointer |
 | `--salsa-color-bg` | lists, agent | `#f7f7f8` | what `--salsa-color-sunken` colours, for a host that sets this one and not that |
-| `--salsa-color-border` | lists, agent | `#71717a` | a button's and a field's border |
+| `--salsa-color-border` | lists, agent | `#85858f` | a button's and a field's border |
 | `--salsa-color-border-subtle` | lists, agent | `#e2e2e6` | the lines between a table's rows, and around a target, an inbox item and a table |
 | `--salsa-color-text` | lists, agent | `#18181b` | a button's and a field's text |
-| `--salsa-color-text-muted` | lists, agent | `#52525b` | counts, a target's kind, hints |
+| `--salsa-color-text-muted` | lists, agent | `#5d5d68` | counts, a target's kind, hints |
 | `--salsa-color-accent` | lists, agent | `#b23c0b` | links, a target's border on hover, a primary button (Confirm, Start, New task) |
 | `--salsa-color-accent-text` | lists, agent | `#ffffff` | a primary button's text |
 | `--salsa-color-accent-subtle` | agent | `#fbe9e0` | behind the person's own words in the agent's conversation |
@@ -1282,16 +1291,18 @@ tables on a raised surface, fields on a sunken one, and light lines between rows
 | `--salsa-color-info-subtle` | recordings, agent | `#e2ebfd` | behind it |
 | `--salsa-color-focus` | lists, agent | `#1d4ed8` | the focus ring |
 | `--salsa-font-family-mono` | inbox, agent | `ui-monospace, monospace` | an action's detail (a command) |
-| `--salsa-font-size-1` | lists, agent | `0.875rem` | small text |
+| `--salsa-font-size-1` | lists, agent | `0.8125rem` | small text |
 | `--salsa-space-1` | lists, agent | `0.25rem` | the smallest gaps |
 | `--salsa-space-2` | lists, agent | `0.5rem` | small gaps and padding |
 | `--salsa-space-3` | lists, agent | `0.75rem` | gaps between pieces |
 | `--salsa-space-4` | lists, agent | `1rem` | padding in boxes |
 | `--salsa-radius` | lists, agent | `0.375rem` | corners |
-| `--salsa-radius-lg` | agent | `0.625rem` | a message's corners, and a held action's card's |
+| `--salsa-radius-lg` | agent | `0.5rem` | a message's corners, and a held action's card's |
 
 Their pieces are named by `part` (`salsa-targets::part(target)`, `salsa-agent::part(steps)`…), for
-what the tokens don't reach.
+what the tokens don't reach. The recordings list's table names its `caption`, its `head` and each `row`: a
+page that already says "Recordings" over it can hide the caption, and a narrow one can lay a row
+out as a few short lines.
 
 ## Installing the packages
 

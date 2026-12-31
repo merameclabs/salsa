@@ -384,7 +384,7 @@ export async function teach(alice: Page, shot: Shot, keep: Keep): Promise<Record
   const written_s = Math.round((Date.now() - asked) / 1000);
   const instructions = await edit.getByTestId('app-skills-edit-instructions').inputValue();
   await edit.getByTestId('app-skills-save').click();
-  await expect(alice.getByTestId('app-skills-status')).toContainText('Created', { timeout: 15_000 });
+  await expect(alice.getByTestId('app-skills-status')).toContainText('Saved', { timeout: 15_000 });
   await shot('skill');
   keep('skill.md', `${questions.join('\n')}\n\n--- first\n${first}\n\n--- saved\n${instructions}\n`);
   return { steps: steps.length, secrets, presses, listed_s, drafted_s, written_s, questions: questions.length };
@@ -402,7 +402,7 @@ async function signIn(alice: Page, card: Locator, shot: Shot): Promise<void> {
   await alice.waitForTimeout(500);
   await shot('its-desktop');
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   const user = await onDesktop('#user').catch(() => null);
   if (user !== null) {
     const pages = () => ['new', 'chg', 'submit'].reduce((n, x) => n + readyCount(x), 0);
@@ -417,6 +417,6 @@ async function signIn(alice: Page, card: Locator, shot: Shot): Promise<void> {
   }
   await shot('signed-in');
   await w.getByTestId('app-lease-hand-back').click();
-  await expect(w.getByTestId('app-lease-state')).not.toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).not.toHaveText('You’re in control.', { timeout: 15_000 });
   await alice.goto(`${base}/app/`);
 }

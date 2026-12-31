@@ -5,7 +5,8 @@
 //
 // Add a connection is the page header's (the shell's). A row is its
 // name (a link to its editor), its kind as an icon and a word, its address in mono, how its host is
-// trusted as a status pill, its roles and its source; then Duplicate, the commonest action, and a
+// trusted as a status pill and its roles (one from the server's config file says so after its
+// name); then its actions in one place, a
 // row menu of Edit, Duplicate and Delete. Long values wrap: the table never scrolls sideways. With
 // no connection, an empty state says what one is, with Add a connection.
 //
@@ -24,7 +25,7 @@
 // (admin/keys.tsx). A computer a key with admission enrolled waits for an admin: its pill says so,
 // its row's button is Admit (`admin_client_admit`: into its key's folder, the row as it is then)
 // and its menu has Admit and Refuse (a dialog, Cancel focused: `admin_client_refuse` removes its
-// connections, and its client stops). After Admit the focus goes to the row's Duplicate (or its
+// connections, and its client stops). After Admit the focus goes to the row's menu (its
 // menu, where narrow); after Refuse, the row goes, as a delete's does, and the focus to the heading.
 // One admitted or refused elsewhere meanwhile is said in the status line, and the list read again.
 //
@@ -270,7 +271,7 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
   };
 
   useLayoutEffect(() => {
-    if (focusNext !== null && focusShown(`app-admin-duplicate-${focusNext}`, `app-admin-actions-${focusNext}`)) setFocusNext(null);
+    if (focusNext !== null && focusShown(`app-admin-actions-${focusNext}`, `app-admin-actions-${focusNext}`)) setFocusNext(null);
   }, [focusNext, list]);
 
   /** A waiting computer no longer waits (admitted, refused or deleted elsewhere): said, and read again. */
@@ -366,6 +367,7 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
             id="app-admin-search"
             type="search"
             label={folder === '' ? t('admin.search.label') : t('admin.search.folder')}
+            compact
             value={q}
             onInput={onSearch}
           />
@@ -408,7 +410,8 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
       </p>
       <Fleet updates={updates} />
       <p role="status" data-testid="app-admin-count" class="view-text">
-        {list.state === 'ready' ? t('admin.count', { count: list.items.length }) : ''}
+        {/* With no connection at all, the empty state says so: no "0 connections shown" over it. */}
+        {list.state === 'ready' && (list.items.length > 0 || list.q !== '') ? t('admin.count', { count: list.items.length }) : ''}
       </p>
       {list.state === 'loading' && <Loading />}
       {list.state === 'error' && <ErrorState message={list.message} onRetry={() => load(q)} />}
@@ -434,14 +437,15 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
             <Table
               id="app-admin-table"
               wraps
+              stacks
               caption={t('admin.table.caption')}
+              captionHidden
               columns={[
                 t('admin.table.name'),
                 t('admin.table.kind'),
                 t('admin.table.address'),
                 t('admin.table.trust'),
                 t('admin.table.roles'),
-                t('admin.table.source'),
                 ...(foldered ? [t('admin.table.folder')] : []),
               ]}
               actions={t('admin.table.actions')}
@@ -469,11 +473,22 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
                 }
                 return {
                   key: name,
-                  header: (
-                    <a href={href({ view: 'admin-target', name })} data-testid={`app-admin-target-${name}`}>
-                      {name}
-                    </a>
-                  ),
+                  // Under the name of one from the server's config file, that: its form is read-only.
+                  header:
+                    target.source === 'config' ? (
+                      <span class="admin-standing">
+                        <a href={href({ view: 'admin-target', name })} data-testid={`app-admin-target-${name}`}>
+                          {name}
+                        </a>
+                        <span class="admin-two-more" data-testid={`app-admin-source-${name}`}>
+                          {t('admin.source.config')}
+                        </span>
+                      </span>
+                    ) : (
+                      <a href={href({ view: 'admin-target', name })} data-testid={`app-admin-target-${name}`}>
+                        {name}
+                      </a>
+                    ),
                   cells: [
                     <Kind kind={target.settings.kind} />,
                     <code class="admin-address" data-testid={`app-admin-address-${name}`}>
@@ -489,13 +504,12 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
                         </span>
                       )}
                     </>,
-                    target.settings.roles.length === 0 ? t('admin.roles.none') : target.settings.roles.join(', '),
-                    t(`admin.source.${target.source}`),
+                    target.settings.roles.length === 0 ? <span class="admin-none">{t('admin.roles.none')}</span> : target.settings.roles.join(', '),
                     ...(foldered ? [target.group ?? t('admin.folder.none')] : []),
                   ],
                   actions: (
                     <>
-                      {waiting ? (
+                      {waiting && (
                         <span class="ds-table-spare ds-table-group">
                           <Button
                             variant="quiet"
@@ -508,15 +522,6 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
                             {t('admin.admit')}
                           </Button>
                         </span>
-                      ) : (
-                        <a
-                          href={href({ view: 'admin-new', from: name })}
-                          class="ds-button quiet small ds-table-spare"
-                          data-testid={`app-admin-duplicate-${name}`}
-                          aria-label={t('admin.duplicate.label', { name })}
-                        >
-                          {t('admin.duplicate')}
-                        </a>
                       )}
                       <RowMenu id={`app-admin-actions-${name}`} label={t('admin.actions.label', { name })} items={items} />
                     </>

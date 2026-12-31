@@ -47,7 +47,8 @@ test('each live session shows a thumbnail: a terminal its text, a changing deskt
   const termThumb = row(live, term).getByTestId('app-live-thumb');
   await expect(termThumb.getByTestId('app-live-thumb-text')).toContainText('thumb-42', { timeout: 10_000 });
   await expect(termThumb.getByRole('img')).toHaveAccessibleName(/^The screen of .+’s terminal on dev-ssh$/);
-  await expect(termThumb.getByTestId('app-live-thumb-age')).toHaveText('Now');
+  // Fresh, it says nothing of its age.
+  await expect(termThumb.getByTestId('app-live-thumb-age')).toHaveCount(0);
 
   // A terminal whose output has filled its screen, with a line nearly as wide as it: the whole
   // screen shows in the frame, its newest rows and the wide line's end too, not just its top left.
@@ -91,9 +92,9 @@ test('each live session shows a thumbnail: a terminal its text, a changing deskt
     // The next read's still.
     await expect.poll(() => image.getAttribute('src'), { timeout: 10_000 }).not.toBe(src);
     src = await image.getAttribute('src');
-    const ms = Number(await age.getAttribute('data-age-ms'));
+    const ms = Number(await deskThumb.getAttribute('data-age-ms'));
     expect(ms, `still ${i}'s age`).toBeLessThanOrEqual(1000);
-    await expect(age).toHaveText(/^(Now|1 s ago)$/);
+    await expect(age).toHaveCount(0);
   }
 
   // The server's own answer: a JPEG, with its age in Salsa-Age-Ms.

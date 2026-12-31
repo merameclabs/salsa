@@ -1,6 +1,6 @@
-// The navigation: Salsa's mark at its head, the places in two groups (the person's
-// work; for an admin or an auditor, Administration), each with an icon and its name, and the
-// user's menu at its foot. Its forms are nav.ts's: beside the page, whole or collapsed to its
+// The navigation: Salsa's mark at its head, the places in groups (the person's work; for an
+// admin or an auditor, Oversight: what goes on now and what went on; for an admin, Administration:
+// what the server is set up with), each with an icon and its name, and the user's menu at its foot. Its forms are nav.ts's: beside the page, whole or collapsed to its
 // icons (each name then a tooltip, and still the link's accessible name); and, under a phone's
 // width, a bar across the top whose menu button opens it over the page.
 //
@@ -20,6 +20,7 @@
 //   Preferences can turn the key off (`palette_key`): then Ctrl+K is the browser's everywhere, and
 //   the button no longer names the key (its hint, its tooltip, its `aria-keyshortcuts`).
 
+import { Fragment } from 'preact';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { messageOf } from '../api.ts';
@@ -174,6 +175,7 @@ export function SideNav({ nav, bare, route, user, counts, sessions, said, onSign
   if (sessions !== null) {
     work.push({ id: 'sessions', href: sessions.href, icon: appWindow, text: t('nav.sessions', { count: sessions.count }), current: isWorkspace(route) });
   }
+  const oversight: Place[] = [];
   const admin: Place[] = [];
   // A sign-in by Guacamole's encrypted JSON has its connections alone.
   if (me !== null && me.kind !== 'guacamole_json') {
@@ -191,7 +193,7 @@ export function SideNav({ nav, bare, route, user, counts, sessions, said, onSign
       { id: 'skills', href: href({ view: 'skills' }), icon: graduationCap, text: t('nav.skills'), current: route.view === 'skills' },
     );
     if (me.auditor) {
-      admin.push(
+      oversight.push(
         { id: 'live', href: href({ view: 'live' }), icon: radio, text: t('nav.live'), current: route.view === 'live' },
         { id: 'audit', href: href({ view: 'audit', filter: NO_AUDIT_FILTER }), icon: scrollText, text: t('nav.audit'), current: route.view === 'audit' },
       );
@@ -206,6 +208,11 @@ export function SideNav({ nav, bare, route, user, counts, sessions, said, onSign
       );
     }
   }
+  // The groups under the person's work, each with its name (its list's name too).
+  const groups = [
+    { id: 'oversight', name: t('nav.group.oversight'), places: oversight },
+    { id: 'administration', name: t('nav.group.admin'), places: admin },
+  ];
   // What a phone's bar says: the runs, whose confirmations and replies the Inbox counts too.
   const waits = runsWords(counts) || waitingWords(counts);
   // Collapsed, a name is the link's tooltip (and still its accessible name).
@@ -249,17 +256,20 @@ export function SideNav({ nav, bare, route, user, counts, sessions, said, onSign
                 <PlaceLink key={place.id} place={place} tip={tips} />
               ))}
             </ul>
-            {admin.length > 0 && (
-              <>
-                <p class="shell-nav-group" id="app-nav-admin-label">
-                  <span>{t('nav.group.admin')}</span>
-                </p>
-                <ul aria-labelledby="app-nav-admin-label" data-testid="app-nav-administration">
-                  {admin.map((place) => (
-                    <PlaceLink key={place.id} place={place} tip={tips} />
-                  ))}
-                </ul>
-              </>
+            {groups.map(
+              (group) =>
+                group.places.length > 0 && (
+                  <Fragment key={group.id}>
+                    <p class="shell-nav-group" id={`app-nav-${group.id}-label`}>
+                      <span>{group.name}</span>
+                    </p>
+                    <ul aria-labelledby={`app-nav-${group.id}-label`} data-testid={`app-nav-${group.id}`}>
+                      {group.places.map((place) => (
+                        <PlaceLink key={place.id} place={place} tip={tips} />
+                      ))}
+                    </ul>
+                  </Fragment>
+                ),
             )}
           </nav>
           {me !== null && (
@@ -269,7 +279,7 @@ export function SideNav({ nav, bare, route, user, counts, sessions, said, onSign
           )}
         </div>
       )}
-      {!bare && me !== null && palette.draw([...work, ...admin], me.admin, me.kind === 'dev', me.kind !== 'guacamole_json')}
+      {!bare && me !== null && palette.draw([...work, ...oversight, ...admin], me.admin, me.kind === 'dev', me.kind !== 'guacamole_json')}
       {!bare && (
         <p class="visually-hidden" role="status" data-testid="app-nav-said">
           {said}

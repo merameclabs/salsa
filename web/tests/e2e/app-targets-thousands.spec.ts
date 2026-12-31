@@ -23,7 +23,7 @@ import { type Page, expect, request, test } from '@playwright/test';
 
 import { addTarget, appUrl, axeViolations, chooseTarget, noSidewaysScroll, tabTo } from './app-helpers.ts';
 import { describe as described, laidOut, measure } from './app-overflow-helpers.ts';
-import { type Vendor, providerName, startVendor } from './app-runs-helpers.ts';
+import { type Vendor, providerName, startVendor, moreOptions } from './app-runs-helpers.ts';
 import { env } from './desktop-helpers.ts';
 import { webRoot } from './web-root.ts';
 
@@ -166,15 +166,18 @@ test('home loads one page of 5,000 targets, and the task box finds zz-4999 by th
   await expect(field).toHaveValue('zz-4999');
   await expect(field).toBeFocused();
 
-  // Tab with the list open (50 options: it scrolls, and never takes the focus) goes on to Also on.
+  // Tab with the list open (50 options: it scrolls, and never takes the focus) goes on to the task;
+  // Also on is under More options.
   await page.keyboard.press('ArrowDown');
   await expect(options.nth(40)).toBeVisible();
   await expect(box.getByTestId('app-runs-new-target-list')).toHaveJSProperty('tabIndex', -1);
   expect(await box.getByTestId('app-runs-new-target-list').evaluate((l) => l.scrollHeight > l.clientHeight), 'the list scrolls').toBe(true);
   await page.keyboard.press('Tab');
-  const also = box.getByTestId('app-runs-new-also-field');
-  await expect(also).toBeFocused();
+  await expect(box.getByTestId('app-runs-new-task')).toBeFocused();
   await expect(field).toHaveAttribute('aria-expanded', 'false');
+  await moreOptions(box);
+  const also = box.getByTestId('app-runs-new-also-field');
+  await also.focus();
 
   // Also on: one added and removed by the keyboard; the focus back in its field.
   await page.keyboard.type('zz-0007');
@@ -189,10 +192,13 @@ test('home loads one page of 5,000 targets, and the task box finds zz-4999 by th
   await expect(box.getByTestId('app-runs-new-also-chosen-target')).toHaveCount(0);
   await expect(also).toBeFocused();
 
-  // The task, then Start: a run on zz-4999. Tab with Also on's list open goes on to the task.
+  // The task, then Start: a run on zz-4999. Tab with Also on's list open closes it and goes on;
+  // the task is back over More options and Start.
   await page.keyboard.press('ArrowDown');
   await expect(box.getByTestId('app-runs-new-also-field-option').nth(40)).toBeVisible();
   await page.keyboard.press('Tab');
+  await expect(also).toHaveAttribute('aria-expanded', 'false');
+  await tabTo(page, 'app-runs-new-task', true);
   await expect(box.getByTestId('app-runs-new-task')).toBeFocused();
   await page.keyboard.type('Say done.');
   await page.keyboard.press('Tab');
@@ -277,6 +283,7 @@ test('a target named with the longest name and no space fits the pickers at ever
   const form = page.getByTestId('app-runs-new');
   // The long one on Also on's list of those chosen, and in Target's field and list.
   await chooseTarget(form, 'app-runs-new-target', 'zz-4999');
+  await moreOptions(form);
   await addTarget(form, 'app-runs-new-also', LONG);
   const target = form.getByTestId('app-runs-new-target');
   for (const width of [1280, 1024, 900, 834, 768]) {
@@ -328,6 +335,7 @@ test('a name that is no target of yours is refused where it is typed, and the pi
   await expect(error).toBeHidden();
 
   // Also on: a name that matches nothing adds nothing, and Enter doesn't start a run.
+  await moreOptions(box);
   const also = box.getByTestId('app-runs-new-also-field');
   await also.fill('zz-4999zz-4999');
   await expect(box.getByTestId('app-runs-new-also-field-status')).toHaveText('No other target of yours matches “zz-4999zz-4999”.');

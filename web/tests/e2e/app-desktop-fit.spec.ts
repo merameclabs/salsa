@@ -141,6 +141,23 @@ test('a vnc desktop larger than its panel opens fitted, a click lands on the pix
   // It opens fitted, scaled down, never shown as a desktop that scrolls.
   const fit = await fitted(p);
   expect(fit.canvas.width).toBeLessThan(WIDTH);
+  // Where the panel is larger than the fitted desktop, the desktop stands in its middle, the room
+  // left over the same on both sides (to a pixel: it stands on whole ones); the room is the
+  // page's colour, not a band of another.
+  const spare = { x: fit.box.width - fit.canvas.width, y: fit.box.height - fit.canvas.height };
+  expect(Math.max(spare.x, spare.y), JSON.stringify(fit)).toBeGreaterThan(8);
+  expect(Math.abs(fit.canvas.left - fit.box.left - spare.x / 2), JSON.stringify(fit)).toBeLessThanOrEqual(1);
+  expect(Math.abs(fit.canvas.top - fit.box.top - spare.y / 2), JSON.stringify(fit)).toBeLessThanOrEqual(1);
+  expect(fit.scrolls).toBe(false);
+  const around = await p.getByTestId('app-session-desktop').evaluate((e) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--salsa-color-sunken)';
+    e.parentElement!.append(probe);
+    const page = getComputedStyle(probe).color;
+    probe.remove();
+    return { box: getComputedStyle(e.shadowRoot!.querySelector('.box')!).backgroundColor, page };
+  });
+  expect(around.box).toBe(around.page);
   expect((await desktopResize(page)).shown).toBeCloseTo(WIDTH / fit.canvas.width, 3);
   expect(await zoomChecked(page, p)).toEqual(['true', 'false']);
 
@@ -178,6 +195,9 @@ test('a vnc desktop larger than its panel opens fitted, a click lands on the pix
   const actual = await shown(p);
   expect(actual.canvas.height).toBe(HEIGHT);
   expect(actual.scrolls).toBe(true);
+  // Larger than its panel, it starts at the panel's top left: all of it can be scrolled to.
+  expect(Math.abs(actual.canvas.left - actual.box.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(actual.canvas.top - actual.box.top)).toBeLessThanOrEqual(1);
   expect((await desktopResize(page)).shown).toBe(1);
   expect(await zoomChecked(page, p)).toEqual(['false', 'true']);
   await clicksLand(page, p, () => out, [[900, 500]]);

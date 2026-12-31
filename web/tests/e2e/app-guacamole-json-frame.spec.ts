@@ -76,7 +76,9 @@ function status(element: Locator): Promise<string> {
 }
 
 /** The page's plain message. */
-const message = (frame: FrameLocator | Page) => frame.locator('.guacamole-message');
+// The page's one line (frame/notice.ts), and the one action beside it.
+const message = (frame: FrameLocator | Page) => frame.getByTestId('frame-notice-text');
+const action = (frame: FrameLocator | Page) => frame.getByTestId('frame-notice-action');
 
 /** A browser of its own, which trusts the login server's certificate. */
 async function fresh(browser: Browser): Promise<Page> {
@@ -123,7 +125,8 @@ test("an application's page frames Guacamole's client address with its backend's
     // Guacamole's disconnect, from the session: a plain end, not Salsa's sign-in.
     await page.keyboard.type('exit');
     await page.keyboard.press('Enter');
-    await expect(message(frame)).toHaveText('The session has ended.', { timeout: 15_000 });
+    await expect(message(frame)).toHaveText('This session ended.', { timeout: 15_000 });
+    await expect(action(frame)).toHaveText('Reopen');
     await expect(frame.getByTestId('app-sign-in-view')).toHaveCount(0);
     await page.context().close();
 
@@ -180,11 +183,12 @@ test("Guacamole's addresses at the top level: #/?token= opens the one connection
   const stranger = await fresh(browser);
   const to = (hash: string) => stranger.evaluate((h) => (location.hash = h), hash);
   await stranger.goto(`${loginUrl()}/guacamole/`);
-  await expect(message(stranger)).toHaveText(/^This page opens a connection from an application/);
+  await expect(message(stranger)).toHaveText('Open this connection from your application: it signs you in.');
   // An ID that names no connection of the sign-in's opens nothing, and says so.
   const again = await post(seal(json));
   await to(`#/client/${clientId('Elsewhere')}?token=${encodeURIComponent(again.body['authToken'] as string)}`);
-  await expect(message(stranger)).toHaveText('“Elsewhere” is not one of this sign-in’s connections.');
+  await expect(message(stranger)).toHaveText('“Elsewhere” isn’t one of your connections.');
+  await expect(action(stranger)).toHaveCount(0);
   await expect(stranger).toHaveURL(`${loginUrl()}/guacamole/#/client/${encodeURIComponent(clientId('Elsewhere'))}`);
   await expect(stranger.locator('salsa-terminal')).toHaveCount(0);
   // The blob in the address (`data=`), naming the connection Salsa refused: why it was.
@@ -198,9 +202,10 @@ test("Guacamole's addresses at the top level: #/?token= opens the one connection
   const refusing = await post(seal(userJson(username, { 'Web 1': sshConnection() })));
   await to(`#/?token=${encodeURIComponent(refusing.body['authToken'] as string)}`);
   await expect(message(stranger)).toHaveText(
-    'The connection could not be opened: the target refused the sign-in: a password, key or answer was wrong, or none is set. If it goes on, ask an admin to check its password.',
+    'Couldn’t connect: the target refused the sign-in: a password, key or answer was wrong, or none is set. If it goes on, ask an admin to check its password.',
     { timeout: 30_000 },
   );
+  await expect(action(stranger)).toHaveText('Try again');
   await expect(stranger).toHaveURL(`${loginUrl()}/guacamole/#/`);
   await stranger.context().close();
 });

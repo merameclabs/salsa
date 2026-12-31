@@ -91,6 +91,8 @@ test('with thirty ended runs, the runs view shows the newest ten, counts thirty,
   const runs = ended.getByTestId('app-runs-run');
   await runs.nth(9).getByTestId('app-runs-run-open').focus();
   await page.keyboard.press('Tab');
+  await expect(runs.nth(9).getByTestId('app-runs-run-more')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(more).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(tasks).toHaveText(Array.from({ length: 30 }, (_, k) => `Ended task ${k + 1}`));

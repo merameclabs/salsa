@@ -1,9 +1,11 @@
 // Teach a skill, a desktop target's: from the Session menu, the
 // person does the task once while Salsa watches, then stops. The strip says how many steps it has
-// seen, with Stop and Cancel; Stop opens the dialog of what they did (demonstration.ts's steps, a
-// click with the part of the screen it was on), where a slip is left out, each typed value may be
-// named as an input or marked a secret, the person says what the clicks don't (how they choose, what
-// to check), and the provider may be changed when there are several.
+// seen, with Stop and Cancel; Stop opens the dialog of what they did: a line on what to do next,
+// then the steps (demonstration.ts's, a click with the part of the screen it was on), where a slip
+// is left out and each typed value may be named as an input or marked a secret; under them the
+// person says what the clicks don't (how they choose, what to check), and the provider may be
+// changed when there are several. What a newcomer must read is one line at each place: the
+// strip's, the dialog's, the line over what was typed, the line over the screens.
 // Draft the skill sends the steps and their screens (`skill_draft`); the draft goes to the Skills
 // page's New skill dialog, to read, edit and save as any skill.
 //
@@ -391,27 +393,10 @@ export function TeachDialog({ shown, onClose, returnFocus }: {
           void draft();
         }}
       >
-        {steps.length > 0 && (
-          <TextArea
-            {...field('app-teach-about', about, setAbout)}
-            label={t('teach.about')}
-            description={t('teach.about.help')}
-            rows={3}
-          />
-        )}
+        {typed.length > 0 && <p data-testid="app-teach-typed">{t('teach.typed')}</p>}
         {listed.length > 0 && (
-          <div ref={list} tabIndex={-1} role="group" aria-label={t('teach.seen.label')} aria-describedby="app-teach-seen-text" data-testid="app-teach-seen">
+          <div ref={list} tabIndex={-1} class="admin-section" role="group" aria-label={t('teach.seen.label')} aria-describedby="app-teach-seen-text" data-testid="app-teach-seen">
             <p id="app-teach-seen-text" role="status">{t(seen.length > 0 ? 'teach.seen' : 'teach.seen.told')}</p>
-            <Button
-              testId="app-teach-seen-untick"
-              onClick={() => {
-                const ids = listed.map((s) => s.id);
-                setTogether(ids);
-                tell(seen.length === 0, ids);
-              }}
-            >
-              {t(seen.length > 0 ? 'teach.seen.untick' : 'teach.seen.tick', { count: listed.length })}
-            </Button>
             <ul>
               {listed.map((s) => {
                 const n = steps.indexOf(s);
@@ -425,6 +410,18 @@ export function TeachDialog({ shown, onClose, returnFocus }: {
                 );
               })}
             </ul>
+            <div class="confirm-buttons">
+              <Button
+                testId="app-teach-seen-untick"
+                onClick={() => {
+                  const ids = listed.map((s) => s.id);
+                  setTogether(ids);
+                  tell(seen.length === 0, ids);
+                }}
+              >
+                {t(seen.length > 0 ? 'teach.seen.untick' : 'teach.seen.tick', { count: listed.length })}
+              </Button>
+            </div>
           </div>
         )}
         {steps.length > 0 && (
@@ -480,6 +477,15 @@ export function TeachDialog({ shown, onClose, returnFocus }: {
             })}
           </ol>
         )}
+        {steps.length > 0 && (
+          <TextArea
+            {...field('app-teach-about', about, setAbout)}
+            label={t('teach.about')}
+            description={t('teach.about.help')}
+            rows={3}
+          />
+        )}
+        {typed.some((x) => secrets.has(x.id)) && <p data-testid="app-teach-screens-note">{t('teach.screens.note')}</p>}
         {steps.length > 0 && (
           <details data-testid="app-teach-screens" onToggle={(e) => setLooking((e.currentTarget as HTMLDetailsElement).open)}>
             <summary data-testid="app-teach-screens-show">{t('teach.screens')}</summary>

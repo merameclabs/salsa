@@ -74,7 +74,7 @@ import { KeyTracker, keysymOf } from './keysym.ts';
 import { SHIFT_L, unshifted } from './unshifted.ts';
 import { ScancodeTracker, scancodeOf } from './scancode.ts';
 import { cursorCss, cursorKeyword, drawnCursor, invertsPixels } from './cursor.ts';
-import { shownFactor } from './desktop-size.ts';
+import { middle, shownFactor } from './desktop-size.ts';
 import type { VideoStream } from './display/protocol.ts';
 import { DisplayTally } from './display/tally.ts';
 import type { Egress, StillReason } from './swp/index.ts';
@@ -692,7 +692,13 @@ export class DesktopView {
     const style = this.#canvas.style;
     if (style.width !== width) style.width = width;
     if (style.height !== height) style.height = height;
+    // A desktop smaller than its box stands in the box's middle, and what is drawn over it with it.
+    const [left, top] = middle(this.#box, surface[0] / k, surface[1] / k, window.devicePixelRatio).map((v) => `${v}px`);
+    if (style.marginLeft !== left) style.marginLeft = left!;
+    if (style.marginTop !== top) style.marginTop = top!;
     this.#marks.place(this.#canvas);
+    this.#remote.place(this.#canvas);
+    this.#drawn.place(this.#canvas);
   }
 
   stats(): Omit<DesktopStats, 'visibility' | 'lost' | 'presentingTaken'> {
