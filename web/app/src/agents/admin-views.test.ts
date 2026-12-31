@@ -1,4 +1,4 @@
-// Agents' access for admins' words and rules.
+// The words and rules of the admin's agents' pages.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

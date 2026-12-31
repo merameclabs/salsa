@@ -7,9 +7,9 @@
 // other change, the focus then at the chord's field (views/focus-reloaded.ts). A save's answer updates
 // the shell's context, so that open sessions follow the chord and Cmd as Ctrl at once. The theme
 // stays in the user's menu, in the browser. The form is in four short groups, each under its
-// heading: the keyboard, sessions, home and runs. Below the form, a person who signed in has their
-// passkeys (views/passkeys.tsx), and everyone this browser's notifications
-// (views/notifications.tsx).
+// heading: the keyboard, sessions, home and runs. Below the form, everyone has this browser's
+// notifications (views/notifications.tsx), then the chat apps a person may link (views/chats.tsx),
+// and a person who signed in their passkeys (views/passkeys.tsx).
 //
 // The chord's Change waits for the next key press: a chord by the grammar (workspace/chord.ts, the
 // schema's pattern) becomes the value; Escape alone cancels; anything else says how a chord is made

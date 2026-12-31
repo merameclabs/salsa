@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate 38: the sound's latency, underruns, bitrate and the adapter's CPU in Chromium (`measure
 # audio`). Runs the @audio-perf Playwright test alone, on one worker, with every CPU kept awake
-# (tools/keep-awake: the adapter wakes 20 times a second, README §11), and prints its JSON.
+# (tools/keep-awake: the adapter wakes 20 times a second), and prints its JSON.
 # Playwright's own output goes to stderr.
 set -euo pipefail
 fail() {

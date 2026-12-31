@@ -1,8 +1,8 @@
 // The admin's views: one chunk, which the
 // shell imports lazily, so the entry carries neither the form nor TargetSettingsSchema, nor the
-// people's views (Users, a user, Roles), nor agents' access's agents' views (service principals, a new
-// one, the policy, hosted clients, every person's connector tokens, the settings, and Agents in the app's LLM
-// providers). The oversight's views (an auditor's too) and the design system's gallery are in it as
+// people's views (Users, a user, Roles), nor agents' access's views (the agents with a key, a new
+// one, the policy, the apps, every person's connector tokens, the settings, and the model
+// providers), nor Enrolment keys, Nodes and Operations. The oversight's views (an auditor's too) and the design system's gallery are in it as
 // well: as chunks of their own they cost app_js_kb 1.5 kB more.
 
 import { ClientsView } from '../agents/clients.tsx';

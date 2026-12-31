@@ -112,7 +112,7 @@ test('an admin turns speech on, and a task and a reply said aloud go into their 
   await expect(task).toBeVisible();
   await expect(page.getByTestId('app-runs-new-mic')).toHaveCount(0);
 
-  // An admin chooses the provider that transcribes, under LLM providers.
+  // An admin chooses the provider that transcribes, under Model providers.
   await page.goto(appUrl('admin/providers', url));
   const choice = page.getByTestId('app-speech-provider');
   await expect(choice.locator('option')).toHaveText(['Off', 'whisper (gpt-6.2-sol)']);

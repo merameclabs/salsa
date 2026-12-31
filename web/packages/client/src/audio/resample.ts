@@ -1,4 +1,4 @@
-// Band-limited resampling to 48 kHz in the net worker (AAC passthrough): a host's AAC decodes at its
+// Band-limited resampling to 48 kHz in the worklet (AAC passthrough): a host's AAC decodes at its
 // own rate (Windows' is 44.1 kHz), and the worklet plays 48 kHz. The adapter's resampler
 // (`crates/salsa-adapter/src/rdp/resample.rs`), ported: a polyphase windowed sinc, `HALF` taps a
 // side, Kaiser-windowed, never linear interpolation. Each rate is an upsampling to 48 kHz by a

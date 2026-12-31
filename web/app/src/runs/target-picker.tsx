@@ -39,7 +39,6 @@ export interface TargetPickerProps {
   readonly label: string;
   /** The label for a screen reader alone (a group's legend says what it is for). */
   readonly labelHidden?: boolean;
-  readonly description?: string | undefined;
   readonly error?: string | undefined;
   /** The name chosen ('' none); always '' when `adding`. */
   readonly value: string;
@@ -54,8 +53,6 @@ export interface TargetPickerProps {
   readonly exclude?: readonly string[];
   /** A choice adds it to a list: the field empties for the next. */
   readonly adding?: boolean;
-  /** More ids the field's aria-describedby names (a list's own notes). */
-  readonly describedByMore?: string | undefined;
   readonly inputRef?: { current: HTMLInputElement | null };
   /** `adding`: the text in the field, not added (trimmed; '' none, and as the field goes). */
   readonly onTyped?: ((text: string) => void) | undefined;
@@ -79,7 +76,7 @@ function trackPresses() {
   window.addEventListener('pointercancel', up, true);
 }
 
-export function TargetPicker({ id, testId, label, labelHidden = false, description, error, value, onChoose, first, more = false, only = null, exclude = [], adding = false, describedByMore, inputRef, onTyped }: TargetPickerProps) {
+export function TargetPicker({ id, testId, label, labelHidden = false, error, value, onChoose, first, more = false, only = null, exclude = [], adding = false, inputRef, onTyped }: TargetPickerProps) {
   const { preferences, read } = useContext(Prefs);
   const own = useRef<HTMLInputElement>(null);
   const field = inputRef ?? own;
@@ -351,7 +348,7 @@ export function TargetPicker({ id, testId, label, labelHidden = false, descripti
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={shown ? optionId(at) : undefined}
-        aria-describedby={[describedBy(id, description, said), describedByMore].filter(Boolean).join(' ') || undefined}
+        aria-describedby={describedBy(id, undefined, said)}
         aria-invalid={said !== undefined ? 'true' : undefined}
         autocomplete="off"
         autocapitalize="off"
@@ -425,7 +422,7 @@ export function TargetPicker({ id, testId, label, labelHidden = false, descripti
       <p class={open && !shown ? 'target-picker-status' : 'visually-hidden'} role="status" data-testid={`${testId}-status`}>
         {status}
       </p>
-      <Notes id={id} description={description} error={said} />
+      <Notes id={id} error={said} />
     </div>
   );
 }
@@ -434,7 +431,6 @@ export interface TargetsPickerProps {
   readonly id: string;
   readonly testId: string;
   readonly legend: string;
-  readonly description?: string | undefined;
   readonly error?: string | undefined;
   /** The names chosen, in the order chosen. */
   readonly values: readonly string[];
@@ -450,7 +446,7 @@ export interface TargetsPickerProps {
 
 /** Several targets: the picker adds one at a time, and each one chosen is listed with Remove. The
  * focus after a Remove goes to the next one's Remove, else the previous one's, else the field. */
-export function TargetsPicker({ id, testId, legend, description, error, values, onChange, first, more = false, only = null, exclude = [], onTyped }: TargetsPickerProps) {
+export function TargetsPicker({ id, testId, legend, error, values, onChange, first, more = false, only = null, exclude = [], onTyped }: TargetsPickerProps) {
   const field = useRef<HTMLInputElement>(null);
   const chosenId = `${id}-chosen`;
   const [focusAt, setFocusAt] = useState<number | null>(null);
@@ -490,7 +486,6 @@ export function TargetsPicker({ id, testId, legend, description, error, values, 
         testId={`${testId}-field`}
         label={t('picker.add.label', { legend })}
         labelHidden
-        description={description}
         error={error}
         value=""
         adding

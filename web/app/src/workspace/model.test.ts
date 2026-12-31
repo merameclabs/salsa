@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { EMPTY, MAX_SESSIONS, close, hrefOf, joinedOf, keyOf, open, routeOf, select, selectedTab, withJoined, withKind } from './model.ts';
+import { EMPTY, MAX_SESSIONS, close, hrefOf, joinedOf, keyOf, open, routeOf, select, selectedTab, withJoined } from './model.ts';
 
 test("a target's tab and a join's tab are opened, selected and closed, and closing selects a neighbour", () => {
   let ws = EMPTY;
@@ -31,8 +31,6 @@ test("a target's tab and a join's tab are opened, selected and closed, and closi
   // The tabs' keys and URLs: a target's by name, a join's with its kind.
   assert.equal(keyOf({ view: 'join', session: 'x', kind: 'terminal' }), 's:x');
   assert.deepEqual(ws.tabs.map(hrefOf), ['/app/targets/dev-ssh', '/app/sessions/s1?kind=desktop', '/app/targets/dev-vnc']);
-  ws = withKind(ws, 't:dev-vnc', 'desktop');
-  assert.equal(ws.tabs[2]?.sessionKind, 'desktop');
   // Closing the selected tab selects its right neighbour, else its left, else none.
   ws = close(ws, 's:s1');
   assert.deepEqual(ws.tabs.map((tab) => tab.key), ['t:dev-ssh', 't:dev-vnc']);

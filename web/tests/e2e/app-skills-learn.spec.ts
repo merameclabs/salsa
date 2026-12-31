@@ -162,6 +162,9 @@ test('a skill learns what its person put right in a run, once they have read wha
   await earlier.selectOption('1');
   await dialog.getByTestId('app-skills-save').click();
   await expect.poll(async () => await skillNow(page, skill)).toMatchObject({ version: 3, ...FIRST });
+  // Saved, the dialog of a skill with earlier versions closes, and the page says what was saved.
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('app-skills-status')).toContainText(skill);
 
   // The skill is no longer as that run had it: the panel offers nothing, and Runs' says so.
   await page.goto(appUrl(`targets/${desk.target}?focus=agent`));

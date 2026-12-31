@@ -1,4 +1,4 @@
-// A new service principal (Agents' access): its name, its roles, and the CA file its agent file names
+// A new service principal: its name, its roles, and the CA file its agent file names
 // when the server's certificate isn't from a public CA. "Make the key and add it" makes a P-256
 // key in the browser (WebCrypto), sends only its public JWK (`admin_principal_put`, `If-None-Match:
 // *`), then offers the key (PKCS#8 PEM) and the agent file to save, with the `chmod 600` salsa

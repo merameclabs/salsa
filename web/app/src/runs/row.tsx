@@ -1,4 +1,4 @@
-// A run's row, as the Runs view's lists and home's Needs you draw it (what it says and offers is
+// A run's row, as the Runs view's lists and home's Waiting for you draw it (what it says and offers is
 // in views.tsx's head), and what keeps the rows still while the person is on them.
 
 import type { Approval, Run } from '@salsa/api';
@@ -6,7 +6,7 @@ import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { type Answer, decideListed } from '../confirms/decide.ts';
-import { GraceButtons, GraceCountdown } from '../confirms/grace.tsx';
+import { GraceButtons, GraceCountdown, onePress } from '../confirms/grace.tsx';
 import { graceOfRun, sessionSays } from '../confirms/waiting.ts';
 import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
@@ -341,7 +341,6 @@ export function RunRow({ row, approvals, kept, fold = false, now, admin, busy: a
           // Stop is two presses in place, among many rows a pointer may miss in: the first asks
           // (Stop the run, with Cancel beside it), the second stops. Leaving the two takes it back.
           <span
-            class="run-stop"
             onFocusOut={(e) => {
               if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setStopping(false);
             }}
@@ -368,15 +367,6 @@ export function RunRow({ row, approvals, kept, fold = false, now, admin, busy: a
       </div>
     </article>
   );
-}
-
-/** A double-click answers once: its second press, which lands on the next row's button when the
- * first one's row has gone from under the pointer, does nothing. (A key's press counts 0.) */
-function onePress(e: MouseEvent): void {
-  if (e.detail > 1 && e.target instanceof Element && e.target.closest('button') !== null) {
-    e.stopPropagation();
-    e.preventDefault();
-  }
 }
 
 /** What an ended run came to (why it ended, its summary, the change that failed): a row of the Ended

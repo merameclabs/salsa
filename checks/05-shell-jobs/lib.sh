@@ -28,7 +28,7 @@
 source "$REPO_ROOT/checks/01-ssh-terminal/lib.sh"
 
 WRONG_PIN="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase05.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate05.XXXXXX")
 RESP=$W/response
 TARGET_HOME=""
 

@@ -4,8 +4,8 @@
 // - **Three lists, those that need the person first** (runs/model.ts): a run that waits for a
 //   confirmation, whose agent asks for a person, or that is paused or held by the person; then the
 //   runs at work; then the ended ones. Each is the server's order, newest first. They come from the
-//   app's one poller (confirms/waiting.ts: the runs and the agents' sessions, every 2 s while the
-//   page is visible), which the banner's Runs and the title count from too. The Ended list shows its
+//   app's one poller (confirms/waiting.ts: the runs and the agents' sessions, as soon as one
+//   changes while the page is visible), which the banner's Runs and the title count from too. The Ended list shows its
 //   newest ten, and a button under them the rest, its
 //   heading counting them all; a line over the lists says how many ended unfinished in the last
 //   day and links to the last. The poller has the newest 50 ended runs (the server
@@ -23,7 +23,7 @@
 //   words and waits shows the answer's first lines (the model's Markdown as plain text, runs/plain.ts),
 //   and **That’s all: mark done** beside the reply's field ends it done, the answer its summary (`run_done`). An ended
 //   run says why it ended (a failed run whose reason Salsa knows, whose it is to mend: its provider
-//   is an admin's, under Agents, LLM providers), and shows
+//   is an admin's, under Agents, Model providers), and shows
 //   its summary's first lines: what it did, or why it ended. A row kept in place while the person
 //   is on the lists says both on its one state line (a run that failed, used its budget or was
 //   killed: why in words, then its summary), whole in its title, and its first lines while the

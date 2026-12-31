@@ -1,7 +1,5 @@
-// The app's routes
-// (the live sessions and the audit log; agents'
-// access, an admin's and a person's; the consent page; the inbox and a confirmation), with no DOM: the route a URL names, the
-// URL of a route, which need a user, and `return_to`, by the server's own rule.
+// The app's routes, with no DOM: the route a URL names, the URL of a route, which need a user,
+// and `return_to`, by the server's own rule.
 
 import type { MessageKey } from './messages/index.ts';
 import { type AuditFilter, auditFilterOf, auditFilterQuery } from './audit.ts';
@@ -133,9 +131,8 @@ export function isPeople(route: Route): boolean {
   return PEOPLE_VIEWS.includes(route.view);
 }
 
-/** The views of the agents' routes (Agents' access): service principals, a new one, and the policy;
- * and agents' access for admins': hosted clients, every person's connector tokens, and the
- * settings. */
+/** The views of the agents' routes: the agents with a key, a new one, the policy,
+ * the model providers, the apps, every person's connector tokens, and the settings. */
 const AGENTS_VIEWS: readonly string[] = ['admin-agents', 'admin-agent-new', 'admin-policy', 'admin-clients', 'admin-providers', 'admin-tokens', 'admin-settings'] satisfies Route['view'][];
 
 /** Whether `route` is one of the agents' (the banner's Agents). */
@@ -159,8 +156,7 @@ export function isRecordings(route: Route): route is RecordingsRoute {
   return route.view === 'recordings' || route.view === 'recording';
 }
 
-/** The oversight's routes (Live sessions and the audit log): the live sessions and the audit log, an admin's or an
- * auditor's. */
+/** The oversight's routes: Live sessions and the Audit log, an admin's or an auditor's. */
 export type OversightRoute = Extract<Route, { readonly view: 'live' | 'audit' }>;
 
 /** Whether `route` is one of the oversight's. */
@@ -220,11 +216,10 @@ const PLAIN = {
   // A person's skills: the tasks they taught Salsa in writing.
   skills: ['skills', 'skills.title'],
   'admin-roles': ['admin/roles', 'roles.title'],
-  // Agents' access: agents' access, an admin's.
+  // The agents' pages, an admin's.
   'admin-agents': ['admin/agents', 'agents.title'],
   'admin-agent-new': ['admin/agents/new', 'agents.new.title'],
   'admin-policy': ['admin/policy', 'policy.title'],
-  // Agents' access for admins: hosted clients, every person's connector tokens, the settings.
   'admin-clients': ['admin/clients', 'clients.title'],
   'admin-providers': ['admin/providers', 'providers.title'],
   'admin-tokens': ['admin/connector-tokens', 'tokens.title'],

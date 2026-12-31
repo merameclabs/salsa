@@ -15,8 +15,8 @@
 // The page says who invited the person, to which server (its address), and as whom,
 // with one action, Add a passkey and sign in; then home.
 //
-// The body of its page: the shell gives it its root and heading (the welcome card), and loads it as a
-// chunk of its own.
+// The body of its page: the shell gives it its root and heading (the welcome card), and loads it with
+// the person's views' chunk.
 
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
