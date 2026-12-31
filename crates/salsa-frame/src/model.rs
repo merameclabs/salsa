@@ -381,7 +381,7 @@ pub struct Model {
     clearcodec: Option<ClearCodecDecoder>,
     /// Progressive's decoder, for the epoch: it keeps each surface's tiles by the surface's id.
     progressive: ProgressiveDecoder,
-    /// RemoteFX's (RemoteFX and NSCodec): the stream's entropy, and one tile's buffers.
+    /// RemoteFX's: the stream's entropy, and one tile's buffers.
     remotefx: MessageDecoder,
     rfx_tiles: TileDecoder,
     /// NSCodec's planes, kept across messages.

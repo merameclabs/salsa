@@ -262,7 +262,7 @@ fn tty_script_round_trips_arguments() {
     );
 }
 
-/// A watched tty job's resize (watching in depth): the resize script sets the job's terminal to
+/// A watched tty job's resize: the resize script sets the job's terminal to
 /// the new size, which the job hears as SIGWINCH and `stty size` reads, and its `tty` file, which
 /// the status report carries. A `pts` that names no `/dev/pts/N` falls back to the session
 /// leader's stdin; an ended job and a job without a terminal change nothing.

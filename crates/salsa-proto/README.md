@@ -634,7 +634,7 @@ rects path, or the gateway's `salsa frame`) enforces the display rules below.
   The two codecs differ only in the auxiliary view's layout, which no receiver draws: browsers and
   `salsa frame` show the main view (4:2:0). A `Codec`'s rect for an avc codec is `WireToSurface1`'s
   `destRect`, which lies within the surface (rule 5); it doesn't bound the region rects.
-- **`bitmap` (codec 10, Legacy RDP hosts):** one bitmap of a Bitmap Update (MS-RDPBCGR
+- **`bitmap` (codec 10):** one bitmap of a Bitmap Update (MS-RDPBCGR
   2.2.9.1.1.3.1.2.2, `TS_BITMAP_DATA`) from an RDP host that draws without the graphics pipeline.
   A 6-byte header: the bitmap's width and height (u16 LE each, 1–8192), its bits per pixel (u8:
   15, 16, 24 or 32) and a flags byte (1 compressed, 0 not); then its data, rows bottom to top, as
@@ -645,14 +645,14 @@ rects path, or the gateway's `salsa frame`) enforces the display rules below.
   corner: the bitmap is at least as wide and as high as the rect. Only `salsa frame` draws it: a
   session whose host sends it is served as V (`design/display-and-media.md` §2.7), and the browser's
   player shows such a recording by its video.
-- **`remotefx` (codec 11, RemoteFX and NSCodec):** one RemoteFX message (MS-RDPRFX 2.2.2), as a
+- **`remotefx` (codec 11):** one RemoteFX message (MS-RDPRFX 2.2.2), as a
   legacy host's Set or Stream Surface Bits (MS-RDPBCGR 2.2.9.2.1, 2.2.9.2.2) or GFX's
   `RDPGFX_CODECID_CAVIDEO` carries it: header blocks (which may come only in a stream's first
   message), then at least one frame, each a region and a tileset. A tile lies at the rect's top-left
   plus 64 times its indices, and draws where both a region rect (from the rect's top-left; a region
   with none covers the whole rect) and the rect cover it. Only `salsa frame` draws it: a session
   whose host sends it is served as V, and the browser's player shows such a recording by its video.
-- **`nscodec` (codec 12, RemoteFX and NSCodec):** one NSCodec bitmap of a legacy host's Set or
+- **`nscodec` (codec 12):** one NSCodec bitmap of a legacy host's Set or
   Stream Surface Bits. A 4-byte header: the bitmap's width and height (u16 LE each, 1–8192); then
   an NSCodec bitmap stream (MS-RDPNSC 2.2.1) of that size, its rows bottom to top (as FreeRDP's
   client draws a host's NSCodec surface bits). The rect is drawn from the bitmap's top-left corner: the bitmap is at least as wide and as high as the rect. Only `salsa frame` draws
@@ -1496,7 +1496,7 @@ Over WebTransport these codes ride the session's close (§3a).
   vnc target's WebSocket server's) carries the message "presented " and that certificate's
   SHA-256 in 64 lowercase hex digits, which its connection's `cert_sha256` would pin, pinned or
   not yet.
-- **Why a target is unsupported** (Legacy RDP hosts): a failed `Open`'s `target_unsupported` may
+- **Why a target is unsupported**: a failed `Open`'s `target_unsupported` may
   carry the message `legacy` (the RDP host draws without the graphics pipeline, and the session
   is lean: only a full session's `salsa frame` draws its bitmaps) or `drawing` (the host draws
   with something Salsa doesn't relay yet: surface bits, drawing orders, a bitmap's depth, or a
