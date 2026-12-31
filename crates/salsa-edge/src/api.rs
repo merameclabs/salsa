@@ -4092,8 +4092,7 @@ mod tests {
         // the invitations' three on two, and a grant to an email on one. Home's
         // recent targets, one on one. Skills, four on two. A
         // skill's draft from a demonstration, one on one. A
-        // person's browsers' push subscriptions, three on two. A person's
-        // Microsoft Teams link, three on two. A person's links in chats,
+        // person's browsers' push subscriptions, three on two. A person's links in chats,
         // three on two. A client target's enrolment code,
         // one on one. The events stream an embedder follows,
         // one on one. A person's own terminal session's files,
@@ -4118,7 +4117,7 @@ mod tests {
         // A skill's earlier versions, one on one.
         // What a service principal still needs for a target, one on one.
         // A run's action that nobody confirmed in time, asked for again, one on one.
-        assert_eq!(paths.len(), 127, "{:?}", paths.keys());
+        assert_eq!(paths.len(), 125, "{:?}", paths.keys());
         let mut documented = 0;
         for (template, item) in paths {
             let path = format!(
@@ -4167,7 +4166,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(documented, 162, "the hundred and sixty-two operations");
+        assert_eq!(documented, 159, "the hundred and fifty-nine operations");
         // The document itself, byte for byte, as JSON.
         let response = send(&app, "GET", "/api/v1/openapi.json", Auth::Agent(&agent), "").await;
         assert_eq!(response.status(), StatusCode::OK);
