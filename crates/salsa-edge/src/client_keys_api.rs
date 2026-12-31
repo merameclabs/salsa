@@ -268,12 +268,12 @@ pub(crate) async fn revoke(
     no_query(uri, "admin_client_key_revoke")?;
     let now = store::now();
     let wanted = id.clone();
-    let key = state
+    let (key, revoked) = state
         .db
         .run(move |s| {
             Ok(match s.client_key_revoke(&wanted, &actor, now)? {
                 None => None,
-                Some(_) => s.client_key(&wanted)?,
+                Some(revoked) => s.client_key(&wanted)?.map(|key| (key, revoked)),
             })
         })
         .await
@@ -289,7 +289,9 @@ pub(crate) async fn revoke(
                 ),
             )
         })?;
-    tracing::info!(key = %key.id, "admin: an enrolment key revoked");
+    if revoked {
+        tracing::info!(key = %key.id, "admin: an enrolment key revoked");
+    }
     let names = maker_names(state, std::slice::from_ref(&key)).await?;
     Ok(axum::Json(admin_key(&key, &names, now)).into_response())
 }

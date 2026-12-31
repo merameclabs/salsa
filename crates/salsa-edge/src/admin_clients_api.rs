@@ -34,7 +34,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 use crate::AppState;
-use crate::admin_api::{json_body_within, name_or_400, precondition, tagged};
+use crate::admin_api::{json_body_within, precondition, segment_or_400, tagged};
 use crate::api::{ApiError, Code, FieldError};
 use crate::app_api::{self, body_error, no_query, percent_decode, unknown_members};
 use crate::me_agents_api::{agent_state, keyed, list_paging, token_tag};
@@ -230,7 +230,7 @@ pub(crate) async fn put(
     headers: &HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let client_id = name_or_400(raw, salsa_control::validate::valid_name, NAME_RULE)?;
+    let client_id = segment_or_400(raw, "id", salsa_control::validate::valid_name, NAME_RULE)?;
     no_query(uri, "admin_client_put")?;
     let doc = json_body_within(headers, body, MAX_BODY).await?;
     let (name, uris) = check(&doc).map_err(ApiError::fields)?;

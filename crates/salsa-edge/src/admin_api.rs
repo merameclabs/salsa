@@ -100,7 +100,7 @@ pub(crate) enum AdminOp {
     SettingsGet,
     /// Salsa's SSH user CA, its public key.
     SshUserCaGet,
-    /// Agents in the app: LLM providers, by name (the path segment, as sent).
+    /// Agents in the app: model providers, by name (the path segment, as sent).
     ProviderList,
     ProviderPut(String),
     ProviderDelete(String),
@@ -722,10 +722,20 @@ pub(crate) fn name_or_400(
     valid: impl Fn(&str) -> bool,
     rule: &str,
 ) -> Result<String, ApiError> {
+    segment_or_400(raw, "name", valid, rule)
+}
+
+/// [`name_or_400`], for a path's parameter that isn't `name`: the 400 names `param`.
+pub(crate) fn segment_or_400(
+    raw: &str,
+    param: &str,
+    valid: impl Fn(&str) -> bool,
+    rule: &str,
+) -> Result<String, ApiError> {
     percent_decode(raw).filter(|n| valid(n)).ok_or_else(|| {
         ApiError::fields(vec![FieldError {
             place: "path",
-            name: "name".into(),
+            name: param.into(),
             detail: rule.to_owned(),
         }])
     })
@@ -755,8 +765,9 @@ pub(crate) async fn json_body_within(
 }
 
 /// The edit's precondition, from `If-Match`, else `If-None-Match: *`;
-/// 428 for neither (`edit` is "replace" or "delete" for the message). `If-Match` counts when
-/// both come, and an `If-None-Match` other than `*` is ignored. A weak tag or a list is kept
+/// 428 for neither. `creates`: the operation can create, so `If-None-Match: *` counts, and the
+/// 428's message offers it. `If-Match` counts when both come, and an `If-None-Match` other than
+/// `*` is ignored. A weak tag or a list is kept
 /// as given, and matches no tag.
 pub(crate) fn precondition(headers: &HeaderMap, creates: bool) -> Result<Precondition, ApiError> {
     let joined = |name| {
