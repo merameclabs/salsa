@@ -29,13 +29,13 @@ pub(crate) mod admin_field_templates;
 pub(crate) mod admin_secrets;
 pub(crate) mod agent;
 pub(crate) mod agents_api;
-pub mod api;
+pub(crate) mod api;
 pub(crate) mod app_api;
 pub(crate) mod approvals;
 #[cfg(test)]
 mod approve_tests;
 pub(crate) mod audit_api;
-pub mod auth;
+pub(crate) mod auth;
 #[cfg(test)]
 mod binding_tests;
 #[cfg(test)]
@@ -102,7 +102,7 @@ pub(crate) mod notices;
 pub(crate) mod notify;
 pub mod oauth;
 pub(crate) mod operations_api;
-pub mod passkeys;
+pub(crate) mod passkeys;
 pub(crate) mod passkeys_api;
 pub(crate) mod placement;
 pub(crate) mod policy;
@@ -115,7 +115,7 @@ pub(crate) mod principals_api;
 pub(crate) mod providers_api;
 pub(crate) mod push;
 pub(crate) mod push_api;
-pub mod quic;
+pub(crate) mod quic;
 pub(crate) mod recording;
 pub(crate) mod recordings_api;
 pub(crate) mod records;
@@ -142,7 +142,7 @@ pub mod swp;
 pub(crate) mod target_test;
 pub(crate) mod teams;
 pub(crate) mod telemetry;
-pub mod tickets;
+pub(crate) mod tickets;
 pub mod tls;
 pub(crate) mod trajectory;
 #[cfg(test)]
