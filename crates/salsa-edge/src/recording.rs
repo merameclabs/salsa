@@ -60,8 +60,8 @@ pub(crate) fn index_of(state: &AppState) -> Index {
 const CATCH_UP_BATCH: usize = 250;
 
 /// How long the edge's start waits for [`catch_up_at_start`] before it serves: a spool of a few
-/// thousand is indexed by then, and a bigger one goes on being indexed while the edge serves,
-/// well inside the supervisor's readiness limit (10 s).
+/// thousand is indexed by then, and a bigger one (the first start after the upgrade) goes on
+/// being indexed while the edge serves, well inside the supervisor's readiness limit (10 s).
 pub(crate) const CATCH_UP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// At the edge's start: lists the spool, then indexes it ([`index_spool`]) in a task of its own,
