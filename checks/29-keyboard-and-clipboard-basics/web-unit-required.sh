@@ -11,6 +11,5 @@ exec bash "$REPO_ROOT/checks/00-walking-skeleton/require-web-tests.sh" \
   "compose.test.ts: the escape chord sends no Enter and releases what is held" \
   "clipboard.test.ts: a copy chord's promise resolves with the next remote text" \
   "clipboard.test.ts: a copy chord with no remote text rejects after 2 s and writes nothing" \
-  "clipboard.test.ts: remote text with no copy chord is written directly, and a refused write shows the toast" \
-  "clipboard.test.ts: the toast's button writes the newest text" \
+  "clipboard.test.ts: remote text with no copy chord is written directly, and a refused write leaves the clipboard alone" \
   "keysym.test.ts: text maps to keysym presses and releases by code point"

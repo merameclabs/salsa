@@ -10,7 +10,7 @@ const settle = async () => {
 
 /** A clipboard that allows writes, or refuses them, with what it holds and what was asked. */
 function rig(allowed = true) {
-  const state = { allowed, held: 'what the user had', calls: [] as string[], toasts: [] as boolean[] };
+  const state = { allowed, held: 'what the user had', calls: [] as string[] };
   const timers = new Map<number, { fn: () => void; ms: number }>();
   let nextTimer = 0;
   const refused = () => Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError'));
@@ -46,7 +46,6 @@ function rig(allowed = true) {
       },
       clearTimeout: (timer) => void timers.delete(timer as number),
     },
-    (show) => state.toasts.push(show),
   );
   const elapse = () => {
     for (const [id, timer] of [...timers]) {
@@ -70,7 +69,7 @@ test("a copy chord's promise resolves with the next remote text", async () => {
   await settle();
   assert.equal(state.held, 'copied on the desktop');
   assert.equal(timers.size, 0);
-  assert.deepEqual(clipboard.stats(), { sent: 0, received: 1, written: 1, promised: 1, failed: 0, toast: false, richSent: 0, richReceived: 0 });
+  assert.deepEqual(clipboard.stats(), { sent: 0, received: 1, written: 1, promised: 1, failed: 0, richSent: 0, richReceived: 0 });
   assert.deepEqual(state.calls, ['write'], 'no second write');
 
   // A new chord replaces one that waits: the older write is given up, the newer takes the text.
@@ -80,7 +79,7 @@ test("a copy chord's promise resolves with the next remote text", async () => {
   clipboard.received('second');
   await settle();
   assert.equal(state.held, 'second');
-  assert.deepEqual(clipboard.stats(), { sent: 0, received: 2, written: 2, promised: 2, failed: 0, toast: false, richSent: 0, richReceived: 0 });
+  assert.deepEqual(clipboard.stats(), { sent: 0, received: 2, written: 2, promised: 2, failed: 0, richSent: 0, richReceived: 0 });
   // The text after that has no promise waiting: it is written directly.
   clipboard.received('third');
   await settle();
@@ -98,13 +97,12 @@ test('a copy chord with no remote text rejects after 2 s and writes nothing', as
   // The promise rejected: the local clipboard keeps what it had, and nothing counts as refused.
   assert.equal(state.held, 'what the user had');
   assert.equal(timers.size, 0);
-  assert.deepEqual(clipboard.stats(), { sent: 0, received: 0, written: 0, promised: 0, failed: 0, toast: false, richSent: 0, richReceived: 0 });
-  assert.deepEqual(state.toasts, []);
+  assert.deepEqual(clipboard.stats(), { sent: 0, received: 0, written: 0, promised: 0, failed: 0, richSent: 0, richReceived: 0 });
   // A text that comes later is no longer the chord's: it is written directly.
   clipboard.received('late');
   await settle();
   assert.equal(state.held, 'late');
-  assert.deepEqual(clipboard.stats(), { sent: 0, received: 1, written: 1, promised: 0, failed: 0, toast: false, richSent: 0, richReceived: 0 });
+  assert.deepEqual(clipboard.stats(), { sent: 0, received: 1, written: 1, promised: 0, failed: 0, richSent: 0, richReceived: 0 });
   // The session's end gives up a waiting chord the same way.
   clipboard.copyChord();
   clipboard.end();
@@ -113,87 +111,41 @@ test('a copy chord with no remote text rejects after 2 s and writes nothing', as
   assert.equal(timers.size, 0);
 });
 
-test('remote text with no copy chord is written directly, and a refused write shows the toast', async () => {
+test('remote text with no copy chord is written directly, and a refused write leaves the clipboard alone', async () => {
   const { clipboard, state } = rig();
   clipboard.received('selected with the mouse');
   await settle();
   assert.equal(state.held, 'selected with the mouse');
   assert.deepEqual(state.calls, ['writeText']);
-  assert.deepEqual(clipboard.stats(), { sent: 0, received: 1, written: 1, promised: 0, failed: 0, toast: false, richSent: 0, richReceived: 0 });
-  assert.deepEqual(state.toasts, []);
+  assert.deepEqual(clipboard.stats(), { sent: 0, received: 1, written: 1, promised: 0, failed: 0, richSent: 0, richReceived: 0 });
 
-  // The browser refuses: the user's own clipboard is left alone, and the toast offers the text.
+  // The browser refuses: the user's own clipboard is left alone, and the write counts as failed.
   state.allowed = false;
   state.held = 'what the user had';
   clipboard.received('refused text');
   await settle();
   assert.equal(state.held, 'what the user had');
-  assert.deepEqual(state.toasts, [true]);
-  assert.deepEqual(clipboard.stats(), { sent: 0, received: 2, written: 1, promised: 0, failed: 1, toast: true, richSent: 0, richReceived: 0 });
-  // A copy chord the browser refuses outright: the text that comes next is offered too.
+  assert.deepEqual(clipboard.stats(), { sent: 0, received: 2, written: 1, promised: 0, failed: 1, richSent: 0, richReceived: 0 });
+  // A copy chord the browser refuses outright: the text that comes next goes the direct way.
   clipboard.copyChord();
   await settle();
   clipboard.received('after a refused chord');
   await settle();
   assert.equal(state.held, 'what the user had');
+  assert.deepEqual(state.calls.slice(-2), ['write', 'writeText']);
   assert.equal(clipboard.stats().failed, 2);
-  assert.equal(clipboard.stats().toast, true);
-  // A later write that works makes the offer stale: the toast hides.
+  // A later write that works is written: nothing of the refused ones is kept.
   state.allowed = true;
   clipboard.received('written after all');
   await settle();
   assert.equal(state.held, 'written after all');
-  assert.deepEqual(state.toasts, [true, false]);
-  assert.equal(clipboard.stats().toast, false);
+  assert.equal(clipboard.stats().written, 2);
   // Texts sent the other way are only counted.
   clipboard.sent();
   assert.equal(clipboard.stats().sent, 1);
 });
 
-test("the toast's button writes the newest text", async () => {
-  const { clipboard, state } = rig(false);
-  clipboard.received('older');
-  await settle();
-  clipboard.received('newest');
-  await settle();
-  assert.deepEqual(state.toasts, [true], 'one toast, with the newer text');
-  // The click, where the browser allows the write: the newest text, then the toast hides.
-  state.allowed = true;
-  clipboard.toastCopy();
-  await settle();
-  assert.equal(state.held, 'newest');
-  assert.deepEqual(state.toasts, [true, false]);
-  assert.deepEqual(clipboard.stats(), { sent: 0, received: 2, written: 1, promised: 0, failed: 2, toast: false, richSent: 0, richReceived: 0 });
-  // The text is dropped with the toast: a second click writes nothing.
-  state.held = 'something else';
-  clipboard.toastCopy();
-  await settle();
-  assert.equal(state.held, 'something else');
-
-  // A click that is refused too keeps the toast; dismissing drops the text.
-  state.allowed = false;
-  clipboard.received('still refused');
-  await settle();
-  clipboard.toastCopy();
-  await settle();
-  assert.equal(clipboard.stats().toast, true);
-  clipboard.toastDismiss();
-  assert.equal(clipboard.stats().toast, false);
-  state.allowed = true;
-  clipboard.toastCopy();
-  await settle();
-  assert.equal(state.held, 'something else', 'nothing was kept to write');
-  // The session's end hides it and drops the text.
-  state.allowed = false;
-  clipboard.received('at the end');
-  await settle();
-  assert.equal(clipboard.stats().toast, true);
-  clipboard.end();
-  assert.equal(clipboard.stats().toast, false);
-  assert.equal(state.toasts.at(-1), false);
-});
-
-test('a rich copy is written with every format, ends a chord\'s wait, and the toast offers it all', async () => {
+test("a rich copy is written with every format and ends a chord's wait", async () => {
   const { clipboard, state, timers } = rig();
   // A chord waits; a rich copy comes: the promise ends (the clipboard keeps what it had), and the
   // copy is written directly with its three formats.
@@ -208,17 +160,13 @@ test('a rich copy is written with every format, ends a chord\'s wait, and the to
     { received: 1, richReceived: 1, written: 1 },
   );
 
-  // Refused: the toast offers it, and its button writes every format.
+  // Refused: the clipboard keeps what it had, and the write counts as failed.
   const refusing = rig(false);
   refusing.clipboard.receivedRich({ html: '<i>x</i>' });
   await settle();
-  assert.deepEqual(refusing.state.toasts, [true]);
-  refusing.state.allowed = true;
-  refusing.clipboard.toastCopy();
-  await settle();
-  assert.deepEqual(refusing.state.calls, ['write html', 'write html']);
-  assert.equal(refusing.state.held, '|<i>x</i>|');
-  assert.deepEqual(refusing.state.toasts, [true, false]);
+  assert.deepEqual(refusing.state.calls, ['write html']);
+  assert.equal(refusing.state.held, 'what the user had');
+  assert.equal(refusing.clipboard.stats().failed, 1);
 });
 
 test("a rich copy's item, and what a host's paste() may hand in", async () => {

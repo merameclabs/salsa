@@ -574,7 +574,11 @@ export class SwpConnection {
         issued = checkTicket(await early.issued);
       }
     } catch (e) {
-      if (launch === this.#launches) this.#launchFailed(pending, ticketFailure(e));
+      if (launch === this.#launches) {
+        // The request is over: the next `launchAhead` isn't held back by it.
+        this.#ticketAbort = null;
+        this.#launchFailed(pending, ticketFailure(e));
+      }
       return;
     }
     if (launch !== this.#launches) return;
@@ -1287,8 +1291,6 @@ export class SwpConnection {
   ack(seq: number): void {
     this.#sendTerminal({ type: 'Ack', seq });
   }
-
-
 
   /** Answers the session's prompt of `round`, one answer per prompt; the session is then
    * connecting again until the target answers. */

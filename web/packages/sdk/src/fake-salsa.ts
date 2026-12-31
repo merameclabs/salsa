@@ -23,7 +23,7 @@ export const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x
 export const PLAYED_PNG_BYTES = 20_000;
 
 /** An image's media type, by its first bytes. */
-export function mimeOf(image: Uint8Array): string {
+function mimeOf(image: Uint8Array): string {
   return image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff ? 'image/jpeg' : 'image/png';
 }
 

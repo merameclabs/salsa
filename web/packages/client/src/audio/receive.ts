@@ -45,10 +45,9 @@ export class Receiver {
     const out: Item[] = [];
     if (next !== null && seq > next) {
       const missing = seq - 1 - next;
-      for (let s = next; s < seq - 1; s++) {
-        this.lost += 1;
-        if (s - next < MAX_GAPS) out.push({ kind: 'gap', seq: s });
-      }
+      // Counted at once, not one by one: `seq` is the wire's, and a jump may be of any size.
+      this.lost += missing;
+      for (let s = next; s < seq - 1 && s - next < MAX_GAPS; s++) out.push({ kind: 'gap', seq: s });
       if (red !== undefined) {
         this.recovered += 1;
         out.push({ kind: 'frame', seq: seq - 1, packet: red, recovered: true });

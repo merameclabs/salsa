@@ -47,9 +47,9 @@ export interface NetState {
   detail?: string;
 }
 
-/** A session's lifecycle, as the `session-status` test id shows it. `prompt`: the target asks
- * keyboard-interactive questions, from an `AuthPrompt` until it is answered (then
- * `connecting` again), or until the session opens or fails. */
+/** A session's lifecycle. `prompt`: the target asks keyboard-interactive questions, from an
+ * `AuthPrompt` until it is answered (then `connecting` again), or until the session opens or
+ * fails. */
 export type SessionStatus = 'connecting' | 'prompt' | 'open' | 'closed' | 'error';
 
 /** Whether a session is opening or open: another can't be opened or joined meanwhile. */
