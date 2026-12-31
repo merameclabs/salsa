@@ -2,7 +2,7 @@
 //! is of one action class ([`Action`]), decided by the policy in force over the agent, the target
 //! and the call.
 //!
-//! - **One store call per decision** ([`Store::decision_facts`]): the newest policy version and its
+//! - **One store call per decision** ([`salsa_control::Store::decision_facts`]): the newest policy version and its
 //!   hash, the target's tags, and the agent's names. A policy set with `salsa policy set`, or a tag
 //!   added, applies to the next decision, with no restart.
 //! - **The parse is lazy:** the first decision parses the schema and the policy, never the start

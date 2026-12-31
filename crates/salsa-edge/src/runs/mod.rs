@@ -1757,11 +1757,15 @@ fn bare(row: &salsa_control::runs::RunRow) -> salsa_control::runs::RunRow {
 /// events itself.
 const KEEP_AFTER: Duration = Duration::from_millis(100);
 
+/// How long [`keep`] waits before it writes an ended run again, after a write the store refused.
+const KEEP_AGAIN: Duration = Duration::from_secs(1);
+
 /// Keeps `run` in the store as it changes, until it has ended and that is kept: its row, and the
 /// events the store doesn't have yet. Its writes follow one another and the runner's saves, each
 /// of the run as it is then ([`Run::write`]), so that a burst of events is one write, and a change
-/// a save wrote isn't written again. A write that fails is tried again at the next change. Each
-/// write wakes its owner's Inbox's poll.
+/// a save wrote isn't written again. A write that fails is tried again at the next change, and
+/// an ended run's, which changes no more, a [`KEEP_AGAIN`] later. Each write wakes its owner's
+/// Inbox's poll.
 fn keep(state: &AppState, run: &Arc<Run>) {
     let (db, run, shutdown) = (state.db.clone(), run.clone(), state.shutdown.clone());
     let changes = state.changes.clone();
@@ -1780,7 +1784,15 @@ fn keep(state: &AppState, run: &Arc<Run>) {
                 match run.write(&db, None).await {
                     // Its owner's Inbox reads it again.
                     Ok(_) => changes.changed(&run.owner),
-                    Err(e) => tracing::warn!(run = %run.id, "keeping the run: {e:#}"),
+                    Err(e) => {
+                        tracing::warn!(run = %run.id, "keeping the run: {e:#}");
+                        if run.state().ended() {
+                            tokio::select! {
+                                () = tokio::time::sleep(KEEP_AGAIN) => continue,
+                                () = shutdown.cancelled() => return,
+                            }
+                        }
+                    }
                 }
             }
             if run.state().ended() && !run.unwritten() {
@@ -2231,14 +2243,18 @@ async fn hear(run: &Run, wait: bool) -> Vec<u8> {
 }
 
 /// The runner's [`Head::Save`]: keeps its conversation. A save past a wait's end ends the wait
-/// for good: a runner that resumes from here no longer waits again.
+/// for good: a runner that resumes from here no longer waits again. One the store refused ends
+/// none: a runner that resumes from the conversation kept before is given the wait's end again.
 async fn save(state: &AppState, run: &Arc<Run>, data: Vec<u8>) -> Result<Vec<u8>, End> {
     // With the row, so that a conversation always has one to be kept with, and what changed
     // since the last write: the model's answer's events, which [`keep`] then needn't write.
     match run.write(&state.db, Some(data)).await {
         // Its owner's Inbox reads it again.
         Ok(_) => state.changes.changed(&run.owner),
-        Err(e) => tracing::warn!(run = %run.id, "saving the run's conversation: {e:#}"),
+        Err(e) => {
+            tracing::warn!(run = %run.id, "saving the run's conversation: {e:#}");
+            return Ok(Vec::new());
+        }
     }
     let over = {
         let mut inner = run.inner();
@@ -8207,7 +8223,16 @@ mod run_tests {
         assert_eq!(run.state(), State::Running);
         assert!(!run.wake(), "a run that doesn't sleep isn't woken");
         assert_eq!(run.json()["wait"], Value::Null);
-        // A resumed runner's same wait gives its end again, until the runner saves past it.
+        // A resumed runner's same wait gives its end again, until the runner saves past it: a
+        // save the store refused isn't one.
+        assert_eq!(waiting(args.clone()).await.unwrap(), answer);
+        let batch = |sql: &'static str| {
+            let db = state.db.clone();
+            async move { db.run(move |s| s.execute_batch(sql)).await.unwrap() }
+        };
+        batch("ALTER TABLE runs RENAME TO runs_away").await;
+        save(&state, &run, b"{}".to_vec()).await.unwrap();
+        batch("ALTER TABLE runs_away RENAME TO runs").await;
         assert_eq!(waiting(args.clone()).await.unwrap(), answer);
         save(&state, &run, b"{}".to_vec()).await.unwrap();
         assert_eq!(run.inner().wait, None);
@@ -8656,6 +8681,41 @@ mod run_tests {
         let going = state.db.run(|s| s.going_runs()).await.unwrap();
         assert_eq!(going.len(), 1);
         assert!(held(&state, &going[0]).await, "its call never ran");
+    }
+
+    /// A run's end that the store refused is written again by itself: an ended run changes no
+    /// more, and its row would say it goes on until the edge stops, or for good if it dies.
+    #[tokio::test]
+    async fn an_ended_run_s_refused_write_is_tried_again() {
+        let (_dir, state) = state_with(None).await;
+        let run = state
+            .runs
+            .started_for_test(&state, "dev", spec("dev-ssh", 1000), State::Running)
+            .await;
+        let batch = |sql: &'static str| {
+            let db = state.db.clone();
+            async move { db.run(move |s| s.execute_batch(sql)).await.unwrap() }
+        };
+        // The store refuses the run's writes while its table is away.
+        batch("ALTER TABLE runs RENAME TO runs_away").await;
+        run.set_state(State::Done);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(run.unwritten(), "the write was refused");
+        batch("ALTER TABLE runs_away RENAME TO runs").await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let id = run.id.clone();
+            let kept = state.db.run(move |s| s.kept_run(&id)).await.unwrap();
+            if kept.is_some_and(|k| k.row.state == "done") {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the run's end was never kept"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!run.unwritten());
     }
 
     /// An agent run's runner survives an edge restart: a new edge adopts the runner a dead one
