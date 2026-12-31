@@ -389,6 +389,12 @@ fn term_decrqcra_checksums() {
     );
     assert_eq!(checksum(&mut t, "3;1;2;1"), "0000");
     assert_eq!(checksum(&mut t, "9;9;9;9"), "0000");
+    // The largest a parameter gets, as the top and the left: past the screen, so empty.
+    assert_eq!(checksum(&mut t, "65535;1;65535;1"), "0000");
+    assert_eq!(checksum(&mut t, "1;65535;1;65535"), "0000");
+    t.feed(b"\x1b[2;4r\x1b[?6h").unwrap();
+    assert_eq!(checksum(&mut t, "65535;65535;65535;65535"), "0000");
+    t.feed(b"\x1b[?6l\x1b[r").unwrap();
     // Wide characters: the base codepoint, and the spacer counts as a space.
     t.feed("\x1b[2J\x1b[H中x".as_bytes()).unwrap();
     assert_eq!(
