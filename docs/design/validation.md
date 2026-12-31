@@ -54,7 +54,7 @@ Chromium.
 - **Settling.** An observation after an action waits for the screen to settle. A corpus of
   screens that never quite settle (a spinner, a toast, a video, a blinking caret) is held to
   zero false "settled" answers (`checks/43-settling-steps-and-staleness-on/corpus.sh`).
-- **Density.** `checks/desktop/t9.py` runs 200 agents' desktops on one machine
+- **Density.** `checks/desktop/t9.py` runs 200 agents' desktops through one Salsa
   (`reports/t9-density.json`).
 - **MCP conformance:** the MCP conformance suite's server scenarios that apply to Salsa run
   against it (`checks/08-mcp-server/conformance.sh`).

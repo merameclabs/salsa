@@ -18,22 +18,22 @@ links to its section.
 <!-- glance:begin -->
 | Where in Guacamole | Its features | Salsa has | Planned | Not planned | Share Salsa has |
 |---|--:|--:|--:|--:|---|
-| [Signing in](#signing-in) | 19 | 10 | 1 | 8 | `█████░░░░░` 53 % |
+| [Signing in](#signing-in) | 19 | 11 | 0 | 8 | `██████░░░░` 58 % |
 | [Home](#home) | 6 | 4 | 0 | 2 | `███████░░░` 67 % |
 | [Opening a connection](#opening-a-connection) | 7 | 7 | 0 | 0 | `██████████` 100 % |
-| [The menu inside a session (Ctrl+Alt+Shift)](#the-menu-inside-a-session-ctrlaltshift) | 14 | 11 | 1 | 2 | `████████░░` 79 % |
+| [The menu inside a session (Ctrl+Alt+Shift)](#the-menu-inside-a-session-ctrlaltshift) | 14 | 12 | 0 | 2 | `█████████░` 86 % |
 | [Connections and connection groups](#connections-and-connection-groups) | 12 | 7 | 0 | 5 | `██████░░░░` 58 % |
 | [SSH](#ssh) | 15 | 9 | 0 | 6 | `██████░░░░` 60 % |
 | [VNC](#vnc) | 15 | 10 | 0 | 5 | `███████░░░` 67 % |
-| [RDP](#rdp) | 20 | 10 | 1 | 9 | `█████░░░░░` 50 % |
+| [RDP](#rdp) | 20 | 11 | 0 | 9 | `██████░░░░` 55 % |
 | [Telnet and Kubernetes](#telnet-and-kubernetes) | 2 | 0 | 0 | 2 | `░░░░░░░░░░` 0 % |
-| [Users, user groups and permissions](#users-user-groups-and-permissions) | 14 | 10 | 2 | 2 | `███████░░░` 71 % |
-| [Sharing profiles](#sharing-profiles) | 4 | 1 | 1 | 2 | `██░░░░░░░░` 25 % |
+| [Users, user groups and permissions](#users-user-groups-and-permissions) | 14 | 12 | 0 | 2 | `█████████░` 86 % |
+| [Sharing profiles](#sharing-profiles) | 4 | 2 | 0 | 2 | `█████░░░░░` 50 % |
 | [Active sessions](#active-sessions) | 3 | 3 | 0 | 0 | `██████████` 100 % |
 | [History](#history) | 4 | 4 | 0 | 0 | `██████████` 100 % |
-| [Recordings and their playback](#recordings-and-their-playback) | 9 | 7 | 2 | 0 | `████████░░` 78 % |
+| [Recordings and their playback](#recordings-and-their-playback) | 9 | 8 | 1 | 0 | `█████████░` 89 % |
 | [Preferences and languages](#preferences-and-languages) | 6 | 3 | 0 | 3 | `█████░░░░░` 50 % |
-| **All of it** | **150** | **96** | **8** | **46** | `██████░░░░` 64 % |
+| **All of it** | **150** | **103** | **1** | **46** | `███████░░░` 69 % |
 <!-- glance:end -->
 
 - **Salsa has** is not always "the same": where Salsa does it differently (a passkey where
@@ -62,17 +62,15 @@ likely to reach for and not find.
   its path, with no browser of the folder). There is no SFTP beside a VNC or RDP connection and
   no RDP drive.
 - **RDP beyond the desktop itself.** No RD Gateway, RemoteApp, printing, microphone or drive
-  redirection, no security mode but NLA, and none of the per-connection performance flags.
+  redirection, no security mode but NLA and TLS, and none of the per-connection performance flags.
 - **Telnet and Kubernetes connections.** Salsa has SSH, VNC and RDP.
 - **Phones and tablets.** No on-screen keyboard, text-input box or touch mouse modes.
-- **Sharing a session with someone else by a link.** A join link opens a person's own session in a
-  second window, view-only; admins and auditors watch any session from Live sessions. A link for
-  another user is planned, one for a person with no account is not, and a share never hands over
-  the keyboard.
+- **Sharing a session with someone who has no account.** A shared watch link works for another
+  signed-in user who may use the target, view-only; admins and auditors watch any session from
+  Live sessions. A share never hands over the keyboard.
 - **Connection housekeeping:** balancing groups, concurrency limits, Wake-on-LAN, Quick Connect,
   a per-connection guacd, and per-connection terminal fonts, colours and scrollback.
 - **Languages.** Guacamole has 15; Salsa is in English.
-- **Deleting a user.** An admin turns an account off today; removal is planned.
 
 Coming the other way, `salsa import guacamole` reads a Guacamole database dump or
 `user-mapping.xml` and makes its connections, groups and permissions into Salsa's
@@ -124,7 +122,7 @@ row names no work, and when the counts above aren't the rows'.
 | Single sign-on: OpenID Connect (`guacamole-auth-sso`) | has | `e2e:app-sign-in.spec.ts:signing in with OIDC from a deep link`, `check:10.auth.oidc` |
 | Single sign-on: SAML and CAS (`guacamole-auth-sso`) | not planned | SAML is designed, not built; today an OIDC provider that federates SAML does it. |
 | Two-factor: TOTP (`guacamole-auth-totp`) and Duo (`guacamole-auth-duo`) | has | Differently: a passkey is a phishing-resistant factor in itself, and the identity provider's own MFA applies to an OIDC sign-in. `e2e:app-passkeys.spec.ts:a person adds a passkey in Preferences`, `e2e:passkeys.spec.ts:a passkey sign-in can't be replayed` |
-| Step-up for risky actions | item | WebAuthn step-up for an admin's risky actions: `item:operability-and-audit-export` |
+| Step-up for risky actions | has | An admin confirms a risky action with their passkey first. `e2e:app-step-up.spec.ts:an admin confirms a risky change with their passkey` |
 | Header authentication behind a proxy (`guacamole-auth-header`) | not planned | Trusting a header is a sign-in anyone who reaches the server can forge; Salsa takes OIDC and passkeys only. |
 | Encrypted JSON from another application, which signs a person in with the connections it lists (`guacamole-auth-json`) | has | The same blob, posted to `/api/tokens` or in `?data=`, signs the browser in with the connections it lists, as targets of its own; stricter than Guacamole: pins, `expires`, `[guacamole_json]`'s `domains` and `cidrs`, SSH by Salsa's certificate, and no merging with a Salsa user (the operator's guide). The same blobs at Apache's Guacamole 1.6.0 and at Salsa, side by side, answer alike but there: [the report](reports/guacamole-json.md). In another application's frame, at Guacamole's addresses (`/guacamole/#/client/ID?token=…`, `/guacamole/api/tokens`), with no cookie, for a page on an origin `[embed]` lists. `e2e:app-guacamole-json-frame.spec.ts:an application's page frames Guacamole's client address with its backend's token`, `e2e:app-guacamole-json-frame.spec.ts:Guacamole's addresses at the top level`, `rust:a_posted_token_gives_the_page_its_session`, `rust:guacamole_s_address_answers_as_api_tokens`, `rust:guacamole_s_page_is_the_iframe_page`, `e2e:app-guacamole-json.spec.ts:a blob made with openssl gives a token, which lands the browser in an ssh terminal as its username, once`, `e2e:app-guacamole-json.spec.ts:a blob with an ssh and a vnc connection, by its`, `rust:known_answer_vectors_decode_to_their_json`, `rust:a_posted_blob_signs_a_browser_in`, `rust:a_blob_in_the_address_signs_a_browser_in`, `rust:refused_blobs_open_nothing`, `rust:refused_connections_are_named_and_the_others_open`, `rust:a_json_user_reaches_its_own_alone`, `rust:an_rdp_connection_with_a_password_opens`, `rust:a_password_one_node_puts_opens_through_another_at_once` |
 | Encrypted JSON's `id` and `join`: a second person into a first person's connection | has | Differently: the join is a watcher's, read-only, even where Guacamole would let it type (no `read-only: true`), and the answer and the audit log say so. The joiner lands on the session the connection with that `id` has open; the opener sees who watches. An id belongs to its key; a join with no session open, or of another key's id, is refused with why (`join_not_open`). Not in the application's frame yet (`item:guacamole-json-join-in-a-frame`). `e2e:app-guacamole-json.spec.ts:a join watches the session its id has open`, `rust:a_join_opens_the_session_its_id_has_open_or_says_why`, `rust:a_join_watches_the_session_its_id_has_open_under_its_key`, `rust:a_connection_s_id_join_and_single_use` |
@@ -166,12 +164,12 @@ row names no work, and when the counts above aren't the rows'.
 | Where the browser won't write the clipboard, the text stays in the menu's box | has | A toast whose button copies it. `e2e:app-session-controls.spec.ts:text the browser won't write to the clipboard shows a toast whose button copies it` |
 | Input method: None, Text input (a box for an IME or a phone's keyboard) | has | Composition goes to the desktop directly: accents, CJK and emoji. `e2e:desktop-input.spec.ts:composed text reaches a vnc desktop: accents, CJK and emoji` |
 | Input method: the on-screen keyboard, with Ctrl, Alt, Esc and Tab keys that latch | not planned | On a desktop computer the session menu sends what the local keyboard can't (Ctrl+Alt+Del, Win, Alt+Tab: `e2e:app-session-controls.spec.ts:the session menu sends Ctrl+Alt+Del`); a touch keyboard belongs with mobile (VISION's ninth item), which has no item yet. |
-| Mouse mode: absolute (pointer) or relative (touchpad), for touch screens | not planned | With mobile, as above. Pointer lock and relative motion for a mouse are `item:pointer-lock`'s. |
+| Mouse mode: absolute (pointer) or relative (touchpad), for touch screens | not planned | With mobile, as above. A mouse has pointer lock and relative motion in full screen (`e2e:desktop-cursor.spec.ts:a locked pointer's motion reaches an rdp host as relative input`). |
 | Zoom: a scale for the remote display, and auto-fit to the window | has | A desktop larger than its panel opens fitted to it, and the Session menu's Zoom has Fit to window and Actual size (100%), kept per tab; no free scale (Guacamole's 10–300%). `e2e:app-desktop-fit.spec.ts:a vnc desktop larger than its panel opens fitted, a click lands on the pixel under it fitted and at 100%, and the Session menu switches between them`. An RDP desktop takes the window's size, and a VNC one where its server can: `e2e:desktop-resize.spec.ts:the desktop follows the window once a resize ends`. |
 | Devices: a file browser of the connection's SFTP filesystem or RDP drive, to download from | has | Differently, and for SSH targets: the Session menu's Download a file… takes the file's path (no browser of the folder), over the session's own SSH connection, as its account; a desktop's files are below (SFTP beside VNC, RDP). `e2e:app-files.spec.ts:a person uploads and downloads files in an ssh session, from the session menu and by dropping one`, `rust:files_download_in_pieces_within_the_limit` |
 | File transfers: upload by dropping a file on the session, with progress | has | In an SSH session: Upload a file… in the Session menu, or a file dropped on the terminal; each transfer shows its progress with Cancel, then what came of it. `e2e:app-files.spec.ts:a person uploads and downloads files in an ssh session, from the session menu and by dropping one`, `rust:files_upload_whole_or_not_at_all` |
 | Share: a link from a sharing profile, for another person to join | has | A join link opens the session for a second window as a viewer, and the opener sees who watches. `e2e:app-workspace.spec.ts:a join link opens the session in a second window as a viewer`, `e2e:desktop-watch.spec.ts:the opener sees who is watching, and a banner when someone joins`. Another person's join is the next row. |
-| The share link opened by another person (a join with no account of its own, or another user) | item | A join link for another user of the target's role: `item:watching-in-depth` |
+| The share link opened by another person (a join with no account of its own, or another user) | has | Differently: **Share a watch link** lets another signed-in user who may use the target watch; nobody joins without an account. `e2e:app-share.spec.ts:who may use its target watches it` |
 | Who has joined: "N users" and "X joined" notices | has | `e2e:desktop-watch.spec.ts:the opener sees who is watching, and a banner when someone joins`, `e2e:app-live.spec.ts:an admin sees, watches and ends live sessions` |
 | Disconnect, Home and Logout from the menu | has | Close in the toolbar; the banner's links and the user menu. `e2e:app-session.spec.ts:a terminal opens in the app through the elements, and closes`, `e2e:app-shell.spec.ts:the user menu works from the keyboard` |
 | The connection's statistics (`guacamole-display-statistics`: frame rate, latency) | has | The session's Details: the transport, the egress, the display, the keyboard and the sound. `e2e:app-session-controls.spec.ts:the details show the transport, the egress, the display, the keyboard and the sound` |
@@ -243,21 +241,21 @@ as Guacamole's form has them.
 | Network: host name, port | has | `e2e:app-admin.spec.ts:an admin adds an ssh, a vnc and an rdp target`, `check:26.rdp.targets` |
 | Authentication: user name, password, domain | has | From the vault, or the person's own account asked at open. `check:40.krb.login`, `e2e:desktop-kerberos.spec.ts:a target that asks shows the sign-in dialog and opens with the person's own account` |
 | Authentication: Kerberos | has | Kerberos first, NTLM an opt-in. `e2e:desktop-kerberos.spec.ts:a kerberos rdp target opens in the browser, and its login is kerberos` |
-| Authentication: security mode (NLA, NLA extended, TLS, RDP, VMConnect, any) and disable authentication | not planned | Salsa takes NLA (CredSSP) alone: the weaker modes send the password to a host that hasn't proved itself (`check:26.rdp.refusals`). |
+| Authentication: security mode (NLA, NLA extended, TLS, RDP, VMConnect, any) and disable authentication | not planned | Salsa takes NLA (CredSSP), and TLS alone as an opt-in for a host without NLA (`e2e:desktop-legacy.spec.ts:a host without NLA opens with the tls opt-in`), with the host's certificate pinned either way (`check:26.rdp.refusals`). It has no RDP security or VMConnect mode, and no way to disable authentication. |
 | Authentication: the certificate ignored, trusted on first use, or given as fingerprints (new in 1.6) | has | The certificate's SHA-256 is pinned, always: the form's Fetch shows the host's certificate (subject, issuer, validity, SHA-256) for the admin to pin. `e2e:app-admin-host-trust.spec.ts:an admin pins an rdp certificate fetched from the host, and the target opens`, `check:26.rdp.refusals`, `check:27.rdp.probe` |
 | Remote Desktop Gateway (host, port and credentials) | not planned | RD Gateway is designed, not built. |
 | Basic: the keyboard layout of the server | has | Detected from the browser, or set in Preferences. `e2e:desktop-keyboard.spec.ts:a detected layout opens an rdp desktop in physical mode with that layout`, `e2e:desktop-keyboard.spec.ts:the setting overrides detection` |
-| Basic: initial program, client name, time zone, touch input, console session | not planned | Not asked for; the client name carries a session code with `item:rds-deployments`. RDPEI (touch) and RemoteApp are designed, not built. |
+| Basic: initial program, client name, time zone, touch input, console session | not planned | Not asked for; the client name Salsa sends is the session's code, which finds the session in Salsa from the host's logs. RDPEI (touch) and RemoteApp are designed, not built. |
 | Display: width, height, DPI, colour depth, resize method | has | The desktop takes the window's size and the screen's scale, and follows a resize. `e2e:desktop-resize.spec.ts:the desktop follows the window once a resize ends`, `e2e:desktop-hidpi.spec.ts:an rdp desktop is asked for in device pixels, at scale 200` |
 | Display: force lossless; GFX on or off | has | Differently: the host's own codecs reach the browser (passthrough), or AV1 video. `e2e:desktop-passthrough.spec.ts:an rdp desktop opens over passthrough and is the X screen exactly`, `e2e:desktop-rdp.spec.ts:an rdp desktop that sends Progressive shows over V` |
 | Display: read-only | not planned | A viewer is read-only (`e2e:desktop-rdp.spec.ts:a viewer who joins an rdp session sees it over V and can't type into it`); a read-only target isn't asked for. |
 | Clipboard: normalize line endings, disable copy, disable paste | has | Text both ways, per target both, either direction or off. `check:29.kc.clipboard`, `e2e:desktop-clipboard.spec.ts:a from-remote target blocks a paste, with a notice` |
 | Device redirection: audio out (or kept on the host, or off) | has | Out, or off per target: an rdp target's **Sound** off (Guacamole's `disable-audio`, which the import maps) joins no sound channel, so nobody who opens it hears anything, whatever their own Mute says. It is in the target form, the API's `RdpSettings.audio`, `salsa target add --audio off` and `salsa target list --json`'s `audio`. Kept on the host (`console-audio`) isn't planned. `e2e:desktop-audio.spec.ts:an rdp desktop plays the target's sound over WebTransport datagrams`, `e2e:desktop-audio.spec.ts:Mute silences the sound and stays on after a reload`, `e2e:desktop-audio.spec.ts:an rdp target whose sound is off plays none, whatever Mute says, and plays once the form turns it on`, `rust:rdp_audio_is_a_target_s_own_and_its_edit_is_kept`, `rust:rdp_person_sessions_join_rdpsnd_and_agents_and_the_probe_do_not` |
 | Device redirection: microphone, printing (to PDF), a drive, static channels | not planned | Microphone, RDPDR and Print-to-PDF are designed, not built; a person's files move in SSH sessions meanwhile (File transfers, above). |
-| Performance: wallpaper, theming, font smoothing, full-window drag, desktop composition, menu animations, the caches | not planned | Salsa asks the host for GFX with its own capabilities per class, not per target (`check:27.rdp.progressive`); the classes are `item:rdp-classes-per-target`'s. |
+| Performance: wallpaper, theming, font smoothing, full-window drag, desktop composition, menu animations, the caches | not planned | Salsa asks the host for GFX with its own capabilities, by the target's class (`full` or `lean`) and never by these flags (`check:27.rdp.progressive`). |
 | RemoteApp: one application instead of the desktop | not planned | Designed, not built. |
 | Preconnection PDU (Hyper-V and VM consoles) | not planned | Hyper-V consoles are designed, not built. |
-| Load balancing info (an RDS connection broker's cookie) | item | Redirection by an RDS broker: `item:rds-deployments` |
+| Load balancing info (an RDS connection broker's cookie) | has | Differently: no cookie to type. Salsa follows a broker's redirection to the session hosts the target lists, and to no other. `rust:a_redirect_is_followed_to_a_listed_host_by_its_fqdn`, `rust:a_redirect_that_isn_t_to_a_listed_fqdn_fails_closed` |
 | Recording (as SSH's, with touch) | has | `e2e:desktop-playback.spec.ts:an rdp passthrough recording plays back to the live session's last picture` |
 | SFTP beside the RDP connection | not planned | As VNC's: RDPDR, a drive of the person's files, is designed, not built, as printing is. |
 
@@ -275,7 +273,7 @@ as Guacamole's form has them.
 | A list of users with their name, organization and last activity, and a filter | has | Users: their sign-in, roles and last sign-in, and a search. `e2e:app-users-keyboard.spec.ts:an admin finds a user and saves their roles` |
 | New User: a user name and a password, who can then sign in | has | Differently: an admin invites a person by email in Users, and the link they get makes a local account with a passkey (no password) and signs them in; a used or withdrawn link is refused. `e2e:app-invite.spec.ts:an admin invites a person, who joins with a passkey and sees the targets of their role; a used or withdrawn link is refused`, `check:app.invites.api` |
 | A permission given before the person's first sign-in | has | A role granted to an email in Roles (or with the invitation), held from the person's first sign-in; `salsa user grant` does it too (`check:10.access.roles`). `e2e:app-invite.spec.ts:an admin grants a role to an email before its first sign-in, and the person has it at their first`, `check:app.invites.api` |
-| Delete a user | item | Removing a user: `item:operability-and-audit-export` (an admin turns one off today, next row). |
+| Delete a user | has | Remove, in Users: they are signed out and their roles go. `e2e:app-admin-roles.spec.ts:an admin removes a person` |
 | Login disabled | has | Turned off: their live sessions end at once, and their sign-in is refused with the reason. `e2e:app-users.spec.ts:an admin gives a user a role, turns them off, which ends their session and sign-in, and turns them on` |
 | An admin can't lock themselves out | has | `e2e:app-users.spec.ts:an admin can't turn off their own account or take away their own admin role` |
 | Profile: full name, email, organization, role | has | From the identity provider: the name and the email, shown in Users. `check:56.people.api`, `e2e:app-users.spec.ts:an admin gives a user a role` |
@@ -283,7 +281,7 @@ as Guacamole's form has them.
 | Permissions on each connection, given to a user or a group | has | Differently: a target admits roles, and a person holds roles. `e2e:app-admin.spec.ts:a user of the role the admin grants finds the new target and opens it`, `check:10.access.roles` |
 | User groups, with member users and member groups, and their permissions | has | Roles: granted to people's emails and to service principals, listed with their holders and targets. `e2e:app-users-a11y.spec.ts:users, a user and roles`, `check:56.people.api`. Nested groups: not planned (not asked for). |
 | System permissions: administer, audit (new in 1.6), create users, groups, connections, connection groups, sharing profiles | has | The admin roles, and the auditor role, which reads recordings, live sessions and the audit log and changes nothing. `e2e:app-recordings.spec.ts:an admin and an auditor read everyone's`, `e2e:app-live.spec.ts:an auditor reads them` |
-| Finer system permissions (one may create connections but not users) | item | Separate sysadmin, auditor and approver roles: `item:operability-and-audit-export` |
+| Finer system permissions (one may create connections but not users) | has | Differently: by kind of role, not by permission. A sysadmin manages connections and people and reads no recording; an auditor reads and changes nothing; an approver confirms agents' held actions. `e2e:app-admin-roles.spec.ts:a sysadmin has the settings and nothing an auditor reads`, `e2e:app-approver.spec.ts:a call held for an approver waits for another person` |
 | Change own password permission | not planned | No passwords (above). |
 | Someone without the permission doesn't see, and can't reach, the administration | has | `e2e:app-users.spec.ts:the users and roles routes refuse them`, `check:56.admin.refused` |
 
@@ -294,7 +292,7 @@ as Guacamole's form has them.
 | A sharing profile on a connection (its only parameter: read-only or not), which the menu's Share offers | has | Differently: no profile to set up. A join link is always offered, and a join is always read-only. `e2e:app-workspace.spec.ts:a join link opens the session in a second window as a viewer`, `e2e:tickets.spec.ts:a join link joins with a ticket of its own` |
 | A share that gives the other person the keyboard and mouse | not planned | Input has one holder at a time (the input lease); a person takes over from an agent, not a second person from the first (`e2e:watch.spec.ts:a person watches an agent's desktop, takes over and hands it back`). |
 | Shared with a person who has no account | not planned | Every viewer of a session is signed in and audited (the security model's first rule). |
-| Shared with another user of the connection | item | `item:watching-in-depth` |
+| Shared with another user of the connection | has | As a watcher. `e2e:app-share.spec.ts:who may use its target watches it` |
 
 ## Active sessions
 
@@ -324,7 +322,7 @@ as Guacamole's form has them.
 | A timeline of screen and keyboard activity, and the key log, filtered | item | Salsa's player lists an agent's calls and seeks to each (`e2e:app-recordings.spec.ts:its calls beside it seek to each call`); the timeline's events, approvals and click overlays are `item:recording-timeline-and-export`'s playback depth. |
 | A recording played while its session goes on | has | `e2e:recordings.spec.ts:a live session is listed as live` |
 | Download a recording (as a file guacenc turns into video) | has | Download from the player. `e2e:app-recordings-keyboard.spec.ts:a recording is found, played, sought` |
-| A video file of a recording | item | MP4 export: `item:recording-timeline-and-export` |
+| A video file of a recording | has | An MP4 (AV1, with the sound): the player's Video tab, and `salsa recording export`. `rust:a_desktop_recording_exports_as_an_mp4` |
 | A recording's sound | has | `e2e:desktop-playback.spec.ts:a recording's sound plays at 1x to 8x in step with the picture, and not at 16x` |
 
 ## Preferences and languages
