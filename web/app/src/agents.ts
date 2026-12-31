@@ -70,12 +70,12 @@ export async function makeKey(subtle: SubtleCrypto = crypto.subtle): Promise<Mad
   return { jwk, pem: pem(der) };
 }
 
-/** Roles as a person types them: separated by spaces or commas, each once, in order. */
 /** Whether a field error is one role's (`/roles/N`: its pattern or length), not the list's. */
 export function roleInvalid(pointer: string): boolean {
   return /^\/roles\/\d+$/.test(pointer);
 }
 
+/** Roles as a person types them: separated by spaces or commas, each once, in order. */
 export function rolesOf(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).filter((role) => role !== ''))];
 }

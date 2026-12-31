@@ -4,8 +4,8 @@
 // - **Three lists, those that need the person first** (runs/model.ts): a run that waits for a
 //   confirmation, whose agent asks for a person, or that is paused or held by the person; then the
 //   runs at work; then the ended ones. Each is the server's order, newest first. They come from the
-//   app's one poller (confirms/waiting.ts: the runs and the agents' sessions, every 2 s while the
-//   page is visible), which the banner's Runs and the title count from too. The Ended list shows its
+//   app's one poller (confirms/waiting.ts: the runs and the agents' sessions, as soon as one
+//   changes while the page is visible), which the banner's Runs and the title count from too. The Ended list shows its
 //   newest ten, and a button under them the rest, its
 //   heading counting them all; a line over the lists says how many ended unfinished in the last
 //   day and links to the last. The poller has the newest 50 ended runs (the server

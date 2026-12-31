@@ -15,7 +15,7 @@
 //   `agent.gone`, which shows the task box again. A read that fails otherwise is tried again.
 // - **From a skill**: the source's `skills` is the
 //   API's `skill_list`, so the task box offers Skill (the person's skills that work on this
-//   target) and the chosen one's inputs, as the Runs view's Start a run does and in its words. A
+//   target) and the chosen one's inputs, as the Runs view's New task does and in its words. A
 //   refusal of the skill is the source's on `skill`, and of its inputs on each by name (one over
 //   the server's most characters before it is sent); the element reads the skills again and shows
 //   the skill as it is now.

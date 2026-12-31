@@ -18,7 +18,7 @@ export interface Answers {
   readonly roles: { readonly items: readonly Role[] };
 }
 
-/** Each item, done or not: a target exists; an LLM provider is set up; and some role that
+/** Each item, done or not: a target exists; a model provider is set up; and some role that
  * isn't an admin's is granted to an email and admits a target. */
 export function itemsDone(answers: Answers): Readonly<Record<Item, boolean>> {
   return {

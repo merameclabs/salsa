@@ -8,7 +8,7 @@
 //   the focused tab when the caller gives `onClose`, and the newly selected tab takes the focus.
 //   Enter and Space call `onEnter` when the caller gives it.
 // - The caller keeps the selection. A tab's label is the caller's, with an optional status word
-//   read with it: shown when it is `urgent` ("needs you"), else read alone, and its state shown by
+//   read with it: shown when it is `urgent` (a session that waits for the person), else read alone, and its state shown by
 //   a dot (`dataStatus`) and the label cut short with its whole in the tooltip.
 // - A tab may have an icon (its kind), and with `onClose` a close button beside it, for the
 //   mouse: `aria-hidden` and out of the Tab order, because a tablist holds tabs alone, and Delete on

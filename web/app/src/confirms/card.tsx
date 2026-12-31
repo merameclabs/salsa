@@ -28,7 +28,7 @@ import { t } from '../messages/index.ts';
 import { spanText } from '../runs/glance.ts';
 import { useNow } from '../runs/words.tsx';
 import { when } from '../when.ts';
-import { GraceButtons, GraceCountdown } from './grace.tsx';
+import { GraceButtons, GraceCountdown, onePress } from './grace.tsx';
 import { CARD_CHARS, CARD_LINES, approverText, bindsKey, decidable, decideLabel, detailText, fewOf, heldWhen, safetyLines, screenFigure, seeLabel, wantsText, whatText } from './model.ts';
 
 export interface ConfirmationCardProps {
@@ -40,24 +40,12 @@ export interface ConfirmationCardProps {
   readonly level?: 2 | 3;
   /** The task of the agent run it holds, when it is a run's. */
   readonly task?: string | null;
-  /** The task its controls are named by, when the page says it outside the card (home, above it):
-   * else `task`. */
-  readonly named?: string | null;
   /** Where its session is seen (a watch of it, or its run's agent panel), when it is known. */
   readonly see?: string | null;
   /** Since when its run has waited for it, when it is a run's: from before a restart of the server
    * that held the same action again under this approval. Else
    * the approval's own time. */
   readonly since?: string | null;
-}
-
-/** A double-click decides once: its second press, which lands on the next card's button when the
- * first one's card has gone from under the pointer, does nothing. (A key's press counts 0.) */
-function onePress(e: MouseEvent): void {
-  if (e.detail > 1 && e.target instanceof Element && e.target.closest('button') !== null) {
-    e.stopPropagation();
-    e.preventDefault();
-  }
 }
 
 /** The screen a desktop act was held on, with its marks. On a confirmation's own page it is large,
@@ -95,7 +83,7 @@ function Screen({ figure, small }: { readonly figure: NonNullable<ReturnType<typ
   );
 }
 
-export function ConfirmationCard({ approval: a, busy = false, onDecide, level = 3, task = null, named = task, see = null, since = null }: ConfirmationCardProps) {
+export function ConfirmationCard({ approval: a, busy = false, onDecide, level = 3, task = null, see = null, since = null }: ConfirmationCardProps) {
   const detail = detailText(a);
   // In a list a long detail is its first lines; on its own page it is whole.
   const all = detail === null ? '' : shown(detail);
@@ -203,19 +191,19 @@ export function ConfirmationCard({ approval: a, busy = false, onDecide, level = 
       {decidable(a) && (
         <div class="confirm-buttons" onClickCapture={onePress}>
           {grace ? (
-            <GraceButtons approval={a} busy={busy} onDecide={onDecide} task={named} />
+            <GraceButtons approval={a} busy={busy} onDecide={onDecide} task={task} />
           ) : (
             <>
-              <Button variant="primary" busy={busy} testId="app-confirm-yes" label={decideLabel(a, 'confirm', named)} onClick={() => onDecide(a, 'confirm')}>
+              <Button variant="primary" busy={busy} testId="app-confirm-yes" label={decideLabel(a, 'confirm', task)} onClick={() => onDecide(a, 'confirm')}>
                 {t('confirm.yes')}
               </Button>
-              <Button busy={busy} testId="app-confirm-no" label={decideLabel(a, 'decline', named)} onClick={() => onDecide(a, 'decline')}>
+              <Button busy={busy} testId="app-confirm-no" label={decideLabel(a, 'decline', task)} onClick={() => onDecide(a, 'decline')}>
                 {t('confirm.no')}
               </Button>
             </>
           )}
           {see !== null && (
-            <a class="ds-button quiet" href={see} aria-label={seeLabel(a, named)} data-testid="app-confirm-see">
+            <a class="ds-button quiet" href={see} aria-label={seeLabel(a, task)} data-testid="app-confirm-see">
               {t('confirm.see')}
             </a>
           )}
