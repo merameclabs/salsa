@@ -884,7 +884,7 @@ impl Reader {
         Self { stream }
     }
 
-    /// The first byte of a message: `None` if the stream ended cleanly before it.
+    /// The first byte of a message: [`ReadError::Closed`] if the stream ended cleanly before it.
     pub fn message_type(&mut self) -> Result<u8, ReadError> {
         let mut b = [0u8; 1];
         loop {

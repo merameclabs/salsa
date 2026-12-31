@@ -2711,15 +2711,20 @@ fn vnc_requests_are_paced_by_the_floor() {
     // Three updates of a screen that never rests: a request each half second.
     let mut last = Instant::now();
     for n in 0..3 {
+        // The adapter has the update after this, so its request goes half a second after this
+        // or later: nothing until 300 ms after it, however late this thread gets there.
+        let before = Instant::now();
         s.server.write(&update(&[raw(0, 0, 64, 48)]));
         s.next_frame();
-        let sent = Instant::now();
-        s.server.quiet(300);
+        let left = (before + Duration::from_millis(300)).saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            s.server.quiet(left.as_millis().max(1) as u64);
+        }
         assert_eq!(s.server.request(), (true, 64, 48), "update {n}");
         assert!(
-            sent.elapsed() >= Duration::from_millis(400),
+            before.elapsed() >= ipc::PACED_EVERY,
             "{:?}",
-            sent.elapsed()
+            before.elapsed()
         );
         last = Instant::now();
     }
@@ -4293,6 +4298,27 @@ fn vnc_shutdown_ends_the_session_as_stopped() {
     s.stopping.store(true, Ordering::SeqCst);
     s.socket.shutdown(std::net::Shutdown::Both).unwrap();
     assert_eq!(s.outcome(), Outcome::Stopped);
+}
+
+/// A server that sends updates and stops reading what the client sends doesn't hold the session
+/// for good: each update is answered with a request, the socket fills, and the pacer's write,
+/// which nothing else can end, gives up after [`SEND_TIMEOUT`]. The session then ends as closed
+/// by the target.
+#[test]
+fn vnc_server_that_stops_reading_ends_the_session() {
+    let mut s = start(64, 48, None);
+    s.opened(64, 48);
+    let thread = s.thread.take().unwrap();
+    let deadline = Instant::now() + SEND_TIMEOUT + 4 * WAIT;
+    let empty = update(&[]).repeat(1024);
+    while !thread.is_finished() {
+        assert!(Instant::now() < deadline, "the session goes on");
+        // Updates of no rects, never reading the requests they are answered with.
+        if s.server.0.write_all(&empty).is_err() {
+            break;
+        }
+    }
+    assert_eq!(thread.join().unwrap(), Outcome::TargetClosed);
 }
 
 /// A `Sync` in a vnc session whose server never reported its LED state (x11vnc's) sends nothing
