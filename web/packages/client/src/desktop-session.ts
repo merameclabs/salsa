@@ -35,7 +35,7 @@ import type { FromWorker, NetState, PointerSent, SessionState } from './net/prot
 import { sessionBusy } from './net/protocol.ts';
 import { realClock } from './pointer.ts';
 import { ResizeRequester } from './resize.ts';
-import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
+import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionOptions } from './session.ts';
 import { lastSurface, rememberSurface } from './surface-memory.ts';
 import { EGRESSES, type Egress, type KeyboardLayoutId, type VideoCodec } from './swp/index.ts';
 import { scriptUrl } from './trusted-types.ts';
@@ -100,11 +100,7 @@ export interface KeyboardSettings {
   cmdCtrl: boolean;
 }
 
-/** A desktop session's internal options: the session's (the page that drove its own desktop,
- * with its hooks, its keyboard settings and its query's egress, is gone, and its options with it). */
-export type DesktopInternals = SessionInternals;
-
-/** What the desktop player (Salsa's page) takes of the display worker. */
+/** What the desktop player (player/recording-player.ts) takes of the display worker. */
 export interface DesktopPlayerLink {
   /** Whether it took `m`. */
   take(m: FromDisplay): boolean;
@@ -195,7 +191,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     void this.#keyboard.detected.then((id) => {
       this.#detected = id;
     });
-    // The text field and the canvases, as Salsa's page has always had them.
+    // The text field and the canvases.
     const input = document.createElement('textarea');
     input.className = 'desktop-input';
     input.dataset['testid'] = 'desktop-input';
@@ -233,9 +229,9 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     }
     this.#audio = new PageAudio((m, t) => this.#audioPost(m, t), workletUrl, NO_STORAGE);
     this.#audio.onchange = () => this.#detailsChanged();
-    // An own link asks for sound as Salsa's page does: the answer is known before a
+    // A session that connects asks for sound: the answer is known before a
     // click, so that the click's `ensure()` may start the context.
-    if (!this.driven) {
+    if (!this.offline) {
       this.#playable = playable();
       void this.#playable.then((codec) => {
         if (!this.#audioAsked) this.#audio.asked = codec !== null;
@@ -552,7 +548,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     super.removeEventListener(type, listener, options);
   }
 
-  // --- Salsa's page's surface (the internal entry).
+  // --- What Salsa's own code and its test hook read.
 
   /** @internal The desktop's view: its keys, pointer, presents and stats. */
   get view(): DesktopView {
@@ -915,7 +911,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#audio.ensure();
   }
 
-  /** @internal The session's state, where Salsa's page always applied its desktop's part: the
+  /** @internal The session's state, applied: the
    * clipboard and the sound end with the desktop, and its size is no one's once it ends. */
   attached(state: SessionState): void {
     const desktopOpen = state.status === 'open' && state.desktop === true;

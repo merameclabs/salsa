@@ -15,8 +15,8 @@
 // While it controls a session it numbers the keys and pastes it sends (`seq`) when typeahead asks
 // (above 8 ms of round trip), and runs typeahead (typeahead.ts): above 16 ms, a predicted
 // character is drawn on an overlay (overlay.ts) in the keydown handler itself, underlined until
-// the gateway confirms it. Screen-reader mode (screen-reader.ts) mirrors the rows and announces new output, where the host
-// gives it its elements (Salsa's page does).
+// the gateway confirms it. Screen-reader mode (screen-reader.ts) mirrors the rows and announces new output, when the host
+// turns it on (`screenReader`).
 //
 // `ready` fires at the first animation frame that draws a cell that isn't blank, after an open or
 // a join.
@@ -60,7 +60,7 @@ import { isEscapeChord } from './compose.ts';
 import { Overlay, echoShown } from './overlay.ts';
 import { type ReaderSource, ScreenReader } from './screen-reader.ts';
 import { cellText, scrollbackLine, viewportCells, visibleLines } from './screen-text.ts';
-import { SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
+import { SalsaSession, type SessionEventMap, type SessionOptions, type TerminalSize } from './session.ts';
 import { KeyAction, Mods, MouseAction, MouseButton } from './swp/index.ts';
 import { installStillRender } from './still.ts';
 import type { TerminalTheme } from './terminal-theme.ts';
@@ -123,10 +123,6 @@ export interface GapDetail {
 export interface TerminalEventMap extends SessionEventMap<TerminalSize> {
   gap: CustomEvent<GapDetail>;
 }
-
-/** A terminal session's internal options: the session's (the page that drove its own terminal,
- * with its hooks and its screen-reader toggle, is gone, and its options with it). */
-export type TerminalInternals = SessionInternals;
 
 /** `MouseEvent.button` as an SWP button. */
 const BUTTONS: Record<number, number> = {
@@ -406,7 +402,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     super.removeEventListener(type, listener, options);
   }
 
-  // --- Salsa's page's surface (the internal entry).
+  // --- What Salsa's own code and its test hook read.
 
   /** @internal The emulator, while there is one. */
   get term(): Terminal | null {
@@ -669,7 +665,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
     if (net.status === 'reconnecting') this.resetTypeahead();
   }
 
-  /** @internal The session's state, applied where Salsa's page always applied it: input numbering,
+  /** @internal The session's state, applied: input numbering,
    * the watch's box and the role. */
   attached(state: SessionState): void {
     this.#typeahead.setController(this.#numbering());
@@ -826,8 +822,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
 
   /**
    * Screen-reader mode: a visually hidden mirror of the rows and a live region
-   * that announces new output, inside the container. Default false. Live. Salsa's page's toggle
-   * drives its own.
+   * that announces new output, inside the container. Default false. Live.
    */
   get screenReader(): boolean {
     return this.#reader?.on ?? false;
@@ -836,7 +831,7 @@ export class TerminalSession extends SalsaSession<TerminalSize> {
   set screenReader(on: boolean) {
     const want = Boolean(on);
     if (this.#reader === null) {
-      if (!want || this.driven) return;
+      if (!want) return;
       // In the box's corner: below the terminal, they would add to the size of a box that scrolls.
       const hide = (el: HTMLElement): HTMLElement => {
         Object.assign(el.style, {

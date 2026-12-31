@@ -377,7 +377,7 @@ paths = [
 paths = [
   "web/packages/elements/**", "web/packages/api/**", "web/packages/client/api/**",
   "web/packages/client/package.json", "web/packages/client/README.md", "web/packages/client/src/index.ts",
-  "web/packages/client/src/internal.ts", "web/packages/client/src/trusted-types*",
+  "web/packages/client/src/trusted-types*",
   "web/packages/client/src/assets.ts", "web/scripts/**", "web/examples/**",
   "crates/salsa-edge/src/embed.rs", "crates/salsa-edge/src/embed/**", "crates/salsa-edge/src/embed_tests.rs",
   "crates/salsa-ledger/src/events.rs", "crates/salsa-control/src/embed_events.rs",

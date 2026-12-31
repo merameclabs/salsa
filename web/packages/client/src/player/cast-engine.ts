@@ -1,5 +1,5 @@
-// A terminal's or an agent's recording, played from its asciicast:
-// the old page's player's engine, moved here. It reads the cast once, through its
+// A terminal's or an agent's recording, played from its asciicast.
+// It reads the cast once, through its
 // host's source, and plays it in a ghostty-web terminal of the cast's size, on its own WASM
 // instance.
 //
