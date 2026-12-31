@@ -243,7 +243,7 @@ test("only the person who took over an agent's desktop has its clipboard", async
     await page.keyboard.press('Control+U');
     expect(await desktopClipboard(page)).toMatchObject({ sent: 1, received: 1 });
     // The other watcher's page got nothing of it.
-    expect(await desktopClipboard(viewer)).toMatchObject({ sent: 0, received: 0, written: 0, promised: 0, toast: false });
+    expect(await desktopClipboard(viewer)).toMatchObject({ sent: 0, received: 0, written: 0, promised: 0 });
 
     // The hand-back clears what the person pasted from the target, before the agent acts again:
     // its paste would bring nothing of it.

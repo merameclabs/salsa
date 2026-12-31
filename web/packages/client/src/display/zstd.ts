@@ -7,8 +7,7 @@ import { Decompress } from 'fzstd';
 
 /** A zstd frame's first four bytes, little-endian. */
 export const MAGIC = 0xfd2fb528;
-/** The most window a frame may ask for beyond its content, and a packed stream at all
- * (`unpack.ts`). */
+/** The most window a frame may ask for beyond its content. */
 export const MAX_WINDOW = 1024 * 1024;
 
 /** The window a frame header's window descriptor, byte `wd`, states. */

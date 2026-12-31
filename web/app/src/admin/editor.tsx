@@ -73,7 +73,7 @@ const NAME = '/name';
 const KIND = '/kind';
 const USER = '/user';
 const PASSWORD = '/password_ref';
-/** The pins "Fetch from the host" fills: an ssh target's host key's, an rdp
+/** The pins a fetch from the host fills: an ssh target's host key's, an rdp
  * target's certificate's. */
 const SSH_PIN = '/host_trust/sha256';
 const RDP_PIN = '/cert_sha256';
@@ -160,17 +160,17 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
   const [savedSecret, setSavedSecret] = useState<string | null>(null);
   // A new target saved by the secret dialog, before its short secret: edited from then on.
   const [savedFirst, setSavedFirst] = useState(false);
-  // What a save left: a target the secret dialog saved first, before its secret.
+  // What the last save, rename or delete left to say.
   const [status, setStatus] = useState(takeFlash);
   // Whether this save was Save and test's: its target's page then opens testing.
   const testAfter = useRef(false);
-  // The folder's path as typed, and what is wrong with it.
   // Whether More options starts open: set as the settings load.
   const [moreOpen, setMoreOpen] = useState(false);
+  // The folder's path as typed, and what is wrong with it.
   const [group, setGroup] = useState('');
+  const [groupError, setGroupError] = useState<string | undefined>(undefined);
   // What this page's last test of the saved connection said of its sign-in, if it said.
   const [tested, setTested] = useState<TestResult>(null);
-  const [groupError, setGroupError] = useState<string | undefined>(undefined);
 
   const editing = mode.kind === 'edit' || savedFirst;
   const source = mode.kind === 'edit' ? mode.name : mode.from;

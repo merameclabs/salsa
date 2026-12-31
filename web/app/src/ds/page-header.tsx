@@ -13,19 +13,18 @@ export interface PageHeaderProps {
   /** The page's main action: one primary button or link. */
   readonly action?: ComponentChildren;
   readonly testId?: string;
-  readonly headingTestId?: string;
 }
 
-export function PageHeader({ title, as: Heading = 'h1', text, action, testId, headingTestId }: PageHeaderProps) {
+export function PageHeader({ title, as: Heading = 'h1', text, action, testId }: PageHeaderProps) {
   return (
     <header class="ds-page-header" data-testid={testId}>
       <div class="ds-page-header-words">
-        <Heading class="ds-page-title" tabIndex={Heading === 'h1' ? -1 : undefined} data-testid={headingTestId}>
+        <Heading class="ds-page-title" tabIndex={Heading === 'h1' ? -1 : undefined}>
           {title}
         </Heading>
         {text !== undefined && <p>{text}</p>}
       </div>
-      {action !== undefined && <div class="ds-page-header-action">{action}</div>}
+      {action !== undefined && <div>{action}</div>}
     </header>
   );
 }

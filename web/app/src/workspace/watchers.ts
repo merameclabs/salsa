@@ -1,6 +1,5 @@
 // The watchers' line a session shows: who else is attached to it, the one in
-// control and you marked. With no DOM, so that a unit test reads it (the old
-// page's test of its line is here).
+// control and you marked. With no DOM, so that a unit test reads it.
 
 import type { WatchersDetail } from '@salsa/client';
 

@@ -159,7 +159,7 @@ export function NodesView() {
                 <span>{holdsOf(n)}</span>
                 <span class="admin-two-more">{t('nodes.desktops', { count: n.room.desktops })}</span>
               </span>,
-              <span class="admin-two nodes-wide">
+              <span class="admin-two">
                 <span>{n.version}</span>
                 <span class="admin-two-more">{t('nodes.of-store', { schema: n.schema_version })}</span>
               </span>,

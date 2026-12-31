@@ -1,5 +1,5 @@
 // The person's preferences, as the app holds them: the shell reads
-// `preferences_get` once after `me` into this context, which the workspace's sessions use; the
+// `preferences_get` beside `me` into this context, which the workspace's sessions use; the
 // preferences view reads them again, and a save's answer updates the context. Until they load, or
 // when the read fails, the schema's defaults are in force. The theme isn't among them: it stays in
 // the browser (theme.ts).

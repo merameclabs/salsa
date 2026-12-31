@@ -51,11 +51,6 @@ function midnight(day: string, after = 0): Date | null {
   return date;
 }
 
-/** Whether `day` is a `YYYY-MM-DD` date. */
-export function isDay(day: string): boolean {
-  return midnight(day) !== null;
-}
-
 /** Whether the filter's To day comes before its From day: no instant is in both, and the server
  * refuses the query (`until` must follow `since`), so the view says which field is wrong instead
  * of asking. */

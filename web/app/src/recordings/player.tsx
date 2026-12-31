@@ -83,10 +83,9 @@ export function entryText(e: TimelineEntry): { readonly text: string; readonly s
 /** A thumbnail's width, in CSS pixels. */
 const THUMB_WIDTH = 160;
 
-/** An agent's cast with its held commands in words (transcript.ts); a refusal as it is. */
+/** An agent's cast with its held commands in words (transcript.ts). */
 async function plain(cast: Promise<Response>): Promise<Response> {
   const response = await cast;
-  if (!response.ok) return response;
   const words = { held: t('recording.cast.held'), confirmed: t('recording.cast.confirmed'), declined: t('recording.cast.declined'), expired: t('recording.cast.expired') };
   return new Response(plainCast(await response.text(), words));
 }

@@ -64,8 +64,6 @@ export function PasskeysSection() {
       );
   };
 
-
-
   return (
     <section class="prefs-passkeys" data-testid="app-prefs-passkeys" aria-labelledby="app-prefs-passkeys-title">
       <h2 id="app-prefs-passkeys-title">{t('passkeys.title')}</h2>

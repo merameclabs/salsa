@@ -140,7 +140,7 @@ export function Field({
   );
 }
 
-/** A multi-line field (Agents' access: the policy's text): a <textarea> with its visible <label for>,
+/** A multi-line field (the policy's text, a task): a <textarea> with its visible <label for>,
  * and the field's description and error, as `Field` has them. Monospaced, with no spell check. */
 export function TextArea({
   id,

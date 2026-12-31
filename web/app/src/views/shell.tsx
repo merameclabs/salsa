@@ -2,60 +2,45 @@
 // user's menu), `main` with the route's view, the title, and the focus on navigation. It
 // loads the current user; a view that needs one, signed out, goes to sign-in with its way back.
 //
-// The banner is a side navigation (views/nav.tsx), beside `main`: the places in two
-// groups, the person's work and Administration, whole or collapsed to its icons (in a session
-// collapsed unless the person expands it there), and a bar with a menu button under a phone's
-// width. A skip link before it goes to the view's heading. A page with no user yet (anyone signed
-// out; sign-in, first run and an invitation until someone is known to be signed in) has the mark
-// alone; and sign-in, first run and an invitation, then, not even that: their welcome card has it.
-// What the paragraphs below say of "the banner" is that navigation.
+// The banner is a side navigation (views/nav.tsx), beside `main`: the places in three
+// groups, whole or collapsed to its icons (in a session collapsed unless the person expands it
+// there), and a bar with a menu button under a phone's width. A skip link before it goes to the
+// view's heading. A page with no user yet (anyone signed out; sign-in, first run and an invitation
+// until someone is known to be signed in) has the mark alone; and sign-in, first run and an
+// invitation, then, not even that: their welcome card has it. What the paragraphs below say of
+// "the banner" is that navigation.
 //
-// An admin (`me.admin`) has Connections in the banner; the admin's views are a chunk of
-// their own, imported when one is first shown, and someone who isn't an admin sees the forbidden
-// state there instead.
+// - **The person's work**, for everyone signed in: Targets (home), Sessions (N) while any is open,
+//   Runs, Inbox, Recordings and Skills. Their views are in the person's views' chunk
+//   (person-views.ts). Inbox has a badge that counts the confirmations waiting for the person and
+//   their agents' pending requests for a person, and Runs one that counts the runs that need them,
+//   both read by one poller while they are signed in (confirms/waiting.ts), wherever they are in
+//   the app; each link's name says its count in words. The tab's title starts with the count of
+//   everything that waits for the person, each once, `(N) `, so that it shows from another tab. A
+//   badge's box always has the same size, shown or not, so the banner (and a session beside it)
+//   never moves when a confirmation comes or goes.
+// - **Oversight**, for an admin and an auditor (`me.auditor`): Live sessions and Audit log.
+// - **Administration**, for an admin (`me.admin`): Connections, Users (Users, a user, Roles),
+//   Agents (the agents with a key, the policy, the apps, the model providers, the tokens, the
+//   settings), Nodes and Operations.
+//
+// Oversight's and Administration's views are one chunk (admin/views.tsx), imported when one is
+// first shown; anyone else sees the forbidden state at their routes.
 //
 // The shell holds the workspace's tabs (workspace/model.ts), so that sessions outlive
 // navigation. The workspace's view is loaded with the elements the first time a
 // session route shows, and stays mounted while any tab is open, hidden behind other routes. The
-// banner has Sessions (N), and the user's menu Preferences; the preferences (preferences.ts) are
-// read once after `me`.
+// preferences (preferences.ts) are read beside `me`.
 //
 // The first-run view (`/app/setup`) needs nobody, and a signed-in person there goes home;
-// an invitation's link (`/app/invite`) needs nobody either;
-// an admin has Users in the banner too, for the people's views (Users, a user, Roles), which load
-// with the admin's chunk. A user's heading is their name once their page has read it.
+// an invitation's link (`/app/invite`) needs nobody either. A user's heading is their name, and a
+// recording's its target and start, once their pages have read them.
 //
-// Everyone signed in has Recordings in the banner, after Sessions; Recordings and a
-// recording are in the person's views' chunk (person-views.ts), and a recording's heading is its
-// target and start once its page has read them.
-//
-// An admin and an auditor (`me.auditor`) have Live sessions and Audit log in the banner,
-// after Recordings; both load with the admin's chunk (admin/views.tsx), and anyone else sees the
-// forbidden state there.
-//
-// A person's own agents' access: in login mode the user's menu has Your
-// agents, after Preferences (`--dev`'s browser, no person, has none, and the view says so): their
-// connected apps and connector tokens, each killed, lifted and revoked there (mine/views.tsx). The
-// consent page (`/app/consent/ID`, where `/oauth/authorize` sends a hosted MCP client's
-// authorization request) is mine/consent.tsx. Both are in the person's views' chunk.
-//
-// Agents' access: an admin has Agents in the banner too, after Users, for the agents' views (service
-// principals, a new one, and the policy), which load with the admin's chunk.
-//
-// A person's agents' confirmations and live sessions: everyone signed
-// in has Inbox in the banner, after Recordings, with a badge that counts the confirmations waiting
-// for them and their agents' pending requests for a person, read by one
-// poller while they are signed in (confirms/waiting.ts), wherever they are in the app; the link's
-// name says each count in words, and the tab's title starts with the badge's count, `(N) `, so that
-// it shows from another tab. The badge's box always has the same size, shown or not, so the banner
-// (and a session below it) never moves when a confirmation comes or goes. The inbox and one
-// confirmation (the link a held MCP call gives) are confirms/views.tsx, in the person's views' chunk.
-//
-// A person's runs: everyone signed in has Runs in the banner, after Inbox, with a
-// badge of its own (as Inbox's) that counts the runs that need them, read by the same poller; its
-// name says it in words. The title's count is everything that waits for the person, each once: the
-// confirmations, the requests, and the runs paused or held by them, which neither of those counts.
-// The runs view (runs/views.tsx) is in the person's views' chunk.
+// The user's menu has the theme, Preferences, and in login mode Your agents (`--dev`'s browser,
+// no person, has none, and the view says so): their connected apps and connector tokens, each
+// killed, lifted and revoked there (mine/views.tsx). The consent page (`/app/consent/ID`, where
+// `/oauth/authorize` sends a hosted MCP client's authorization request) is mine/consent.tsx. Both
+// are in the person's views' chunk.
 
 import type { UserPreferences } from '@salsa/api';
 import type { ComponentChildren } from 'preact';
@@ -894,10 +879,9 @@ function AdminGate({ route }: { readonly route: AdminRoute }) {
 }
 
 /** A view that needs a user: its root and heading, then its body once the user is known. */
-function Gate({ testId, title, headingTestId, text, textTestId, action, children }: {
+function Gate({ testId, title, text, textTestId, action, children }: {
   readonly testId: string;
   readonly title: string;
-  readonly headingTestId?: string | undefined;
   readonly text?: string | undefined;
   readonly textTestId?: string | undefined;
   readonly action?: ComponentChildren;
@@ -906,7 +890,7 @@ function Gate({ testId, title, headingTestId, text, textTestId, action, children
   const { user, reload } = useContext(User);
   // The heading stays the same element while the user loads, so the focus on it stays too.
   return (
-    <Page testId={testId} title={title} headingTestId={headingTestId} text={text} textTestId={textTestId} action={action}>
+    <Page testId={testId} title={title} text={text} textTestId={textTestId} action={action}>
       {user.state === 'ready' ? children : user.state === 'error' ? <ErrorState message={user.message} onRetry={reload} /> : <Loading />}
     </Page>
   );

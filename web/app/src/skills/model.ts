@@ -1,5 +1,5 @@
 // Skills with no DOM: the names a field holds and what is wrong with them, and the
-// body of a run started from a skill, as the runs view's Start a run sends it.
+// body of a run started from a skill, as the runs view's New task sends it.
 
 import type { RunRequest, Skill } from '@salsa/api';
 
