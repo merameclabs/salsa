@@ -61,7 +61,6 @@ J_RE = re.compile(r"^j-[0-9a-f]{24}$")
 TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 MAX_BODY_RECORD = 65536
 CAST_BODY_MAX = 4096
-AGENT_KINDS = {"call", "request", "reply_data", "reply", "job_output"}
 CALL_KEYS = ["call", "api", "method", "path", "tool", "rpc_id", "run_id", "traceparent", "bytes"]
 REPLY_KEYS = ["call", "status", "content_type", "bytes", "complete"]
 
