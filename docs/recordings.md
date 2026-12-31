@@ -65,15 +65,15 @@ A lean RDP session records its picture, but neither an audit track nor checkpoin
 ### Playing a recording
 
 **Recordings** in the app (`/app/recordings`) lists the recordings you may play; a recording's page
-checks it first, whole and against its anchors (below), and says so: "Verified: 12 segments, 12
-anchored by anchor 34." One that fails says why and plays nothing.
+checks it first, whole and against its anchors (below), and says so: "Verified: unchanged since
+it was recorded (12 segments, 12 anchored, anchor 34)." One that fails says why and plays nothing.
 
 - **A terminal's or an agent's shell session** plays as a transcript, at 1× to 16×. An agent's
   shows each command and what it printed, and each file it read or wrote, cut at 4 KiB.
   **Download** saves it as an asciicast v2 file, which asciinema plays.
 - **A desktop's** has two tabs. **Video** plays an MP4 (AV1, with the session's sound) that the
   server makes the first time it is asked for and keeps in `video/ID.mp4`; it needs a browser that
-  decodes AV1. **Forensic replay** decodes the recorded picture itself in the page, with the
+  decodes AV1. **Exact replay** decodes the recorded picture itself in the page, with the
   pointer drawn where it went.
 - **An agent's desktop** also lists **What the agent did**: each call and each confirmation, in
   order. A click on one seeks there, and opens its arguments, its result and the screen it saw.

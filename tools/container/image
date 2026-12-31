@@ -3,7 +3,7 @@
 # (checks/container). Resolves the CA certificates from the flake's nixpkgs (its cacert), then
 # runs image.py, whose docstring says what the image holds, with the commit's hash and time.
 #
-#   tools/container/image --bin target/release/salsa --out target/image
+#   tools/container/image --bin target/release/salsa --out target/image [--clients target/clients]
 #
 # Run it in the dev shell (nix develop -c): it needs nix, objcopy, patchelf and readelf.
 set -euo pipefail
