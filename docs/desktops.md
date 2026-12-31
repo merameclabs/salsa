@@ -139,7 +139,7 @@ printf '%s\n' "$RDP_PASS" | salsa secret set win1-pw --target win1
 | `--credentials vault\|prompt` | Whose account: the vault's, or the person's own, typed as the session opens |
 | `--logon restricted-admin\|delegate` | Whether the host receives the password |
 | `--audio on\|off` | Whether sessions take the host's sound ([Sound](#sound)); `on` by default |
-| `--class full\|lean` | `lean` runs a person's session with no server-side picture: only its opener sees it ([A host's own H.264](#a-hosts-own-h264)); `full` by default |
+| `--class full\|lean` | `lean` runs a person's session with no server-side picture until someone joins to watch ([A host's own H.264](#a-hosts-own-h264)); `full` by default |
 | `--session-host HOST[:PORT]=SHA256` | For an RD Connection Broker ([below](#an-rds-farm-behind-a-broker)) |
 | `--role`, `--tag`, `--group`, `--clipboard…` | As for a VNC target |
 
@@ -406,4 +406,4 @@ An RDP desktop's sound plays in the browser. A VNC desktop has none.
 - **Turning it off for a target:** `salsa target add … --audio off` (**Sound** in the target's
   form). No session then takes the host's sound, and the Session menu has no Mute.
 - **Agents' sessions** take no sound.
-- **Recordings hold the sound,** and the player plays it with the picture at 1× speed.
+- **Recordings hold the sound,** and the player plays it in step with the picture, at 1× to 8×.

@@ -119,7 +119,7 @@ salsa client remove CLIENT_ID
 `127.0.0.1` or `[::1]`. `remove` takes a name or a CIMD URL and revokes every grant the app had.
 
 **Consent.** The consent page shows the app's name and `client_id`, where its identity comes
-from (the CIMD URL's host, or `Registered by your administrator`), where it returns, and your
+from (the CIMD URL's host, or `Registered by an admin`), where it returns, and your
 targets, each with a box. Uncheck a target and the app can't use it; allowing again with every
 box checked widens it back. An app that returns to `localhost` carries a warning, since any
 program on your computer can claim to be it, and is asked about every time; an app that returns
@@ -198,7 +198,7 @@ setting agents up should know.
   target and keeps its handle and its jobs, which go on running. So does a session whose
   connection is lost. The next call reconnects it and says `resumed=true` (REST: the header
   `Salsa-Resumed: true`). A session suspended for a day ends. The Inbox says which it was:
-  `Suspended after idling` or `Suspended: its connection to the target was lost`.
+  `Suspended while idle` or `Suspended: its connection to the target was lost`.
 - **The agent has no clipboard.** A person who takes the session over has one
   ([Watching and taking over](#watching-and-taking-over)).
 - **The policy** decides `observe` as the action `observe`, and `act` as `keyboard` when it
@@ -376,7 +376,7 @@ Hold what matters, by tag, action and path. Blanket holds train people to click 
 reading.
 
 - **A grace hold** counts down in the person's Inbox and in the session's Watch tab, with **Stop**
-  and **Go now**. The agent's call simply takes longer, and runs the same when no one watches.
+  and **Run now**. The agent's call simply takes longer, and runs the same when no one watches.
 - **Who counts as a watcher:** the person the agent acts for, or an admin, signed in, with the
   session's Watch tab in view. A tab behind another or a minimized window doesn't count, nor
   does the agent's own live view. A shell session is watched through one of its `tty` jobs, so a
@@ -475,7 +475,7 @@ An admin can do the same in the app: **Agents**, then **Policy**.
 - **`--dev`:** the dev agent's held calls wait in the app's Inbox, which has no sign-in. There,
   confirmations guard against an agent's mistakes, not against another program on the machine.
 
-Pending confirmations live in the server's memory: a restart drops them, and the agent's next
+A pending confirmation doesn't outlive a restart of the node its call waits on: the agent's next
 call asks again.
 
 ### Confirming a desktop act
