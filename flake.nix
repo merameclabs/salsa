@@ -285,7 +285,6 @@
             '';
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
           SALSA_PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
-          GH_REPO = "merameclabs/salsa";
           # Dex's login page templates, for salsa-dev testenv idp.
           SALSA_DEX_WEB = "${pkgs.dex-oidc}/share/web";
           # util-linux's unshare (--map-current-user), for the private network namespace checks.
