@@ -89,7 +89,7 @@ def main() -> None:
         else:
             into.append((listening(0), port_of(args[1]), args[2]))
             args = args[3:]
-    if not args:
+    if not args or args[0] in ("-h", "--help"):
         sys.exit(__doc__)
     me, (ours, theirs) = os.pidfd_open(os.getpid()), socket.socketpair()
 

@@ -123,7 +123,7 @@ soon the rest resumed.
 ## When the server can't read its revocations
 
 A server that can't tell whether someone was revoked must not go on as if nobody was. Salsa reads
-its store's **kill log** (the kills and lifts of agents) ten times a second, and knows how old its last
+its store's **kill log** (the kills and lifts of agents) up to ten times a second, and knows how old its last
 good reading is. What it does depends on that age, which `[outage]` sets:
 
 ```toml

@@ -20,8 +20,8 @@
 #     workflow for it: its checks run only once a person closes and reopens it, or pushes to it.
 #
 # The runner is arm64, as the machine the committed pictures were taken on. The fonts are the dev
-# shell's (flake.nix): while it pins none, the browser draws with the runner's own, and the first
-# run retakes every picture in them (the "fonts" step warns, and the pull request says so).
+# shell's (flake.nix's FONTCONFIG_FILE). Should it pin none, the browser would draw with the
+# runner's own and retake every picture in them: the "fonts" step warns, and the pull request says so.
 name: guide-shots
 
 on:
