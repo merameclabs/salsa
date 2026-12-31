@@ -2,8 +2,8 @@
 //! answered each time by the very same screen, or the same command by the same output.
 //!
 //! Its act alone tells nothing: a run reading a long list scrolls the same way 37 times over, and each
-//! screen is another. Of 279 real runs one got one answer to one act more than three times in a
-//! row, and it was stuck (docs/reports/yardstick.md, "Checking the result"). A screen that changes by
+//! screen is another. In real runs the same act was answered by the very same screen at most three
+//! times in a row (docs/reports/yardstick.md, "Checking the result"). A screen that changes by
 //! itself (a clock) hides a run that is stuck; it never makes one of a run that isn't.
 
 use std::hash::{DefaultHasher, Hash, Hasher};

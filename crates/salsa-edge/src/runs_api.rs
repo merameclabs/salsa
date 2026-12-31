@@ -1,6 +1,6 @@
 //! A person's agent runs (Agents in the app), under `/api/v1/runs`, with the `session` scheme a browser's
 //! sign-in calls them by (and `--dev`'s browser): `run_list`, `run_create`, `run_events`,
-//! `run_stop`, `run_decide`, `run_ask_again`, `run_message`, `run_wake` and `run_done`; and `provider_list` under
+//! `run_stop`, `run_confirmation`, `run_decide`, `run_ask_again`, `run_message`, `run_wake` and `run_done`; and `provider_list` under
 //! `/api/v1/providers`.
 //!
 //! - **An embedder's backend** (the embed kit) calls the same operations with DPoP, as its service

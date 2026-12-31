@@ -15,7 +15,7 @@
 //!   id, in its time (five minutes' skew), and naming the activity's service URL. Anything else is
 //!   401, and nothing of it is read.
 //! - **Linking** a person's Teams account ([`salsa_control::teams`]): Preferences gives the
-//!   signed-in person a code ([`Teams::code`]: eight letters and digits, ten minutes, one at a time),
+//!   signed-in person a code ([`crate::chat::Codes::code`]: eight letters and digits, ten minutes, one at a time),
 //!   which they send to the bot from Teams in their chat with it, `link CODE`. Only someone signed in
 //!   to both can link the two: a link sent by someone else's bot chat links no one. `chat.linked`
 //!   and `chat.unlinked` are audited.

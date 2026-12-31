@@ -156,7 +156,8 @@ pub(crate) struct Approval {
     /// The user the agent acts for, as people read them (their email, else their id, or `the dev
     /// user`): `None` for an approval made before it was kept.
     pub(crate) user_label: Option<String>,
-    /// The agent's kind (`dev`, `client` or `connector`) and the name people see.
+    /// The agent's kind (`dev`, `client`, `connector`, `service` or `run`) and the name people
+    /// see.
     pub(crate) agent_kind: &'static str,
     pub(crate) agent_name: String,
     pub(crate) target: String,
@@ -1176,7 +1177,7 @@ pub(crate) fn record(state: &AppState, a: &Approval, call: Option<u64>, via: Opt
 }
 
 /// The URL of an approval's page: the app's, through its sign-in
-/// when the person is signed out. The old page's `/?confirm=ID` goes there too.
+/// when the person is signed out. The root's `/?confirm=ID` goes there too.
 pub(crate) fn url(state: &AppState, id: &str) -> String {
     format!("{}/app/confirmations/{id}", state.public_url())
 }

@@ -96,7 +96,7 @@ pub(crate) const TOOLS: [&str; 12] = [
     "message_person",
     "annotate",
 ];
-/// The most model turns of a run.
+/// The most model turns of a run between two waits: a wait's end starts the count again.
 pub(crate) const MAX_TURNS: u32 = 50;
 /// The longest task, in characters.
 pub(crate) const MAX_TASK: usize = 4000;
@@ -2338,7 +2338,7 @@ fn wait_of(args: &Value, spec: &Spec, max_wait_s: u64) -> Result<WaitArgs, Strin
 /// `message`, `unchanged` or `blind` ([`Wait::gives_up`]), or `refused`: policy holds or denies a
 /// terminal's command, so no check can run it),
 /// or `{error}` for arguments that aren't a wait's. A wait already kept with the
-/// same `what` and `command` (a resumed runner's) goes on, or gives its end again.
+/// same `what`, `target` and `command` (a resumed runner's) goes on, or gives its end again.
 async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, End> {
     let answer = |v: &Value| Ok(serde_json::to_vec(v).unwrap_or_default());
     let args: Value = serde_json::from_slice(data).unwrap_or_default();

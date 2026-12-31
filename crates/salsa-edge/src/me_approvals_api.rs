@@ -1,8 +1,7 @@
 //! A person's agents' confirmations and live sessions through the API,
 //! under `/api/v1/me/`, with the `session` scheme alone, as their other `/me/` operations:
 //! `approval_list`, `approval_get`, `approval_decide` and `approval_screen` (the approvals,
-//! with their screens), and `agent_session_list` (the live sessions): what the old page's
-//! `/api/approvals…` and `/api/agents/sessions` were.
+//! with their screens), and `agent_session_list` (the live sessions).
 //!
 //! - **Whose:** the caller's alone. An approval is the approver's (a user's `u-…` id, or `dev` for
 //!   `--dev`'s browser): another's is 404, as one that doesn't exist. One held for an approver
@@ -12,7 +11,7 @@
 //!   runs; `--dev`'s `dev`).
 //! - **The order:** the API's steps run in `app_api`; then the query, the body, and the state, each
 //!   answering its first failure.
-//! - **A decision** is the old page's (`Via::Page`): `approval.decided`, audited as the caller, and
+//! - **A decision** is the person's own (`Via::Page`): `approval.decided`, audited as the caller, and
 //!   recorded in the held call's session. One that isn't pending any more is 412 `stale`, as
 //!   `run_decide`'s.
 
@@ -31,10 +30,11 @@ use crate::approvals::{Approval, Via};
 use crate::me_agents_api::{MAX_BODY, keyed, list_paging};
 use crate::runs_api::MAX_WAIT_MS;
 
-/// `Approval`: the old page's item, each of a model's safety checks with every member (`code`
+/// `Approval`: [`Approval::item`], each of a model's safety checks with every member (`code`
 /// null when the model gave none), as a response object of the contract's has them; then who
 /// decides it (approver role): `hold`, `confirm` for the user the agent acts for or `approver` for
-/// an approver but them, `user`, that user as Salsa names them, and whether the caller `decides`.
+/// an approver but them, `user`, that user as Salsa names them, and whether the caller may decide
+/// it (`may_decide`).
 pub(crate) fn item(a: &Approval, decides: bool) -> Value {
     let mut item = a.item();
     item["hold"] = if a.for_approver() {
@@ -212,8 +212,8 @@ pub(crate) fn not_yours_to_decide(a: &Approval) -> ApiError {
     )
 }
 
-/// `GET /me/agent-sessions`: the caller's agents' open sessions, newest first, paged, each as the
-/// old page's list has it (`AgentSession`).
+/// `GET /me/agent-sessions`: the caller's agents' open sessions, newest first, paged, each an
+/// `AgentSession` ([`crate::agents_api::session`]).
 pub(crate) async fn sessions(
     state: &AppState,
     principal: &Principal,
@@ -232,7 +232,7 @@ pub(crate) async fn sessions(
 }
 
 /// The caller's agents' open sessions on every node, newest first, each keyed for a list's
-/// cursor and as the old page's list has it (`AgentSession`); and how many rows that read.
+/// cursor, an `AgentSession` ([`crate::agents_api::session`]); and how many rows that read.
 /// One read of their rows, the cards of their agents' sessions
 /// (`agent_cards`, by the person), whatever the number of other sessions; only when there are
 /// some, their agents, for their names: their apps' grants and connector tokens, and their runs

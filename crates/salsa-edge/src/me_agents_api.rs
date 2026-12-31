@@ -2,9 +2,8 @@
 //! (`app_list`, `app_revoke`), their connector tokens (`connector_token_list`,
 //! `connector_token_create`, `connector_token_revoke`) and their own agents' kill switch
 //! (`agent_kill`, `agent_lift`), under `/api/v1/me/`, with the `session` scheme alone: what acts
-//! for a person is the person's to manage, not an agent's: the old page's routes that did the same
-//! are gone. One of them takes DPoP as well:
-//! `agent_session_lease`, by which an embedder's backend pauses and hands back its runs' sessions.
+//! for a person is the person's to manage, not an agent's. `agent_session_lease` takes DPoP as
+//! well: by it an embedder's backend pauses and hands back its runs' sessions.
 //!
 //! - **The order:** the API's steps run in `app_api`; then here the path and the query, the body,
 //!   the caller's kind (`--dev`'s browser has no apps or tokens: 403), and the state, each
@@ -45,8 +44,8 @@ use crate::auth::Authed;
 /// The most bytes of `connector_token_create`'s body.
 pub const MAX_BODY: usize = 4096;
 
-/// One of the seven, or the consent page's two, found by its method and the path after
-/// `/api/v1/me/`. An id is its path segment, as sent (percent-encoded).
+/// An operation under `/api/v1/me/`, found by its method and the path after it. An id is its
+/// path segment, as sent (percent-encoded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MeOp {
     AppList,
