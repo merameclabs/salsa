@@ -1121,18 +1121,22 @@ dev-login: (_dev-settings "dev-login") web-build client-windows
     # The public URL: the server's, or `just dev-cluster --login`'s front's.
     public=https://localhost:{{ port_login }}
     if [[ -n ${SALSA_DEV_NODES:-} ]]; then public=https://localhost:$SALSA_DEV_FRONT; fi
-    target/debug/salsa-dev testenv idp --json --port {{ port_idp }}       --redirect-uri "$public/auth/oidc/callback" >"$tmp/idp.json" &
+    target/debug/salsa-dev testenv idp --json --port {{ port_idp }} \
+      --redirect-uri "$public/auth/oidc/callback" >"$tmp/idp.json" &
     pids+=($!)
     wait_json idp "$tmp/idp.json" "${pids[-1]}"
     for t in "dev-ssh ops" "lab-ssh lab" "prod-ssh ops prod"; do
       read -r name role tag <<<"$t"
-      target/debug/salsa target add "$name" --replace --state-dir "$state" --role "$role" ${tag:+--tag "$tag"}         --host 127.0.0.1 --port "$(jq -r .port "$tmp/sshd.json")" --user "$(jq -r .user "$tmp/sshd.json")"         --host-key "$(jq -r .host_key_sha256 "$tmp/sshd.json")" >/dev/null
+      target/debug/salsa target add "$name" --replace --state-dir "$state" --role "$role" ${tag:+--tag "$tag"} \
+        --host 127.0.0.1 --port "$(jq -r .port "$tmp/sshd.json")" --user "$(jq -r .user "$tmp/sshd.json")" \
+        --host-key "$(jq -r .host_key_sha256 "$tmp/sshd.json")" >/dev/null
     done
     target/debug/salsa user grant alice@example.test ops --state-dir "$state" >/dev/null
     target/debug/salsa user grant bob@example.test lab --state-dir "$state" >/dev/null
     target/debug/salsa user grant carol@example.test audit --state-dir "$state" >/dev/null
     target/debug/salsa user grant frank@example.test admin --state-dir "$state" >/dev/null
-    jq -r '"[recording]\nauditor_role = \"audit\"\n\n[admin]\nroles = [\"admin\"]\nstep_up = false\n\n[oidc]\nissuer = \(.issuer | tojson)\nclient_id = \(.client_id | tojson)\nclient_secret_file = \(.client_secret_file | tojson)\nca_file = \(.ca_file | tojson)\n\n[dialer]\nallow_loopback = true"'       "$tmp/idp.json" >"$tmp/salsa.toml"
+    jq -r '"[recording]\nauditor_role = \"audit\"\n\n[admin]\nroles = [\"admin\"]\nstep_up = false\n\n[oidc]\nissuer = \(.issuer | tojson)\nclient_id = \(.client_id | tojson)\nclient_secret_file = \(.client_secret_file | tojson)\nca_file = \(.ca_file | tojson)\n\n[dialer]\nallow_loopback = true"' \
+      "$tmp/idp.json" >"$tmp/salsa.toml"
     jq -rn --arg p "$witness" '"\n[[witness]]\nname = \"local-file\"\nkind = \"file\"\npath = \($p | tojson)"' >>"$tmp/salsa.toml"
     if [[ -n $store_toml ]]; then printf '\n%s\n' "$store_toml" >>"$tmp/salsa.toml"; fi
     echo "witness: $witness (target/debug/salsa anchor verify --state-dir $state --witness $witness)"
@@ -1186,7 +1190,9 @@ dev-login: (_dev-settings "dev-login") web-build client-windows
         ${SALSA_DEV_WEBTRANSPORT:+--webtransport "$SALSA_DEV_WEBTRANSPORT"} "${serve_args[@]}"
       exit
     fi
-    target/debug/salsa serve --listen 127.0.0.1:{{ port_login }} --public-url https://localhost:{{ port_login }}       --state-dir "$state" --web-root web/dist --config "$tmp/salsa.toml" "${serve_args[@]}" |       (trap '' INT; exec jq --unbuffered -r '"Open https://localhost:{{ port_login }} (SWP at wss://localhost:{{ port_login }}/swp)"')
+    target/debug/salsa serve --listen 127.0.0.1:{{ port_login }} --public-url https://localhost:{{ port_login }} \
+      --state-dir "$state" --web-root web/dist --config "$tmp/salsa.toml" "${serve_args[@]}" | \
+      (trap '' INT; exec jq --unbuffered -r '"Open https://localhost:{{ port_login }} (SWP at wss://localhost:{{ port_login }}/swp)"')
 
 # Login mode beyond loopback: `salsa serve` on 0.0.0.0:8445 as https://salsa.test:8445,
 # with its own certificate for salsa.test from a test CA ([tls]), a throwaway sshd and a test IdP
