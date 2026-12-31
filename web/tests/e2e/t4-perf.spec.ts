@@ -14,7 +14,7 @@ import { type KerberosDesktop, env, kerberosDesktopFor, summary } from './deskto
 //   KDC proxy, from the click to the first present (`timedOpen`).
 // 22 opens of each, one after another, each closed; the first two of each are left out. With
 // SALSA_T4_PERF_OUT set it writes {"ssh_first_paint_ms": {"n", "p50", "p95"},
-// "krb_first_present_ms": {…}, "samples": N} there (checks/t4-perf.sh); without it, it checks only
+// "krb_first_present_ms": {…}, "samples": N} there (checks/51-m1-hardening-fuzzing-kill-9/t4-perf.sh); without it, it checks only
 // that each open painted.
 
 const OPENS = 22;

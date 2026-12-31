@@ -1,6 +1,5 @@
 // <salsa-terminal>, <salsa-desktop> and <salsa-player> in Preact's JSX,
-// and the list elements the app draws with
-// and the agent panel: their properties, and their events as `onsalsa-…`.
+// the list elements and the agent panel: their properties, and their events as `onsalsa-…`.
 
 import type {
   ClipboardDetail,

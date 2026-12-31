@@ -107,8 +107,8 @@ pub(crate) enum Form {
 }
 
 /// Checks a registration's fields (a registration's, or `ephemeral`'s): every
-/// refusal is `invalid_request`. `max_ttl_s` is `[sandboxes] max_ttl_s`. `name` is the default
-/// name when the body has none (`ephemeral`'s).
+/// refusal is `invalid_request`. `max_ttl_s` is `[sandboxes] max_ttl_s`. `default_name` makes
+/// the name when the body has none (`ephemeral`'s).
 pub(crate) fn parse(
     mut body: Map<String, Value>,
     form: Form,
@@ -284,8 +284,8 @@ pub(crate) fn parse(
 }
 
 /// Who may register: `dev`, service principals, and hosted MCP clients whose grant
-/// names no targets. A connector token, or a hosted client whose grant names targets, is
-/// `forbidden`.
+/// names no targets. A hosted client whose grant names targets, a connector token, a person and
+/// a run are `forbidden`.
 pub(crate) fn may_register(principal: &Principal) -> Result<(), ApiError> {
     let limited = match principal {
         Principal::Dev | Principal::Service(_) => false,

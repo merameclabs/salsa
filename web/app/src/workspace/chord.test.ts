@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { PreferencesSchema } from '@salsa/api';
 
-import { DEFAULT_CHORD, chordLabel, chordOf, isChord } from './chord.ts';
+import { chordLabel, chordOf, isChord } from './chord.ts';
 
 const key = (code: string, mods: string) => ({
   code,
@@ -16,8 +16,7 @@ const key = (code: string, mods: string) => ({
 });
 
 test('a key event makes a chord only by the grammar the server checks', () => {
-  assert.equal(DEFAULT_CHORD, 'Ctrl+Alt+Shift+Enter');
-  assert.equal(PreferencesSchema.properties.escape_chord.default, DEFAULT_CHORD);
+  assert.equal(PreferencesSchema.properties.escape_chord.default, 'Ctrl+Alt+Shift+Enter');
   // Two or more modifiers, in order, then one key by code.
   assert.equal(chordOf(key('Enter', 'cas')), 'Ctrl+Alt+Shift+Enter');
   assert.equal(chordOf(key('KeyK', 'cas')), 'Ctrl+Alt+Shift+KeyK');

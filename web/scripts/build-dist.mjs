@@ -5,9 +5,9 @@
 //
 // They are built into web/.dist-PID/ (git-ignored, at web/dist's depth), which web/dist is then
 // synced from (sync-dir.mjs): only a file whose bytes changed is written, what the build no longer
-// makes is removed (the old page's index.html and assets/ too), and web/dist
-// itself is never removed. So a build of unchanged code leaves web/dist as it was, mtimes too,
-// and the cargo builds that embed it (salsa-web's build.rs) compile nothing.
+// makes is removed, and web/dist itself is never removed. So a build of unchanged code leaves
+// web/dist as it was, mtimes too, and the cargo builds that embed it (salsa-web's build.rs) compile
+// nothing.
 
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';

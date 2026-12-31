@@ -36,7 +36,7 @@ import { runOfSession, targetOfSession } from '../workspace/agent-model.ts';
 /** How long a read with the version waits for a change: `waiting_get`'s most. */
 export const WAITING_WAIT_MS = 25_000;
 
-/** How long after a failed read the next one goes: the old poll's 2 s. */
+/** How long after a failed read the next one goes. */
 export const WAITING_RETRY_MS = 2000;
 
 /** The pending confirmations, newest first, and how many of the agents' requests for a person are

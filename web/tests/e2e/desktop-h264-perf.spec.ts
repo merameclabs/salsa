@@ -13,7 +13,7 @@ import { type Desktop, TICKS_PER_SECOND, type Vnc, cpuTicks, env, framePid, rdpD
 // CPU (the display worker decodes and uploads there; SwiftShader's GPU process apart), the views'
 // decode times and the presents a second from the page's stats, salsa frame's CPU (its OpenH264),
 // and the AVC420 bytes the host sent. Then the same video on a 1920 × 1080 Progressive desktop, for
-// its bytes. With SALSA_H264_PERF_OUT set it writes the JSON object checks/h264-perf.sh reads; without
+// its bytes. With SALSA_H264_PERF_OUT set it writes the JSON object checks/36-h-264-passthrough-and-the/h264-perf.sh reads; without
 // it, a short version (3 s of video, no Progressive) checks that it runs.
 
 const out = process.env['SALSA_H264_PERF_OUT'];

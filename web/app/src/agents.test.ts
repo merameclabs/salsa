@@ -1,10 +1,10 @@
-// A service principal's files (Agents' access): the server's URL, the agent file, the PEM and the key.
+// A service principal's files: the server's URL, the agent file, the PEM and the key.
 
 import assert from 'node:assert/strict';
 import { createPublicKey, createPrivateKey, sign, verify } from 'node:crypto';
 import { test } from 'node:test';
 
-import { agentFile, fileNames, makeKey, pem, publicJwk, roleInvalid, rolesOf, serverUrl } from './agents.ts';
+import { agentFile, fileNames, makeKey, pem, publicJwk, roleInvalid, serverUrl } from './agents.ts';
 
 test("the agent file's URL always has a port, as salsa needs", () => {
   assert.equal(serverUrl({ protocol: 'https:', hostname: 'localhost', port: '8446' }), 'https://localhost:8446');
@@ -53,11 +53,6 @@ test("a key the browser makes: its public JWK alone is sent, and the PEM is that
   const signature = sign('sha256', Buffer.from('salsa'), key);
   assert.ok(verify('sha256', Buffer.from('salsa'), createPublicKey({ key: { ...made.jwk }, format: 'jwk' }), signature));
   assert.throws(() => publicJwk({ kty: 'RSA', n: 'x', e: 'AQAB' }), /P-256/);
-});
-
-test('roles are split on spaces and commas, each once', () => {
-  assert.deepEqual(rolesOf(' ops, lab  ops,,prod '), ['ops', 'lab', 'prod']);
-  assert.deepEqual(rolesOf(''), []);
 });
 
 test("one role's field error is told in words, the list's isn't", () => {

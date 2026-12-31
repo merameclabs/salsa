@@ -2148,7 +2148,8 @@ impl Engine {
             return Ok(empty(0, screen_size.map(JobScreen::blank)));
         }
         if let Some(size) = screen_size {
-            let (screen, n) = self.screen(id, job, size, seen.size, withheld).await?;
+            let (mut screen, n) = self.screen(id, job, size, seen.size, withheld).await?;
+            mask_screen(&self.masker.borrow(), &mut screen);
             return Ok(JobResult {
                 withheld: within(withheld, (0, n)),
                 ..empty(n, Some(screen))
@@ -2321,6 +2322,25 @@ fn kept(ranges: &[(u64, u64)], (from, to): (u64, u64)) -> Vec<(u64, u64)> {
         parts.push((at, to));
     }
     parts
+}
+
+/// Masks the secrets a screen shows: each byte of one is `*`, as in a window ([`Masker::mask`]).
+/// The rows are searched as one text, top to bottom, so a secret the terminal wrapped onto the
+/// next row is found too. One the job drew in pieces, or apart, isn't: only its output's bytes
+/// say that it was one, and a window of them masks it.
+fn mask_screen(masker: &Masker, screen: &mut JobScreen) {
+    if masker.is_empty() {
+        return;
+    }
+    let mut text = screen.lines.concat().into_bytes();
+    masker.mask(&mut text);
+    let mut rest = &text[..];
+    for line in &mut screen.lines {
+        let (row, after) = rest.split_at(line.len());
+        // A `*` is one byte: a character masked in part leaves bytes that are no character.
+        *line = String::from_utf8_lossy(row).into_owned();
+        rest = after;
+    }
 }
 
 /// Makes each byte of `bytes`, which start at offset `from`, that one of `ranges` holds a `*`.
@@ -3252,6 +3272,90 @@ mod tests {
                 .write(WriteJob {
                     signal: Some(salsa_ipc::JobSignal::Kill),
                     ..read(JobView::Stream, vec![], "")
+                })
+                .await;
+        });
+    }
+
+    /// A secret a tty job prints is `*` on its screen as in its window, where it lies on one
+    /// row and where the terminal wrapped it onto the next.
+    #[test]
+    fn a_tty_job_s_screen_masks_secrets() {
+        let sshd = salsa_devkit::testenv::Sshd::start_with(&salsa_devkit::testenv::SshdOptions {
+            no_host_cert: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        let (engine, _from) = local.block_on(&runtime, engine_on_sshd(&sshd, state.path(), 4));
+        Rc::make_mut(&mut engine.masker.borrow_mut())
+            .add(salsa_ipc::Secret::new(b"tok-s3cr3t-value".to_vec()));
+        local.block_on(&runtime, async {
+            let id = salsa_ipc::new_job_id();
+            let a = engine.admit(
+                id.clone(),
+                RunJob {
+                    // The second one starts 8 columns before the right edge.
+                    cmd: "echo key tok-s3cr3t-value; printf '%32s' x; echo tok-s3cr3t-value; \
+                          echo done; sleep 3614"
+                        .into(),
+                    workdir: None,
+                    env: Vec::new(),
+                    login: false,
+                    shell: None,
+                    stdin: true,
+                    yield_ms: 0,
+                    timeout_ms: None,
+                    max_output_tokens: 1000,
+                    tty: Some(salsa_ipc::TtySize { cols: 40, rows: 5 }),
+                    view: JobView::Stream,
+                    sudo: None,
+                },
+            );
+            assert!(!a.queued);
+            a.job.started().await.unwrap();
+            let read = |view| WriteJob {
+                job: id.clone(),
+                chars: String::new(),
+                eof: false,
+                signal: None,
+                offset: 0,
+                yield_ms: 0,
+                max_output_tokens: 1000,
+                view,
+                withheld: Vec::new(),
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let r = engine.write(read(JobView::Stream)).await.unwrap();
+                let text = format!("{}{}", r.head, r.tail);
+                if text.contains("done") {
+                    assert!(!text.contains("s3cr3t"), "{text:?}");
+                    break;
+                }
+                assert!(Instant::now() < deadline, "never done: {r:?}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let r = engine.write(read(JobView::Screen)).await.unwrap();
+            let lines = r.screen.unwrap().lines;
+            assert_eq!(
+                lines[..4],
+                [
+                    "key ****************".to_owned(),
+                    format!("{:>32}********", "x"),
+                    "********".to_owned(),
+                    "done".to_owned(),
+                ],
+            );
+            let _ = engine
+                .write(WriteJob {
+                    signal: Some(salsa_ipc::JobSignal::Kill),
+                    ..read(JobView::Stream)
                 })
                 .await;
         });

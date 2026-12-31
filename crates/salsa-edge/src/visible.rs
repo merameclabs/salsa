@@ -69,7 +69,7 @@ pub(crate) fn visible(text: &str) -> String {
 mod tests {
     use super::visible;
 
-    /// The same cases as `web/packages/elements/src/shown.test.ts`.
+    /// The same cases as `web/packages/client/src/shown.test.ts`.
     #[test]
     fn what_hides_is_written_out() {
         for (text, shown) in [

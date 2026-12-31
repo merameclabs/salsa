@@ -13,7 +13,7 @@ import { blackholeUrl } from './helpers.ts';
 // click on its link on home to `app-session-status` reading Open, each open a new session element,
 // closed with its Close; the page's query forces the transport). With SALSA_TRANSPORT_PERF_OUT set, it
 // writes {"race": {"n", "webtransport"}, "open_ms": {"wss", "webtransport"}, "fallback_open_ms",
-// "fallback_added_ms"} there (checks/browser-perf.sh); without it, it only checks that it ran.
+// "fallback_added_ms"} there (checks/28-webtransport/browser-perf.sh); without it, it only checks that it ran.
 //
 // The app remembers an edge whose WebTransport lost the race, and offers its sessions none for an
 // hour (transport-memory.ts). So the fallback's opens each

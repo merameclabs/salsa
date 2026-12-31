@@ -31,7 +31,7 @@
 //!   viewer from its `Epoch`, and a passthrough primary, whose replay buffer went with the edge, on
 //!   V until it may return at an `Epoch`.
 //! - **What isn't kept:** a lean desktop, an agent's, and one whose host makes no `Epoch` end
-//!   with their edge, as before; their audit entries are closed at the next edge's start
+//!   with their edge; their audit entries are closed at the next edge's start
 //!   (`unclean_shutdown`). An agent's ssh session is kept by its own task (`agent::kept`).
 
 use std::collections::HashMap;

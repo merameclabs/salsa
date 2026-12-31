@@ -5,7 +5,7 @@
 // optional, with HTML or the image present.
 
 import { DecodeError } from './errors.ts';
-import { MessageWriter, bytes, collect, readMessage, required, string, utf8Length } from './message.ts';
+import { MessageWriter, bytes, collect, readMessage, required, string } from './message.ts';
 
 export const ClipboardMsgType = { Text: 1, Rich: 2 } as const;
 
@@ -33,15 +33,6 @@ export interface ClipboardRich {
 }
 
 export type ClipboardMessage = ClipboardText | ClipboardRich;
-
-/** What a log line may say of a clipboard message: its sizes, never its content. */
-export function describeClipboard(m: ClipboardMessage): string {
-  if (m.type === 'Text') return `Text { bytes: ${utf8Length(m.text)} }`;
-  const size = (n: number | undefined) => (n === undefined ? 'None' : `Some(${n})`);
-  return `Rich { text: ${size(m.text === undefined ? undefined : utf8Length(m.text))}, html: ${size(
-    m.html === undefined ? undefined : utf8Length(m.html),
-  )}, png: ${size(m.png?.length)} }`;
-}
 
 export function encodeClipboard(m: ClipboardMessage): Uint8Array {
   const w = new MessageWriter(ClipboardMsgType[m.type]);

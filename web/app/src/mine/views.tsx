@@ -28,8 +28,8 @@ import { StatusPill } from '../ds/pill.tsx';
 import { plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { splitOnce } from '../names.ts';
 import { TargetsPicker } from '../runs/target-picker.tsx';
-import { namesOf } from '../skills/model.ts';
 import { Loading, Unread } from '../views/states.tsx';
 import { when } from '../when.ts';
 import { TOOLS, TTLS, draftErrors, loadText, stateText, toolsOf } from './model.ts';
@@ -151,7 +151,7 @@ export function MineView() {
               is no app, and folded once one is connected. */}
           <details class="providers-more" open={ready.apps.length === 0}>
             <summary data-testid="app-mine-connect-show">{t('mine.connect')}</summary>
-            <div class="providers-more-fields">
+            <div>
               <p class="view-text">{t('mine.connect.command')}</p>
               <p class="agents-command" data-testid="app-mine-connect">
                 {t('mine.connect.run', { url: `${window.location.origin}/mcp` })}
@@ -171,7 +171,7 @@ export function MineView() {
               </h2>
               <p>{t('mine.tokens.text')}</p>
             </div>
-            <div class="ds-page-header-action">
+            <div>
               <Button variant="primary" icon={plus} testId="app-mine-token-new" onClick={() => setMaking(true)}>
                 {t('mine.tokens.new')}
               </Button>
@@ -263,7 +263,7 @@ function NewTokenDialog({ open, onClose, onMade }: {
   }, [open]);
 
   const { name, ttl } = form.values;
-  const draft = { name, tools: namesOf(form.values.tools), targets: namesOf(form.values.targets), ttl };
+  const draft = { name, tools: splitOnce(form.values.tools), targets: splitOnce(form.values.targets), ttl };
   const create = () => {
     if (!form.check({ ...draftErrors(draft), ...(targetsTyped === '' ? {} : { targets: t('picker.unadded', { typed: targetsTyped }) }) })) return;
     form.setBusy(true);

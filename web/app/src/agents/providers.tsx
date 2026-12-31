@@ -1,4 +1,4 @@
-// LLM providers (Agents in the app): the providers an admin set up so that Salsa starts agents itself
+// Model providers (under Agents): the providers an admin set up so that Salsa starts agents itself
 // (`admin_provider_list`), each with its model, base URL, roles, a run's token budget and whether its
 // key is set; Set up a provider (a dialog: its name, model, base URL, roles, budget and key,
 // `admin_provider_put` with `If-None-Match: *`); Change (the same dialog, by the tag the list read:
@@ -13,7 +13,7 @@
 // laptop's width; a provider with no role says "No one yet" in a pill under Who can use it, and a
 // line under the table says what to do (but not in `--dev`, whose one user may use every provider:
 // "You (dev mode)"); its key's state is a pill. A row's Change is its button, and its menu has
-// Change, Test and Remove, as Connections' rows have Duplicate and their menu; where the table is narrow
+// Change, Test and Remove; where the table is narrow
 // (a tablet's width), the button goes (`ds-table-spare`), and the menu is the row's. Under the
 // table, Speech to text (speech.tsx): the provider that transcribes what people say aloud.
 
@@ -22,7 +22,6 @@ import { useContext, useEffect, useLayoutEffect, useState } from 'preact/hooks';
 
 import { useAsked } from '../admin/ask.ts';
 import { FormDialog, useForm } from '../admin/form.tsx';
-import { rolesOf } from '../agents.ts';
 import { api, isCode, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
@@ -31,6 +30,7 @@ import { bot, plus } from '../ds/icons.ts';
 import { StatusPill } from '../ds/pill.tsx';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { NAME, splitOnce } from '../names.ts';
 import { href } from '../routes.ts';
 import { Unread } from '../views/states.tsx';
 import { User } from '../views/user.ts';
@@ -49,7 +49,6 @@ const KINDS: readonly { readonly kind: Kind; readonly name: string; readonly url
   { kind: 'gemini', name: 'gemini', url: 'https://generativelanguage.googleapis.com', model: 'gemini-3.8-flash' },
 ];
 const kindLabel = (kind: Kind) => t(`providers.kind.${kind}`);
-const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** The longest model's name kept on one line: `claude-opus-5-5`, `gpt-6.2-sol`, `gemini-3.8-flash`
  *  and their kind. */
 const WHOLE_MODEL = 24;
@@ -250,7 +249,7 @@ const MAX_MODEL = 128;
 /** More options' fields: what a new provider starts with as its API's, and what few change. */
 const FOLDED = ['name', 'model', 'url', 'roles', 'budget', 'ca'] as const;
 
-/** Add a provider, its key's field focused, or change one, its model's. A new provider shows its
+/** Set up a provider, its key's field focused, or change one, its model's. A new provider shows its
  *  API and key; a change, its model too. The rest is under More options, which opens by itself
  *  when one of its fields is refused. */
 function EditDialog({ editing, onClose, onSaved, onFailed }: {
@@ -287,7 +286,6 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
   useLayoutEffect(() => {
     if (FOLDED.some((name) => (current === null || name !== 'model') && form.at(name) !== undefined)) setMore(true);
   }, [form.seq]);
-  const open = more;
 
   const changeKind = (kind: string) => {
     const was = KINDS.find((k) => k.kind === values.kind);
@@ -323,7 +321,7 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
       kind: values.kind as Kind,
       model,
       base_url: url,
-      roles: rolesOf(values.roles),
+      roles: splitOnce(values.roles),
       run_tokens: tokens,
       ca_certificates: pem,
       ...(key === '' ? {} : { key }),
@@ -359,7 +357,7 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
       send="save"
     >
       {form.select('kind', t('providers.kind'), KINDS.map((k) => ({ value: k.kind, label: kindLabel(k.kind) })), {
-        description: current === null && !open ? t('providers.new.kind.model', { model: values.model }) : t('providers.new.kind.help'),
+        description: current === null && !more ? t('providers.new.kind.model', { model: values.model }) : t('providers.new.kind.help'),
         onChange: changeKind,
       })}
       {form.field('key', t('providers.key'), {
@@ -369,7 +367,7 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
         first: current === null,
       })}
       {current !== null && form.field('model', t('providers.model'), { description: t('providers.new.model.help'), required: true, first: true })}
-      <details class="providers-more" data-testid="app-providers-edit-more" open={open} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
+      <details class="providers-more" data-testid="app-providers-edit-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
         <summary data-testid="app-providers-edit-more-summary">{t('providers.new.more')}</summary>
         <div class="ds-form">
           {current === null && form.field('name', t('providers.name'), { description: t('providers.new.name.help'), required: true })}

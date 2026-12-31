@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { defineConfig, type Plugin } from 'vite';
 
 // The MCP Apps live view: one HTML document, its script inlined in one
@@ -38,8 +40,12 @@ function escape(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** The version the view tells its host (`appInfo.version`): the client's, which it is built from. */
+const version = (JSON.parse(readFileSync(new URL('./packages/client/package.json', import.meta.url), 'utf8')) as { version: string }).version;
+
 export default defineConfig({
   base: './',
+  define: { __SALSA_VERSION__: JSON.stringify(version) },
   plugins: [inline()],
   build: {
     outDir: 'dist/mcp-app',

@@ -7,7 +7,7 @@ exec bash "$REPO_ROOT/checks/00-walking-skeleton/require-web-tests.sh" \
   "layouts.test.ts: each layout's base layer identifies it, and no other" \
   "layouts.test.ts: a map that differs in one compared key, lacks one, or is empty identifies no layout" \
   "layouts.test.ts: the layout ids are the wire's" \
-  "keyboard.test.ts: the mode follows the query, then the setting, then the detected layout" \
+  "keyboard.test.ts: the mode follows the setting, then the detected layout" \
   "keyboard.test.ts: the first key or pointer event after focus sends the lock states before it" \
   "keyboard.test.ts: a lock key's own events don't send the lock states" \
   "keyfilter.test.ts: on Windows, Control then AltRight within 50 ms is AltGr, and the Control is never sent" \

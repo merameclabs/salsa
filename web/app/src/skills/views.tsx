@@ -10,7 +10,7 @@
 // listed, and Undo puts the words back; nothing is saved until they save. A skill changed before
 // has its earlier versions there (`skill_versions`): one chosen fills in the fields, what changes is
 // listed the same way, and saving it is a new version. A skill the person may not change (shared with
-// a role of theirs) has neither. A run starts from one in Runs' Start a run. A skill taught by
+// a role of theirs) has neither. A run starts from one in Runs' New task. A skill taught by
 // demonstration (a desktop's Teach a skill) comes here as the
 // model's draft (handoff.ts), and opens New skill with it, to read, edit and save.
 //
@@ -38,6 +38,7 @@ import { Field, TextArea } from '../ds/field.tsx';
 import { graduationCap, play, plus } from '../ds/icons.ts';
 import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
+import { NAME, splitOnce } from '../names.ts';
 import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
@@ -45,7 +46,7 @@ import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { sentence } from '../workspace/agent-model.ts';
 import { type Drafted, type Improving, type KeptEdit, handStart, heldEdit, keepEdit, takeDraft, takeImproving } from './handoff.ts';
-import { INPUT, LIMITS, NAME, aboutOf, firstOf, lineChanges, longOf, namesOf, wrongNames } from './model.ts';
+import { INPUT, LIMITS, aboutOf, firstOf, lineChanges, longOf, wrongNames } from './model.ts';
 import { useWriter } from './provider.tsx';
 
 /** What the dialog edits: a new skill (a draft's, or empty), or one to change. */
@@ -300,7 +301,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
   const current = editing?.skill ?? null;
   const [texts, setTexts] = useState(() => textsOf(null));
   const [name, description, instructions] = [texts.name.trim(), texts.description.trim(), texts.instructions.trim()];
-  const [inputs, targets, roles] = [namesOf(texts.inputs), namesOf(texts.targets), namesOf(texts.roles)];
+  const [inputs, targets, roles] = [splitOnce(texts.inputs), splitOnce(texts.targets), splitOnce(texts.roles)];
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   // More options (the targets, and for an admin the roles): open when the skill or the draft has
@@ -341,7 +342,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
     setWords('');
     setQuestions(draft?.questions ?? []);
     setAnswers([]);
-    setSaid(after !== null && after.version < current!.version ? t('skills.improve.newer', { had: after.version, version: current!.version }) : '');
+    setSaid(after !== null && current !== null && after.version < current.version ? t('skills.improve.newer', { had: after.version, version: current.version }) : '');
     setBefore(null);
     setEarlier([]);
     setChosen('');
@@ -608,7 +609,8 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
             </div>
           </div>
         )}
-        {earlier.length > 0 && (
+        {/* As the dialog closes, the versions read for the skill it had are still held: none without it. */}
+        {current !== null && earlier.length > 0 && (
           <Select
             id="app-skills-edit-earlier"
             label={t('skills.earlier')}
@@ -616,7 +618,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
             disabled={busy}
             onChange={bring}
             choices={[
-              { value: '', label: t('skills.earlier.now', { version: current!.version }) },
+              { value: '', label: t('skills.earlier.now', { version: current.version }) },
               ...earlier.map((v) => ({ value: String(v.version), label: t('skills.version', { version: v.version, when: when(v.written_at) }) })),
             ]}
           />
@@ -663,7 +665,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
         />
         <details class="providers-more" data-testid="app-skills-edit-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
           <summary data-testid="app-skills-edit-more-summary">{t('admin.section.more')}</summary>
-          <div class="providers-more-fields">
+          <div>
             <Field
               {...field('targets')}
               label={t('skills.targets.label')}

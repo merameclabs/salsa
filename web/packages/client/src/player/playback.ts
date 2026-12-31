@@ -1,6 +1,6 @@
 // The desktop player's logic as pure functions: the seek plan, the display
 // records a seek feeds and holds, the records playback hands on, the pointer at a time, and the
-// `unsupported` check. desktop-player.ts drives them.
+// `unsupported` check. records-engine.ts drives them.
 //
 // The rule everywhere is `t_us` ≤ T × 1000: a recording's picture at T is the one its
 // display stream shows after its newest `FrameEnd` at or before then. The `display` records from a

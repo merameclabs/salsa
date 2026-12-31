@@ -49,7 +49,7 @@ import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { setFlash } from './common.ts';
 import { useForm } from './form.tsx';
-import { splitList } from './schema-form.ts';
+import { splitList } from '../names.ts';
 import { nameOf } from './users.tsx';
 
 type Loaded =
@@ -325,7 +325,7 @@ function Opens({ user, known }: { readonly user: AdminUser; readonly known: Read
               <div key={name} data-testid={`app-admin-user-opens-${name}`}>
                 <dt>{t('users.user.opens.role', { role: name })}</dt>
                 <dd>
-                  {role != null && role.kind !== null && <span class="user-opens-kind">{t(`roles.kind.${role.kind}`)}</span>}
+                  {role != null && role.kind !== null && <span>{t(`roles.kind.${role.kind}`)}</span>}
                   {role != null && role.targets.length > 0 && (
                     <ul class="roles-targets">
                       {role.targets.map((target) => (

@@ -1,13 +1,13 @@
 //! The hub's side of a display process restart (`design/display-and-media.md` §3, "Overload and
 //! failure"): a `full` desktop's `salsa frame` or `salsa encode` that dies or breaks (or the GPU
-//! broker that encodes it) no longer ends its session. Both display processes start again, and
+//! broker that encodes it) doesn't end its session. Both display processes start again, and
 //! `salsa frame` runs from the next `Epoch`.
 //!
 //! - **Who restarts:** a person's or an agent's `full` desktop, once opened, whose host makes an
 //!   `Epoch` when asked: a VNC desktop (its `Epoch` is a full update request's refresh), or an rdp
 //!   one whose target makes one, in-channel or by an ARC reconnect (every Windows Server)
 //!   ([`crate::epochs::RdpEpochs::makes_epochs`], and no `NewEpoch` of the session refused). Any
-//!   other (an rdp host never asked for an `Epoch`) ends `Closed{display_failed}`, as before. A
+//!   other (an rdp host never asked for an `Epoch`) ends `Closed{display_failed}`. A
 //!   lean session's promotion fails instead (`promote_hub`).
 //! - **The restart:** the display's other process is killed at once (their picture socket is
 //!   broken), and once both are reaped the supervisor starts a new pair (the GPU broker's encoder
@@ -350,8 +350,7 @@ impl HubTask {
         self.restart_failed();
     }
 
-    /// The restart failed: the run loop ends the session `display_failed`, as a display failure
-    /// did before.
+    /// The restart failed: the run loop ends the session `display_failed`.
     fn restart_failed(&mut self) {
         self.restart.state = Restarting::No;
         self.restart.detached = false;

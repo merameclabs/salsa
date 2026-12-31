@@ -859,7 +859,7 @@ function windows(v: Vnc, name: string): string[] {
 
 /** The colour patches: two flat xterms, light grey and pure red, whose centres must match the
  * X screen within ±6 a channel in what the page shows. Opens them on the testenv's display, as
- * checks/lib.sh's patches_on does (their processes go into `patches`), and gives the testenv's own
+ * checks/36-h-264-passthrough-and-the/lib.sh's patches_on does (their processes go into `patches`), and gives the testenv's own
  * xterm the focus back (no window manager runs). */
 export async function patchesOn(v: Vnc, patches: ChildProcess[]): Promise<void> {
   for (const [title, bg, geometry] of PATCHES) {

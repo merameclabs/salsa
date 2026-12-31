@@ -1,5 +1,5 @@
 // What a run's model said, on a run's card: the Runs view's and
-// home's Needs you. A run whose agent answered in words and waits shows the answer's first lines,
+// home's Waiting for you. A run whose agent answered in words and waits shows the answer's first lines,
 // with the person's reply written under it (`ReplyBox`), so that they answer without leaving the
 // list, and **That’s all: mark done**, which ends it done, the answer its summary (`run_done`); an
 // ended run shows its summary's, after why it ended (a failed run's reason: whose it is to mend).

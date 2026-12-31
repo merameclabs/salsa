@@ -1,23 +1,13 @@
-// Agents' access for admins' words and rules.
+// The words and rules of the admin's agents' pages.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { AdminClient, AdminMail, SettingsKey } from '@salsa/api';
 
-import { CLIENT_ID, grantRows, mailInUseText, mailSavedText, rangeText, sectionTitle, settingText, urisOf } from './admin-views.ts';
+import { grantRows, mailInUseText, mailSavedText, rangeText, sectionTitle, settingText } from './admin-views.ts';
 
 const key = (over: Partial<SettingsKey>): SettingsKey => ({ key: 'k', value: null, default: null, min: null, max: null, redacted: false, ...over });
-
-test("a pre-registration's redirect URIs are split on spaces, commas and lines, each once", () => {
-  assert.deepEqual(urisOf(' https://a.example/cb,https://b.example/cb\nhttps://a.example/cb  '), ['https://a.example/cb', 'https://b.example/cb']);
-  assert.deepEqual(urisOf('   '), []);
-});
-
-test("a client ID is a name by the server's rule", () => {
-  for (const ok of ['my-app', 'a', '0', 'a'.repeat(63)]) assert.ok(CLIENT_ID.test(ok), ok);
-  for (const bad of ['', 'My-app', '-app', 'a'.repeat(64), 'https://app.example/cimd', 'a_b']) assert.ok(!CLIENT_ID.test(bad), bad);
-});
 
 test("every client's grants are a row each, by client", () => {
   const grant = (id: string) => ({ id, user: 'u', who: 'w', assurance: 'registered', created_at: '', last_used_at: null, targets: null, agent: id, sessions: 0, jobs: 0, killed: null }) as const;

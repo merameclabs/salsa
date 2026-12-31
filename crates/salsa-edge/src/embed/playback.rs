@@ -7,12 +7,12 @@
 //!   base64url characters for that one recording, for [`GRANT_TTL_S`], held by its SHA-256 in
 //!   the store's `held` (as launch codes are, sealed): any node of the instance reads it, and a
 //!   restart keeps it. The host asks again near its end.
-//! - **Its use:** `recording_records` and `recording_cast` take `Authorization: Playback GRANT`
-//!   for the grant's recording (any other is `forbidden`), as the grant's principal, whose rights,
-//!   kill and `[limits]` are checked again at each read; it reaches no other operation. A
-//!   grant that is unknown or expired, or whose principal `[embed]` no longer lists, is
-//!   `unauthenticated`.
-//! - **CORS**, on those two routes alone, for the origins `[embed] origins` lists, exactly: a
+//! - **Its use:** `recording_records`, `recording_checkpoint` and `recording_cast` take
+//!   `Authorization: Playback GRANT` for the grant's recording (any other is `forbidden`), as the
+//!   grant's principal, whose rights, kill and `[limits]` are checked again at each read; it
+//!   reaches no other operation. A grant that is unknown or expired, or whose principal `[embed]`
+//!   no longer lists, is `unauthenticated`.
+//! - **CORS**, on those three routes alone, for the origins `[embed] origins` lists, exactly: a
 //!   preflight (`OPTIONS`) from one is 204 and allows `GET` with `Authorization`; its request
 //!   answers with `Access-Control-Allow-Origin` naming it, errors too, so the page reads why. From
 //!   such an origin only a grant is taken (never a cookie or DPoP). Any other origin's preflight
@@ -93,7 +93,8 @@ impl<G: serde::Serialize + serde::de::DeserializeOwned> Grants<G> {
 }
 
 /// `POST /api/v1/embed/playback` `{recording}`: a grant to read it, `{grant, recording, url,
-/// expires_at}`, where `url` is the recording's under the API (its `/records` and `/cast`).
+/// expires_at}`, where `url` is the recording's under the API (its `/records`, `/checkpoint` and
+/// `/cast`).
 pub(crate) async fn mint(
     state: &AppState,
     p: &Principal,
@@ -200,7 +201,8 @@ pub(crate) async fn authenticate(
 }
 
 /// What a grant may send to `path` (under `/api/v1`): the methods and the request headers a
-/// preflight allows. A playback grant `GET`s a recording's records or cast with `Authorization`;
+/// preflight allows. A playback grant `GET`s a recording's records, checkpoint or cast with
+/// `Authorization`;
 /// a file grant (embed-terminal-files, [`super::files`]) downloads (`GET`) and uploads (`POST`,
 /// with its `Content-Type`) a live session's file. `None` for any other route.
 fn grant_route(path: &str) -> Option<(&'static str, &'static str)> {
@@ -248,7 +250,7 @@ fn listed_origin(state: &AppState, headers: &HeaderMap) -> Option<HeaderValue> {
 /// the routes a grant reaches: its answer, 204 for an origin `[embed]` lists (with what it may
 /// send), else 403 with no CORS header. `None` for any other path.
 pub(crate) fn preflight(state: &AppState, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
-    // A preflight names its origin and the method it asks for; any other `OPTIONS` is as before.
+    // A preflight names its origin and the method it asks for; any other `OPTIONS` isn't one.
     if !headers.contains_key(ORIGIN) || !headers.contains_key(ACCESS_CONTROL_REQUEST_METHOD) {
         return None;
     }

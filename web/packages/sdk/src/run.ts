@@ -7,7 +7,7 @@
 
 import type { Api, Run as RunInfo, RunEvent, RunRequest } from '@salsa/api';
 
-import { SalsaError } from './errors.ts';
+import { SalsaError, isObject } from './errors.ts';
 
 const ENDED: ReadonlySet<string> = new Set(['done', 'failed', 'stopped', 'budget', 'killed']);
 /** How long one read waits for a new event: the server's most. */
@@ -52,11 +52,18 @@ export interface ResultOptions extends FollowOptions {
   readonly onEvent?: (event: RunEvent) => void | Promise<void>;
 }
 
+/** Whether a 400 is a server's that doesn't know `start_key`. */
+function refusesKey(e: SalsaError): boolean {
+  const errors: unknown = e.data?.errors;
+  return Array.isArray(errors) && errors.some((f: unknown) => isObject(f) && f.name === '/start_key' && String(f.detail).includes("isn't a member"));
+}
+
 /** `run_create` of `body`, sent again when no answer came, the server failed on the way or it
  * couldn't then: always with one key, so that however many arrive, they start one run. */
 export async function start(api: Api, body: RunRequest, startKey: string | undefined): Promise<RunInfo> {
   const start_key = startKey ?? `salsa-sdk-${Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex')}`;
   const began = performance.now();
+  let unanswered: SalsaError | null = null;
   let pause = 1000;
   for (let tries = 1; ; tries++) {
     try {
@@ -64,7 +71,15 @@ export async function start(api: Api, body: RunRequest, startKey: string | undef
     } catch (e) {
       if (!(e instanceof SalsaError)) throw e;
       const status = e.status ?? 0;
+      if (status === 400 && refusesKey(e)) {
+        // A server from before keys, which started nothing now. Without a key nothing says whether
+        // an earlier try did, so only a first one is sent again.
+        if (unanswered !== null) throw unanswered;
+        if (startKey !== undefined) throw e;
+        return api.runCreate(body);
+      }
       if (!(e.code === 'unreachable' || status >= 500)) throw e;
+      if (status !== 503) unanswered = e;
       if (tries > 1 && performance.now() - began > START_FOR_MS) throw e;
       await sleep(Math.max(pause, (e.retryAfter ?? 0) * 1000), undefined);
       pause = Math.min(2 * pause, RETRY_MAX_MS);

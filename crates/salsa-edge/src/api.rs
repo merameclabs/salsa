@@ -10,13 +10,15 @@
 //! - **Routes:** `GET` and `POST /sessions`, `DELETE /sessions/{handle}`,
 //!   `POST /sessions/{handle}/jobs` (`shell_run`), `POST /sessions/{handle}/jobs/{job}`
 //!   (`shell_write`), `POST /sessions/{handle}/fs/read` and `…/fs/write`,
-//!   `…/observe` and `…/act`, `…/wait` (`wait_event`'s lease form) and
-//!   `…/request-human` (`request_human`), and `GET /openapi.json`, the
+//!   `…/observe` and `…/act`, `…/wait` (`wait_event`'s lease form),
+//!   `…/request-human` (`request_human`) and `…/annotate`; `POST /targets` and
+//!   `DELETE /targets/{name}` (agents' sandbox targets); `POST /embed/tickets`, `/embed/playback`
+//!   and `/embed/files` and `GET /embed/events` ([`crate::embed`]); and `GET /openapi.json`, the
 //!   API's OpenAPI document ([`OPENAPI`]).
 //! - **Errors:** every non-2xx response of these operations, and an unknown path's, is
 //!   `{"error":{"code","message","retryable"}}`. The operations under the conventions
-//!   (`me`, `target_list`, `target_get`, `launch_create` and `ticket_redeem`) are
-//!   [`crate::app_api`]'s, found first, and answer problem details.
+//!   (`me`, `target_list`, `launch_create`, the admin's, the recordings' and the rest:
+//!   [`crate::app_api::Op`]) are [`crate::app_api`]'s, found first, and answer problem details.
 //! - Each request is validated completely before anything happens. The adapter does the jobs and
 //!   the file requests.
 //! - **Logs** never hold a token or a proof, `env` values, `chars`, secrets, file content or edit

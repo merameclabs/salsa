@@ -15,14 +15,14 @@
 // The page says who invited the person, to which server (its address), and as whom,
 // with one action, Add a passkey and sign in; then home.
 //
-// The body of its page: the shell gives it its root and heading (the welcome card), and loads it as a
-// chunk of its own.
+// The body of its page: the shell gives it its root and heading (the welcome card), and loads it with
+// the person's views' chunk.
 
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 import { Button } from '../ds/button.tsx';
 import { keyRound } from '../ds/icons.ts';
-import { codeFromFragment } from '../first-run.ts';
+import { codeFromFragment, takeCode } from '../first-run.ts';
 import { t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
 import { BASE, href } from '../routes.ts';
@@ -38,27 +38,14 @@ type Read =
   | { readonly state: 'failed'; readonly message: string }
   | { readonly state: 'ready'; readonly invitation: StartedInvitation };
 
-/** Where the history entry keeps the code once it is out of the URL, so that a reload of the tab
- * still has it (and the URL, its title and the address bar don't). */
-const KEPT = 'salsaInviteCode';
-
-/** The fragment's code, else the one this history entry kept; taken out of the URL, and kept in the
- * entry's state. */
-function takeCode(): string | null {
-  const kept: unknown = (history.state as Record<string, unknown> | null)?.[KEPT];
-  const code = codeFromFragment(location.hash) ?? (typeof kept === 'string' ? kept : null);
-  if (location.hash !== '' || code !== null) {
-    const state = code === null ? history.state : { ...((history.state as object | null) ?? {}), [KEPT]: code };
-    history.replaceState(state, '', location.pathname + location.search);
-  }
-  return code;
-}
+/** The invitation's code, out of the URL: where its history entry keeps it is its own. */
+const takeInvite = () => takeCode('salsaInviteCode');
 
 export function InviteView() {
   const { user, reload, signedOut } = useContext(User);
   const who = user.state === 'ready' && user.me.kind !== 'dev' ? (user.me.email ?? user.me.name ?? user.me.id) : null;
   const [signingOut, setSigningOut] = useState(false);
-  const [code, setCode] = useState(takeCode);
+  const [code, setCode] = useState(takeInvite);
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -68,7 +55,7 @@ export function InviteView() {
   useEffect(() => {
     const taken = () => {
       if (codeFromFragment(location.hash) === null) return;
-      const again = takeCode();
+      const again = takeInvite();
       if (again === null) return;
       setCode(again);
       setError(null);

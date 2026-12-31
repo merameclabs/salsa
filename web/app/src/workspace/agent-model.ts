@@ -1,4 +1,4 @@
-// The agent panel's model (Agents in the app): which run a tab shows, and what a run's state says.
+// The agent panel's model: which run a tab shows, and what a run's state says.
 // No DOM: the panel (agent.tsx) and the Runs view use it, and agent-model.test.ts holds it. What a
 // run's events say (its steps, its lease, what a person watches) is @salsa/elements' `<salsa-agent>`'s
 // (its agent-model.ts), which the panel is.

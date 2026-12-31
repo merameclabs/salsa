@@ -13,6 +13,8 @@
 //   discriminator. Its label is the catalogue's `<prefix>.<path>`, the path its pointer's members
 //   joined by `.` with list indices left out.
 
+import { splitList } from '../names.ts';
+
 /** A JSON value, as the API carries it. */
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 
@@ -301,11 +303,6 @@ export function fromDocument(tree: Node, doc: Json): Values {
   };
   walk(tree, '', doc);
   return out;
-}
-
-/** A string list's text as its items: separated by white space or commas. */
-export function splitList(text: string): string[] {
-  return text.split(/[\s,]+/).filter((item) => item !== '');
 }
 
 /** The document the values make, every member present in the schema's order. An empty nullable

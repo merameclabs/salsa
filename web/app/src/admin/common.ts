@@ -1,6 +1,6 @@
 // What the admin's views share: the status line a save or a delete leaves
-// for the list, a target's address as the table shows it, a list's rows read again, an error's
-// fields, the port a kind's hosts listen on, and the fields a Proxmox console's terminal has none of.
+// for the list, a target's address as the table shows it, a list's rows read again,
+// the port a kind's hosts listen on, and the fields a Proxmox console's terminal has none of.
 
 import type { AdminTarget } from '@salsa/api';
 

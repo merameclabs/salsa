@@ -1694,7 +1694,7 @@ def agreement(doc, server):
         op_id = OPERATIONS[key][0]
         ptr, required = doc.request_schema(key)
         if ptr is None:
-            return  # reported by `validate`
+            continue  # reported by `validate`
         text = body if isinstance(body, Raw) else json.dumps(body)
         if text == "":
             valid = not required

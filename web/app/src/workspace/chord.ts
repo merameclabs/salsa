@@ -10,9 +10,6 @@ import { PreferencesSchema } from '@salsa/api';
 
 const GRAMMAR = new RegExp(PreferencesSchema.properties.escape_chord.pattern);
 
-/** The default chord: the schema's. */
-export const DEFAULT_CHORD: string = PreferencesSchema.properties.escape_chord.default;
-
 /** Whether `text` is a chord by the grammar. */
 export function isChord(text: string): boolean {
   return GRAMMAR.test(text);

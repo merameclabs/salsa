@@ -895,7 +895,8 @@ async fn replay(
     }
 }
 
-/// The header of [`cluster_anchors`]' answer: the anchor key's Ed25519 public key, base64url.
+/// The header of [`cluster_recording`]'s `anchors` answer: the anchor key's Ed25519 public key,
+/// base64url.
 pub const ANCHOR_KEY_HEADER: &str = "salsa-anchor-key";
 
 /// The largest body [`cluster_recording`] reads.

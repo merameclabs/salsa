@@ -11,7 +11,7 @@ built from, and how), and what times something is still main's alone.
 the change that leaves one of the app's budgets under 2% of room, which `53.bundle` passes. In
 gate 53 it has to stay before the first measure: a check after one is main's alone.
 
-`53.bundle.once` (gate 53's checks/bundle-once.sh) runs with them too: it fails the change that
+`53.bundle.once` (gate 53's bundle-once.sh) runs with them too: it fails the change that
 puts a module of over 0.5 kB in two of the app's chunks, which is room a budget pays for twice.
 """
 

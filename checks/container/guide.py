@@ -414,6 +414,7 @@ def lingers(sub: str) -> list[str]:
     """Each block of SUB, "With Podman", that starts Salsa turns lingering on (LINGER) before
     it does."""
     errors = []
+    found = 0
     for block in sh_blocks(sub):
         lines = block.replace("\\\n", " ").splitlines()
         for n, line in enumerate(lines):
@@ -422,11 +423,14 @@ def lingers(sub: str) -> list[str]:
             starts = (line.startswith("podman run ") and not one_off) or line.startswith(
                 "systemctl --user start "
             )
+            found += starts
             if starts and LINGER not in lines[:n]:
                 errors.append(
                     f"'With Podman' starts Salsa with no {LINGER} before it, so systemd "
                     f"stops it at logout: {line}"
                 )
+    if not found:
+        errors.append("'With Podman' has no block that starts Salsa (podman run, or systemctl --user start)")
     return errors
 
 

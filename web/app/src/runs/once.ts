@@ -1,7 +1,8 @@
 // A Start that is one run however often it is sent: each has a key (`start_key`), kept while its
 // answer hasn't come, so that the same words started again are answered with the run they began. A
-// server from before keys refuses one and starts nothing: it gets the Start without, unless an
-// earlier one went unanswered.
+// 0.2.0 node, which a cluster upgraded node by node still has behind the same front as the node
+// that served this app, knows no key: it refuses one and starts nothing. It gets the Start
+// without, unless an earlier one went unanswered.
 
 import { ApiError, type Run, type RunRequest } from '@salsa/api';
 
@@ -11,7 +12,8 @@ function unanswered(e: unknown): boolean {
   return !(e instanceof ApiError) || (e.status >= 500 && e.code === 'internal');
 }
 
-/** Whether `e` is a server's that doesn't know `start_key`. */
+/** Whether `e` is the refusal of a node that doesn't know `start_key` (a 0.2.0 node during a
+ * rolling upgrade). */
 function refusesKey(e: unknown): boolean {
   return e instanceof ApiError && e.status === 400 && (e.errors ?? []).some((f) => f.name === '/start_key' && f.detail.includes("isn't a member"));
 }

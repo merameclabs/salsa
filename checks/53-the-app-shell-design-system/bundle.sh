@@ -22,6 +22,7 @@ shopt -s nullglob
 js=(assets/*.js)
 css=(assets/*.css)
 ((${#js[@]} >= 1)) || fail "web/dist/app/assets holds no .js file"
+((${#css[@]} >= 1)) || fail "web/dist/app/assets holds no .css file"
 mapfile -t entry < <(python3 -I - index.html <<'PY'
 import re, sys
 from pathlib import Path

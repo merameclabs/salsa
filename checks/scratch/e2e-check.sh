@@ -10,16 +10,12 @@
 #   test of another spec file that pins what it changes (e2e_pins.py, whose rules
 #   test_e2e_pins.py holds), each test once; nothing when it touches none and changes no pin; and a
 #   failure, not less, when there is no main to read the change against;
-# - each try's Playwright output in a directory of its own in the run, <run>/tmp/e2e/try-N/: a
-#   failed check may be run again in the same run, and Playwright empties its output directory as
-#   it starts, so with one directory the rerun would delete the first failure's error-context.md
-#   and trace.
+# - each try's Playwright output in a directory of its own in the run, <run>/tmp/e2e/try-N/:
+#   Playwright empties its output directory as it starts, so with one directory a try in a run
+#   that had a failed one would delete that failure's error-context.md and trace.
 #   A failed try's log names that directory and its failed tests; a passing try leaves nothing.
-#   The rerun runs only the spec files whose tests failed in the try before it (by its Playwright
-#   output, kept as try-N.log), the same number of times; all of it again when that output can't
-#   say every failed test; and a try of the other check (e2e.changed's, before e2e's) narrows nothing.
-# - as `e2e` for a fix (GATE_SCOPE=merge), given main's failed log (GATE_MAIN_LOG), the spec files
-#   that failed there, three times; the whole suite when that log can't say every failed test.
+#   A try after a failed one runs all of it again, never only what failed, and no log of main's
+#   (GATE_MAIN_LOG) makes a run smaller.
 # - the host's pauses recorded while the suite runs, in the run's logs/vm-pauses.log, and a failed
 #   try's log saying whether one overlapped it (tools/vm-pauses);
 # - a failed try's log naming the tests whose Playwright worker was SIGKILLed (the machine
@@ -222,8 +218,8 @@ MODE=
 # None of the tries above failed, and none left anything in the run.
 [[ ! -e $RUN/tmp/e2e ]] || fail "passing tries left $(find "$RUN/tmp/e2e")"
 
-# A try that fails, and a rerun of it in the same run, which passes: two tries, two
-# directories, and the first one's files are still there after the second.
+# A try that fails, and another in the same run, which passes: two tries, two directories, the
+# first one's files still there after the second, and the second the whole suite again.
 RUN=$W/run-rerun
 FAILED='  1 failed
     [chromium] › tests/e2e/focus.spec.ts:3:1 › the dialog keeps focus
@@ -250,15 +246,12 @@ python3 -I -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_EX |
   fail "a recorder still holds the run's vm-pauses.log after the try ended"
 suite
 ((rc == 0)) || fail "the rerun exited $rc: $out"
-grep -qx -- "args=--prefix web run e2e -- tests/e2e/focus.spec.ts --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-2" "$W/npm.txt" ||
-  fail "the rerun wasn't of the failed spec file alone, three times: $(cat "$W/npm.txt")"
-grep -qF "e2e: try 2 runs again only the 1 spec file(s) whose tests failed in try 1: focus.spec.ts" <<<"$out" ||
-  fail "the rerun didn't say it runs the failed spec file alone: $out"
+grep -qx -- "args=--prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-2" "$W/npm.txt" ||
+  fail "the try after a failed one wasn't the whole suite, three times: $(cat "$W/npm.txt")"
 [[ -f $first/error-context.md && -f $first/trace.zip ]] || fail "the rerun deleted the first try's files: $(find "$RUN")"
 [[ ! -e $RUN/tmp/e2e/try-2 && ! -e $RUN/tmp/e2e/try-2.log ]] || fail "the passing rerun left $(find "$RUN/tmp/e2e")"
 
-# A failed try whose output can't say every failed test (an error outside the tests): the rerun
-# runs all of it again.
+# A failed try with an error outside the tests: the next one is the whole suite too.
 RUN=$W/run-outside
 echo "$FAILED" >"$W/fail"
 suite
@@ -266,8 +259,6 @@ suite
 suite
 grep -qx -- "args=--prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-2" "$W/npm.txt" ||
   fail "after an error outside the tests, the rerun wasn't the whole suite: $(cat "$W/npm.txt")"
-grep -qF "e2e: try 1's output can't say every test that failed in it: try 2 runs all it ran again" <<<"$out" ||
-  fail "the rerun didn't say why it runs everything: $out"
 
 # A test whose worker was SIGKILLed (out of memory): the runner says only that the
 # worker exited, and the log names the kill.
@@ -279,8 +270,8 @@ suite
 grep -qF "  1 test(s) lost their Playwright worker to a SIGKILL: the machine ran short of memory (the kernel's or systemd's out-of-memory kill), not the test" <<<"$out" ||
   fail "the try with a killed worker didn't name the kill: $out"
 
-# e2e.changed's failed try, then e2e's first try in the same run (a fix runs both):
-# e2e's is the whole suite, not what e2e.changed failed. Then e2e.changed's rerun is its own.
+# e2e.changed's failed try, then e2e's first try in the same run: e2e's is the whole suite, not
+# what e2e.changed failed.
 RUN=$W/run-both
 echo "$FOCUS" >"$W/fail"
 MODE=changed suite GATE_SCOPE=merge GATE_CHANGED="$W/changed-pin.txt" GATE_CHECK=e2e.changed
@@ -288,43 +279,16 @@ MODE=changed suite GATE_SCOPE=merge GATE_CHANGED="$W/changed-pin.txt" GATE_CHECK
 suite GATE_SCOPE=merge GATE_CHECK=e2e
 grep -qx -- "args=--prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-2" "$W/npm.txt" ||
   fail "e2e after e2e.changed's failed try wasn't the whole suite: $(cat "$W/npm.txt")"
-# (e2e's passing try left nothing, so this is try 2 again.)
-MODE=changed suite GATE_SCOPE=merge GATE_CHANGED="$W/changed-pin.txt" GATE_CHECK=e2e.changed
-grep -qx -- "args=--prefix web run e2e -- tests/e2e/focus.spec.ts --repeat-each=1 --retries=0 --forbid-only --workers=3 --output=$RUN/tmp/e2e/try-2" "$W/npm.txt" ||
-  fail "e2e.changed's rerun wasn't of its failed spec file, once: $(cat "$W/npm.txt")"
 
-# e2e.changed ran one test of a file (FILE:LINE) and it failed: the rerun is that test, not the
-# file's others, which the first try never ran.
-RUN=$W/run-one-test
-printf '%s\n' '  1 failed' '    [chromium] › tests/e2e/app-home.spec.ts:3:1 › each target is a name and a kind' \
-  '  1 passed (1.0s)' >"$W/fail"
-MODE=changed suite GATE_SCOPE=merge GATE_CHANGED="$W/changed-pin.txt" GATE_CHECK=e2e.changed
-((rc == 1)) || fail "e2e.changed's failing try exited $rc, not 1: $out"
-MODE=changed suite GATE_SCOPE=merge GATE_CHANGED="$W/changed-pin.txt" GATE_CHECK=e2e.changed
-grep -qx -- "args=--prefix web run e2e -- tests/e2e/app-home.spec.ts:3 --repeat-each=1 --retries=0 --forbid-only --workers=3 --output=$RUN/tmp/e2e/try-2" "$W/npm.txt" ||
-  fail "e2e.changed's rerun of one failed test wasn't that test alone: $(cat "$W/npm.txt")"
-
-# A fix given main's failed log: those spec files, three times; one that the
-# fix deleted is left out. A log that can't say every failed test: the whole suite.
-RUN=$W/run-fix
-printf '%s\n' '  2 failed' '    [chromium] › tests/e2e/focus.spec.ts:3:1 › the dialog keeps focus' \
-  '    [chromium] › tests/e2e/gone.spec.ts:3:1 › a test of a file since deleted' '  4 passed (1.0s)' >"$W/main.log"
-suite GATE_SCOPE=merge GATE_CHECK=e2e GATE_MAIN_LOG="$W/main.log"
-((rc == 0)) || fail "a fix exited $rc: $out"
-grep -qx -- "args=--prefix web run e2e -- tests/e2e/focus.spec.ts --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-1" "$W/npm.txt" ||
-  fail "a fix wasn't main's failed spec file, three times: $(cat "$W/npm.txt")"
-grep -qF "e2e: a fix: the 1 spec file(s) whose tests failed on main ($W/main.log)" <<<"$out" ||
-  fail "a fix didn't say what it runs: $out"
-echo "$FAILED" >"$W/main.log"
-suite GATE_SCOPE=merge GATE_CHECK=e2e GATE_MAIN_LOG="$W/main.log"
-grep -qx -- "args=--prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-1" "$W/npm.txt" ||
-  fail "with a log of main's that can't say every failure, a fix ran: $(cat "$W/npm.txt")"
-# In a run of every check the log is never read: the whole suite.
-echo "$FOCUS" >"$W/main.log"
-RUN=$W/run-main-log
-suite GATE_SCOPE=main GATE_CHECK=e2e GATE_MAIN_LOG="$W/main.log"
-grep -qx -- "args=--prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-1" "$W/npm.txt" ||
-  fail "in a run of every check, given a log, the suite was run with: $(cat "$W/npm.txt")"
+# A log of main's failed run (GATE_MAIN_LOG) makes no run smaller: the whole suite, in a change's
+# run and in a run of every check.
+printf '%s\n' '  1 failed' '    [chromium] › tests/e2e/focus.spec.ts:3:1 › the dialog keeps focus' '  4 passed (1.0s)' >"$W/main.log"
+for scope in merge main; do
+  RUN=$W/run-main-log-$scope
+  suite GATE_SCOPE=$scope GATE_CHECK=e2e GATE_MAIN_LOG="$W/main.log"
+  grep -qx -- "args=--prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=6 --output=$RUN/tmp/e2e/try-1" "$W/npm.txt" ||
+    fail "given a log of main's (scope $scope), the suite was run with: $(cat "$W/npm.txt")"
+done
 
 # A try that fails before any test (global setup, say) says so, and the next one is still try 2.
 RUN=$W/run-setup
@@ -344,7 +308,7 @@ grep -q "no test left output" <<<"$out" || fail "a failure outside the tests did
 # Playwright's runner SIGKILLed (out of memory) with global setup's servers holding its
 # output: one a child, one in a session of its own, one deaf to SIGTERM. The try ends when npm
 # does, failed, within seconds, its log as Playwright left it, the servers ended and named, and
-# the rerun runs everything again (the log can't say what failed). Behind `| tee` it waited for
+# the next try runs everything again. Behind `| tee` it waited for
 # the servers until the check's timeout (2400 s for `e2e`). The timeout here fails such a wait.
 cat >"$W/bin/npm" <<EOF2
 #!/usr/bin/env bash
