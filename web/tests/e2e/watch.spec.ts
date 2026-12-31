@@ -125,9 +125,12 @@ test("a person watches an agent's desktop, takes over and hands it back", async 
     const item = sessionRow(page, handle);
     await expect(item).toBeVisible({ timeout: 8000 });
     await expect(item.getByTestId('app-inbox-session-agent')).toHaveText('dev');
-    await expect(item.locator('td').nth(1)).toHaveText(d.target);
-    await expect(item.locator('td').nth(2)).toHaveText('Desktop');
-    await expect(item.locator('th time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+    // The agent names the row; then its target, its kind, and how long it has been open.
+    await expect(item.locator('th')).toHaveText('dev');
+    await expect(item.locator('td').nth(0)).toHaveText(d.target);
+    await expect(item.locator('td').nth(1)).toHaveText('Desktop');
+    await expect(item.getByTestId('app-inbox-session-since')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+    await expect(item.getByTestId('app-inbox-session-since')).toHaveText(/^\d+ (s|min)$/);
     await expect(item.getByTestId('app-inbox-session-control')).toHaveText('The agent is in control.');
     const link = item.getByTestId('app-inbox-session-watch');
     await expect(link).toHaveAttribute('href', `/app/sessions/${handle}?kind=desktop`);
@@ -145,7 +148,7 @@ test("a person watches an agent's desktop, takes over and hands it back", async 
 
     // Take over: this tab is in control, and the agent's calls are refused.
     await w.getByTestId('app-lease-take-over').click();
-    await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await expect.poll(() => roleOf(page, which)).toBe('controller');
     // The keyboard is the desktop's, not the hidden Take over button's.
     await expect.poll(() => focused(page)).toBe('app-session-desktop');
@@ -222,7 +225,7 @@ test("only the person who took over an agent's desktop has its clipboard", async
     await viewer.goto(url);
     await desktopDrawn(viewer);
     await page.getByTestId('app-lease-take-over').click();
-    await expect(page.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(page.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await expect.poll(async () => (await hookOf(page).state())?.role).toBe('controller');
 
     // A word selected on the target reaches the local clipboard.
@@ -275,7 +278,7 @@ test("a person's pasted text leaves an agent's desktop whose session ends while 
     await page.goto(appUrl(`sessions/${encodeURIComponent(handle)}?kind=desktop`));
     await desktopDrawn(page);
     await page.getByTestId('app-lease-take-over').click();
-    await expect(page.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(page.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await expect.poll(async () => (await hookOf(page).state())?.role).toBe('controller');
     const pasted = `pasted${randomBytes(5).toString('hex')}`;
     await setLocalClipboard(page, pasted);
@@ -343,7 +346,7 @@ test("a person watches an agent's terminal job, takes over and hands it back", a
       await route.fulfill({ response });
     });
     await w.getByTestId('app-lease-take-over').click();
-    await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await page.keyboard.type('echo from-$((20+11))');
     await page.keyboard.press('Enter');
     await expect.poll(() => screenText(page, which), { timeout: 10_000 }).toMatch(/^from-31\s*$/m);
@@ -387,7 +390,7 @@ test("what a person types into an agent's terminal job for its sign-in is withhe
     await expect.poll(() => screenText(page), { timeout: 10_000 }).toContain('job$');
 
     await page.getByTestId('app-lease-take-over').click();
-    await expect(page.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(page.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     const secret = `pw${randomBytes(5).toString('hex')}`;
     await page.keyboard.type(`echo ${secret}`);
     await page.keyboard.press('Enter');
@@ -452,7 +455,7 @@ test("a person who takes over an agent's terminal job types ahead of its echo", 
     expect((await typeahead(page)).enabled).toBe(false);
 
     await page.getByTestId('app-lease-take-over').click();
-    await expect(page.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(page.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     // The take-over fits the job to the tab, wider than its 80 columns at 1280 px: a new geometry,
     // which drops the predictions made before it, as a person's own terminal's resize does.
     await expect.poll(async () => (await hookOf(page).terminalSize()).cols, { timeout: 10_000 }).toBeGreaterThan(80);
@@ -520,7 +523,7 @@ test("the person who took over an agent's terminal job resizes it with their tab
     // Taken over: the terminal fits the holder's tab, which is wider than 80 columns, and the job,
     // and the other tab, take its size.
     await page.getByTestId('app-lease-take-over').click();
-    await expect(page.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(page.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await expect.poll(async () => (await size(page)).cols, { timeout: 10_000 }).toBeGreaterThan(80);
     const wide = await size(page);
     await expect.poll(() => size(other), { timeout: 10_000 }).toEqual(wide);
@@ -892,7 +895,7 @@ test("an admin watches another person's agent from the live sessions, takes it o
     await panelOpen(w);
 
     await w.getByTestId('app-lease-take-over').click();
-    await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await frank.keyboard.type('echo by-the-$((1+1))nd');
     await frank.keyboard.press('Enter');
     await expect.poll(() => screenText(frank, which), { timeout: 10_000 }).toMatch(/^by-the-2nd\s*$/m);

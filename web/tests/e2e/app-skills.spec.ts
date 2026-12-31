@@ -75,9 +75,14 @@ async function writeSkill(page: Page, s: { name: string; description: string; in
   await dialog.getByTestId('app-skills-edit-description').fill(s.description);
   await dialog.getByTestId('app-skills-edit-instructions').fill(s.instructions);
   await dialog.getByTestId('app-skills-edit-inputs').fill(s.inputs ?? '');
-  await dialog.getByTestId('app-skills-edit-targets').fill(s.targets ?? '');
+  if (s.targets !== undefined) {
+    // The targets are under More options, folded for a new skill.
+    await expect(dialog.getByTestId('app-skills-edit-targets')).toBeHidden();
+    await dialog.getByTestId('app-skills-edit-more-summary').click();
+    await dialog.getByTestId('app-skills-edit-targets').fill(s.targets);
+  }
   await dialog.getByTestId('app-skills-save').click();
-  await expect(page.getByTestId('app-skills-status')).toHaveText(`Created ${s.name}.`);
+  await expect(page.getByTestId('app-skills-status')).toHaveText(`Saved ${s.name}. To use it, press Give a task.`);
   await expect(page.getByTestId(`app-skills-change-${s.name}`)).toBeFocused();
 }
 
@@ -101,10 +106,16 @@ test('a person writes a skill, starts a run from it with an input, and the model
   await page.goto(appUrl(''));
   await page.getByTestId('app-nav-skills').click();
   await expect(page.locator('main h1')).toHaveText('Skills');
+  // The page says what a skill is in one line, with New skill at its header's end.
+  await expect(page.getByTestId('app-skills-text')).toHaveText('A skill is a task you teach Salsa once, so that an agent can do it again with new values each time.');
+  await expect(page.locator('.view-header').getByTestId('app-skills-add')).toHaveText('New skill');
   await writeSkill(page, { name, description: 'Restart a service', instructions: steps, inputs: 'service', targets: host.target });
   const c = skillCard(page, name);
+  // The card's one boxed action starts a task; under the list, how to show a skill.
+  await expect(c.getByRole('button')).toHaveText(['Give a task', 'Change', 'Delete']);
+  await expect(page.getByTestId('app-skills-show')).toContainText('Teach a skill');
   await expect(c.getByTestId('app-skills-skill-description')).toHaveText('Restart a service');
-  await expect(c.getByTestId('app-skills-skill-about')).toHaveText(`Inputs: service · On ${host.target} · Not shared`);
+  await expect(c.getByTestId('app-skills-skill-about')).toHaveText(`Inputs: service · On ${host.target}`);
   await expect(c.getByTestId('app-skills-skill-version')).toContainText('Version 1');
   // A second skill of the same name is refused, in the dialog.
   await page.getByTestId('app-skills-add').click();
@@ -260,10 +271,17 @@ test('the New skill dialog says what is wrong in its own words with the focus th
   await field('description').fill('d'.repeat(281));
   await field('instructions').fill('Look, then say.');
   await field('inputs').fill('service Change-Id');
+  // Targets is under More options, which is folded for a new skill; folded again, a refused target opens it.
+  const more = dialog.getByTestId('app-skills-edit-more-summary');
+  await expect(field('targets')).toBeHidden();
+  await more.click();
   await field('targets').fill(`${host.target} Nope_Target`);
+  await more.click();
+  await expect(field('targets')).toBeHidden();
 
   // Each field says its own fault, in words; the focus is on the first.
   await dialog.getByTestId('app-skills-save').click();
+  await expect(field('targets')).toBeVisible();
   await expect(error('description')).toHaveText('This has 281 characters: at most 280. Shorten it.');
   await expect(error('inputs')).toHaveText('Change-Id can’t be a name here: use lowercase letters, digits and underscores, starting with a letter, 32 at most.');
   await expect(error('targets')).toHaveText('Nope_Target can’t be a name here: use lowercase letters, digits and hyphens.');
@@ -288,8 +306,8 @@ test('the New skill dialog says what is wrong in its own words with the focus th
   await field('targets').fill(host.target);
   await expect(error('targets')).toHaveCount(0);
   await dialog.getByTestId('app-skills-save').click();
-  await expect(page.getByTestId('app-skills-status')).toHaveText(`Created ${name}.`);
-  await expect(skillCard(page, name).getByTestId('app-skills-skill-about')).toHaveText(`Inputs: service, change_id · On ${host.target} · Not shared`);
+  await expect(page.getByTestId('app-skills-status')).toHaveText(`Saved ${name}. To use it, press Give a task.`);
+  await expect(skillCard(page, name).getByTestId('app-skills-skill-about')).toHaveText(`Inputs: service, change_id · On ${host.target}`);
 
   // A change that adds a mistyped target is refused the same way; the target it has stays.
   await page.getByTestId(`app-skills-change-${name}`).click();
@@ -307,7 +325,7 @@ test('the New skill dialog says what is wrong in its own words with the focus th
   const removed = await page.request.delete(`${salsaUrl()}/api/v1/skills/${name}`, { headers: { 'if-match': '*', 'sec-fetch-site': 'same-origin' } });
   expect(removed.status()).toBe(204);
   await dialog.getByTestId('app-skills-save').click();
-  await expect(page.getByTestId('app-skills-status')).toHaveText(`${name} is gone: someone removed it.`);
+  await expect(page.getByTestId('app-skills-status')).toHaveText(`${name} is gone: someone deleted it.`);
   await expect(skillCard(page, name)).toHaveCount(0);
   await expect(page.getByTestId('app-skills-add')).toBeFocused();
 });
@@ -419,7 +437,7 @@ test("a person's skill is theirs until an admin shares it with a role, and anoth
     await expect(alice.getByTestId('app-skills-edit-roles')).toHaveCount(0);
     await alice.getByTestId('app-skills-cancel').click();
     await writeSkill(alice, { name, description: 'File a change request', instructions: 'Open the form and fill it in.', inputs: 'change_id' });
-    await expect(skillCard(alice, name).getByTestId('app-skills-skill-about')).toHaveText('Inputs: change_id · On any of your targets · Not shared');
+    await expect(skillCard(alice, name).getByTestId('app-skills-skill-about')).toHaveText('Inputs: change_id · On any of your targets');
 
     // Erin doesn't see it.
     await erin.reload();
@@ -431,6 +449,7 @@ test("a person's skill is theirs until an admin shares it with a role, and anoth
     await frank.reload();
     await frank.getByTestId(`app-skills-change-${name}`).click();
     const dialog = frank.getByTestId('app-skills-edit-dialog');
+    await dialog.getByTestId('app-skills-edit-more-summary').click();
     await dialog.getByTestId('app-skills-edit-roles').fill('prod');
     await dialog.getByTestId('app-skills-save').click();
     await expect(frank.getByTestId('app-skills-status')).toHaveText(`Saved ${name}.`);
@@ -450,7 +469,7 @@ test("a person's skill is theirs until an admin shares it with a role, and anoth
     await alice.getByTestId(`app-skills-remove-${name}`).click();
     await expect(alice.getByTestId('app-skills-remove-cancel')).toBeFocused();
     await alice.getByTestId('app-skills-remove-confirm').click();
-    await expect(alice.getByTestId('app-skills-status')).toHaveText(`Removed ${name}.`);
+    await expect(alice.getByTestId('app-skills-status')).toHaveText(`Deleted ${name}.`);
     await expect(alice.getByTestId('app-skills-add')).toBeFocused();
     await expect(skillCard(alice, name)).toHaveCount(0);
     await erin.reload();
@@ -562,13 +581,14 @@ test('a skill told in words is written by the model, asked about, tried from its
   await expect(dialog.getByTestId('app-skills-edit-said')).toContainText('aren’t in the skill yet');
   await dialog.getByTestId('app-skills-edit-write').click();
   await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(second, { timeout: 15_000 });
-  await expect(dialog.getByTestId('app-skills-edit-changes').getByRole('listitem')).toHaveText(['New: If `service` is the database, ask first.']);
+  await expect(dialog.getByTestId('app-skills-edit-changes').getByRole('listitem')).toHaveText(['Added: If `service` is the database, ask first.']);
   await dialog.getByTestId('app-skills-edit-undo').click();
   await expect(dialog.getByTestId('app-skills-edit-instructions')).toHaveValue(first);
   await dialog.getByTestId('app-skills-edit-instructions').fill(second);
+  await dialog.getByTestId('app-skills-edit-more-summary').click();
   await dialog.getByTestId('app-skills-edit-targets').fill(host.target);
   await dialog.getByTestId('app-skills-save').click();
-  await expect(page.getByTestId('app-skills-status')).toHaveText(`Created ${name}.`);
+  await expect(page.getByTestId('app-skills-status')).toHaveText(`Saved ${name}. To use it, press Give a task.`);
   const texts = (n: number) => vendorRequests(vendor)[n]!.body.messages[0]!.content.map((b) => b.text ?? '').join('\n');
   expect(texts(0)).toContain('<words>\nRestart the service I name.\n</words>');
   expect(texts(1)).toContain(`<instructions>\n${first}\n</instructions>`);

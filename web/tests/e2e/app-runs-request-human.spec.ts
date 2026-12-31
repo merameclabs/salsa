@@ -82,7 +82,7 @@ test("a run's agent asks for a person: the panel shows it, the person takes over
   const needs = runs.getByTestId('app-runs-needs');
   const asking = needs.locator(`[data-testid="app-runs-run"][data-target="${desk.target}"]`);
   await expect(asking).toHaveCount(1, { timeout: 15_000 });
-  await expect(needs.getByTestId('app-runs-needs-heading')).toHaveText('Need you (1)');
+  await expect(needs.getByTestId('app-runs-needs-heading')).toHaveText('Waiting for you (1)');
   await expect(asking.getByTestId('app-runs-run-state')).toHaveText(`The agent asks you to sign in. In the agent’s words (Salsa hasn’t checked them): ${reason}`);
   await expect(asking.getByTestId('app-runs-run-request')).toHaveText(reason);
   await expect(asking.locator('b')).toHaveCount(0);
@@ -106,9 +106,9 @@ test("a run's agent asks for a person: the panel shows it, the person takes over
   // Named by its target and the run's task, not its id.
   await expect(page.getByTestId(`app-tab-join.${handle}`).locator('.ds-tab-label')).toHaveText(`${desk.target} (Open the test bank)`, { timeout: 15_000 });
   await panelOpen(w);
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await expect(w.getByTestId('app-lease-request-reason')).toHaveText(reason);
-  await expect(page.getByTestId(`app-tab-join.${handle}`)).not.toContainText('needs you');
+  await expect(page.getByTestId(`app-tab-join.${handle}`)).not.toContainText('waiting for you');
   await expect.poll(() => focused(page)).toBe('app-session-desktop');
   const at = await panelPoint(w, 200, 100);
   await page.mouse.click(at.x, at.y);
@@ -118,7 +118,7 @@ test("a run's agent asks for a person: the panel shows it, the person takes over
 
   // Hand back, in the tab, with a word for the agent: the request ends, and the model hears what the
   // person did, then their words. The bar says so before.
-  await expect(w.getByTestId('app-lease-hears')).toHaveText('Then it looks at the screen, and hears how much you typed, not what.');
+  await expect(w.getByTestId('app-lease-hears')).toHaveText('When you hand back, the agent sees the screen and how much you typed, not what you typed.');
   await w.getByTestId('app-lease-note').fill('Signed in as alice.');
   await w.getByTestId('app-lease-hand-back').click();
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.');
@@ -127,7 +127,8 @@ test("a run's agent asks for a person: the panel shows it, the person takes over
   writeFileSync(after, '');
   await page.getByTestId(`app-tab-${desk.target}`).click();
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
-  await expect(agent.getByTestId('salsa-agent-step-ended')).toContainText('Signed in; the bank is open.');
+  await expect(agent.getByTestId('salsa-agent-step-model').last()).toContainText('Signed in; the bank is open.');
+  await expect(agent.getByTestId('salsa-agent-step-ended')).toHaveText('Ended');
   await expect(agent.getByTestId('salsa-agent-step-lease')).toHaveText([
     /^It asks you: The agent asks you to sign in\./,
     'Control: A person took over: the agent waits for the hand-back.',

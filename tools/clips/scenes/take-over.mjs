@@ -60,7 +60,7 @@ export default async function (clip) {
   // A click on the desktop takes it over (Salsa keeps that click to itself); the next is the
   // person's own. They sign in.
   await clip.click(await at(245, 285));
-  await page.getByTestId('app-lease-state').filter({ hasText: 'You are in control' }).waitFor();
+  await page.getByTestId('app-lease-state').filter({ hasText: 'You’re in control' }).waitFor();
   await clip.pause(500);
   await clip.click(await at(245, 285), { rest: 60 });
   await clip.type('larkspur-manager', { delay: 55 });

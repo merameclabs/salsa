@@ -61,7 +61,7 @@ test("a run's pill: what needs the person first, then its state's word and tone"
   const what = [{ kind: 'confirm', approval: 'ap-1' }, { kind: 'reply' }, { kind: 'paused' }, { kind: 'person' }, asks('login'), asks('2fa'), asks('captcha'), asks('approval'), asks('other'), asks('new')] as const;
   assert.deepEqual(
     what.map((need) => t(pillOf(row(waits, need)).key)),
-    ['Needs you: confirm', 'Needs you: reply', 'Needs you: paused', 'Needs you: hand back', 'Needs you: sign in', 'Needs you: a code', 'Needs you: a captcha', 'Needs you: approve', 'Needs you', 'Needs you'],
+    ['Waiting for you: confirm', 'Waiting for you: reply', 'Paused', 'You’re in control', 'Waiting for you: sign in', 'Waiting for you: a code', 'Waiting for you: a captcha', 'Waiting for you: approve', 'Waiting for you', 'Waiting for you'],
   );
   // Paused or held by the person is a need too, whatever the run's own state.
   assert.equal(pillOf(row(run('b'), { kind: 'paused' })).tone, 'warning');
@@ -72,12 +72,12 @@ test("a run's pill: what needs the person first, then its state's word and tone"
   assert.deepEqual(tones, [
     ['starting', 'info', 'Starting'],
     ['running', 'info', 'Working'],
-    ['sleeping', 'neutral', 'Waiting'],
+    ['sleeping', 'neutral', 'Sleeping'],
     ['retrying', 'neutral', 'Retrying'],
     ['done', 'neutral', 'Done'],
     ['failed', 'danger', 'Failed'],
     ['stopped', 'neutral', 'Stopped'],
-    ['budget', 'danger', 'Over budget'],
+    ['budget', 'danger', 'Out of tokens'],
     ['killed', 'danger', 'Killed'],
   ]);
   // Done, its agent says, though its last change failed.
@@ -93,19 +93,21 @@ test('how long a run waited for the person, waited for a change, has run, or ran
   // A confirmation, a reply and a request count from the run's `since` (which outlives a restart
   // of the server); a request with none from its own time.
   const waits = run('a', { state: 'waiting', waiting: 'ap-1', since: '2026-11-29T10:10:00Z' });
-  assert.deepEqual(said(row(waits, { kind: 'confirm', approval: 'ap-1' })), ['Waiting 2 min for you', '2026-11-29T10:10:00Z']);
-  assert.deepEqual(said(row(run('b', { state: 'asking', since: '2026-11-29T10:12:00Z' }), { kind: 'reply' })), ['Waiting 30 s for you', '2026-11-29T10:12:00Z']);
+  assert.deepEqual(said(row(waits, { kind: 'confirm', approval: 'ap-1' })), ['2 min', '2026-11-29T10:10:00Z']);
+  assert.deepEqual(said(row(run('b', { state: 'asking', since: '2026-11-29T10:12:00Z' }), { kind: 'reply' })), ['30 s', '2026-11-29T10:12:00Z']);
   const asked = { kind: 'request', request: { kind: 'captcha', reason: 'r', created: '2026-11-29T10:02:30Z' } } as const;
-  assert.deepEqual(said(row(run('c'), asked)), ['Waiting 10 min for you', '2026-11-29T10:02:30Z']);
-  assert.deepEqual(said(row(run('c', { since: '2026-11-29T09:02:30Z' }), asked)), ['Waiting 1 h 10 min for you', '2026-11-29T09:02:30Z']);
+  assert.deepEqual(said(row(run('c'), asked)), ['10 min', '2026-11-29T10:02:30Z']);
+  assert.deepEqual(said(row(run('c', { since: '2026-11-29T09:02:30Z' }), asked)), ['1 h 10 min', '2026-11-29T09:02:30Z']);
   // Paused or held, Salsa doesn't know since when: how long it has run.
-  assert.deepEqual(said(row(run('d'), { kind: 'paused' })), ['Running 12 min', '2026-11-29T10:00:00Z']);
+  assert.deepEqual(said(row(run('d'), { kind: 'paused' })), ['Working 12 min', '2026-11-29T10:00:00Z']);
   // A confirmation with no `since` (a server before it) says how long it has run too.
-  assert.deepEqual(said(row(run('e', { state: 'waiting', waiting: 'ap-2' }), { kind: 'confirm', approval: 'ap-2' })), ['Running 12 min', '2026-11-29T10:00:00Z']);
-  assert.deepEqual(said(row(run('f', { state: 'sleeping', since: '2026-11-29T09:12:30Z' }))), ['Waiting 1 h for a change', '2026-11-29T09:12:30Z']);
+  assert.deepEqual(said(row(run('e', { state: 'waiting', waiting: 'ap-2' }), { kind: 'confirm', approval: 'ap-2' })), ['Working 12 min', '2026-11-29T10:00:00Z']);
+  assert.deepEqual(said(row(run('f', { state: 'sleeping', since: '2026-11-29T09:12:30Z' }))), ['Sleeping 1 h', '2026-11-29T09:12:30Z']);
   // Held up by its provider, since its trouble began.
   assert.deepEqual(said(row(run('h', { state: 'retrying', since: '2026-11-29T10:11:00Z' }))), ['Waiting 1 min for its provider', '2026-11-29T10:11:00Z']);
   assert.deepEqual(said(row(run('g', { state: 'done', ended_at: '2026-11-29T10:01:05Z' }))), ['Ran 1 min', '2026-11-29T10:00:00Z']);
+  // One that ended at once has no number to say.
+  assert.deepEqual(said(row(run('i', { state: 'stopped', ended_at: '2026-11-29T10:00:00.400Z' }))), ['Ran under a second', '2026-11-29T10:00:00Z']);
 });
 
 test('a run says what it did last, and at work how long it has taken no step', () => {

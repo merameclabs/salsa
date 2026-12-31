@@ -2,6 +2,7 @@
 // in views.tsx's head), and what keeps the rows still while the person is on them.
 
 import type { Approval, Run } from '@salsa/api';
+import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { type Answer, decideListed } from '../confirms/decide.ts';
@@ -9,13 +10,13 @@ import { GraceButtons, GraceCountdown } from '../confirms/grace.tsx';
 import { graceOfRun, sessionSays } from '../confirms/waiting.ts';
 import { Button } from '../ds/button.tsx';
 import { Icon } from '../ds/icon.tsx';
-import { monitor, squareTerminal } from '../ds/icons.ts';
+import { chevronDown, monitor, squareTerminal } from '../ds/icons.ts';
 import { StatusPill } from '../ds/pill.tsx';
 import { t } from '../messages/index.ts';
 import { href, stepsHref } from '../routes.ts';
 import { improveAfter } from '../skills/handoff.ts';
 import { ago, when } from '../when.ts';
-import { ended, runWords } from '../workspace/agent-model.ts';
+import { ended, runWords, stateKey } from '../workspace/agent-model.ts';
 import { type Layout, arrange, arrived, checkOf, pillOf, stepOf, targetsOf, timeOf, turnOf } from './glance.ts';
 import { type Lists, type Row, endedWords, keptSummary, needKey } from './model.ts';
 import { plainOf } from './plain.ts';
@@ -76,6 +77,9 @@ export interface RunRowProps {
   readonly now: number;
   /** The person is an admin: a failed run's provider is theirs to mend. */
   readonly admin: boolean;
+  /** The Runs view's Ended list: an ended run is its first line and one line of what it came to,
+   * until the person opens the row. */
+  readonly fold?: boolean;
   /** The run whose answer is on its way. */
   readonly busy: string | null;
   readonly answer: Answer;
@@ -83,9 +87,17 @@ export interface RunRowProps {
   readonly onSaid: (words: string) => void;
 }
 
-export function RunRow({ row, approvals, kept, now, admin, busy: answering, answer, onSaid }: RunRowProps) {
+export function RunRow({ row, approvals, kept, fold = false, now, admin, busy: answering, answer, onSaid }: RunRowProps) {
   const { run, need } = row;
   const busy = answering === run.id;
+  // An ended run is one line in the Ended list, with what it came to on a second, cut at its end:
+  // the rest (why in whole, its last step, how long it ran, its provider, its sessions) shows once
+  // the person opens the row.
+  const [open, setOpen] = useState(false);
+  // Stop was pressed once: its second press stops the run.
+  const [stopping, setStopping] = useState(false);
+  const folds = fold && !kept && need === null && ended(run);
+  const closed = folds && !open;
   // The confirmation it waits for, once read; and the grace hold its call waits out, counted down.
   const held = need?.kind === 'confirm' ? (approvals.get(need.approval) ?? null) : null;
   const grace = ended(run) ? null : graceOfRun(approvals.values(), run.id);
@@ -100,6 +112,8 @@ export function RunRow({ row, approvals, kept, now, admin, busy: answering, answ
   const words = runWords(run);
   const pill = pillOf(row);
   const time = timeOf(row, now);
+  // A run that ended at once ran no time worth showing.
+  const timeClass = `run-time${time.key === 'runs.time.ran.brief' ? ' visually-hidden' : ''}`;
   const turn = turnOf(run);
   const check = checkOf(run, now);
   const step = stepOf(row, now, kept);
@@ -108,28 +122,47 @@ export function RunRow({ row, approvals, kept, now, admin, busy: answering, answ
   const keptWords = kept && need === null ? keptLine(run, admin) : null;
   // The held action, or the answer with the field under it, shows what it waits for: the sentence
   // that says so is a screen reader's.
-  // So is Done, or Unfinished, which its pill says too, once in Ended (a row at work keeps the line, where a row
-  // kept in place says why its run ended without growing).
-  const told = held !== null || run.lapsed != null || (need === null ? !kept && run.state === 'done' : need.kind === 'reply' && run.answer !== null);
-  // Where it runs and what it did last: under why it needs the person, for one that does.
+  // So is Done, or Unfinished, which its pill says too, once in Ended.
+  // And Working… or Starting…, which says no more than the pill of a run at work: its last step
+  // has that line, and a row kept in place says there why its run ended, without growing.
+  const atWork = need === null && keptWords === null && (stateKey(run) === 'agent.state.running' || run.state === 'starting');
+  // And a folded row's state when it has only its pill's word and a summary that says more.
+  const plain = folds && endedWords(run, admin).key === stateKey(run) && run.summary !== null && run.summary !== '';
+  const told = plain || atWork || held !== null || run.lapsed != null || (need === null ? !kept && run.state === 'done' : need.kind === 'reply' && run.answer !== null);
+  // Where it runs: on the row's first line, after its task.
+  const on = (
+    <p class="run-meta run-on" data-testid="app-runs-run-on">
+      <span class="visually-hidden">{t('runs.on.short')} </span>
+      {targetsOf(run).map((x, k) => (
+        <span key={x.name} class="run-target" data-testid="app-runs-run-target" data-kind={x.kind ?? undefined}>
+          {x.kind !== null && <Icon icon={x.kind === 'desktop' ? monitor : squareTerminal} />}
+          {x.name}
+          {k < run.targets.length - 1 ? ', ' : ''}
+        </span>
+      ))}
+    </p>
+  );
+  // What it did last and the model it runs with, on one quiet line: under why it needs the person,
+  // for one that does.
+  // A row kept in place says why its run ended on that line, in its place; a done run, whose
+  // summary says what it did, has neither to show.
+  const quiet = keptWords !== null;
   const where = (
-    <div class="run-where">
-      <p class="run-meta" data-testid="app-runs-run-on">
-        <span class="visually-hidden">{t('runs.on.short')} </span>
-        {targetsOf(run).map((x, k) => (
-          <span key={x.name} class="run-target" data-testid="app-runs-run-target" data-kind={x.kind ?? undefined}>
-            {x.kind !== null && <Icon icon={x.kind === 'desktop' ? monitor : squareTerminal} />}
-            {x.name}
-            {k < run.targets.length - 1 ? ', ' : ' '}
-          </span>
-        ))}
-        <span class="run-provider">{t('runs.with', { provider: run.provider, model: run.model })}</span>
-      </p>
+    <div class={`run-where${quiet ? ' visually-hidden' : ''}`} hidden={closed}>
       {step !== null && (
         <p class={`run-step${step.still ? ' run-still' : ''}`} data-testid="app-runs-run-step" title={run.step?.text}>
           {t(step.key, step.params)}
         </p>
       )}
+      {folds && (
+        <time class={timeClass} dateTime={time.from} data-testid="app-runs-run-time">
+          {t(time.key, time.params)}
+        </time>
+      )}
+      {/* Its provider is no news on a row: with the rest of an ended run's, once opened. */}
+      <p class={`run-meta run-provider${folds ? '' : ' visually-hidden'}`} data-testid="app-runs-run-with">
+        {t('runs.with', { provider: run.provider, model: run.model })}
+      </p>
     </div>
   );
   // And, for some, what else there is to say of it: a line each.
@@ -146,12 +179,12 @@ export function RunRow({ row, approvals, kept, now, admin, busy: answering, answ
         </p>
       )}
       {run.skill !== null && (
-        <p class="view-text run-line" data-testid="app-runs-run-skill">
+        <p class="view-text run-line" hidden={closed} data-testid="app-runs-run-skill">
           {t('runs.skill', { name: run.skill.name, version: run.skill.version })}
         </p>
       )}
       {several && (
-        <div class="view-text run-line" data-testid="app-runs-run-sessions">
+        <div class="view-text run-line" hidden={closed} data-testid="app-runs-run-sessions">
           {t('runs.sessions')}
           <ul class="run-sessions">
             {sessionsOf(run, row.open).map((s) => (
@@ -181,7 +214,7 @@ export function RunRow({ row, approvals, kept, now, admin, busy: answering, answ
     </>
   );
   return (
-    <article class={`run-row${need === null ? '' : ' run-row-needs'}`} data-testid="app-runs-run" data-run={run.id} data-target={run.target} aria-labelledby={headingId}>
+    <article class={`run-row${need === null ? '' : ' run-row-needs'}${folds ? ' run-row-ended' : ''}${folds && open ? ' run-row-open' : ''}`} data-testid="app-runs-run" data-run={run.id} data-target={run.target} aria-labelledby={headingId}>
       <div class="run-row-head">
         <StatusPill tone={pill.tone} testId="app-runs-run-pill">
           {t(pill.key)}
@@ -189,41 +222,46 @@ export function RunRow({ row, approvals, kept, now, admin, busy: answering, answ
         <h3 id={headingId} class="run-task" tabIndex={-1} data-testid="app-runs-run-task" title={run.task}>
           {run.task}
         </h3>
+        {on}
         {run.ended_at !== null && (
           <time class="run-time" dateTime={run.ended_at} title={when(run.ended_at)} data-testid="app-runs-run-ended">
-            {t('runs.time.ended', { ago: ago(run.ended_at, now) })}
+            {now - Date.parse(run.ended_at) < 10_000 ? t('runs.time.ended.now') : t('runs.time.ended', { ago: ago(run.ended_at, now) })}
           </time>
         )}
-        <time class="run-time" dateTime={time.from} data-testid="app-runs-run-time">
-          {t(time.key, time.params)}
-        </time>
+        {!folds && (
+          <time class={timeClass} dateTime={time.from} data-testid="app-runs-run-time">
+            {t(time.key, time.params)}
+          </time>
+        )}
       </div>
+      <Came fold={folds} id={`app-run-${run.id}-came`}>
+        <p class={`run-state${keptWords === null ? '' : ' run-state-kept'}${told ? ' visually-hidden' : ''}`} title={keptWords ?? undefined} data-kept={keptWords === null ? undefined : ''} data-testid="app-runs-run-state">
+          {need !== null ? t(needKey(need, run.kind)) : keptWords !== null ? keptWords : <EndedWhy run={run} admin={admin} testId="app-runs-run-why" />}
+          {need?.kind === 'request' && (
+            <>
+              {' '}
+              <span class="confirm-words">
+                {t('lease.request.words')} <span data-testid="app-runs-run-request">{need.request.reason}</span>
+              </span>
+            </>
+          )}
+        </p>
+        {need?.kind === 'reply' && run.answer !== null && <RunWords label={t('runs.said')} text={run.answer} testId="app-runs-run-said" />}
+        {!kept && run.summary !== null && run.summary !== '' && <RunWords text={run.summary} testId="app-runs-run-summary" />}
+        {/* An older server's run has none, and doesn't say so. */}
+        {!kept && run.failed_step != null && (
+          <p class="view-text run-line run-step" title={run.failed_step.text}>
+            <a href={stepsHref(run, run.failed_step.target, run.failed_step.at)} data-testid="app-runs-run-failed-step">
+              {failedLine(run.failed_step)}
+            </a>
+          </p>
+        )}
+      </Came>
       {need === null && (
         <>
           {where}
           {more}
         </>
-      )}
-      <p class={`run-state${keptWords === null ? '' : ' run-state-kept'}${told ? ' visually-hidden' : ''}`} title={keptWords ?? undefined} data-kept={keptWords === null ? undefined : ''} data-testid="app-runs-run-state">
-        {need !== null ? t(needKey(need, run.kind)) : keptWords !== null ? keptWords : <EndedWhy run={run} admin={admin} testId="app-runs-run-why" />}
-        {need?.kind === 'request' && (
-          <>
-            {' '}
-            <span class="confirm-words">
-              {t('lease.request.words')} <span data-testid="app-runs-run-request">{need.request.reason}</span>
-            </span>
-          </>
-        )}
-      </p>
-      {need?.kind === 'reply' && run.answer !== null && <RunWords label={t('runs.said')} text={run.answer} testId="app-runs-run-said" />}
-      {!kept && run.summary !== null && run.summary !== '' && <RunWords text={run.summary} testId="app-runs-run-summary" />}
-      {/* An older server's run has none, and doesn't say so. */}
-      {!kept && run.failed_step != null && (
-        <p class="view-text run-line run-step" title={run.failed_step.text}>
-          <a href={stepsHref(run, run.failed_step.target, run.failed_step.at)} data-testid="app-runs-run-failed-step">
-            {failedLine(run.failed_step)}
-          </a>
-        </p>
       )}
       {(held ?? grace) !== null && <HeldLine approval={(held ?? grace)!} now={now} />}
       <LapsedLine run={run} now={now} />
@@ -246,11 +284,11 @@ export function RunRow({ row, approvals, kept, now, admin, busy: answering, answ
         </>
       )}
       {!going && run.skill?.corrected === true && (
-        <p class="view-text run-line" data-testid="app-runs-run-corrected">
+        <p class="view-text run-line" hidden={closed} data-testid="app-runs-run-corrected">
           {t('runs.corrected', { name: run.skill.name })}
         </p>
       )}
-      <div class="confirm-buttons">
+      <div class="confirm-buttons" onClickCapture={onePress}>
         {grace !== null && <GraceButtons approval={grace} busy={busy} onDecide={(a, decision) => answer(run.id, (said) => decideListed(a, decision, said))} task={run.task} />}
         {need?.kind === 'confirm' && <HeldButtons run={run} id={need.approval} held={held} busy={busy} answer={answer} />}
         {watch !== null && (
@@ -285,13 +323,71 @@ export function RunRow({ row, approvals, kept, now, admin, busy: answering, answ
             {t('runs.improve')}
           </Button>
         )}
+        {folds && (
+          <button
+            type="button"
+            class="ds-button quiet icon run-more"
+            aria-expanded={open}
+            aria-controls={`app-run-${run.id}-came`}
+            aria-label={t('runs.more.label', words)}
+            title={t(open ? 'runs.less' : 'runs.more')}
+            data-testid="app-runs-run-more"
+            onClick={() => setOpen(!open)}
+          >
+            <Icon icon={chevronDown} />
+          </button>
+        )}
         {going && (
-          <Button busy={busy} testId="app-runs-run-stop" label={t('runs.stop.label', words)} onClick={() => answer(run.id, (said) => stopRun(run, said))}>
-            {t('runs.stop')}
-          </Button>
+          // Stop is two presses in place, among many rows a pointer may miss in: the first asks
+          // (Stop the run, with Cancel beside it), the second stops. Leaving the two takes it back.
+          <span
+            class="run-stop"
+            onFocusOut={(e) => {
+              if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setStopping(false);
+            }}
+          >
+            <Button
+              variant={stopping ? 'danger' : 'quiet'}
+              busy={busy}
+              testId="app-runs-run-stop"
+              label={t('runs.stop.label', words)}
+              onClick={() => {
+                if (!stopping) setStopping(true);
+                else answer(run.id, (said) => stopRun(run, said));
+              }}
+            >
+              {t(stopping ? 'runs.stop.sure' : 'runs.stop')}
+            </Button>
+            {stopping && (
+              <Button variant="quiet" testId="app-runs-run-stop-cancel" onClick={() => setStopping(false)}>
+                {t('runs.stop.cancel')}
+              </Button>
+            )}
+          </span>
         )}
       </div>
     </article>
+  );
+}
+
+/** A double-click answers once: its second press, which lands on the next row's button when the
+ * first one's row has gone from under the pointer, does nothing. (A key's press counts 0.) */
+function onePress(e: MouseEvent): void {
+  if (e.detail > 1 && e.target instanceof Element && e.target.closest('button') !== null) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+}
+
+/** What an ended run came to (why it ended, its summary, the change that failed): a row of the Ended
+ * list has them on one line until it is opened, the others as they are. */
+function Came({ fold, id, children }: { readonly fold: boolean; readonly id: string; readonly children: ComponentChildren }) {
+  return fold ? (
+    <div class="run-came" id={id}>
+      {children}
+    </div>
+  ) : (
+    <>{children}</>
   );
 }
 

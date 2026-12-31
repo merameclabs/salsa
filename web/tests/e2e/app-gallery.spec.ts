@@ -62,7 +62,7 @@ test("the gallery's button, field and menu are complete from the keyboard @app",
   }
   // The icons: each inline SVG, hidden from the accessibility tree, beside its name.
   const icons = page.getByTestId('gallery-icons').locator('li');
-  await expect(icons).toHaveText(['appWindow', 'bot', 'chevronDown', 'circle', 'circleCheck', 'circleUser', 'download', 'ellipsis', 'film', 'folder', 'graduationCap', 'inbox', 'keyRound', 'lock', 'logOut', 'maximize', 'menu', 'mic', 'monitor', 'panelLeft', 'pause', 'play', 'plug', 'plus', 'radio', 'rotateCw', 'scrollText', 'search', 'searchX', 'server', 'squareTerminal', 'sunMoon', 'triangleAlert', 'users', 'volume2', 'wifiOff', 'x']);
+  await expect(icons).toHaveText(['appWindow', 'bot', 'chevronDown', 'circle', 'circleCheck', 'circleQuestionMark', 'circleUser', 'download', 'ellipsis', 'film', 'folder', 'graduationCap', 'inbox', 'keyRound', 'lock', 'logOut', 'maximize', 'menu', 'mic', 'monitor', 'panelLeft', 'pause', 'play', 'plug', 'plus', 'radio', 'rotateCw', 'scrollText', 'search', 'searchX', 'server', 'squareTerminal', 'sunMoon', 'triangleAlert', 'users', 'volume2', 'wifiOff', 'x']);
   for (const icon of await icons.locator('svg').all()) await expect(icon).toHaveAttribute('aria-hidden', 'true');
 
   // Tab from the heading reaches each control in reading order; the disabled ones are skipped,
@@ -83,6 +83,8 @@ test("the gallery's button, field and menu are complete from the keyboard @app",
     'gallery-field-value',
     'gallery-field-described',
     'gallery-field-invalid',
+    'gallery-field-email',
+    'gallery-field-search',
     'gallery-menu-button',
   ];
   for (const id of order) {
@@ -123,7 +125,7 @@ test("the gallery's button, field and menu are complete from the keyboard @app",
 
   // The status pills say their state in words (the colour repeats it); the badges are counts; a
   // card that waits for the person is marked by its edge.
-  for (const [tone, word] of [['neutral', 'Ended'], ['success', 'Done'], ['warning', 'Needs you'], ['danger', 'Failed'], ['info', 'At work']] as const) {
+  for (const [tone, word] of [['neutral', 'Ended'], ['success', 'Done'], ['warning', 'Waiting for you'], ['danger', 'Failed'], ['info', 'Working']] as const) {
     await expect(page.getByTestId(`gallery-pill-${tone}`)).toHaveText(word);
     await expect(page.getByTestId(`gallery-pill-${tone}`)).toHaveAttribute('data-tone', tone);
   }
@@ -137,7 +139,7 @@ test("the gallery's button, field and menu are complete from the keyboard @app",
   // and the action that fills it. The skeleton: one status, named, whatever its rows.
   const header = page.getByTestId('gallery-page-header');
   await expect(header.getByRole('heading', { name: 'Connections' })).toBeVisible();
-  await expect(header).toContainText('The machines people and agents may open.');
+  await expect(header).toContainText('The computers people and agents can open.');
   await expect(header.getByTestId('gallery-page-action')).toHaveAccessibleName('Add a connection');
   const empty = page.getByTestId('gallery-empty');
   await expect(empty).toContainText('No connections yet');
@@ -168,6 +170,18 @@ test("the gallery's button, field and menu are complete from the keyboard @app",
     await expect(page.locator(`label[for="${id}"]`)).toBeVisible();
   }
   await expect(page.getByTestId('gallery-field-value')).toHaveValue('dev-ssh');
+  // An email field: a phone's keyboard with an @, and the browser's own email offered.
+  const email = page.getByLabel('Email', { exact: true }).and(page.getByTestId('gallery-field-email'));
+  await expect(email).toHaveAttribute('type', 'email');
+  await expect(email).toHaveAttribute('inputmode', 'email');
+  await expect(email).toHaveAttribute('autocomplete', 'email');
+  await expect(page.getByTestId('gallery-field-value')).toHaveAttribute('autocomplete', 'off');
+  // A compact search box: named by its label, which only a screen reader has; the words show as
+  // its placeholder.
+  const compact = page.getByTestId('gallery-field-search');
+  await expect(compact).toHaveAccessibleName('Search targets');
+  await expect(compact).toHaveAttribute('placeholder', 'Search targets');
+  expect(await page.locator('label[for="gallery-field-search"]').evaluate((l) => l.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
   await expect(page.getByTestId('gallery-field-described')).toHaveAccessibleDescription('A target’s name, as the admin gave it.');
   const invalid = page.getByTestId('gallery-field-invalid');
   await expect(invalid).toHaveAttribute('aria-invalid', 'true');

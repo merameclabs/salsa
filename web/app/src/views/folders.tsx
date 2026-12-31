@@ -113,7 +113,14 @@ type Folders =
   | { readonly state: 'ready'; readonly parent: string; readonly items: readonly TargetGroup[]; readonly next: string | null };
 
 /** Home's folders: the breadcrumb to `path` and the folders in it, each a link to `link(path)`. */
-export function HomeFolders({ path, searching, link }: { readonly path: string; readonly searching: boolean; readonly link: (path: string) => string }) {
+export function HomeFolders({ path, searching, link, headed = false }: {
+  readonly path: string;
+  readonly searching: boolean;
+  readonly link: (path: string) => string;
+  /** The list under them has a heading of its own that says All targets (home's, while Recent
+   * shows): at the top the breadcrumb, which says only that, is then a screen reader's alone. */
+  readonly headed?: boolean;
+}) {
   const [folders, setFolders] = useState<Folders>({ state: 'loading', parent: path });
   const [more, setMore] = useState(false);
   const asked = useRef(0);
@@ -157,7 +164,9 @@ export function HomeFolders({ path, searching, link }: { readonly path: string; 
   const ready = folders.state === 'ready' && folders.parent === path ? folders : null;
   return (
     <div class="folders" data-testid="app-folders">
-      <FolderPath path={path} top={t('folder.top')} link={link} testId="app-folder-path" />
+      <div class={headed && path === '' ? 'visually-hidden' : undefined}>
+        <FolderPath path={path} top={t('folder.top')} link={link} testId="app-folder-path" />
+      </div>
       {folders.state === 'error' && (
         <p role="alert" class="ds-error" data-testid="app-folders-error">
           {t('folder.failed', { error: folders.message })}{' '}

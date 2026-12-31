@@ -153,3 +153,25 @@ test("the bridge initializes, then takes the tool's input and result, and answer
   assert.equal(tornDown, true);
   assert.deepEqual(posted.at(-1), { message: { jsonrpc: '2.0', id: 7, result: {} }, origin: HOST });
 });
+
+test("the host's context reaches the view: ui/initialize's, then each change, from the pinned origin alone", async () => {
+  const contexts: unknown[] = [];
+  const { bridge: b, parent, posted, deliver } = bridge({ hostContext: (c) => contexts.push(c) });
+  const init = b.initialize('46');
+  deliver(parent, HOST, { jsonrpc: '2.0', id: posted[0]!.message.id, result: { hostContext: { theme: 'dark', displayMode: 'inline' } } });
+  await init;
+  assert.deepEqual(contexts, [{ theme: 'dark', displayMode: 'inline' }]);
+  deliver(parent, HOST, { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' } });
+  assert.deepEqual(contexts[1], { theme: 'light' });
+  // Another origin's, or another window's: not heard.
+  deliver(parent, 'https://evil.example', { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'dark' } });
+  deliver({ other: true }, HOST, { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'dark' } });
+  assert.equal(contexts.length, 2);
+  // A host that answers with no context says nothing.
+  const quiet: unknown[] = [];
+  const second = bridge({ hostContext: (c) => quiet.push(c) });
+  const again = second.bridge.initialize('46');
+  second.deliver(second.parent, HOST, { jsonrpc: '2.0', id: second.posted[0]!.message.id, result: {} });
+  await again;
+  assert.deepEqual(quiet, []);
+});

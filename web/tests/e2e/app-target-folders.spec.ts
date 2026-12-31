@@ -60,7 +60,7 @@ test('an admin makes, renames, moves and removes a folder in Connections, puts a
     await frank.getByTestId('app-admin-folder-save').click();
     await expect(frank.getByTestId('app-admin-folder-errors')).toBeFocused();
     await expect(field).toHaveAttribute('aria-invalid', 'true');
-    await expect(frank.getByTestId('app-admin-folder-errors')).toContainText('Each folder’s name is 1 to 63 of a–z, 0–9 and -');
+    await expect(frank.getByTestId('app-admin-folder-errors')).toContainText('Each folder name is 1 to 63 lowercase letters, digits and hyphens');
     // Escape closes it, with nothing made, and the focus back on New folder.
     await frank.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

@@ -181,7 +181,7 @@ test('the Live page asks for a page and the count, searched and filtered by the 
   const which = page.getByTestId('app-live-which');
   await which.focus();
   await which.selectOption('agent');
-  await expect(page.getByTestId('app-live-empty')).toHaveText('No live session matches.');
+  await expect(page.getByTestId('app-live-empty')).toHaveText('No live sessions match.');
   await expect(which).toBeFocused();
   expect(reads.at(-1)?.get('agent')).toBe('true');
   await field.fill('');
@@ -227,7 +227,7 @@ test('with 200 cards, a thumbnail is read only while its card is on screen, and 
     await expect(cards).toHaveCount(shown);
   }
   await expect(page.getByTestId('app-live-more')).toHaveCount(0);
-  await expect(page.getByTestId('app-live-most')).toHaveText('The newest 200 are shown: search or choose what to show to find the others.');
+  await expect(page.getByTestId('app-live-most')).toHaveText('Showing the newest 200. Search or filter to find the others.');
   expect(reads.at(-1)?.get('limit')).toBe('200');
   await page.evaluate(() => window.scrollTo(0, 0));
   // Every card's picture frame is as tall, those never yet on screen too: none grows when it is.
@@ -340,7 +340,7 @@ test('a search longer than the server takes is refused at the field, with the re
     await field.fill(long);
     await expect(error).toHaveText(reason);
     await expect(field).toHaveAttribute('aria-invalid', 'true');
-    await expect(field).toHaveAccessibleDescription(`Who, whose, target or server. ${reason}`);
+    await expect(field).toHaveAccessibleDescription(reason);
     await field.press('Enter');
     const at = reads.length;
     await expect.poll(() => reads.length, { message: 'read again on the timer' }).toBeGreaterThanOrEqual(at + 2);
@@ -352,7 +352,7 @@ test('a search longer than the server takes is refused at the field, with the re
   // 128 bytes are asked, and shortened, the error goes.
   await field.fill('漢'.repeat(42));
   await expect(error).toHaveCount(0);
-  await expect(page.getByTestId('app-live-empty')).toHaveText('No live session matches.');
+  await expect(page.getByTestId('app-live-empty')).toHaveText('No live sessions match.');
   expect(reads.at(-1)?.get('q')).toBe('漢'.repeat(42));
   await field.fill('');
   await expect(count).toHaveText(`50 of ${total} live sessions shown`);

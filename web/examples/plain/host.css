@@ -11,8 +11,101 @@ body {
   color: #1f2328;
 }
 
+/* The page's own look: quiet type, even spacing, one style of button and field. None of it is
+   Salsa's: the elements below take only their size and colours from this page. */
+body {
+  line-height: 1.5;
+  background: #ffffff;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.5rem;
+}
+
+h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+}
+
+header {
+  margin-bottom: 2rem;
+}
+
+header p {
+  max-width: 60rem;
+  margin: 0;
+  color: #57606a;
+}
+
+p {
+  margin: 0 0 0.75rem;
+}
+
+button,
+input[type='text'],
+select,
+textarea {
+  box-sizing: border-box;
+  min-height: 2rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid #8c959f;
+  border-radius: 0.375rem;
+  background: #ffffff;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+button {
+  background: #f6f8fa;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #eaeef2;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid #0969da;
+  outline-offset: 2px;
+}
+
+label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  max-width: 100%;
+  font-size: 0.875rem;
+}
+
+textarea {
+  max-width: 100%;
+}
+
+/* What an element or a run says of itself, as the page heard it. */
+.host-status {
+  color: #57606a;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8125rem;
+}
+
+/* A section's target, before one is opened. */
+h2 span:empty::before {
+  content: 'none open';
+  color: #57606a;
+  font-weight: normal;
+}
+
 .host-section {
-  margin-bottom: 1.5rem;
+  margin-bottom: 2rem;
 }
 
 .host-bar {
@@ -25,10 +118,6 @@ body {
 [data-testid='host-agent-held-text'] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.host-bar button {
-  min-height: 1.5rem;
 }
 
 /* The host's theme: the terminal's colours, which every Salsa element on the page inherits (the
@@ -78,7 +167,31 @@ salsa-terminal::part(screen) {
   display: flex;
   gap: 0.75rem;
   align-items: center;
-  padding: 0.25rem 0;
+}
+
+.host-list {
+  max-width: 40rem;
+  margin: 0 0 0.75rem;
+}
+
+.host-list li {
+  flex-wrap: wrap;
+  padding: 0.375rem 0;
+  border-bottom: 1px solid #d8dee4;
+  font-size: 0.875rem;
+}
+
+/* A row's name first, what it is after it in a quieter colour, and its button at the end. */
+.host-list li span:first-child {
+  font-weight: 600;
+}
+
+.host-list li span:not(:first-child) {
+  color: #57606a;
+}
+
+.host-list li button {
+  margin-inline-start: auto;
 }
 
 /* The player's box: the host's colour around the recording. */
@@ -89,11 +202,41 @@ salsa-player {
   --salsa-background: #203020;
 }
 
+/* Before anything is opened in it, a box is short and light and says what will be there, not a
+   dark void: a terminal or a desktop until the page opens a target in it, the player until it has
+   a recording. Once in use each takes its size and colour above. */
+.host-section:has(h2 span:empty) :is(salsa-terminal, salsa-desktop),
+salsa-player:not([data-used]) {
+  box-sizing: border-box;
+  height: 6rem;
+  border: 1px dashed #8c959f;
+  border-radius: 0.375rem;
+  --salsa-background: #f6f8fa;
+}
+
+.host-section:has(h2 span:empty) :is(salsa-terminal, salsa-desktop)::after,
+salsa-player:not([data-used])::after {
+  content: 'Open a target above to see it here.';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0 1rem;
+  color: #57606a;
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+salsa-player:not([data-used])::after {
+  content: 'Play a recording above to watch it here.';
+}
+
 .host-agent-form {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.75rem;
   align-items: flex-start;
+  margin-bottom: 0.75rem;
 }
 
 .host-steps {
@@ -120,4 +263,9 @@ salsa-player {
 
 .host-agent-watching salsa-desktop {
   height: 40rem;
+}
+
+/* A form under an element stands clear of it. */
+form.host-bar {
+  margin-top: 0.5rem;
 }

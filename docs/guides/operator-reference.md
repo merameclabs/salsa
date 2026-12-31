@@ -204,7 +204,7 @@ The classes' defaults:
 
 ### What the config file doesn't hold
 
-Connections, their secrets, people's roles, the agents' policy, LLM providers and the mail server
+Connections, their secrets, people's roles, the agents' policy, model providers and the mail server
 are in the store, set in the app or with the CLI below: not in the config. `[[target]]`,
 `[terminal]` and `[jobs]` are read with `--dev` alone, and `[secrets]` is refused.
 
@@ -246,7 +246,7 @@ exec salsa salsa user list`.
 | `salsa user link [EMAIL]` | A link that adds a passkey to a local account and signs its person in, once, within a day. |
 | `salsa principal keygen`, `add`, `remove`, `grant`, `revoke`, `list`, `check` | Service principals: agents and programs that sign in with a key of their own. |
 | `salsa client add`, `remove`, `list` | Hosted MCP clients that sign in with OAuth ([Hosted MCP clients](../agent-reference.md#hosted-mcp-clients)). |
-| `salsa provider set`, `list`, `remove`, `kinds` | [LLM providers](operator-agents.md#llm-providers). |
+| `salsa provider set`, `list`, `remove`, `kinds` | [Model providers](operator-agents.md#model-providers). |
 | `salsa policy schema`, `show`, `check`, `set` | The agents' policy ([Agent policy and confirmations](../agent-reference.md#agent-policy-and-confirmations)). |
 | `salsa template list`, `remove` | A target's field templates, into which an agent may type a secret. |
 | `salsa agent kill`, `lift`, `killed` | Stop an agent at once, lift a kill, list the kills in force. |

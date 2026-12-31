@@ -1,6 +1,6 @@
 # Agents: providers, notifications and chat
 
-For the operator who sets up what agents need from the server: the LLM providers that Salsa
+For the operator who sets up what agents need from the server: the model providers that Salsa
 starts agents on, and the ways a run reaches its person when it needs them (browser
 notifications, e-mail, Microsoft Teams, Slack, Discord, or a program of yours). [Directing
 agents](agents.md) is for whoever connects an agent or gives one a task, and [Running
@@ -8,13 +8,13 @@ Salsa](operator.md#agents) says where agents fit on a server.
 
 An agent of a person's own (Claude Code, say, connected to `/mcp`) needs none of this page.
 
-## LLM providers
+## Model providers
 
 With a provider set up, a person types a task in the app, and Salsa starts an agent that carries
 it out on a connection ([Agents Salsa starts](agents.md#agents-salsa-starts-the-agent-panel)).
 
-**In the app,** an admin sets one up under Agents, **LLM providers**: [the admin's
-guide](admin.md#llm-providers) has each field. The key goes to the server's vault and is never
+**In the app,** an admin sets one up under Agents, **Providers**: [the admin's
+guide](admin.md#model-providers) has each field. The key goes to the server's vault and is never
 shown again, logged or audited. A gateway or a compatible endpoint is a provider at another base
 URL; one on a private CA needs that CA's certificate, which is trusted for that provider alone.
 
@@ -117,7 +117,7 @@ says what the browser notification says, with the link at the server's public UR
 sysadmins are also mailed [before the disk is full](operator-records.md#before-the-disk-is-full).
 
 **In the app:** **Agents**, **Settings**, **Mail server** (its host, security, port, a user and
-their password, and the address mail comes from). The password goes to the vault, as an LLM
+their password, and the address mail comes from). The password goes to the vault, as a model
 provider's key does; a new host, port, security or user needs it again. **Send a test mail** mails
 your own verified email at once and says what came of it. A change takes effect at the next mail,
 with no restart, and is audited (`mail.set`, `mail.removed`).

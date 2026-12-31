@@ -33,6 +33,20 @@ function versionText(p: AdminPolicy): string {
   return t('policy.version', { version: p.version, when: p.set_at === null ? '' : when(p.set_at), by: p.set_by_who ?? '' });
 }
 
+/** The annotations that hold what a permit allows, as Cedar writes them, and what each does. */
+const HOLDS = [
+  ['@hold("confirm")', 'policy.holds.confirm'],
+  ['@hold("approver")', 'policy.holds.approver'],
+  ['@hold("grace")', 'policy.holds.grace'],
+  ['@require_observer', 'policy.holds.observer'],
+] as const;
+
+/** A policy to start from: the administrator's guide's. */
+const EXAMPLE = `@id("second-person")
+@hold("approver")
+permit (principal, action == Salsa::Action::"shell.run", resource)
+when { resource.tags.contains("db") };`;
+
 export function PolicyView() {
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [text, setText] = useState('');
@@ -102,15 +116,16 @@ export function PolicyView() {
   return (
     <>
       <AgentsNav current="policy" />
-      <p class="view-text">{t('policy.principals')}</p>
       {read.state === 'loading' && <Loading />}
       {read.state === 'error' && <ErrorState message={read.message} onRetry={load} />}
       {read.state === 'ready' && (
         <>
-          <p data-testid="app-policy-version">{versionText(read.policy)}</p>
-          <p data-testid="app-policy-ids" class="view-text">
-            {t('policy.ids', { ids: read.policy.ids.join(', ') })}
-          </p>
+          <div class="policy-in-force">
+            <p data-testid="app-policy-version">{versionText(read.policy)}</p>
+            <p data-testid="app-policy-ids" class="view-text">
+              {t('policy.ids', { ids: read.policy.ids.join(', ') })}
+            </p>
+          </div>
           <TextArea
             id="app-policy-text"
             label={t('policy.field')}
@@ -127,6 +142,9 @@ export function PolicyView() {
               {t('policy.save')}
             </Button>
           </div>
+          <p class="view-text" data-testid="app-policy-save-help">
+            {t('policy.save.help')}
+          </p>
           <div role="status" data-testid="app-policy-said" class="admin-status">
             {outcome.kind === 'ok' && outcome.text}
           </div>
@@ -145,6 +163,25 @@ export function PolicyView() {
               </>
             )}
           </div>
+          <details class="policy-schema" data-testid="app-policy-holds">
+            <summary data-testid="app-policy-holds-summary">{t('policy.holds')}</summary>
+            <p>{t('policy.holds.text')}</p>
+            <dl class="policy-holds">
+              {HOLDS.map(([code, words]) => (
+                <div key={code}>
+                  <dt>
+                    <code>{code}</code>
+                  </dt>
+                  <dd>{t(words)}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+          <details class="policy-schema" data-testid="app-policy-example">
+            <summary data-testid="app-policy-example-summary">{t('policy.example')}</summary>
+            <p>{t('policy.example.text')}</p>
+            <pre>{EXAMPLE}</pre>
+          </details>
           <details class="policy-schema" data-testid="app-policy-schema">
             <summary data-testid="app-policy-schema-summary">{t('policy.schema')}</summary>
             <pre>{read.policy.schema}</pre>

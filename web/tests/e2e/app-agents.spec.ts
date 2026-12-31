@@ -84,6 +84,9 @@ test('an admin makes a service principal whose files work, kills and lifts it, h
     await expect(frank.getByTestId('app-agents-new-errors')).toContainText('Each role is lowercase letters, digits and hyphens');
     await expect(frank.getByTestId('app-agents-new-errors')).not.toContainText('^[a-z0-9]');
     await frank.getByTestId('app-agents-new-roles').fill('ops');
+    // The CA file is under More options: a server with a public certificate needs none.
+    await expect(frank.getByTestId('app-agents-new-ca')).toBeHidden();
+    await frank.getByTestId('app-agents-new-more-summary').click();
     await frank.getByTestId('app-agents-new-ca').fill(ca);
     await frank.getByTestId('app-agents-new-save').click();
 
@@ -91,6 +94,9 @@ test('an admin makes a service principal whose files work, kills and lifts it, h
     await expect(frank.locator('#app-agents-files-heading')).toBeFocused();
     await expect(frank.getByTestId('app-agents-files-chmod')).toContainText(`chmod 600 ${name}-key.pem`);
     await expect(frank.getByTestId('app-agents-files-mcp')).toHaveText(`An MCP client (Cursor, VS Code) starts: salsa mcp --agent-file ${name}-agent.json`);
+    // Each command has Copy beside it, and the key's Save is the one primary button.
+    for (const line of ['chmod', 'use', 'mcp']) await expect(frank.getByTestId(`app-agents-files-${line}-copy`)).toHaveText('Copy');
+    await expect(frank.getByTestId('app-agents-files').locator('.ds-button.primary')).toHaveText(['Save the key']);
     const key = await saveOffered(frank, 'app-agents-files-key', dir);
     const agentFile = await saveOffered(frank, 'app-agents-files-agent', dir);
     expect(path.basename(key)).toBe(`${name}-key.pem`);
@@ -129,7 +135,7 @@ test('an admin makes a service principal whose files work, kills and lifts it, h
     await expect(frank.getByTestId(`app-agents-lift-${name}`)).toBeFocused();
     const killedRow = frank.getByTestId('app-agents-kills-table').locator('tr', { hasText: name });
     await expect(killedRow).toContainText('e2e kill');
-    await expect(killedRow).toContainText('Service principal');
+    await expect(killedRow).toContainText('Agent with its own key');
     // Who killed it, as people know them: the email, not the user id.
     await expect(killedRow).toContainText('frank@example.test');
     await expect(killedRow).not.toContainText(frankId);

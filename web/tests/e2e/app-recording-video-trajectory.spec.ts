@@ -62,12 +62,12 @@ test("a desktop recording's Video tab lists the agent's calls and approvals, eac
     expect(k, `${pattern} in ${JSON.stringify(rows)}`).toBeGreaterThanOrEqual(0);
     return k;
   };
-  const open = at(/^0:\d\d · #1 session_open · done$/);
-  const observe = at(/^0:\d\d · #2 observe · done$/);
+  const open = at(/^0:\d\d · Opened the session #1 session_open$/);
+  const observe = at(/^0:\d\d · Looked at the screen #2 observe$/);
   // The held act answered approval_required: it waited for a person, and didn't fail.
-  const refused = at(/^0:\d\d · #3 act · held$/);
-  const approval = at(new RegExp(`^0:\\d\\d · approval ${held.id} · pending$`));
-  const acted = at(/^0:\d\d · #4 act · done$/);
+  const refused = at(/^0:\d\d · Used the mouse or keyboard · held for a person to confirm #3 act$/);
+  const approval = at(new RegExp(`^0:\\d\\d · Asked a person to confirm ${held.id} · pending$`));
+  const acted = at(/^0:\d\d · Used the mouse or keyboard #4 act$/);
   expect(open < observe && observe < refused && refused < approval && approval < acted).toBe(true);
   const times = await entries.evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-t-ms'))));
   expect([...times].sort((a, b) => a - b)).toEqual(times);
@@ -87,11 +87,11 @@ test("a desktop recording's Video tab lists the agent's calls and approvals, eac
   await expect(refusedEntry.getByTestId('app-trajectory-error')).toContainText('"approval_required"');
   // The approval's: its action, and the screen it was held on.
   const approvalEntry = entries.nth(approval);
-  await expect(approvalEntry.locator('summary')).toHaveText(`Approval ${held.id}`);
+  await expect(approvalEntry.locator('summary')).toHaveText(`Confirmation ${held.id}`);
   await approvalEntry.locator('summary').click();
   await expect(approvalEntry.locator('dl')).toContainText('Call#3');
   const screen = approvalEntry.getByTestId('app-trajectory-image').locator('img');
-  await expect(screen).toHaveAccessibleName(`The screen approval ${held.id} was held on`);
+  await expect(screen).toHaveAccessibleName(`The screen confirmation ${held.id} was held on`);
   await expect.poll(() => screen.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 
   // A seek to the act that ran: the video pauses there, its row is current, and its click is drawn
@@ -171,12 +171,12 @@ test("a recording of no agent's session lists nothing beside its video, and a tr
   );
   await page.reload();
   await page.getByTestId('app-recording-view-video').click();
-  await expect(page.getByTestId('app-trajectory-error-state')).toHaveText(/^The agent’s calls couldn’t be read: .+/);
+  await expect(page.getByTestId('app-trajectory-error-state')).toHaveText(/^The agent’s steps couldn’t be loaded: .+/);
   await expect(page.getByTestId('app-video-state')).toHaveText('Ready', { timeout: 60_000 });
 
   // The real one, unrouted: the session's open and close.
   await page.unroute(trajectory);
   await page.reload();
   await page.getByTestId('app-recording-view-video').click();
-  await expect(page.getByTestId('app-trajectory-seek').first()).toHaveText(/^0:\d\d · #1 session_open · done$/);
+  await expect(page.getByTestId('app-trajectory-seek').first()).toHaveText(/^0:\d\d · Opened the session #1 session_open$/);
 });

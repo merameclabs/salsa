@@ -21,4 +21,4 @@ export function requestSentence(kind: string): string {
 }
 
 /** The label the agent's words go under. */
-export const AGENT_WORDS_LABEL = "In the agent's words (Salsa hasn't checked them):";
+export const AGENT_WORDS_LABEL = "In the agent’s words (Salsa hasn’t checked them):";

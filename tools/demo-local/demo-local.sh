@@ -26,7 +26,7 @@
 #   it first, all but its lock. While a run holds the lock (DIR/demo-local.pid), a second one
 #   says so and exits 3, leaving the first alone. A lock whose process is gone (killed with
 #   SIGKILL) is taken over, and what that run left running is stopped first.
-# - LLM providers, from the keys it finds: each vendor's own variables, ANTHROPIC_API_KEY,
+# - model providers, from the keys it finds: each vendor's own variables, ANTHROPIC_API_KEY,
 #   OPENAI_API_KEY and GEMINI_API_KEY (with PREFIX_BASE_URL, PREFIX_MODEL and PREFIX_CA_FILE beside
 #   each), in its environment or as NAME=value lines in ${XDG_CONFIG_HOME:-~/.config}/salsa/providers.env, a file
 #   only its owner may read (another's, or one others may read, is refused by name and not read),
@@ -487,9 +487,9 @@ fi
 if [[ -n $providers_note ]]; then echo "demo-local: $providers_note" >&2; fi
 for l in "${provider_lines[@]}"; do echo "$l"; done
 if jq -e 'length > 0' <<<"$providers" >/dev/null; then
-  echo "Agents: Agent on a target gives an agent a task, on a provider above (Agents, LLM providers has them)."
+  echo "Agents: Agent on a target gives an agent a task, on a provider above (Agents, Model providers has them)."
 else
-  echo "Agents: no LLM provider. Put ANTHROPIC_API_KEY (or OPENAI_API_KEY, or GEMINI_API_KEY) in the environment of just demo-local, or as a line ANTHROPIC_API_KEY=… in $PROVIDERS_FILE (yours alone: chmod 600), and start it again; or set one up under Agents, LLM providers. Then Agent on a target gives an agent a task."
+  echo "Agents: no model provider. Put ANTHROPIC_API_KEY (or OPENAI_API_KEY, or GEMINI_API_KEY) in the environment of just demo-local, or as a line ANTHROPIC_API_KEY=… in $PROVIDERS_FILE (yours alone: chmod 600), and start it again; or set one up under Agents, Model providers. Then Agent on a target gives an agent a task."
 fi
 echo "From another computer: ssh -N -L $PORT:127.0.0.1:$PORT $ME@$(uname -n), then open the link there."
 echo "Ctrl-C stops everything."

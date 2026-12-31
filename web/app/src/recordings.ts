@@ -89,6 +89,18 @@ export function length(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
+/** The run whose session a recording is of, by its principal (`ru-…/for:PERSON`: a run acts for
+ * its person), or null for a person's own or another agent's. */
+export function runOf(principal: string | undefined): string | null {
+  return /^(ru-[0-9a-f]+)\/for:/.exec(principal ?? '')?.[1] ?? null;
+}
+
+/** A run's task as a list's row has room for it: its first line, cut at 80 characters with `…`. */
+export function taskLine(task: string): string {
+  const line = task.trim().split('\n')[0]!.trim();
+  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+}
+
 /** Today as a local `YYYY-MM-DD`. */
 export function today(now = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');

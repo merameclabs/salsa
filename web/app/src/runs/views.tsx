@@ -13,9 +13,11 @@
 //   says so (`50+`), and once those are shown, Show older runs reads the next page (`run_list`'s
 //   `ended_cursor`), and the next, to the oldest.
 // - **Each run is a row** (runs/row.tsx, runs/glance.ts): its status pill, its task (the person's
-//   own words, as text) on one line, whole in its title and while the keyboard is in the row, how
-//   long it has run or waited for the person, its targets with their kinds' icons and its
-//   provider, its last step, and why it needs the person, or its state (a run whose agent waits
+//   own words, as text) on one line, whole in its title and while the keyboard is in the row, its
+//   targets with their kinds' icons and how long it has run or waited for the person; under them
+//   its last step, and why it needs the person, or what it came to (a run at work says no more
+//   than its pill does; an ended run is its first line and one line of what it came to, the rest,
+//   with its provider, shown once the person opens the row; a run whose agent waits
 //   for the person's reply has the field for it, `ReplyBox`); an agent's request is Salsa's sentence and then the agent's words, as text.
 // - **An answer reads as one**: a run whose agent answered in
 //   words and waits shows the answer's first lines (the model's Markdown as plain text, runs/plain.ts),
@@ -28,15 +30,15 @@
 //   keyboard is in the row and on a phone, which have no pointer to read a title with. A held
 //   action is said in plain words and in detail, with **Confirm** and **Decline** in place and
 //   **Details** (its own page, with the screen it was held on); a call a grace hold holds is
-//   counted down, with **Stop** and **Go now**. From it: **Watch** a desktop's run
+//   counted down, with **Stop** and **Run now**. From it: **Watch** a desktop's run
 //   (its session's tab, watching, where Take over, Hand back and Pause are), or
 //   the terminal a terminal's runner opened for the person, **Hand back** a session that is paused or
 //   theirs, **Steps**
 //   (its target's tab, whose agent panel follows the newest run there), and **Stop** while it goes
-//   on.
-// - **New task** (the page header's main action, and the form under the lists: runs/new-run.tsx,
+//   on, in two presses (Stop, then Stop the run or Cancel).
+// - **New task** (the one-row form over the lists, which the page header's button leads to: runs/new-run.tsx,
 //   which home's task box draws too): a target, a provider (when there is more than one) and the task (`run_create`),
-//   as the agent panel starts one beside a target; the new run is in the lists at once. **Also on**
+//   as the agent panel starts one beside a target; the new run is in the lists at once. **Also on**, under More options,
 //   adds other targets to the same task: the run has a session on each,
 //   and its card lists them, each with its Watch while it is open and its recording.
 // - **From a skill**: Skill offers the tasks the person taught Salsa (`skill_list`);
@@ -49,7 +51,7 @@
 //   region (unless this page's form started it). The headings count what is in each list now, as
 //   the navigation does.
 // - **The keyboard:** every control is a link or a button in the page's order, the header's New
-//   task (the form's first field), then the lists, then the form. When the control that has the
+//   task (the form's first field), then the form, then the lists. When the control that has the
 //   focus goes (a Confirm answered, a Stop once the run ended), the focus goes to the row's task;
 //   when the run is gone, to the list's heading.
 
@@ -60,16 +62,15 @@ import { api, messageOf } from '../api.ts';
 import { type Answer, useAnswers, useWaiting } from '../confirms/decide.ts';
 import { Button } from '../ds/button.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
-import { bot, plus } from '../ds/icons.ts';
+import { bot } from '../ds/icons.ts';
 import { type MessageKey, t } from '../messages/index.ts';
-import { stepsHref } from '../routes.ts';
+import { href, stepsHref } from '../routes.ts';
 import { Loading } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { ended } from '../workspace/agent-model.ts';
 import type { Layout } from './glance.ts';
 import { type Lists, type Row, lists, unfinishedOf } from './model.ts';
 import { NewRun } from './new-run.tsx';
-import { newTask } from './new-task.ts';
 import { olderPage } from './older.ts';
 import { RunRow, rowsOf, useStill } from './row.tsx';
 import { useNow } from './words.tsx';
@@ -135,6 +136,8 @@ export function RunsView() {
   const unfinished = useRef<readonly Run[]>([]);
   if (live !== null && !hold) unfinished.current = unfinishedOf(live.ended.map((r) => r.run), Date.now());
   const last = unfinished.current[0];
+  // Several of them failed for one cause, their provider: said once, over the lists.
+  const cause = [...countBy(unfinished.current.filter((r) => r.state === 'failed' && r.ended_reason === 'provider').map((r) => r.provider))].sort((a, b) => b[1] - a[1]).find(([, n]) => n > 1);
 
   // No runs at all (a run held in place is one still read: `arrange` keeps no other).
   const none = live !== null && rows.size === 0;
@@ -147,6 +150,7 @@ export function RunsView() {
       <p role="status" class="visually-hidden" data-testid="app-runs-said">
         {said}
       </p>
+      <NewRun onStarted={(id) => started.current.add(id)} />
       <div {...props} data-testid="app-runs-lists">
         {read.state === 'loading' && <Loading />}
         {read.state === 'error' && (
@@ -160,11 +164,6 @@ export function RunsView() {
             testId="app-runs-empty"
             text={t('runs.empty')}
             hint={t('runs.empty.hint')}
-            action={
-              <Button variant="primary" icon={plus} testId="app-runs-empty-new" onClick={newTask}>
-                {t('runs.new.open')}
-              </Button>
-            }
           />
         )}
         {last !== undefined && (
@@ -173,6 +172,20 @@ export function RunsView() {
             <a href={stepsHref(last)} data-testid="app-runs-unfinished-last">
               {last.task}
             </a>
+            {cause !== undefined && (
+              <>
+                {'. '}
+                <span data-testid="app-runs-unfinished-cause">{t('runs.unfinished.provider', { count: cause[1], provider: cause[0] })}</span>
+                {admin && (
+                  <>
+                    {' '}
+                    <a href={href({ view: 'admin-providers' })} data-testid="app-runs-unfinished-mend">
+                      {t('runs.why.provider.open')}
+                    </a>
+                  </>
+                )}
+              </>
+            )}
           </p>
         )}
         {!none &&
@@ -195,9 +208,15 @@ export function RunsView() {
             />
           ))}
       </div>
-      <NewRun onStarted={(id) => started.current.add(id)} />
     </>
   );
+}
+
+/** How often each of `names` is among them. */
+function countBy(names: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return counts;
 }
 
 const LIST_KEYS = {
@@ -287,7 +306,7 @@ function RunList({ name, count, atWork, rows: all, approvals, now, admin, busy, 
         <ul class="run-list" data-testid={`app-runs-${name}-list`}>
           {rows.map((row) => (
             <li key={row.run.id}>
-              <RunRow row={row} approvals={approvals} kept={name !== 'ended' && ended(row.run)} now={now} admin={admin} busy={busy} answer={answer} onSaid={onSaid} />
+              <RunRow row={row} approvals={approvals} kept={name !== 'ended' && ended(row.run)} fold={name === 'ended'} now={now} admin={admin} busy={busy} answer={answer} onSaid={onSaid} />
             </li>
           ))}
         </ul>

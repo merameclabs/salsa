@@ -19,7 +19,7 @@ import path from 'node:path';
 import { type Page, expect, test as base } from '@playwright/test';
 
 import { type Theme, appUrl, axeViolations, chooseTarget, withTheme } from './app-helpers.ts';
-import { type Vendor, startVendor, vendorRequests } from './app-runs-helpers.ts';
+import { type Vendor, startVendor, vendorRequests, formProvider } from './app-runs-helpers.ts';
 import { fakeMicrophone, serve, speechProvider as whisper, stopServer, wav } from './app-speech-helpers.ts';
 import { type Desktop, desktopFor } from './desktop-helpers.ts';
 
@@ -126,7 +126,7 @@ test('an admin turns speech on, and a task and a reply said aloud go into their 
   const mic = page.getByTestId('app-runs-new-mic');
   await expect(mic).toHaveAccessibleName('Say it aloud');
   await chooseTarget(page, 'app-runs-new-target', desk.target);
-  await page.getByTestId('app-runs-new-provider').selectOption('claude');
+  await formProvider(page, 'claude');
   await task.fill('Please:');
   await speak(mic);
   await expect(task).toHaveValue(`Please: ${TASK_WORDS}`);

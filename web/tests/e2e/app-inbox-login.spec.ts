@@ -33,9 +33,10 @@ test("a held call's link opens its confirmation in the app through sign-in, and 
     await page.getByTestId('app-sign-in-oidc').click();
     await idpSignIn(page, 'erin@example.test');
     await expect(page).toHaveURL(held.url);
-    await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+    await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
     const c = card(page, held.id);
-    await expect(c.getByTestId('app-confirm-what')).toHaveText(/ \(connector\) · shell\.run · prod-ssh$/);
+    await expect(c.getByTestId('app-confirm-plain')).toHaveText(/ wants to run a command on prod-ssh$/);
+    await expect(c.getByTestId('app-confirm-what')).toHaveText('Connector token · shell.run');
     await expect(c.getByTestId('app-confirm-detail')).toHaveText(`echo inbox-${suffix}`);
     await c.getByTestId('app-confirm-yes').click();
     await expect(page.getByTestId('app-confirm-state')).toHaveText('Confirmed: it runs when the agent tries again.');
@@ -70,7 +71,7 @@ test('a confirmation withdrawn says it expired, and another person finds no such
 
     // erin kills the token's agent: its confirmations are withdrawn, and the link says it expired.
     await erin.goto(held.url);
-    await expect(erin.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+    await expect(erin.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
     const killed = await pageApi(erin, 'POST', `/me/agents/${encodeURIComponent(agent)}/kill`, { reason: 'inbox' });
     expect(killed.status, JSON.stringify(killed.body)).toBe(200);
     await expect(erin.getByTestId('app-confirm-state')).toHaveText('Expired: no one answered in time, or the agent was stopped.', { timeout: 10_000 });

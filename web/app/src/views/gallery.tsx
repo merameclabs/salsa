@@ -11,7 +11,7 @@ import { EmptyState } from '../ds/empty-state.tsx';
 import { Field } from '../ds/field.tsx';
 import { Form } from '../ds/form.tsx';
 import { Icon } from '../ds/icon.tsx';
-import { appWindow, bot, chevronDown, circle, circleCheck, circleUser, download, ellipsis, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, users, volume2, wifiOff, x } from '../ds/icons.ts';
+import { appWindow, bot, chevronDown, circle, circleCheck, circleQuestionMark, circleUser, download, ellipsis, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, users, volume2, wifiOff, x } from '../ds/icons.ts';
 import { Menu } from '../ds/menu.tsx';
 import { PageHeader } from '../ds/page-header.tsx';
 import { Badge, StatusPill } from '../ds/pill.tsx';
@@ -29,11 +29,25 @@ const STATUSES = ['success', 'warning', 'danger', 'info'] as const;
 const TONES = ['neutral', ...STATUSES] as const;
 /** Every icon of ds/icons.ts, by its name there (imported one by one: a namespace import would put
  * them all in the entry's chunk). */
-const ICONS = Object.entries({ appWindow, bot, chevronDown, circle, circleCheck, circleUser, download, ellipsis, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, users, volume2, wifiOff, x });
-const RADII = ['-sm', '', '-lg', '-full'] as const;
+const ICONS = Object.entries({ appWindow, bot, chevronDown, circle, circleCheck, circleQuestionMark, circleUser, download, ellipsis, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, users, volume2, wifiOff, x });
+const RADII = ['-sm', '', '-lg', '-xl', '-full'] as const;
 const SHADOWS = ['', '-lg'] as const;
 const SIZES = [1, 2, 3, 4, 5] as const;
-const SPACES = [1, 2, 3, 4, 5, 6] as const;
+const SPACES = [1, 2, 3, 4, 5, 6, 7] as const;
+/** The gallery's own layout, as styles on its elements: it is one page, and its rules would be in
+ * every page's stylesheet. */
+const SECTION = { display: 'grid', gap: 'var(--salsa-space-3)' };
+const ROW = { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 'var(--salsa-space-4)' };
+const ROW_CENTRE = { ...ROW, alignItems: 'center' };
+const LIST = { ...ROW, listStyle: 'none', padding: 0, margin: 0 };
+const SWATCH = { display: 'grid', gap: 'var(--salsa-space-1)', width: '9rem', fontSize: 'var(--salsa-font-size-1)' };
+const CHIP = { height: '2.5rem', borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--salsa-color-border-subtle)', borderRadius: 'var(--salsa-radius)' };
+const STATUS = { ...CHIP, display: 'grid', placeItems: 'center', height: '2rem', fontWeight: 'var(--salsa-font-weight-medium)' };
+const SHAPE = { ...CHIP, width: '5rem', height: '3rem', borderColor: 'var(--salsa-color-border)', background: 'var(--salsa-color-surface)' };
+const BAR = { height: 'var(--salsa-space-4)', background: 'var(--salsa-color-accent)' };
+const ICON_ITEM = { display: 'inline-flex', alignItems: 'center', gap: 'var(--salsa-space-2)' };
+/** An icon is 1.125em: 1.5rem here. */
+const ICON_SIZE = { display: 'inline-flex', fontSize: 'calc(1.5rem / 1.125)' };
 /** The table's sample rows: data, as a target's are. */
 const ROWS = [
   { name: 'web-1', kind: 'ssh', address: '10.0.0.5:22' },
@@ -47,22 +61,22 @@ export function GalleryView() {
     <>
       <p class="view-text">{t('gallery.text')}</p>
 
-      <section class="gallery-section" data-testid="gallery-tokens" aria-labelledby="gallery-tokens-h">
+      <section style={SECTION} data-testid="gallery-tokens" aria-labelledby="gallery-tokens-h">
         <h2 id="gallery-tokens-h">{t('gallery.tokens')}</h2>
         <h3>{t('gallery.colors')}</h3>
-        <ul class="gallery-row" aria-label={t('gallery.colors')} style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+        <ul aria-label={t('gallery.colors')} style={LIST}>
           {COLORS.map((name) => (
-            <li class="swatch" key={name}>
-              <span class="swatch-chip" style={{ background: `var(--salsa-color-${name})` }} />
+            <li key={name} style={SWATCH}>
+              <span style={{ ...CHIP, background: `var(--salsa-color-${name})` }} />
               <code>{`--salsa-color-${name}`}</code>
             </li>
           ))}
           {STATUSES.map((name) => (
-            <li class="swatch" key={name}>
-              <span class="swatch-chip swatch-status" style={{ background: `var(--salsa-color-${name})`, color: `var(--salsa-color-${name}-text)` }}>
+            <li key={name} style={SWATCH}>
+              <span style={{ ...STATUS, background: `var(--salsa-color-${name})`, color: `var(--salsa-color-${name}-text)` }}>
                 {`${name}-text`}
               </span>
-              <span class="swatch-chip swatch-status" style={{ background: `var(--salsa-color-${name}-subtle)`, color: `var(--salsa-color-${name})` }}>
+              <span style={{ ...STATUS, background: `var(--salsa-color-${name}-subtle)`, color: `var(--salsa-color-${name})` }}>
                 {`${name}-subtle`}
               </span>
               <code>{`--salsa-color-${name}`}</code>
@@ -70,7 +84,7 @@ export function GalleryView() {
           ))}
         </ul>
         <h3>{t('gallery.type')}</h3>
-        <div class="gallery-section">
+        <div style={SECTION}>
           {SIZES.map((n) => (
             <p key={n} style={{ fontSize: `var(--salsa-font-size-${n})` }}>
               <code>{`--salsa-font-size-${n}`}</code> {t('gallery.type.sample')}
@@ -78,46 +92,48 @@ export function GalleryView() {
           ))}
         </div>
         <h3>{t('gallery.spacing')}</h3>
-        <div class="gallery-section">
+        <div style={SECTION}>
           {SPACES.map((n) => (
-            <div key={n} class="gallery-row">
+            <div key={n} style={ROW}>
               <code>{`--salsa-space-${n}`}</code>
-              <span class="space-bar" style={{ width: `var(--salsa-space-${n})` }} />
+              <span style={{ ...BAR, width: `var(--salsa-space-${n})` }} />
             </div>
           ))}
         </div>
         <h3>{t('gallery.radius')}</h3>
-        <div class="gallery-row">
+        <div style={ROW}>
           {RADII.map((name) => (
-            <div class="swatch" key={name}>
-              <span class="swatch-chip swatch-shape" style={{ borderRadius: `var(--salsa-radius${name})` }} />
+            <div key={name} style={SWATCH}>
+              <span style={{ ...SHAPE, borderRadius: `var(--salsa-radius${name})` }} />
               <code>{`--salsa-radius${name}`}</code>
             </div>
           ))}
         </div>
         <h3>{t('gallery.elevation')}</h3>
-        <div class="gallery-row">
+        <div style={ROW}>
           {SHADOWS.map((name) => (
-            <div class="swatch" key={name}>
-              <span class="swatch-chip swatch-shape" style={{ boxShadow: `var(--salsa-shadow${name})` }} />
+            <div key={name} style={SWATCH}>
+              <span style={{ ...SHAPE, boxShadow: `var(--salsa-shadow${name})` }} />
               <code>{`--salsa-shadow${name}`}</code>
             </div>
           ))}
         </div>
         <h3>{t('gallery.icons')}</h3>
-        <ul class="gallery-row gallery-icons" data-testid="gallery-icons" aria-label={t('gallery.icons')}>
+        <ul data-testid="gallery-icons" aria-label={t('gallery.icons')} style={LIST}>
           {ICONS.map(([name, icon]) => (
-            <li key={name}>
-              <Icon icon={icon} />
+            <li key={name} style={ICON_ITEM}>
+              <span style={ICON_SIZE}>
+                <Icon icon={icon} />
+              </span>
               <code>{name}</code>
             </li>
           ))}
         </ul>
       </section>
 
-      <section class="gallery-section" data-testid="gallery-button" aria-labelledby="gallery-button-h">
+      <section style={SECTION} data-testid="gallery-button" aria-labelledby="gallery-button-h">
         <h2 id="gallery-button-h">{t('gallery.button')}</h2>
-        <div class="gallery-row">
+        <div style={ROW_CENTRE}>
           <Button variant="primary" testId="gallery-button-primary" onClick={noop}>
             {t('gallery.button.primary')}
           </Button>
@@ -131,7 +147,7 @@ export function GalleryView() {
             {t('gallery.button.busy')}
           </Button>
         </div>
-        <div class="gallery-row">
+        <div style={ROW_CENTRE}>
           <Button variant="quiet" testId="gallery-button-quiet" onClick={noop}>
             {t('gallery.button.quiet')}
           </Button>
@@ -149,9 +165,9 @@ export function GalleryView() {
         </div>
       </section>
 
-      <section class="gallery-section" data-testid="gallery-status" aria-labelledby="gallery-status-h">
+      <section style={SECTION} data-testid="gallery-status" aria-labelledby="gallery-status-h">
         <h2 id="gallery-status-h">{t('gallery.status')}</h2>
-        <div class="gallery-row">
+        <div style={ROW}>
           {TONES.map((tone) => (
             <StatusPill key={tone} tone={tone} testId={`gallery-pill-${tone}`}>
               {t(`gallery.status.${tone}`)}
@@ -162,7 +178,7 @@ export function GalleryView() {
             {3}
           </Badge>
         </div>
-        <div class="gallery-row">
+        <div style={ROW}>
           <Card testId="gallery-card">
             <p>{t('gallery.card')}</p>
           </Card>
@@ -172,7 +188,7 @@ export function GalleryView() {
         </div>
       </section>
 
-      <section class="gallery-section" data-testid="gallery-page" aria-labelledby="gallery-page-h">
+      <section style={SECTION} data-testid="gallery-page" aria-labelledby="gallery-page-h">
         <h2 id="gallery-page-h">{t('gallery.page')}</h2>
         <PageHeader
           as="h3"
@@ -199,7 +215,7 @@ export function GalleryView() {
         <Skeleton label={t('state.loading')} testId="gallery-skeleton" />
       </section>
 
-      <section class="gallery-section" data-testid="gallery-field" aria-labelledby="gallery-field-h">
+      <section style={SECTION} data-testid="gallery-field" aria-labelledby="gallery-field-h">
         <h2 id="gallery-field-h">{t('gallery.field')}</h2>
         <Field id="gallery-field-empty" label={t('gallery.field.empty')} value="" />
         <Field id="gallery-field-value" label={t('gallery.field.value')} value={t('gallery.field.value.sample')} />
@@ -216,9 +232,11 @@ export function GalleryView() {
           error={t('gallery.field.error')}
         />
         <Field id="gallery-field-disabled" label={t('gallery.field.disabled')} value="" disabled />
+        <Field id="gallery-field-email" type="email" label={t('gallery.field.email')} value="alice@example.com" />
+        <Field id="gallery-field-search" type="search" label={t('gallery.field.search')} value="" compact />
       </section>
 
-      <section class="gallery-section" data-testid="gallery-menu" aria-labelledby="gallery-menu-h">
+      <section style={SECTION} data-testid="gallery-menu" aria-labelledby="gallery-menu-h">
         <h2 id="gallery-menu-h">{t('gallery.menu')}</h2>
         <div>
           <Menu
@@ -249,7 +267,7 @@ function GalleryControls() {
   const [kind, setKind] = useState('ssh');
   const kinds = (['ssh', 'vnc', 'rdp'] as const).map((value) => ({ value, label: t(`kind.${value}`) }));
   return (
-    <section class="gallery-section" data-testid="gallery-controls" aria-labelledby="gallery-controls-h">
+    <section style={SECTION} data-testid="gallery-controls" aria-labelledby="gallery-controls-h">
       <h2 id="gallery-controls-h">{t('gallery.controls')}</h2>
       <Select
         id="gallery-select"
@@ -290,7 +308,7 @@ function GalleryControls() {
 
 function GalleryForm() {
   return (
-    <section class="gallery-section" data-testid="gallery-form" aria-labelledby="gallery-form-h">
+    <section style={SECTION} data-testid="gallery-form" aria-labelledby="gallery-form-h">
       <h2 id="gallery-form-h">{t('gallery.form')}</h2>
       <Form
         id="gallery-form-sample"
@@ -317,7 +335,7 @@ function GalleryForm() {
 
 function GalleryTable() {
   return (
-    <section class="gallery-section" data-testid="gallery-table" aria-labelledby="gallery-table-h">
+    <section style={SECTION} data-testid="gallery-table" aria-labelledby="gallery-table-h">
       <h2 id="gallery-table-h">{t('gallery.table')}</h2>
       <Table
         id="gallery-table-sample"
@@ -353,7 +371,7 @@ function GalleryDialog() {
   const field = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState('');
   return (
-    <section class="gallery-section" data-testid="gallery-dialog" aria-labelledby="gallery-dialog-h">
+    <section style={SECTION} data-testid="gallery-dialog" aria-labelledby="gallery-dialog-h">
       <h2 id="gallery-dialog-h">{t('gallery.dialog')}</h2>
       <div>
         <Button testId="gallery-dialog-open" onClick={() => setOpen(true)}>
@@ -404,7 +422,7 @@ function GalleryTabs() {
   };
   const enter = (key: string) => document.getElementById(panelId('gallery-tabs', key))?.focus();
   return (
-    <section class="gallery-section" data-testid="gallery-tabs" aria-labelledby="gallery-tabs-h">
+    <section style={SECTION} data-testid="gallery-tabs" aria-labelledby="gallery-tabs-h">
       <h2 id="gallery-tabs-h">{t('gallery.tabs')}</h2>
       <Tabs
         id="gallery-tabs"
@@ -443,7 +461,7 @@ const SAMPLE_TOASTS: readonly ToastItem[] = [
 function GalleryToasts() {
   const [toasts, setToasts] = useState(SAMPLE_TOASTS);
   return (
-    <section class="gallery-section" data-testid="gallery-toasts" aria-labelledby="gallery-toasts-h">
+    <section style={SECTION} data-testid="gallery-toasts" aria-labelledby="gallery-toasts-h">
       <h2 id="gallery-toasts-h">{t('gallery.toasts')}</h2>
       <Toasts
         label={t('gallery.toasts.label')}

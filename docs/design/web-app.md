@@ -164,8 +164,8 @@ The views use the parts below them in this list; none of those reaches back up t
 The navigation is a column beside the page (`views/nav.tsx`, `nav.ts`):
 
 - **Its places:** Targets, Sessions (N) while a tab is open, Runs, Inbox, Recordings and Skills;
-  under **Administration**, Live sessions and Audit log for an admin or an auditor, and for an
-  admin also Connections, Users, Agents, Nodes and Operations. At its head are the button that
+  under **Oversight**, Live sessions and Audit log for an admin or an auditor; and under
+  **Administration**, for an admin, Connections, Users, Agents, Nodes and Operations. At its head are the button that
   collapses it, Salsa's mark (a link home) and the search (the command palette, also Ctrl+K). At
   its foot is the user's menu: the theme, Preferences, Your agents, Third-party notices and Sign
   out.
@@ -180,7 +180,7 @@ The navigation is a column beside the page (`views/nav.tsx`, `nav.ts`):
 - **Keyboard:** a skip link is the first thing Tab reaches. Each navigation sets `document.title`
   (with `(N) ` in front while anything waits for the person) and moves the focus to the view's
   `h1`; a session's focus then goes into its element.
-- **The states** every view shares (`views/states.tsx`): loading, not found, forbidden, error
+- **The states** every view shares (`views/states.tsx`): loading (the design system's skeleton), not found, forbidden, error
   with Retry, and offline, which retries by itself when the browser is back online.
 - **Signed out,** a page has no navigation. Sign-in, first run and an invitation's page are each a
   card in the middle of the window.
@@ -223,12 +223,16 @@ inverse.
 
 ### Sign-in and first run
 
-- **Sign-in** reads `GET /auth/methods` and offers the identity provider's link when there is one,
-  and **Sign in with a passkey** where the browser has passkeys. A failed sign-in says why, with
-  Try again where another try can help.
+- **Sign-in** reads `GET /auth/methods` and offers the identity provider's link when there is one
+  (**Continue with single sign-on**), and **Use a passkey** where the browser has passkeys. A
+  failed sign-in says why, with Try again where another try can help. While first run is open
+  nobody can sign in yet: the card says the server is new, and its primary action is **Set up
+  this server**.
 - **First run:** while the server has no admin, `salsa serve` prints
   `PUBLIC_URL/app/setup#code=CODE`. The view takes the code out of the URL at once, so it isn't in
-  the history, and its form makes the first admin, a local account with a new passkey. Home then
+  the history's addresses (the entry's state keeps it, for a reload), and doesn't ask for it: its
+  form asks for an email and a name, and makes the first admin, a local account with a new
+  passkey. Opened without a code, or with one the server refuses, it has a field for it. Home then
   shows that admin a checklist (a connection, an LLM provider, people with roles) until it is done
   or hidden.
 - **An invitation's link** (`/app/invite#code=`) works the same way: the page says who is invited
@@ -255,20 +259,27 @@ Every open session is a tab, as in a browser (`workspace/`).
 - **Hidden tabs** tell their sessions so: a background desktop presents nothing and says so to
   the gateway, as a hidden browser tab does. Shown again, it presents at
   once.
-- **The bar** is one line above the screen: the session's name, the tab list, and the selected
-  session's actions. A tab shows its kind, its name and a dot for its state (connecting, open,
+- **The bar** is one line above the screen: the tab list and the selected session's actions. The
+  selected tab says the session's name; the page's heading has it too, for a screen reader, and
+  takes no room. A tab shows its kind, its name and a dot for its state (connecting, open,
   reconnecting, closed, failed, or waiting for the person); the state is read with the tab's name
   by a screen reader.
 - **The actions:** Agent (shows the agent panel beside a target's session), Ask (a question about
-  a desktop's screen), Full screen, and the **Session menu**: Send Ctrl+Alt+Del, Send the Windows
-  key, Send Alt+Tab, Paste from this computer, Full screen with the mouse locked, Zoom, Mute sound
-  and Teach a skill for a desktop; Screen reader mode, Skipped lines…, Upload a file… and
-  Download a file… for a terminal; Copy join link, Share to watch, Details and Close. The escape
+  a desktop's screen), Full screen, and the **Session menu**, in four groups: what goes to the
+  computer (Send Ctrl+Alt+Del, Send the Windows key, Send Alt+Tab and Paste from this computer for
+  a desktop; Upload a file… and Download a file… for a terminal), how the screen shows (Full
+  screen with the mouse locked, Mute sound and Zoom for a desktop; Screen reader mode and Skipped
+  lines… for a terminal), showing it to others (Copy join link and Share a watch link for people, a
+  desktop's Teach a skill for an agent), and Details and Close. The escape
   chord leaves the session's full screen and gives the keyboard back to the page; the menu's foot
   says which chord it is.
 - **The strip** under the bar appears when there is something to say: who watches, an agent
   session's lease with Pause, Take over and Hand back, an agent's request for a person, and for
   the person's own run its last step, Steps and Stop.
+- **A desktop smaller than its pane** (one that keeps its own size) stands in the pane's middle,
+  on whole device pixels (`@salsa/client`'s `middle`), with what is drawn over it (the pointer,
+  marks). Around it is the page's colour, not a band of another; in full screen it is dark.
+- **While it connects** the screen's place says so in one line, "Connecting to NAME…".
 - **Over the screen:** a skeleton while it connects, a line while it reconnects, and once it has
   ended a card that says why, with Reopen (or Back to Targets when a reopen could only fail). The
   last screen stays under the card, dimmed.
@@ -290,9 +301,11 @@ shows and which operations it calls. What is particular:
 - **Home** draws the targets with `<salsa-targets>`, the picker an embedder gets. Above them are
   the task box ("What should an agent do?"), what needs the person, what runs now, and the
   person's recent targets.
-- **The Inbox** lists confirmations as cards (`confirms/card.tsx`): what the agent wants to do,
-  why in its own words, a desktop action's screen with a mark where it acts, and Confirm and
-  Decline. A confirmation also has a page of its own, which a held call links to.
+- **The Inbox** lists confirmations as cards (`confirms/card.tsx`): who wants to do what, on which
+  target, why in the agent's own words, a desktop action's screen with a mark where it acts, and
+  Confirm and Decline. In the list a card is compact: a long detail is its first lines, with the
+  whole a press away, and the screen is a small picture that a press enlarges. A confirmation
+  also has a page of its own, which a held call links to, where both are whole.
 - **Recordings** verifies a recording before it plays it: `recording_get` says how many segments
   verify and by which anchor, and a recording that fails has no player. The player is
   `<salsa-player>`, fed by `@salsa/api`; beside an agent's recording are its calls, each a seek.
@@ -343,7 +356,7 @@ shows and which operations it calls. What is particular:
 one for `[data-theme="dark"]`: the neutrals (`--salsa-color-bg`, `-surface`, `-sunken`, `-text`,
 `-text-muted`, `-border`, `-border-subtle`), the accent and the focus ring, the four statuses
 (success, warning, danger, info, each with a text-on and a subtle variant), type, spacing, radius,
-two shadows and one motion time.
+two shadows, and one motion time and its curve.
 
 Text meets 4.5:1 on each surface, and the focus ring and a control's border 3:1, in both themes
 (`ds/tokens.test.ts` computes them). Styles use the tokens alone, never a colour of their own.
@@ -353,20 +366,28 @@ to the elements' defaults).
 
 ### The look
 
-- **Three layers of calm neutrals.** The page; a raised surface for what groups (the navigation,
-  cards, tables, menus, dialogs, buttons); a sunken one for what is typed or quoted (fields, code,
-  a table's head). Light lines part rows and outline cards; the stronger border is a control's
-  boundary.
+- **Three layers of calm neutrals.** The page; a raised surface for what groups or is typed in
+  (the navigation, cards, tables, menus, dialogs, buttons, fields); a sunken one for what is quoted
+  or can't be changed (code, a read-only or disabled field, a segmented control's track). Light
+  lines part rows and outline cards; the stronger border is a control's boundary.
 - **One accent,** for a view's primary action and the current place. Nothing else is
   accent-coloured but a link.
 - **Status has a colour and a word.** The colour never says it alone.
-- **Type.** Five sizes; controls and dense text at the smallest, in the medium weight. Numbers
-  that line up are tabular. Ids, addresses and commands are in the mono font.
+- **Type.** Five sizes: 13, 14, 16, 20 and 24 px at the browser's default. The body is the second;
+  controls' labels, tables and dense text are the smallest, in the medium weight; a page's title
+  is the fourth. Numbers that line up are tabular. Ids, addresses and commands are in the mono
+  font.
+- **Fields.** The surface inside the control's border, which darkens under the pointer and takes
+  the focus ring's colour with the focus. A segmented control's chosen part is raised to the
+  surface, neutral.
+- **Focus.** A ring on a control a keyboard reached. A page's heading, focused when the page
+  opens so that a screen reader starts there, shows none.
 - **A shadow means it floats:** menus, toasts and dialogs, and nothing in the page's flow.
 - **Buttons.** `primary` once in a view, for its main action; `secondary` for the rest; `quiet`
   for what repeats in a row or a toolbar; `danger` for what destroys.
 - **Icons** stand beside a name, or in a control that has one. Never alone as the only sign.
-- **Motion** is one short time (140 ms), and none under `prefers-reduced-motion`.
+- **Motion** is one short time (140 ms) on one curve, for a hover, a press and what opens, and none
+  under `prefers-reduced-motion`.
 
 The elements draw themselves in their shadow roots by the same rules on the same tokens, so an
 embedder's page has the look too.

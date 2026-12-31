@@ -110,12 +110,14 @@ test("two sessions switched, the session menu used and the preferences saved wit
     await expect(menu).toBeFocused();
     await ringed(page);
     await keys.press('Enter');
-    await expect(ssh.getByTestId('app-session-menu-screen-reader')).toBeFocused();
-    await ringed(page);
-    // Next is Upload: dev-ssh's own terminal moves files (it, and Download, come
-    // before Copy join link).
-    await keys.press('ArrowDown');
+    // First is Upload: dev-ssh's own terminal moves files (it, and Download, are the menu's
+    // first group, what goes to the computer); then how the screen shows, Screen reader mode.
     await expect(ssh.getByTestId('app-session-menu-upload')).toBeFocused();
+    await ringed(page);
+    await keys.press('ArrowDown');
+    await expect(ssh.getByTestId('app-session-menu-download')).toBeFocused();
+    await keys.press('ArrowDown');
+    await expect(ssh.getByTestId('app-session-menu-screen-reader')).toBeFocused();
     await keys.press('Escape');
     await expect(menu).toBeFocused();
     await keys.press('ArrowUp');

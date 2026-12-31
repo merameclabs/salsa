@@ -46,7 +46,7 @@ test("a run's events become steps, a waiting confirmation with its approval", ()
   );
   assert.equal(waiting.at(-1)?.approval, 'ap-1');
   assert.equal(waiting.at(-1)?.text, 'keyboard on fake');
-  // Once decided, the confirmation asks nothing.
+  // Once decided, the confirmation is no step: its action before it and the decision after it say it.
   const decided = steps(
     [
       ...events,
@@ -58,11 +58,14 @@ test("a run's events become steps, a waiting confirmation with its approval", ()
     ],
     null,
   );
-  assert.equal(decided.find((s) => s.kind === 'confirmation')?.approval, null);
+  assert.deepEqual(decided.map((s) => s.label), ['started', 'action', 'session', 'model', 'action', 'declined']);
+  // One no action said (its event lost) stays, in the policy's words, and asks nothing.
+  const bare = steps(events.filter((e) => e.seq !== 5), null);
+  assert.deepEqual([bare.at(-1)?.label, bare.at(-1)?.text, bare.at(-1)?.approval], ['confirmation', 'keyboard on fake', null]);
   // The declined call's refusal (the edge's words to the model) isn't a step: the decision says it.
   assert.deepEqual(
     decided.slice(-2).map((s) => s.label),
-    ['confirmation', 'declined'],
+    ['action', 'declined'],
   );
   assert.deepEqual(watchIn(events), { id: 'sh-1', kind: 'desktop', session: 'sh-1' });
   assert.equal(watchIn([event(2, 'session', '', { handle: 'sh-2', desktop: false })]), null);
@@ -197,9 +200,10 @@ test("agent-run-provider-trouble: a provider's trouble one after another is one 
     steps(events, null).map((s) => [s.label, s.text, s.as]),
     [
       ['started', 'Print salsa', 'person'],
-      ['retrying', 'The provider claude couldn’t answer: it answered 529. Salsa asks it again in 2 s.', 'note'],
+      // Of the server's sentence, when Salsa asks again.
+      ['retrying', 'Salsa asks it again in 2 s.', 'note'],
       ['model', 'Printing.', 'agent'],
-      ['retrying', 'The provider claude couldn’t answer: it answered 503. Salsa asks it again in 2 s.', 'note'],
+      ['retrying', 'Salsa asks it again in 2 s.', 'note'],
     ],
   );
   const held = run({ state: 'retrying' });
@@ -455,8 +459,8 @@ test("a person's decline is one step, and a result that failed is its code and t
   const denied = event(3, 'result', 'policy_denied: the dev user declined this action', { tool: 'shell_run', ok: false });
   // Declined: "You declined it.", once, and not the edge's policy_denied to the model after it.
   const declined = steps([...held, decided('declined'), denied, event(4, 'model', 'May I read /proc/loadavg instead?')], null);
-  assert.deepEqual(declined.map((s) => s.label), ['action', 'confirmation', 'declined', 'model']);
-  assert.equal(declined[2]?.text, '');
+  assert.deepEqual(declined.map((s) => s.label), ['action', 'declined', 'model']);
+  assert.equal(declined[1]?.text, '');
   // Only the declined call's own refusal goes: a later call the policy refuses is a step.
   const later = event(6, 'result', 'policy_denied: no policy permits shell.run on prod-ssh', { tool: 'shell_run', ok: false });
   const again = steps([...held, decided('declined'), denied, event(5, 'action', 'run w', { tool: 'shell_run' }), later], null);
@@ -495,12 +499,12 @@ test('each error code an action can come back with has a sentence of its own, as
   assert.deepEqual(FAILURES, {
     policy_denied: 'Salsa’s policy for agents doesn’t allow this action.',
     paused: 'The session is paused, so the agent waits until it is handed back.',
-    control_revoked: 'A person has the session, so the agent waits until it is handed back.',
-    unauthenticated: 'Salsa didn’t know the agent any more, so it didn’t act.',
+    control_revoked: 'A person is in control, so the agent waits until they hand back.',
+    unauthenticated: 'Salsa no longer recognised the agent, so it didn’t act.',
     forbidden: 'The agent may not do this here.',
     permission_denied: 'The target’s account may not read or write there.',
     target_denied: 'Salsa may not connect to the target’s address.',
-    invalid_request: 'Salsa couldn’t take the action as the agent asked for it.',
+    invalid_request: 'The agent’s request wasn’t valid, so Salsa didn’t act.',
     not_found: 'What the agent named isn’t there.',
     session_expired: 'The session had ended.',
     precondition_failed: 'What the agent acted on had changed, so it didn’t act.',
@@ -514,7 +518,7 @@ test('each error code an action can come back with has a sentence of its own, as
     history_unavailable: 'Salsa can’t show that history.',
     rate_limited: 'The agent is over one of its limits, or too many of its actions wait for you.',
     busy: 'Salsa is busy starting other sessions.',
-    store_away: 'Salsa’s store couldn’t be reached.',
+    store_away: 'Salsa’s database couldn’t be reached. Try again in a moment.',
     internal: 'Something went wrong inside Salsa.',
     invalid_client: 'Salsa didn’t know the app the agent named.',
     invalid_redirect_uri: 'Salsa didn’t know the address the agent named.',
@@ -541,4 +545,15 @@ test('a held call has what its action’s words don’t say, and whether that is
   assert.deepEqual([more, cut], ['env A="1"', true]);
   const plain = held({})!;
   assert.deepEqual([plain.what, plain.more, plain.cut], ['Run ls', '', false]);
+});
+
+test("an end in the agent's last words says them once: the step before it has them", () => {
+  const said = [event(0, 'started', 'Print it'), event(1, 'model', 'Printed.')];
+  const same = steps([...said, event(2, 'ended', 'Printed.')], null).at(-1)!;
+  assert.deepEqual([same.kind, same.label, same.text], ['ended', 'ended-said', '']);
+  // Other words, or words that weren't the step just before, are the end's own.
+  const other = steps([...said, event(2, 'ended', 'Stopped by you')], null).at(-1)!;
+  assert.deepEqual([other.label, other.text], ['ended', 'Stopped by you']);
+  const later = steps([...said, event(2, 'message', 'And then?'), event(3, 'ended', 'Printed.')], null).at(-1)!;
+  assert.deepEqual([later.label, later.text], ['ended', 'Printed.']);
 });

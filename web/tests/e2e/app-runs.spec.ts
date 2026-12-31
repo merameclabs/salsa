@@ -76,6 +76,7 @@ test('an admin sets up a provider, and a person gives an agent a task beside a d
   const dialog = page.getByTestId('app-providers-edit-dialog');
   // What only the admin has comes first; the rest starts as Anthropic's.
   await expect(dialog.getByTestId('app-providers-edit-key')).toBeFocused();
+  await dialog.getByTestId('app-providers-edit-more-summary').click();
   await expect(dialog.getByTestId('app-providers-edit-name')).toHaveValue('claude');
   await dialog.getByTestId('app-providers-edit-name').fill(name);
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
@@ -85,13 +86,13 @@ test('an admin sets up a provider, and a person gives an agent a task beside a d
   // A wrong key is said as the provider is set up, in its vendor's words; the right one answers.
   await dialog.getByTestId('app-providers-edit-key').fill('sk-ant-e2e-wrong');
   await dialog.getByTestId('app-providers-save').click();
-  await expect(page.getByTestId('app-providers-status')).toHaveText(`Set up ${name}.`);
+  await expect(page.getByTestId('app-providers-status')).toHaveText(`${name} is set up.`);
   const tested = page.getByTestId('app-providers-tested');
   await expect(tested).toHaveText(`The provider ${name} answered 401 (authentication_error: invalid x-api-key).`);
   await page.getByTestId(`app-providers-change-${name}`).click();
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
   await dialog.getByTestId('app-providers-save').click();
-  await expect(tested).toHaveText(`${name} answers.`);
+  await expect(tested).toHaveText(`${name} works: it answered.`);
   await expect(page.getByTestId(`app-providers-key-${name}`)).toContainText('Set');
   await expect(page.getByTestId(`app-providers-change-${name}`)).toBeFocused();
   expect(await page.content()).not.toContain(vendor.key);
@@ -105,11 +106,13 @@ test('an admin sets up a provider, and a person gives an agent a task beside a d
     { timeout: 30_000 },
   );
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
-  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended: Done.');
-  // The tokens used are a meter, named by how many.
+  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended');
+  // The tokens used are a meter, named by how many, which shows in words only once a run at
+  // work has a quarter of its budget left, or less.
   await expect(agent.getByTestId('salsa-agent-tokens')).toHaveAttribute('role', 'meter');
   await expect(agent.getByTestId('salsa-agent-tokens')).toHaveAccessibleName('3120 of 2000000 tokens used');
   await expect(agent.getByTestId('salsa-agent-tokens')).toHaveAttribute('aria-valuenow', '3120');
+  await expect(agent.getByTestId('salsa-agent-tokens')).toHaveClass('unseen');
   await expect(agent.getByTestId('salsa-agent-state')).toHaveText('Done');
   await expect(agent.getByTestId('salsa-agent-log')).toHaveAttribute('role', 'log');
   await expect(agent.getByTestId('salsa-agent-again')).toBeVisible();
@@ -131,6 +134,7 @@ test('an admin sets up an OpenAI provider, and a person gives an agent a task be
   await page.goto(appUrl('admin/providers'));
   await page.getByTestId('app-providers-add').click();
   const dialog = page.getByTestId('app-providers-edit-dialog');
+  await dialog.getByTestId('app-providers-edit-more-summary').click();
   await dialog.getByTestId('app-providers-edit-name').fill(name);
   await expect(dialog.getByTestId('app-providers-edit-kind')).toHaveValue('anthropic');
   await dialog.getByTestId('app-providers-edit-kind').selectOption('openai');
@@ -144,12 +148,12 @@ test('an admin sets up an OpenAI provider, and a person gives an agent a task be
   await dialog.getByTestId('app-providers-edit-kind').selectOption('openai');
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
   await dialog.getByTestId('app-providers-edit-key').press('Enter');
-  await expect(page.getByTestId('app-providers-status')).toHaveText(`Set up ${name}.`);
+  await expect(page.getByTestId('app-providers-status')).toHaveText(`${name} is set up.`);
   await expect(page.getByTestId(`app-providers-kind-${name}`)).toHaveText('OpenAI');
   await expect(page.getByTestId(`app-providers-model-${name}`)).toHaveText('gpt-6.2-sol');
 
   const agent = await startTask(page, desk.target, name, 'Type salsa in the window');
-  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(`${name} · ${desk.target}`);
+  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(name);
   await expect(agent.getByTestId('salsa-agent-run-task')).toHaveAttribute('title', `On ${name} (gpt-6.2-sol): Type salsa in the window`);
   const steps = agent.getByTestId('salsa-agent-steps');
   await expect(steps.getByTestId('salsa-agent-step-action').filter({ hasText: 'type “salsa”' })).toHaveText(
@@ -175,6 +179,7 @@ test('an admin sets up a Gemini provider, and a person gives an agent a task bes
   await page.goto(appUrl('admin/providers'));
   await page.getByTestId('app-providers-add').click();
   const dialog = page.getByTestId('app-providers-edit-dialog');
+  await dialog.getByTestId('app-providers-edit-more-summary').click();
   await dialog.getByTestId('app-providers-edit-name').fill(name);
   await dialog.getByTestId('app-providers-edit-kind').selectOption('gemini');
   await expect(dialog.getByTestId('app-providers-edit-model')).toHaveValue('gemini-3.8-flash');
@@ -182,7 +187,7 @@ test('an admin sets up a Gemini provider, and a person gives an agent a task bes
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
   await dialog.getByTestId('app-providers-edit-key').press('Enter');
-  await expect(page.getByTestId('app-providers-status')).toHaveText(`Set up ${name}.`);
+  await expect(page.getByTestId('app-providers-status')).toHaveText(`${name} is set up.`);
   await expect(page.getByTestId(`app-providers-kind-${name}`)).toHaveText('Gemini');
   await expect(page.getByTestId(`app-providers-model-${name}`)).toHaveText('gemini-3.8-flash');
 
@@ -222,7 +227,7 @@ test('an act held on a prod desktop waits, and the person confirms it in place @
   await expect(agent.getByTestId('salsa-agent-step-confirmation')).toHaveCount(0);
   await held.getByTestId('salsa-agent-confirm').click();
   await expect(agent.getByTestId('salsa-agent-step-decided')).toHaveText('You confirmed it.', { timeout: 30_000 });
-  await expect(agent.getByTestId('salsa-agent-step-confirmation')).toContainText(`on ${desk.target}`);
+  await expect(agent.getByTestId('salsa-agent-step-confirmation')).toHaveCount(0);
   await expect(held).toHaveCount(0);
   await expect(agent.getByTestId('salsa-agent-confirm')).toHaveCount(0);
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
@@ -256,7 +261,7 @@ test('a person stops a run while the model thinks, and starts a new task @app', 
   });
   expect(small.log, JSON.stringify(small)).toBeGreaterThan(8 * small.rem + 8);
   expect(small.task, JSON.stringify(small)).toBeLessThan(2 * small.rem);
-  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(`${name} · ${desk.target}`);
+  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(name);
   await expect(agent.getByTestId('salsa-agent-run-task')).toHaveAttribute('title', `On ${name} (claude-opus-5-5): Type salsa in the window`);
   // (With a run, the head's first piece is its state: the heading is a screen reader's alone.)
   await expect(agent.getByRole('heading', { name: 'Agent' })).toHaveCount(1);
@@ -361,7 +366,7 @@ test("a long run's steps scroll in the panel: the session keeps its size, and a 
     });
     await confirm.click();
     await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
-    await expect(agent.getByTestId('salsa-agent-step-ended')).toHaveText('Ended: Done.');
+    await expect(agent.getByTestId('salsa-agent-step-ended')).toHaveText('Ended');
     await expect(agent.getByTestId('salsa-agent-step-ended')).toBeInViewport({ ratio: 1 });
     expect(await sizes()).toEqual(before);
   } finally {
@@ -379,13 +384,14 @@ test('the provider dialog saves on Enter, and asks for the key again in a senten
   await page.goto(appUrl('admin/providers'));
   await page.getByTestId('app-providers-add').click();
   const dialog = page.getByTestId('app-providers-edit-dialog');
+  await dialog.getByTestId('app-providers-edit-more-summary').click();
   await dialog.getByTestId('app-providers-edit-name').fill(name);
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
   await dialog.getByTestId('app-providers-edit-url').press('Enter');
   await expect(dialog.getByRole('alert')).toHaveText('A new provider needs its API key.');
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
   await dialog.getByTestId('app-providers-edit-key').press('Enter');
-  await expect(page.getByTestId('app-providers-status')).toHaveText(`Set up ${name}.`);
+  await expect(page.getByTestId('app-providers-status')).toHaveText(`${name} is set up.`);
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId(`app-providers-change-${name}`)).toBeFocused();
 
@@ -401,8 +407,11 @@ test('the provider dialog saves on Enter, and asks for the key again in a senten
   expect(shown, "the table's box").not.toBeNull();
   expect((shown?.x ?? 0) + (shown?.width ?? 0), "the right edge of the table's box").toBeLessThanOrEqual(1280);
   expect((menu?.x ?? 0) + (menu?.width ?? 0), "the right edge of the row's menu").toBeLessThanOrEqual((shown?.x ?? 0) + (shown?.width ?? 0));
-  await expect(page.getByTestId(`app-providers-roles-${name}`)).toHaveText('None yet');
-  await expect(page.getByTestId('app-providers-roles-hint')).toHaveText('A provider with no role yet: change it and add a role, so that its people can use it.');
+  // It has no role, and --dev's one user may use every provider: the page says who can, and warns of nothing.
+  await expect(page.getByTestId('app-providers-table').getByRole('columnheader', { name: 'Who can use it' })).toBeVisible();
+  await expect(page.getByTestId(`app-providers-roles-${name}`)).toHaveText('You (dev mode)');
+  await expect(page.getByTestId(`app-providers-roles-${name}`)).not.toHaveClass(/ds-pill/);
+  await expect(page.getByTestId('app-providers-roles-hint')).toHaveCount(0);
   for (const cell of ['model', 'url']) {
     // Its lines: the tops of its boxes (a long word's pieces, which may break between them, are
     // boxes of their own on one line).
@@ -420,7 +429,7 @@ test('the provider dialog saves on Enter, and asks for the key again in a senten
   await expect(dialog.getByTestId('app-providers-edit-model')).toBeFocused();
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}/gateway`);
   await dialog.getByTestId('app-providers-edit-url').press('Enter');
-  await expect(dialog.getByRole('alert')).toHaveText('A new base URL or CA needs the key again: a kept key never goes to a new address or trust.');
+  await expect(dialog.getByRole('alert')).toHaveText('Enter the key again: Salsa never sends a saved key to a new address or CA.');
   await expect(dialog.getByTestId('app-providers-edit-key')).toHaveAttribute('aria-invalid', 'true');
   expect(puts).toEqual([]);
   // With the key, Enter saves the change.
@@ -451,6 +460,7 @@ test('the provider dialog takes CA certificates in PEM, refuses what is not one 
   await page.goto(appUrl('admin/providers'));
   await page.getByTestId('app-providers-add').click();
   const dialog = page.getByTestId('app-providers-edit-dialog');
+  await dialog.getByTestId('app-providers-edit-more-summary').click();
   await dialog.getByTestId('app-providers-edit-name').fill(name);
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
@@ -478,14 +488,14 @@ test('the provider dialog takes CA certificates in PEM, refuses what is not one 
   // The CA's certificate: saved, and shown again when the provider is changed.
   await field.fill(ca.pem);
   await dialog.getByTestId('app-providers-save').click();
-  await expect(page.getByTestId('app-providers-status')).toHaveText(`Set up ${name}.`);
+  await expect(page.getByTestId('app-providers-status')).toHaveText(`${name} is set up.`);
   await page.getByTestId(`app-providers-change-${name}`).click();
   await expect(field).toHaveValue(ca.pem);
   // Cleared, with no key: the key is asked for again, and nothing is sent.
   const before = puts.length;
   await field.fill('');
   await dialog.getByTestId('app-providers-save').click();
-  await expect(dialog.getByRole('alert')).toHaveText('A new base URL or CA needs the key again: a kept key never goes to a new address or trust.');
+  await expect(dialog.getByRole('alert')).toHaveText('Enter the key again: Salsa never sends a saved key to a new address or CA.');
   expect(puts.length).toBe(before);
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);
   await dialog.getByTestId('app-providers-save').click();
@@ -512,6 +522,7 @@ test('the provider dialog refuses CA certificates over 64 KiB at the field, and 
   await page.goto(appUrl('admin/providers'));
   await page.getByTestId('app-providers-add').click();
   const dialog = page.getByTestId('app-providers-edit-dialog');
+  await dialog.getByTestId('app-providers-edit-more-summary').click();
   await dialog.getByTestId('app-providers-edit-name').fill(providerName());
   await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor.port}`);
   await dialog.getByTestId('app-providers-edit-key').fill(vendor.key);

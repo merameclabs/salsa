@@ -71,7 +71,12 @@ test('an ssh target is tested from its page: reached, its key trusted, its certi
     }
     await testOn(page, ok.target, ['passed', 'passed', 'passed'], `Connected to 127.0.0.1:${s.port}: it is the host you trust, and it took the credentials.`);
     await expect(page.getByTestId('admin-test-detail')).toHaveCount(0);
+    // It works, so the next step is its session; a test that failed offers none.
+    await expect(page.getByTestId('admin-test-open')).toHaveText(`Open ${ok.target}`);
+    await expect(page.getByTestId('admin-test-open')).toHaveAttribute('href', new URL(appUrl(`targets/${ok.target}`)).pathname);
+    await expect(page.getByTestId('admin-test-result').locator('dt').nth(2)).toHaveText('Signed in');
     await testOn(page, closed, ['failed', 'untried', 'untried'], 'Salsa couldn’t reach 127.0.0.1:');
+    await expect(page.getByTestId('admin-test-open')).toHaveCount(0);
     await expect(page.getByTestId('admin-test-detail')).toContainText('refused');
     await testOn(page, badpin, ['passed', 'failed', 'untried'], 'presented a key that isn’t the trusted one');
     await expect(page.getByTestId('admin-test-detail')).toContainText(s.host_key_sha256);

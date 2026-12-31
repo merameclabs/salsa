@@ -317,8 +317,8 @@ test('the vision, end to end, on the release binary', async ({ page }) => {
       await openInbox(page);
       const item = card(page, approval.id);
       await expect(item).toBeVisible({ timeout: 20_000 });
-      await expect(item.getByTestId('app-confirm-what')).toContainText(env.agent.name);
-      await expect(item.getByTestId('app-confirm-what')).toContainText('prod-ssh');
+      await expect(item.getByTestId('app-confirm-plain')).toContainText(env.agent.name);
+      await expect(item.getByTestId('app-confirm-plain')).toContainText('prod-ssh');
       await expect(item.getByTestId('app-confirm-detail')).toHaveText(cmd);
       await item.getByTestId('app-confirm-yes').click();
       await expect(page.getByTestId('app-inbox-status')).toHaveText('Confirmed: run a command on prod-ssh.');
@@ -382,7 +382,7 @@ test('the vision, end to end, on the release binary', async ({ page }) => {
 
       // Take over: the agent is refused.
       await watching.getByTestId('app-lease-take-over').click();
-      await expect(watching.getByTestId('app-lease-state')).toHaveText('You are in control.');
+      await expect(watching.getByTestId('app-lease-state')).toHaveText('You’re in control.');
       const refused = await agent.call('observe', { handle });
       expect(refused.isError).toBe(true);
       expect(refused.sc['code']).toBe('control_revoked');

@@ -51,7 +51,7 @@ for doc in docs/dev-recipes.md docs/guides/agents.md; do
   mapfile -t commands < <(grep -oE '^ *just demo-local( --[a-z-]+)*' "$REPO_ROOT/$doc" | sed 's/^ *//' | sort -u)
   [[ ${commands[*]} == "just demo-local just demo-local --confirm" ]] ||
     fail "$doc's demo-local commands are '${commands[*]}', want 'just demo-local' and 'just demo-local --confirm'"
-  for c in self-ssh self-vnc self-rdp Ctrl-C 'ssh -N -L' 'Agents, LLM providers'; do
+  for c in self-ssh self-vnc self-rdp Ctrl-C 'ssh -N -L' 'Agents, Model providers'; do
     tr '\n' ' ' <"$REPO_ROOT/$doc" | tr -s ' ' | grep -qF -- "$c" || fail "$doc says nothing of $c"
   done
 done

@@ -2,7 +2,8 @@
 // and how many there are, filtered and searched by the server (with thousands
 // live, the page asks for what it shows and no more). The shown page is read again every 1.5 s, so
 // that it follows sessions as they start and end within 2 s; a search or a filter asks again at
-// once. Each says who, where, since when, what kind, and who is attached and in control. An admin
+// once. Each says who, where, since when, what kind, its state in a word (watched, connected,
+// unattended) and who is attached and in control. An admin
 // watches any session, an agent's too (the workspace's join, as a visible watcher), and ends any,
 // after a confirmation; an auditor reads alone. Each shows its screen's thumbnail,
 // read every second while it is on screen. Someone else's screens show
@@ -23,6 +24,7 @@ import { Field } from '../ds/field.tsx';
 import { useFocusKept } from '../ds/focus-kept.ts';
 import { Icon } from '../ds/icon.tsx';
 import { type Path, bot, monitor, squareTerminal } from '../ds/icons.ts';
+import { StatusPill, type Tone } from '../ds/pill.tsx';
 import { RadioGroup } from '../ds/radio-group.tsx';
 import { Select } from '../ds/select.tsx';
 import { Table } from '../ds/table.tsx';
@@ -117,17 +119,37 @@ function kindIcon(s: LiveSession): Path {
 }
 
 /** When it started: how long ago, its exact time on hover. */
-function Since({ s, words = false }: { readonly s: LiveSession; readonly words?: boolean }) {
-  const since = ago(s.started_at);
+function Since({ s }: { readonly s: LiveSession }) {
   return (
     <time dateTime={s.started_at} title={when(s.started_at)}>
-      {words ? t('live.started', { ago: since }) : since}
+      {ago(s.started_at)}
     </time>
   );
 }
 
+/** A session's state in a word, by who is attached now: someone watches it, someone is in control
+ * of it, no one is attached (an agent at work alone), or its node didn't say. */
+function stateOf(s: LiveSession): { readonly tone: Tone; readonly word: string } {
+  if (s.participants === null) return { tone: 'neutral', word: t('live.state.unknown') };
+  if (s.participants.some((p) => p.role === 'viewer')) return { tone: 'info', word: t('live.state.watched') };
+  if (s.participants.some((p) => p.role === 'controller')) return { tone: 'success', word: t('live.state.connected') };
+  return { tone: 'neutral', word: t('live.state.unattended') };
+}
+
+/** The state, a dot and a word. */
+function State({ s }: { readonly s: LiveSession }) {
+  const { tone, word } = stateOf(s);
+  return (
+    <StatusPill tone={tone} testId="app-live-state">
+      {word}
+    </StatusPill>
+  );
+}
+
 /** Who is attached: who is in control, and who watches; unknown when another node of the cluster
- * holds it and didn't say (`participants` null). */
+ * holds it and didn't say (`participants` null). It leaves out what
+ * the card or the row says already (who, and the state): a person in control of their own session,
+ * and no one. */
 function People({ s }: { readonly s: LiveSession }) {
   const participants = s.participants;
   if (participants === null) {
@@ -142,13 +164,16 @@ function People({ s }: { readonly s: LiveSession }) {
       .filter((p) => p.role === role)
       .map((p) => p.name)
       .join(', ');
-  const control = names('controller');
+  // A participant is listed by a name alone (a user's name, else their email), with no id to tell
+  // the owner by: only a controller listed by the very words of `who` is taken for the owner.
+  const own = s.handle === null && names('controller') === s.who;
+  const control = own ? '' : names('controller');
   const watching = names('viewer');
+  if (control === '' && watching === '') return null;
   return (
     <div class="live-people" data-testid="app-live-people">
       {control !== '' && <p data-testid="app-live-control">{t('live.in-control', { names: control })}</p>}
       {watching !== '' && <p data-testid="app-live-watching">{t('live.watching', { names: watching })}</p>}
-      {control === '' && watching === '' && <p>{t('live.people.none')}</p>}
     </div>
   );
 }
@@ -291,14 +316,14 @@ export function LiveSessions() {
         {watches && s.watch !== null && unlistedWatch && (
           <a
             href={href({ view: 'join', session: s.watch, kind: s.kind, unlisted: true })}
-            class="ds-button secondary small"
+            class="ds-button quiet small"
             data-testid="app-live-watch-unlisted"
             aria-label={t('live.watch.unlisted.label', { who: s.who, target: s.target })}
           >
             {t('live.watch.unlisted')}
           </a>
         )}
-        <Button size="small" testId="app-live-end" label={t('live.end.label', { who: s.who, target: s.target })} onClick={() => setEnding(s)}>
+        <Button variant="quiet" size="small" testId="app-live-end" label={t('live.end.label', { who: s.who, target: s.target })} onClick={() => setEnding(s)}>
           {t('live.end')}
         </Button>
       </>
@@ -310,43 +335,40 @@ export function LiveSessions() {
   const more = list.state === 'ready' && items.length < list.total;
   return (
     <div ref={section} class="live">
-      <form role="search" aria-label={t('live.filters')} class="live-filters" data-testid="app-live-filters" onSubmit={(e) => {
-          e.preventDefault();
-          search(typed, 0);
-        }}
-      >
-        <Field
-          id="app-live-q"
-          type="search"
-          label={t('live.q')}
-          value={typed}
-          onInput={search}
-          description={t('live.q.hint')}
-          error={long ? t('search.long', { count: SEARCH_MOST_BYTES }) : undefined}
-          errorTestId="app-live-q-error"
-          errorAlert
-        />
-        <Select
-          id="app-live-which"
-          label={t('live.which')}
-          value={which}
-          onChange={(value) => {
-            setWhich(value in WHICH ? (value as Which) : 'all');
-            setLimit(LIVE_PAGE);
+      <div class="live-tools">
+        <form role="search" aria-label={t('live.filters')} class="live-filters" data-testid="app-live-filters" onSubmit={(e) => {
+            e.preventDefault();
+            search(typed, 0);
           }}
-          choices={[
-            { value: 'all', label: t('live.which.all') },
-            { value: 'terminal', label: t('live.which.terminal') },
-            { value: 'desktop', label: t('live.which.desktop') },
-            { value: 'agent', label: t('live.which.agent') },
-            { value: 'needs', label: t('live.which.needs') },
-          ]}
-        />
-      </form>
-      <div class="live-bar">
-        <p role="status" data-testid="app-live-count" class="view-text">
-          {list.state !== 'ready' ? '' : more ? t('live.count.shown', { count: list.total, shown: items.length }) : t('live.count', { count: list.total })}
-        </p>
+        >
+          <Field
+            id="app-live-q"
+            type="search"
+            label={t('live.q')}
+            compact
+            value={typed}
+            onInput={search}
+            error={long ? t('search.long', { count: SEARCH_MOST_BYTES }) : undefined}
+            errorTestId="app-live-q-error"
+            errorAlert
+          />
+          <Select
+            id="app-live-which"
+            label={t('live.which')}
+            value={which}
+            onChange={(value) => {
+              setWhich(value in WHICH ? (value as Which) : 'all');
+              setLimit(LIVE_PAGE);
+            }}
+            choices={[
+              { value: 'all', label: t('live.which.all') },
+              { value: 'terminal', label: t('live.which.terminal') },
+              { value: 'desktop', label: t('live.which.desktop') },
+              { value: 'agent', label: t('live.which.agent') },
+              { value: 'needs', label: t('live.which.needs') },
+            ]}
+          />
+        </form>
         <RadioGroup
           id="app-live-view"
           legend={t('live.view')}
@@ -361,9 +383,14 @@ export function LiveSessions() {
           choiceTestId="app-live-view"
         />
       </div>
-      <p role="status" data-testid="app-live-said" class="view-text">
-        {said}
-      </p>
+      <div class="live-bar">
+        <p role="status" data-testid="app-live-count" class="view-text">
+          {list.state !== 'ready' ? '' : more ? t('live.count.shown', { count: list.total, shown: items.length }) : t('live.count', { count: list.total })}
+        </p>
+        <p role="status" data-testid="app-live-said" class="view-text">
+          {said}
+        </p>
+      </div>
       {confirming && (
         <div class="live-step-up" data-testid="app-live-step-up">
           <p role="status">{t('live.step-up')}</p>
@@ -381,18 +408,21 @@ export function LiveSessions() {
             <li key={s.id} class="ds-card live-card" data-testid="app-live-card">
               <Thumbnail session={s} confirmed={confirmations} onLocked={(on) => lock(s.id, on)} />
               <div class="live-card-words">
-                <h2 class="live-card-who" data-testid="app-live-who">
-                  {s.who}
-                </h2>
+                <div class="live-card-head">
+                  <h2 class="live-card-who" data-testid="app-live-who">
+                    {s.who}
+                  </h2>
+                  <State s={s} />
+                </div>
                 <p class="live-card-where">
                   <Icon icon={kindIcon(s)} />
                   <span class="live-card-target" data-testid="app-live-target">
                     {s.target}
                   </span>
                   <span class="live-card-kind">{kindText(s)}</span>
-                </p>
-                <p class="live-card-since" data-testid={`app-live-${s.id}`}>
-                  <Since s={s} words />
+                  <span class="live-card-since" data-testid={`app-live-${s.id}`}>
+                    <Since s={s} />
+                  </span>
                 </p>
                 <People s={s} />
               </div>
@@ -408,7 +438,8 @@ export function LiveSessions() {
           // its row widened the table past its region.
           wraps
           caption={t('live.table.caption')}
-          columns={[t('live.table.since'), t('live.table.screen'), t('live.table.who'), t('live.table.target'), t('live.table.kind'), t('live.table.people')]}
+          captionHidden
+          columns={[t('live.table.since'), t('live.table.screen'), t('live.table.who'), t('live.table.target'), t('live.table.state')]}
           {...(admin ? { actions: t('live.table.actions') } : {})}
           rows={items.map((s) => ({
             key: s.id,
@@ -422,11 +453,15 @@ export function LiveSessions() {
               <span key="who" data-testid="app-live-who">
                 {s.who}
               </span>,
-              <span key="target" data-testid="app-live-target">
-                {s.target}
-              </span>,
-              kindText(s),
-              <People key="people" s={s} />,
+              // The target, and its kind under it; the state's word, and who is attached under it.
+              <div key="target" class="admin-two">
+                <span data-testid="app-live-target">{s.target}</span>
+                <span class="admin-two-more">{kindText(s)}</span>
+              </div>,
+              <div key="state" class="live-attached">
+                <State s={s} />
+                <People s={s} />
+              </div>,
             ],
             actions: actions(s),
           }))}

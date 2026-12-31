@@ -11,12 +11,13 @@ import { t } from '../messages/index.ts';
 import { decidedText } from './model.ts';
 import { type Waiting, decided, onWaiting, refreshIfIdle, waiting } from './waiting.ts';
 
-/** Confirms or declines `a`, then calls `said` with what to say: its decision, or why it couldn't
- * be (decided or gone meanwhile, or the error). */
-export function decideListed(a: Approval, decision: 'confirm' | 'decline', said: (text: string) => void): void {
+/** Confirms or declines `a`, then calls `said` with what to say: its decision (and whose it was,
+ * by its run's `task`, where the list knows it), or why it couldn't be (decided or gone meanwhile,
+ * or the error). */
+export function decideListed(a: Approval, decision: 'confirm' | 'decline', said: (text: string) => void, task: string | null = null): void {
   api.approvalDecide(a.id, { decision }).then(
     (done) => {
-      said(decidedText(done));
+      said(decidedText(done, task));
       decided(a.id);
     },
     (e: unknown) => {

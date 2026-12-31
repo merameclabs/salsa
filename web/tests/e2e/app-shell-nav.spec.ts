@@ -1,6 +1,6 @@
 // The app's navigation is at the side of the page.
 //
-// - At 1280 × 800 an admin sees every place, in two groups (their work, and Administration), each
+// - At 1280 × 800 an admin sees every place, in three groups (their work, Oversight and Administration), each
 //   with an icon and its name; the current one is marked by more than its colour; Inbox's count is
 //   a badge, its name says it in words, and a count that rises is said in a live region.
 // - Its button collapses it to its icons (each name then the link's tooltip, and still its
@@ -19,7 +19,8 @@ import { appSignOut, appSignedIn, appUrl, axeViolations, focused, headingFocused
 import { addVirtualAuthenticator, loginUrl, stubWaiting } from './helpers.ts';
 
 const WORK = ['targets', 'runs', 'inbox', 'recordings', 'skills'] as const;
-const ADMIN = ['live', 'audit', 'admin', 'users', 'agents', 'nodes', 'operations'] as const;
+const OVERSIGHT = ['live', 'audit'] as const;
+const ADMIN = ['admin', 'users', 'agents', 'nodes', 'operations'] as const;
 const NAMES: Record<string, string> = {
   targets: 'Targets',
   runs: 'Runs',
@@ -79,7 +80,7 @@ async function recordForms(page: Page): Promise<void> {
 
 const formsSeen = (page: Page) => page.evaluate(() => (window as unknown as { __salsaNavForms: (string | null)[] }).__salsaNavForms);
 
-test('an admin sees every place at the side, grouped, with icons and counts; someone else has no Administration @app', async ({ browser }) => {
+test('an admin sees every place at the side, grouped, with icons and counts; someone else has neither Oversight nor Administration @app', async ({ browser }) => {
   test.setTimeout(60_000);
   const viewport = { width: 1280, height: 800 };
   const frank = await appSignedIn(browser, 'frank@example.test', '', { viewport });
@@ -107,20 +108,27 @@ test('an admin sees every place at the side, grouped, with icons and counts; som
   await expect(frank.getByTestId('app-nav-home')).toHaveAccessibleName('Salsa, home');
   await expect(frank.getByTestId('app-nav-home').locator('svg')).toBeVisible();
 
-  // The two groups, in order: the person's work, then Administration, which has its name.
+  // The three groups, in order: the person's work, then Oversight and Administration, each with
+  // its name.
   const ids = (list: string) => frank.getByTestId(list).locator('a').evaluateAll((links) => links.map((a) => (a as HTMLElement).dataset['testid']));
   expect(await ids('app-nav-work')).toEqual(WORK.map((id) => `app-nav-${id}`));
+  expect(await ids('app-nav-oversight')).toEqual(OVERSIGHT.map((id) => `app-nav-${id}`));
   expect(await ids('app-nav-administration')).toEqual(ADMIN.map((id) => `app-nav-${id}`));
-  await expect(frank.getByRole('list', { name: 'Administration' })).toHaveCount(1);
-  await expect(nav.getByText('Administration', { exact: true })).toBeVisible();
+  expect(await nav.locator('a').evaluateAll((links) => links.map((a) => (a as HTMLElement).dataset['testid']))).toEqual(
+    [...WORK, ...OVERSIGHT, ...ADMIN].map((id) => `app-nav-${id}`),
+  );
+  for (const name of ['Oversight', 'Administration']) {
+    await expect(frank.getByRole('list', { name })).toHaveCount(1);
+    await expect(nav.getByText(name, { exact: true })).toBeVisible();
+  }
   // Each place: an icon (hidden from a screen reader) and its name, seen, inside the window.
-  for (const id of [...WORK, ...ADMIN]) {
+  for (const id of [...WORK, ...OVERSIGHT, ...ADMIN]) {
     const link = place(frank, id);
     await expect(link.locator('svg[aria-hidden="true"]')).toBeVisible();
     await expect(link.getByText(NAMES[id]!, { exact: true })).toBeVisible();
     await expect(link).not.toHaveAttribute('title');
   }
-  await insideWindow(frank, [...WORK, ...ADMIN].map((id) => `app-nav-${id}`));
+  await insideWindow(frank, [...WORK, ...OVERSIGHT, ...ADMIN].map((id) => `app-nav-${id}`));
   await noSidewaysScroll(frank);
 
   // The current place is marked by more than its colour: a bar at its edge and a stronger weight.
@@ -162,8 +170,10 @@ test('an admin sees every place at the side, grouped, with icons and counts; som
   const alice = await appSignedIn(browser, 'alice@example.test', '', { viewport });
   await expect(alice.getByTestId('salsa-targets-list')).toBeVisible();
   expect(await alice.getByTestId('app-nav-work').locator('a').count()).toBe(WORK.length);
-  await expect(alice.getByTestId('app-nav-administration')).toHaveCount(0);
-  await expect(alice.getByRole('navigation', { name: 'Main' }).getByText('Administration', { exact: true })).toHaveCount(0);
+  for (const [list, name] of [['app-nav-oversight', 'Oversight'], ['app-nav-administration', 'Administration']] as const) {
+    await expect(alice.getByTestId(list)).toHaveCount(0);
+    await expect(alice.getByRole('navigation', { name: 'Main' }).getByText(name, { exact: true })).toHaveCount(0);
+  }
   await alice.context().close();
 });
 
@@ -225,7 +235,7 @@ test('what the live region said goes at sign-out: signed in again in the same pa
   await page.reload();
   await expect(page.getByTestId('app-passkeys-list').or(page.getByTestId('app-passkeys-empty'))).toBeVisible();
   await page.getByTestId('app-passkey-add').click();
-  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Passkey added');
+  await expect(page.getByTestId('app-passkeys-status')).toHaveText('Added a passkey.');
   // A count rises, and is said.
   const said = page.getByTestId('app-nav-said');
   await expect(page.getByTestId('app-nav-inbox-badge')).toHaveText('1');
@@ -278,7 +288,7 @@ test('the navigation collapses to its icons, and the choice is kept across a rel
   const rail = await sideWidth(page);
   expect(rail).toBeLessThan(80);
   expect((await page.getByTestId('app-main').boundingBox())!.width).toBe(mainWhole + whole - rail);
-  for (const id of [...WORK, ...ADMIN]) {
+  for (const id of [...WORK, ...OVERSIGHT, ...ADMIN]) {
     const link = place(page, id);
     await expect(link.locator('svg')).toBeVisible();
     await expect(link).toHaveAccessibleName(NAMES[id]!);
@@ -348,6 +358,8 @@ test('in a session the navigation starts collapsed, and what is chosen there is 
   await expect(place(page, 'sessions')).toHaveAttribute('title', 'Sessions (1)');
   expect(await page.evaluate(() => [localStorage.getItem('salsa.nav'), localStorage.getItem('salsa.nav.session')])).toEqual([null, null]);
   await noSidewaysScroll(page);
+  // Every place fits at this height, Sessions among them: the navigation doesn't scroll.
+  expect(await page.locator('nav.shell-nav').evaluate((n) => n.scrollHeight <= n.clientHeight)).toBe(true);
 
   // The pages are whole still; back in the session, collapsed.
   await place(page, 'targets').click();
@@ -397,7 +409,7 @@ test("at a tablet's width the navigation is its icons, every place one click awa
   await noSidewaysScroll(page);
 
   // Every place is there, and one click away.
-  for (const id of [...WORK, ...ADMIN]) {
+  for (const id of [...WORK, ...OVERSIGHT, ...ADMIN]) {
     await expect(place(page, id)).toBeVisible();
     await expect(place(page, id)).toHaveAccessibleName(NAMES[id]!);
   }
@@ -420,7 +432,7 @@ test("at a tablet's width the navigation is its icons, every place one click awa
   await expect(button).toBeFocused();
   expect(await sideWidth(page)).toBeGreaterThan(180);
   expect((await page.getByTestId('app-main').boundingBox())!.x).toBe(rail);
-  for (const id of [...WORK, ...ADMIN]) await expect(place(page, id).getByText(NAMES[id]!, { exact: true })).toBeVisible();
+  for (const id of [...WORK, ...OVERSIGHT, ...ADMIN]) await expect(place(page, id).getByText(NAMES[id]!, { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('salsa.nav'))).toBe('expanded');
   await noSidewaysScroll(page);
   // Escape closes it, the focus on its button.
@@ -542,16 +554,16 @@ test("at a phone's width a menu button opens the navigation over the page @app",
   await expect(button).toBeVisible();
   await expect(button).toHaveAccessibleName('Navigation');
   await expect(button).toHaveAttribute('aria-expanded', 'false');
-  for (const id of [...WORK, ...ADMIN]) await expect(place(page, id)).toBeHidden();
+  for (const id of [...WORK, ...OVERSIGHT, ...ADMIN]) await expect(place(page, id)).toBeHidden();
   await expect(page.getByTestId('app-user-menu')).toBeHidden();
   await noSidewaysScroll(page);
 
   // It opens the navigation over the page: every place with its name, and the user's menu.
   await button.click();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
-  for (const id of [...WORK, ...ADMIN]) await expect(place(page, id).getByText(NAMES[id]!, { exact: true })).toBeVisible();
+  for (const id of [...WORK, ...OVERSIGHT, ...ADMIN]) await expect(place(page, id).getByText(NAMES[id]!, { exact: true })).toBeVisible();
   await expect(page.getByTestId('app-user-menu')).toBeVisible();
-  await insideWindow(page, [...WORK, ...ADMIN].map((id) => `app-nav-${id}`));
+  await insideWindow(page, [...WORK, ...OVERSIGHT, ...ADMIN].map((id) => `app-nav-${id}`));
   expect((await page.getByTestId('app-main').boundingBox())!.y).toBe(bar.height);
   await noSidewaysScroll(page);
   // The user's menu, there, inside the window.

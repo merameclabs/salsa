@@ -186,6 +186,21 @@ export async function chooseProvider(agent: Locator, name: string): Promise<void
     .toMatch(new RegExp(`^(no choice|${name})$`));
 }
 
+/** Opens the new-task form's More options (its other targets, its provider), if they are closed. */
+export async function moreOptions(scope: Page | Locator): Promise<void> {
+  const more = scope.getByTestId('app-runs-new-more');
+  // Runs' form shows them once the person is in it.
+  if ((await more.count()) === 0) await scope.getByTestId('app-runs-new-task').focus();
+  if ((await more.getAttribute('open')) === null) await scope.getByTestId('app-runs-new-more-toggle').click();
+  await expect(more).toHaveAttribute('open', '');
+}
+
+/** Chooses provider `name` in the new-task form, under its More options. */
+export async function formProvider(scope: Page | Locator, name: string): Promise<void> {
+  await moreOptions(scope);
+  await scope.getByTestId('app-runs-new-provider').selectOption(name);
+}
+
 /** Removes provider `name`, if it is there. */
 export async function removeProvider(page: Page, name: string): Promise<void> {
   await page.request.delete(`${salsaUrl()}/api/v1/admin/providers/${name}`, { headers: { 'if-match': '*', 'sec-fetch-site': 'same-origin' } });

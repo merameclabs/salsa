@@ -93,9 +93,9 @@ test("a terminal run's agent asks for a person: they take over its terminal from
   const tab = page.getByTestId(`app-tab-join.${id}`);
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await panelOpen(w);
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await expect(w.getByTestId('app-lease-request-reason')).toHaveText(reason);
-  await expect(tab).not.toContainText('needs you');
+  await expect(tab).not.toContainText('waiting for you');
   await typeLine(page, 'echo PERSON-$((40+2))');
   await expect.poll(() => screenText(page, `app-panel-join.${id}`), { timeout: 15_000 }).toMatch(/^PERSON-42$/m);
 
@@ -111,7 +111,7 @@ test("a terminal run's agent asks for a person: they take over its terminal from
 
   // The panel says the person has its terminal; Hand back, in the tab: the model hears it.
   await page.getByTestId(`app-tab-${target}`).click();
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('You have its terminal.');
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('You’re in control of its terminal.');
   await tab.click();
   await w.getByTestId('app-lease-hand-back').click();
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.');
@@ -120,7 +120,7 @@ test("a terminal run's agent asks for a person: they take over its terminal from
   writeFileSync(after, '');
   await page.getByTestId(`app-tab-${target}`).click();
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
-  await expect(agent.getByTestId('salsa-agent-step-ended')).toContainText('Installed, with your help.');
+  await expect(agent.getByTestId('salsa-agent-step-model').last()).toContainText('Installed, with your help.');
   await expect(agent.getByTestId('salsa-agent-step-lease')).toHaveText([
     /^It asks you: The agent asks you to approve something\./,
     'Control: A person took over: the agent waits for the hand-back.',
@@ -172,7 +172,7 @@ test("a person's terminal whose shell ended is no longer offered: its tab ends, 
   const w = panel(page, `join.${first}`);
   const tab = page.getByTestId(`app-tab-join.${first}`);
   await panelOpen(w);
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await typeLine(page, 'exit');
   // Its tab ends as a terminal whose shell exited: no lease bar, nothing to take over.
   await expect(w.getByTestId('app-session-reconnect')).toBeVisible({ timeout: 15_000 });
@@ -207,7 +207,7 @@ test("a person's terminal whose shell ended is no longer offered: its tab ends, 
   await inbox.close();
 
   // While the request is open, the ended terminal's tab doesn't say it needs the person.
-  await expect(tab).not.toContainText('needs you');
+  await expect(tab).not.toContainText('waiting for you');
   await tab.click();
   await expect(w.getByTestId('app-lease')).toHaveCount(0);
   await expect(w.getByTestId('app-lease-take-over')).toHaveCount(0);

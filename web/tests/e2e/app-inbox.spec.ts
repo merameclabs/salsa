@@ -124,9 +124,10 @@ test('a held act shows in the Inbox without a reload, with its screen, and is co
   await openInbox(page);
   const c = card(page, held.id);
   await expect(c).toBeVisible();
-  await expect(c.getByTestId('app-confirm-what')).toHaveText(`dev (dev) · pointer · ${desk.target}`);
+  await expect(c.getByTestId('app-confirm-plain')).toHaveText(`dev wants to use the mouse on ${desk.target}`);
+  await expect(c.getByTestId('app-confirm-what')).toHaveText('Dev mode’s agent · pointer');
   await expect(c.getByTestId('app-confirm-detail')).toHaveText('click 200,100 left x1');
-  await expect(c.getByTestId('app-confirm-expires')).toHaveText(/^Expires /);
+  await expect(c.getByTestId('app-confirm-expires')).toHaveText(/^Expires in \d+ (s|min)$/);
   await expect(c.getByTestId('app-confirm-binds')).toHaveText('It runs only if the screen under the numbered marks is unchanged.');
   // The screen it was held on, loaded, with marker 1 on (200, 100) of the picture.
   const image = c.getByTestId('app-confirm-screen-image');
@@ -140,10 +141,30 @@ test('a held act shows in the Inbox without a reload, with its screen, and is co
   // On a laptop, a phone and a low window, in three browsers.
   await onThePicture(page, held.id, { x: 200, y: 100 }, null, 'chromium');
   await inOtherBrowsers(held.id, { x: 200, y: 100 }, null);
-  // A press on it opens it at its full size, to read what is small.
-  const [whole] = await Promise.all([page.waitForEvent('popup'), image.click()]);
-  await expect.poll(() => whole.locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(natural.w);
-  await whole.close();
+  // In the list it is a small picture: a press shows it large in its place, its mark on the same
+  // point of it, and a press again small.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const zoom = c.getByTestId('app-confirm-screen-zoom');
+  await expect(zoom).toHaveAttribute('aria-expanded', 'false');
+  await expect(zoom).toHaveAccessibleName(/The numbers mark where it acts\. Show it larger$/);
+  const small = (await image.boundingBox())!;
+  expect(small.height).toBeLessThanOrEqual(150);
+  await zoom.click();
+  await expect(zoom).toHaveAttribute('aria-expanded', 'true');
+  await expect(zoom).toHaveAccessibleName(/Show it smaller$/);
+  const large = (await image.boundingBox())!;
+  expect(large.height).toBeGreaterThan(2 * small.height);
+  await onThePicture(page, held.id, { x: 200, y: 100 }, null, 'chromium, enlarged');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await zoom.click();
+  await expect(zoom).toHaveAttribute('aria-expanded', 'false');
+
+  // The second press of a double-click decides nothing (in a list it lands on the next card's
+  // button, once the first one's card has gone from under the pointer): it still waits.
+  await c.getByTestId('app-confirm-no').dispatchEvent('click', { detail: 2 });
+  await c.getByTestId('app-confirm-yes').dispatchEvent('click', { detail: 2 });
+  expect((await pageApi(page, 'GET', `/me/approvals/${held.id}`)).body.status).toBe('pending');
+  await expect(c.getByTestId('app-confirm-yes')).not.toHaveAttribute('aria-busy', 'true');
 
   // Confirm: the card goes, the status says so, and the same act runs.
   await c.getByTestId('app-confirm-yes').click();
@@ -267,11 +288,20 @@ test("a held call's link opens its confirmation, which says once it was answered
   await page.goto(held.url);
   await expect(page.getByTestId('app-confirmation')).toBeVisible();
   await expectTitle(page, 'Confirmation · Salsa');
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
   const c = card(page, held.id);
-  await expect(c.getByTestId('app-confirm-what')).toHaveText(`dev (dev) · pointer · ${desk.target}`);
+  await expect(c.getByTestId('app-confirm-plain')).toHaveText(`dev wants to use the mouse on ${desk.target}`);
+  await expect(c.getByTestId('app-confirm-what')).toHaveText('Dev mode’s agent · pointer');
   await expect(c.getByTestId('app-confirm-detail')).toHaveText('click 300,200 left x1');
-  await expect.poll(() => c.getByTestId('app-confirm-screen-image').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  const image = c.getByTestId('app-confirm-screen-image');
+  await expect.poll(() => image.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  // On its own page the screen is large, and a press on it opens it at its full size, to read
+  // what is small.
+  await expect(c.getByTestId('app-confirm-screen-zoom')).toHaveCount(0);
+  const natural = await image.evaluate((i) => (i as HTMLImageElement).naturalWidth);
+  const [whole] = await Promise.all([page.waitForEvent('popup'), image.click()]);
+  await expect.poll(() => whole.locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(natural);
+  await whole.close();
 
   await c.getByTestId('app-confirm-yes').click();
   await expect(page.getByTestId('app-confirm-state')).toHaveText('Confirmed: it runs when the agent tries again.');
@@ -282,14 +312,14 @@ test("a held call's link opens its confirmation, which says once it was answered
   expect(ran.isError, JSON.stringify(ran.sc)).toBe(false);
   // The link opened again: it was answered, and used; no buttons, and no screen (it is dropped).
   await page.goto(held.url);
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('Confirmed, and done.');
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Confirmed, and it ran.');
   await expect(c.getByTestId('app-confirm-yes')).toHaveCount(0);
   await expect(c.getByTestId('app-confirm-screen')).toHaveCount(0);
 
   // One answered elsewhere while the page shows it: the page follows.
   const other = await holdAct(page, desk.target, 310, 210);
   await page.goto(other.url);
-  await expect(page.getByTestId('app-confirm-state')).toHaveText('It waits for you.');
+  await expect(page.getByTestId('app-confirm-state')).toHaveText('Waiting for you');
   const decided = await page.request.post(`${salsaUrl()}/api/v1/me/approvals/${other.id}`, { data: { decision: 'decline' } });
   expect(decided.status()).toBe(200);
   await expect(page.getByTestId('app-confirm-state')).toHaveText('Declined: the agent was told.', { timeout: 10_000 });
@@ -343,8 +373,8 @@ test("a suspended session says so in its row, and its Watch resumes it @app", as
   const row = page.locator('tr', { has: page.getByTestId(`app-inbox-session-${handle}`) });
   await expect(row).toBeVisible({ timeout: 10_000 });
   const suspended = row.getByTestId('app-inbox-session-suspended');
-  await expect(suspended).toHaveText('Suspended after idling: Watch reconnects it first.', { timeout: 15_000 });
-  await expect(row.getByTestId('app-inbox-session-control')).toHaveText('The agent is in control. Suspended after idling: Watch reconnects it first.');
+  await expect(suspended).toHaveText('Suspended while idle. Watch reconnects it.', { timeout: 15_000 });
+  await expect(row.getByTestId('app-inbox-session-control')).toHaveText('The agent is in control. Suspended while idle. Watch reconnects it.');
   const listed = await pageApi(page, 'GET', '/me/agent-sessions');
   const item = listed.body.items.find((s: { handle: string }) => s.handle === handle);
   expect([item?.suspended, item?.suspended_reason], JSON.stringify(listed.body)).toEqual([true, 'idle']);
@@ -382,7 +412,7 @@ test("a session whose connection was lost says so in its row @app", async ({ pag
   const row = page.locator('tr', { has: page.getByTestId(`app-inbox-session-${handle}`) });
   await expect(row.getByTestId('app-inbox-session-control')).toHaveText('The agent is in control.', { timeout: 10_000 });
   await stopVnc(desk.vnc);
-  await expect(row.getByTestId('app-inbox-session-suspended')).toHaveText('Suspended: its connection to the target was lost. Watch reconnects it first.', { timeout: 15_000 });
+  await expect(row.getByTestId('app-inbox-session-suspended')).toHaveText('Suspended: its connection to the target was lost. Watch reconnects it.', { timeout: 15_000 });
   const listed = await pageApi(page, 'GET', '/me/agent-sessions');
   const item = listed.body.items.find((s: { handle: string }) => s.handle === handle);
   expect([item?.suspended, item?.suspended_reason], JSON.stringify(listed.body)).toEqual([true, 'lost']);
@@ -401,7 +431,9 @@ test("a session with nothing to watch is paused and handed back from its row @ap
   await page.goto(appUrl());
   await openInbox(page);
   const row = page.locator('tr', { has: page.getByTestId(`app-inbox-session-${handle}`) });
-  await expect(row.getByTestId('app-inbox-session-no-watch')).toBeVisible({ timeout: 10_000 });
+  // Nothing to watch: its row has Pause, and no Watch.
+  await expect(row.getByTestId('app-inbox-session-pause')).toBeVisible({ timeout: 10_000 });
+  await expect(row.getByTestId('app-inbox-session-watch')).toHaveCount(0);
   await expect(row.getByTestId('app-inbox-session-control')).toHaveText('The agent is in control.');
   await expect(row.getByTestId('app-inbox-session-hand-back')).toHaveCount(0);
 

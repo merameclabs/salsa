@@ -42,6 +42,13 @@ export async function fill(page: Page, path: string, value: string): Promise<voi
   await field(page, path).fill(value);
 }
 
+/** Opens the form's More options (the settings few people change, folded until then), if closed. */
+export async function moreOptions(page: Page): Promise<void> {
+  const more = page.getByTestId('app-admin-section-more');
+  if ((await more.getAttribute('open')) === null) await page.getByTestId('app-admin-section-more-toggle').click();
+  await expect(more).toHaveAttribute('open', '');
+}
+
 /** Chooses `value` in the radio group whose discriminator is at `path`. */
 export async function choose(page: Page, path: string, value: string): Promise<void> {
   await page.getByTestId(`admin-field-${path}-${value}`).check();
@@ -68,6 +75,12 @@ export async function save(page: Page, name: string): Promise<void> {
   await page.getByTestId('app-admin-save').click();
   await expect(page.getByTestId('app-admin-targets')).toBeVisible();
   await expect(page.getByTestId('app-admin-status')).toHaveText(`Saved ${name}`);
+}
+
+/** Duplicate of `name` from Connections' table: its row menu, then Duplicate. */
+export async function duplicateFromRow(page: Page, name: string): Promise<void> {
+  await page.getByTestId(`app-admin-actions-${name}`).click();
+  await page.getByTestId(`app-admin-copy-${name}`).click();
 }
 
 /** Opens the Delete dialog of `name` from Connections' table: its row menu, then Delete. */

@@ -89,7 +89,7 @@ test('the agent asks, the person replies in the panel and the run goes on; a mes
   const steps = agent.getByTestId('salsa-agent-steps');
   // The question is a step, and the run waits for the reply: the box says it is the reply's.
   await expect(steps.getByTestId('salsa-agent-step-model')).toHaveText(`It said: ${QUESTION}`, { timeout: 30_000 });
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   const box = agent.getByTestId('salsa-agent-message');
   await expect(agent.getByLabel('Your reply to the agent')).toBeVisible();
   expect(vendorRequests(vendor)).toHaveLength(1);
@@ -126,7 +126,7 @@ test('the agent asks, the person replies in the panel and the run goes on; a mes
   await expect(box).toHaveValue('');
   await expect(box).toBeFocused();
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Working…');
-  await expect(agent.getByLabel('Message to the agent')).toBeVisible();
+  await expect(agent.getByLabel('Tell the agent what to change')).toBeVisible();
   // The model's next turn has the reply as the person's words, after its question.
   await expect.poll(() => vendorRequests(vendor).length, { timeout: 15_000 }).toBe(2);
   const second = vendorRequests(vendor)[1]?.body.messages ?? [];
@@ -142,7 +142,7 @@ test('the agent asks, the person replies in the panel and the run goes on; a mes
   expect(existsSync(go)).toBe(false);
   writeFileSync(go, '');
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
-  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended: I typed chat, and pressed Return.');
+  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended');
   const third = vendorRequests(vendor)[2]?.body.messages.at(-1);
   expect(third?.role).toBe('user');
   expect(third?.content.map((c) => c.type)).toEqual(['tool_result', 'tool_result', 'text']);
@@ -159,7 +159,7 @@ test('the chat from the keyboard alone: Tab from the steps reaches the reply, En
   const agent = await startTask(page, desk.target, name, 'Type a word in the window');
   // Start puts the focus on the steps; the reply box is the next stop.
   await expect(agent.getByTestId('salsa-agent-log')).toBeFocused();
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   await page.keyboard.press('Tab');
   await expect(agent.getByTestId('salsa-agent-message')).toBeFocused();
   await page.keyboard.type('chat');
@@ -189,7 +189,7 @@ test("a run's Reply puts the keyboard in its agent panel's reply box, never in t
   desktops.push(desk);
   const task = `Ask me two things on ${desk.target}`;
   const agent = await startTask(page, desk.target, name, task);
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
 
   // A page with no tab of the target: the Runs view's Steps opens it with its agent panel shown and
   // the focus on the reply box, which keeps it once the session has opened beside it.
@@ -214,7 +214,7 @@ test("a run's Reply puts the keyboard in its agent panel's reply box, never in t
   // The target's tab open, with the keyboard in its session: the Inbox's Steps selects it, and the
   // focus goes to the reply box, not to the session.
   const here = panel(page, desk.target);
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   await panelOpen(here);
   await panelElement(here).focus();
   await expect(panelElement(here)).toBeFocused();
@@ -259,7 +259,7 @@ test("on a terminal target, Reply, a reload and Steps keep the keyboard in the a
   await setUpProvider(page, name, vendor);
   const task = `Ask me two things on ${target}`;
   const agent = await startTask(page, target, name, task);
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
 
   /** Waits until `p`'s terminal has opened and drawn its shell, and the client's second try at
    * the focus (a 0 ms timer) has passed, then says where the focus is. */
@@ -291,7 +291,7 @@ test("on a terminal target, Reply, a reload and Steps keep the keyboard in the a
   expect(await screenText(other, `app-panel-${target}`)).not.toContain('notes.txt');
 
   // A reload of the same URL, the run asking again: the reply box once more, after the shell opens.
-  await expect(there.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(there.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   await other.reload();
   there = await settled(other);
   await expect(there.getByTestId('salsa-agent-message')).toBeFocused();
@@ -323,7 +323,7 @@ test('no axe violation on the agent panel while it waits for a reply, in either 
     const desk = await desktopFor(env('SALSA_E2E_STATE'));
     desktops.push(desk);
     const agent = await startTask(page, desk.target, name, 'Type a word in the window');
-    await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+    await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
     for (const v of await axeViolations(page)) found.push(`${theme} a run waiting for a reply: ${v}`);
     await agent.getByTestId('salsa-agent-message-send').click();
     await expect(agent.getByTestId('salsa-agent-message-error')).toBeVisible();

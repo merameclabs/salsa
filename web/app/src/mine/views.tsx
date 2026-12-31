@@ -19,11 +19,13 @@ import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 
 import { useAsked } from '../admin/ask.ts';
 import { FormDialog, Once, useForm } from '../admin/form.tsx';
-import { RowActions, part, useRows } from '../agents/parts.tsx';
+import { RowActions, part, timeOf, useRows } from '../agents/parts.tsx';
 import { allPages, api } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { CheckboxGroup } from '../ds/checkbox-group.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
+import { StatusPill } from '../ds/pill.tsx';
+import { plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
 import { TargetsPicker } from '../runs/target-picker.tsx';
@@ -82,11 +84,16 @@ export function MineView() {
     />
   );
 
-  const stateCell = (row: Row, killed: ConnectedApp['killed']) => (
-    <span key="state" data-testid={`app-mine-state-${part(row.agent)}`}>
-      {stateText(killed, when)}
-    </span>
-  );
+  /** Active, or Killed and under it when (and by whom, when an admin did): the Agents pages' pill. */
+  const stateCell = (row: Row, killed: ConnectedApp['killed']) => {
+    const [word, ...rest] = stateText(killed, when).split(' ');
+    return (
+      <span key="state" class="agents-state" data-testid={`app-mine-state-${part(row.agent)}`}>
+        <StatusPill tone={killed === null ? 'success' : 'danger'}>{word}</StatusPill>
+        {rest.length > 0 && <> <span class="agents-state-when">{rest.join(' ')}</span></>}
+      </span>
+    );
+  };
 
   return (
     <>
@@ -96,33 +103,40 @@ export function MineView() {
       </p>
       <Unread read={lists} onRetry={load} />
       {ready !== null && (
-        <section data-testid="app-mine-apps" aria-labelledby="app-mine-apps-heading">
-          <h2 id="app-mine-apps-heading" data-testid="app-mine-apps-heading" tabIndex={-1}>
-            {t('mine.apps.title')}
-          </h2>
-          <p class="view-text">{t('mine.apps.text')}</p>
+        <section class="mine-section" data-testid="app-mine-apps" aria-labelledby="app-mine-apps-heading">
+          <div>
+            <h2 id="app-mine-apps-heading" data-testid="app-mine-apps-heading" tabIndex={-1}>
+              {t('mine.apps.title')}
+            </h2>
+            <p class="view-text">{t('mine.apps.text')}</p>
+          </div>
           {ready.apps.length === 0 ? (
-            <p>{t('mine.apps.empty')}</p>
+            <p data-testid="app-mine-apps-empty">{t('mine.apps.empty')}</p>
           ) : (
             <Table
               id="app-mine-apps-table"
               caption={t('mine.apps.caption')}
-              columns={[t('mine.apps.name'), t('mine.apps.client'), t('mine.apps.since'), t('mine.apps.used'), t('mine.apps.targets'), t('mine.apps.load'), t('mine.apps.state')]}
+              captionHidden
+              wraps
+              stacks
+              columns={[t('mine.apps.name'), t('mine.apps.targets'), t('mine.apps.used'), t('mine.apps.load'), t('mine.apps.state')]}
               actions={t('mine.apps.actions')}
               rows={ready.apps.map((a) => {
                 const row: Row = { kind: 'apps', id: a.id, agent: a.agent, name: a.name, etag: a.etag };
                 return {
                   key: a.id,
-                  header: <span data-testid={`app-mine-app-${a.id}`}>{a.name}</span>,
+                  // The app's name, and under it the ID it gave when it asked (the consent page's App ID).
+                  header: (
+                    <span class="admin-two">
+                      <span data-testid={`app-mine-app-${a.id}`}>{a.name}</span>
+                      <code class="agents-command admin-two-more" title={t('mine.apps.client')}>
+                        {a.client_id}
+                      </code>
+                    </span>
+                  ),
                   cells: [
-                    <code key="client" class="agents-command">
-                      {a.client_id}
-                    </code>,
-                    <time key="since" dateTime={a.created_at}>
-                      {when(a.created_at)}
-                    </time>,
-                    a.last_used_at === null ? t('mine.never') : when(a.last_used_at),
                     a.targets === null ? t('mine.apps.targets.all') : a.targets.join(', '),
+                    a.last_used_at === null ? t('mine.never') : timeOf(a.last_used_at),
                     <span key="load" data-testid={`app-mine-load-${part(a.agent)}`}>
                       {loadText(a.sessions, a.jobs)}
                     </span>,
@@ -133,25 +147,35 @@ export function MineView() {
               })}
             />
           )}
-          {/* The one command that connects one, with this server's own address. */}
-          <p class="view-text">{t('mine.connect.command')}</p>
-          <p class="agents-command" data-testid="app-mine-connect">
-            {t('mine.connect.run', { url: `${window.location.origin}/mcp` })}
-          </p>
-          <p class="view-text">{t('mine.connect.next')}</p>
-          <p class="view-text">{t('mine.connect.other')}</p>
+          {/* The one command that connects one, with this server's own address: open while there
+              is no app, and folded once one is connected. */}
+          <details class="providers-more" open={ready.apps.length === 0}>
+            <summary data-testid="app-mine-connect-show">{t('mine.connect')}</summary>
+            <div class="providers-more-fields">
+              <p class="view-text">{t('mine.connect.command')}</p>
+              <p class="agents-command" data-testid="app-mine-connect">
+                {t('mine.connect.run', { url: `${window.location.origin}/mcp` })}
+              </p>
+              <p class="view-text">{t('mine.connect.next')}</p>
+              <p class="view-text">{t('mine.connect.other')}</p>
+            </div>
+          </details>
         </section>
       )}
       {ready !== null && (
-        <section data-testid="app-mine-tokens" aria-labelledby="app-mine-tokens-heading">
-          <h2 id="app-mine-tokens-heading" data-testid="app-mine-tokens-heading" tabIndex={-1}>
-            {t('mine.tokens.title')}
-          </h2>
-          <p class="view-text">{t('mine.tokens.text')}</p>
-          <div class="admin-top">
-            <Button variant="primary" testId="app-mine-token-new" onClick={() => setMaking(true)}>
-              {t('mine.tokens.new')}
-            </Button>
+        <section class="mine-section" data-testid="app-mine-tokens" aria-labelledby="app-mine-tokens-heading">
+          <div class="ds-page-header">
+            <div class="ds-page-header-words">
+              <h2 id="app-mine-tokens-heading" data-testid="app-mine-tokens-heading" tabIndex={-1}>
+                {t('mine.tokens.title')}
+              </h2>
+              <p>{t('mine.tokens.text')}</p>
+            </div>
+            <div class="ds-page-header-action">
+              <Button variant="primary" icon={plus} testId="app-mine-token-new" onClick={() => setMaking(true)}>
+                {t('mine.tokens.new')}
+              </Button>
+            </div>
           </div>
           {ready.tokens.length === 0 ? (
             <p data-testid="app-mine-tokens-empty">{t('mine.tokens.empty')}</p>
@@ -159,7 +183,10 @@ export function MineView() {
             <Table
               id="app-mine-tokens-table"
               caption={t('mine.tokens.caption')}
-              columns={[t('mine.tokens.name'), t('mine.tokens.tools'), t('mine.tokens.targets'), t('mine.tokens.expires'), t('mine.apps.used'), t('mine.apps.load'), t('mine.apps.state')]}
+              captionHidden
+              wraps
+              stacks
+              columns={[t('mine.tokens.name'), t('mine.tokens.tools'), t('mine.tokens.targets'), t('mine.tokens.expires'), t('mine.apps.load'), t('mine.apps.state')]}
               actions={t('mine.apps.actions')}
               rows={ready.tokens.map((k) => {
                 const row: Row = { kind: 'tokens', id: k.id, agent: k.agent, name: k.name, etag: k.etag };
@@ -169,10 +196,7 @@ export function MineView() {
                   cells: [
                     k.tools.join(', '),
                     k.targets.join(', '),
-                    <time key="expires" dateTime={k.expires_at}>
-                      {when(k.expires_at)}
-                    </time>,
-                    k.last_used_at === null ? t('mine.never') : when(k.last_used_at),
+                    timeOf(k.expires_at),
                     <span key="load" data-testid={`app-mine-load-${part(k.agent)}`}>
                       {loadText(k.sessions, k.jobs)}
                     </span>,

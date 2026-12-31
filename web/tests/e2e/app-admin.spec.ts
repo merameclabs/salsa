@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { type Request, expect, test } from '@playwright/test';
 
 import { appSignedIn, appUrl, auditEntries, expectTitle, headingFocused } from './app-helpers.ts';
-import { choose, cleanUp, deleteFromRow, field, fill, newSecret, openFromHome, passwordFile, save, sshd } from './app-admin-helpers.ts';
+import { choose, cleanUp, deleteFromRow, duplicateFromRow, field, fill, moreOptions, newSecret, openFromHome, passwordFile, save, sshd } from './app-admin-helpers.ts';
 import { type Rdp, type Vnc, addTarget, env, removeTarget, salsaCli, sshTargetName, startRdp, startVnc, stopVnc, uniqueName } from './desktop-helpers.ts';
 import { loginUrl, salsaUrl } from './helpers.ts';
 
@@ -103,8 +103,12 @@ test('an admin adds an ssh, a vnc and an rdp target in the app, and each opens @
     const row = page.getByTestId('app-admin-table').locator('tr', { has: page.getByTestId(`app-admin-target-${name}`) });
     await expect(row).toContainText(kind);
     await expect(row).toContainText(`127.0.0.1:${port}`);
-    await expect(row).toContainText('API');
+    // One made here says nothing of where it came from; one of the config file says so.
+    await expect(page.getByTestId(`app-admin-source-${name}`)).toHaveCount(0);
   }
+  await page.getByTestId('app-admin-search').fill('dev-ssh');
+  await expect(page.getByTestId('app-admin-source-dev-ssh')).toHaveText('From the server’s config file');
+  await page.getByTestId('app-admin-search').fill('');
   // The form's empty logon resolved by the authentication: NTLM delegates.
   await page.getByTestId(`app-admin-target-${rdpName}`).click();
   await expect(field(page, 'login.logon')).toHaveValue('delegate');
@@ -181,6 +185,10 @@ test("a desktop's password under 8 bytes is given in the form's New secret, whic
   await page.goto(appUrl('admin/targets/new'));
   await fill(page, 'name', name);
   await page.getByTestId('admin-secret-new-password_ref').click();
+  // The dialog asks for a password in a person's words, not the vault's.
+  await expect(dialog.getByRole('heading')).toHaveText('Set a password');
+  await expect(page.getByTestId('app-admin-secret-value')).toHaveAccessibleName('Password');
+  await expect(page.getByTestId('app-admin-secret-name')).toHaveAccessibleName('Name in the vault');
   await expect(page.getByTestId('app-admin-secret-value')).toHaveAccessibleDescription(
     'On one line: 8 to 1,024 bytes, or 1 to 1,024 when each connection it is sent to is a VNC or RDP one.',
   );
@@ -349,6 +357,9 @@ test('an edit made since the page loaded is refused, and Reload shows it @app', 
   const second = await context.newPage();
   for (const page of [first, second]) {
     await page.goto(appUrl(`admin/targets/${name}`));
+    // The clipboard's settings are under More options: folded while they are the defaults.
+    await expect(field(page, 'clipboard.max_bytes')).toBeHidden();
+    await moreOptions(page);
     await expect(field(page, 'clipboard.max_bytes')).toHaveValue('1048576');
     await expect(field(page, 'name')).toHaveAttribute('readonly', '');
     await expectTitle(page, `${name} · Salsa`);
@@ -404,7 +415,7 @@ test("a target is duplicated with its secret's binding shown, and deleted from t
   expect(salsaCli(['secret', 'set', secret, '--target', source], state, 'first-value-1').status).toBe(0);
 
   await page.goto(appUrl(`admin/targets?q=${source}`));
-  await page.getByTestId(`app-admin-duplicate-${source}`).click();
+  await duplicateFromRow(page, source);
   await expect(page.getByTestId('app-admin-target-new')).toBeVisible();
   await expect(page.getByTestId('app-admin-copy-of')).toHaveText(`A copy of ${source}`);
   await expect(field(page, 'name')).toHaveValue('');
@@ -413,7 +424,7 @@ test("a target is duplicated with its secret's binding shown, and deleted from t
   await expect(field(page, 'roles')).toHaveValue('staff');
   await fill(page, 'name', copy);
   const note = page.getByTestId('admin-secret-note-password_ref');
-  await expect(note).toHaveText(`${secret} isn’t bound to this connection, so its sessions won’t get it: replace its value to bind it`);
+  await expect(note).toHaveText(`This connection can’t use ${secret} yet: change the password to allow it.`);
 
   // Replace value: the secret's name read-only, its targets and this one; the note goes.
   await page.getByTestId('admin-secret-replace-password_ref').click();
@@ -465,6 +476,91 @@ test("a target is duplicated with its secret's binding shown, and deleted from t
   expect(removed.at(-1)?.detail).toEqual({ secrets_unbound: [secret], secrets_removed: [own] });
 });
 
+test("Save and test saves a connection and shows its test's result in place, on its own page @app", async ({ page }) => {
+  const state = env('SALSA_E2E_STATE');
+  const name = sshTargetName('adm-save-test');
+  made = { state, targets: [name], secrets: [] };
+  const s = sshd();
+  await page.goto(appUrl('admin/targets/new'));
+  await fill(page, 'name', name);
+  // A host and its port share a line; a new connection's Fetch comes before its pin's field.
+  const host = await field(page, 'address.host').boundingBox();
+  const port = await field(page, 'address.port').boundingBox();
+  expect(port!.y).toBe(host!.y);
+  expect(port!.x).toBeGreaterThan(host!.x + host!.width);
+  expect(port!.width).toBeLessThan(host!.width);
+  const fetch = await page.getByTestId('admin-fetch-ssh-button').boundingBox();
+  expect(fetch!.y).toBeLessThan((await field(page, 'host_trust.sha256').boundingBox())!.y);
+  await fill(page, 'address.host', '127.0.0.1');
+  await fill(page, 'address.port', String(s.port));
+  await fill(page, 'user', s.user);
+  await fill(page, 'host_trust.sha256', s.host_key_sha256);
+  await page.getByTestId('app-admin-save-test').click();
+  // Saved, and on its own page, tested as saved: the host reached and its key the trusted one.
+  await expect(page).toHaveURL(appUrl(`admin/targets/${name}`));
+  await expect(page.getByTestId('app-admin-status')).toHaveText(`Saved ${name}`);
+  await expect(page.getByTestId('admin-test-result')).toBeVisible();
+  await expect(page.getByTestId('admin-test-reach')).toHaveAttribute('data-step', 'passed');
+  await expect(page.getByTestId('admin-test-trust')).toHaveAttribute('data-step', 'passed');
+  // Changed and saved again the same way: the page stays, saved, with a new result and the focus
+  // in the form.
+  await fill(page, 'address.port', '1');
+  await page.getByTestId('app-admin-save-test').click();
+  await expect(page.getByTestId('admin-test-reach')).toHaveAttribute('data-step', 'failed');
+  await expect(page).toHaveURL(appUrl(`admin/targets/${name}`));
+  await expect(page.getByTestId('app-admin-status')).toHaveText(`Saved ${name}`);
+  await expect(field(page, 'address.port')).toHaveValue('1');
+  await expect(field(page, 'name')).toBeFocused();
+  // Save alone goes to the list, as before, and tests nothing.
+  await save(page, name);
+});
+
+test("a new name against its rule is told so in plain words as its field is left, and a refused field's error goes once it is changed @app", async ({ page }) => {
+  await page.goto(appUrl('admin/targets/new'));
+  const name = field(page, 'name');
+  const rule = /Use 1 to 63 lowercase letters, digits and dashes, starting with a letter or digit\./;
+  // Nothing is wrong while it is typed; the rule is said once the field is left.
+  await name.fill('Web 1');
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  await name.press('Tab');
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await expect(name).toHaveAccessibleDescription(rule);
+  // Save says the same in the summary, without asking the server: the page stays.
+  let puts = 0;
+  await page.route(/\/api\/v1\/admin\/targets\//, (route) => {
+    if (route.request().method() === 'PUT') puts += 1;
+    return route.continue();
+  });
+  await page.getByTestId('app-admin-save').click();
+  const summary = page.getByTestId('app-admin-errors');
+  await expect(summary).toBeFocused();
+  // With it, the pin its kind needs and doesn't have yet: both at once, not one after the other.
+  await expect(summary.locator('h2')).toHaveText('There are 2 problems');
+  await expect(summary.getByRole('link').first()).toHaveText(rule);
+  await expect(summary.getByRole('link').first()).toContainText('Name: ');
+  await expect(summary.getByRole('link').nth(1)).toHaveText('Host key pin: Fetch the host’s key, or paste its pin.');
+  await expect(summary).not.toContainText('must match');
+  expect(puts).toBe(0);
+  // A name kept for agents' sandboxes, likewise.
+  await name.fill('sbx-mine');
+  await name.press('Tab');
+  await expect(name).toHaveAccessibleDescription(/Names starting sbx- are kept for agents’ sandboxes\./);
+  // Put right, its field no longer says so.
+  await name.fill('web-1');
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  // What the server refuses (a port out of range) is said at its field until that field changes.
+  await fill(page, 'address.host', '127.0.0.1');
+  await fill(page, 'address.port', '70000');
+  await fill(page, 'user', 'deploy');
+  await fill(page, 'host_trust.sha256', 'SHA256:not-a-pin');
+  await page.getByTestId('app-admin-save').click();
+  const port = field(page, 'address.port');
+  await expect(port).toHaveAttribute('aria-invalid', 'true');
+  await fill(page, 'address.port', '7000');
+  await expect(port).not.toHaveAttribute('aria-invalid', 'true');
+  await expectTitle(page, 'New connection · Salsa');
+});
+
 test("the server's validation errors are named at their fields and in the summary @app", async ({ page }) => {
   const state = env('SALSA_E2E_STATE');
   const name = uniqueName('adm-bad');
@@ -484,7 +580,7 @@ test("the server's validation errors are named at their fields and in the summar
   await expect(summary.locator('h2')).toHaveText('There is 1 problem');
   const port = field(page, 'address.port');
   await expect(port).toHaveAttribute('aria-invalid', 'true');
-  await expect(port).toHaveAccessibleDescription(/ RDP\. is 70000; it must be from 1 to 65535/);
+  await expect(port).toHaveAccessibleDescription(/^is 70000; it must be from 1 to 65535/);
   const link = summary.getByRole('link');
   await expect(link).toHaveAttribute('href', '#admin-field-address.port');
   await expect(link).toContainText('Port');
@@ -492,12 +588,19 @@ test("the server's validation errors are named at their fields and in the summar
   await expect(port).toBeFocused();
   await expect(page).toHaveURL(appUrl('admin/targets/new'));
 
-  // Then the pin, at its field: the port's error goes.
+  // Then the pin, at its field: the port's error goes. What was typed isn't said back.
   await fill(page, 'address.port', '22');
   await page.getByTestId('app-admin-save').click();
   await expect(summary).toBeFocused();
   const pin = field(page, 'host_trust.sha256');
   await expect(pin).toHaveAttribute('aria-invalid', 'true');
+  await expect(summary).not.toContainText('not "');
+  // Left empty, it says what to do, in the form's words.
+  await pin.fill('');
+  await page.getByTestId('app-admin-save').click();
+  await expect(summary.getByRole('link')).toHaveText('Host key pin: Fetch the host’s key, or paste its pin.');
+  await expect(pin).toHaveAccessibleDescription(/Fetch the host’s key, or paste its pin\.$/);
+  await expect(summary).toBeFocused();
   await expect(port).not.toHaveAttribute('aria-invalid', 'true');
   await expect(summary.getByRole('link')).toHaveAttribute('href', '#admin-field-host_trust.sha256');
   await page.keyboard.press('Tab');
@@ -661,7 +764,7 @@ test("every request the admin's walk makes is an operation of api/openapi.json @
   await page.getByTestId(`app-admin-target-${name}`).click();
   await fill(page, 'tags', 'walked');
   await save(page, name);
-  await page.getByTestId(`app-admin-duplicate-${name}`).click();
+  await duplicateFromRow(page, name);
   await fill(page, 'name', `${name}-2`);
   await page.getByTestId('admin-secret-replace-password_ref').click();
   await page.getByTestId('app-admin-secret-value').fill('walk-value-2');
@@ -686,7 +789,7 @@ test("every request the admin's walk makes is an operation of api/openapi.json @
     await expect(page.getByTestId('app-admin-status')).toHaveText(`Deleted ${target}`);
   }
   await page.getByTestId('app-admin-search').fill('');
-  await page.getByTestId('app-admin-duplicate-dev-ssh').click();
+  await duplicateFromRow(page, 'dev-ssh');
   await expect(field(page, 'host_trust.sha256')).not.toHaveValue('');
   await page.goto(appUrl('admin/targets/dev-ssh'));
   await expect(page.getByTestId('app-admin-read-only')).toBeVisible();

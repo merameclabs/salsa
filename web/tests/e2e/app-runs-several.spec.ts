@@ -18,7 +18,7 @@ import { type Locator, type Page, expect, test } from '@playwright/test';
 
 import { appUrl, axeViolations, panel, panelOpen, themed, chooseTarget, addTarget } from './app-helpers.ts';
 import { type Desktop, type SshTarget, desktopFor, env, keyEvents, sshTargetFor, startXev } from './desktop-helpers.ts';
-import { type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn, vendorRequests } from './app-runs-helpers.ts';
+import { type Vendor, onlyRunsOn, providerName, removeProvider, setUpProvider, startVendor, stopRunsOn, vendorRequests, moreOptions } from './app-runs-helpers.ts';
 
 let desktops: Desktop[] = [];
 let hosts: SshTarget[] = [];
@@ -85,6 +85,7 @@ test('one task on an SSH target and a desktop: the agent moves between them, the
   await page.goto(appUrl('runs'));
   const form = page.getByTestId('app-runs-new');
   await chooseTarget(form, 'app-runs-new-target', ssh);
+  await moreOptions(form);
   await addTarget(form, 'app-runs-new-also', vnc);
   // The one provider it sees has no choice to make.
   await expect(form.getByTestId('app-runs-new-provider')).toHaveCount(0);
@@ -92,7 +93,8 @@ test('one task on an SSH target and a desktop: the agent moves between them, the
   await form.getByTestId('app-runs-new-start').click();
   await expect(form.getByTestId('app-runs-new-status')).toHaveText(`Started a run on ${ssh}, ${vnc}.`);
   const c = card(page, ssh);
-  await expect(c.getByTestId('app-runs-run-on')).toContainText(`On ${ssh}, ${vnc} with ${name}`);
+  await expect(c.getByTestId('app-runs-run-on')).toHaveText(`On ${ssh}, ${vnc}`);
+  await expect(c.getByTestId('app-runs-run-with')).toContainText(name);
   // Its sessions, one on each: the desktop's watched from here.
   await expect(c.getByTestId('app-runs-run-session')).toHaveCount(2);
   const watch = sessionLine(c, vnc).getByTestId('app-runs-run-session-watch');
@@ -133,7 +135,7 @@ test('one task on an SSH target and a desktop: the agent moves between them, the
   await panelOpen(w);
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.', { timeout: 15_000 });
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await page.getByTestId('app-nav-runs').click();
   await expect(card(page, ssh).getByTestId('app-runs-run-state')).toHaveText('You have its desktop: it waits for you to hand it back.', { timeout: 15_000 });
   await page.getByTestId('app-nav-sessions').click();
@@ -152,6 +154,9 @@ test('one task on an SSH target and a desktop: the agent moves between them, the
   // Both sessions in its record: each one's recording, and nothing left to watch.
   const done = card(page, ssh);
   await expect(done.getByTestId('app-runs-run-session-watch')).toHaveCount(0);
+  // Its sessions are with the rest of an ended run's: opened from its row.
+  await done.getByTestId('app-runs-run-more').click();
+  await expect(done.getByTestId('app-runs-run-more')).toHaveAttribute('aria-expanded', 'true');
   for (const target of [ssh, vnc]) {
     const link = sessionLine(done, target).getByTestId('app-runs-run-session-recording');
     await expect(link).toHaveAccessibleName(`Recording of ${target}`);

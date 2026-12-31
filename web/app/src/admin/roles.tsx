@@ -1,5 +1,6 @@
 // Roles: every role a grant, a service principal or a
-// target holds, with who and what holds it, and a link to each target's editor. A role exists while
+// target holds (under its name, the kind of admin it makes, if any), with who and what holds it,
+// and a link to each target's editor (on a phone, without the agents' column). A role exists while
 // something holds it: an admin gives one to a user on their page, and to a target in Connections.
 // Grant a role to an email, whether or not anyone has signed in with it
 // (admin/invitations.tsx); the list is read again after it. The line on
@@ -8,6 +9,7 @@
 // there are; a role's connections past those are read a page at a time with Show more.
 
 import type { Role } from '@salsa/api';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 
 import { api } from '../api.ts';
@@ -24,8 +26,8 @@ import { GrantDialog } from './invitations.tsx';
 import { usePages } from './pages.ts';
 import { PeopleNav } from './people.tsx';
 
-function names(items: readonly string[], count: number): string {
-  if (items.length === 0) return t('roles.none');
+function names(items: readonly string[], count: number): ComponentChildren {
+  if (items.length === 0) return <span class="admin-none">{t('roles.none')}</span>;
   const shown = items.join(', ');
   return count > items.length ? t('roles.and-more', { names: shown, count: count - items.length }) : shown;
 }
@@ -38,7 +40,7 @@ function RoleTargets({ role, onFailed }: { readonly role: Role; readonly onFaile
   const [busy, setBusy] = useState(false);
   const id = `app-admin-role-${role.role}-targets`;
   const pressed = useMoreFocus(`[data-testid="${id}"] a`, shown.next === null, shown);
-  if (shown.items.length === 0) return <>{t('roles.none')}</>;
+  if (shown.items.length === 0) return <span class="admin-none">{t('roles.none')}</span>;
   const more = () => {
     pressed(`${id}-more`, shown.items.length);
     setBusy(true);
@@ -90,8 +92,8 @@ export function Roles() {
       <p role="status" data-testid="app-admin-roles-status" class="admin-status">
         {status}
       </p>
-      <p role="status" class="view-text">
-        {list.state === 'ready' ? t('roles.count', { count: list.items.length }) : ''}
+      <p role="status" class="admin-count">
+        {list.state === 'ready' && list.items.length > 0 ? t('roles.count', { count: list.items.length }) : ''}
       </p>
       {list.state === 'loading' && <Loading />}
       {list.state === 'error' && <ErrorState message={list.message} onRetry={() => load('')} />}
@@ -103,12 +105,21 @@ export function Roles() {
               id="app-admin-roles-table"
               wraps
               caption={t('roles.table.caption')}
-              columns={[t('roles.table.role'), t('roles.table.admin'), t('roles.table.people'), t('roles.table.agents'), t('roles.table.targets')]}
+              captionHidden
+              columns={[t('roles.table.role'), t('roles.table.people'), t('roles.table.agents'), t('roles.table.targets')]}
               rows={list.items.map((role) => ({
                 key: role.role,
-                header: <span data-testid={`app-admin-role-${role.role}`}>{role.role}</span>,
+                header: (
+                  <span class="admin-two">
+                    <span data-testid={`app-admin-role-${role.role}`}>{role.role}</span>
+                    {role.kind !== null && (
+                      <span class="admin-two-more" data-testid={`app-admin-role-${role.role}-kind`}>
+                        {t(`roles.kind.${role.kind}`)}
+                      </span>
+                    )}
+                  </span>
+                ),
                 cells: [
-                  <span data-testid={`app-admin-role-${role.role}-kind`}>{t(`roles.kind.${role.kind ?? 'none'}`)}</span>,
                   <span data-testid={`app-admin-role-${role.role}-people`}>{names(role.emails, role.email_count)}</span>,
                   <span data-testid={`app-admin-role-${role.role}-agents`}>{names(role.principals, role.principal_count)}</span>,
                   // Keyed by the read's object: a reload (after Grant, or Retry) shows its connections

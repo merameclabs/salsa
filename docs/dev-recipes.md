@@ -131,7 +131,7 @@ the CA there.
 
 Sign in as `alice@example.test`; her targets are `dev-ssh` and `salsa-self` (the server's own
 address, which the dialer refuses). Signed in, **Add a passkey** registers one; signed out,
-**Sign in with a passkey** uses it. The test identity provider listens on loopback only, so
+**Use a passkey** uses it. The test identity provider listens on loopback only, so
 another device signs in with a passkey or not at all. [`homelab.md`](homelab.md) describes the
 same setup for real use.
 

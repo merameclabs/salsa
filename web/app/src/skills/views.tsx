@@ -1,9 +1,9 @@
 // Skills (`/app/skills`, the banner's Skills), in the person's views' chunk: the tasks a person
 // taught Salsa in writing (`skill_list`), each a card with its description, inputs, targets, who it
-// is shared with and its version; New skill (a dialog: its name, description, instructions in
+// is shared with and its version; New skill (the page header's, and the empty list's; a dialog: its name, description, instructions in
 // Markdown, inputs and targets, and for an admin the roles it is shared with, `skill_put` with
 // `If-None-Match: *`); Change (the same dialog, by the tag the list read: its version counts up);
-// Remove (a dialog, Cancel focused: `skill_delete`); Start a task (Runs' New task, with the skill
+// Delete (a dialog, Cancel focused: `skill_delete`); Give a task (Runs' New task, with the skill
 // chosen). The dialog's first part has the provider's model write (`skill_draft`): the skill from the
 // person's own words, or again from what they say should change, from their answers to what the model
 // asked, and from a run of it that went wrong (an ended run's Improve the skill). What it changed is
@@ -19,6 +19,8 @@
 // - **The keyboard:** after a save, the focus goes to the skill's Change; after a removal, to New
 //   skill. The dialog's fields are a form: Enter in a one-line field saves. A save the dialog or
 //   the server refuses puts the focus on the first field that is wrong, which says why.
+// - **More options** holds the targets and, for an admin, the roles: folded for a new skill, open
+//   when the skill or a draft names any, and opened when one of them is refused.
 // - **What is wrong is said in the app's words:** the dialog checks the names and lengths the
 //   server would refuse (its messages are the API's: a rule as a regex), and a target the server
 //   says the person may not use is named under Targets.
@@ -27,10 +29,13 @@ import type { Skill, SkillVersion } from '@salsa/api';
 import { shown } from '@salsa/client';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
+import { useAsked } from '../admin/ask.ts';
 import { api, fieldErrors, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog, Dialog } from '../ds/dialog.tsx';
+import { EmptyState } from '../ds/empty-state.tsx';
 import { Field, TextArea } from '../ds/field.tsx';
+import { graduationCap, play, plus } from '../ds/icons.ts';
 import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
@@ -69,6 +74,8 @@ export function SkillsView() {
     return draft === null ? null : { skill: null, draft };
   });
   const [focusNext, setFocusNext] = useState<string | null>(null);
+  // The page header's New skill (the shell's) opens the dialog.
+  useAsked('skill', () => setEditing({ skill: null }));
   const asked = useRef(0);
   // A run's skill to improve: its dialog opens once the skills are read.
   const [improving, setImproving] = useState<Improving | null>(takeImproving);
@@ -128,39 +135,47 @@ export function SkillsView() {
   };
 
   const ready = lists.state === 'ready' ? lists : null;
+  const empty = ready !== null && ready.skills.length === 0;
   return (
     <>
-      <p class="view-text">{t('skills.text')}</p>
-      <div class="admin-top">
-        <Button variant="primary" testId="app-skills-add" onClick={() => setEditing({ skill: null })}>
-          {t('skills.add')}
-        </Button>
-      </div>
-      <p role="status" data-testid="app-skills-status" class="admin-status">
+      <p role="status" data-testid="app-skills-status" class="admin-status skills-status">
         {status}
       </p>
       {lists.state === 'loading' && <Loading />}
       {lists.state === 'error' && <ErrorState message={lists.message} onRetry={load} />}
-      {ready !== null && ready.skills.length === 0 && (
-        <p class="view-text" data-testid="app-skills-empty">
-          {t('skills.empty')}
-        </p>
+      {empty && (
+        <EmptyState
+          icon={graduationCap}
+          testId="app-skills-empty"
+          text={t('skills.empty')}
+          hint={t('skills.empty.hint')}
+          action={
+            <Button icon={plus} testId="app-skills-empty-add" onClick={() => setEditing({ skill: null })}>
+              {t('skills.add')}
+            </Button>
+          }
+        />
       )}
-      {ready !== null && ready.skills.length > 0 && (
-        <ul class="confirm-list" data-testid="app-skills-list" aria-label={t('skills.list')}>
-          {ready.skills.map((s) => (
-            <li key={s.name}>
-              <SkillCard skill={s} mine={s.owner === me} onChange={() => setEditing({ skill: s })} onRemove={() => setRemoving(s)} />
-            </li>
-          ))}
-        </ul>
+      {ready !== null && !empty && (
+        <>
+          <ul class="confirm-list" data-testid="app-skills-list" aria-label={t('skills.list')}>
+            {ready.skills.map((s) => (
+              <li key={s.name}>
+                <SkillCard skill={s} mine={s.owner === me} onChange={() => setEditing({ skill: s })} onRemove={() => setRemoving(s)} />
+              </li>
+            ))}
+          </ul>
+          <p class="view-text" data-testid="app-skills-show">
+            {t('skills.show')}
+          </p>
+        </>
       )}
       <ConfirmDialog
         id="app-skills-remove"
         item={removing}
         title={(s) => t('skills.remove.title', { name: s.name })}
         message={() => t('skills.remove.message')}
-        confirm={t('skills.remove')}
+        confirm={t('skills.remove.confirm')}
         variant="primary"
         onCancel={() => setRemoving(null)}
         onConfirm={(s) =>
@@ -198,31 +213,36 @@ export function SkillsView() {
 
 function SkillCard({ skill, mine, onChange, onRemove }: { readonly skill: Skill; readonly mine: boolean; readonly onChange: () => void; readonly onRemove: () => void }) {
   const heading = `app-skill-${skill.name}-name`;
+  // What a run of it asks for, where it may work, and who else has it: only what there is to say.
+  const about = [
+    ...(skill.inputs.length === 0 ? [] : [t('skills.inputs', { inputs: skill.inputs.join(', ') })]),
+    skill.targets.length === 0 ? t('skills.targets.any') : t('skills.targets', { targets: skill.targets.join(', ') }),
+    ...(skill.roles.length === 0 ? [] : [t('skills.shared', { roles: skill.roles.join(', ') })]),
+  ];
   return (
     <article class="confirm-card skill-card" data-testid="app-skills-skill" data-skill={skill.name} aria-labelledby={heading}>
-      <h2 id={heading} class="run-task" data-testid="app-skills-skill-name">
-        {skill.name}
-      </h2>
-      <p class="view-text" data-testid="app-skills-skill-description">
-        {skill.description}
-      </p>
-      <p class="view-text" data-testid="app-skills-skill-about">
-        {skill.inputs.length === 0 ? t('skills.inputs.none') : t('skills.inputs', { inputs: skill.inputs.join(', ') })}
-        {' · '}
-        {skill.targets.length === 0 ? t('skills.targets.any') : t('skills.targets', { targets: skill.targets.join(', ') })}
-        {' · '}
-        {skill.roles.length === 0 ? t('skills.shared.none') : t('skills.shared', { roles: skill.roles.join(', ') })}
-      </p>
-      <p class="view-text" data-testid="app-skills-skill-version">
-        {t('skills.version', { version: skill.version, when: when(skill.updated_at) })}
-      </p>
-      {!mine && (
-        <p class="view-text" data-testid="app-skills-skill-owner">
-          {t('skills.owner', { name: skill.owner_name ?? skill.owner })}
+      <div class="skill-card-words">
+        <h2 id={heading} data-testid="app-skills-skill-name">
+          {skill.name}
+        </h2>
+        <p data-testid="app-skills-skill-description">{skill.description}</p>
+        <p class="skill-card-about" data-testid="app-skills-skill-about">
+          {about.join(' · ')}
         </p>
-      )}
+        <p class="skill-card-about" data-testid="app-skills-skill-version">
+          {t('skills.version', { version: skill.version, when: when(skill.updated_at) })}
+          {!mine && (
+            <>
+              {' · '}
+              <span data-testid="app-skills-skill-owner">{t('skills.owner', { name: skill.owner_name ?? skill.owner })}</span>
+            </>
+          )}
+        </p>
+      </div>
       <div class="confirm-buttons">
         <Button
+          size="small"
+          icon={play}
           testId={`app-skills-start-${skill.name}`}
           label={t('skills.start.label', { name: skill.name })}
           onClick={() => {
@@ -234,10 +254,10 @@ function SkillCard({ skill, mine, onChange, onRemove }: { readonly skill: Skill;
         </Button>
         {skill.editable && (
           <>
-            <Button testId={`app-skills-change-${skill.name}`} label={t('skills.change.label', { name: skill.name })} onClick={onChange}>
+            <Button variant="quiet" size="small" testId={`app-skills-change-${skill.name}`} label={t('skills.change.label', { name: skill.name })} onClick={onChange}>
               {t('skills.change')}
             </Button>
-            <Button testId={`app-skills-remove-${skill.name}`} label={t('skills.remove.label', { name: skill.name })} onClick={onRemove}>
+            <Button variant="quiet" size="small" testId={`app-skills-remove-${skill.name}`} label={t('skills.remove.label', { name: skill.name })} onClick={onRemove}>
               {t('skills.remove')}
             </Button>
           </>
@@ -283,6 +303,15 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
   const [inputs, targets, roles] = [namesOf(texts.inputs), namesOf(texts.targets), namesOf(texts.roles)];
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
+  // More options (the targets, and for an admin the roles): open when the skill or the draft has
+  // either, and whenever one of them is refused. The field to put the focus on, once it shows.
+  const [more, setMore] = useState(false);
+  const [wrong, setWrong] = useState<Key | null>(null);
+  useLayoutEffect(() => {
+    if (wrong === null) return;
+    document.getElementById(`app-skills-edit-${wrong}`)?.focus();
+    setWrong(null);
+  }, [wrong]);
   /** A field's own: what was wrong with it is no longer said once it is changed. */
   const field = (key: Key) => ({
     id: `app-skills-edit-${key}`,
@@ -316,7 +345,10 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
     setBefore(null);
     setEarlier([]);
     setChosen('');
-    setTexts(textsOf(current ?? draft));
+    const start = textsOf(current ?? draft);
+    setTexts(start);
+    setMore(start.targets !== '' || start.roles !== '');
+    setWrong(null);
     setErrors({});
     setBusy(false);
     const kept = editing?.kept;
@@ -328,6 +360,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
       // What they hadn't changed is as the skill has it now.
       setTexts((current === null ? kept.texts : Object.fromEntries(FIELDS.map((key) => [key, kept.texts[key] === kept.from[key] ? now[key] : kept.texts[key]]))) as Texts);
       if (current !== null) setBefore(pick(now, KEPT));
+      if (kept.texts.targets !== '' || kept.texts.roles !== '') setMore(true);
       setSaid(
         kept.skill !== null && current === null
           ? t('skills.kept.gone', { name: kept.skill })
@@ -366,6 +399,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
     setChosen(version);
     setTexts((was) => ({ ...was, ...pick(found === undefined ? now : textsOf(found), KEPT) }));
     setBefore(found === undefined ? null : pick(now, KEPT));
+    if (found !== undefined && found.targets.length > 0) setMore(true);
     setErrors({});
     setSaid(found === undefined ? '' : t('skills.earlier.back', { version }));
   };
@@ -373,8 +407,8 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
   /** Says what is wrong, with the focus on the first field that is. */
   const refuse = (found: Errors) => {
     setErrors(found);
-    const at = firstOf(FIELDS, found);
-    if (at !== null) document.getElementById(`app-skills-edit-${at}`)?.focus();
+    if (found.targets !== undefined || found.roles !== undefined) setMore(true);
+    setWrong(firstOf(FIELDS, found));
   };
 
   const about = aboutOf(questions, answers, words);
@@ -627,18 +661,23 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
           label={t('skills.inputs.label')}
           description={t('skills.inputs.help')}
         />
-        <Field
-          {...field('targets')}
-          label={t('skills.targets.label')}
-          description={t('skills.targets.help')}
-        />
-        {admin && (
-          <Field
-            {...field('roles')}
-            label={t('skills.roles')}
-            description={t('skills.roles.help')}
-          />
-        )}
+        <details class="providers-more" data-testid="app-skills-edit-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
+          <summary data-testid="app-skills-edit-more-summary">{t('admin.section.more')}</summary>
+          <div class="providers-more-fields">
+            <Field
+              {...field('targets')}
+              label={t('skills.targets.label')}
+              description={t('skills.targets.help')}
+            />
+            {admin && (
+              <Field
+                {...field('roles')}
+                label={t('skills.roles')}
+                description={t('skills.roles.help')}
+              />
+            )}
+          </div>
+        </details>
       </form>
     </Dialog>
   );

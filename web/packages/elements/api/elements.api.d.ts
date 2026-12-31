@@ -477,7 +477,7 @@ export interface TargetItem {
     readonly name: string;
     /** `ssh`, a terminal; `vnc` or `rdp`, a desktop. */
     readonly kind: string;
-    /** Its host, shown under its kind in muted text; none (absent or null) for one with no address. */
+    /** Its host, shown after its kind in muted text; none (absent or null) for one with no address. */
     readonly host?: string | null;
 }
 /** A page of targets, as `target_list` answers. */
@@ -512,6 +512,8 @@ export interface TargetsMessages {
     readonly retry: string;
     /** A target's kind, in words. */
     readonly kind: (kind: string) => string;
+    /** The word on each target that says a press opens it. */
+    readonly open: string;
     /** Give a task's words (with `tasks`). */
     readonly task: string;
     /** Give a task's accessible name, for the target `name`. */
@@ -723,6 +725,9 @@ export interface AgentSource {
     confirmation?(run: string, approval: string): Promise<string>;
     /** Sends the person's words to the run (`run_message`): with it, the panel has its message box. */
     message?(run: string, text: string): Promise<unknown>;
+    /** Holds anew the action nobody confirmed in time (`run_ask_again`): with it, the card of a
+     * run's `lapsed` has Ask again. */
+    askAgain?(run: string): Promise<unknown>;
     /** Wakes a sleeping run (`run_wake`): with it, the panel has Wake. */
     wake?(run: string): Promise<unknown>;
     /** Pauses the agent on its session, or hands the session back (`agent_session_lease`): with it,
@@ -783,6 +788,14 @@ export interface AgentMessages {
     /** What a held action will do, in plain words: the action's words, and its target (`''` when
      * the words say it). */
     readonly heldWhat: (what: string, target: string) => string;
+    /** The held action's card's title, which its plain words go on from (`Your agent wants to`),
+     * and under them what holding it means for the person. */
+    readonly heldTitle: string;
+    readonly heldHelp: string;
+    /** Of an action nobody confirmed in time: what its card says under the action, and what holds
+     * it anew. */
+    readonly lapsed: string;
+    readonly askAgain: string;
     /** Said in place of Confirm when the card doesn't have all of a held action. */
     readonly heldCut: string;
     /** What opens the held call as the policy saw it. */
@@ -807,6 +820,8 @@ export interface AgentMessages {
     readonly pause: string;
     readonly takeOver: string;
     readonly handBack: string;
+    /** What Hand back says after Pause, when no person took the session over (without it, `handBack`). */
+    readonly resume?: string;
     /** The status while the agent doesn't act on its session: it is `paused`, it `asks` for a
      * person, or a `person` has it (a `desktop` or a `terminal`). */
     readonly held: (lease: 'paused' | 'asks' | 'person', kind: 'desktop' | 'terminal') => string;
@@ -846,12 +861,12 @@ export interface SalsaAgentElementEventMap {
  * `takeOver`. Focusing the element focuses its task, or its heading when a run is there.
  *
  * Its parts (`::part()`): `head`, and in it `heading`, `state` (the pill that says the run's state
- * in a word), `run` (its provider and target) and `actions` (`wake`, the group `lease` with
- * `pause`, `take-over` and `hand-back`, `watch`, `stop`, `again`); `tokens` (the meter); `status`
+ * in a word), `run` (its provider and target), `actions` (`wake`, `stop`, `again`) and the
+ * group `lease` (`pause`, `take-over`, `hand-back` and `watch`); `tokens` (the meter); `status`
  * and `trouble`; `no-provider`; `form` with `skill`, `input` (each of the chosen skill's inputs),
  * `task`, `provider` and `start`; `log`, and in it
  * `steps`, each step a `step` and a `step-KIND` (its event's kind), a message on its way a `step`
- * and a `pending`, and `held` (the card of an action held for the person, with `confirm` and
+ * and a `pending`, `lapsed` (the card of an action nobody confirmed in time), and `held` (the card of an action held for the person, with `confirm` and
  * `decline`); and `message-form` (`message`, `send`).
  */
 export declare class SalsaAgentElement extends HTMLElement {
@@ -925,6 +940,12 @@ export interface AgentRun {
     readonly state: string;
     /** The confirmation it waits for, or null. */
     readonly waiting: string | null;
+    /** The confirmation nobody answered in time, and its action in words: it didn't run, and the
+     * run waits for the person to ask again or decline. */
+    readonly lapsed?: {
+        readonly approval: string;
+        readonly text: string;
+    } | null;
     readonly tokens: number;
     readonly budget: number;
     /** Its targets, for a run over several (the first is `target`): its `session` and `lease`

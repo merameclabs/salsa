@@ -35,17 +35,37 @@ test('a new server is set up from the browser: the first admin with a passkey, w
   server = await startFirstRun();
   const page = await withAuthenticator(browser);
 
-  // The link: the form, its code filled from the fragment, which leaves the URL.
+  // The link: the form, which takes its code from the fragment and doesn't ask for it; the code
+  // leaves the URL.
   await page.goto(server.link);
   await expect(page.getByTestId('app-first-run')).toBeVisible();
   await expectTitle(page, 'Set up Salsa · Salsa');
-  await expect(page.getByTestId('app-first-run-code')).toHaveValue(server.code);
+  await expect(page.getByTestId('app-first-run-email')).toBeVisible();
+  await expect(page.getByTestId('app-first-run-code')).toHaveCount(0);
+  await expect(page.getByTestId('app-first-run-submit')).toHaveText('Add a passkey and continue');
+  // The browser may fill both in: an email's field (a phone's keyboard has its @), and a name's.
+  await expect(page.getByTestId('app-first-run-email')).toHaveAttribute('type', 'email');
+  await expect(page.getByTestId('app-first-run-email')).toHaveAttribute('autocomplete', 'email');
+  await expect(page.getByTestId('app-first-run-name')).toHaveAttribute('autocomplete', 'name');
   // Its steps: the admin's passkey now, then the server's set-up, which the checklist leads.
   const steps = page.getByRole('list', { name: 'Setting up' });
   await expect(steps.locator('li')).toHaveText(['1Your admin passkey', '2Set up this server']);
   await expect(steps.locator('li[aria-current="step"]')).toHaveText('1Your admin passkey');
   expect(new URL(page.url()).hash).toBe('');
   expect(page.url()).not.toContain(server.code);
+
+  // A reload keeps the code, though the URL no longer has it: still no field for it, and the form
+  // completes below.
+  await page.reload();
+  await expect(page.getByTestId('app-first-run-email')).toBeVisible();
+  await expect(page.getByTestId('app-first-run-code')).toHaveCount(0);
+  expect(page.url()).not.toContain(server.code);
+  // An empty form is told so at its fields, in the form's own words.
+  await page.getByTestId('app-first-run-submit').click();
+  await expect(page.getByTestId('app-first-run-errors')).toBeFocused();
+  await expect(page.locator('#app-first-run-email-error')).toHaveText('Type your email.');
+  await expect(page.locator('#app-first-run-name-error')).toHaveText('Type your name.');
+  await expect(page.getByTestId('app-first-run-code')).toHaveCount(0);
 
   // The admin, signed in at home: Connections and Users, and the checklist's three items open (no
   // target, no LLM provider, nobody with a role but the admin).
@@ -66,6 +86,11 @@ test('a new server is set up from the browser: the first admin with a passkey, w
   await expect(page.getByTestId('app-checklist-target-link')).toHaveAttribute('href', '/app/admin/targets/new');
   await expect(page.getByTestId('app-checklist-provider-link')).toHaveAttribute('href', '/app/admin/providers');
   await expect(page.getByTestId('app-checklist-people-link')).toHaveAttribute('href', '/app/admin/users');
+  // Each item: its state (for a screen reader: the icon shows it), what to do, and what it is for.
+  await expect(page.getByTestId('app-checklist-target')).toHaveText('To doAdd a connectionA computer to open from here.');
+  await expect(page.getByTestId('app-checklist-provider')).toHaveText('To doSet up a model providerSo that people can give agents tasks.');
+  await expect(page.getByTestId('app-checklist-people')).toHaveText('To doGive people rolesSo that they can use your connections.');
+  await expect(page.getByRole('button', { name: 'Hide this list' })).toHaveText('Hide');
   const me = await meOf(page);
   expect(me).toMatchObject({ kind: 'user', email: 'root@example.test', method: 'passkey', admin: true });
 
@@ -107,7 +132,7 @@ test('the first-run code works once, a wrong one is refused at its field, and si
   await fillForm(page, 'AAAA-AAAA-AAAA-AAAA-AAAA', 'root@example.test', 'Root');
   await expect(page.getByTestId('app-first-run-errors')).toBeVisible();
   await expect(page.getByTestId('app-first-run-code')).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('#app-first-run-code-error')).toHaveText('That isn’t this server’s code.');
+  await expect(page.locator('#app-first-run-code-error')).toHaveText('That isn’t this server’s code. Each start of the server makes a new one: use the newest link in its log.');
   // The right one, typed lowercased without its hyphens, completes it.
   await fillForm(page, server.code.replaceAll('-', '').toLowerCase(), 'root@example.test', 'Root');
   await expect(page.getByTestId('app-user-menu')).toHaveText('root@example.test');

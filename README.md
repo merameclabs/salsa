@@ -40,7 +40,7 @@ step in.
 
 - **Give a task in your own words.** Choose a target, type what should be done, and press Start.
   On a desktop the agent sees the screen and uses the mouse and the keyboard; on a terminal it
-  runs commands and reads and writes files. It runs on the LLM provider you set up: Anthropic,
+  runs commands and reads and writes files. It runs on the model provider you set up: Anthropic,
   OpenAI or Gemini.
 - **Tasks that wait.** An agent can wait for a window, an approval or a file, for hours or days,
   holding no session meanwhile, and go on when it has come. A restart of the server doesn't end
@@ -226,11 +226,11 @@ ssh -N -L 8443:127.0.0.1:8443 HOST
    server: Name `this-machine`, Host `172.17.0.1` (this machine, as the container reaches it on
    Docker's default network) and your User on this machine. For the Host key pin, click Fetch
    the key from the host, compare its fingerprint with the `SHA256:…` that `ssh-keyscan -t
-   ed25519 localhost | ssh-keygen -lf -` prints here, and click Pin this key. Beside Password
-   secret, click New secret, type your password on this machine as its Value, and Save it. Then
-   Save the connection.
+   ed25519 localhost | ssh-keygen -lf -` prints here, and click Pin this key. Under Password,
+   click Set a password, type your password on this machine, and Save it. Then Save the
+   connection.
 3. **Open it.** Targets, then `this-machine`: its terminal, in the browser.
-4. **Set up an LLM provider.** Agents, then LLM providers, then Set up a provider: choose the API
+4. **Set up a model provider.** Agents, then Model providers, then Set up a provider: choose the API
    (Anthropic, OpenAI or Gemini), paste your API key, and click Set up. Salsa asks the model for a
    short answer, and says whether it came.
 5. **Give an agent a task.** On Targets, under What should an agent do?, choose `this-machine`, type
@@ -286,7 +286,7 @@ the app with no sign-in, you its admin, behind a certificate it made itself, whi
 asks you to accept. Open `self-ssh` for a terminal, or `self-vnc` or `self-rdp` for the desktop.
 
 For an agent, start it with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` in the
-environment: the demo sets up the LLM provider from it. Then open a target, press Agent, and
+environment: the demo sets up the model provider from it. Then open a target, press Agent, and
 type a task. With `--confirm` after `demo-local`, each of the agent's actions waits for your
 Confirm. Ctrl-C stops all of it. The targets run as you, on this machine: [Directing
 agents](docs/guides/agents.md#try-it-on-this-machine-the-local-demo) says what an agent there can
@@ -335,7 +335,7 @@ The documentation site is <https://merameclabs.github.io/salsa/>. The guides, by
 | Guide | For |
 |---|---|
 | [Using Salsa](docs/guides/user.md) | A person using the app: signing in, sessions, recordings, and directing an agent and taking over from it |
-| [Administering Salsa](docs/guides/admin.md) | The administrator, in the app: first run, people with roles, connections, live sessions, the audit log, agents' access and LLM providers |
+| [Administering Salsa](docs/guides/admin.md) | The administrator, in the app: first run, people with roles, connections, live sessions, the audit log, agents' access and model providers |
 | [Running Salsa](docs/guides/operator.md) | The operator: the container image, the release binary, a build from source, and the CLI |
 | [Directing agents](docs/guides/agents.md) | Connecting Claude Code and other agents, confirmations, watching and taking over |
 | [Embedding Salsa](docs/guides/embedding.md) | Salsa's parts in another web application |

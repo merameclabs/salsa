@@ -16,7 +16,7 @@ import { LiveConnection, liveCodecs, liveEgress, readTicket, watchUrlOf } from '
 import type { LiveSocket, LiveTicket } from './connection.ts';
 import { Picture } from './picture.ts';
 import type { PictureStats } from './picture.ts';
-import { View, failedCall, requestOf } from './view.ts';
+import { View, failedCall, plainError, requestOf } from './view.ts';
 import type { Part } from './view.ts';
 
 const VERSION = '46';
@@ -39,6 +39,7 @@ const marks = new MarksLayer(canvas.parentElement!, (next) =>
 new ResizeObserver(() => marks.place(canvas)).observe(canvas);
 const label = document.querySelector<HTMLElement>('[data-part="request-label"]')!;
 const parts = {
+  root: part('live'),
   status: part('live-status'),
   request: part('live-request'),
   requestWhat: part('live-request-what'),
@@ -88,6 +89,13 @@ let picture: Picture | null = null;
 let cursor: { x: number; y: number } | null = null;
 
 const bridge = new Bridge(window, {
+  // The host's theme, where it says one: the view's colours follow it, not the browser's scheme.
+  hostContext(context) {
+    // By an attribute the style sheet has a rule for: the build writes `light-dark()` out for
+    // browsers without it, by each rule that sets `color-scheme`, so a scheme set in a style
+    // attribute would change nothing.
+    if (context.theme === 'light' || context.theme === 'dark') document.documentElement.dataset.theme = context.theme;
+  },
   toolInput(args) {
     input = args;
   },
@@ -118,7 +126,7 @@ function lineOf(result: Json): string {
 function fail(text: string): void {
   state.phase = 'error';
   clearTimeout(requestTimer);
-  view.failed(text, handle !== null);
+  view.failed(plainError(text), handle !== null);
 }
 
 /** Step 1: the call's result. */
@@ -244,8 +252,8 @@ async function connect(): Promise<void> {
       cursor(m) {
         onCursor(m);
       },
-      error(code, message) {
-        view.error(`error code=${code}${message !== undefined ? `: ${message}` : ''}`);
+      error(code) {
+        view.error(plainError(`error code=${code}`));
       },
       ended(closed) {
         retire();
@@ -308,7 +316,7 @@ async function lease(op: 'pause' | 'take_over'): Promise<Json | null> {
   try {
     const result = await bridge.callTool('lease', { handle, op, ...runId() });
     if (!isObject(result) || result.isError === true) {
-      view.error(isObject(result) ? lineOf(result) : 'error: no result');
+      view.error(plainError(isObject(result) ? lineOf(result) : 'error: no result'));
       return null;
     }
     const sc = isObject(result.structuredContent) ? result.structuredContent : {};

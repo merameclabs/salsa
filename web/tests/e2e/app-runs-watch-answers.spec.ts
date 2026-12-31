@@ -82,18 +82,18 @@ test('a watched run is confirmed, answered and handed back where it is watched o
 
   // Next: the other run that needs them, in its agent panel, and back.
   const next = w.getByTestId('app-session-next');
-  await expect(next).toHaveAccessibleName(`Next: Clean up the exports on ${ssh.target}, needs you`);
+  await expect(next).toHaveAccessibleName(`Next: Clean up the exports on ${ssh.target}, waiting for you`);
   await next.click();
   await expect(page).toHaveURL(new RegExp(`/app/targets/${ssh.target}\\?focus=agent&run=${two}$`));
   const p = panel(page, ssh.target);
   await expect(p.getByTestId('salsa-agent-message')).toBeFocused({ timeout: 15_000 });
-  await expect(p.getByTestId('app-session-next')).toHaveAccessibleName(`Next: File the invoice on ${desk.target}, needs you`);
+  await expect(p.getByTestId('app-session-next')).toHaveAccessibleName(`Next: File the invoice on ${desk.target}, waiting for you`);
   await p.getByTestId('app-session-next').click();
   await expect(asked).toBeVisible();
 
   // Taken over and handed back with no word: nothing is sent, and the bar has the focus.
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
   await expect(w.getByTestId('app-lease-note')).toBeVisible();
   await w.getByTestId('app-lease-hand-back').click();
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.');
@@ -114,7 +114,7 @@ test('a run whose desktop the person holds is handed back from its row in Runs @
   await expect(row.getByTestId('app-runs-run-hand-back')).toHaveCount(0);
   await row.getByTestId('app-runs-run-watch').click();
   await page.getByTestId('app-lease-take-over').click();
-  await expect(page.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(page.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await page.getByTestId('app-nav-runs').click();
   await expect(row.getByTestId('app-runs-run-state')).toHaveText('You have its desktop: it waits for you to hand it back.', { timeout: 15_000 });
   const back = row.getByTestId('app-runs-run-hand-back');
@@ -135,10 +135,10 @@ test('a person in control still is after a reload, and a hand-back refused after
   await row.getByTestId('app-runs-run-watch').click();
   await page.getByTestId('app-lease-take-over').click();
   const state = page.getByTestId('app-lease-state');
-  await expect(state).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(state).toHaveText('You’re in control.', { timeout: 15_000 });
 
   await page.reload();
-  await expect(state).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(state).toHaveText('You’re in control.', { timeout: 15_000 });
 
   // The words go, and the hand-back after them is refused once.
   await page.route(
@@ -149,8 +149,8 @@ test('a person in control still is after a reload, and a hand-back refused after
   const note = page.getByTestId('app-lease-note');
   await note.fill('Signed in as alice.');
   await page.getByTestId('app-lease-hand-back').click();
-  await expect(page.getByTestId('app-lease-error')).toContainText('The agent has your words, but you still have the session:');
-  await expect(state).toHaveText('You are in control.');
+  await expect(page.getByTestId('app-lease-error')).toContainText('Your message was sent, but you’re still in control:');
+  await expect(state).toHaveText('You’re in control.');
   await expect(note).toHaveValue('');
 
   // Again, with nothing more to say: the agent goes on, and heard the words once.

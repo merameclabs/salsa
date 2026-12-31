@@ -2,7 +2,9 @@
 // targets a person opened last show above the list, newest first, from the server's audit log, so
 // they follow the person to another browser and a new sign-in; Preferences turns them off (and
 // back on), kept by the server. While Recent shows, the full list is headed "All targets", with its
-// count. axe runs on home with the section shown, in both themes.
+// count. axe runs on home with the section shown, in both themes. Recent shows once a person has
+// more targets than it holds (six): the test's users have two, so the pages that look at Recent are
+// answered a first page of targets with six more on it (`PADS`), and one without them shows none.
 //
 // The e2e servers' users are shared across parallel workers and repeats: the test signs in as its
 // own user for `test.info().repeatEachIndex` (ruth, seth or tara, each granted ops and lab: dev-ssh
@@ -86,11 +88,28 @@ async function answered(page: Page, path: string, act: () => Promise<void>): Pro
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
+/** How many targets more the padded pages list: with the person's two, more than Recent holds. */
+const PADS = 6;
+
 /** A new context's page (axe's contexts bypass the CSP), signed in as `email`, once home's
- * preferences have been read; `asked` counts its requests for the recent targets, from the first. */
-async function signedInAtHome(browser: Browser, email: string, asked: { n: number }): Promise<Page> {
+ * preferences have been read; `asked` counts its requests for the recent targets, from the first.
+ * With `padded`, the first page of every target (no search) has `PADS` more, after the server's own. */
+async function signedInAtHome(browser: Browser, email: string, asked: { n: number }, padded = true): Promise<Page> {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, bypassCSP: true });
   const page = await context.newPage();
+  if (padded)
+    await page.route(
+      (url) => url.pathname === '/api/v1/targets' && !url.searchParams.has('q') && !url.searchParams.has('cursor') && !url.searchParams.has('group'),
+      async (route) => {
+        // Asked from here, as the page asks: the server refuses a read that isn't same-origin.
+        const answer = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } });
+        // Before the sign-in it answers no list: that goes as it is.
+        if (!answer.ok()) return route.fulfill({ response: answer });
+        const page = (await answer.json()) as { items: unknown[] };
+        const pads = Array.from({ length: PADS }, (_, i) => ({ name: `zz-pad-${i}`, kind: 'ssh', host: 'pad.example.test' }));
+        await route.fulfill({ response: answer, json: { ...page, items: [...page.items, ...pads] } });
+      },
+    );
   page.on('request', (r) => {
     if (new URL(r.url()).pathname === '/api/v1/me/recent-targets') asked.n += 1;
   });
@@ -152,7 +171,7 @@ test('home shows the targets the person opened last, newest first, in another br
   const between = await flatOrder(second, ['app-recent', 'app-all-title', 'salsa-targets-count', 'salsa-targets-list']);
   expect(between).toEqual(['app-recent', 'app-all-title', 'salsa-targets-count', 'salsa-targets-list']);
   await expect(second.getByTestId('app-recent').getByTestId('salsa-targets-count')).toHaveCount(0);
-  await expect(second.getByTestId('salsa-targets-count')).toHaveText('2 targets shown');
+  await expect(second.getByTestId('salsa-targets-count')).toHaveText(`${2 + PADS} targets shown`);
   const box = async (testId: string) => (await second.getByTestId(testId).boundingBox())!;
   const [recentBox, allBox, listBox] = [await box('app-recent'), await box('app-all-title'), await box('salsa-targets-list')];
   expect(allBox.y).toBeGreaterThanOrEqual(recentBox.y + recentBox.height);
@@ -175,7 +194,7 @@ test('home shows the targets the person opened last, newest first, in another br
   await second.keyboard.press('Tab');
   await expect(second.getByTestId('salsa-target-lab-ssh')).toBeFocused();
   await second.getByTestId('salsa-targets-search').fill('');
-  await expect(second.getByTestId('salsa-targets-count')).toHaveText('2 targets shown');
+  await expect(second.getByTestId('salsa-targets-count')).toHaveText(`${2 + PADS} targets shown`);
   expect(await recentOf(second)).toEqual(['lab-ssh', 'dev-ssh']);
   await expect(second.getByTestId('app-all-title')).toBeVisible();
   // axe finds nothing on home with Recent, in either theme.
@@ -201,8 +220,8 @@ test('home shows the targets the person opened last, newest first, in another br
   await setRecent(second, 'off');
   await expect(second.getByTestId('app-recent')).toHaveCount(0);
   await expect(second.getByTestId('app-all-title')).toHaveCount(0);
-  // Home's agents above: Running now lists the session open on dev-ssh.
-  expect(await headingsOf(second)).toEqual(['H1 Targets', 'H2 What should an agent do?', 'H3 Running now']);
+  // Home's agents above: Working lists the session open on dev-ssh.
+  expect(await headingsOf(second)).toEqual(['H1 Targets', 'H2 What should an agent do?', 'H3 Working']);
   expect(asked.n).toBe(0);
   await second.context().close();
 
@@ -215,4 +234,13 @@ test('home shows the targets the person opened last, newest first, in another br
   await expect(third.getByTestId('app-recent')).toBeVisible();
   expect(await recentOf(third)).toEqual(['dev-ssh', 'lab-ssh']);
   await third.context().close();
+
+  // With the person's two targets alone, no more than Recent holds, home has no Recent, though it
+  // is on and they opened both: the list under it would say the same twice.
+  const few = await signedInAtHome(browser, email, asked, false);
+  await answered(few, '/me/recent-targets', () => few.reload().then(() => {}));
+  await expect(few.getByTestId('salsa-targets-count')).toHaveText('2 targets shown');
+  await expect(few.getByTestId('app-recent')).toHaveCount(0);
+  await expect(few.getByTestId('app-all-title')).toHaveCount(0);
+  await few.context().close();
 });

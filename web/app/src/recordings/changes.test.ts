@@ -60,3 +60,12 @@ test('the last screen always ends them, also of a run that typed nothing', () =>
   ]);
   assert.deepEqual(changes(), []);
 });
+
+test('a change says where its act pressed, across and down the screen it was shown before', () => {
+  const call = (k: number, actions: readonly object[] | null) => ({
+    call: { call: k, t_ms: k * 1000, tool: actions === null ? 'observe' : 'act', arguments: actions === null ? {} : { actions }, outcome: 'complete', result: { image: { width: 100, height: 50 }, screen: { width: 200, height: 100 } }, images: [sha(k)] },
+  });
+  const lines = [call(0, null), call(1, [type('a'), { type: 'click', x: 25, y: 40 }])].map((c) => JSON.stringify(c));
+  const [change] = changesOf(parseTrajectory(lines.join('\n')));
+  assert.deepEqual([change?.x, change?.y], [0.25, 0.8]);
+});

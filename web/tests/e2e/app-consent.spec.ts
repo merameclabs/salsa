@@ -58,14 +58,14 @@ test('signed out, a person signs in, comes back to the request, allows it, and t
   await expect(page.getByTestId('app-user-menu')).toHaveText('alice@example.test');
 
   // The request: the app, its id, its identity, where it returns and the loopback warning.
-  await expectTitle(page, 'Authorize an app · Salsa');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Authorize an app');
+  await expectTitle(page, 'Allow an app · Salsa');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Allow an app');
   await expect(page.getByTestId('app-consent-wants')).toHaveText(`${app.name} wants to use Salsa as alice@example.test.`);
   await expect(page.getByTestId('app-consent-client-id')).toHaveText(app.clientId);
-  await expect(page.getByTestId('app-consent-kind')).toHaveText('Registered by your administrator');
+  await expect(page.getByTestId('app-consent-kind')).toHaveText('Registered by an admin');
   await expect(page.getByTestId('app-consent-redirect')).toHaveText(`127.0.0.1:${app.port}`);
   await expect(page.getByTestId('app-consent-loopback')).toHaveText(
-    "This app finishes on this computer (localhost). Salsa can't confirm which app is asking: allow it only if you just started this sign-in.",
+    'This app runs on this computer, so Salsa can’t confirm which app is asking. Allow it only if you just started this yourself.',
   );
   // alice's one target, checked.
   await expect(page.getByTestId('app-consent-target')).toHaveCount(1);
@@ -101,7 +101,7 @@ test('denying returns access_denied, and the decided request is gone @app', asyn
   // Opening it again says it is gone, and offers nothing to decide.
   await page.goto(consentUrl);
   await expect(page.getByTestId('app-consent-gone')).toHaveText(
-    'This authorization request is unknown, expired or already decided. Start again from the app.',
+    'This request has expired or was already answered. Start again from the app.',
   );
   await expect(page.getByTestId('app-consent-gone')).toHaveAttribute('role', 'alert');
   await expect(page.getByTestId('app-consent-allow')).toHaveCount(0);
@@ -121,7 +121,7 @@ test("consent can narrow an app's targets on the app's page, and the next reques
   await box(page, 'dev-ssh').uncheck();
   await box(page, 'lab-ssh').uncheck();
   await page.getByTestId('app-consent-allow').click();
-  await expect(page.getByTestId('app-consent-targets')).toContainText('Check at least one target, or deny the app.');
+  await expect(page.getByTestId('app-consent-targets')).toContainText('Tick at least one target, or choose Deny.');
   await expect(page.getByTestId('app-consent-targets')).toHaveAttribute('aria-invalid', 'true');
   await expect(page).toHaveURL(/\/app\/consent\//);
   await box(page, 'dev-ssh').check();
@@ -157,7 +157,7 @@ test("an unknown app is refused on the page, and nothing goes back to it @app", 
   });
   await page.goto(authorizeUrl(unknown, 'refused'));
   await expect(page.getByTestId('app-consent-refused')).toHaveText(
-    `This app can't be used: the app's client_id can't be used (unknown): no app is registered as ${unknown.clientId}`,
+    `This app can’t be used: the app's client_id can't be used (unknown): no app is registered as ${unknown.clientId}`,
   );
   await expect(page.getByTestId('app-consent-refused')).toHaveAttribute('role', 'alert');
   await expect(page.getByTestId('app-consent-allow')).toHaveCount(0);

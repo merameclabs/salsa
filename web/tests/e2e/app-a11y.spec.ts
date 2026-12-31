@@ -129,11 +129,11 @@ test('no axe violation on any route, in either theme @app', async ({ browser }) 
       await at('admin/targets/new', 'admin-new', 'a new target', 'app-admin-save');
       await at('admin/targets/dev-ssh', 'admin-target', "a config target's edit", 'app-admin-read-only');
       await at('admin/enrolment-keys', 'admin-keys', 'Enrolment keys', 'app-keys-table|app-keys-empty');
-      await at('admin/agents', 'admin-agents', 'Service principals', 'app-agents-count');
+      await at('admin/agents', 'admin-agents', 'Agents', 'app-agents-count');
       await at('admin/agents/new', 'admin-agent-new', 'a new principal', 'app-agents-new-save');
       await at('admin/policy', 'admin-policy', 'the policy', 'app-policy-text');
       await at('admin/clients', 'admin-clients', 'hosted clients', 'app-clients-count');
-      await at('admin/providers', 'admin-providers', 'LLM providers', 'app-providers-table|app-providers-empty');
+      await at('admin/providers', 'admin-providers', 'Model providers', 'app-providers-table|app-providers-empty');
       await at('admin/connector-tokens', 'admin-tokens', 'connector tokens', 'app-tokens-count');
       await at('admin/settings', 'admin-settings', "agents' settings", 'app-settings-budgets');
       await at('admin/nodes', 'admin-nodes', 'Nodes', 'app-nodes-table');

@@ -1,7 +1,7 @@
 // A grace hold as a person sees it: an agent's call that a
 // `@hold("grace")` permit holds a few seconds for a person to stop, and then runs with no one's
 // decision. Its countdown ("The agent will type on desk in 4 s"), with Stop (declines it: the agent
-// is told, and nothing runs) and Go now (lets it run at once): on its card in the Inbox, and in the
+// is told, and nothing runs) and Run now (lets it run at once): on its card in the Inbox, and in the
 // watching tab of its session, above the desktop where its targets are marked.
 //
 // The countdown reads the approval's `grace_until` against this device's clock, a quarter of a
@@ -21,8 +21,9 @@ import { graceLabel, graceLeft, graceText } from './model.ts';
 const TICK_MS = 250;
 
 /** The countdown, as a timer a screen reader reads when asked, not at each second: the clock read
- * until it is at 0; nothing for a confirmation. */
-export function GraceCountdown({ approval: a }: { readonly approval: Approval }) {
+ * until it is at 0; nothing for a confirmation. `short` under a heading that says who does what
+ * (a card's): "It runs in 4 s unless you stop it". */
+export function GraceCountdown({ approval: a, short = false }: { readonly approval: Approval; readonly short?: boolean }) {
   const [now, setNow] = useState(Date.now);
   const left = graceLeft(a, now);
   useEffect(() => {
@@ -32,7 +33,7 @@ export function GraceCountdown({ approval: a }: { readonly approval: Approval })
   }, [a.id, !left]);
   return left === null ? null : (
     <p class="confirm-grace" role="timer" data-testid="app-confirm-grace">
-      {graceText(a, left)}
+      {short ? (left > 0 ? t('confirm.grace.short', { left }) : t('confirm.grace.short.now')) : graceText(a, left)}
     </p>
   );
 }
@@ -40,13 +41,13 @@ export function GraceCountdown({ approval: a }: { readonly approval: Approval })
 export interface GraceButtonsProps {
   readonly approval: Approval;
   readonly busy?: boolean;
-  /** Stop declines it, Go now confirms it. */
+  /** Stop declines it, Run now confirms it. */
   readonly onDecide: (approval: Approval, decision: 'confirm' | 'decline') => void;
   /** Whose it is, for the buttons' names (`graceLabel`). */
   readonly task?: string | null;
 }
 
-/** Stop and Go now. */
+/** Stop and Run now. */
 export function GraceButtons({ approval: a, busy = false, onDecide, task = null }: GraceButtonsProps) {
   return (
     <>
@@ -63,14 +64,14 @@ export function GraceButtons({ approval: a, busy = false, onDecide, task = null 
 export interface GraceBarProps {
   /** The grace holds that wait on the session (`gracesOf`). */
   readonly graces: readonly Approval[];
-  /** Says how a Stop or a Go now went ('' as it is sent). */
+  /** Says how a Stop or a Run now went ('' as it is sent). */
   readonly onSaid: (text: string) => void;
   /** Where the focus goes when the last hold goes with it (stopped, let go, run out). */
   readonly fallback: () => HTMLElement | null;
 }
 
 /** The watching tab's bar over its desktop: each grace hold that waits on the session, counting
- * down, with Stop and Go now. Nothing while none waits. A hold that goes with the focus (Stop, Go
+ * down, with Stop and Run now. Nothing while none waits. A hold that goes with the focus (Stop, Run
  * now, its grace run out) gives it to the next one's Stop, else to `fallback`, never to the page's
  * body: the bar's box stays, empty, so that the focus can be followed out of it. */
 export function GraceBar({ graces, onSaid, fallback }: GraceBarProps) {

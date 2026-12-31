@@ -235,14 +235,14 @@ test("a viewer's toolbar holds Mute alone, and a muted viewer can unmute", async
     await expect.poll(async () => (await desktopAudio(viewer)).state, { timeout: 10_000 }).toBe('muted');
     expect(await muteChecked(viewer)).toBe('true');
     await soundShown(viewer, 'muted');
-    // The keys stay the controller's: a viewer's Session menu holds Mute, the join link and the
-    // zoom, and what every session's has, Details and Close. (The
-    // app gives a viewer its Full screen and the chord's hint.)
+    // The keys stay the controller's: a viewer's Session menu holds Mute and the zoom (how it
+    // sees and hears the session), the join link, and what every session's has, Details and
+    // Close. (The app gives a viewer its Full screen and the chord's hint.)
     expect(await menuItems(viewer)).toEqual([
       'app-session-menu-mute',
-      'app-session-menu-copy-link',
       'app-session-menu-zoom-fit',
       'app-session-menu-zoom-100',
+      'app-session-menu-copy-link',
       'app-session-details',
       'app-session-close',
     ]);

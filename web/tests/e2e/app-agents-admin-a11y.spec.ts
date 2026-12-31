@@ -54,7 +54,7 @@ test('no axe violation in the hosted clients, connector tokens and settings, in 
     await p.getByTestId('app-clients-add').click();
     await p.getByTestId('app-clients-add-save').click();
     await expect(p.getByTestId('app-clients-add-dialog')).toContainText('Give one redirect URI or more');
-    await check(p, 'Pre-register a client, with errors', theme);
+    await check(p, 'Pre-register an app, with errors', theme);
     await p.getByTestId('app-clients-add-client').fill(clientId);
     await p.getByTestId('app-clients-add-uris').fill('http://127.0.0.1/callback');
     await p.getByTestId('app-clients-add-save').click();
@@ -66,14 +66,14 @@ test('no axe violation in the hosted clients, connector tokens and settings, in 
     await back;
     await p.reload();
     await expect(p.getByTestId(`app-clients-people-${part(clientId)}`)).toHaveText('1 person');
-    await check(p, 'Hosted clients', theme);
+    await check(p, 'Apps', theme);
     const kill = p.getByTestId('app-clients-grants-table').getByRole('button', { name: `Kill ${clientId} for dave@example.test` });
     await kill.click();
     await expect(p.getByTestId('app-clients-grants-table').getByRole('button', { name: `Lift the kill of ${clientId} for dave@example.test` })).toBeFocused();
-    await check(p, "Hosted clients, a person's agent killed", theme);
+    await check(p, "Apps, a person's agent killed", theme);
     await p.getByTestId(`app-clients-remove-${part(clientId)}`).click();
     await expect(p.getByTestId('app-clients-remove-dialog')).toBeVisible();
-    await check(p, 'Hosted clients, removing', theme);
+    await check(p, 'Apps, removing', theme);
     await p.getByTestId('app-clients-remove-confirm').click();
     await expect(p.getByTestId(`app-clients-client-${part(clientId)}`)).toHaveCount(0);
     app.server.close();

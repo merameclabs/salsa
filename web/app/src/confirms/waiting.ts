@@ -304,7 +304,14 @@ export function graceOfRun(items: Iterable<Approval>, run: string): Approval | n
 /** Who an agent's session is in words: its run's task when one of `runs` opened it ("Renew the
  * licence"), else its agent's name (an app's, a token's), never the run's id. */
 export function agentOf(session: AgentSession, runs: readonly Run[]): string {
-  return runOfSession(runs, session.handle)?.task ?? session.agent_name;
+  return runOf(session, runs)?.task ?? session.agent_name;
+}
+
+/** The run of `runs` whose agent `session` is: the one that lists it, else the one its agent is
+ * named for (`RUN/for:USER`): a run that slept and woke works in a session newer than those it
+ * lists, and read `Agent run ru-…` in the Inbox. */
+export function runOf(session: AgentSession, runs: readonly Run[]): Run | null {
+  return runOfSession(runs, session.handle) ?? runs.find((r) => session.agent.startsWith(`${r.id}/`)) ?? null;
 }
 
 /** What the Inbox says of an agent's session, in a sentence or a control's name: of a run's, the
@@ -312,7 +319,7 @@ export function agentOf(session: AgentSession, runs: readonly Run[]): string {
  * token's, its agent by name ("Paused nightly on dev-ssh"). A task is no agent's name: put where
  * one goes, the sentence read wrongly. */
 export function sessionSays(what: 'paused' | 'handed-back' | 'pause' | 'hand-back' | 'watch', session: AgentSession, runs: readonly Run[]): string {
-  const run = runOfSession(runs, session.handle);
+  const run = runOf(session, runs);
   return t(`inbox.sessions.says.${what}`, { who: run === null ? session.agent_name : t('confirm.run', { task: run.task }), target: session.target });
 }
 

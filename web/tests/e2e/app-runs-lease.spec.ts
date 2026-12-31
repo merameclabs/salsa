@@ -78,7 +78,7 @@ test("a person pauses a run's agent, takes over its desktop in the workspace, ha
   const w = panel(page, `join.${handle}`);
   await expect(page.getByTestId(`app-tab-join.${handle}`)).toHaveAttribute('aria-selected', 'true');
   await panelOpen(w);
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await expect(w.getByTestId('app-lease-take-over')).toHaveCount(0);
   await expect(w.getByTestId('app-lease-pause')).toHaveCount(0);
   await expect.poll(() => focused(page)).toBe('app-session-desktop');
@@ -120,7 +120,7 @@ test("a person pauses a run's agent, takes over its desktop in the workspace, ha
   // on `data-code`.
   const revoked = steps.locator('[data-testid="salsa-agent-step-result"][data-code="control_revoked"]');
   await expect(revoked).toHaveCount(1);
-  await expect(revoked).toHaveText(/Not run: A person has the session, so the agent waits until it is handed back\.\s*$/);
+  await expect(revoked).toHaveText(/Not run: A person is in control, so the agent waits until they hand back\.\s*$/);
   // The model heard that a person took control, with the screen then.
   const asked = readFileSync(vendor.log, 'utf8').trim().split('\n');
   expect(asked.length).toBe(2);
@@ -168,9 +168,9 @@ test("the panel's Take over takes over in the session's tab when it is already o
   await agent.getByTestId('salsa-agent-take-over').click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await panelOpen(w);
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await targetTab.click();
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('You have its desktop.');
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('You’re in control of its desktop.');
   await agent.getByTestId('salsa-agent-hand-back').click();
   await expect(steps).toHaveText([taken, back]);
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.');
@@ -178,7 +178,7 @@ test("the panel's Take over takes over in the session's tab when it is already o
   // With the tab open, Take over selects it, and it takes over.
   await agent.getByTestId('salsa-agent-take-over').click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await expect.poll(() => focused(page)).toBe('app-session-desktop');
   await targetTab.click();
   await agent.getByTestId('salsa-agent-hand-back').click();
@@ -195,8 +195,11 @@ test("the panel's Take over takes over in the session's tab when it is already o
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await panelOpen(w);
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-pause')).toHaveText('Pause');
   await w.getByTestId('app-lease-pause').click();
   await expect(w.getByTestId('app-lease-state')).toHaveText('Paused: no one is in control.');
+  // What lets a paused agent go on says so: nothing was taken, so there is nothing to hand back.
+  await expect(w.getByTestId('app-lease-hand-back')).toHaveText('Resume');
   await targetTab.click();
   await expect(steps).toHaveText([taken, back, taken, back, paused]);
 
@@ -229,7 +232,7 @@ test("an MCP agent's desktop, watched in a tab, asks for a person; they take ove
     await expect(w.getByTestId('app-lease-request-reason')).toHaveText(reason);
     await expect(w.getByTestId('app-lease-request').locator('b')).toHaveCount(0);
     await expect(w.getByTestId('app-lease-state')).toHaveText('Paused: no one is in control.');
-    await expect(page.getByTestId(`app-tab-join.${handle}`)).toContainText('needs you');
+    await expect(page.getByTestId(`app-tab-join.${handle}`)).toContainText('waiting for you');
 
     // Take over and Hand back are outside the capture area (design/validation.md §7): in the
     // session's bar, never in the element whose keys are the desktop's.
@@ -237,11 +240,12 @@ test("an MCP agent's desktop, watched in a tab, asks for a person; they take ove
     await expect(panelElement(w).getByTestId('app-lease-take-over')).toHaveCount(0);
     // Take over: this tab drives, and the agent's calls are refused.
     await w.getByTestId('app-lease-take-over').click();
-    await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     // The person is doing what was asked: the tab no longer says it needs them.
-    await expect(page.getByTestId(`app-tab-join.${handle}`)).not.toContainText('needs you');
+    await expect(page.getByTestId(`app-tab-join.${handle}`)).not.toContainText('waiting for you');
     await expect.poll(() => focused(page)).toBe('app-session-desktop');
-    await expect(w.getByTestId('app-lease-hand-back')).toBeVisible();
+    // What the person took over, they hand back.
+    await expect(w.getByTestId('app-lease-hand-back')).toHaveText('Hand back');
     await expect(panelElement(w).getByTestId('app-lease-hand-back')).toHaveCount(0);
     const refused = await rest(page, 'POST', `/sessions/${handle}/observe`, {});
     expect(refused.status).toBe(403);
@@ -251,7 +255,7 @@ test("an MCP agent's desktop, watched in a tab, asks for a person; they take ove
     await w.getByTestId('app-lease-hand-back').click();
     await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.');
     await expect(w.getByTestId('app-lease-request')).toHaveCount(0);
-    await expect(page.getByTestId(`app-tab-join.${handle}`)).not.toContainText('needs you');
+    await expect(page.getByTestId(`app-tab-join.${handle}`)).not.toContainText('waiting for you');
     const seen = await rest(page, 'POST', `/sessions/${handle}/observe`, {});
     expect(seen.status).toBe(200);
   } finally {

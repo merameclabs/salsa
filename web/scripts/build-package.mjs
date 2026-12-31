@@ -22,7 +22,8 @@
 //   nothing else.
 //
 // @salsa/elements' shadow roots' styles are written minified, as the app's build writes them
-// (shadow-css.ts): 0.9 kB of 52.bundle's elements_js_kb.
+// (shadow-css.ts): 0.9 kB of 52.bundle's elements_js_kb. And side by side, in variables at each
+// file's top, where gzip packs each with the others: 0.5 kB more.
 //
 // Assets keep fixed names: a host serves them from its own origin under the `assets` base it
 // gives the sessions. Nothing is inlined, and nothing is emitted that the sessions don't load:
@@ -110,7 +111,7 @@ export async function bundle(which, entry, file, { external = [], exports = fals
     logLevel: write ? 'warn' : 'silent',
     publicDir: false,
     resolve: { alias },
-    plugins: [glueDefaultUrl, ghosttyExample, ghosttyWithoutEmbeddedWasm(), constTablesInlined(), ...(which === 'elements' ? [shadowStylesMinified()] : [])],
+    plugins: [glueDefaultUrl, ghosttyExample, ghosttyWithoutEmbeddedWasm(), constTablesInlined(), ...(which === 'elements' ? [shadowStylesMinified(null, { together: true })] : [])],
     worker: { format: 'es' },
     build: {
       write,

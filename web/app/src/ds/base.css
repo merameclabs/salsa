@@ -1,8 +1,9 @@
 /* The app's base styles, the components' and the shell's, on the
    tokens alone. The look (docs/design/web-app.md, "The look"): the page, a
-   raised surface for what groups (cards, panels, tables) and a sunken one for what is typed or
-   quoted (fields, code); one accent, for the main action and the current place; a shadow only for
-   what floats (menus, dialogs, toasts); links underlined only in running text. */
+   raised surface for what groups (cards, panels, tables, and a field, which is typed in) and a
+   sunken one for what is quoted or can't be changed (code, a read-only or disabled field); one
+   accent, for the main action and the current place; hairlines part the regions, and a shadow is
+   only for what floats (menus, dialogs, toasts); links underlined only in running text. */
 
 *,
 *::before,
@@ -13,14 +14,20 @@
 html {
   background: var(--salsa-color-bg);
   color: var(--salsa-color-text);
+  scrollbar-color: var(--salsa-color-border) transparent;
   font-family: var(--salsa-font-family);
   font-size: 100%;
   line-height: var(--salsa-line-height);
 }
 
+/* The root stays at the browser's size (a rem is a person's own), and the body's text is the
+   scale's second step. */
 body {
   margin: 0;
   min-height: 100vh;
+  font-size: var(--salsa-font-size-2);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 h1,
@@ -53,13 +60,10 @@ h3 {
   font-size: var(--salsa-font-size-2);
 }
 
+/* A heading takes the focus when its page opens, for a screen reader to start from: that is not a
+   person's keyboard on a control, and it shows no ring. */
 h1:focus {
   outline: none;
-}
-
-h1:focus-visible {
-  outline: 2px solid var(--salsa-color-focus);
-  outline-offset: 2px;
 }
 
 /* A link is underlined where it stands in running text (a sentence, a list's line), and when the
@@ -67,7 +71,13 @@ h1:focus-visible {
 a {
   color: var(--salsa-color-accent);
   text-decoration: none;
-  text-underline-offset: 0.15em;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-color: currentColor;
 }
 
 a:hover,
@@ -135,18 +145,18 @@ table,
   justify-content: center;
   gap: var(--salsa-space-2);
   min-height: 2.25rem;
-  padding: var(--salsa-space-1) var(--salsa-space-3);
+  padding: var(--salsa-space-1) 0.875rem;
   border: 1px solid var(--salsa-color-border);
   border-radius: var(--salsa-radius);
   background: var(--salsa-color-surface);
   color: var(--salsa-color-text);
   font: inherit;
-  font-size: var(--salsa-font-size-1);
+  font-size: var(--salsa-font-size-2);
   font-weight: var(--salsa-font-weight-medium);
   line-height: var(--salsa-line-height-tight);
   text-decoration: none;
   cursor: pointer;
-  transition: background-color var(--salsa-motion) ease, border-color var(--salsa-motion) ease;
+  transition: background-color var(--salsa-motion) var(--salsa-ease);
 }
 
 a.ds-button {
@@ -157,8 +167,19 @@ a.ds-button:hover {
   text-decoration: none;
 }
 
+/* Quiet stands before the hover, which is then its hover too. */
+.ds-button.quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
 .ds-button:hover {
   background: var(--salsa-color-sunken);
+}
+
+/* Pressed: a step further than the pointer over it. */
+.ds-button:active {
+  background: var(--salsa-color-border-subtle);
 }
 
 .ds-button.primary {
@@ -182,19 +203,11 @@ a.ds-button:hover {
   background: color-mix(in srgb, var(--salsa-color-danger), var(--salsa-color-text) 14%);
 }
 
-.ds-button.quiet {
-  border-color: transparent;
-  background: transparent;
-}
-
-.ds-button.quiet:hover {
-  background: var(--salsa-color-sunken);
-}
-
 .ds-button.small {
   min-height: 1.75rem;
-  padding: 0 var(--salsa-space-2);
-  font-size: 0.8125rem;
+  padding: 0 0.625rem;
+  gap: 0.375rem;
+  font-size: var(--salsa-font-size-1);
 }
 
 .ds-button.icon {
@@ -233,12 +246,12 @@ a.ds-button:hover {
 .ds-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--salsa-space-2);
+  gap: 0.375rem;
   padding: 0.125rem var(--salsa-space-2);
   border-radius: var(--salsa-radius-full);
   background: var(--salsa-color-sunken);
   color: var(--salsa-color-text-muted);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   font-weight: var(--salsa-font-weight-medium);
   line-height: var(--salsa-line-height-tight);
   white-space: nowrap;
@@ -246,8 +259,9 @@ a.ds-button:hover {
 
 .ds-pill::before {
   content: "";
-  width: 0.5rem;
-  height: 0.5rem;
+  flex: none;
+  width: 0.375rem;
+  height: 0.375rem;
   border-radius: 50%;
   background: currentColor;
 }
@@ -280,9 +294,9 @@ a.ds-button:hover {
   border-radius: var(--salsa-radius-full);
   background: var(--salsa-color-sunken);
   color: var(--salsa-color-text-muted);
-  font-size: 0.75rem;
+  font-size: 0.6875rem;
   font-weight: var(--salsa-font-weight-strong);
-  line-height: 1.5;
+  line-height: 1.6;
   text-align: center;
 }
 
@@ -341,17 +355,22 @@ a.ds-button:hover {
   display: grid;
   justify-items: center;
   gap: var(--salsa-space-2);
-  padding: var(--salsa-space-6) var(--salsa-space-4);
-  border: 1px dashed var(--salsa-color-border);
+  padding: var(--salsa-space-7) var(--salsa-space-4);
+  border: 1px dashed var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius-lg);
   text-align: center;
 }
 
 .ds-empty > .ds-icon {
-  width: 2rem;
-  height: 2rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-bottom: var(--salsa-space-1);
   color: var(--salsa-color-text-muted);
   stroke-width: 1.5;
+}
+
+.ds-empty > .ds-button {
+  margin-top: var(--salsa-space-2);
 }
 
 .ds-empty-text {
@@ -371,7 +390,7 @@ a.ds-button:hover {
 
 .ds-skeleton span {
   height: 2.5rem;
-  border-radius: var(--salsa-radius);
+  border-radius: var(--salsa-radius-lg);
   background: var(--salsa-color-border-subtle);
   animation: ds-pulse 1.2s ease-in-out infinite alternate;
 }
@@ -393,7 +412,7 @@ a.ds-button:hover {
 .ds-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--salsa-space-1);
+  gap: 0.375rem;
   max-width: 32rem;
 }
 
@@ -402,33 +421,67 @@ a.ds-button:hover {
 .ds-form fieldset.ds-radio-group legend {
   padding: 0;
   font-size: var(--salsa-font-size-1);
-  font-weight: var(--salsa-font-weight-strong);
+  font-weight: var(--salsa-font-weight-medium);
 }
 
-.ds-field input,
-.ds-field select,
-.ds-field textarea {
+/* A field is the surface inside a clear border: it reads as somewhere to type. The grey fill is
+   for one that can't be changed (read-only, disabled). */
+.ds-field :is(input, select, textarea) {
   min-height: 2.25rem;
   padding: var(--salsa-space-1) var(--salsa-space-3);
   border: 1px solid var(--salsa-color-border);
   border-radius: var(--salsa-radius);
-  background: var(--salsa-color-sunken);
+  background-color: var(--salsa-color-surface);
   color: var(--salsa-color-text);
   font: inherit;
+  /* Its words on whole pixels too: a line of 20 px stands 7 px inside a field of 36. */
+  line-height: 1.25rem;
+  transition: border-color var(--salsa-motion) var(--salsa-ease);
 }
 
-.ds-field input:disabled,
-.ds-field select:disabled,
-.ds-field input[readonly] {
-  border-style: dashed;
+.ds-field input::placeholder,
+.ds-field textarea::placeholder {
+  color: var(--salsa-color-text-muted);
+  opacity: 1;
+}
+
+.ds-field :is(input, select, textarea):hover {
+  border-color: var(--salsa-color-text-muted);
+}
+
+/* The ring of a field is on its border, so that a column of fields doesn't crowd. */
+.ds-field :is(input, select, textarea):focus-visible {
+  border-color: var(--salsa-color-focus);
+  outline-offset: -1px;
+}
+
+/* A select's arrow is drawn in the text's colour, at its end: 5 px tall in a box of an even
+   height, so half a pixel under the middle, on whole pixels. */
+.ds-field select {
+  padding-inline-end: var(--salsa-space-6);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 1.0625rem) calc(50% + 0.5px),
+    calc(100% - 0.75rem) calc(50% + 0.5px);
+  background-size: 0.3125rem 0.3125rem;
+  background-repeat: no-repeat;
+  appearance: none;
+  cursor: pointer;
+}
+
+.ds-field :is(input, select, textarea):is(:disabled, [readonly]) {
+  border-color: var(--salsa-color-border-subtle);
+  background-color: var(--salsa-color-sunken);
   color: var(--salsa-color-text-muted);
   cursor: not-allowed;
 }
 
-.ds-field input[aria-invalid="true"],
-.ds-field select[aria-invalid="true"],
-.ds-field textarea[aria-invalid="true"] {
+/* An invalid field's border is the danger colour, whole inside the focus ring when the field has
+   the keyboard. */
+.ds-field :is(input, select, textarea)[aria-invalid="true"] {
   border: 2px solid var(--salsa-color-danger);
+  outline-offset: 1px;
 }
 
 .ds-field .ds-description,
@@ -443,6 +496,33 @@ a.ds-button:hover {
   font-size: var(--salsa-font-size-1);
 }
 
+/* A field's small type stands on whole pixels: 13 px at the body's 1.5 is a line of 19.5, and the
+   field after it would stand half a pixel down, its border drawn over two rows of them. */
+.ds-field :is(label, .ds-description, .ds-error),
+.ds-radio-group :is(legend, .ds-description, .ds-error) {
+  line-height: 1.25rem;
+}
+
+/* A list's search box: one line, a search icon at its start, its label a screen reader's. */
+.ds-field.compact {
+  position: relative;
+  max-width: 20rem;
+}
+
+.ds-field.compact > .ds-icon {
+  position: absolute;
+  inset-block-start: 0.5625rem;
+  inset-inline-start: 0.625rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--salsa-color-text-muted);
+  pointer-events: none;
+}
+
+.ds-field.compact input {
+  padding-inline-start: 2.125rem;
+}
+
 /* A multi-line field (the policy) is as wide as the view, its text monospaced. */
 .ds-field-wide {
   max-width: none;
@@ -453,6 +533,13 @@ a.ds-button:hover {
   font-family: var(--salsa-font-family-mono);
   font-size: var(--salsa-font-size-1);
   resize: vertical;
+}
+
+/* Under a finger a field's text is a rem: a phone's browser zooms the page into a smaller one. */
+@media (pointer: coarse) {
+  .ds-field :is(input, select, textarea) {
+    font-size: 1rem;
+  }
 }
 
 /* -- Radio group ------------------------------------------------------------------------- */
@@ -482,6 +569,7 @@ a.ds-button:hover {
 }
 
 .ds-radio input {
+  flex: none;
   width: 1.125rem;
   height: 1.125rem;
   margin: 0;
@@ -497,16 +585,18 @@ a.ds-button:hover {
   justify-self: start;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--salsa-color-border);
+  border: 1px solid var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius);
   background: var(--salsa-color-sunken);
 }
 
 .ds-radio-group.segmented .ds-radio {
   position: relative;
-  min-height: 2rem;
+  min-height: 1.875rem;
   padding: 0 var(--salsa-space-3);
+  border: 1px solid transparent;
   border-radius: var(--salsa-radius-sm);
+  color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
   font-weight: var(--salsa-font-weight-medium);
 }
@@ -524,14 +614,12 @@ a.ds-button:hover {
   cursor: pointer;
 }
 
+/* The chosen one is raised to the surface inside the control's border: neutral, the accent being
+   the view's one main action's. */
 .ds-radio-group.segmented .ds-radio:has(input:checked) {
-  background: var(--salsa-color-accent);
-  color: var(--salsa-color-accent-text);
-}
-
-.ds-radio-group.segmented .ds-radio input:focus-visible {
-  outline: 2px solid var(--salsa-color-focus);
-  outline-offset: 2px;
+  border-color: var(--salsa-color-border);
+  background: var(--salsa-color-surface);
+  color: var(--salsa-color-text);
 }
 
 .ds-radio-group.segmented .ds-radio input:disabled {
@@ -542,7 +630,7 @@ a.ds-button:hover {
 
 .ds-form {
   display: grid;
-  gap: var(--salsa-space-4);
+  gap: var(--salsa-space-5);
   min-width: 0;
 }
 
@@ -591,15 +679,6 @@ a.ds-button:hover {
   padding-inline-start: var(--salsa-space-5);
 }
 
-.ds-summary:focus {
-  outline: none;
-}
-
-.ds-summary:focus-visible {
-  outline: 2px solid var(--salsa-color-focus);
-  outline-offset: 2px;
-}
-
 .ds-form-actions,
 .ds-dialog-buttons {
   display: flex;
@@ -612,6 +691,7 @@ a.ds-button:hover {
 .ds-table {
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
   border: 1px solid var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius-lg);
   background: var(--salsa-color-surface);
@@ -635,7 +715,7 @@ a.ds-button:hover {
    stand a card's padding from the table's edges, under its caption. */
 .ds-table th,
 .ds-table td {
-  padding: var(--salsa-space-2);
+  padding: 0.625rem var(--salsa-space-2);
   border-top: 1px solid var(--salsa-color-border-subtle);
   text-align: start;
   vertical-align: middle;
@@ -654,19 +734,35 @@ a.ds-button:hover {
 
 /* A column's heading is words, and wraps as they do before it widens its column. */
 .ds-table thead th {
-  background: var(--salsa-color-sunken);
+  padding-block: var(--salsa-space-2);
   color: var(--salsa-color-text-muted);
-  font-size: 0.8125rem;
-  font-weight: var(--salsa-font-weight-strong);
+  font-size: 0.75rem;
+  font-weight: var(--salsa-font-weight-medium);
   white-space: normal;
 }
 
+/* A table whose caption isn't seen starts at its head: no line over it. */
+.ds-table caption.visually-hidden {
+  padding: 0;
+}
+
+.ds-table caption.visually-hidden + thead th {
+  border-top: 0;
+}
+
+/* A row's name: a weight, as a list's. */
 .ds-table tbody th {
-  font-weight: var(--salsa-font-weight-strong);
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+/* A row's name that is a link is the text's colour, underlined under the pointer: a column of
+   names isn't a column of the accent. */
+.ds-table tbody th a {
+  color: inherit;
 }
 
 .ds-table tbody tr:hover {
-  background: color-mix(in srgb, var(--salsa-color-sunken) 50%, transparent);
+  background: color-mix(in srgb, var(--salsa-color-sunken) 60%, transparent);
 }
 
 .ds-table-actions {
@@ -774,18 +870,55 @@ a.ds-button:hover {
   }
 }
 
+/* A table that stacks (table.tsx's `stacks`): on a phone each row is a block, its name first, then
+   each cell on its own line after its column's heading; the head is a screen reader's alone. */
+.ds-table.stacks {
+  container-type: inline-size;
+}
+
+@container (max-width: 30rem) {
+  .stacks thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .stacks tr {
+    display: block;
+    padding-block: var(--salsa-space-2);
+    border-top: 1px solid var(--salsa-color-border-subtle);
+  }
+
+  .stacks :is(th, td):nth-child(n) {
+    display: block;
+    padding: var(--salsa-space-1) var(--salsa-space-4);
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .stacks td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--salsa-color-text-muted);
+  }
+
+  .stacks td:empty {
+    display: none;
+  }
+}
+
 /* -- Dialog ------------------------------------------------------------------------------ */
 
 .ds-dialog {
   width: min(32rem, calc(100vw - 2 * var(--salsa-space-4)));
   padding: var(--salsa-space-5);
   border: 1px solid var(--salsa-color-border-subtle);
-  border-radius: var(--salsa-radius-lg);
+  border-radius: var(--salsa-radius-xl);
   background: var(--salsa-color-surface);
   color: var(--salsa-color-text);
   box-shadow: var(--salsa-shadow-lg);
   /* A title or a message naming a long word (an email, a name) wraps inside the dialog. */
   overflow-wrap: anywhere;
+  scrollbar-width: thin;
 }
 
 .ds-dialog[open] {
@@ -795,7 +928,7 @@ a.ds-button:hover {
 }
 
 .ds-dialog::backdrop {
-  background: rgb(0 0 0 / 0.45);
+  background: rgb(0 0 0 / 0.4);
 }
 
 .ds-dialog h2 {
@@ -841,8 +974,9 @@ a.ds-button:hover {
 .ds-menu [role="menuitemradio"],
 .ds-menu [role="menuitemcheckbox"] {
   display: flex;
+  align-items: center;
   gap: var(--salsa-space-2);
-  padding: var(--salsa-space-2) var(--salsa-space-3);
+  padding: 0.375rem 0.625rem;
   border-radius: var(--salsa-radius-sm);
   cursor: pointer;
 }
@@ -937,12 +1071,7 @@ a.ds-button:hover {
 }
 
 .shell-skip:not(:focus) {
-  inline-size: 1px;
-  block-size: 1px;
   padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .shell-banner {
@@ -987,12 +1116,16 @@ a.ds-button:hover {
 }
 
 /* A phone's bar: what waits for the person, at its end. */
-.shell-waits {
+.shell-waits,
+.palette-kind {
   overflow: hidden;
-  margin-inline-start: auto;
   font-size: var(--salsa-font-size-1);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.shell-waits {
+  margin-inline-start: auto;
 }
 
 /* The head: the button first, then the mark. The button is in the one place whole, collapsed and
@@ -1034,8 +1167,7 @@ a.ds-button:hover {
   border-radius: var(--salsa-radius);
   color: var(--salsa-color-text);
   font-size: var(--salsa-font-size-3);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-weight: var(--salsa-font-weight-strong);
   line-height: var(--salsa-line-height-tight);
   text-decoration: none;
 }
@@ -1050,18 +1182,20 @@ a.ds-button:hover {
   block-size: 1.75rem;
 }
 
-.shell-mark circle {
+/* Salsa's mark, here and on the welcome card. */
+:is(.shell-mark, .welcome-mark) circle {
   fill: var(--salsa-color-accent);
 }
 
-.shell-mark path {
+:is(.shell-mark, .welcome-mark) path {
   fill: none;
   stroke: var(--salsa-color-accent-text);
   stroke-width: 3;
   stroke-linecap: round;
 }
 
-.shell-toggle .ds-icon {
+.shell-toggle .ds-icon,
+.palette-list .ds-icon {
   color: var(--salsa-color-text-muted);
 }
 
@@ -1095,6 +1229,7 @@ a.ds-button:hover {
   flex: 1;
   min-block-size: 0;
   overflow: hidden auto;
+  scrollbar-width: thin;
 }
 
 .shell-nav ul {
@@ -1109,22 +1244,29 @@ a.ds-button:hover {
 /* A group's name; collapsed, a line in its place (the name stays for a screen reader). */
 .shell-nav-group {
   margin-block: var(--salsa-space-4) var(--salsa-space-1);
-  padding-inline: var(--salsa-space-3);
+}
+
+.shell-nav-group,
+.palette-group-name {
+  padding: 0 var(--salsa-space-3);
   color: var(--salsa-color-text-muted);
   font-size: 0.75rem;
   font-weight: var(--salsa-font-weight-strong);
-  letter-spacing: 0.02em;
 }
 
 .shell[data-nav="rail"] .shell-nav-group {
   block-size: 1px;
-  margin-block: var(--salsa-space-3);
+  /* Two lines and thirteen places fit a window 800 px high with a session open. */
+  margin-block: var(--salsa-space-2);
   margin-inline: var(--salsa-space-2);
   padding: 0;
   background: var(--salsa-color-border-subtle);
 }
 
-.shell-nav a {
+/* A row of the shell: a place, the search's button, a result of the palette. */
+.shell-nav a,
+.shell-search,
+.palette-list [role="option"] {
   position: relative;
   display: flex;
   align-items: center;
@@ -1132,12 +1274,19 @@ a.ds-button:hover {
   min-block-size: 2.25rem;
   padding: 0 var(--salsa-space-3);
   border-radius: var(--salsa-radius);
+}
+
+.shell-nav a,
+.shell-search {
   color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
+  transition: background-color var(--salsa-motion) ease;
+}
+
+.shell-nav a {
   font-weight: var(--salsa-font-weight-medium);
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color var(--salsa-motion) ease;
 }
 
 /* The ring inside the link's box: the navigation's own scrolling would cut one outside it. */
@@ -1147,13 +1296,17 @@ a.ds-button:hover {
 
 .shell-nav .ds-icon,
 .shell-user .ds-icon:first-child,
-.shell-toggle .ds-icon {
+.shell-toggle .ds-icon,
+.shell-search .ds-icon,
+.palette-list .ds-icon {
+  flex: none;
   width: 1.125rem;
   height: 1.125rem;
 }
 
 .shell-nav-name,
-.shell-user-name {
+.shell-user-name,
+.palette-text {
   flex: 1;
   min-inline-size: 0;
   overflow: hidden;
@@ -1162,7 +1315,8 @@ a.ds-button:hover {
   white-space: nowrap;
 }
 
-.shell-nav a:hover {
+.shell-nav a:hover,
+.shell-search:hover {
   background: var(--salsa-color-sunken);
   color: var(--salsa-color-text);
   text-decoration: none;
@@ -1175,14 +1329,15 @@ a.ds-button:hover {
   font-weight: var(--salsa-font-weight-strong);
 }
 
-.shell-nav a[aria-current="page"]::before {
+.shell-nav a[aria-current="page"]::before,
+.palette-list [aria-selected="true"]::before {
   content: "";
   position: absolute;
   inset-block: 0.5rem;
   inset-inline-start: 0;
   inline-size: 3px;
   border-radius: var(--salsa-radius-full);
-  background: currentColor;
+  background: var(--salsa-color-accent);
 }
 
 .shell-user {
@@ -1207,23 +1362,11 @@ a.ds-button:hover {
 /* Collapsed: each place its icon in a square, its name out of sight (the link's name still, and
    its tooltip), its count at the icon's corner. */
 .shell[data-nav="rail"] .shell-nav a,
+.shell[data-nav="rail"] .shell-search,
 .shell[data-nav="rail"] .shell-user .ds-menu > .ds-button {
   justify-content: center;
   min-block-size: 2.5rem;
   padding: 0;
-}
-
-.shell[data-nav="rail"] .shell-brand-name,
-.shell[data-nav="rail"] .shell-nav-name,
-.shell[data-nav="rail"] .shell-nav-group span,
-.shell[data-nav="rail"] .shell-user-name {
-  position: absolute;
-  flex: none;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .shell[data-nav="rail"] .shell-user .ds-icon:last-child {
@@ -1254,56 +1397,40 @@ a.ds-button:hover {
   visibility: hidden;
 }
 
-/* The command palette's button: at the head of the places, a field's look
-   with its key beside the word; collapsed, its icon in a square as a place's. */
+/* The command palette's button: at the head of the places, a search box's look (the surface
+   inside and a clear edge, never a disabled field's grey) with its key in a chip beside the word;
+   collapsed, its icon in a square as a place's. */
 .shell-search {
-  display: flex;
   flex: none;
-  align-items: center;
-  gap: var(--salsa-space-3);
-  min-block-size: 2.25rem;
-  padding: 0 var(--salsa-space-3);
-  border: 1px solid var(--salsa-color-border-subtle);
-  border-radius: var(--salsa-radius);
-  background: var(--salsa-color-sunken);
-  color: var(--salsa-color-text-muted);
-  font: inherit;
-  font-size: var(--salsa-font-size-1);
+  padding-inline-end: var(--salsa-space-2);
+  border: 1px solid var(--salsa-color-border);
+  background: var(--salsa-color-surface);
+  font-family: inherit;
   cursor: pointer;
 }
 
-.shell-search:hover {
-  border-color: var(--salsa-color-border);
-  color: var(--salsa-color-text);
-}
-
-.shell-search .ds-icon {
+.shell-search-key,
+.palette-keys kbd {
   flex: none;
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-.shell-search-key {
-  flex: none;
-  font-family: var(--salsa-font-family-mono);
+  padding: 0 var(--salsa-space-1);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-sm);
+  background: var(--salsa-color-sunken);
+  color: var(--salsa-color-text-muted);
+  font-family: inherit;
   font-size: 0.75rem;
+  line-height: 1.5;
 }
 
 .shell[data-nav="rail"] .shell-search {
-  justify-content: center;
-  min-block-size: 2.5rem;
-  padding: 0;
   border-color: transparent;
   background: transparent;
 }
 
-.shell[data-nav="rail"] .shell-search-key {
+/* No key where there is no room for it (collapsed) or, most likely, no keyboard (a phone). */
+.shell[data-nav="rail"] .shell-search-key,
+.shell[data-layout="phone"] .shell-search-key {
   display: none;
-}
-
-.shell-search-failed {
-  color: var(--salsa-color-danger);
-  font-size: var(--salsa-font-size-1);
 }
 
 /* The palette: a dialog near the top, the field across it and the results under it, the active
@@ -1322,45 +1449,36 @@ a.ds-button:hover {
   gap: var(--salsa-space-2);
 }
 
-.palette h2 {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .palette-field {
   min-block-size: 2.75rem;
   padding: var(--salsa-space-2) var(--salsa-space-3);
   border: 1px solid var(--salsa-color-border);
   border-radius: var(--salsa-radius);
-  background: var(--salsa-color-sunken);
+  background: var(--salsa-color-surface);
   color: var(--salsa-color-text);
   font: inherit;
   font-size: var(--salsa-font-size-2);
 }
 
-.palette-list {
+/* The results; with nothing typed, each kind's under its name. */
+.palette-list,
+.palette-group {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.palette-list {
   max-block-size: min(24rem, 50vh);
-  margin: 0;
-  padding: 0;
   overflow: hidden auto;
-  list-style: none;
+  scrollbar-width: thin;
+}
+
+.palette-group + .palette-group {
+  margin-block-start: var(--salsa-space-2);
 }
 
 .palette-list [role="option"] {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--salsa-space-3);
-  min-block-size: 2.25rem;
-  padding: var(--salsa-space-1) var(--salsa-space-3);
-  border-radius: var(--salsa-radius);
   cursor: pointer;
 }
 
@@ -1368,43 +1486,45 @@ a.ds-button:hover {
   background: var(--salsa-color-accent-subtle);
 }
 
-.palette-list [aria-selected="true"]::before {
-  content: "";
-  position: absolute;
-  inset-block: 0.5rem;
-  inset-inline-start: 0;
-  inline-size: 3px;
-  border-radius: var(--salsa-radius-full);
-  background: var(--salsa-color-accent);
-}
-
-.palette-list .ds-icon {
-  flex: none;
-  width: 1.125rem;
-  height: 1.125rem;
-  color: var(--salsa-color-text-muted);
-}
-
-.palette-text {
-  flex: 1;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .palette-kind {
   flex: none;
   max-inline-size: 40%;
-  overflow: hidden;
   color: var(--salsa-color-text-muted);
-  font-size: var(--salsa-font-size-1);
-  text-overflow: ellipsis;
+}
+
+/* The foot: how many results, and the keys at its end (none at a phone's width, which has no
+   keyboard for them). */
+.palette-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--salsa-space-4);
+}
+
+.palette-status {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.palette-keys {
+  display: flex;
+  flex: none;
+  gap: var(--salsa-space-3);
+  padding-inline: var(--salsa-space-3);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
+@media (max-width: 639.98px) {
+  .palette-keys {
+    display: none;
+  }
+}
+
 .palette-status,
-.palette-error {
+.palette-error,
+.shell-search-failed {
   padding-inline: var(--salsa-space-3);
   /* What was typed (or the server's words) with no space in it still wraps. */
   overflow-wrap: anywhere;
@@ -1412,7 +1532,8 @@ a.ds-button:hover {
   font-size: var(--salsa-font-size-1);
 }
 
-.palette-error {
+.palette-error,
+.shell-search-failed {
   color: var(--salsa-color-danger);
 }
 
@@ -1524,8 +1645,14 @@ a.ds-button:hover {
   min-inline-size: 0;
 }
 
-/* Words for a screen reader alone: out of the layout, so they never move anything. */
-.visually-hidden {
+/* Words for a screen reader alone: out of the layout, so they never move anything. The shell's
+   too: the skip link until it has the focus, the collapsed navigation's names, the palette's
+   heading, and a result's kind under its group's name. */
+.visually-hidden,
+.shell-skip:not(:focus),
+.shell[data-nav="rail"] :is(.shell-brand-name, .shell-nav-name, .shell-nav-group span, .shell-user-name),
+.palette h2,
+.palette-kind[data-unseen] {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -1539,10 +1666,22 @@ a.ds-button:hover {
   margin-block-end: var(--salsa-space-6);
 }
 
-/* An agent's request in the Inbox's list of sessions: on a line of its own under who is in
-   control, wrapping as words do (a table's cells are on one line), so that the row's buttons stay
-   on the page. Its width never drops below a readable measure; the agent's words break anywhere,
-   so that no long word widens the table. A suspended session's line is laid out the same. */
+/* A section's heading stands clear of its list; what was just done there is said on its line, at
+   the far edge (.confirm-meta), so that nothing under it moves. */
+.inbox-head {
+  align-items: baseline;
+  margin-block-end: var(--salsa-space-3);
+}
+
+.inbox-head > * {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* An agent's request in the Inbox's list of sessions: on a line of its own under its state,
+   wrapping as words do (a table's cells are on one line), so that the row's buttons stay on the
+   page. Its width never drops below a readable measure; the agent's words break anywhere, so that
+   no long word widens the table. A suspended session's line is laid out the same. */
 .inbox-session-request,
 .inbox-session-suspended {
   display: block;
@@ -1567,16 +1706,17 @@ a.ds-button:hover {
   list-style: none;
 }
 
+/* As wide as the runs' list, so that the Inbox's cards and its sessions end on one edge. */
 .confirm-card,
 .confirm-remember {
-  max-inline-size: 60rem;
+  max-inline-size: 75rem;
 }
 
 /* The runs view: each run a row of a list. Its first line is
    its pill, its task on one line (whole in its title on hover, and wrapped while the keyboard's
-   focus is in the row), and how long it has run or waited; then, on one line, its targets with their
-   kinds' icons, its provider and its last step; its state; and its actions beside those lines, so
-   that ten runs fit a laptop's screen. A run that needs the person has what it needs first, with
+   focus is in the row), its targets with their kinds' icons, and how long it has run or waited;
+   then, on one quiet line, its last step and its provider, with its actions beside it; and, once it
+   ended, what it came to, so that ten runs fit a laptop's screen. A run that needs the person has what it needs first, with
    the answer to it under that and where it runs last, and is marked by its edge (.run-row-needs,
    with the card's above), beside the list it is in, which says so in words. */
 .run-list {
@@ -1634,6 +1774,11 @@ h2 + .run-list,
   white-space: nowrap;
 }
 
+/* The focus follows a run to its task once its button goes: a place to read on from, not a control. */
+.run-task:focus {
+  outline: none;
+}
+
 /* Whole for one that needs the person, always: were it whole only while its row has the focus, the
    press that takes the focus off it (from an answered run's title, say) would fold it and move the
    button under the pointer before it is let go, and be lost. */
@@ -1652,6 +1797,16 @@ h2 + .run-list,
   font-variant-numeric: tabular-nums;
 }
 
+/* Its targets, after its task: at most a third of the line, the rest of a long list cut (the run's
+   sessions, or its target's page, name them whole). */
+.run-on {
+  flex: 0 1 auto;
+  max-inline-size: 33%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (min-width: 40rem) {
   .run-row:not(.run-row-needs, :has(.confirm-grace)) {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1660,15 +1815,17 @@ h2 + .run-list,
 
   .run-row:not(.run-row-needs, :has(.confirm-grace)) > * {
     grid-column: 1;
+    align-self: center;
   }
 
   .run-row:not(.run-row-needs, :has(.confirm-grace)) > .run-row-head {
     grid-column: 1 / -1;
   }
 
+  /* Its actions, beside its first line under the head: that line is as tall as they are, whatever
+     it says, so a row whose words change in place keeps its height. */
   .run-row:not(.run-row-needs, :has(.confirm-grace)) > .confirm-buttons {
-    grid-area: 2 / 2 / span 2;
-    align-self: center;
+    grid-area: 2 / 2;
     margin: 0;
   }
 
@@ -1694,6 +1851,93 @@ h2 + .run-list,
   }
 }
 
+/* An ended run in the Ended list: its first line, and on a second what it came to (why it ended,
+   its summary), cut at the line's end, with its actions beside the two. Opened (.run-row-open), it
+   says them whole, and under them its last step, how long it ran, its provider and its sessions. */
+.run-came {
+  display: -webkit-box;
+  min-inline-size: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+.run-row .run-came > * {
+  display: inline;
+  white-space: normal;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+.run-row .run-came > * + *::before {
+  content: " ";
+}
+
+/* Opened, or with the keyboard on a link in it (which a cut line would hide): whole, a line each. */
+.run-row-open > .run-came,
+.run-came:has(:focus-visible) {
+  display: grid;
+  gap: var(--salsa-space-1);
+  overflow: visible;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  color: inherit;
+}
+
+.run-row.run-row-open > .run-came > *,
+.run-row .run-came:has(:focus-visible) > * {
+  display: block;
+}
+
+.run-row.run-row-open > .run-came > .run-words,
+.run-row .run-came:has(:focus-visible) > .run-words {
+  display: -webkit-box;
+  white-space: pre-line;
+}
+
+.run-row.run-row-open > .run-came > * + *::before,
+.run-row .run-came:has(:focus-visible) > * + *::before {
+  content: none;
+}
+
+.run-more .ds-icon {
+  transition: transform var(--salsa-motion) ease-out;
+}
+
+/* What an ended run's row says only once it is opened. */
+.run-row [hidden] {
+  display: none;
+}
+
+.run-more[aria-expanded="true"] .ds-icon {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-more .ds-icon {
+    transition: none;
+  }
+}
+
+@media (min-width: 40rem) {
+  .run-row.run-row-ended > .confirm-buttons {
+    grid-area: 1 / 2 / span 2;
+    align-self: start;
+  }
+
+  .run-row.run-row-ended > .run-row-head {
+    grid-column: 1;
+  }
+}
+
 /* A phone (under 640 px): no room for the task beside the pill and the time, and no hover to read
    its title, so the task is a line of its own under them, wrapped whole. */
 @media (max-width: 39.99rem) {
@@ -1712,18 +1956,47 @@ h2 + .run-list,
   .run-time {
     margin-inline-start: auto;
   }
+
+  /* Its targets under its task, on a line of their own, whole. */
+  .run-on {
+    order: 2;
+    flex-basis: 100%;
+    max-inline-size: none;
+    white-space: normal;
+  }
+
+  .run-row-head > .run-time ~ .run-time {
+    margin-inline-start: 0;
+  }
 }
 
 .run-where {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0 var(--salsa-space-3);
   min-inline-size: 0;
 }
 
 .run-where .run-step {
-  flex: 1 1 14rem;
+  flex: 0 1 auto;
   min-inline-size: 0;
+}
+
+/* One line beside the row's actions, a long step or name cut at its end (the step whole in its
+   title). */
+@media (min-width: 40rem) {
+  .run-row:not(.run-row-needs) > .run-where {
+    flex-wrap: nowrap;
+  }
+
+  .run-row:not(.run-row-needs) > .run-where > .run-provider {
+    flex: 0 2 auto;
+    min-inline-size: 4rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .run-reply {
@@ -1769,13 +2042,15 @@ h2 + .run-list,
 }
 
 .run-target {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--salsa-space-1);
   color: var(--salsa-color-text);
   font-weight: var(--salsa-font-weight-medium);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.run-target .ds-icon {
+  margin-inline-end: var(--salsa-space-1);
+  vertical-align: -0.15em;
 }
 
 .run-target .ds-icon {
@@ -1797,6 +2072,11 @@ h2 + .run-list,
 
 .run-row .run-state {
   overflow-wrap: anywhere;
+}
+
+/* What a run that doesn't need the person came to: a line as quiet as its last step's. */
+.run-row:not(.run-row-needs) .run-state {
+  font-size: var(--salsa-font-size-1);
 }
 
 /* A row kept in place while the person is on the lists (its run ended) says why on one line, the
@@ -1885,9 +2165,61 @@ h2 + .run-list,
 /* A card's lines (a skill's: its description, its inputs',
    targets' and roles' names, its writer) and an admin's form's notes (a person's name) wrap: a
    name, a path or a URL may have no space in it. */
-.skill-card .view-text,
+.skill-card p,
 .admin-section .view-text {
   overflow-wrap: anywhere;
+}
+
+/* Skills: its status line says nothing until something was done: until then it takes no room of
+   its own. */
+.skills-status:empty {
+  margin-block-start: calc(-1 * var(--salsa-space-4));
+}
+
+/* A skill's card: its name, what it does, and in smaller words what a run asks for and where it
+   works; its actions beside them, and under them where there is no room. */
+.skill-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--salsa-space-3) var(--salsa-space-4);
+}
+
+.skill-card-words {
+  display: grid;
+  flex: 1 1 24rem;
+  gap: var(--salsa-space-1);
+  min-inline-size: 0;
+}
+
+.skill-card h2 {
+  margin: 0;
+}
+
+.skill-card-about {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.skill-card > .confirm-buttons {
+  margin: 0;
+}
+
+/* Your agents: its two lists, each a heading, a line on what it lists, and the list, with room
+   between them. */
+.mine-section {
+  display: grid;
+  gap: var(--salsa-space-3);
+  min-inline-size: 0;
+}
+
+.mine-section + .mine-section {
+  margin-block-start: var(--salsa-space-4);
+}
+
+.mine-section h2 {
+  margin-block: 0 var(--salsa-space-1);
 }
 
 /* A run over several targets: its sessions, one a line. */
@@ -1956,6 +2288,33 @@ h2 + .run-list,
   font-weight: var(--salsa-font-weight-strong);
 }
 
+/* On a card the labels (whose words these are, what the model flagged) are quiet, so that the
+   action and the agent's own words are what is read; what it binds, when it was held and when it
+   expires are the card's small print. */
+.confirm-card .confirm-label,
+.confirm-binds,
+.confirm-expires {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  font-weight: 400;
+}
+
+.confirm-card .confirm-words,
+.confirm-card .confirm-safety li {
+  color: var(--salsa-color-text);
+}
+
+.confirm-expires {
+  font-variant-numeric: tabular-nums;
+}
+
+.confirm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--salsa-space-4);
+}
+
 .confirm-words,
 .confirm-safety li {
   overflow-wrap: anywhere;
@@ -1980,6 +2339,73 @@ h2 + .run-list,
   max-block-size: max(12rem, calc(100dvh - 26rem));
   border: 1px solid var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius);
+}
+
+/* In a list the screen is a small picture, which a press shows large in its place (the button
+   around it), marks and all; its marks are smaller with it. */
+.confirm-screen-zoom {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--salsa-radius);
+  background: none;
+  cursor: zoom-out;
+}
+
+.confirm-screen-small .confirm-screen-zoom {
+  cursor: zoom-in;
+}
+
+.confirm-screen-small img {
+  max-block-size: 9rem;
+}
+
+.confirm-screen-small .confirm-target {
+  font-size: var(--salsa-font-size-1);
+}
+
+/* A long detail in a list: its first lines, which say that they are cut, and a press shows the
+   whole in their place. */
+.confirm-more > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.confirm-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.confirm-few {
+  display: block;
+  margin-block-end: var(--salsa-space-1);
+}
+
+/* On a phone a line wraps to three: the few are twelve lines of the screen's there. */
+@media (max-width: 39.99rem) {
+  .confirm-few-lines {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 12;
+    line-clamp: 12;
+  }
+}
+
+.confirm-cut,
+.confirm-less {
+  font-size: var(--salsa-font-size-1);
+}
+
+.confirm-all,
+.confirm-less {
+  color: var(--salsa-color-accent);
+  text-decoration: underline;
+}
+
+/* Open, the whole stands in the few's place, and the summary folds it again. */
+.confirm-more[open] :is(.confirm-few, .confirm-cut),
+.confirm-more:not([open]) .confirm-less {
+  display: none;
 }
 
 /* A type_secret's field: the box the secret is typed into, under the click's marker. */
@@ -2010,6 +2436,23 @@ h2 + .run-list,
   flex-wrap: wrap;
   gap: var(--salsa-space-2);
   margin-block-start: var(--salsa-space-3);
+}
+
+/* On a card Confirm and Decline stand apart, and the quiet way to its session at the card's far
+   edge: a press meant for one doesn't land on another. */
+.confirm-card .confirm-buttons {
+  gap: var(--salsa-space-3) var(--salsa-space-4);
+}
+
+.confirm-card .confirm-buttons > a.quiet {
+  margin-inline-start: auto;
+}
+
+/* On a phone it wraps under them, at the card's near edge. */
+@media (max-width: 39.99rem) {
+  .confirm-card .confirm-buttons > a.quiet {
+    margin-inline-start: 0;
+  }
 }
 
 .confirm-state {
@@ -2047,7 +2490,7 @@ h2 + .run-list,
 
 .targets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
   gap: var(--salsa-space-3);
   margin: 0;
   padding: 0;
@@ -2055,35 +2498,58 @@ h2 + .run-list,
 }
 
 .targets li {
+  position: relative;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  gap: var(--salsa-space-2);
   min-width: 0;
-  border: 1px solid var(--salsa-color-border-subtle);
-  border-radius: var(--salsa-radius-lg);
-  background: var(--salsa-color-surface);
+  padding: var(--salsa-space-3) var(--salsa-space-4);
   transition: border-color var(--salsa-motion) ease;
 }
 
-.targets li:hover {
+/* Home's boxes: a card, a folder, the task box and what runs. */
+.targets li,
+.folder-list a,
+.home-task,
+.home-now {
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+}
+
+.targets li:hover,
+.folder-list a:hover {
   border-color: var(--salsa-color-accent);
 }
 
 .targets a {
   display: flex;
-  align-items: center;
-  gap: var(--salsa-space-3);
-  padding: var(--salsa-space-3) var(--salsa-space-4);
-  border-radius: inherit;
+  min-width: 0;
+  align-items: flex-start;
+  gap: var(--salsa-space-2);
+  border-radius: var(--salsa-radius);
   color: var(--salsa-color-text);
   font-weight: var(--salsa-font-weight-medium);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
 
+/* The whole card is its target's: a press anywhere on it opens. */
+.targets a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
 .targets a .ds-icon {
-  flex: none;
   width: 1.25rem;
   height: 1.25rem;
+}
+
+.targets a .ds-icon,
+.folder-list .ds-icon,
+.admin-folder .ds-icon {
   color: var(--salsa-color-text-muted);
 }
 
@@ -2092,9 +2558,24 @@ h2 + .run-list,
   min-width: 0;
 }
 
+.target-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--salsa-space-2);
+  color: var(--salsa-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.target-actions {
+  display: flex;
+  gap: var(--salsa-space-2);
+}
+
+/* Open is the card's link, drawn as its action: the press on it is the card's (the link's ::after
+   is over it). Give a task is above the card's link. */
 .target-task {
-  align-self: flex-start;
-  margin: calc(-1 * var(--salsa-space-1)) var(--salsa-space-4) var(--salsa-space-3);
+  position: relative;
 }
 
 /* Folders (views/folders.tsx): where the list is, a breadcrumb, and the folders in it, on home (in
@@ -2151,26 +2632,10 @@ h2 + .run-list,
   align-items: center;
   gap: var(--salsa-space-2);
   padding: var(--salsa-space-2) var(--salsa-space-3);
-  border: 1px solid var(--salsa-color-border-subtle);
-  border-radius: var(--salsa-radius-lg);
-  background: var(--salsa-color-surface);
   color: var(--salsa-color-text);
   font-weight: var(--salsa-font-weight-medium);
   text-decoration: none;
   overflow-wrap: anywhere;
-}
-
-.folder-list a:hover {
-  border-color: var(--salsa-color-accent);
-}
-
-.folder-list .ds-icon {
-  flex: none;
-  color: var(--salsa-color-text-muted);
-}
-
-.folders p {
-  margin: 0;
 }
 
 /* A folder's row in Connections: its icon and its name, a link that wraps anywhere. */
@@ -2180,11 +2645,6 @@ h2 + .run-list,
   gap: var(--salsa-space-2);
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.admin-folder .ds-icon {
-  flex: none;
-  color: var(--salsa-color-text-muted);
 }
 
 /* Home's task box and what needs the person (home-agents.tsx), above the targets. */
@@ -2198,44 +2658,99 @@ h2 + .run-list,
   margin-block-end: var(--salsa-space-4);
 }
 
+/* The cards keep their list's own gaps. */
 .home-needs > :is(.confirm-list, a) {
-  display: block;
   margin-block-start: var(--salsa-space-2);
 }
 
-.home-needs > p {
-  margin: 0;
+.home-needs > a {
+  display: block;
 }
 
 .home-task,
 .home-now {
   margin-block-end: var(--salsa-space-4);
   padding: var(--salsa-space-4);
-  border: 1px solid var(--salsa-color-border-subtle);
-  border-radius: var(--salsa-radius-lg);
-  background: var(--salsa-color-surface);
 }
 
 .home-task h2,
-.home-needs h2 {
-  margin: 0 0 var(--salsa-space-2);
+.home-needs h2,
+.targets-title {
   font-size: var(--salsa-font-size-2);
 }
 
-.home-task-form {
+.home-needs h2 {
+  margin-block-end: var(--salsa-space-2);
+}
+
+/* The task form (home's box, Runs') is one row where there is room: the target, the task and Start,
+   so that what is under it stays in view. The task is one line that grows with what is typed (where the
+   browser sizes a field by its content: elsewhere it is its three rows). What a run seldom needs (the skill above; the rest below) has rows of its own. */
+form.runs-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--salsa-space-2) var(--salsa-space-3);
   max-width: none;
 }
 
-.home-now.quiet {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--salsa-space-2) var(--salsa-space-4);
-  padding-block: var(--salsa-space-3);
+.runs-form > * {
+  flex: 1 1 100%;
+  order: 3;
+  min-width: 0;
 }
 
-.home-now.quiet p {
-  margin: 0;
+.runs-form > .ds-field {
+  order: 1;
+  max-width: 20rem;
+}
+
+.runs-form > .target-picker:not(fieldset) {
+  flex: 0 1 20rem;
+  order: 2;
+}
+
+.runs-form > .ds-field:has(#app-runs-new-task) {
+  flex: 3 1 20rem;
+  order: 2;
+  max-width: none;
+}
+
+.runs-form > div:has(> [type="submit"]) {
+  flex: none;
+  order: 2;
+  /* Beside the fields, under their labels' line (a field's label, and its gap). */
+  margin-block-start: calc(var(--salsa-font-size-1) * var(--salsa-line-height) + 0.375rem);
+}
+
+.runs-form #app-runs-new-task {
+  font: inherit;
+  field-sizing: content;
+  min-height: 2.25rem;
+  max-height: 14rem;
+}
+
+/* The task's help is for a screen reader here: it still describes the field (the box's heading
+   asks the same). Shown only while the person is in the field, it moved
+   the cards under a press as the field was left, and the press missed. */
+.runs-form #app-runs-new-task-description {
+  display: none;
+}
+
+@media (max-width: 40rem) {
+  .runs-form > div:has(> [type="submit"]) {
+    margin-block-start: 0;
+  }
+}
+
+/* No run can start yet: one sentence with what to do beside it, and the other way under it, small. */
+.home-task > p > .ds-button {
+  margin-inline-start: var(--salsa-space-1);
+}
+
+.home-task > .runs-new-own {
+  margin-block-start: var(--salsa-space-2);
+  font-size: var(--salsa-font-size-1);
 }
 
 .home-now-sub {
@@ -2281,25 +2796,6 @@ h2 + .run-list,
   margin: var(--salsa-space-3) 0 0;
 }
 
-.home-now.quiet .home-see-all {
-  margin: 0 0 0 auto;
-}
-
-.home-add-target {
-  margin: 0;
-}
-
-.targets-title {
-  margin: 0;
-  font-size: var(--salsa-font-size-2);
-}
-
-.target-kind {
-  color: var(--salsa-color-text-muted);
-  font-size: 0.8125rem;
-  font-weight: 400;
-}
-
 /* -- The session ------------------------------------------------------------------------- */
 
 .session-screen {
@@ -2309,6 +2805,12 @@ h2 + .run-list,
   height: auto;
   /* The terminal's text has room from the app's frame on every side (the Product sign-off). */
   --salsa-terminal-padding: var(--salsa-space-3);
+}
+
+/* Around a desktop smaller than its pane, the page's own colour: the desktop is a picture on it,
+   with no band of another colour beside it. In full screen the element's own dark surrounds it. */
+salsa-desktop.session-screen:not(:fullscreen) {
+  --salsa-background: var(--salsa-color-sunken);
 }
 
 /* -- The agent panel (Agents in the app) ------------------------------------------------------------ */
@@ -2377,6 +2879,30 @@ h2 + .run-list,
   font-size: var(--salsa-font-size-1);
 }
 
+/* What was asked and what was said, over the player: two lines, each its name before its words
+   (over them on a phone). */
+.recording-words {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--salsa-space-1) var(--salsa-space-3);
+  align-items: baseline;
+}
+
+.recording-words > h2,
+.recording-words > p {
+  margin: 0;
+}
+
+.recording-words > p:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 30rem) {
+  .recording-words {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .run-result ol {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(30rem, 100%), 1fr));
@@ -2390,8 +2916,14 @@ h2 + .run-list,
   color: var(--salsa-color-text-muted);
 }
 
-/* Its text stays legible on a phone: a screen is drawn at 0.6 of its size and scrolls sideways,
-   from where the act pressed. */
+/* A look at the screen, not the screen whole (the player has that): drawn at 0.6 of its size, so
+   that its text stays legible on a phone, in a small box that shows where the act pressed and
+   scrolls from there. */
+.run-result-screen {
+  max-width: 30rem;
+  max-height: 11rem;
+}
+
 .run-result-screen,
 .run-result pre {
   display: block;
@@ -2446,6 +2978,20 @@ h2 + .run-list,
   gap: var(--salsa-space-2);
 }
 
+.runs-form-more > summary {
+  inline-size: fit-content;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  cursor: pointer;
+}
+
+.runs-form-more-fields {
+  display: grid;
+  gap: var(--salsa-space-3);
+  max-inline-size: 32rem;
+  margin-block-start: var(--salsa-space-2);
+}
+
 /* A microphone while it listens (@salsa/client's `microphone` sets
    `data-state` and `--level`): the danger colour, and a ring as wide as the voice is loud. */
 .ds-button[data-state="listening"] {
@@ -2477,73 +3023,6 @@ h2 + .run-list,
   align-self: center;
   color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
-}
-
-/* -- The gallery ------------------------------------------------------------------------- */
-
-.gallery-section {
-  display: grid;
-  gap: var(--salsa-space-3);
-}
-
-.gallery-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--salsa-space-4);
-}
-
-.gallery-row:has(> .ds-button) {
-  align-items: center;
-}
-
-.swatch {
-  display: grid;
-  gap: var(--salsa-space-1);
-  width: 9rem;
-  font-size: var(--salsa-font-size-1);
-}
-
-.swatch-chip {
-  height: 2.5rem;
-  border: 1px solid var(--salsa-color-border-subtle);
-  border-radius: var(--salsa-radius);
-}
-
-.swatch-status {
-  display: grid;
-  place-items: center;
-  height: 2rem;
-  font-weight: var(--salsa-font-weight-medium);
-}
-
-.swatch-shape {
-  width: 5rem;
-  height: 3rem;
-  border-color: var(--salsa-color-border);
-  background: var(--salsa-color-surface);
-}
-
-.gallery-icons {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.gallery-icons li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--salsa-space-2);
-}
-
-.gallery-icons .ds-icon {
-  width: 1.5rem;
-  height: 1.5rem;
-}
-
-.space-bar {
-  height: var(--salsa-space-4);
-  background: var(--salsa-color-accent);
 }
 
 /* -- The admin's views ------------------------------------------------------------------- */
@@ -2619,7 +3098,8 @@ h2 + .run-list,
   gap: var(--salsa-space-1);
 }
 
-.admin-section-head h2 {
+.admin-section-head h2,
+.ops-part-head h2 {
   font-size: var(--salsa-font-size-2);
 }
 
@@ -2628,9 +3108,151 @@ h2 + .run-list,
   font-size: var(--salsa-font-size-1);
 }
 
-/* A section's nested group (an address, a login) is a quiet inset, not a second card. */
-.admin-section fieldset:not(.ds-radio-group) {
+/* The schema's fields, as the form's own children: their wrapper only listens for a field left. */
+.admin-fields {
+  display: contents;
+}
+
+/* A folded section (More options): its heading is the disclosure's button, with a chevron that
+   turns as it opens; its fields keep the section's rhythm. */
+.admin-more > summary,
+.admin-setup > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--salsa-space-3);
+  cursor: pointer;
+}
+
+.admin-more > summary::-webkit-details-marker,
+.admin-setup > summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-top > .admin-section-head {
+  flex: 1 1 20rem;
+}
+
+.admin-more > summary::after,
+.admin-setup > summary::after {
+  flex: none;
+  width: var(--salsa-space-2);
+  height: var(--salsa-space-2);
+  margin-inline: var(--salsa-space-2);
+  border-right: 2px solid var(--salsa-color-text-muted);
+  border-bottom: 2px solid var(--salsa-color-text-muted);
+  content: "";
+  transform: rotate(45deg);
+}
+
+.admin-more[open] > summary::after,
+.admin-setup[open] > summary::after {
+  transform: rotate(-135deg);
+}
+
+/* A disclosure lays its content out as a block of its own, whatever its own display: the fields
+   and the steps are grids of their own, a step under the summary, and no wider than the card (a
+   key's line wraps). */
+details.admin-more,
+details.admin-setup {
+  display: block;
+  min-width: 0;
+}
+
+/* A step's code in a line of words (the CA's fingerprint) wraps where the view is narrower. */
+.admin-setup-steps code {
+  overflow-wrap: anywhere;
+}
+
+.admin-more-fields,
+.admin-setup-steps {
+  display: grid;
+  gap: var(--salsa-space-4);
+  min-width: 0;
+  margin-top: var(--salsa-space-4);
+}
+
+/* The connection's form is long: Save and Cancel stay at the view's foot as it scrolls, on the
+   page's own colour with a hairline over them, and a field scrolled to (an error's link, the Tab
+   key) stops clear of them. */
+#app-admin-form > .ds-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0 calc(-1 * var(--salsa-space-5)) calc(-1 * var(--salsa-space-5));
+  padding: var(--salsa-space-3) var(--salsa-space-5);
+  border-top: 1px solid var(--salsa-color-border-subtle);
   background: var(--salsa-color-bg);
+}
+
+/* Delete stands apart from Save, at the bar's far end. */
+#app-admin-form > .ds-form-actions > .quiet {
+  margin-inline-start: auto;
+}
+
+#app-admin-form :is(input, select, textarea, button, summary, a) {
+  scroll-margin-bottom: calc(2 * var(--salsa-space-6) + var(--salsa-space-4));
+}
+
+/* A section's nested group (an address, a login) is a titled rule, not a box in the card: its
+   name at the start of a hairline, its fields under it at the card's own edge. */
+.admin-section fieldset:not(.ds-radio-group) {
+  padding: var(--salsa-space-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--salsa-color-border-subtle);
+  border-radius: 0;
+}
+
+.admin-section fieldset:not(.ds-radio-group) > legend {
+  padding: 0 var(--salsa-space-3) 0 0;
+  font-size: var(--salsa-font-size-1);
+}
+
+/* A group whose first member is a group (a login's authentication): its own name isn't drawn over
+   that one's, and stays its name for a screen reader. */
+.admin-section fieldset:not(.ds-radio-group):has(> legend + fieldset:not(.ds-radio-group)) {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.admin-section fieldset:not(.ds-radio-group):has(> legend + fieldset:not(.ds-radio-group)) > legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+/* Fields that share a line where there is room (a host and its port): a number's is the narrow
+   one, and together they keep to the measure of a field alone. */
+.admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--salsa-space-4);
+  max-width: 32rem;
+}
+
+.admin-row > .ds-field {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.admin-row > .ds-field:has(input[type="number"]) {
+  flex: 0 1 7rem;
+}
+
+/* The folder's path: one line that grows as a long path wraps, at the measure of the fields. */
+.ds-field:has(> #app-admin-group) {
+  max-width: 32rem;
+}
+
+#app-admin-group {
+  min-height: 0;
+  resize: none;
+  field-sizing: content;
+}
+
+/* What follows a field in its own wrapper (the folder, after the roles) keeps the fields' gap. */
+.admin-secret > .ds-field + .ds-field {
+  margin-top: var(--salsa-space-2);
 }
 
 /* Invitations, under the users. */
@@ -2646,8 +3268,82 @@ h2 + .run-list,
   gap: var(--salsa-space-1) var(--salsa-space-2);
 }
 
-.admin-standing-line {
+.admin-standing-line,
+.admin-none,
+.admin-count,
+.admin-two-more,
+.ops-facts dt,
+.user-opens dt {
   color: var(--salsa-color-text-muted);
+}
+
+/* A list's count, beside its search or above it: quiet. */
+.admin-count,
+.admin-two-more {
+  font-size: var(--salsa-font-size-1);
+}
+
+.admin-count:empty {
+  display: none;
+}
+
+/* A cell of two lines: what it is, and under it a quieter detail (a node's address under its name). */
+.admin-two {
+  display: grid;
+  gap: var(--salsa-space-1);
+}
+
+.admin-two-more {
+  font-weight: normal;
+}
+
+/* Nodes on a phone: the version goes under the node's name, and its column and what the node has
+   open go (a draining node's state says what is left), so that the state and Drain are in sight
+   with no sideways scroll. Roles on a phone: without the agents' column. */
+.nodes-narrow {
+  display: none;
+}
+
+@media (max-width: 40rem) {
+  .nodes-narrow {
+    display: block;
+  }
+
+  #app-admin-roles-table :is(th, td):nth-child(3),
+  #app-nodes-table :is(th, td):is(:nth-child(3), :nth-child(4)) {
+    display: none;
+  }
+}
+
+/* Operations: what needs the admin, then each part a card, its health (a dot and a word) beside
+   its heading; two cards side by side where there is room. */
+.ops-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: var(--salsa-space-4);
+  align-items: start;
+}
+
+.ops-needs,
+.ops-part {
+  display: grid;
+  gap: var(--salsa-space-3);
+  min-width: 0;
+}
+
+.ops-part-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--salsa-space-2) var(--salsa-space-3);
+}
+
+.ops-needs ul {
+  display: grid;
+  gap: var(--salsa-space-2);
+  margin: 0;
+  padding-inline-start: var(--salsa-space-5);
 }
 
 .admin-secret {
@@ -2656,24 +3352,25 @@ h2 + .run-list,
 }
 
 /* A pin's field (a host key's, a certificate's): monospaced, so a pin's width is its length's, not
-   its letters' (a proportional font cut off a host key pin with enough wide letters), and as wide
-   as the longest (64 characters, with its padding and an invalid field's 2 px border), so that none
-   is cut off where the view has the room. Its label and notes keep the field's measure. */
-.admin-pin .ds-field {
+   its letters' (a proportional font cut off a host key pin with enough wide letters). A host key's
+   pin fits the fields' own width; a certificate's (`.admin-wide`) is as wide as its 64 digits, with
+   its padding and an invalid field's 2 px border, so that none is cut off where the view has the
+   room, and its label and notes keep the field's measure. */
+.admin-wide .ds-field {
   max-width: none;
 }
 
 .admin-pin .ds-field input {
-  justify-self: start;
-  width: 100%;
-  max-width: calc(64ch + 2 * var(--salsa-space-3) + 4px);
   font-family: var(--salsa-font-family-mono);
   font-size: var(--salsa-font-size-1);
 }
 
-.admin-pin .ds-field label,
-.admin-pin .ds-field .ds-description,
-.admin-pin .ds-field .ds-error {
+.admin-wide .ds-field input {
+  width: 100%;
+  max-width: calc(64ch + 2 * var(--salsa-space-3) + 4px);
+}
+
+.admin-wide .ds-field > :not(input) {
   max-width: 32rem;
 }
 
@@ -2719,6 +3416,11 @@ h2 + .run-list,
 .admin-fetch-result {
   display: grid;
   gap: var(--salsa-space-2);
+}
+
+/* A note with the accent's edge: a fetched identity, a test's result, a form's note. */
+.admin-note,
+.admin-fetch-result {
   padding: var(--salsa-space-3) var(--salsa-space-4);
   border-inline-start: 3px solid var(--salsa-color-accent);
   border-radius: var(--salsa-radius);
@@ -2748,19 +3450,34 @@ h2 + .run-list,
 
 .admin-fetch-error {
   max-width: 40rem;
-  color: var(--salsa-color-danger, inherit);
+  color: var(--salsa-color-danger);
 }
 
 /* A client target's computer: its code's steps, and the command, which wraps
    anywhere (a URL, a code and a 64-digit pin have no spaces to break at) rather than scroll. */
-.admin-client-code h3 {
+.admin-client-code h3,
+.admin-setup h3 {
   font-size: var(--salsa-font-size-1);
+}
+
+/* What a code or a key made: the code or the key, the steps and the notes, each clear of the next. */
+.admin-client-code {
+  display: grid;
+  gap: var(--salsa-space-4);
+}
+
+/* A command with Copy at its end. */
+.enrol-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--salsa-space-2);
+  align-items: start;
 }
 
 /* What saving a client target with an address does: its sessions end and its client stops. */
 .admin-client-leaving {
   max-width: 40rem;
-  color: var(--salsa-color-danger, inherit);
+  color: var(--salsa-color-danger);
 }
 
 /* The code is read and typed as one: it doesn't break at its dashes. */
@@ -2773,6 +3490,13 @@ h2 + .run-list,
   padding-inline-start: var(--salsa-space-5);
 }
 
+/* Each download a target a finger finds (24 px at least, WCAG 2.5.8), one under another. */
+.admin-client-downloads a {
+  display: inline-block;
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+}
+
 .admin-client-command {
   margin: 0;
   padding: var(--salsa-space-2) var(--salsa-space-3);
@@ -2782,13 +3506,6 @@ h2 + .run-list,
   font-size: var(--salsa-font-size-1);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.admin-note {
-  padding: var(--salsa-space-3) var(--salsa-space-4);
-  border-inline-start: 3px solid var(--salsa-color-accent);
-  border-radius: var(--salsa-radius);
-  background: var(--salsa-color-surface);
 }
 
 /* Tabs: the selected tab marked by its underline and its weight; each
@@ -2835,6 +3552,8 @@ h2 + .run-list,
   font: inherit;
   font-size: var(--salsa-font-size-1);
   font-weight: var(--salsa-font-weight-medium);
+  /* A tab's line is a fixed height, so that a bar of tabs is one height whatever its text's size. */
+  line-height: 1.3125rem;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -2978,7 +3697,7 @@ h2 + .run-list,
   gap: 0;
 }
 
-/* The bar: the heading, the tabs, and the room at its end for the shown panel's
+/* The bar: the tabs, and the room at its end for the shown panel's
    actions (`--ws-actions`, their width), which the panel draws there. One line: the tabs keep
    their names (up to their label's width) and scroll sideways when there are more than it holds,
    the selected one scrolled into view. */
@@ -2997,31 +3716,52 @@ h2 + .run-list,
 }
 
 /* The heading keeps to one line, cut short as the tabs cut theirs: a session an agent run opened
-   is named by its target and the run's whole task, a sentence or three, which wrapped made the
-   heading five lines and the screen that much lower. The whole is
-   its text, read by a screen reader, and its title. So too the shell's heading while the workspace
-   loads, or the session is not found (views/shell.tsx), which is the view's, not the bar's. */
+   is named by its target and the run's whole task, a sentence or three. The whole is
+   its text, read by a screen reader, and its title. This is the shell's heading while the
+   workspace loads, or the session is not found (views/shell.tsx), which is the view's, not the
+   bar's. */
 .workspace-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* In the bar, up to 40% of it. */
+/* In the bar the selected tab says the session's name, as a browser's does: the heading is there
+   for a screen reader and the page's outline, and takes no room. */
 .workspace-bar > .workspace-title {
-  align-self: center;
-  flex: 0 1 auto;
-  min-width: 6rem;
-  max-width: 40%;
-  padding-block: var(--salsa-space-1);
-  font-size: var(--salsa-font-size-2);
+  position: absolute;
+  max-width: 100%;
+  margin: 0;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 
-/* A phone's bar has room for one name: the tab's. */
+/* The selected tab has the room the heading had: more of a long name (an agent's task). */
+@media (min-width: 40rem) {
+  .workspace-bar .ds-tab[data-selected] .ds-tab-text {
+    max-width: 24rem;
+  }
+}
+
+/* A tab that waits for the person says so whole: its name is what is cut short. */
+.workspace-bar .ds-tab-text {
+  display: flex;
+}
+
+.workspace-bar .ds-tab-label {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.workspace-bar .ds-tab-status:not(.visually-hidden) {
+  flex: none;
+}
+
+/* A phone's bar: a tab's name leaves room for its dot, its close button and the actions. */
 @media (max-width: 39.99rem) {
-  .workspace-bar > .workspace-title {
-    position: absolute;
-    clip-path: inset(50%);
+  .workspace-bar .ds-tab-text {
+    max-width: 40vw;
   }
 }
 
@@ -3190,31 +3930,11 @@ h2 + .run-list,
   justify-content: center;
   gap: var(--salsa-space-2);
   padding: var(--salsa-space-5);
-  background: linear-gradient(100deg, var(--salsa-color-sunken) 40%, var(--salsa-color-surface) 50%, var(--salsa-color-sunken) 60%) 0 0 / 300% 100%
-    var(--salsa-color-sunken);
-  animation: session-shimmer 1.6s linear infinite;
-}
-
-@keyframes session-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: 0 0;
-  }
+  background: var(--salsa-color-sunken);
 }
 
 .session-skeleton p {
   margin: 0;
-}
-
-.session-skeleton-name {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  font-size: var(--salsa-font-size-3);
-  font-weight: var(--salsa-font-weight-strong);
-  text-align: center;
 }
 
 .session-skeleton-state,
@@ -3224,8 +3944,11 @@ h2 + .run-list,
   gap: var(--salsa-space-2);
 }
 
+/* One line says what is happening and to which computer; a long name wraps in it. */
 .session-skeleton-state {
-  color: var(--salsa-color-text-muted);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-weight: var(--salsa-font-weight-medium);
 }
 
 .session-spinner {
@@ -3340,22 +4063,53 @@ h2 + .run-list,
 
 .session-recording {
   color: var(--salsa-color-warning);
-  font-weight: 600;
 }
 
 /* Who acts on a watched agent's session, with its buttons; and the agent's
    request for a person, its words wrapping wherever they must. */
 .session-lease {
   display: flex;
+  flex: 1 1 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--salsa-space-2);
+  min-width: 0;
 }
 
 .session-lease-state,
 .session-request-what {
-  margin: 0;
-  font-weight: 600;
+  font-weight: var(--salsa-font-weight-strong);
+}
+
+/* Who is in control, with a dot as a tab's state has: the accent while the agent acts, amber
+   (a run that waits for its person) while it is paused or a person is in control. */
+.session-lease-state {
+  display: flex;
+  align-items: center;
+  gap: var(--salsa-space-2);
+}
+
+.session-lease-state[data-state]::before {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--salsa-radius-full);
+  background: var(--salsa-color-accent);
+  content: "";
+}
+
+.session-lease-state:not([data-state="agent"])::before {
+  background: var(--salsa-color-warning);
+}
+
+/* The run's own controls (the agent's pace, its steps, Stop) stand at the row's end, apart from
+   who is in control. */
+.session-lease-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--salsa-space-2);
+  margin-inline-start: auto;
 }
 
 /* An Ask's picture: the screen it sends, within the dialog. */
@@ -3430,9 +4184,24 @@ h2 + .run-list,
 }
 
 .session-lease .run-reply {
-  flex: 1 1 24rem;
-  max-inline-size: 40rem;
+  flex: 0 1 28rem;
   margin: 0;
+}
+
+/* A phone: the words for the agent, their field and Hand back keep to one row (the field's label
+   beside it, not over it), so that the strip is three rows over the screen, not five. */
+@media (max-width: 39.99rem) {
+  .session-lease .run-reply {
+    flex: 1 1 100%;
+  }
+
+  .session-lease .run-reply .ds-field {
+    flex-wrap: nowrap;
+  }
+
+  .session-lease .run-reply input {
+    flex-basis: 5rem;
+  }
 }
 
 .session-request-reason {
@@ -3571,6 +4340,23 @@ h2 + .run-list,
   gap: var(--salsa-space-2);
 }
 
+/* Preferences' groups: each under its heading, a line and room between one and the next. Choices
+   that are sentences (what takes over from an agent, what notifies) are one under another. */
+.prefs-group {
+  max-width: 32rem;
+}
+
+.prefs-group:not(:first-of-type) {
+  margin-block-start: var(--salsa-space-2);
+  padding-block-start: var(--salsa-space-5);
+  border-block-start: 1px solid var(--salsa-color-border-subtle);
+}
+
+#app-prefs fieldset:has(#app-prefs-hand, #app-prefs-notify) .ds-radios {
+  flex-direction: column;
+  gap: var(--salsa-space-1);
+}
+
 /* -- Sign-in, first run, an invitation and the checklist ------
    The pages someone sees before they are signed in are a card in the window's middle (views/
    states.tsx's Welcome): the mark and the name, the heading, then the page. Its actions take its
@@ -3591,13 +4377,14 @@ h2 + .run-list,
   border: 1px solid var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius-lg);
   background: var(--salsa-color-surface);
-  box-shadow: var(--salsa-shadow);
   overflow-wrap: anywhere;
 }
 
+/* The one place the display size is used: the welcome pages' heading. */
 .welcome-card > h1 {
   margin: 0;
-  font-size: var(--salsa-font-size-4);
+  font-size: var(--salsa-font-size-5);
+  text-align: center;
 }
 
 .welcome-card p {
@@ -3611,6 +4398,7 @@ h2 + .run-list,
 .welcome-brand {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--salsa-space-2);
   font-size: var(--salsa-font-size-3);
   font-weight: 700;
@@ -3622,17 +4410,6 @@ h2 + .run-list,
   flex: none;
   inline-size: 2.25rem;
   block-size: 2.25rem;
-}
-
-.welcome-mark circle {
-  fill: var(--salsa-color-accent);
-}
-
-.welcome-mark path {
-  fill: none;
-  stroke: var(--salsa-color-accent-text);
-  stroke-width: 3;
-  stroke-linecap: round;
 }
 
 .welcome-lead {
@@ -3656,6 +4433,16 @@ h2 + .run-list,
 .sign-in-methods {
   display: grid;
   gap: var(--salsa-space-3);
+}
+
+/* Sign-in on a new server: why nobody can sign in yet, over Set up this server. */
+.sign-in-new {
+  text-align: center;
+}
+
+/* First run's one action takes the card's width, as the other welcome pages' do. */
+.welcome-card .ds-form-actions > .ds-button {
+  flex: 1 1 auto;
 }
 
 .sign-in-methods > .ds-button,
@@ -3727,7 +4514,8 @@ h2 + .run-list,
 
 .checklist h2,
 .recent h2,
-.prefs-passkeys h2 {
+.prefs-passkeys h2,
+.prefs-group {
   margin: 0;
   font-size: var(--salsa-font-size-2);
 }
@@ -3746,21 +4534,48 @@ h2 + .run-list,
 
 .checklist li {
   display: flex;
-  align-items: center;
-  gap: var(--salsa-space-3);
+  align-items: flex-start;
+  gap: var(--salsa-space-2);
 }
 
+/* The title, then how far along and Hide at the row's end. */
 .checklist-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--salsa-space-2) var(--salsa-space-4);
+  align-items: center;
+  gap: var(--salsa-space-1) var(--salsa-space-3);
+}
+
+.checklist-head h2 {
+  flex: 1 1 auto;
 }
 
 .checklist-progress {
   color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
+}
+
+/* An item: what to do, then what it is for, on one line where there is room. */
+.checklist-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--salsa-space-2);
+  min-inline-size: 0;
+}
+
+.checklist-what {
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.checklist-why {
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+}
+
+.checklist li[data-done="true"] .checklist-what {
+  color: var(--salsa-color-text-muted);
+  font-weight: inherit;
 }
 
 .checklist-bar {
@@ -3787,13 +4602,13 @@ h2 + .run-list,
   background: var(--salsa-color-accent);
 }
 
+/* The state's icon, on the first line's middle. */
 .checklist-status {
   display: inline-flex;
   align-items: center;
-  gap: var(--salsa-space-1);
   flex: none;
-  min-width: 4.5rem;
-  font-weight: 600;
+  block-size: calc(1em * var(--salsa-line-height));
+  color: var(--salsa-color-text-muted);
 }
 
 .checklist li[data-done="true"] .checklist-status {
@@ -3815,6 +4630,16 @@ h2 + .run-list,
 
 .state p {
   margin: 0;
+}
+
+/* A view's loading: the skeleton's rows, no wider than a list's are read. */
+.state-loading {
+  max-width: 40rem;
+}
+
+/* In a small place (a card before sign-in, a section under its heading, a form, a dialog), one row. */
+:is(.welcome-card, section, form, dialog) .state-loading .ds-skeleton span + span {
+  display: none;
 }
 
 .state > .ds-icon {
@@ -3867,6 +4692,20 @@ h2 + .run-list,
   list-style: none;
 }
 
+/* At a phone's width the links stay one row, which scrolls sideways under the finger. */
+@media (max-width: 40rem) {
+  .people-nav ul {
+    flex-wrap: nowrap;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .people-nav a {
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+}
+
 /* A view's own navigation (People's, Agents'): its links look as tabs do. */
 .people-nav a {
   display: block;
@@ -3888,7 +4727,8 @@ h2 + .run-list,
   color: var(--salsa-color-text);
 }
 
-.user-details {
+.user-details,
+.ops-facts dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--salsa-space-2) var(--salsa-space-4);
@@ -3896,12 +4736,43 @@ h2 + .run-list,
 }
 
 .user-details dt {
-  font-weight: 600;
+  font-weight: var(--salsa-font-weight-medium);
 }
 
-.user-details dd {
+.user-details dd,
+.ops-facts dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* A user's page: what they can open, a role a line, its connections beside it. */
+.user-opens {
+  display: grid;
+  gap: var(--salsa-space-3);
+  margin: 0;
+}
+
+.user-opens > div {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: var(--salsa-space-1) var(--salsa-space-4);
+  align-items: baseline;
+}
+
+.user-opens dt {
+  overflow-wrap: anywhere;
+}
+
+.user-opens dd {
+  display: grid;
+  gap: var(--salsa-space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+/* Remove stands apart from Save and Cancel, at the row's other end. */
+.user-remove {
+  margin-inline-start: auto;
 }
 
 .roles-targets {
@@ -3923,19 +4794,81 @@ h2 + .run-list,
 
 /* Recordings: the filters in a wrapping row, a recording's details, its
    player's box and toolbar, and the calls beside it, each a button. */
-/* The filters' fields line up at their tops: label beside label and input beside input, with a
-   field's hint or error under its own input (at their bottoms, a field with a hint stood higher
-   than one without). */
+/* The filters: one row (who or target, the kind, Find), and under it More filters, which unfolds a
+   second row (one target by its name, the days). A row's fields line up at their tops: label
+   beside label and input beside input, with a field's error under its own input (at their bottoms,
+   a field with an error stood higher than one without). */
 .recordings-filters {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+.recordings-filter-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--salsa-space-3);
 }
 
-.recordings-filters .ds-field {
+.recordings-filter-row .ds-field {
   flex: 1 1 10rem;
   max-width: 16rem;
+}
+
+.recordings-filter-row .ds-field:has(> input[type="search"]) {
+  flex-basis: 16rem;
+  max-width: 24rem;
+}
+
+.recordings-more > summary,
+.recording-calls-box > summary {
+  width: fit-content;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
+  cursor: pointer;
+}
+
+.recordings-more > .recordings-filter-row {
+  margin-block-start: var(--salsa-space-2);
+}
+
+/* The list's caption says what the page's heading says: it and, on a phone, the columns' heads are
+   a screen reader's alone. */
+salsa-recordings::part(caption) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A phone: who or target has the first line whole, the kind and Find the next. A recording is
+   three short lines, two values each (when and where, who and the kind, how long and the state), so
+   that nothing is off the screen's side; one hairline over each recording, none between its lines
+   (the element draws its lines in `--_line`). */
+@media (max-width: 30rem) {
+  .recordings-filter-row .ds-field:has(> input[type="search"]) {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  salsa-recordings::part(head) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  salsa-recordings::part(row) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: var(--salsa-space-1);
+    border-block-start: 1px solid var(--salsa-color-border-subtle);
+    --_line: transparent;
+  }
 }
 
 /* Live sessions' search and what to show: side by side, each as wide as it
@@ -3945,8 +4878,19 @@ h2 + .run-list,
   display: contents;
 }
 
+/* The tools over the list, on a line: the search and what to show at its start, Cards or Table
+   at its end, its legend over it as the fields' labels are. */
+.live-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--salsa-space-3) var(--salsa-space-4);
+}
+
 .live-filters {
   display: flex;
+  flex: 1 1 24rem;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--salsa-space-3);
@@ -3957,19 +4901,40 @@ h2 + .run-list,
   max-width: 20rem;
 }
 
+/* One line of tools: Show's label and Show as's legend are a screen reader's, as the search's is. */
+.live-filters .ds-field:not(.compact) > label,
+.live-tools legend {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* On a phone each is as wide as the cards under it. */
+@media (max-width: 30rem) {
+  .live-filters .ds-field {
+    max-width: none;
+  }
+}
+
 .live-more {
   margin: 0;
 }
 
-/* Live sessions and the audit log: a bar over the list, its count at its start and
-   its choice (Live's Cards or Table) or action (the audit's Export) at its end. */
+/* Live sessions and the audit log: a line over the list, its count and what was just done (a
+   session ended, the export saved) at its start, and the audit's Export at its end. */
 .live-bar,
-.audit-bar {
+.audit-bar,
+.audit-bar-words {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--salsa-space-2) var(--salsa-space-4);
+}
+
+.audit-bar {
+  justify-content: space-between;
 }
 
 .live-bar p,
@@ -3988,24 +4953,6 @@ h2 + .run-list,
 
 .live-step-up p {
   margin: 0;
-}
-
-/* Live's choice: its legend beside its two choices (a floated legend is laid out as the
-   fieldset's other children are). */
-.live-bar .ds-radio-group {
-  display: flex;
-  align-items: center;
-  gap: var(--salsa-space-2);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-
-.live-bar .ds-radio-group legend {
-  float: left;
-  color: var(--salsa-color-text-muted);
-  font-weight: var(--salsa-font-weight-medium);
 }
 
 /* The cards: as many columns as have 17rem each (three beside the navigation at 1280, two on a
@@ -4073,19 +5020,35 @@ h2 + .run-list,
   margin: 0;
 }
 
+/* Who, and the session's state at the card's end, on a line. */
+.live-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--salsa-space-2);
+  min-width: 0;
+}
+
 /* Who: a name or an id with no space (an agent run's) wraps inside the card. */
 .live-card-who {
+  min-width: 0;
   margin: 0;
-  font-size: var(--salsa-font-size-3);
+  font-size: var(--salsa-font-size-2);
   overflow-wrap: anywhere;
 }
 
+/* Where and what kind, and since when at the line's end; they wrap in a narrow card. */
 .live-card-where {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 var(--salsa-space-2);
   min-width: 0;
+}
+
+.live-card-since {
+  margin-inline-start: auto;
+  white-space: nowrap;
 }
 
 .live-card-where .ds-icon {
@@ -4110,10 +5073,15 @@ h2 + .run-list,
   overflow-wrap: anywhere;
 }
 
+/* Watch at the card's start, the one boxed button; End, quiet, at its end. */
 .live-card-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--salsa-space-2);
+}
+
+.live-card-actions [data-testid="app-live-end"] {
+  margin-inline-start: auto;
 }
 
 /* The audit log's filters: one row of fields at one height, Find and Clear at its end beside the
@@ -4125,6 +5093,73 @@ h2 + .run-list,
 
 .audit-filters p {
   margin: 0;
+}
+
+/* The filters' fold: no box of its own, and no Filters to fold them wider than a phone. */
+.audit-fold[open] {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+.audit-fold > summary {
+  width: fit-content;
+  font-size: var(--salsa-font-size-1);
+  font-weight: var(--salsa-font-weight-medium);
+  cursor: pointer;
+}
+
+@media (min-width: 40.01rem) {
+  .audit-fold > summary {
+    display: none;
+  }
+}
+
+/* On a phone each entry is a block, not a row of five cells a finger's width each: what it was
+   and when on its first line, then who, the subject and the detail, each on a line of its own.
+   The columns' headings are a screen reader's alone. */
+@media (max-width: 40rem) {
+  #app-audit-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  #app-audit-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--salsa-space-1) var(--salsa-space-3);
+    padding: var(--salsa-space-3) var(--salsa-space-4);
+    border-top: 1px solid var(--salsa-color-border-subtle);
+  }
+
+  #app-audit-table tbody th,
+  #app-audit-table tbody td {
+    display: block;
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  #app-audit-table tbody td:nth-child(3) {
+    grid-area: 1 / 1;
+    font-weight: var(--salsa-font-weight-medium);
+  }
+
+  #app-audit-table tbody th {
+    grid-area: 1 / 2;
+    white-space: nowrap;
+  }
+
+  #app-audit-table tbody td:nth-child(4) {
+    color: var(--salsa-color-text-muted);
+  }
+
+  #app-audit-table .audit-detail {
+    min-width: 0;
+  }
 }
 
 .audit-filter-row {
@@ -4162,6 +5197,18 @@ h2 + .run-list,
   color: var(--salsa-color-danger);
 }
 
+/* When (and Live's Since) and the detail's keys are quiet, so that who and what stand out down
+   the rows. */
+#app-live-table tbody th,
+#app-audit-table tbody th {
+  color: var(--salsa-color-text-muted);
+  font-weight: normal;
+}
+
+.audit-detail-key {
+  color: var(--salsa-color-text-muted);
+}
+
 /* An entry's action: its family's icon, then its phrase. */
 .audit-action {
   display: inline-flex;
@@ -4174,10 +5221,18 @@ h2 + .run-list,
   color: var(--salsa-color-text-muted);
 }
 
-/* A live session's thumbnail: a desktop's still or a terminal's text, in a 16:10 frame. */
+/* The table's State: the state's word over who is attached. */
+.live-attached {
+  display: grid;
+  justify-items: start;
+  gap: var(--salsa-space-1);
+}
+
+/* A live session's thumbnail: a desktop's still or a terminal's text, in a 16:10 frame; a
+   table's row's is small, so that many rows show at once. */
 .live-thumb {
   margin: 0;
-  width: 10rem;
+  width: 7rem;
 }
 
 .live-thumb img,
@@ -4185,8 +5240,8 @@ h2 + .run-list,
 .live-thumb-none,
 .live-thumb-wait {
   display: block;
-  width: 10rem;
-  height: 6.25rem;
+  width: 7rem;
+  height: 4.375rem;
   border: 1px solid var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius);
   background: var(--salsa-color-sunken);
@@ -4227,35 +5282,24 @@ h2 + .run-list,
   font-size: var(--salsa-font-size-1);
 }
 
-/* The Inbox's agents (a run's, `Agent run ru-…`) are names and ids (a run's, with whom it is for):
-   each keeps its own width up to a measure, and breaks past it, so that the table fits beside the
-   navigation. So do the Inbox's Watch of a terminal's job, which names its command
-   (`Watch exec "${SHELL:-/bin/sh}" -l`), and its Nothing to watch yet. (The audit log's Who and
-   Subject are its table's `wraps`.) */
+/* The Inbox's agents are names (an app's, a token's) or a run's task, a sentence or three: each
+   keeps its own width up to a measure and breaks past it, a task after its first two lines (the
+   whole is in its title and its text, which a screen reader reads), so that the table fits beside
+   the navigation. So does the Inbox's Watch of a terminal's job, which names its command
+   (`Watch exec "${SHELL:-/bin/sh}" -l`). (The audit log's Who and Subject are its table's `wraps`.) */
 .inbox-session-agent,
-.inbox-session-watch,
-.inbox-session-no-watch {
+.inbox-session-watch:not(.ds-button) {
   display: block;
   inline-size: max-content;
-  max-inline-size: 12rem;
+  max-inline-size: 10rem;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-/* The Inbox's sessions table has six columns, and a run's agent session fills each (its agent
-   `Agent run ru-…`, a request for a person, Nothing to watch yet and Pause): at these measures it
-   fits the 1,022 pixels a page has beside the navigation at 1280. */
-.inbox-session-agent,
-.inbox-session-watch {
-  max-inline-size: 10rem;
+.inbox-section .ds-table thead th {
+  border-block-start: 0;
 }
 
-.inbox-session-no-watch {
-  max-inline-size: 6rem;
-}
-
-/* A run's agent is its task, a sentence or three: its first two lines, cut short, and the whole in
-   its title and its text, which a screen reader reads. */
 .inbox-session-agent {
   display: -webkit-box;
   overflow: hidden;
@@ -4272,19 +5316,47 @@ h2 + .run-list,
   overflow-wrap: anywhere;
 }
 
-/* Find and Clear have the row under the fields, at any width: beside them they would stand at the
-   labels' height, not the inputs'. */
+/* Find and Clear stand beside the fields, at their inputs' height: over them, an empty line as
+   tall as a field's label (so a field's error under its input moves neither). */
 .recordings-filter-actions {
   display: flex;
-  flex-basis: 100%;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--salsa-space-3);
+  gap: var(--salsa-space-1) var(--salsa-space-3);
 }
 
+.recordings-filter-actions::before {
+  flex-basis: 100%;
+  font-size: var(--salsa-font-size-1);
+  content: "\00a0";
+}
+
+/* The request is one card of a reading width: who asks, the app's details in small print, the
+   targets, then Allow and Deny. */
 .consent {
   display: grid;
   justify-items: start;
   gap: var(--salsa-space-4);
+  max-inline-size: 36rem;
+  padding: var(--salsa-space-4);
+  border: 1px solid var(--salsa-color-border-subtle);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--salsa-color-surface);
+}
+
+.consent p {
+  margin: 0;
+}
+
+.consent-wants {
+  font-size: var(--salsa-font-size-3);
+  font-weight: var(--salsa-font-weight-medium);
+}
+
+.consent .user-details {
+  margin: 0;
+  color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
 }
 
 .consent-warning,
@@ -4300,27 +5372,18 @@ h2 + .run-list,
   gap: var(--salsa-space-3);
 }
 
-/* A recording's details: one strip of pairs, each its name small over its value,
-   wrapping between pairs; the kind's icon before its word, the state a pill. */
+/* A recording's details: one quiet line under the heading, each value without its name (a screen
+   reader's alone), wrapping between values; the kind's icon before its word, the state a pill. */
+.recording-back,
+.recording-details {
+  margin: 0;
+}
+
 .recording-details {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--salsa-space-3) var(--salsa-space-6);
-  margin: 0;
-  padding: var(--salsa-space-3) var(--salsa-space-4);
-  border: 1px solid var(--salsa-color-border-subtle);
-  border-radius: var(--salsa-radius-lg);
-  background: var(--salsa-color-surface);
-}
-
-.recording-details > div {
-  display: grid;
-  align-content: start;
-  gap: var(--salsa-space-1);
-  min-width: 0;
-}
-
-.recording-details dt {
+  align-items: center;
+  gap: var(--salsa-space-1) var(--salsa-space-4);
   color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
 }
@@ -4330,20 +5393,17 @@ h2 + .run-list,
   align-items: center;
   gap: var(--salsa-space-2);
   margin: 0;
-  font-weight: var(--salsa-font-weight-medium);
   overflow-wrap: anywhere;
 }
 
-.recording-details dd > .ds-icon {
-  flex: none;
-  color: var(--salsa-color-text-muted);
-}
-
+/* That it verifies: small print, last on the page. */
 .recording-verified {
   display: flex;
   align-items: center;
   gap: var(--salsa-space-2);
+  margin: 0;
   color: var(--salsa-color-text-muted);
+  font-size: var(--salsa-font-size-1);
 }
 
 .recording-verified > .ds-icon {
@@ -4379,6 +5439,7 @@ h2 + .run-list,
 /* The screen and its bar are one frame: the bar's controls stand on one line, centred on it, the
    position taking the room the others leave (wrapping only where the page is too narrow for them). */
 .player-frame {
+  container: player / inline-size;
   overflow: hidden;
   border: 1px solid var(--salsa-color-border-subtle);
   border-radius: var(--salsa-radius-lg);
@@ -4387,8 +5448,10 @@ h2 + .run-list,
 
 /* As tall as leaves its bar on a laptop's screen under the page's header and details (1280 × 800),
    up to 28rem, and never under 16rem. */
+/* Its screen is dark in both themes, and so are its own scroll bars. */
 .player-element {
   display: block;
+  color-scheme: dark;
   --salsa-terminal-padding: var(--salsa-space-3);
   max-width: 100%;
   height: clamp(16rem, 100vh - 23rem, 28rem);
@@ -4449,8 +5512,66 @@ h2 + .run-list,
 
 .player-seek {
   position: relative;
-  flex: 1 1 8rem;
+  flex: 1 1 6rem;
   max-width: none;
+}
+
+/* The position's ticks, one at each call and mark: across the travel of the position's knob (half
+   of its width in from each end), over the track; they take no pointer, the position under them
+   keeps the drag. Those the recording has reached are the accent's. */
+.player-ticks {
+  position: absolute;
+  inset: 0 0.5rem;
+  pointer-events: none;
+}
+
+.player-ticks > span {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 0.625rem;
+  border-radius: 1px;
+  background: var(--salsa-color-text-muted);
+  transform: translate(-50%, -50%);
+}
+
+.player-ticks > span[data-reached] {
+  background: var(--salsa-color-accent);
+}
+
+/* A narrow frame (a phone's): the position and the time have the bar's first line, and the rest
+   the line under it, Play at its start and the choices at its end. */
+@container player (max-width: 26rem) {
+  .player-seek {
+    order: -2;
+    flex-basis: calc(100% - 7rem);
+  }
+
+  .player-time {
+    order: -1;
+  }
+
+  .player-controls > .primary {
+    margin-inline-end: auto;
+  }
+
+  .player-speed select {
+    max-width: 6rem;
+  }
+}
+
+/* Full screen: the frame whole, its screen as tall as its bar leaves. */
+.player-frame:fullscreen {
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+}
+
+.player-frame:fullscreen > .player-element {
+  flex: 1;
+  height: auto;
+  min-height: 0;
 }
 
 /* The seek bar's thumbnail: above the pointer, the
@@ -4502,15 +5623,23 @@ h2 + .run-list,
   white-space: nowrap;
 }
 
-/* Speed's label stands before its choice, on the bar's line. */
+/* Speed's and Zoom's choices say what they are (1×, Fit): their labels are unseen, as the
+   position's. */
 .player-speed .ds-field {
-  grid-template-columns: auto auto;
-  align-items: center;
-  gap: var(--salsa-space-2);
+  display: block;
 }
 
 .player-speed label {
-  font-weight: var(--salsa-font-weight-medium);
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.player-speed select {
+  width: auto;
 }
 
 .player-state {
@@ -4518,10 +5647,15 @@ h2 + .run-list,
   font-size: var(--salsa-font-size-1);
 }
 
+/* The calls and marks under the player: folded away beside a run's steps. */
+.recording-calls-box {
+  margin-block-start: var(--salsa-space-2);
+}
+
 .recording-calls {
   display: grid;
   gap: var(--salsa-space-1);
-  margin: 0;
+  margin: var(--salsa-space-2) 0 0;
   padding-inline-start: 0;
   list-style: none;
 }
@@ -4533,16 +5667,21 @@ h2 + .run-list,
   background: none;
   color: inherit;
   font: inherit;
-  font-family: var(--salsa-font-family-mono);
   font-size: var(--salsa-font-size-1);
   text-align: start;
   cursor: pointer;
 }
 
+/* What the row was to Salsa (the call's number, its tool, its status), in small print. */
+.recording-call small {
+  color: var(--salsa-color-text-muted);
+  font-family: var(--salsa-font-family-mono);
+  font-size: 0.75rem;
+}
+
 .recording-calls [aria-current="true"] .recording-call {
   border-color: var(--salsa-color-accent);
   background: var(--salsa-color-accent-subtle);
-  font-weight: var(--salsa-font-weight-strong);
 }
 
 /* What the agent did, under its desktop's video: each entry a seek, its body under it when opened,
@@ -4658,16 +5797,36 @@ h2 + .run-list,
 
 /* Agents' access (Agents' access): the sub-navigation as People's; a new principal's files, and the
    commands to run, in their own box; the policy's schema and problems as preformatted text. */
-.agents-files {
+.agents-files,
+.agents-steps {
   display: grid;
   gap: var(--salsa-space-3);
 }
 
-.agents-files .agents-buttons,
+.agents-steps {
+  margin: 0;
+  padding-inline-start: var(--salsa-space-5);
+}
+
+.agents-steps li > * + * {
+  margin-block-start: var(--salsa-space-2);
+}
+
+.agents-buttons,
+.agents-no-provider,
+.agents-needs li,
 .policy-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--salsa-space-3);
+  align-items: center;
+  gap: var(--salsa-space-2) var(--salsa-space-3);
+}
+
+.agents-buttons > :empty,
+.policy-in-force ~ .admin-status:empty,
+.policy-problems:empty,
+.mail-server .admin-status:empty {
+  display: none;
 }
 
 /* What a service principal needs: a line each, its state, its words, and its mend. */
@@ -4677,13 +5836,6 @@ h2 + .run-list,
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.agents-needs li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--salsa-space-2);
-  align-items: center;
 }
 
 .agents-needs li > span:nth-child(2) {
@@ -4720,7 +5872,8 @@ p.agents-command,
   font-size: var(--salsa-font-size-1);
 }
 
-.policy-problems {
+.policy-problems,
+.mail-refused {
   color: var(--salsa-color-danger);
 }
 
@@ -4746,23 +5899,13 @@ p.agents-command,
 /* Service principals' word that the server has no LLM provider yet:
  * the sentence, and Set up a provider beside it, under it where the page is narrow. */
 .agents-no-provider {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--salsa-space-3);
-}
-
-.agents-no-provider > p {
-  margin: 0;
 }
 
 /* A time breaks only between its day and its hour. */
-.agents-when > span {
-  white-space: nowrap;
-}
 
 /* A key's thumbprint, and a model's name of a word's length, are one line. */
+.agents-when > span,
 .agents-key,
 .agents-whole {
   white-space: nowrap;
@@ -4782,6 +5925,43 @@ p.agents-command,
 
 /* The settings: one table per section, their columns lined up, each
  * apart from the last; a long value (a path, a URL) wraps instead of scrolling. */
+.agents-settings,
+.agents-section,
+.agents-settings > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--salsa-space-3);
+  min-width: 0;
+}
+
+/* A second section of settings on a page starts apart from what is over it, under a hairline. */
+.view > :is(.agents-settings, .ds-table, .ds-empty) ~ :is(.agents-settings, .agents-section) {
+  margin-block-start: var(--salsa-space-3);
+  padding-block-start: var(--salsa-space-5);
+  border-block-start: 1px solid var(--salsa-color-border-subtle);
+}
+
+/* Everything else the server started with, and the policy's notes: folded, a quiet summary. */
+.providers-more > summary,
+.agents-settings-rest > summary,
+.policy-schema > summary {
+  width: fit-content;
+  padding-block: var(--salsa-space-1);
+  font-weight: var(--salsa-font-weight-medium);
+  cursor: pointer;
+}
+
+.policy-schema > p,
+.policy-schema > pre,
+.policy-schema > dl {
+  margin-block: var(--salsa-space-2) 0;
+  max-width: 60rem;
+}
+
+.policy-holds dd {
+  margin: 0 0 var(--salsa-space-2);
+}
+
 .agents-settings .ds-table {
   margin-block-end: var(--salsa-space-4);
 }
@@ -4835,20 +6015,9 @@ p.agents-command,
   max-inline-size: 36rem;
 }
 
-.mail-server .admin-status:empty {
-  display: none;
-}
-
-.mail-refused {
-  color: var(--salsa-color-danger);
-}
-
-.mail-server {
-  margin-block-end: var(--salsa-space-5);
-}
-
 /* The in-use line names the host, which can be 253 characters with no space: it wraps. */
 .mail-in-use {
+  margin-block-end: var(--salsa-space-3);
   overflow-wrap: anywhere;
 }
 

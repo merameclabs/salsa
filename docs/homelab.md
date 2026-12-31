@@ -207,7 +207,7 @@ that trusts it, as every listed principal; losing it means trusting a new CA on 
 Certificates are the default. Some accounts also need a password, a one-time code or a sudo
 password.
 
-**The vault** holds passwords. `salsa secret` manages it on Salsa's machine, and **New secret** in
+**The vault** holds passwords. `salsa secret` manages it on Salsa's machine, and **Set a password** in
 a target's form does the same in the app. A value is read from stdin and never printed:
 
 ```sh

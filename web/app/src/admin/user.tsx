@@ -12,6 +12,9 @@
 //   failed (views/focus-reloaded.ts).
 // The details are a card, their status a pill; the form is a section,
 // Access, its account a segmented choice.
+// Between them, what they can open and why: each role they hold with the connections that admit it
+// (the roles' list: a role's first ten, and how many more, which Roles shows), a role that makes a
+// kind of admin with what it lets them do; nothing while they are turned off, or hold no role.
 // Choosing Turned off for a user who is on says, before Save, that it signs them out and ends their
 // sessions at once: `end_everything_of` does, on the
 // server. The API gives no count of those sessions, so the words give none. On the admin's own page
@@ -27,7 +30,7 @@
 // holds one it has a note in place of Remove, which says what only an admin does (takes the role
 // away, turns the account off or on, removes them), before the server refuses it.
 
-import type { AdminUser, UserRemoved } from '@salsa/api';
+import type { AdminUser, Role, UserRemoved } from '@salsa/api';
 import { useContext, useEffect, useState } from 'preact/hooks';
 
 import { allPages, api, isCode, messageOf, notFound, refusalOf } from '../api.ts';
@@ -71,23 +74,27 @@ export function UserPage({ id }: { readonly id: string }) {
   const { roles } = form.values;
   const disabled = form.values.account === 'off';
   const [removing, setRemoving] = useState(false);
-  // Admin roles: the roles that make a kind of admin, which a sysadmin gives and takes away none of.
+  // The roles' list, read again when the user's settings change: what each of their roles opens,
+  // and (admin roles) the roles that make a kind of admin, which a sysadmin gives and takes away
+  // none of.
   const sysadmin = me.state === 'ready' && me.me.sysadmin;
-  const [reserved, setReserved] = useState<ReadonlySet<string>>(new Set());
+  const [known, setKnown] = useState<ReadonlyMap<string, Role> | null>(null);
+  const etag = read?.etag;
   useEffect(() => {
-    if (!sysadmin) return undefined;
+    if (etag === undefined) return undefined;
     let live = true;
     allPages((page) => api.adminRoleList(page)).then(
       (all) => {
-        if (live) setReserved(new Set(all.filter((role) => role.kind !== null).map((role) => role.role)));
+        if (live) setKnown(new Map(all.map((role) => [role.role, role])));
       },
-      // Unread, the page warns of nothing, and the server refuses in its own words.
+      // Unread, the page says what they hold and warns of nothing, and the server refuses in its
+      // own words.
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [sysadmin]);
+  }, [etag]);
 
   const took = (user: AdminUser) => {
     setLoaded({ state: 'ready', user });
@@ -124,8 +131,9 @@ export function UserPage({ id }: { readonly id: string }) {
   const self = me.state === 'ready' && me.me.id === user.id;
   // Roles taken away end the sessions only they allowed, theirs and their agents': said before Save.
   const typed = splitList(roles);
-  const takesRoles = verified && !disabled && user.settings.roles.some((r) => !typed.includes(r));
-  const held = user.settings.roles.filter((r) => reserved.has(r));
+  const taken = user.settings.roles.filter((r) => !typed.includes(r));
+  const takesRoles = verified && !disabled && taken.length > 0;
+  const held = sysadmin ? user.settings.roles.filter((r) => (known?.get(r)?.kind ?? null) !== null) : [];
 
   const save = () => {
     setSaved('no');
@@ -202,6 +210,7 @@ export function UserPage({ id }: { readonly id: string }) {
           </StatusPill>
         </dd>
       </dl>
+      <Opens user={user} known={known} />
       <Form
         id="app-admin-user-form"
         errors={form.summary()}
@@ -218,9 +227,11 @@ export function UserPage({ id }: { readonly id: string }) {
               {t('users.user.cancel')}
             </Button>
             {!self && held.length === 0 && (
-              <Button variant="danger" testId="app-admin-user-remove" label={t('users.user.remove.label', { name: nameOf(user) })} onClick={() => setRemoving(true)}>
-                {t('users.user.remove')}
-              </Button>
+              <span class="user-remove">
+                <Button variant="danger" testId="app-admin-user-remove" label={t('users.user.remove.label', { name: nameOf(user) })} onClick={() => setRemoving(true)}>
+                  {t('users.user.remove')}
+                </Button>
+              </span>
             )}
           </>
         }
@@ -232,7 +243,7 @@ export function UserPage({ id }: { readonly id: string }) {
         <div>
         {form.field('roles', t('users.user.roles'), { description: t('users.user.roles.help'), readOnly: !verified, onInput: () => setSaved('no') })}
         <p class="admin-warning" aria-live="polite" data-testid="app-admin-user-roles-warning">
-          {takesRoles ? t('users.user.roles.warning', { name: nameOf(user) }) : ''}
+          {takesRoles ? t('users.user.roles.warning', { name: nameOf(user), roles: taken.join(', ') }) : ''}
         </p>
         {held.length > 0 && (
           <p class="view-text" data-testid="app-admin-user-held">
@@ -291,6 +302,52 @@ export function UserPage({ id }: { readonly id: string }) {
         }}
       />
     </>
+  );
+}
+
+/** What `user` can open, and why: each role they hold, with the connections that admit it. */
+function Opens({ user, known }: { readonly user: AdminUser; readonly known: ReadonlyMap<string, Role> | null }) {
+  const roles = user.settings.roles;
+  return (
+    <section class="admin-section" aria-labelledby="app-admin-user-opens-title" data-testid="app-admin-user-opens">
+      <div class="admin-section-head">
+        <h2 id="app-admin-user-opens-title">{t('users.user.opens')}</h2>
+      </div>
+      {user.settings.disabled ? (
+        <p class="view-text">{t('users.user.opens.off')}</p>
+      ) : roles.length === 0 ? (
+        <p class="view-text">{t('users.user.opens.none')}</p>
+      ) : (
+        <dl class="user-opens">
+          {roles.map((name) => {
+            const role = known?.get(name);
+            return (
+              <div key={name} data-testid={`app-admin-user-opens-${name}`}>
+                <dt>{t('users.user.opens.role', { role: name })}</dt>
+                <dd>
+                  {role != null && role.kind !== null && <span class="user-opens-kind">{t(`roles.kind.${role.kind}`)}</span>}
+                  {role != null && role.targets.length > 0 && (
+                    <ul class="roles-targets">
+                      {role.targets.map((target) => (
+                        <li key={target}>
+                          <a href={href({ view: 'admin-target', name: target })}>{target}</a>
+                        </li>
+                      ))}
+                      {role.target_count > role.targets.length && (
+                        <li>
+                          <a href={href({ view: 'admin-roles' })}>{t('users.user.opens.more', { count: role.target_count - role.targets.length })}</a>
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                  {known !== null && (role == null || (role.targets.length === 0 && role.kind === null)) && <span class="admin-none">{t('users.user.opens.no-targets')}</span>}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+    </section>
   );
 }
 

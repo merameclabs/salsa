@@ -18,6 +18,7 @@ import { PRAGMA, PRAGMA_FRAG, preactH } from './scripts/preact-h.ts';
 import { HELPER_ID, smallPreloadHelper } from './scripts/preload-helper.ts';
 import { apiSchemasWithoutDescriptions } from './scripts/schema-descriptions.ts';
 import { rootProperties, shadowStylesMinified } from './scripts/shadow-css.ts';
+import { shortClassNames } from './scripts/short-classes.ts';
 import { shortProps } from './scripts/short-props.ts';
 
 // The web application: web/app/, built into web/dist/app/,
@@ -93,6 +94,10 @@ import { shortProps } from './scripts/short-props.ts';
 // - The props the app's JSX names most (`data-testid`, `class`, a component's `testId`…) are each
 //   a letter (scripts/short-props.ts), and a hook on Preact that main.tsx sets first names them in
 //   full again as each element is made (app/src/short-props.ts): 1.1 kB of app_js_kb, gzipped.
+// - A class that the views name only in a literal `class="…"` is `_a`, `_b`… there and in the
+//   style sheet (scripts/short-classes.ts): the same rules on the same elements, under shorter
+//   names. One that anything else names (a string of the sources, a browser test, a tool, a check)
+//   keeps its name: 0.9 kB of app_css_kb, gzipped, and 0.5 kB of app_js_kb.
 
 // The design system's chunk (below), which the entry loads: the catalogue's split counts its
 // modules as the entry's.
@@ -216,6 +221,9 @@ export default defineConfig({
     // The agent's and the lists' styles, which only the app's page shows, without their fallbacks
     // of the design tokens that page always has (scripts/shadow-css.ts).
     shadowStylesMinified({ defined: rootProperties(readFileSync(path.join(APP_SRC, 'ds', 'tokens.css'), 'utf8')), only: ['ui.ts', 'agent.ts', 'targets.ts', 'recordings.ts'] }),
+    // The classes the views name only in a literal `class="…"`, short there and in the style sheet
+    // (scripts/short-classes.ts); one that a browser test, a tool or a check names keeps its name.
+    shortClassNames({ app: APP_SRC, libraries: [CLIENT_SRC, ELEMENTS_SRC, API_SRC], named: [path.join(import.meta.dirname, 'tests'), path.join(import.meta.dirname, '..', 'tools'), path.join(import.meta.dirname, '..', 'checks')] }),
     shortProps(),
     preactH(),
     constTablesInlined(),

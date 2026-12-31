@@ -72,7 +72,7 @@ test('a failed sign-in shows its reason in the app @app', async ({ browser }) =>
   await expect(page).toHaveURL(appUrl('sign-in?login_error=login_denied', loginUrl()));
   const error = page.getByTestId('app-sign-in-error');
   await expect(error).toHaveAttribute('role', 'alert');
-  await expect(error).toHaveText('The identity provider refused the sign-in. Try again, or ask your administrator for access.');
+  await expect(error).toHaveText('Your sign-in was refused. Try again, or ask an admin for access.');
   await expect(page.getByTestId('app-sign-in-oidc')).toBeVisible();
   expect((await context.cookies()).map((c) => c.name)).not.toContain('__Host-salsa_return');
 
@@ -99,12 +99,12 @@ test('a failed sign-in shows its reason in the app @app', async ({ browser }) =>
   await expect(replay.getByTestId('app-sign-in-error')).toHaveText(
     code === 'login_expired'
       ? 'The sign-in took too long or was started elsewhere. Sign in again.'
-      : 'The sign-in failed. Try again, or ask your administrator.',
+      : 'The sign-in failed. Try again, or ask an admin.',
   );
   await expect(replay.getByTestId('app-user-menu')).toHaveCount(0);
   // A code the catalogue doesn't know is named.
   await replay.goto(appUrl('sign-in?login_error=made_up', loginUrl()));
-  await expect(replay.getByTestId('app-sign-in-error')).toHaveText('The sign-in failed (made_up). Try again, or ask your administrator.');
+  await expect(replay.getByTestId('app-sign-in-error')).toHaveText('The sign-in failed (made_up). Try again, or ask an admin.');
   await other.close();
   await context.close();
 });
@@ -117,7 +117,7 @@ test("a failed sign-in says why in the card, and Try again signs in: the identit
   const page = await context.newPage();
   await page.goto(appUrl('sign-in?login_error=made_up', loginUrl()));
   const card = page.getByTestId('app-sign-in').locator('.welcome-card');
-  await expect(card.getByTestId('app-sign-in-error')).toHaveText('The sign-in failed (made_up). Try again, or ask your administrator.');
+  await expect(card.getByTestId('app-sign-in-error')).toHaveText('The sign-in failed (made_up). Try again, or ask an admin.');
   await expect(card.getByTestId('app-welcome-brand')).toHaveText('Salsa');
   // The identity provider's way first: it is the primary one.
   await expect(card.locator('.sign-in-methods > *').first()).toHaveAttribute('data-testid', 'app-sign-in-oidc');
@@ -132,7 +132,7 @@ test("a failed sign-in says why in the card, and Try again signs in: the identit
   const other = await browser.newContext({ ignoreHTTPSErrors: true });
   const off = await other.newPage();
   await off.goto(appUrl('sign-in?login_error=login_disabled', loginUrl()));
-  await expect(off.getByTestId('app-sign-in-error')).toHaveText('An admin has turned off your account.');
+  await expect(off.getByTestId('app-sign-in-error')).toHaveText('An admin has turned off your account. Ask an admin to turn it back on.');
   await expect(off.getByTestId('app-sign-in-oidc')).toBeVisible();
   await expect(off.getByTestId('app-sign-in-again')).toHaveCount(0);
   await other.close();
@@ -143,7 +143,7 @@ test("a failed sign-in says why in the card, and Try again signs in: the identit
   await expect(alice.getByTestId('app-passkeys-list').or(alice.getByTestId('app-passkeys-empty'))).toBeVisible();
   const before = await passkeyIds(alice);
   await alice.getByTestId('app-passkey-add').click();
-  await expect(alice.getByTestId('app-passkeys-status')).toHaveText('Passkey added');
+  await expect(alice.getByTestId('app-passkeys-status')).toHaveText('Added a passkey.');
   const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
   expect(credentials).toHaveLength(1);
   await alice.getByTestId('app-user-menu').click();

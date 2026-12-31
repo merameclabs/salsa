@@ -157,7 +157,7 @@ test('a join watches the session its id has open: the opener sees the watcher, w
   expect(watch.notes[0]).toContain('as a watcher, read-only: Guacamole would let it type');
   const refused = await browse(browser, `/?token=${encodeURIComponent(early.body['authToken'] as string)}`);
   await expect(refused).toHaveURL(/\/app\/sign-in\?login_error=join_not_open$/);
-  await expect(refused.getByTestId('app-sign-in-error')).toContainText('The session to watch isn’t open');
+  await expect(refused.getByTestId('app-sign-in-error')).toContainText('That session isn’t open');
   await expect(refused.getByTestId('app-user-menu')).toHaveCount(0);
   await refused.context().close();
 

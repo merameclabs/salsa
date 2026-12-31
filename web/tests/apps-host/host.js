@@ -5,9 +5,21 @@
 // Every request declares the UI capability and clientInfo {"name": "salsa-apps-host",
 // "version": "46"}. `window.__host` has `call(tool, args)` and `opened()`, for the e2e tests.
 // `?no-webcodecs=1` makes the proxy delete `window.VideoDecoder` before the view's HTML.
+// `?theme=dark` (or `light`) is the host's theme: the page is drawn in it, each view is told it
+// (`hostContext.theme`), and `window.__host.theme(t)` changes it, telling every view
+// (`ui/notifications/host-context-changed`).
 
 const PROXY = document.body.dataset.proxyOrigin;
 const NO_WEBCODECS = new URLSearchParams(location.search).get('no-webcodecs') === '1';
+/** The host's theme, `light` or `dark`, or null: a host that names none. */
+let theme = ['light', 'dark'].includes(new URLSearchParams(location.search).get('theme')) ? new URLSearchParams(location.search).get('theme') : null;
+/** What tells each view shown of a change of the host's context. */
+const told = new Set();
+function drawTheme() {
+  if (theme === null) delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+}
+drawTheme();
 const UI = { mimeTypes: ['text/html;profile=mcp-app'] };
 const META = {
   'io.modelcontextprotocol/protocolVersion': '2026-07-28',
@@ -141,7 +153,7 @@ async function render(li, uri, args, result) {
             protocolVersion: '2026-01-26',
             hostInfo: { name: 'salsa-apps-host', version: '46' },
             hostCapabilities: { openLinks: {}, serverTools: {}, serverResources: {} },
-            hostContext: { displayMode: 'inline' },
+            hostContext: { displayMode: 'inline', ...(theme === null ? {} : { theme }) },
           },
         });
         return;
@@ -188,6 +200,8 @@ async function render(li, uri, args, result) {
     }
   };
   window.addEventListener('message', (event) => void onMessage(event));
+  const tell = (context) => post({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: context });
+  told.add(tell);
   return {
     // ui/resource-teardown: the view answers once it closed what it holds (at most 2 s).
     async teardown() {
@@ -199,6 +213,7 @@ async function render(li, uri, args, result) {
         }),
         new Promise((resolve) => setTimeout(resolve, 2000)),
       ]);
+      told.delete(tell);
       iframe.remove();
     },
   };
@@ -231,6 +246,11 @@ async function start() {
 window.__host = {
   call: (tool, args) => call(tool, args),
   opened: () => [...opened],
+  theme(to) {
+    theme = to;
+    drawTheme();
+    for (const tell of told) tell({ theme: to });
+  },
 };
 
 // A host that can't list the tools says why in its page: the server isn't running, or the

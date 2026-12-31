@@ -62,7 +62,7 @@ test('no axe violation in the live sessions and the audit log, in either theme @
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], next_cursor: null, total: 0 }) }),
     );
     await p.goto(appUrl('live'));
-    await expect(p.getByTestId('app-live-empty')).toHaveText('No session is live.');
+    await expect(p.getByTestId('app-live-empty')).toHaveText('No live sessions');
     await check(p, 'Live sessions, none', theme);
     await p.unroute('**/api/v1/live-sessions?**');
     // The audit log, with entries (at both sizes); To before From; none matching.

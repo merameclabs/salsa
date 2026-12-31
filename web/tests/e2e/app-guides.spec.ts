@@ -45,9 +45,12 @@ async function newBrowserPage(browser: Browser): Promise<Page> {
   return page;
 }
 
-/** Nothing has the focus, so no focus ring is in a picture. */
+/** Nothing has the focus, so no focus ring is in a picture; and the pointer is in the page's
+ * corner, so nothing is drawn as under it (a field's border, where the last click was and what a
+ * resize since has put there). */
 async function blurred(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(0, 0);
 }
 
 /** Waits until the session `which` shows, on row `row` of the testenv's xterm, the shell's
@@ -109,12 +112,14 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await admin.getByTestId('app-first-run-email').fill('root@example.test');
     await admin.getByTestId('app-first-run-name').fill('Robin Root');
     await blurred(admin);
-    const firstRun = { volatile: [admin.getByTestId('app-first-run-code')] };
+    // The link's code isn't a field: nothing on the card changes from one server to the next.
+    await expect(admin.getByTestId('app-first-run-code')).toHaveCount(0);
+    const firstRun = {};
     await guideShot(admin, 'admin-first-run.png', firstRun);
-    await renameIsStale(admin, admin.getByTestId('app-first-run-submit'), 'Create the admin with a passkey', firstRun);
+    await renameIsStale(admin, admin.getByTestId('app-first-run-submit'), 'Make a passkey and continue', firstRun);
     await renameIsStale(admin, admin.getByRole('heading', { level: 1 }), 'Set up your Salsa', firstRun);
-    const intro = 'Create this server’s first admin: you. Salsa signs you in with a passkey on this device.';
-    await renameIsStale(admin, admin.getByText(/^Make this server’s first admin/), intro, firstRun);
+    const intro = 'You’re this server’s first admin. Your device keeps a passkey for you: it signs you in, with no password.';
+    await renameIsStale(admin, admin.getByText(/^You’re this server’s first admin/), intro, firstRun);
     await admin.getByTestId('app-first-run-submit').click();
     await expect(admin.getByTestId('app-user-menu')).toHaveText('root@example.test');
     await expect(admin.getByTestId('app-checklist-provider')).toHaveAttribute('data-done', 'false');
@@ -137,11 +142,14 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await fill(admin, 'roles', 'ops');
     await blurred(admin);
     await guideShot(admin.getByTestId('app-admin-target-new'), 'admin-new-target.png', {
-      // The server's own CA, its fingerprint, and the principal with the sshd's user.
+      // The sshd's port, user and key, and in the host's set-up (open until a test passes) this
+      // server's own CA, made at its first start: its key and its fingerprint.
       volatile: [
-        field(admin, 'address.port'), field(admin, 'user'), field(admin, 'host_trust.sha256'),
-        admin.getByTestId('admin-ssh-setup-key'), admin.getByTestId('admin-ssh-setup-fingerprint'),
-        admin.getByTestId('admin-ssh-setup-principal'), admin.getByText(/^2\. Put this connection’s principal/),
+        field(admin, 'address.port'),
+        field(admin, 'user'),
+        field(admin, 'host_trust.sha256'),
+        admin.getByTestId('admin-ssh-setup-key'),
+        admin.getByTestId('admin-ssh-setup-fingerprint'),
       ],
     });
     await save(admin, 'web-1');
@@ -161,18 +169,22 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await admin.getByTestId('app-agents-nav-providers').click();
     await admin.getByTestId('app-providers-add').click();
     const dialog = admin.getByTestId('app-providers-edit-dialog');
+    await dialog.getByTestId('app-providers-edit-more-summary').click();
     await expect(dialog.getByTestId('app-providers-edit-name')).toHaveValue('claude');
     await dialog.getByTestId('app-providers-edit-url').fill(`http://127.0.0.1:${vendor!.port}`);
     await dialog.getByTestId('app-providers-edit-roles').fill('ops');
     await dialog.getByTestId('app-providers-edit-key').fill(vendor!.key);
-    await blurred(admin);
     // The dialog is taller than the guides' window, and scrolls in it: a taller window shows the
     // whole of it, from its heading to Set up.
     await admin.setViewportSize({ width: VIEWPORT.width, height: 1200 });
+    await blurred(admin);
+    // The dialog slides in as it opens, and this walk fills it in before it has come to rest: a
+    // picture taken on the way has it between two rows of pixels, its lines a shade lighter.
+    await dialog.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((a) => a.finished)));
     await guideShot(dialog, 'admin-provider.png', { volatile: [dialog.getByTestId('app-providers-edit-url')] });
     await admin.setViewportSize(VIEWPORT);
     await dialog.getByTestId('app-providers-save').click();
-    await expect(admin.getByTestId('app-providers-status')).toHaveText('Set up claude.');
+    await expect(admin.getByTestId('app-providers-status')).toHaveText('claude is set up.');
   });
 
   await test.step("the user's guide: signing in, with nothing to open yet", async () => {
@@ -237,10 +249,10 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await expect(card).toContainText('web-1');
     await expect(admin.getByTestId('app-live-thumb-text')).toContainText('Hello from Salsa', { timeout: 15_000 });
     await blurred(admin);
-    // Since when ("Started 5 seconds ago") and the screen's age are the moment's: masked. Neither
-    // moves anything else, each on a line of its own or over the screen.
+    // Since when ("5 seconds ago") is the moment's: masked. It moves nothing else, on a line of
+    // its own. (A terminal's screen is its text as it is now, and carries no age.)
     await guideShot(admin, 'admin-live.png', {
-      volatile: [card.locator('.live-card-since'), admin.getByTestId('app-live-thumb-age')],
+      volatile: [card.locator('.live-card-since')],
     });
   });
 
@@ -319,7 +331,7 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await agent.getByTestId('salsa-agent-take-over').click();
     const w = panel(person, `join.${handle}`);
     await panelOpen(w);
-    await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+    await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
     // The desktop takes no click or key before its first picture (typed
     // before it, the click and the keys went nowhere, and mine.txt never came).
     await panelDrawn(w);
@@ -356,7 +368,7 @@ test('the guides walked: an admin sets up a new server from first run, and a per
     await person.getByTestId('app-menu-preferences').click();
     await expect(person.getByTestId('app-prefs-form')).toBeVisible();
     await person.getByTestId('app-passkey-add').click();
-    await expect(person.getByTestId('app-passkeys-status')).toHaveText('Passkey added');
+    await expect(person.getByTestId('app-passkeys-status')).toHaveText('Added a passkey.');
     await blurred(person);
     await guideShot(person.getByTestId('app-prefs-passkeys'), 'user-passkeys.png', { volatile: [person.getByTestId('app-passkeys-list')] });
     await person.getByTestId('app-user-menu').click();

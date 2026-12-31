@@ -19,7 +19,7 @@ import { allPages, api, isCode } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
-import { plug, plus, users } from '../ds/icons.ts';
+import { plug, plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
 import { loadText } from '../mine/model.ts';
@@ -68,6 +68,7 @@ export function ClientsView() {
           id="app-clients-table"
           wraps
           caption={t('clients.caption')}
+          captionHidden
           columns={[t('clients.client'), t('clients.kind'), t('clients.name'), t('clients.people'), t('clients.added')]}
           actions={t('clients.actions')}
           rows={ready.clients.map((c) => ({
@@ -94,18 +95,21 @@ export function ClientsView() {
         />
       )}
       {ready !== null && (
-        <section aria-labelledby="app-clients-grants-heading">
+        <section class="agents-section" aria-labelledby="app-clients-grants-heading">
           <h2 id="app-clients-grants-heading" tabIndex={-1}>
             {t('clients.grants.title')}
           </h2>
           <p class="view-text">{t('clients.grants.text')}</p>
           {grants.length === 0 ? (
-            <EmptyState icon={users} text={t('clients.grants.empty')} />
+            <p class="view-text" data-testid="app-clients-grants-none">
+              {t('clients.grants.empty')}
+            </p>
           ) : (
             <Table
               id="app-clients-grants-table"
               wraps
               caption={t('clients.grants.caption')}
+          captionHidden
               columns={[t('clients.grants.client'), t('clients.grants.person'), t('clients.grants.since'), t('clients.grants.used'), t('clients.grants.targets'), t('admin-agents.load'), t('admin-agents.state')]}
               actions={t('clients.actions')}
               rows={grants.map(({ client, grant }) => {

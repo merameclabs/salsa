@@ -39,7 +39,7 @@ Whom the agent acts as decides who oversees it:
 
 - **As you:** it may use your targets and no others, its sessions are in your **Inbox**, and what
   the policy holds waits for your **Confirm**.
-- **As a service principal:** an admin adds it (**Agents**, **Add a service principal**) and gives
+- **As a service principal:** an admin adds it (**Agents**, **Add an agent**) and gives
   it roles. It acts for no person, so nobody's Inbox lists its sessions: an admin watches, takes
   over and ends them in **Live sessions**, and an [approver](admin.md#approvers) confirms what is
   held.
@@ -62,9 +62,9 @@ The first start builds Salsa. Then it prints one link, `Open https://127.0.0.1:8
 with no sign-in, you its admin (accept its self-signed certificate).
 
 1. **Give it a model.** Before you start it, put your key in its environment (`export
-   ANTHROPIC_API_KEY=…`, or `OPENAI_API_KEY`, or `GEMINI_API_KEY`). The demo sets up an LLM
+   ANTHROPIC_API_KEY=…`, or `OPENAI_API_KEY`, or `GEMINI_API_KEY`). The demo sets up a model
    provider from it and prints a line for it. Without a key, set one up in the app under
-   **Agents, LLM providers**.
+   **Agents, Providers**.
 2. **Open a target.** **self-ssh** is a shell as you, through a throwaway sshd that trusts only
    the demo. **self-vnc** and **self-rdp** are one desktop of the demo's own, reached by VNC and
    by RDP: an X display that isn't your screen, with a window manager, a terminal at the top
@@ -87,7 +87,7 @@ claude mcp add salsa -- "$PWD/target/release/salsa" mcp \
 
 Then ask Claude Code: `With Salsa, open self-vnc, click into the terminal at the top left and
 run "echo hello".` Its session is in the app's **Inbox**: **Watch** shows the desktop live with
-the agent's pointer, and **Pause the agent**, **Take over** and **Hand back** work as above.
+the agent's pointer, and **Pause**, **Take over** and **Hand back** work as above.
 
 **What an agent can reach there.** The demo says it before the link. The targets run as you, so
 your files and your network are within an agent's reach. They start in a home of their own
@@ -146,7 +146,7 @@ and works on your targets.
 3. **Allow it.** The consent page shows **Claude Code**, where its identity comes from
    (claude.ai), your account, and the targets it will use, as you. Because Claude Code finishes
    on `localhost`, the page warns that any program on your computer could claim to be it: allow
-   it only if you just started this sign-in. Uncheck targets to narrow what it may use, then
+   it only if you just started this yourself. Uncheck targets to narrow what it may use, then
    **Allow**.
 4. **Check it.** `/mcp` lists salsa as connected. In the app, **Connected apps** in **Your
    agents** (`/app/me/agents`) lists Claude Code, and the **Inbox** lists its sessions.
@@ -194,7 +194,7 @@ the tools, with less than Claude Code gets:
   token](../agent-reference.md#connector-tokens). An agent file's key works through `salsa mcp` alone.
 
 A client with no page of its own for its identity needs a client ID that an admin made
-(**Agents**, **Hosted clients**, **Pre-register a client**, with the address it returns to).
+(**Agents**, **Apps**, **Pre-register an app**, with the address it returns to).
 Cursor's documentation has a place for one (`"auth": {"CLIENT_ID": "…"}`, returning to
 `http://localhost:8787/callback`). VS Code 1.142.0 was run against Salsa this way. Cursor wasn't,
 so the next way is the surer one for it.
@@ -204,7 +204,7 @@ so the next way is the surer one for it.
 Such a client starts `salsa mcp`, as a service principal: an agent with a key of its own, which
 acts for no person.
 
-1. **An admin adds it:** **Agents**, **Add a service principal**, with a role that the targets it
+1. **An admin adds it:** **Agents**, **Add an agent**, with a role that the targets it
    is to use admit (a connection you added yourself admits `admin`), and saves its two files into
    one folder on the machine where the client runs. `chmod 600` the key.
 2. **The client starts** `salsa mcp --agent-file /path/to/NAME-agent.json`. For Cursor, in
@@ -267,12 +267,12 @@ For Codex as for any agent with an agent file, an admin does this in Salsa's app
    `prod`: the **Inbox** shows the action, with **Confirm** under the screen it would click on.
    Such an agent has no person of its own, so an [approver](admin.md#approvers) decides, and an
    admin is one.
-3. **Watch it** in **Live sessions**: **Watch** opens its desktop, with **Pause the agent** and
+3. **Watch it** in **Live sessions**: **Watch** opens its desktop, with **Pause** and
    **Take over**. Ten minutes after you signed in, that asks for your passkey again.
 4. **See what it did** in **Recordings**, under its name: each command with what it printed, or
    the desktop with the agent's calls beside it. (**Runs** has only the tasks you gave Salsa's
    own agents.)
-5. **Take its access away** in **Agents**, **Service principals**: **Kill** closes its sessions
+5. **Take its access away** in **Agents**: **Kill** closes its sessions
    and refuses its calls until you **Lift the kill**; **Remove**, in the row's **⋯** menu, ends
    it for good.
 
@@ -334,7 +334,7 @@ What a person directing an agent should know about them:
 
 ## Agents Salsa starts: the agent panel
 
-With an LLM provider an admin set up ([LLM providers](admin.md#llm-providers)), you need no agent
+With a model provider an admin set up ([Model providers](admin.md#model-providers)), you need no agent
 of your own. Open a target, press **Agent** in the session's toolbar, type the task, and press
 **Start**. An agent on the provider works on that target, as your agent: on a desktop with the
 model's computer use, on an SSH target with shell and file tools. **Runs**, in the navigation,
@@ -348,7 +348,7 @@ comes from a policy written for the recording.
 ### The run as it goes
 
 - **The panel's head** says the run's state in a word (**Working**, **Waiting for you**,
-  **Paused**, **Yours**, **Sleeping**, **Retrying**, **Done**, **Unfinished**, **Failed**,
+  **Paused**, **You're in control**, **Sleeping**, **Retrying**, **Done**, **Unfinished**, **Failed**,
   **Stopped**, **Out of tokens**, **Killed**), its provider and target, and has its controls. A
   thin meter under it says the tokens it used of its budget.
 - **The steps come as they happen:** your task and messages on your side, what the model said on
@@ -373,7 +373,7 @@ as waiting for you. So a task can start as a short chat: the agent asks what it 
 works.
 
 A model sometimes answers a plain task in words and doesn't end it. The run's card in **Runs**
-and home's **Needs you** then show the answer's first lines, with a field for your reply, and
+and home's **Waiting for you** then show the answer's first lines, with a field for your reply, and
 beside it **That's all: mark done**, which ends the run with the answer as its summary.
 
 Your messages are audited (`run.message`, with their length, never their words) and are in the
@@ -382,33 +382,33 @@ run's recording, as its steps are.
 ### Confirming what the policy holds
 
 An action your policy holds (by the built-in policy, what the agent does on a target tagged
-`prod`) is a card at the foot of the steps: what the agent will do and where, with **Confirm**
+`prod`) is a card at the foot of the steps: "Your agent wants to", what and where, with **Confirm**
 and **Decline**, and under **Details** the call as the policy saw it. Declined, it never runs,
 and the model hears that you declined it. [Confirmations](#confirmations) has the rest.
 
 ### Pausing, taking over and handing back
 
-While a run works on a desktop, its head has **Pause**, **Take over** and **Watch its screen** as
-icons beside **Stop**:
+While a run works on a desktop, its head has **Pause**, **Take over** and **Watch** in a row under
+**Stop**:
 
-- **Watch its screen** opens the agent's desktop session in a tab of its own.
+- **Watch** opens the agent's desktop session in a tab of its own.
 - **Pause** stops the agent before its next action.
 - **Take over** opens its desktop in a tab of its own with the keyboard and pointer yours (`You
   are in control`).
 - **Hand back**, in the panel or in that tab, lets it go on. **Tell the agent**, beside it in the
   tab, sends it your words with the hand-back.
 
-![The agent's desktop in a tab of its own: You are in control, a field to tell the agent something, and Hand back](images/user-take-over.png)
+![The agent's desktop in a tab of its own: You're in control, a field to tell the agent something, and Hand back](images/user-take-over.png)
 
-Each change is a step, and the head says while the agent doesn't act (**Paused**, **Yours**). An
-action the agent tried while you had control didn't run: the model is told that a person took
-control, with the screen as you left it, and goes on from there.
+Each change is a step, and the head says while the agent doesn't act (**Paused**, **You're in
+control**). An action the agent tried while you had control didn't run: the model is told that a
+person took control, with the screen as you left it, and goes on from there.
 
 **When the agent needs you on the computer** (a sign-in, a password, a code, a CAPTCHA), it asks
 you to take over instead of asking for the secret: the head says **Waiting for you**, its request
 stands out among the steps with its reason, and you take over, do it and hand back.
 
-[![A watched desktop session. The bar says The agent is in control while it approves a return; at a Manager sign-in page it changes to Paused, with the agent's request to sign in. The person clicks the desktop (You are in control), types a password, writes Signed in as manager in Tell the agent and presses Hand back; the agent opens the next return.](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webp)](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webm)
+[![A watched desktop session. The bar says The agent is in control while it approves a return; at a Manager sign-in page it changes to Paused, with the agent's request to sign in. The person clicks the desktop (You're in control), types a password, writes Signed in as manager in Tell the agent and presses Hand back; the agent opens the next return.](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webp)](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webm)
 
 An agent approving returns reaches a manager sign-in and asks for its person, who clicks into the
 desktop (which takes it over), types the password, tells the agent what they did and hands back.
@@ -488,8 +488,8 @@ for as long as the model said:
   holds for confirmation, or denies, can't be one: its first check ends the wait, and the agent
   hears why.
 
-The panel says **It waits for … until …**, with the wait as a step, and the Inbox lists the run
-under **Waiting for a change**. **Wake** makes it look now, whether or not the change has come; a
+The panel says **Sleeping until …**, with the wait as a step, and the Inbox lists the run
+under **Sleeping**. **Wake** makes it look now, whether or not the change has come; a
 message wakes it too, with your words; **Stop** ends it.
 
 - **A wait never sleeps on in silence.** When a check fails (the target is down, or a look takes
@@ -519,7 +519,8 @@ reply the agent waits for, its request for a person, a paused run, one whose des
 then those at work, then the ended ones. Its badge counts those that need you. Each run is a card
 with its state, task, targets, provider, last step and how long it has run or waited for you.
 From a card you **Confirm** or **Decline** its held action, write your reply, **Watch** its
-desktop (and take over there), open its **Steps**, and **Stop** it. An ended run's card says what
+desktop (and take over there), open its **Steps**, and **Stop** it (**Stop** asks first: **Stop the
+run** ends it). An ended run's card says what
 it did, and its steps open beside its recording, each step's time a link to that moment.
 
 **New task** starts a run on any of your targets. For a task that needs several (reading a value
@@ -595,9 +596,10 @@ run fills in) and the targets it may use. **Skills**, in the navigation, lists y
   do the task as you always do it. A strip over the screen counts your steps (clicks, drags, what
   you type, keys; at most 90), with **Stop** and **Cancel**. **Stop** opens **Draft a skill from
   what you did**, which lists the steps, each click with the part of the screen it was on. There
-  you say **What is this task, in your own words?** (what the screen can't show: how you choose,
-  what you check, when the agent should ask you), **Leave out** a step that was a slip, and name
-  a typed value that changes each time (`Change number`), which becomes the skill's input.
+  you **Leave out** a step that was a slip, name a typed value that changes each time
+  (`Change number`), which becomes the skill's input, and may answer **What is this task, in your
+  own words? (optional)** (what the screen can't show: how you choose, what you check, when the
+  agent should ask you).
   **Draft the skill** sends the steps, with the screens you did them on, to your provider's
   model, and opens **New skill** with the draft and the model's questions.
 
@@ -613,9 +615,8 @@ sends, and the skill has the agent ask you to sign in instead. Untick what the s
   none of 90 terminal screens. **See the screens as they are sent** shows each one: look before
   you draft, and teach with a made-up value what must stay private.
 - **No secrets: untick these N** unticks the steps whose text the screen seems to have shown, which
-  Salsa judges by the picture. **A password that was on the screen may be among them** (typed in
-  the wrong field, or with Show password on): read the list, and **Make these N Secret again** takes
-  it back.
+  Salsa judges by the picture. **One may be a password** (typed in the wrong field, or with Show
+  password on): read the list, and **Make these N Secret again** takes it back.
 
 **Using a skill.** In **Runs**, **New task** offers **Skill**: choose one, fill in its inputs,
 choose a target and press **Start**. A target's agent panel offers the skills that work on that
@@ -675,7 +676,7 @@ with an agent file beside the key: `{"url": "https://NAME", "principal": "ci", "
 the commands reach the server's own store.)
 
 Four things have to be there before the first line works: the principal, the target, a role that
-both have, and an [LLM provider](admin.md#llm-providers) that one of its roles may use. On the
+both have, and a [model provider](admin.md#model-providers) that one of its roles may use. On the
 server,
 
 ```sh
@@ -914,7 +915,7 @@ signs in with an agent file, as `salsa exec` does: beside `salsa serve --dev`, t
 which acts for you; otherwise a service principal's.
 
 **Stepping in on your own loop.** With `--dev`'s agent, the app's **Inbox** lists the session.
-**Watch** shows the model working. **Pause the agent** and **Take over** stop it before its next
+**Watch** shows the model working. **Pause** and **Take over** stop it before its next
 turn runs: the loop says it waits, and once you **Hand back**, the model sees the screen again
 (Claude and Gemini are also told their turn didn't run). An action the model itself flags (an
 OpenAI safety check, a Gemini `require_confirmation`) waits in the Inbox until you **Confirm** or
@@ -1017,8 +1018,9 @@ and more ([Agent policy and confirmations](../agent-reference.md#agent-policy-an
 
 ## Watching and taking over
 
-The app's **Inbox** lists each of your agents' live sessions, with what it is, who is in control,
-and the agent's request for a person if it made one. (A service principal's are in an admin's
+The app's **Inbox** lists each of your agents' live sessions, with what it is, its run's state
+(or who is in control), and the agent's request for a person if it made one, which is also a card
+at the top of the Inbox. (A service principal's are in an admin's
 **Live sessions**.)
 
 - **Watch** opens the session in a workspace tab of its own: a desktop live, with the agent's
@@ -1028,12 +1030,12 @@ and the agent's request for a person if it made one. (A service principal's are 
   the text, nor a `type_secret`'s, which is `typed a secret`). **Follow along** in the bar slows
   the agent while any watcher has it on: each click, press, drag or scroll shows its spot first
   and goes 600 ms later. Nothing is refused.
-- **Take over** gives that tab the keyboard and pointer (`You are in control.`). The agent's
+- **Take over** gives that tab the keyboard and pointer (`You're in control.`). The agent's
   calls on the session then fail with `control_revoked`. On a desktop, a click or a key on it
   does the same (that click or key isn't sent), and Escape twice pauses the agent, unless you
   turned that off in Preferences.
-- **Pause the agent** stops the agent without taking control: its acting calls fail with
-  `paused`, and its reads go on.
+- **Pause** stops the agent without taking control: its acting calls fail with
+  `paused`, and its reads go on. **Resume** lets it go on.
 - **Hand back** returns control. An agent that got `control_revoked` or `paused` calls
   `wait_event` with only the session's handle, which answers `lease_returned` with what you did
   (whether you took control, and how many keys and clicks, never which), the screen, and a new
@@ -1043,7 +1045,7 @@ and the agent's request for a person if it made one. (A service principal's are 
   tab is open and in view, and again once you put it behind another tab or close it. You needn't
   take over: watching is enough.
 - **The agent's request for a person** shows under the bar, in Salsa's words and then the agent's
-  own, and the tab says `needs you` while the request is open.
+  own, and the tab says `waiting for you` while the request is open.
 
 [![The Inbox lists an agent's open session on back-office. Watch opens the desktop: a terminal printing MCP tool calls beside a browser window where returns are being approved. The person presses Take over, rejects one return and presses Hand back; the terminal shows control_revoked, wait_event, lease_returned, observe, and the clicks go on.](https://github.com/merameclabs/salsa/raw/docs-media/agents-mcp.webp)](https://github.com/merameclabs/salsa/raw/docs-media/agents-mcp.webm)
 
@@ -1071,7 +1073,7 @@ Python SDK has both as `salsa.api.wait_event` and `salsa.api.request_human`.
 - **Revoke** in **Connected apps** ends an app's access: its tokens are refused at their next
   request and its sessions close. It must be allowed again to come back.
 - **An agent with an agent file** (`salsa mcp`, `salsa exec`, the SDKs) acts for no person, so
-  it isn't in Your agents: an admin has its **Kill** in **Agents**, **Service principals**, with
+  it isn't in Your agents: an admin has its **Kill** in **Agents**, with
   **Remove** in the row's **⋯** menu.
 - **On the Salsa host,** an administrator stops any agent by its id with `salsa agent kill ID`
   (and `salsa agent lift ID`).

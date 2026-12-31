@@ -36,10 +36,10 @@ test.afterEach(async () => {
 });
 
 /** `session_open` through the host on a new testenv: its handle. */
-async function openThrough(page: Page): Promise<string> {
+async function openThrough(page: Page, query = ''): Promise<string> {
   desktop = await desktopFor(env('SALSA_E2E_STATE'));
   host = await startHost();
-  await openHost(page, host);
+  await openHost(page, host, query);
   const opened = await hostCall(page, 'session_open', { target: desktop.target, open_key: `live-${randomBytes(4).toString('hex')}` });
   expect(opened['isError'], JSON.stringify(opened)).toBe(false);
   return opened['structuredContent']['handle'] as string;
@@ -106,7 +106,7 @@ test("an ssh session's view keeps Pause after a hand-back, and drops a request o
   await expect(asking.getByTestId('live-request-what')).toHaveText('The agent asks you to enter a second factor.');
   await expect(asking.getByTestId('live-request-reason')).toHaveText(reason);
   await expect(asking.getByTestId('live-request-note')).toHaveText(
-    "This view can't follow an SSH session: Salsa's page shows whether the request is still open.",
+    "This view can’t show an SSH session: Salsa’s page shows whether the request is still open.",
   );
   await expect(asking.getByTestId('live-status')).toHaveText('An SSH session has no desktop to show.');
   await expect(asking.getByTestId('live-request')).toBeHidden({ timeout: 20_000 });
@@ -130,22 +130,22 @@ test('a failed call shows its error alone', async ({ page }) => {
   expect(urgent['isError']).toBe(true);
   expect(JSON.stringify(urgent['content'])).toContain('URGENT');
   const quoted = await viewFrame(page, 'request_human');
-  await expect(quoted.getByTestId('live-error')).toHaveText('This call failed: error code=invalid_request.');
+  await expect(quoted.getByTestId('live-error')).toHaveText('That didn’t work (invalid_request).');
   await expect(quoted.locator('body')).not.toContainText('URGENT');
   await hostCall(page, 'session_close', { handle });
   // A request on a session that is gone: the tool's result is the error.
   const asked = await hostCall(page, 'request_human', { handle, kind: 'other', reason: 'anyone?' });
   expect(asked['isError']).toBe(true);
   const failed = await viewFrame(page, 'request_human');
-  await expect(failed.getByTestId('live-error')).toHaveText('This call failed: error code=session_expired.');
+  await expect(failed.getByTestId('live-error')).toHaveText('That didn’t work: the session is over (session_expired).');
   await expect(failed.getByTestId('live-status')).toBeHidden();
   await expect(failed.getByTestId('live-reconnect')).toBeHidden();
   await expect(failed.getByTestId('live-canvas')).toBeHidden();
   expect((await liveStats(failed)).phase).toBe('error');
   // The first view's session ended under it: Reconnect finds no session, and offers itself again.
-  await expect(view.getByTestId('live-status')).toHaveText('The session has ended.', { timeout: 15_000 });
+  await expect(view.getByTestId('live-status')).toHaveText('This session ended.', { timeout: 15_000 });
   await view.getByTestId('live-reconnect').click();
-  await expect(view.getByTestId('live-error')).toContainText('session_expired');
+  await expect(view.getByTestId('live-error')).toHaveText('The session is over (session_expired).');
   await expect(view.getByTestId('live-status')).toBeHidden();
   await expect(view.getByTestId('live-reconnect')).toBeVisible();
 });
@@ -188,7 +188,7 @@ test("a view drops the agent's request when its session ends, and notes one its 
   await expect(view.getByTestId('live-status')).toHaveText('Disconnected.', { timeout: 15_000 });
   await expect(view.getByTestId('live-request-reason')).toHaveText(reason);
   await expect(view.getByTestId('live-request-note')).toHaveText(
-    "This view has lost its connection: Salsa's page shows whether the request is still open.",
+    "This view has lost its connection: Salsa’s page shows whether the request is still open.",
   );
   expect(await liveStats(view)).toMatchObject({ phase: 'ended', request: { kind: 'login', reason } });
   // Its marks go with the connection, which can't say when they end; the other view keeps them.
@@ -234,7 +234,7 @@ test("a view drops the agent's request when its session ends, and notes one its 
   // views, and from the test hook, as Salsa's own page drops them.
   await hostCall(page, 'session_close', { handle });
   for (const v of [view, asking]) {
-    await expect(v.getByTestId('live-status')).toHaveText('The session has ended.', { timeout: 15_000 });
+    await expect(v.getByTestId('live-status')).toHaveText('This session ended.', { timeout: 15_000 });
     await expect(v.getByTestId('live-request')).toBeHidden();
     await expect(v.getByTestId('live-request-reason')).toHaveText('');
     expect((await liveStats(v)).request).toBeNull();
@@ -246,4 +246,50 @@ test("a view drops the agent's request when its session ends, and notes one its 
   await expect(asking.getByTestId('live-status')).toBeHidden();
   await expect(asking.getByTestId('live-request')).toBeHidden();
   await expect(asking.getByTestId('live-reconnect')).toBeVisible();
+});
+
+// The view drew itself in the browser's scheme alone: light words on a dark host's page, or dark
+// on a light one, where the two differ. And a view whose frame was too short at first (one that
+// opens with a request under its picture) kept a scroll bar of its own, which narrowed the picture
+// and so the height it reported: the frame stayed a few pixels short for good.
+test("the live view is drawn in its host's theme, follows a change of it, and its frame is as tall as its document", async ({ page }) => {
+  // The browser's scheme is light: the host's theme decides.
+  await page.emulateMedia({ colorScheme: 'light' });
+  const handle = await openThrough(page, '?theme=dark');
+  const view = await viewFrame(page, 'session_open');
+  await expect(view.getByTestId('live-status')).toHaveText('The agent is working.', { timeout: 15_000 });
+  const look = (v: Frame) =>
+    v.evaluate(() => {
+      const status = getComputedStyle(document.querySelector('[data-testid="live-status"]')!);
+      const button = getComputedStyle(document.querySelector('[data-testid="live-take-over"]')!);
+      return { scheme: getComputedStyle(document.documentElement).colorScheme, text: status.color, button: button.backgroundColor };
+    });
+  // The app's dark values: its text, and a button's surface.
+  expect(await look(view)).toEqual({ scheme: 'dark', text: 'rgb(244, 244, 245)', button: 'rgb(27, 27, 31)' });
+  // A second view, which opens with the agent's request under the picture: dark too, the request's
+  // words legible on its card, and nothing of it below its frame's edge.
+  const reason = `Sign in to the test bank ${randomBytes(3).toString('hex')}`;
+  const asked = await hostCall(page, 'request_human', { handle, kind: 'login', reason });
+  expect(asked['isError'], JSON.stringify(asked)).toBe(false);
+  const asking = await viewFrame(page, 'request_human');
+  await expect(asking.getByTestId('live-request-reason')).toHaveText(reason);
+  await expect.poll(async () => (await liveStats(asking)).pictures, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect((await look(asking)).scheme).toBe('dark');
+  expect(await asking.evaluate(() => getComputedStyle(document.querySelector('[data-testid="live-request"]')!).backgroundColor)).toBe('rgb(58, 44, 8)');
+  for (const v of [view, asking]) {
+    await expect
+      .poll(() => v.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), { timeout: 10_000 })
+      .toBeLessThanOrEqual(0);
+    // No bar of the view's own takes room from the picture. (The suite's browser hides scroll
+    // bars, so this holds here either way: the bar was seen, and seen gone, in a browser that
+    // draws them, with the stand-in host by hand.)
+    expect(await v.evaluate(() => window.innerWidth - document.documentElement.clientWidth)).toBe(0);
+  }
+  // The host changes its theme: both views follow at once. Each shows the request now, so Take
+  // over is its primary button, in the accent.
+  await page.evaluate(() => (window as any).__host.theme('light'));
+  for (const v of [view, asking]) {
+    await expect.poll(() => look(v)).toEqual({ scheme: 'light', text: 'rgb(24, 24, 27)', button: 'rgb(178, 60, 11)' });
+  }
+  await hostCall(page, 'session_close', { handle });
 });

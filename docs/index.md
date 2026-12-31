@@ -49,7 +49,7 @@ it looks at the screen, clicks, types and runs commands.
 </div>
 <div class="home-show-media">
 
-<Clip name="take-over" :width="1920" :height="1372" alt="A watched desktop session. The bar says The agent is in control while it approves a return; at a Manager sign-in page it changes to Paused, with the agent's request to sign in. The person clicks the desktop (You are in control), types a password, writes Signed in as manager in Tell the agent and presses Hand back; the agent opens the next return.">
+<Clip name="take-over" :width="1920" :height="1372" alt="A watched desktop session. The bar says The agent is in control while it approves a return; at a Manager sign-in page it changes to Paused, with the agent's request to sign in. The person clicks the desktop (You're in control), types a password, writes Signed in as manager in Tell the agent and presses Hand back; the agent opens the next return.">
 An agent reaches a manager sign-in and asks for its person, who takes over the desktop, types the password, says what they did and hands back. Real time; the agent's steps are scripted for the recording.
 </Clip>
 

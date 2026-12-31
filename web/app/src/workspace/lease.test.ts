@@ -13,7 +13,7 @@ test('the lease bar says who acts, and offers what each state and role allow', (
     assert.equal(t(leaseKey('person', role)), 'Another tab or person is in control.');
     assert.deepEqual(leaseButtons('person', role), { pause: false, takeOver: true, handBack: true });
   }
-  assert.equal(t(leaseKey('person', 'controller')), 'You are in control.');
+  assert.equal(t(leaseKey('person', 'controller')), 'You’re in control.');
   assert.deepEqual(leaseButtons('person', 'controller'), { pause: false, takeOver: false, handBack: true });
 });
 
@@ -102,7 +102,7 @@ test('the lease bar offers what each lease state and role allow', () => {
     assert.deepEqual(leaseButtons('paused', role), { takeOver: true, handBack: true, pause: false });
   }
   // A person holds it: this attachment, or another viewer.
-  assert.equal(t(leaseKey('person', 'controller')), 'You are in control.');
+  assert.equal(t(leaseKey('person', 'controller')), 'You’re in control.');
   assert.deepEqual(leaseButtons('person', 'controller'), { takeOver: false, handBack: true, pause: false });
   assert.equal(t(leaseKey('person', 'viewer')), 'Another tab or person is in control.');
   assert.deepEqual(leaseButtons('person', 'viewer'), { takeOver: true, handBack: true, pause: false });

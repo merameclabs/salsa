@@ -129,7 +129,7 @@ test('a connector token is shown once and works at /mcp', async ({ browser }) =>
   const row = tokenRow(page, name);
   await expect(row).toHaveCount(1);
   await expect(row.locator('[data-testid^="app-mine-token-"]')).toHaveAttribute('data-testid', /^app-mine-token-ct-[0-9a-f]{24}$/);
-  // Its name, tools, targets, when it expires, and when it was last used.
+  // Its name, tools, targets, when it expires, and what it has open now.
   const cells = await row.locator('th, td').allTextContents();
   expect(cells.slice(0, 3)).toEqual([name, 'shell_run, fs_read', 'dev-ssh']);
   expect(cells[3]).not.toBe('');
@@ -184,7 +184,7 @@ test("consent can narrow an app's targets", async ({ browser }) => {
   });
   await allow.click();
   await expect(page.getByTestId('app-consent-targets')).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.getByTestId('app-consent-targets')).toContainText('Check at least one target');
+  await expect(page.getByTestId('app-consent-targets')).toContainText('Tick at least one target');
   expect(called).toBe(false);
   await box(page, 'dev-ssh').check();
   await expect(allow).toBeEnabled();
@@ -202,9 +202,10 @@ test("consent can narrow an app's targets", async ({ browser }) => {
   const row = page.getByTestId('app-mine-apps-table').locator('tr').filter({ has: page.locator('[data-testid^="app-mine-app-g-"]', { hasText: app.name }) });
   await expect(row).toHaveCount(1);
   const cells = await row.locator('th, td').allTextContents();
-  expect(cells.slice(0, 2)).toEqual([app.name, app.clientId]);
-  expect(cells[2]).not.toBe('');
-  expect(cells[4]).toBe('dev-ssh');
+  // Its name with its ID under it, then its targets.
+  await expect(row.locator('th [data-testid^="app-mine-app-g-"]')).toHaveText(app.name);
+  await expect(row.locator('th code')).toHaveText(app.clientId);
+  expect(cells[1]).toBe('dev-ssh');
 
   // The same authorization again starts with dev-ssh checked and lab-ssh unchecked.
   await page.goto(authorizeUrl(app, 'narrow'));

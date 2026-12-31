@@ -398,7 +398,7 @@ async function confirm(alice: Page, aliceTeams: TeamsUser, e: RunEvent, submit: 
   // screen it was held on and the window it was in.
   expect(e.text).toMatch(REAL ? /^(keyboard|pointer): / : submit === 'keys' ? /^keyboard: .*ctrl\+Return/ : /^pointer: .*click /);
   await alice.goto(`${base}/app/confirmations/${e.detail['approval'] as string}`);
-  await expect(alice.getByTestId('app-confirm-state')).toHaveText('It waits for you.', { timeout: 15_000 });
+  await expect(alice.getByTestId('app-confirm-state')).toHaveText('Waiting for you', { timeout: 15_000 });
   const title = alice.getByTestId('app-confirm-window-title');
   const named = /^Submit (CHG\d{4}) for approval · Change desk/;
   await expect(title).toHaveText(named);

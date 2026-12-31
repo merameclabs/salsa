@@ -37,7 +37,7 @@ const SIZES = [
  * until then a table measured at 768 still has the whole navigation beside it. */
 async function resize(page: Page, size: { readonly width: number; readonly height: number }): Promise<void> {
   await page.setViewportSize(size);
-  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-layout', size.width >= 1024 ? 'wide' : 'narrow');
+  await expect(page.getByTestId('app-shell')).toHaveAttribute('data-layout', size.width >= 1024 ? 'wide' : size.width >= 640 ? 'narrow' : 'phone');
   await page.evaluate(laidOut);
 }
 
@@ -160,19 +160,12 @@ test("Connections fit ordinary and the longest values, its whole list too, at a 
     }
     for (const kind of await page.locator('.admin-kind').all()) await oneLine(kind);
     expect(await brokenWords(page, 'app-admin-table'), `Connections at ${size.width}`).toEqual([]);
-    // Duplicate is a button where there is room (at 1280 there is, at 768 there isn't; between, the
-    // table folds it away where its rows would scroll), and always in the row's menu.
-    const duplicate = page.getByTestId(`app-admin-duplicate-${name}`);
-    if (size.width === 1280) await expect(duplicate).toBeVisible();
-    if (size.width === 768) await expect(duplicate).toBeHidden();
-    if (await duplicate.isVisible()) {
-      await oneLine(duplicate);
-    } else {
-      await page.getByTestId(`app-admin-actions-${name}`).click();
-      await expect(page.getByTestId(`app-admin-copy-${name}`)).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId(`app-admin-copy-${name}`)).toBeHidden();
-    }
+    // A row's actions are in one place at every width: its menu, with Duplicate in it.
+    await expect(page.getByTestId(`app-admin-duplicate-${name}`)).toHaveCount(0);
+    await page.getByTestId(`app-admin-actions-${name}`).click();
+    await expect(page.getByTestId(`app-admin-copy-${name}`)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId(`app-admin-copy-${name}`)).toBeHidden();
   }
 
   // The whole list: these rows beside the server's own and what other tests have there meanwhile.
@@ -220,6 +213,17 @@ test("Connections with ordinary rows fit at every width from 768 to 1280, and a 
       await fits(page, 'app-admin-table-region');
       await menusInside(page);
     });
+  }
+
+  // On a phone each row is a block: nothing is cut off at the view's edge, neither a row's last
+  // pill nor its ⋯, and the list is a table still.
+  await resize(page, { width: 390, height: 844 });
+  await fits(page, 'app-admin-table-region');
+  await menusInside(page);
+  await expect(page.getByRole('table')).toHaveCount(1);
+  for (const target of rows) {
+    const pill = await page.getByTestId(`app-admin-trust-${target.name}`).boundingBox();
+    expect(pill !== null && pill.x >= 0 && pill.x + pill.width <= 390, `${target.name}'s pill is whole at 390`).toBe(true);
   }
 
   // A table of one row: its menu's items show whole below it, at 1280, at a tablet's width and at 768.

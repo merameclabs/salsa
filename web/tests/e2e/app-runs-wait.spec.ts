@@ -1,7 +1,7 @@
 // A long task, on the --dev server with a Claude transcript replayed by
 // checks/app/vendor.py: the agent waits for a change (its wait_for), and the run sleeps. The panel
 // says what it waits for and until when, shows it as a step, and offers Wake beside Stop; it holds
-// no session, so there is nothing to watch; the Inbox lists it under Waiting for a change, and the
+// no session, so there is nothing to watch; the Inbox lists it under Sleeping, and the
 // Runs view among those at work. Wake makes it look now (the model hears the person woke it, and
 // waits again), a message wakes it with the person's words, and Stop ends it while it sleeps. The
 // keyboard: Wake puts the focus on the steps as it goes. With two runs on one target, the Inbox's
@@ -20,7 +20,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 import { type Theme, appUrl, axeViolations, openFromHome, panel, themed, withTheme, chooseTarget } from './app-helpers.ts';
 import { type Desktop, desktopFor, env, rdpDesktopFor, x11 } from './desktop-helpers.ts';
-import { type Step, type Vendor, chooseProvider, providerName, removeProvider, setUpProvider, startVendor, vendorRequests } from './app-runs-helpers.ts';
+import { type Step, type Vendor, chooseProvider, providerName, removeProvider, setUpProvider, startVendor, vendorRequests, formProvider } from './app-runs-helpers.ts';
 
 const WHAT = 'the build window';
 
@@ -85,23 +85,23 @@ test('a run that waits for a change: the panel and the Inbox say what for; Wake 
   // It sleeps: what for, until when, as a step and in the status; Wake beside Stop; nothing to
   // watch, since it holds no session.
   await expect(steps.getByTestId('salsa-agent-step-sleeping')).toHaveText(`It waits for: ${WHAT}`, { timeout: 30_000 });
-  await expect(status).toHaveText(new RegExp(`^It waits for ${WHAT}, until .+\\. Salsa checks for it and wakes the agent when it comes\\.$`));
+  await expect(status).toHaveText(new RegExp(`^Sleeping until ${WHAT}, or .+ at the latest\\. Salsa wakes it then\\.$`));
   const wake = agent.getByTestId('salsa-agent-wake');
   await expect(wake).toHaveText('Wake');
   await expect(agent.getByTestId('salsa-agent-stop')).toBeVisible();
   await expect(agent.getByTestId('salsa-agent-watch')).toHaveCount(0);
   expect(vendorRequests(vendor)).toHaveLength(1);
 
-  // The Inbox lists it under Waiting for a change, with Steps to its panel; the Runs view at work.
+  // The Inbox lists it under Sleeping, with Steps to its panel; the Runs view at work.
   const other = await context.newPage();
   await other.goto(appUrl('inbox'));
   const card = other.getByTestId('app-inbox-sleeping').getByTestId('app-runs-run').filter({ hasText: task });
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await expect(card.getByTestId('app-runs-run-state')).toHaveText(new RegExp(`^It waits for ${WHAT}, until .+\\. Salsa checks for it and wakes the agent when it comes\\.$`));
+  await expect(card.getByTestId('app-runs-run-state')).toHaveText(new RegExp(`^Sleeping until ${WHAT}, or .+ at the latest\\. Salsa wakes it then\\.$`));
   await expect(card.getByTestId('app-runs-run-open')).toHaveAccessibleName(`Steps of the run “Wait for the build window on…” on ${desk.target}, in its agent panel`);
   await other.goto(appUrl('runs'));
   const row = other.getByTestId('app-runs-running').locator(`[data-target="${desk.target}"]`);
-  await expect(row.getByTestId('app-runs-run-state')).toHaveText(new RegExp(`^It waits for ${WHAT}, until `), { timeout: 15_000 });
+  await expect(row.getByTestId('app-runs-run-state')).toHaveText(new RegExp(`^Sleeping until ${WHAT}, or `), { timeout: 15_000 });
   await other.close();
 
   // Wake: it looks now, and the model hears the person woke it; the focus goes to the steps.
@@ -182,7 +182,7 @@ test('a read of the run that fails (the server restarting) says so, and says so 
   const agent = await startTask(page, desk.target, name, 'Wait for the build window');
   const steps = agent.getByTestId('salsa-agent-steps');
   const status = agent.getByTestId('salsa-agent-status');
-  const asleep = new RegExp(`^It waits for ${WHAT}, until .+\\. Salsa checks for it and wakes the agent when it comes\\.$`);
+  const asleep = new RegExp(`^Sleeping until ${WHAT}, or .+ at the latest\\. Salsa wakes it then\\.$`);
   await expect(status).toHaveText(asleep, { timeout: 30_000 });
   // The server can't be reached: the panel's next read of the run fails (the one going ends with
   // the wake's step), and is tried again.
@@ -225,7 +225,7 @@ test("two runs on one target: a sleeping run's Steps and an asking run's Reply e
   await expect(first.getByTestId('salsa-agent-message')).toBeVisible({ timeout: 30_000 });
   await page.goto(appUrl('runs'));
   await chooseTarget(page, 'app-runs-new-target', desk.target);
-  await page.getByTestId('app-runs-new-provider').selectOption(sleeper.name);
+  await formProvider(page, sleeper.name);
   await page.getByTestId('app-runs-new-task').fill(sleeping);
   await page.getByTestId('app-runs-new-start').click();
   await expect(page.getByTestId('app-runs-new-status')).toHaveText(`Started a run on ${desk.target}.`);
@@ -266,7 +266,7 @@ test("two runs on one target: a sleeping run's Steps and an asking run's Reply e
   // The Runs view's Steps of the sleeping run, and its Stop there.
   await other.getByTestId('app-nav-runs').click();
   const asleep = other.getByTestId('app-runs-run').filter({ hasText: sleeping });
-  await expect(asleep.getByTestId('app-runs-run-state')).toHaveText(new RegExp(`^It waits for ${WHAT}, until `), { timeout: 30_000 });
+  await expect(asleep.getByTestId('app-runs-run-state')).toHaveText(new RegExp(`^Sleeping until ${WHAT}, or `), { timeout: 30_000 });
   await asleep.getByTestId('app-runs-run-open').click();
   await expect(agent.getByTestId('salsa-agent-run-task')).toHaveAttribute('title', `On ${sleeper.name} (claude-opus-5-5): ${sleeping}`, { timeout: 30_000 });
   await agent.getByTestId('salsa-agent-stop').click();

@@ -102,10 +102,10 @@ test("Take over opens Salsa's page, and the live view is hidden until the hand-b
   await expect(view.getByTestId('live-status')).toHaveText('Paused: no one is in control.');
   // The person takes over there: the view is held.
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
   await expect.poll(async () => (await liveStats(view)).held).toBe(true);
   await expect(view.getByTestId('live-status')).toHaveText(
-    "A person is in control. The agent's view is hidden until they hand back.",
+    "A person is in control. The agent’s view is hidden until they hand back.",
   );
   const before = (await liveStats(view)).pictures;
   // The person types for 2 s: the view draws nothing new.
@@ -160,7 +160,7 @@ test('request_human shows the request in the host and in Salsa\'s page, and the 
   await expect(w.getByTestId('app-lease-request-reason')).toHaveText(reason);
   await expect(w.getByTestId('app-lease-request-what')).toHaveText('The agent asks you to sign in.');
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.');
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.');
   // Taken, it no longer waits for anyone: the count goes.
   await expect(main.getByTestId('app-nav-inbox-badge')).toHaveText('', { timeout: 10_000 });
   await expect(main.getByTestId('app-nav-inbox')).toHaveAccessibleName('Inbox');

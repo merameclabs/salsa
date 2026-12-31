@@ -67,12 +67,12 @@ test('a call held for an approver waits for another person, who confirms it in t
     // alice: hers waits for an approver, with no buttons, and her banner doesn't count it.
     await openInbox(alice);
     const hers = card(alice, held.id);
-    await expect(hers.getByTestId('app-confirm-approver')).toHaveText('Waits for an approver: another person confirms it.');
+    await expect(hers.getByTestId('app-confirm-approver')).toHaveText('An approver must confirm this, not you.');
     await expect(hers.getByTestId('app-confirm-yes')).toHaveCount(0);
     await expect(hers.getByTestId('app-confirm-no')).toHaveCount(0);
     await expect(alice.getByTestId('app-nav-inbox-badge')).toHaveText('');
     await alice.goto(held.url);
-    await expect(alice.getByTestId('app-confirm-state')).toHaveText('It waits for an approver.');
+    await expect(alice.getByTestId('app-confirm-state')).toHaveText('Waiting for an approver');
     const refused = await pageApi(alice, 'POST', `/me/approvals/${held.id}`, { decision: 'confirm' });
     expect(refused.status, JSON.stringify(refused.body)).toBe(403);
 

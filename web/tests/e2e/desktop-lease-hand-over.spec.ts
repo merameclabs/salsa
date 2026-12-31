@@ -53,7 +53,7 @@ test("whoever takes over an agent's rdp desktop comes to passthrough, and the on
 
     // This page takes over: the native rung, then passthrough at the hand-over's Epoch.
     await page.getByTestId('app-lease-take-over').click();
-    await expect(page.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(page.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await egressShown(page, 'passthrough', 30_000);
     expect(await slots(page)).toEqual(['passthrough/-', 'v/watch']);
     expect((await devStats(page))['video']['epochs']['forced']).toBe(1);
@@ -63,7 +63,7 @@ test("whoever takes over an agent's rdp desktop comes to passthrough, and the on
     // The other takes it from this one, within the forced Epochs' ten minutes: passthrough for
     // them, and this page is a watcher on V again.
     await viewer.getByTestId('app-lease-take-over').click();
-    await expect(viewer.getByTestId('app-lease-state')).toHaveText('You are in control.');
+    await expect(viewer.getByTestId('app-lease-state')).toHaveText('You’re in control.');
     await egressShown(viewer, 'passthrough', 30_000);
     await egressShown(page, 'v');
     await expect(page.getByTestId('app-lease-take-over')).toBeVisible();

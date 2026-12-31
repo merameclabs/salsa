@@ -49,7 +49,7 @@ export function draftErrors(draft: TokenDraft): Partial<Record<'name' | 'tools' 
   return errors;
 }
 
-/** `N sessions · N jobs`. */
+/** `N sessions · N running commands`: a job (a command an agent left running on a target) in a person's words. */
 export function loadText(sessions: number, jobs: number): string {
   return t('mine.load', { sessions: t('mine.sessions', { count: sessions }), jobs: t('mine.jobs', { count: jobs }) });
 }

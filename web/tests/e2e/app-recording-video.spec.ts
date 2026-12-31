@@ -173,8 +173,8 @@ test("a desktop recording's video plays in its Video tab, seeks at once, and eac
   await page.route(video, (route) => route.fulfill(unmade));
   await page.reload();
   await page.getByTestId('app-recording-view-video').click();
-  await expect(page.getByTestId('app-video-state')).toHaveText('Stopped', { timeout: 15_000 });
-  await expect(page.getByTestId('app-video-error')).toHaveText(`The server couldn’t make the video (${reason}). Try again, or use the forensic replay.`);
+  await expect(page.getByTestId('app-video-state')).toHaveText('Can’t play', { timeout: 15_000 });
+  await expect(page.getByTestId('app-video-error')).toHaveText(`The server couldn’t make the video (${reason}). Try again, or use the exact replay.`);
   // Try again, once the server can: a new playback, Ready, and the focus stays on the player.
   const failedPlayback = await page.getByTestId('app-video-element').getAttribute('data-playback');
   await page.unroute(video);

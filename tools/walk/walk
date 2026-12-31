@@ -834,12 +834,13 @@ class Walk:
             return
         self.click(tid("app-providers-add"))
         dialog = tid("app-providers-edit-dialog")
+        self.click(tid("app-providers-edit-more-summary"), dialog)
         self.fill(tid("app-providers-edit-name"), PROVIDER, dialog)
         self.fill(tid("app-providers-edit-url"), self.a.provider_url, dialog)
         self.fill(tid("app-providers-edit-roles"), self.a.role, dialog)
         self.fill(tid("app-providers-edit-key"), Path(self.a.provider_key_file).read_text().strip(), dialog, secret=True)
         self.click(tid("app-providers-save"), dialog)
-        self.text_is(tid("app-providers-status"), f"Set up {PROVIDER}.")
+        self.text_is(tid("app-providers-status"), f"{PROVIDER} is set up.")
 
     def agent(self) -> str:
         if not self.a.provider_url:
@@ -875,7 +876,7 @@ class Walk:
         self.text_is(tid("salsa-agent-status"), "Paused.", agent)
         self.click(tid("salsa-agent-take-over"), agent)
         w = tid(f"app-panel-join.{handle}")
-        self.text_is(tid("app-lease-state"), "You are in control.", w, timeout=30)
+        self.text_is(tid("app-lease-state"), "You’re in control.", w, timeout=30)
         which = f"app-panel-join.{handle}"
         self.wait("the desktop's first picture", lambda: self.d.js(
             f"return document.querySelector(arguments[0] + ' {tid('app-session-desktop')}').size !== null", w), 30)

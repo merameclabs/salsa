@@ -105,12 +105,18 @@ test('a task typed, a held act confirmed and a run stopped in the agent panel wi
   expect(vendorRequests(vendor).every((r) => r.key_ok)).toBe(true);
 
   // From the session again: the chord, Tab to the Session menu, the bar's last action, and one
-  // more Tab goes into the open panel (New task, its first control), before the session.
+  // more Tab goes into the open panel, before the session: to Read aloud where the browser has a
+  // voice, then to New task, which ends the head's row.
   await p.getByTestId('app-session-desktop').focus();
   await keys.press('Control+Alt+Shift+Enter');
   await expect(p.getByTestId('app-session-fullscreen')).toBeFocused();
   await tabTo(page, 'app-session-menu');
   await keys.press('Tab');
+  const aloud = agent.getByTestId('app-agent-aloud');
+  if ((await aloud.count()) > 0) {
+    await expect(aloud).toBeFocused();
+    await keys.press('Tab');
+  }
   await expect(agent.getByTestId('salsa-agent-again')).toBeFocused();
   await ringed(page);
   await keys.press('Enter');

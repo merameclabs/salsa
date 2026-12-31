@@ -137,7 +137,7 @@ export function ConsentView({ id }: { readonly id: string }) {
   const { client } = answer;
   return (
     <div class="consent" data-testid="app-consent-request">
-      <p data-testid="app-consent-wants">{t('consent.wants', { app: client.name, user: answer.user.email ?? t('consent.you') })}</p>
+      <p class="consent-wants" data-testid="app-consent-wants">{t('consent.wants', { app: client.name, user: answer.user.email ?? t('consent.you') })}</p>
       <dl class="user-details" aria-label={t('consent.details')}>
         <dt>{t('consent.client-id')}</dt>
         <dd>

@@ -5,7 +5,7 @@ process.env.TZ = 'Asia/Kolkata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { NO_FILTER, backwards, elsewhereNode, filterOf, filterQuery, firstView, isDay, length, listQuery, removedNode, today } from './recordings.ts';
+import { backwards, elsewhereNode, filterOf, filterQuery, firstView, isDay, length, listQuery, NO_FILTER, removedNode, runOf, taskLine, today } from './recordings.ts';
 
 test("a recordings filter becomes the list's query, its days local midnights", () => {
   // Kolkata is UTC+05:30: its midnight is 18:30 UTC the day before.
@@ -87,4 +87,15 @@ test("another node's recording names its node, from the refusal's detail", () =>
   assert.equal(elsewhereNode('recording s-1 is on node web-2a3f, and only that node plays it'), 'web-2a3f');
   assert.equal(elsewhereNode('the target can’t be reached'), null);
   assert.equal(elsewhereNode(''), null);
+});
+
+test("a run's recording names its run by its principal, and its task takes one short line", () => {
+  assert.equal(runOf('ru-20a80c25d2f0bf638ec92828/for:alice'), 'ru-20a80c25d2f0bf638ec92828');
+  assert.equal(runOf('alice'), null);
+  assert.equal(runOf('agent:ci/for:alice'), null);
+  assert.equal(runOf(undefined), null);
+  assert.equal(taskLine('  Restart nginx\nand check its log '), 'Restart nginx');
+  const long = taskLine('a'.repeat(79) + ' and more');
+  assert.equal(long, 'a'.repeat(79) + '…');
+  assert.equal(taskLine('a'.repeat(80)), 'a'.repeat(80));
 });

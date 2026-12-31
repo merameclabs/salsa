@@ -8,7 +8,8 @@
 //
 // Its look is the app's tables': a recording's target beside its kind's icon, its
 // state a pill (live, complete, incomplete, missing in their tones), and, with none listed, an empty state
-// with an icon.
+// with an icon. Its pieces are parts (`caption`, `head`, `row`, `open`, `target`, `who`, `state`): a
+// host that says "Recordings" over it hides the caption, and one on a phone lays a row out itself.
 
 import { bot, film, monitor, squareTerminal } from './icons.ts';
 import type { SalsaPlayerElement } from './index.ts';
@@ -146,7 +147,8 @@ export class SalsaRecordingsElement extends HTMLElement {
   readonly #moreBox: HTMLParagraphElement;
   readonly #body: HTMLDivElement;
   readonly #caption: HTMLTableCaptionElement;
-  #head: HTMLTableSectionElement;
+  /** Made by the first `#draw`. */
+  #head!: HTMLTableSectionElement;
   readonly #tbody: HTMLTableSectionElement;
   /** The recordings' rows, by id. */
   readonly #rows = new Map<string, Shown<RecordingItem, HTMLTableRowElement>>();
@@ -169,8 +171,7 @@ export class SalsaRecordingsElement extends HTMLElement {
     this.#error = h('div', { role: 'alert', className: 'error', ...piece('error') }, this.#errorText, this.#retry);
     this.#emptyText = h('p');
     this.#empty = h('div', { className: 'empty', ...piece('empty') }, draw(film), this.#emptyText);
-    this.#caption = h('caption', { id: 'salsa-recordings-caption' });
-    this.#head = h('thead');
+    this.#caption = h('caption', { id: 'salsa-recordings-caption', part: 'caption' });
     this.#tbody = h('tbody');
     this.#table = h('table', { ...piece('table') });
     // A table wider than the element scrolls sideways in its own region, which the keyboard reaches.
@@ -183,7 +184,8 @@ export class SalsaRecordingsElement extends HTMLElement {
     });
     const style = new CSSStyleSheet();
     style.replaceSync(`
-.open { min-height: 0; padding: 0; border: 0; background: none; color: var(--salsa-color-accent, #b23c0b); text-decoration: underline; font-weight: inherit; }
+a, .open { color: inherit; }
+.open { min-height: 0; padding: 0; border: 0; background: none; text-decoration: underline; font-weight: inherit; }
 svg { width: 1.125rem; height: 1.125rem; }
 /* The table fits its element, a tablet's too: a name (a target's, who's) wraps, at a hyphen first and
    anywhere only when it must; where the table is narrow, its cells stand closer, and a time wraps
@@ -193,10 +195,10 @@ td.name { min-width: 7rem; white-space: normal; overflow-wrap: anywhere; }
 th.when { min-width: 7.5rem; }
 @container (max-width: 48rem) { th, td { padding-inline: var(--salsa-space-2, 0.5rem); } th.when { white-space: normal; } }
 .target { display: flex; align-items: flex-start; gap: var(--salsa-space-2, 0.5rem); }
-.target svg { margin-block: 0.0625rem; color: var(--salsa-color-text-muted, #52525b); }
+.target svg { margin-block: 0.0625rem; color: var(--salsa-color-text-muted, #5d5d68); }
 .empty { display: grid; justify-items: center; gap: var(--salsa-space-2, 0.5rem); margin-bottom: var(--salsa-space-4, 1rem);
-  padding: calc(2 * var(--salsa-space-4, 1rem)) var(--salsa-space-4, 1rem); border: 1px dashed var(--salsa-color-border, #71717a); border-radius: var(--salsa-radius, 0.375rem); text-align: center; }
-.empty svg { width: 2rem; height: 2rem; color: var(--salsa-color-text-muted, #52525b); stroke-width: 1.5; }
+  padding: calc(2 * var(--salsa-space-4, 1rem)) var(--salsa-space-4, 1rem); border: 1px dashed var(--_line); border-radius: var(--salsa-radius, 0.375rem); text-align: center; }
+.empty svg { width: 2rem; height: 2rem; color: var(--salsa-color-text-muted, #5d5d68); }
 .empty p { margin: 0; font-weight: 600; }
 `);
     root.adoptedStyleSheets = [...root.adoptedStyleSheets, style];
@@ -358,7 +360,7 @@ th.when { min-width: 7.5rem; }
     const heads = JSON.stringify(columns);
     if (this.#heads !== heads || this.#drawnWith !== m) {
       this.#caption.textContent = m.caption;
-      this.#head = h('thead', {}, h('tr', {}, ...columns.map((c) => h('th', { scope: 'col' }, c))));
+      this.#head = h('thead', { part: 'head' }, h('tr', {}, ...columns.map((c) => h('th', { scope: 'col' }, c))));
     }
     // New words: each row is drawn again (in place).
     if (this.#drawnWith !== m) for (const row of this.#rows.values()) row.drawn = '';

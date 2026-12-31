@@ -117,7 +117,7 @@ test("a run's agent circles the field it asks the person for, and shows where Sa
 
   // They take over: the circle stays, with the request.
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toHaveText('You are in control.', { timeout: 15_000 });
+  await expect(w.getByTestId('app-lease-state')).toHaveText('You’re in control.', { timeout: 15_000 });
   await expect(w.getByTestId('app-lease-request-reason')).toHaveText(REASON);
   await circled(w, PASSWORD, 'Password');
   expect(vendorRequests(vendor)).toHaveLength(1);
@@ -125,7 +125,7 @@ test("a run's agent circles the field it asks the person for, and shows where Sa
   // They hand back: the agent acts again, and its marks go before it does.
   await w.getByTestId('app-lease-hand-back').click();
   await expect(w.getByTestId('app-lease-state')).toHaveText('The agent is in control.', { timeout: 15_000 });
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   await expect(w.getByTestId('agent-mark')).toHaveCount(0);
 
   // "Where is Save?": a circle on it, and where it is in words; the model's task_done right after
@@ -135,7 +135,7 @@ test("a run's agent circles the field it asks the person for, and shows where Sa
   await agent.getByTestId('salsa-agent-message-send').click();
   await expect(steps.getByTestId('salsa-agent-step-model')).toContainText([`It said: ${WHERE}`], { timeout: 30_000 });
   await expect(steps).toContainText('show you on the screen: circle “Save”');
-  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('It waits for your reply.', { timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Waiting for your reply.', { timeout: 30_000 });
   await circled(w, SAVE, 'Save');
 
   // "Thanks": the draw the edge refuses shows its error, as a failed act does; then the run ends.

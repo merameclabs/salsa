@@ -289,7 +289,7 @@ test("keyboard-interactive prompts show in the app's dialog, and their answers o
   await expect(dialog).toHaveAccessibleName('kbd-otp asks:');
   await expect(dialog).toContainText("Salsa's test server asks for a code and a PIN.");
   await expect(p.getByTestId('app-session-status')).toHaveText('Waiting for your answer');
-  await expect(page.getByTestId('app-tab-kbd-otp')).toHaveAccessibleName('kbd-otp, needs you');
+  await expect(page.getByTestId('app-tab-kbd-otp')).toHaveAccessibleName('kbd-otp, waiting for your answer');
   const input = (i: number) => dialog.getByTestId(`app-prompt-input-${i}`);
   await expect(input(0)).toHaveAccessibleName('Verification code:');
   await expect(input(1)).toHaveAccessibleName('PIN:');

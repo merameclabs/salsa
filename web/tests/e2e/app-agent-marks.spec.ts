@@ -144,7 +144,7 @@ test("an agent's circle and note show on the person's watching tab where they ar
 
   // The person takes over: act is refused as before, and annotate still draws.
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toContainText('You are in control');
+  await expect(w.getByTestId('app-lease-state')).toContainText('You’re in control');
   const act = await devMcp(page, 'act', { handle, actions: [{ type: 'click', x: 1, y: 1 }] });
   expect(act.isError).toBe(true);
   expect(act.sc['code']).toBe('control_revoked');
@@ -262,7 +262,7 @@ test("an agent's marks at the desktop's edges keep their cards inside it, their 
   // X: Take over (the person's keys go to the desktop, and their Enter dismisses nothing), a click
   // beside the picture, and the page opened again.
   await w.getByTestId('app-lease-take-over').click();
-  await expect(w.getByTestId('app-lease-state')).toContainText('You are in control');
+  await expect(w.getByTestId('app-lease-state')).toContainText('You’re in control');
   await expect.poll(() => inDesktop(w)).toBe('desktop-input');
   await page.keyboard.press('Enter');
   await expect(marks).toHaveCount(3);

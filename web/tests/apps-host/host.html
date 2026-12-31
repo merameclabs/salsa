@@ -8,6 +8,18 @@
         font: 14px/1.4 system-ui, sans-serif;
         margin: 1rem;
       }
+      /* The host's theme (?theme=, __host.theme): the page in it, whatever the browser's scheme. */
+      :root[data-theme='light'] {
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        background: #1f1f1f;
+        color: #eee;
+      }
+      :root[data-theme='dark'] .call-json {
+        background: #2a2a2a;
+      }
       #args {
         width: 100%;
         max-width: 60rem;

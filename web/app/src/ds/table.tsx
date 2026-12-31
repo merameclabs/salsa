@@ -1,4 +1,5 @@
-// The table: a native <table> with its <caption>, `<th scope="col">`
+// The table: a native <table> with its <caption> (seen, or with `captionHidden` a screen reader's
+// alone, where the heading over the table says the same), `<th scope="col">`
 // headers, each row's first cell a `<th scope="row">`, and an optional last cell of actions (links
 // and buttons). It scrolls sideways inside its own region (`role="region"`, `tabindex="0"`,
 // labelled by the caption, its test id the table's id and `-region`) when it is wider than the page,
@@ -35,6 +36,12 @@ export interface TableProps {
   readonly testId?: string;
   /** Its cells' text wraps, between words and inside a long one. */
   readonly wraps?: boolean;
+  /** Its caption is for a screen reader alone: for a table under a heading that says the same. */
+  readonly captionHidden?: boolean;
+  /** On a phone (its region under 30rem wide) each row is a block: its name, then each cell on a
+   * line of its own after its column's heading. For a table of settings or details, whose columns
+   * can't share a phone's width. The roles are written out, so it stays a table to a screen reader. */
+  readonly stacks?: boolean;
 }
 
 /** `node` with a chance to break (`<wbr>`) between the pieces of each long word of its text, and
@@ -68,7 +75,8 @@ function fit(region: HTMLElement): void {
   if (region.scrollWidth > region.clientWidth) region.dataset.fold = '';
 }
 
-export function Table({ id, caption, columns, actions, rows, testId = id, wraps = false }: TableProps) {
+export function Table({ id, caption, columns, actions, rows, testId = id, wraps = false, captionHidden = false, stacks = false }: TableProps) {
+  const role = (name: 'table' | 'rowgroup' | 'row' | 'columnheader' | 'rowheader' | 'cell') => (stacks ? name : undefined);
   const captionId = `${id}-caption`;
   const region = useRef<HTMLDivElement>(null);
   const width = useRef<HTMLDivElement>(null);
@@ -94,29 +102,39 @@ export function Table({ id, caption, columns, actions, rows, testId = id, wraps 
     };
   }, [wraps]);
   return (
-    <div class={`ds-table${wraps ? ' wraps' : ''}`} role="region" tabIndex={0} aria-labelledby={captionId} data-testid={`${id}-region`} ref={region}>
+    <div class={`ds-table${wraps ? ' wraps' : ''}${stacks ? ' stacks' : ''}`} role="region" tabIndex={0} aria-labelledby={captionId} data-testid={`${id}-region`} ref={region}>
       {wraps && <div class="ds-table-width" ref={width} />}
-      <table id={id} data-testid={testId}>
-        <caption id={captionId}>{caption}</caption>
-        <thead>
-          <tr>
+      <table id={id} data-testid={testId} role={role('table')}>
+        <caption id={captionId} class={captionHidden ? 'visually-hidden' : undefined}>
+          {caption}
+        </caption>
+        <thead role={role('rowgroup')}>
+          <tr role={role('row')}>
             {columns.map((column) => (
-              <th key={column} scope="col">
+              <th key={column} scope="col" role={role('columnheader')}>
                 {column}
               </th>
             ))}
-            {actions !== undefined && <th scope="col">{actions}</th>}
+            {actions !== undefined && (
+              <th scope="col" role={role('columnheader')}>
+                {actions}
+              </th>
+            )}
           </tr>
         </thead>
-        <tbody>
+        <tbody role={role('rowgroup')}>
           {rows.map((row) => (
-            <tr key={row.key}>
-              <th scope="row">{wraps ? breakable(row.header) : row.header}</th>
+            <tr key={row.key} role={role('row')}>
+              <th scope="row" role={role('rowheader')}>
+                {wraps ? breakable(row.header) : row.header}
+              </th>
               {row.cells.map((cell, k) => (
-                <td key={k}>{wraps ? breakable(cell) : cell}</td>
+                <td key={k} role={role('cell')} data-label={stacks ? columns[k + 1] : undefined}>
+                  {wraps ? breakable(cell) : cell}
+                </td>
               ))}
               {actions !== undefined && (
-                <td>
+                <td role={role('cell')}>
                   <div class="ds-table-actions">{row.actions}</div>
                 </td>
               )}

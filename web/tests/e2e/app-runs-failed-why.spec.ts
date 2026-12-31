@@ -82,7 +82,7 @@ test('a run whose provider refuses it says so on its Runs card and on home, nami
   const id = ((await r.json()) as { id: string }).id;
   await endedAs(page, id, 'failed provider');
 
-  const why = `It failed: its LLM provider ${name} refused it, or couldn’t be reached.`;
+  const why = `It failed: the model provider ${name} refused it or couldn’t be reached.`;
   const said = `the provider answered 400: ${MESSAGE}`;
   for (const [width, height] of [
     [1280, 800],
@@ -113,6 +113,38 @@ test('a run whose provider refuses it says so on its Runs card and on home, nami
     await row.scrollIntoViewIfNeeded();
     await expect(row.getByTestId('app-runs-run-summary')).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `home scrolls sideways at ${width} px`).toBe(true);
+  }
+});
+
+test('two runs that failed on one provider: the line over the Runs lists says so once, naming the provider, with the way to it for an admin @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  page0 = page;
+  const t = sshTargetFor(env('SALSA_E2E_STATE'), [], 'failed-both');
+  targets.push(t);
+  // One provider, which refuses each run's first request.
+  const vendor = await startVendor(['answer', 400, REFUSAL, 'answer', 400, REFUSAL]);
+  vendors.push(vendor);
+  const name = providerName();
+  providers.push(name);
+  await setUpProvider(page, name, vendor);
+  await onlyRunsOn(page, new Set([t.target]), new Set([name]));
+  for (const task of ['Print the kernel version', 'Print the uptime']) {
+    const r = await page.request.post(`${salsaUrl()}/api/v1/runs`, { headers: { 'sec-fetch-site': 'same-origin' }, data: { target: t.target, provider: name, task } });
+    expect(r.status(), await r.text()).toBe(201);
+    await endedAs(page, ((await r.json()) as { id: string }).id, 'failed provider');
+  }
+
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(appUrl('runs'));
+    const line = page.getByTestId('app-runs-unfinished');
+    await expect(line).toHaveText(`2 runs ended unfinished in the last day, the last one: Print the uptime. 2 of them failed because the model provider ${name} refused them or couldn’t be reached. Check the provider`);
+    await expect(line.getByTestId('app-runs-unfinished-cause')).toHaveCount(1);
+    await expect(line.getByTestId('app-runs-unfinished-mend')).toHaveAttribute('href', '/app/admin/providers');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `Runs scrolls sideways at ${width} px`).toBe(true);
   }
 });
 
@@ -203,7 +235,7 @@ test('a run that fails while the person is on the Runs lists says why on the row
   await onlyRunsOn(page, new Set([t.target]), names);
   const dir = mkdtempSync(path.join(tmpdir(), 'salsa-e2e-failed-kept-'));
   scratch.push(dir);
-  const keptWords = (name: string) => `It failed: its LLM provider ${name} refused it, or couldn’t be reached. the provider answered 400: ${MESSAGE}`;
+  const keptWords = (name: string) => `It failed: the model provider ${name} refused it or couldn’t be reached. the provider answered 400: ${MESSAGE}`;
 
   // Under the pointer, at 1280 px and at a phone's 390.
   for (const [width, height] of [
@@ -296,8 +328,8 @@ test('home says how many more runs ended unfinished than the three it lists @app
   await expect(page.getByTestId('app-home-unfinished-more')).toHaveCount(0);
   // A fourth, and a fifth: the newest three, and how many more, on the open page.
   for (const [k, words] of [
-    [4, 'And 1 more in the last day: Runs lists it, under Ended.'],
-    [5, 'And 2 more in the last day: Runs lists them, under Ended.'],
+    [4, '1 more in the last day. See it in Runs, under Ended.'],
+    [5, '2 more in the last day. See them in Runs, under Ended.'],
   ] as const) {
     const { id } = await startFailing(page, t.target, names, `Fail, number ${k}`);
     await failed(id);

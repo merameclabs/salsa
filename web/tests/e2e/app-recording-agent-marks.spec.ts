@@ -165,6 +165,12 @@ test("a recorded agent desktop session plays the agent's circle and note from th
   await expect(page.getByTestId('app-player-state')).toHaveText('Ended', { timeout: 30_000 });
   await expect(marks).toHaveCount(0);
 
+  // The position has a tick where the calls and marks are, each reached at the end.
+  const ticks = page.getByTestId('app-player-tick');
+  expect(await ticks.count()).toBeGreaterThan(0);
+  expect(await ticks.count()).toBeLessThanOrEqual(await page.getByTestId('app-recording-call').count());
+  await expect(page.locator('[data-testid="app-player-tick"]:not([data-reached])')).toHaveCount(0);
+
   // Beside the player, each mark is listed at its time, a seek to it.
   const row = page.getByTestId('app-recording-call').filter({ hasText: "the agent's circle: Sign in" });
   await expect(row).toHaveCount(1);

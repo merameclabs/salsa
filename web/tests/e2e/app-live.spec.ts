@@ -12,7 +12,7 @@
 // - The audit log is found by what, who and when, and exported as JSON Lines; an auditor reads it.
 //   Its Detail names a session's owner as its Who names the actor. Its filters stand in one row at
 //   one height, Find beside them, with their hints and To's error under the row;
-//   Recordings' line up with a hint or an error under a field, Find under them.
+//   Recordings' line up with an error under a field or none, Find beside them.
 // - Someone who is neither sees the forbidden state, and the banner has neither.
 
 import { readFileSync } from 'node:fs';
@@ -57,6 +57,9 @@ test('an admin sees, watches and ends live sessions as they start and end, and a
   await expect(own).toBeVisible({ timeout: 10_000 });
   await expect(own.getByTestId('app-live-who')).toHaveText('alice@example.test');
   await expect(own).toContainText('dev-ssh');
+  // She is in control of her own session. The card names her by her email and the session by her
+  // name: they differ, so the line stays (it goes only where it would repeat the card's name).
+  await expect(own.getByTestId('app-live-state')).toHaveText('Connected');
   await expect(own.getByTestId('app-live-control')).toHaveText(/^In control: \S/);
   await expect(own.getByTestId('app-live-watching')).toHaveCount(0);
   // Invisible monitoring is off on this server (no `[admin] unlisted_watch`): frank is offered no
@@ -95,6 +98,10 @@ test('an admin sees, watches and ends live sessions as they start and end, and a
     }
     await expect(frank.getByTestId('app-session-target')).toHaveText(watched);
     await expect(frank.getByTestId(`app-tab-join.${first}`).locator('.ds-tab-label')).toHaveText(watched);
+    // He only watches, his bar says, with the way back to the list he came from.
+    await expect(frank.getByTestId('app-session-view-only')).toHaveText('View only');
+    await expect(frank.getByTestId('app-session-view-only')).toHaveAttribute('title', /^View only: alice.* is in control\.$/);
+    await expect(frank.getByTestId('app-session-live')).toHaveAttribute('href', new URL(appUrl('live', loginUrl())).pathname);
     await expectTitle(frank, `${watched} · Salsa`);
   }
   await frank.getByTestId('app-nav-live').click();
@@ -204,7 +211,7 @@ test('an admin searches the audit log by who, what and when and exports it, and 
   await expect(alice.getByTestId('app-nav-live')).toHaveCount(0);
   for (const path of ['audit', 'live']) {
     await alice.goto(appUrl(path, loginUrl()));
-    await expect(alice.getByTestId('app-forbidden')).toHaveText(/an admin’s or an auditor’s/);
+    await expect(alice.getByTestId('app-forbidden')).toHaveText(/Only an admin or an auditor can see live sessions/);
   }
 
   const frank = await appSignedIn(browser, 'frank@example.test', 'audit');
@@ -270,7 +277,7 @@ async function filterBoxes(page: Page, form: string, find: string) {
       labels: [...el.querySelectorAll('.ds-field > label')].map(box),
       inputs: [...el.querySelectorAll('.ds-field > input, .ds-field > select')].map(box),
       notes: el.querySelectorAll('.ds-field > .ds-description, .ds-field > .ds-error').length,
-      lines: [...el.querySelectorAll(':scope > p')].map(box),
+      lines: [...el.querySelectorAll(':scope > p, :scope > details > p')].map(box),
       find: box(el.querySelector(`[data-testid="${findId}"]`)!),
     };
   }, find);
@@ -285,11 +292,13 @@ function expectFieldsInARow(boxes: Awaited<ReturnType<typeof filterBoxes>>, fiel
   expect(boxes.inputs[0]!.top).toBeGreaterThanOrEqual(boxes.labels[0]!.bottom);
 }
 
-/** Recordings': one row of fields, and Find in a row of its own under every field's input. */
+/** Recordings': one row of fields, and Find in the row beside the inputs, at their height (its
+ * middle at theirs, within 2 px), whether or not a field has an error under it. */
 function expectLinedUp(boxes: Awaited<ReturnType<typeof filterBoxes>>, fields: number): void {
   expectFieldsInARow(boxes, fields);
-  // (An input with an error has a thicker border, so the bottoms may differ by it.)
-  expect(boxes.find.top, JSON.stringify(boxes)).toBeGreaterThanOrEqual(Math.max(...boxes.inputs.map((b) => b.bottom)));
+  const middle = (b: { top: number; bottom: number }) => (b.top + b.bottom) / 2;
+  expect(Math.abs(middle(boxes.find) - middle(boxes.inputs[0]!)), JSON.stringify(boxes)).toBeLessThanOrEqual(2);
+  expect(boxes.find.top, JSON.stringify(boxes)).toBeGreaterThanOrEqual(boxes.labels[0]!.bottom);
 }
 
 /** The audit log's: one row of fields at one height, nothing under a field, Find in the row beside
@@ -305,8 +314,8 @@ function expectOneRow(boxes: Awaited<ReturnType<typeof filterBoxes>>, fields: nu
 }
 
 test("the audit log's filters stand in one row at one height, and Recordings' line up, with a hint or an error or none @app", async ({ browser }) => {
-  // Wide enough for each form's fields in one row, and for Find beside them if it didn't have the
-  // row under them; then the audit log's at 1280, the width a laptop gives it.
+  // Wide enough for each form's fields in one row with Find beside them; then at 1280, the width a
+  // laptop gives them.
   const frank = await appSignedIn(browser, 'frank@example.test', 'audit', { viewport: { width: 1920, height: 1000 } });
   await expect(frank.getByTestId('app-audit-find')).toBeVisible();
   for (const width of [1920, 1280]) {
@@ -325,17 +334,38 @@ test("the audit log's filters stand in one row at one height, and Recordings' li
     await expect(frank.getByTestId('app-audit-to')).toHaveAccessibleDescription('To can’t be before From.');
     expectOneRow(await filterBoxes(frank, 'app-audit-filters', 'app-audit-find'), 5, 2);
   }
-  // Recordings' filters: none has a hint, until To's error.
-  await frank.setViewportSize({ width: 1920, height: 1000 });
-  await frank.goto(appUrl('recordings', loginUrl()));
-  await expect(frank.getByTestId('app-recordings-find')).toBeVisible();
-  let boxes = await filterBoxes(frank, 'app-recordings-filters', 'app-recordings-find');
-  expect(boxes.notes).toBe(0);
-  expectLinedUp(boxes, 5);
-  await frank.goto(appUrl('recordings?from=2026-01-02&to=2026-01-01', loginUrl()));
-  await expect(frank.getByTestId('app-recordings-to-error')).toBeVisible();
-  boxes = await filterBoxes(frank, 'app-recordings-filters', 'app-recordings-find');
-  expect(boxes.notes).toBe(1);
-  expectLinedUp(boxes, 5);
+  // Recordings' filters: who or target, the kind and Find in one row, at 1920 and at a laptop's
+  // 1280; the rest are under More filters, a row of their own once open. None has a hint, until
+  // To's error, which opens them and moves nothing in its row.
+  for (const width of [1920, 1280]) {
+    await frank.setViewportSize({ width, height: 1000 });
+    await frank.goto(appUrl('recordings', loginUrl()));
+    await expect(frank.getByTestId('app-recordings-find')).toBeVisible();
+    let boxes = await filterBoxes(frank, 'app-recordings-filters-main', 'app-recordings-find');
+    expect(boxes.notes).toBe(0);
+    expectLinedUp(boxes, 2);
+    await expect(frank.getByTestId('app-recordings-filters-more')).toBeHidden();
+    await frank.goto(appUrl('recordings?from=2026-01-02&to=2026-01-01', loginUrl()));
+    await expect(frank.getByTestId('app-recordings-to-error')).toBeVisible();
+    boxes = await filterBoxes(frank, 'app-recordings-filters-main', 'app-recordings-find');
+    expect(boxes.notes).toBe(0);
+    expectLinedUp(boxes, 2);
+    const more = await frank.getByTestId('app-recordings-filters-more').evaluate((el) => {
+      const box = (e: Element) => {
+        const r = e.getBoundingClientRect();
+        return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+      };
+      return {
+        labels: [...el.querySelectorAll('.ds-field > label')].map(box),
+        inputs: [...el.querySelectorAll('.ds-field > input')].map(box),
+        notes: el.querySelectorAll('.ds-field > .ds-error').length,
+      };
+    });
+    expect(more.notes).toBe(1);
+    expect(more.labels).toHaveLength(3);
+    expect(new Set(more.labels.map((b) => b.top)).size, JSON.stringify(more)).toBe(1);
+    expect(new Set(more.inputs.map((b) => b.top)).size, JSON.stringify(more)).toBe(1);
+    expect(more.labels[0]!.top, JSON.stringify(more)).toBeGreaterThanOrEqual(boxes.find.bottom);
+  }
   await frank.context().close();
 });

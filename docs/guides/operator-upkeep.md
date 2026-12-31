@@ -8,7 +8,8 @@ agents need. [Running Salsa](operator.md) installs, backs up and updates it.
 ## What needs you: the Operations page
 
 **Operations**, under Administration (`/app/admin/operations`; for an admin or a sysadmin),
-says first what needs you, a line each, or that nothing does, and then:
+says first what needs you, a line each, or **All good** when nothing does, and then each part
+with its health beside its heading (**Healthy**, or what is wrong in a word):
 
 | It shows | What to do when it says so |
 |---|---|

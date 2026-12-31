@@ -56,8 +56,8 @@ test('a consent request shows the app and returns a code after sign-in', async (
   await idpSignIn(page, 'alice@example.test');
   await expect(page).toHaveURL(appUrl(back.slice('/app/'.length), loginUrl()));
   await expect(page.getByTestId('app-consent-request')).toBeVisible();
-  await expect(page.locator('main h1')).toHaveText('Authorize an app');
-  await expectTitle(page, 'Authorize an app · Salsa');
+  await expect(page.locator('main h1')).toHaveText('Allow an app');
+  await expectTitle(page, 'Allow an app · Salsa');
   // Only the user's menu and the consent page.
   await expect(page.getByTestId('app-user-menu')).toHaveText('alice@example.test');
   await expect(page.getByTestId('salsa-targets-list')).toHaveCount(0);
@@ -65,11 +65,11 @@ test('a consent request shows the app and returns a code after sign-in', async (
   await expect(page.getByTestId('app-mine-apps')).toHaveCount(0);
   await expect(page.getByTestId('app-consent-wants')).toHaveText(`${app.name} wants to use Salsa as alice@example.test.`);
   await expect(page.getByTestId('app-consent-client-id')).toHaveText(app.clientId);
-  await expect(page.getByTestId('app-consent-kind')).toHaveText('Registered by your administrator');
+  await expect(page.getByTestId('app-consent-kind')).toHaveText('Registered by an admin');
   await expect(page.getByTestId('app-consent-redirect')).toHaveText(`127.0.0.1:${app.port}`);
   await expect(page.getByTestId('app-consent-loopback')).toBeVisible();
   await expect(page.getByTestId('app-consent-loopback')).toHaveText(
-    "This app finishes on this computer (localhost). Salsa can't confirm which app is asking: allow it only if you just started this sign-in.",
+    'This app runs on this computer, so Salsa can’t confirm which app is asking. Allow it only if you just started this yourself.',
   );
   const targets = page.getByTestId('app-consent-target');
   await expect(targets).toHaveCount(1);
@@ -101,7 +101,7 @@ test('denying a consent request returns access_denied', async ({ browser }) => {
   const gone = page.getByTestId('app-consent-gone');
   await expect(gone).toBeVisible();
   await expect(gone).toHaveAttribute('role', 'alert');
-  await expect(gone).toContainText('expired or already decided');
+  await expect(gone).toContainText('expired or was already answered');
   await expect(page.getByTestId('app-consent-allow')).toHaveCount(0);
   // The contract's `authorization_request_get` refuses it: a decided request is 404, as an unknown
   // or expired one (the old page's route named it `authorization_expired`).
@@ -130,12 +130,12 @@ test('connected apps lists a grant and revokes it', async ({ browser }) => {
   const name = row.locator('[data-testid^="app-mine-app-g-"]');
   await expect(name).toHaveAttribute('data-testid', /^app-mine-app-g-[0-9a-f]{24}$/);
   const grant = (await name.getAttribute('data-testid'))!.replace('app-mine-app-', '');
-  // Its name, client id, since when, and last used never.
+  // Its name with its ID under it, its targets (all of the person's), and last used never.
   const cells = await row.locator('th, td').allTextContents();
-  expect(cells[0]).toBe(app.name);
-  expect(cells[1]).toBe(app.clientId);
-  expect(cells[2]).not.toBe('');
-  expect(cells[3]).toBe('Never');
+  await expect(name).toHaveText(app.name);
+  await expect(row.locator('th code')).toHaveText(app.clientId);
+  expect(cells[1]).toBe('All of yours');
+  expect(cells[2]).toBe('Never');
   await page.getByTestId(`app-mine-revoke-${grant}`).click();
   await page.getByTestId('app-mine-revoke-confirm').click();
   await expect(row).toHaveCount(0);

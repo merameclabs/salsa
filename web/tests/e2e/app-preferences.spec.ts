@@ -76,9 +76,11 @@ test('preferences are kept by the server across a new sign-in, and open sessions
   try {
     await expect(page.locator('main h1')).toHaveText('Preferences');
     await expectTitle(page, 'Preferences · Salsa');
+    // Four short groups, each under its heading.
+    await expect(page.getByTestId('app-prefs-form').getByRole('heading', { level: 2 })).toHaveText(['Keyboard', 'Sessions', 'Home', 'Runs']);
     // The defaults, from the schema.
     await expect(page.getByTestId('app-prefs-chord')).toHaveValue('Ctrl+Alt+Shift+Enter');
-    await expect(page.getByTestId('app-prefs-chord')).toHaveAccessibleDescription('Ctrl+Alt with a letter is AltGr on many keyboards: add Shift or Meta.');
+    await expect(page.getByTestId('app-prefs-chord')).toHaveAccessibleDescription('The escape chord: it takes the keyboard back from a session. Ctrl+Alt with a letter is AltGr on many keyboards: add Shift or Meta.');
     await expect(page.getByTestId('app-prefs-layout')).toHaveValue('auto');
     await expect(page.getByTestId('app-prefs-cmd-ctrl-auto')).toBeChecked();
     await expect(page.getByTestId('app-prefs-palette-key-on')).toBeChecked();

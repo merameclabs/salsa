@@ -3,41 +3,53 @@
 //
 // - Saving sends admin_target_put with `If-None-Match: *` (new) or `If-Match` with the tag it
 //   loaded (edit), then goes to the list with its status line.
-// - 400: each field error at its field (fieldFor) and in the summary; 412 `exists`: at the name;
+// - A new target's name is checked against its rule as its field is left and again at Save, in
+//   the form's own words (dialogs.tsx's nameProblem), and with it a pin its kind needs, left
+//   empty; every other rule is the server's.
+// - 400: each field error at its field (fieldFor) and in the summary, until that field is changed; 412 `exists`: at the name;
 //   412 `stale`: an alert with Reload, which loads the current settings and drops the edits; the
 //   focus then goes to the name's field, the form's first, or to the heading if the target is gone,
 //   or to Retry if the load failed (views/focus-reloaded.ts).
 // - On edit, the name is read-only. A config target's form is a disabled fieldset, with a note
 //   and no Save or Delete.
-// - A secret reference has the vault's names bound to the target as suggestions, New secret,
-//   Replace value (for a listed secret), and a note when the secret named isn't bound to the
+// - A secret reference is a choice, never a text field (a person would type the password itself
+//   where its name is shown and stored): "No password", the vault's secrets bound to the target,
+//   and the one the settings name. Set a password makes a new one and chooses it; Change the
+//   password replaces a listed one's value; a note says when the secret named isn't bound to the
 //   target or doesn't exist.
-// - The form is in three sections: what it reaches (the kind, the
-//   address, and how its host is trusted), how Salsa signs in, and its policy (what a session may
-//   do, and the roles that may open it). A member the schema gains goes in the last. A new
+// - The form is in four sections: where it is (the kind, the address, and how its host is
+//   trusted), how Salsa signs in, who may open it (its roles, folder and tags), and More options:
+//   the settings few people change, folded until opened, and open from the start for a stored
+//   connection that has one changed. A member the schema gains goes in the last. A new
 //   target starts with its kind's port and the admin's own roles, so that they can open it.
 // - A secret under 8 bytes is taken only for a stored vnc or rdp target (a Mac account's password
 //   may be short). When the form is one that isn't stored as one yet, the secret dialog saves the
 //   form first (targetFirst), then the secret; a new target then opens as saved, naming the secret
 //   the dialog saved.
+// - Save and test saves, then opens the target's own page with Test connection running, so that
+//   its result shows in place (a client target's has nothing to test until it is enrolled).
+// - A host and its port share a line. A new target's pin has its Fetch before its field.
 // - Its folder is a field of its own after the settings' (not a member of
 //   TargetSettings, nor of its tag): Save checks its path, saves the settings, then puts the target
 //   in the folder when it changed (admin_target_group_set, which makes the folder). A copy starts
 //   in its original's folder.
 // - A stored desktop target's page lists its field templates after the form, with Remove
 //   (templates.tsx).
+// - Delete is a quiet button at the bar's far end: the danger colour is its dialog's, the
+//   confirming step's.
 // - A stored target's Rename, beside Delete, asks its new name in a dialog; renamed,
 //   its page opens by the new name with the status line. A client target's has none: its computer's
 //   client knows it by its name.
 
 import { type AdminTarget, type Secret, TargetSettingsSchema, type TargetSettings } from '@salsa/api';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 import { allPages, api, fieldErrors, isCode, messageOf, notFound } from '../api.ts';
 import { pathOf as folderPath, pathProblem } from '../folders.ts';
 import { Button } from '../ds/button.tsx';
-import { Field, TextArea } from '../ds/field.tsx';
+import { TextArea } from '../ds/field.tsx';
 import { Form, type FormError } from '../ds/form.tsx';
+import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
@@ -45,13 +57,13 @@ import { useFocusReloaded } from '../views/focus-reloaded.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
 import { User } from '../views/user.ts';
 import { ClientEnrol } from './client-enrol.tsx';
-import { consoleFields, setFlash, takeFlash, withPort } from './common.ts';
+import { consoleFields, setFlash, setTestOnOpen, takeFlash, withPort } from './common.ts';
 import { HostFetch } from './host-fetch.tsx';
 import { SshHostSetup } from './ssh-host-setup.tsx';
-import { TargetTest } from './target-test.tsx';
+import { type TestResult, TargetTest } from './target-test.tsx';
 import { FieldTemplates } from './templates.tsx';
-import { ClientLeaveDialog, DeleteDialog, type DeleteResult, RenameDialog, type RenameResult, SecretDialog, type SecretRequest, type TargetFirst, isDesktop } from './dialogs.tsx';
-import { type Json, type Values, build, fieldFor, fieldId, fields, fromDocument, idPath, initial, pathOf, toDocument, withoutPointer } from './schema-form.ts';
+import { ClientLeaveDialog, DeleteDialog, type DeleteResult, RenameDialog, type RenameResult, SecretDialog, type SecretRequest, type TargetFirst, isDesktop, nameProblem } from './dialogs.tsx';
+import { type Json, type Values, build, fieldFor, fieldId, fields, fromDocument, idPath, initial, isPin, pathOf, toDocument, withoutPointer } from './schema-form.ts';
 import { type FormSection, SchemaForm, type SecretFieldProps, label } from './schema-form.tsx';
 
 const tree = build(TargetSettingsSchema as unknown as Record<string, unknown>);
@@ -60,6 +72,7 @@ const DEFAULTS = initial(tree);
 const NAME = '/name';
 const KIND = '/kind';
 const USER = '/user';
+const PASSWORD = '/password_ref';
 /** The pins "Fetch from the host" fills: an ssh target's host key's, an rdp
  * target's certificate's. */
 const SSH_PIN = '/host_trust/sha256';
@@ -67,28 +80,47 @@ const RDP_PIN = '/cert_sha256';
 /** The folder's field's id. */
 const GROUP = 'app-admin-group';
 
-/** The form's sections, by the settings' members (of every kind). */
-function sections(): readonly FormSection[] {
+/** The settings few people change, by the settings' members: folded under More options. */
+const MORE = ['session_hosts', 'sudo_path', 'clipboard', 'audio', 'class', 'osc52', 'osc8_schemes', 'files', 'max_sessions'];
+
+/** The form's sections, by the settings' members (of every kind). `moreOpen`: More options starts
+ * open. */
+function sections(moreOpen: boolean): readonly FormSection[] {
   return [
     {
       id: 'app-admin-section-reach',
       title: t('admin.section.reach'),
       text: t('admin.section.reach.text'),
-      members: ['name', 'kind', 'address', 'host_trust', 'cert_sha256', 'cert_ca', 'session_hosts'],
+      members: ['name', 'kind', 'address', 'host_trust', 'cert_sha256', 'cert_ca'],
     },
     {
       id: 'app-admin-section-sign-in',
       title: t('admin.section.sign-in'),
       text: t('admin.section.sign-in.text'),
-      members: ['user', 'password_ref', 'login', 'sudo_path'],
+      members: ['user', 'password_ref', 'login'],
     },
     {
-      id: 'app-admin-section-policy',
-      title: t('admin.section.policy'),
-      text: t('admin.section.policy.text'),
-      members: ['clipboard', 'audio', 'osc52', 'osc8_schemes', 'files', 'max_sessions', 'roles', 'tags'],
+      id: 'app-admin-section-access',
+      title: t('admin.section.access'),
+      text: t('admin.section.access.text'),
+      members: ['roles', 'tags'],
+    },
+    {
+      id: 'app-admin-section-more',
+      title: t('admin.section.more'),
+      text: t('admin.section.more.text'),
+      members: MORE,
+      more: true,
+      open: moreOpen,
     },
   ];
+}
+
+/** Whether the values have a setting of More options that isn't its kind's default: a stored
+ * connection's More options then starts open, so that what was changed is in sight. */
+function moreChanged(values: Values): boolean {
+  const defaults = initial(tree, { [KIND]: values[KIND] ?? '' });
+  return Object.entries(values).some(([pointer, value]) => MORE.includes(pointer.split('/')[1] ?? '') && value !== (defaults[pointer] ?? ''));
 }
 
 /** What Test connection says a certificate is checked by (`TargetTest`'s `hostTrust`): an ssh
@@ -130,8 +162,14 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
   const [savedFirst, setSavedFirst] = useState(false);
   // What a save left: a target the secret dialog saved first, before its secret.
   const [status, setStatus] = useState(takeFlash);
+  // Whether this save was Save and test's: its target's page then opens testing.
+  const testAfter = useRef(false);
   // The folder's path as typed, and what is wrong with it.
+  // Whether More options starts open: set as the settings load.
+  const [moreOpen, setMoreOpen] = useState(false);
   const [group, setGroup] = useState('');
+  // What this page's last test of the saved connection said of its sign-in, if it said.
+  const [tested, setTested] = useState<TestResult>(null);
   const [groupError, setGroupError] = useState<string | undefined>(undefined);
 
   const editing = mode.kind === 'edit' || savedFirst;
@@ -160,6 +198,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
       setGroup(answer.group ?? '');
       // A copy starts with no name.
       setValues(editing ? shown : { ...shown, [NAME]: '' });
+      setMoreOpen(moreChanged(shown));
       setLoaded({ state: 'ready', target: answer });
     }, failed);
   };
@@ -184,10 +223,21 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
    */
   const put = (vals: Values): Promise<{ readonly saved: AdminTarget } | { readonly refused: readonly string[] }> => {
     const name = vals[NAME] ?? '';
-    if (name === '') {
-      // The path needs a name: the server can't be asked without one.
-      failName(t('admin.name-required'));
-      return Promise.resolve({ refused: [t('admin.form.error', { label: label('name'), detail: t('admin.name-required') })] });
+    // The path needs a name, so the server can't be asked without one; and a new name that breaks
+    // the rule is told so in the form's words, not the server's (a pattern).
+    const unnamed = editing ? (name === '' ? t('admin.name-required') : null) : nameProblem(name);
+    // A pin the kind needs, left empty, is said with the name's problem, not after it: an ssh
+    // target's host key pin (where it is trusted by one), an rdp target's certificate's.
+    const shown = new Set(fields(tree, vals).map((f) => f.pointer));
+    const pin = vals[KIND] === 'ssh' ? SSH_PIN : vals[KIND] === 'rdp' ? RDP_PIN : null;
+    const unpinned = pin !== null && shown.has(pin) && (vals[pin] ?? '').trim() === '' ? pin : null;
+    if (unnamed !== null || unpinned !== null) {
+      const at = new Map<string, string>();
+      if (unnamed !== null) at.set(NAME, unnamed);
+      if (unpinned !== null) at.set(unpinned, t(unpinned === SSH_PIN ? 'admin.pin.empty.ssh' : 'admin.pin.empty'));
+      const list = [...at].map(([pointer, detail]) => ({ field: fieldId(pointer), text: t('admin.form.error', { label: label(pathOf(pointer)), detail }) }));
+      fail(list, at);
+      return Promise.resolve({ refused: list.map((l) => l.text) });
     }
     setBusy(true);
     const document = toDocument(tree, { ...vals, ...consoleFields(vals, DEFAULTS) }) as unknown as TargetSettings;
@@ -208,7 +258,6 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
           setStale(true);
           return { refused: [t('admin.stale')] };
         }
-        const shown = new Set(fields(tree, vals).map((f) => f.pointer));
         const at = new Map<string, string>();
         const list: FormError[] = [];
         for (const error of fieldErrors(e)) {
@@ -218,7 +267,12 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
             list.push({ field: null, text: error.detail });
             continue;
           }
-          const detail = withoutPointer(error.detail, error.name);
+          // A pin left empty: what to do, not the pattern it missed; and no echo of what was typed
+          // (`…, not ""`), which is in the field.
+          const detail =
+            isPin(field) && (vals[field] ?? '').trim() === ''
+              ? t(field === SSH_PIN ? 'admin.pin.empty.ssh' : 'admin.pin.empty')
+              : withoutPointer(error.detail, error.name).replace(/, not "[^"]*"$/, '');
           if (!at.has(field)) at.set(field, detail);
           list.push({ field: fieldId(field), text: t('admin.form.error', { label: label(pathOf(field)), detail }) });
         }
@@ -268,9 +322,25 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
     });
   };
 
-  /** After a save: to the list, with its status line (a new client target opens as saved). */
+  /** After a save: to the list, with its status line (a new client target opens as saved); after
+   * Save and test, to the target's own page, which tests it as saved and shows the result. */
   const finish = (saved: AdminTarget) => {
     setBusy(false);
+    // A client target has nothing to test until its computer is enrolled.
+    if (testAfter.current && saved.client === null) {
+      const name = saved.settings.name;
+      setTestOnOpen(name);
+      if (mode.kind === 'edit') {
+        setStatus(t('admin.saved', { name }));
+        // The page loads again as saved: the focus goes to its first field, by the test's result.
+        reloading();
+        load();
+        return;
+      }
+      setFlash(t('admin.saved', { name }));
+      go(href({ view: 'admin-target', name }), { replace: true });
+      return;
+    }
     // A new client target opens as saved, where its computer is enrolled.
     if (!editing && saved.client !== null) {
       setFlash(t('admin.saved.client', { name: saved.settings.name }));
@@ -285,7 +355,8 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
   // longer its client's: its open sessions end and its client stops, so Save asks first.
   const storedClient = editing && target !== null && target.client !== null && !readOnlyTarget;
   const leavesClient = storedClient && !(values[KIND] === 'vnc' && values['/address/type'] === 'client');
-  const save = () => {
+  const save = (test = false) => {
+    testAfter.current = test;
     if (!leavesClient || target === null) {
       write();
       return;
@@ -378,7 +449,9 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
   /** A secret reference's field: called by SchemaForm, not a component of its own. */
   const secretField = (props: SecretFieldProps) => {
         const path = idPath(props.pointer);
-        const listId = `${props.id}-list`;
+        // A host's sshd signs it in, but through a Salsa client or to a Proxmox
+        // console's terminal (no host trust), which have no sshd.
+        const sshd = values[KIND] === 'ssh' && values['/address/type'] !== 'client' && values['/host_trust/type'] !== 'none';
         const bound = (secrets ?? []).filter((s) => formName !== '' && s.targets.includes(formName));
         const named = (secrets ?? []).find((s) => s.name === props.value);
         const note =
@@ -391,22 +464,20 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
                 : '';
         return (
           <div class="admin-secret">
-            <Field
+            <Select
               id={props.id}
               label={props.label}
               value={props.value}
-              onInput={props.onInput}
+              choices={[
+                { value: '', label: t(props.pointer.endsWith('password_ref') ? 'admin.secret.none' : 'admin.secret.none.other') },
+                ...[...new Set([...bound.map((s) => s.name), ...(props.value === '' ? [] : [props.value])])].sort().map((name) => ({ value: name, label: name })),
+              ]}
+              onChange={props.onInput}
               description={props.description}
               error={props.error}
               required={props.required}
               disabled={props.disabled}
-              list={listId}
             />
-            <datalist id={listId}>
-              {bound.map((s) => (
-                <option key={s.name} value={s.name} />
-              ))}
-            </datalist>
             {!props.disabled && (
               <div class="admin-secret-buttons">
                 <Button
@@ -430,29 +501,38 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
             <p role="status" class="admin-secret-note" data-testid={`admin-secret-note-${path}`}>
               {note}
             </p>
+            {props.pointer === PASSWORD && sshd && (
+              <SshHostSetup
+                name={formName}
+                user={values[USER] ?? ''}
+                // The next step while nothing else can sign in: a new connection with no password,
+                // or a saved one whose host just refused the sign-in. Folded once a test passed.
+                open={editing ? tested === 'refused' : props.value === ''}
+              />
+            )}
           </div>
         );
   };
 
-  /** After a pin's field, its Fetch, for a target reached at a host and port; after an ssh
-   * target's user, how its host's sshd takes Salsa's certificates; after the roles, its folder,
-   * whose roles may open it too. */
+  /** Before a new target's pin's field, its Fetch: the pin is fetched and compared more often than
+   * typed. A stored target's, or a copy's, has its pin, and its Fetch after it. */
+  const fetchFirst = mode.kind === 'new' && mode.from === null && !savedFirst;
+  const fetchBefore = (pointer: string) => (fetchFirst && isPin(pointer) ? fetchAfter(pointer) : null);
+
+  /** After a pin's field, its Fetch, for a target reached at a host and port; after the roles, its
+   * folder, whose roles may open it too. (After an ssh target's password, how its host's sshd
+   * takes Salsa's certificates: `secretField`.) */
   const fetchAfter = (pointer: string) => {
-    // A host's sshd signs it in, but through a Salsa client or to a Proxmox
-    // console's terminal (no host trust), which have no sshd.
-    if (pointer === USER) {
-      const sshd = values[KIND] === 'ssh' && values['/address/type'] !== 'client' && values['/host_trust/type'] !== 'none';
-      return sshd ? <SshHostSetup name={formName} user={values[USER] ?? ''} /> : null;
-    }
     if (pointer === '/roles') {
       return (
-        // Two lines that wrap, not an <input>: a path may be 511 characters with no space.
-        // Enter saves, as in the form's other fields; a path has no line break.
+        // A text area of one line that grows (`#app-admin-group`), not an <input>: a path may be
+        // 511 characters with no space, and wraps. Enter saves, as in the form's other fields; a
+        // path has no line break.
         <TextArea
           id={GROUP}
           label={t('admin.group')}
           description={t('admin.group.text')}
-          rows={2}
+          rows={1}
           value={group}
           onInput={(text) => {
             setGroup(text.replace(/[\r\n]/g, ''));
@@ -524,7 +604,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
         />
       )}
       {editing && target !== null && (
-        <TargetTest name={target.settings.name} hostTrust={hostTrustOf(target.settings)} />
+        <TargetTest name={target.settings.name} kind={target.settings.kind} hostTrust={hostTrustOf(target.settings)} onResult={setTested} />
       )}
       {stale && (
         <div role="alert" class="state-error" data-testid="app-admin-stale">
@@ -545,7 +625,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
         testId="app-admin-form"
         errors={errors.list}
         errorsSeq={errors.seq}
-        onSubmit={save}
+        onSubmit={() => save()}
         submit={t('admin.save')}
         busy={busy}
         noSubmit={readOnlyTarget}
@@ -553,6 +633,11 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
         summaryTestId="app-admin-errors"
         actions={
           <>
+            {!readOnlyTarget && (
+              <Button testId="app-admin-save-test" disabled={busy} onClick={() => save(true)}>
+                {t('admin.save-test')}
+              </Button>
+            )}
             <a href={href({ view: 'admin-targets', q: '' })} class="ds-button secondary" data-testid="app-admin-cancel">
               {t('admin.cancel')}
             </a>
@@ -562,7 +647,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
               </Button>
             )}
             {editing && !readOnlyTarget && (
-              <Button variant="danger" testId="app-admin-delete" label={t('admin.delete.label', { name: target?.settings.name ?? formName })} onClick={() => setDeleting(true)}>
+              <Button variant="quiet" testId="app-admin-delete" label={t('admin.delete.label', { name: target?.settings.name ?? formName })} onClick={() => setDeleting(true)}>
                 {t('admin.delete')}
               </Button>
             )}
@@ -578,8 +663,12 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
             readOnly={editing ? new Set([NAME]) : new Set()}
             disabled={readOnlyTarget}
             secretField={secretField}
-            after={fetchAfter}
-            sections={sections()}
+            before={fetchBefore}
+            after={(pointer) => (fetchFirst && isPin(pointer) ? null : fetchAfter(pointer))}
+            rows={[['/address/host', '/address/port']]}
+            sections={sections(moreOpen)}
+            // A new name typed against its rule says so as its field is left; an empty one at Save.
+            check={(pointer, value) => (pointer === NAME && !editing && value !== '' ? (nameProblem(value) ?? undefined) : undefined)}
             hidden={new Set(Object.keys(consoleFields(values, DEFAULTS) ?? {}))}
           />
         </fieldset>

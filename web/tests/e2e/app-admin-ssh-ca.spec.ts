@@ -12,7 +12,7 @@ import { createInterface } from 'node:readline';
 import { type Page, expect, test } from '@playwright/test';
 
 import { PROMPT, appUrl, axeViolations, screenText, themed } from './app-helpers.ts';
-import { cleanUp, field, fill, openFromHome, save } from './app-admin-helpers.ts';
+import { cleanUp, field, fill, save } from './app-admin-helpers.ts';
 import { env, uniqueName } from './desktop-helpers.ts';
 import { stopped } from './first-run-helpers.ts';
 import { salsaUrl } from './helpers.ts';
@@ -87,6 +87,16 @@ test('a host set up from what the ssh form shows (the user CA, the principal, th
   await page.goto(appUrl('admin/targets/new'));
   await expect(field(page, 'kind-ssh')).toBeChecked();
   const setup = page.getByTestId('admin-ssh-setup');
+  // The next step of a new connection with no password, so open, under the password, which is a
+  // choice and not a field to type one in; its heading folds it, and opens it again.
+  await expect(field(page, 'password_ref')).toHaveJSProperty('tagName', 'SELECT');
+  await expect(field(page, 'password_ref').locator('option')).toHaveText(['No password']);
+  await expect(setup).toContainText('Set up the host for Salsa’s sign-in');
+  await expect(setup).toContainText('Do this once on the host. Until then, sessions can sign in only with a password.');
+  await expect(page.getByTestId('admin-ssh-setup-key')).toBeVisible();
+  await page.getByTestId('admin-ssh-setup-toggle').click();
+  await expect(page.getByTestId('admin-ssh-setup-key')).toBeHidden();
+  await page.getByTestId('admin-ssh-setup-toggle').click();
   // The CA from the first; the principal once the form has a name and a user.
   await expect(page.getByTestId('admin-ssh-setup-key')).toHaveText(/^ssh-ed25519 [A-Za-z0-9+/]+=* salsa-user-ca$/);
   await expect(page.getByTestId('admin-ssh-setup-fingerprint')).toHaveText(/^Its fingerprint: SHA256:[A-Za-z0-9+/]{43}$/);
@@ -114,6 +124,7 @@ test('a host set up from what the ssh form shows (the user CA, the principal, th
   await page.getByTestId('admin-field-kind-vnc').check();
   await expect(setup).toHaveCount(0);
   await page.getByTestId('admin-field-kind-ssh').check();
+  await expect(page.getByTestId('admin-ssh-setup-principal')).toBeVisible();
   await expect(page.getByTestId('admin-ssh-setup-principal')).toHaveText(`${name}/${s.user}`);
 
   await fill(page, 'address.host', '127.0.0.1');
@@ -122,9 +133,12 @@ test('a host set up from what the ssh form shows (the user CA, the principal, th
   await save(page, name);
   // Its host isn't set up yet: its certificate is refused.
   expect(await signIn(page, name)).toBe('failed');
-  // The stored target's form shows the same.
+  // The stored target's form shows the same, open: its host refused the sign-in, and the result
+  // offers no session to open.
+  await expect(page.getByTestId('admin-ssh-setup-principal')).toBeVisible();
   await expect(page.getByTestId('admin-ssh-setup-principal')).toHaveText(principal);
   await expect(page.getByTestId('admin-ssh-setup-key')).toHaveText(key);
+  await expect(page.getByTestId('admin-test-open')).toHaveCount(0);
 
   // The host, set up from exactly what was copied: the test sshd's sshd_config has the two lines
   // the page gives, naming its own files, and the CA's line and the principal go in them.
@@ -134,9 +148,12 @@ test('a host set up from what the ssh form shows (the user CA, the principal, th
   writeFileSync(s.user_ca_keys, `${key}\n`);
   writeFileSync(s.principals, `${principal}\n`);
   expect(await signIn(page, name)).toBe('passed');
+  // Done, so folded; and the result's next step is to open it.
+  await expect(page.getByTestId('admin-ssh-setup-key')).toBeHidden();
+  await expect(page.getByTestId('admin-test-open')).toHaveText(`Open ${name}`);
 
-  // And it opens as a person opens it: its shell's prompt.
-  await openFromHome(page, salsaUrl(), name);
+  // And it opens from there, as a person opens it: its shell's prompt.
+  await page.getByTestId('admin-test-open').click();
   await expect.poll(() => screenText(page)).toContain(PROMPT);
   await page.context().close();
 });

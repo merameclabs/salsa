@@ -46,14 +46,14 @@ export function uiStyle(): CSSStyleSheet {
 a { color: var(--salsa-color-accent, #b23c0b); text-decoration: none; text-underline-offset: 0.15em; }
 a:hover, p a { text-decoration: underline; }
 p { margin: 0 0 var(--salsa-space-4, 1rem); }
-.muted { color: var(--salsa-color-text-muted, #52525b); }
-.small { font-size: var(--salsa-font-size-1, 0.875rem); }
+.muted { color: var(--salsa-color-text-muted, #5d5d68); }
+.small { font-size: var(--salsa-font-size-1, 0.8125rem); }
 button, .button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--salsa-space-2, 0.5rem);
   min-height: 2.25rem; padding: var(--salsa-space-1, 0.25rem) var(--salsa-space-3, 0.75rem);
-  border: 1px solid var(--salsa-color-border, #71717a); border-radius: var(--salsa-radius, 0.375rem);
+  border: 1px solid var(--salsa-color-border, #85858f); border-radius: var(--salsa-radius, 0.375rem);
   background: var(--salsa-color-surface, #ffffff); color: var(--salsa-color-text, #18181b);
-  font: inherit; font-size: var(--salsa-font-size-1, 0.875rem); font-weight: 500; text-decoration: none; cursor: pointer;
+  font: inherit; font-size: var(--salsa-font-size-1, 0.8125rem); font-weight: 500; text-decoration: none; cursor: pointer;
 }
 button:hover, .button:hover { background: var(--_sunken); text-decoration: none; }
 button.primary {
@@ -61,15 +61,15 @@ button.primary {
   color: var(--salsa-color-accent-text, #ffffff);
 }
 button:disabled, button[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
-label { display: grid; gap: var(--salsa-space-1, 0.25rem); max-width: 32rem; font-size: var(--salsa-font-size-1, 0.875rem); font-weight: 600; }
+label { display: grid; gap: var(--salsa-space-1, 0.25rem); max-width: 32rem; font-size: var(--salsa-font-size-1, 0.8125rem); font-weight: 600; }
 input, select, textarea {
   min-height: 2.25rem; padding: var(--salsa-space-1, 0.25rem) var(--salsa-space-3, 0.75rem);
-  border: 1px solid var(--salsa-color-border, #71717a); border-radius: var(--salsa-radius, 0.375rem);
-  background: var(--_sunken); color: var(--salsa-color-text, #18181b); font: inherit; font-weight: normal;
+  border: 1px solid var(--salsa-color-border, #85858f); border-radius: var(--salsa-radius, 0.375rem);
+  background: var(--salsa-color-surface, #ffffff); color: var(--salsa-color-text, #18181b); font: inherit; font-weight: normal;
 }
 textarea { padding-block: var(--salsa-space-2, 0.5rem); resize: vertical; }
 [aria-invalid="true"] { border: 2px solid var(--salsa-color-danger, #b91c1c); }
-.field-error { color: var(--salsa-color-danger, #b91c1c); font-size: var(--salsa-font-size-1, 0.875rem); font-weight: normal; }
+.field-error { color: var(--salsa-color-danger, #b91c1c); font-size: var(--salsa-font-size-1, 0.8125rem); font-weight: normal; }
 .error {
   display: grid; justify-items: start; gap: var(--salsa-space-3, 0.75rem); margin-bottom: var(--salsa-space-4, 1rem);
   padding: var(--salsa-space-3, 0.75rem) var(--salsa-space-4, 1rem); border: 1px solid var(--salsa-color-danger, #b91c1c); border-radius: var(--salsa-radius, 0.375rem);
@@ -79,14 +79,14 @@ textarea { padding-block: var(--salsa-space-2, 0.5rem); resize: vertical; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--salsa-space-2, 0.5rem); }
 .table { max-width: 100%; overflow-x: auto; margin-bottom: var(--salsa-space-4, 1rem); border: 1px solid var(--_line);
   border-radius: var(--salsa-radius, 0.375rem); background: var(--salsa-color-surface, #ffffff); }
-table { width: 100%; border-collapse: collapse; font-size: var(--salsa-font-size-1, 0.875rem); font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: var(--salsa-font-size-1, 0.8125rem); font-variant-numeric: tabular-nums; }
 caption { padding: var(--salsa-space-3, 0.75rem) var(--salsa-space-4, 1rem); font-size: 1rem; font-weight: 600; text-align: start; }
 th, td {
   padding: var(--salsa-space-2, 0.5rem) var(--salsa-space-4, 1rem); border-top: 1px solid var(--_line);
   text-align: start; vertical-align: middle; white-space: nowrap;
 }
-thead th { background: var(--_sunken); color: var(--salsa-color-text-muted, #52525b); font-weight: 600; }
-tbody th { font-weight: 600; }
+thead th { color: var(--salsa-color-text-muted, #5d5d68); }
+th { font-weight: 500; }
 ul.cards, ol.cards { display: grid; gap: var(--salsa-space-3, 0.75rem); margin: 0 0 var(--salsa-space-4, 1rem); padding: 0; list-style: none; }
 .card {
   display: grid; gap: var(--salsa-space-2, 0.5rem); padding: var(--salsa-space-3, 0.75rem) var(--salsa-space-4, 1rem);
@@ -95,13 +95,13 @@ ul.cards, ol.cards { display: grid; gap: var(--salsa-space-3, 0.75rem); margin: 
 }
 .card p { margin: 0; white-space: pre-wrap; }
 .pill { display: inline-flex; align-items: center; gap: var(--salsa-space-2, 0.5rem); padding: 0.125rem var(--salsa-space-2, 0.5rem); border-radius: 999px;
-  background: var(--_sunken); color: var(--salsa-color-text-muted, #52525b); font-size: 0.8125rem; font-weight: 500; line-height: 1.25; }
-.pill::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; }
+  background: var(--_sunken); color: var(--salsa-color-text-muted, #5d5d68); font-size: 12px; font-weight: 500; line-height: 1.25; }
+.pill::before { content: ""; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: currentColor; }
 [data-tone="success"] { background: var(--salsa-color-success-subtle, #dff5e6); color: var(--salsa-color-success, #126b34); }
 [data-tone="warning"] { background: var(--salsa-color-warning-subtle, #fdf0cf); color: var(--salsa-color-warning, #9a5b00); }
 [data-tone="danger"] { background: var(--salsa-color-danger-subtle, #fde8e8); color: var(--salsa-color-danger, #b91c1c); }
 [data-tone="info"] { background: var(--salsa-color-info-subtle, #e2ebfd); color: var(--salsa-color-info, #1d4ed8); }
-pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--salsa-font-family-mono, ui-monospace, monospace); font-size: var(--salsa-font-size-1, 0.875rem); }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--salsa-font-family-mono, ui-monospace, monospace); font-size: var(--salsa-font-size-1, 0.8125rem); }
 svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 `);
   return sheet;

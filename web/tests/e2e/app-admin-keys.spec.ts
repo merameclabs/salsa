@@ -111,6 +111,8 @@ test('an admin makes an enrolment key in Connections, admits one waiting compute
   await page.getByTestId('app-keys-folder').fill('floor-3');
   await page.getByTestId('app-keys-offers').selectOption('both');
   await page.getByTestId('app-keys-admit').selectOption('yes');
+  await expect(page.getByTestId('app-keys-cap')).toBeHidden();
+  await page.getByTestId('app-keys-more-summary').click();
   await page.getByTestId('app-keys-cap').fill('3');
   await page.getByTestId('app-keys-submit').click();
   await expect(page.getByTestId('app-keys-errors')).toContainText('Shell user');
@@ -165,10 +167,10 @@ test('an admin makes an enrolment key in Connections, admits one waiting compute
   expect(await axeViolations(page)).toEqual([]);
   await page.keyboard.press('Escape');
 
-  // Admit: into floor-3, connected; the focus on the row's Duplicate, which took Admit's place.
+  // Admit: into floor-3, connected; the focus on the row's menu, beside where Admit was.
   await page.getByTestId('app-admin-admit-keys-a').click();
   await expect(page.getByTestId('app-admin-status')).toHaveText('Admitted keys-a into floor-3. It opens for that folder’s roles now.');
-  await expect(page.getByTestId('app-admin-duplicate-keys-a')).toBeFocused();
+  await expect(page.getByTestId('app-admin-actions-keys-a')).toBeFocused();
   await expect(page.getByTestId('app-admin-trust-keys-a')).toHaveText('Client connected');
   await expect(page.getByTestId('app-admin-admit-keys-a')).toHaveCount(0);
 
@@ -190,7 +192,7 @@ test('an admin makes an enrolment key in Connections, admits one waiting compute
   await expect(page.getByTestId(`app-keys-enrolled-${id}`)).toHaveText('2 of 3');
   await page.getByTestId(`app-keys-revoke-${id}`).click();
   await expect(page.getByTestId('app-keys-revoke-cancel')).toBeFocused();
-  await expect(page.getByTestId('app-keys-revoke-dialog')).toContainText('The 2 computers it enrolled stay.');
+  await expect(page.getByTestId('app-keys-revoke-dialog')).toContainText('No computer can enrol with it from now on. The 2 computers it enrolled stay connected.');
   await page.getByTestId('app-keys-revoke-confirm').click();
   await expect(page.getByTestId('app-keys-status')).toHaveText(`Revoked ${id}. The 2 computers it enrolled stay.`);
   await expect(page.getByTestId(`app-keys-state-${id}`)).toHaveText('Revoked');

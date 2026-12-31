@@ -7,6 +7,10 @@
 // A style with a `${…}` or a backslash in it is left as it is written: its text is not the CSS. So is
 // one whose minified text has one (lightningcss escapes a control character as `\1 `), which the
 // template literal would read as its own escape.
+//
+// The packages' build then writes each file's styles side by side at its top (`withStylesTogether`):
+// they are far more like one another than like the code around each, and the agent's was out of
+// gzip's reach of the lists'. 0.5 kB more of elements_js_kb.
 
 //
 // A style of an element that only the app's own page shows (the agent's, the lists': ui.ts,
@@ -19,7 +23,7 @@
 
 import { transform } from 'lightningcss';
 import path from 'node:path';
-import type { Plugin } from 'vite';
+import { parseSync, type Plugin } from 'vite';
 
 const STYLE = /\.replaceSync\(`([^`]*)`\)/g;
 
@@ -93,12 +97,38 @@ export function withStylesMinified(code: string, where: string, defined: Readonl
   return { code: out, styles };
 }
 
+/** `code` (a chunk as it is written, minified) with each `.replaceSync(`…`)` style's text in a
+ * variable of the chunk's top, after its imports, one after the other, and the call reading its
+ * variable; and how many there were. The texts are alike (the same properties, the same tokens with
+ * the same fallbacks) and nothing like the code between them: side by side, each is within gzip's
+ * reach of the others, and packed with the tables their text makes, not the code's. A style with a
+ * `${…}` or a backslash stays where it is, as when minified. The variables are `_0`, `_1`…, or
+ * with the first of a few such prefixes that the chunk has before no digit, so they are no names
+ * of its own. */
+export function withStylesTogether(code: string, where: string): { code: string; styles: number } {
+  const prefix = ['_', '$', '_$', '$_', '__'].find((p) => !new RegExp(`${p.replaceAll('$', '\\$')}\\d`).test(code));
+  if (prefix === undefined) throw new Error(`${where} has every name the build would give a style (web/scripts/shadow-css.ts)`);
+  const texts: string[] = [];
+  const out = code.replace(STYLE, (call, written: string) => {
+    if (!literal(written)) return call;
+    texts.push(written);
+    return `.replaceSync(${prefix}${texts.length - 1})`;
+  });
+  if (texts.length === 0) return { code, styles: 0 };
+  const parsed = parseSync(where, out);
+  if (parsed.errors.length > 0) throw new Error(`${where} doesn't parse: ${parsed.errors[0]!.message} (web/scripts/shadow-css.ts)`);
+  // After the last import: the chunk's imports stay its first words.
+  const at = Math.max(0, ...parsed.program.body.filter((node) => node.type === 'ImportDeclaration').map((node) => node.end));
+  const vars = `var ${texts.map((text, i) => `${prefix}${i}=\`${text}\``).join(',')};`;
+  return { code: out.slice(0, at) + vars + out.slice(at), styles: texts.length };
+}
+
 /** The Vite plugin: applies `withStylesMinified` to @salsa/elements' sources; with `page`, to the
  * modules it names (`only`, by file name) without their fallbacks of the properties the page
  * defines. A build that found no
  * style fails: the elements write them some other way now, and they'd be bundled whole again with
  * nothing said. */
-export function shadowStylesMinified(page: { readonly defined: ReadonlySet<string>; readonly only: readonly string[] } | null = null): Plugin {
+export function shadowStylesMinified(page: { readonly defined: ReadonlySet<string>; readonly only: readonly string[] } | null = null, { together = false } = {}): Plugin {
   const dir = `${path.sep}packages${path.sep}elements${path.sep}src${path.sep}`;
   let styles = 0;
   return {
@@ -117,8 +147,21 @@ export function shadowStylesMinified(page: { readonly defined: ReadonlySet<strin
       styles += out.styles;
       return { code: out.code, map: null };
     },
-    generateBundle() {
+    // `together` (the packages' build): each chunk's styles side by side at its top
+    // (`withStylesTogether`), once it is minified: the minifier would write a variable read once
+    // where it is read again.
+    generateBundle(_options, bundle) {
       if (styles === 0) this.error("the build minified no shadow root's style: how do @salsa/elements write them now? (web/scripts/shadow-css.ts)");
+      if (!together) return;
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        if (chunk.map) this.error(`${chunk.fileName} has a source map, which moving its styles would leave wrong (web/scripts/shadow-css.ts)`);
+        try {
+          chunk.code = withStylesTogether(chunk.code, chunk.fileName).code;
+        } catch (e) {
+          this.error((e as Error).message);
+        }
+      }
     },
   };
 }

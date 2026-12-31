@@ -129,20 +129,20 @@ test('six runs: the person sees which need them and what each needs, then confir
   await expect.poll(() => idsIn(page, 'needs'), { timeout: 30_000 }).toEqual([id('held2'), id('held1'), id('asks')]);
   await expect.poll(() => idsIn(page, 'running'), { timeout: 30_000 }).toEqual([id('work2'), id('work1')]);
   await expect.poll(() => idsIn(page, 'ended'), { timeout: 30_000 }).toEqual([id('done')]);
-  await expect(page.getByTestId('app-runs-needs-heading')).toHaveText('Need you (3)');
+  await expect(page.getByTestId('app-runs-needs-heading')).toHaveText('Waiting for you (3)');
   await expect(page.getByTestId('app-nav-runs-badge')).toHaveText('3');
 
   // A held run: its pill, task, target (a terminal) and provider, last step and wait; what is held,
   // in plain words and in detail, with Confirm and Decline in place and its details a link away.
   for (const key of ['held1', 'held2']) {
     const r = row(page, id(key));
-    await expect(r.getByTestId('app-runs-run-pill')).toHaveText('Needs you: confirm');
+    await expect(r.getByTestId('app-runs-run-pill')).toHaveText('Waiting for you: confirm');
     await expect(r.getByTestId('app-runs-run-task')).toHaveText(made.find((m) => m.key === key)?.task ?? '');
     await expect(r.getByTestId('app-runs-run-target')).toHaveText(prod);
     await expect(r.getByTestId('app-runs-run-target')).toHaveAttribute('data-kind', 'terminal');
-    await expect(r.getByTestId('app-runs-run-on')).toContainText(`with ${names.get(key)} (claude-opus-5-5)`);
+    await expect(r.getByTestId('app-runs-run-with')).toHaveText(`${names.get(key)} (claude-opus-5-5)`);
     await expect(r.getByTestId('app-runs-run-step')).toHaveText('Last step: run date');
-    await expect(r.getByTestId('app-runs-run-time')).toHaveText(/^Waiting \d+ (s|min) for you$/);
+    await expect(r.getByTestId('app-runs-run-time')).toHaveText(/^\d+ (s|min)$/);
     await expect(r.getByTestId('app-runs-run-state')).toHaveText('It waits for you to confirm an action.');
     await expect(r.getByTestId('app-runs-run-held-what')).toHaveText(`Run a command on ${prod}`);
     await expect(r.getByTestId('app-runs-run-held-detail')).toHaveText('date');
@@ -155,22 +155,22 @@ test('six runs: the person sees which need them and what each needs, then confir
   }
   // The one asking for a person: what it asks, in its words, and the session to answer it in.
   const asks = row(page, id('asks'));
-  await expect(asks.getByTestId('app-runs-run-pill')).toHaveText('Needs you: sign in');
+  await expect(asks.getByTestId('app-runs-run-pill')).toHaveText('Waiting for you: sign in');
   await expect(asks.getByTestId('app-runs-run-state')).toHaveText('The agent asks you to sign in. In the agent’s words (Salsa hasn’t checked them): Sign in to the bank, please');
-  await expect(asks.getByTestId('app-runs-run-time')).toHaveText(/^Waiting \d+ (s|min) for you$/);
+  await expect(asks.getByTestId('app-runs-run-time')).toHaveText(/^\d+ (s|min)$/);
   await expect(asks.getByTestId('app-runs-run-watch')).toHaveClass(/primary/, { timeout: 15_000 });
   // At work: what each did last, and how long it has run.
   for (const key of ['work1', 'work2']) {
     const r = row(page, id(key));
     await expect(r.getByTestId('app-runs-run-pill')).toHaveText('Working');
     await expect(r.getByTestId('app-runs-run-step')).toHaveText('Last step: run hostname', { timeout: 15_000 });
-    await expect(r.getByTestId('app-runs-run-time')).toHaveText(/^Running \d+ (s|min)$/);
+    await expect(r.getByTestId('app-runs-run-time')).toHaveText(/^Working \d+ (s|min)$/);
     await expect(r.getByTestId('app-runs-run-stop')).toBeVisible();
   }
   const done = row(page, id('done'));
   await expect(done.getByTestId('app-runs-run-pill')).toHaveText('Done');
-  await expect(done.getByTestId('app-runs-run-time')).toHaveText(/^Ran \d+ (s|min)$/);
-  await expect(done.getByTestId('app-runs-run-ended')).toHaveText(/^Ended (now|\d+ (seconds?|minutes?) ago)$/);
+  await expect(done.getByTestId('app-runs-run-time')).toHaveText(/^Ran (under a second|\d+ (s|min))$/);
+  await expect(done.getByTestId('app-runs-run-ended')).toHaveText(/^(just now|\d+ (seconds?|minutes?) ago)$/);
   await expect(done.getByTestId('app-runs-run-stop')).toHaveCount(0);
   // A long task is one line, whole in its title.
   await expect(row(page, id('work1')).getByTestId('app-runs-run-task')).toHaveCSS('white-space', 'nowrap');
@@ -186,8 +186,8 @@ test('six runs: the person sees which need them and what each needs, then confir
   // The Inbox has them in the order they were held, which two runs started together may reach
   // either way: the second run's card is found by its task.
   const first = cards.filter({ has: page.getByTestId('app-confirm-run-task').getByText('Print the date on prod, second', { exact: true }) });
-  await expect(first.getByTestId('app-confirm-plain')).toHaveText(`Run a command on ${prod}`);
-  await expect(first.getByTestId('app-confirm-what')).toContainText(`shell.run · ${prod}`);
+  await expect(first.getByTestId('app-confirm-plain')).toHaveText(`Your agent wants to run a command on ${prod}`);
+  await expect(first.getByTestId('app-confirm-what')).toHaveText('Agent run · shell.run');
   await expect(first.getByTestId('app-confirm-detail')).toHaveText('date');
   await expect(first.getByTestId('app-confirm-run-task')).toHaveText('Print the date on prod, second');
   await expect(first.getByTestId('app-confirm-held')).toHaveText(/^Held since /);
@@ -222,7 +222,7 @@ test('six runs: the person sees which need them and what each needs, then confir
   // Confirm the second's in place: the card goes, the focus goes to the next card's Confirm, and
   // the page is still the Inbox.
   await first.getByTestId('app-confirm-yes').click();
-  await expect(page.getByTestId('app-inbox-status')).toHaveText(`Confirmed: run a command on ${prod}.`);
+  await expect(page.getByTestId('app-inbox-status')).toHaveText(`Confirmed: run a command on ${prod}, for the run “Print the date on prod, second”.`);
   await expect(cards).toHaveCount(1);
   await expect(cards.nth(0).getByTestId('app-confirm-run-task')).toHaveText('Print the date on prod, first');
   await expect(cards.nth(0).getByTestId('app-confirm-yes')).toBeFocused();
@@ -231,7 +231,7 @@ test('six runs: the person sees which need them and what each needs, then confir
   // Its run goes on to its end; the runs view and the navigation agree.
   await page.getByTestId('app-nav-runs').click();
   await expect.poll(() => idsIn(page, 'ended'), { timeout: 30_000 }).toEqual([id('held2'), id('done')]);
-  await expect(page.getByTestId('app-runs-needs-heading')).toHaveText('Need you (2)');
+  await expect(page.getByTestId('app-runs-needs-heading')).toHaveText('Waiting for you (2)');
   await expect(page.getByTestId('app-nav-runs-badge')).toHaveText('2');
   // The first's own page, its Details' link, names its card by its run as the Inbox does, and has
   // its session to see first.
@@ -287,7 +287,7 @@ test('a run that ends, and one that starts, while the person is on the lists mov
   const read = waitingAnswer(page, (w) => w.runs.some((r) => r['task'] === 'The third run'));
   const third = await startRun(page, plain, names[2] ?? '', 'The third run');
   await expect(row(page, newer).getByTestId('app-runs-run-pill')).toHaveText('Stopped', { timeout: 15_000 });
-  await expect(page.getByTestId('app-runs-running-heading')).toHaveText('At work (2)', { timeout: 15_000 });
+  await expect(page.getByTestId('app-runs-running-heading')).toHaveText('Working (2)', { timeout: 15_000 });
   await read;
   expect(await idsIn(page, 'running')).toEqual([newer, older]);
   expect(await idsIn(page, 'ended')).toEqual([]);
@@ -336,12 +336,13 @@ test('a focused run that ends while held moves once the person leaves the lists,
     return id;
   };
 
-  // Shift+Tab out of the lists, from the first row's task: the header's New task has the focus,
-  // and the run is in the ended list.
+  // Shift+Tab out of the lists, from the first row's task: the form over them has the focus (its
+  // last control, Start: More options shows once the person is in the form), and the run is in the ended list.
   const first = await endWhileFocused(names[0] ?? '', 'The first run');
   await page.keyboard.press('Shift+Tab');
   await expect.poll(() => idsIn(page, 'ended'), { timeout: 15_000 }).toEqual([first]);
-  await expect(page.getByTestId('app-runs-new-open')).toBeFocused();
+  await expect(page.getByTestId('app-runs-new-start')).toBeFocused();
+  await expect(page.getByTestId('app-runs-new-more-toggle')).toBeVisible();
 
   // A click on the page's heading: the focus stays there, and the page doesn't scroll.
   const second = await endWhileFocused(names[1] ?? '', 'The second run');
@@ -370,7 +371,7 @@ test('the empty states: no runs yet, nothing that needs the person with the runn
     const name = await providerFor(page, WORKS, ['1:/nonexistent/never']);
     await onlyRunsOn(page, new Set([plain]), new Set([name]));
 
-    // No runs yet: what a run is, and New task, which goes to its form; so does the header's.
+    // No runs yet: what a run is, under the form that starts one; the header's New task goes to it.
     await page.goto(appUrl('runs'));
     const empty = page.getByTestId('app-runs-empty');
     await expect(empty).toContainText('No runs yet');
@@ -378,22 +379,20 @@ test('the empty states: no runs yet, nothing that needs the person with the runn
     await expect(page.getByTestId('app-runs-needs')).toHaveCount(0);
     await expect(page.getByTestId('app-runs-new-target')).toBeVisible();
     await axeOn(page, 'the runs view with no runs', theme, found);
-    await empty.getByTestId('app-runs-empty-new').click();
-    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('#app-runs-new') !== null)).toBe(true);
+    await expect(empty).toContainText('Start one above');
     await page.locator('main h1').focus();
     await page.getByTestId('app-runs-new-open').click();
     await expect.poll(() => page.evaluate(() => document.activeElement?.closest('#app-runs-new') !== null)).toBe(true);
 
     // One at work and none that needs the person: said calmly, with the running count.
     await startRun(page, plain, name, 'Watch the build log');
-    await expect(page.getByTestId('app-runs-needs-empty')).toHaveText('Nothing needs you now. 1 run is at work.', { timeout: 30_000 });
+    await expect(page.getByTestId('app-runs-needs-empty')).toHaveText('Nothing is waiting for you. 1 run is working.', { timeout: 30_000 });
     await axeOn(page, 'the runs view with nothing that needs the person', theme, found);
 
-    // An empty Inbox: where to look for what ran.
+    // An empty Inbox says so in one line, with where to look for what ran.
     await page.getByTestId('app-nav-inbox').click();
     const none = page.getByTestId('app-inbox-confirms-empty');
-    await expect(none).toContainText('Nothing waits for you to confirm.');
-    await expect(none).toContainText('What your agents ran, and how each run ended, is in Runs.');
+    await expect(none).toHaveText('Nothing is waiting for you.Go to RunsGo to Recordings');
     await expect(none.getByTestId('app-inbox-empty-runs')).toHaveAttribute('href', '/app/runs');
     await expect(none.getByTestId('app-inbox-empty-recordings')).toHaveAttribute('href', '/app/recordings');
     await axeOn(page, 'an empty inbox', theme, found);

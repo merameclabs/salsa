@@ -6,7 +6,9 @@
 //   word typed, the names then matched against every word: match.ts), their runs by task (the
 //   person's `run_list`, read once as it opens), the navigation's places, and actions: New task,
 //   Preferences, the other theme, Sign out (not in --dev), and for an admin Add a connection and
-//   Invite a person. With nothing typed, the places and the actions. A sign-in by Guacamole's
+//   Invite a person. With nothing typed, what a person most often opens it for: the targets they
+//   opened last (`recent_target_list`, the five newest; none when Preferences hides Recent), then
+//   the actions, then the places, each kind under its name (Recent, Actions, Pages). A sign-in by Guacamole's
 //   encrypted JSON has no runs, New task or Preferences: its targets, its
 //   places, the theme and Sign out. Each result is a route, or an
 //   act the app already has (the theme, signing out): New task and Invite a person go to Runs and
@@ -15,10 +17,11 @@
 //   result (the field's `aria-activedescendant`), Enter opens it, and the result count is said in a
 //   polite status. Enter while a search is under way opens the first result once it is in. Escape
 //   closes it (the ds dialog), the focus back where it was; a result's act runs once the dialog has
-//   closed and given the focus back, so that what the act focuses keeps it.
+//   closed and given the focus back, so that what the act focuses keeps it. Its foot names those
+//   keys, where a keyboard is likely (not at a phone's width).
 
-import type { Run, Target } from '@salsa/api';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { RecentTarget, Run, Target } from '@salsa/api';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { api, messageOf } from '../api.ts';
 import { NO_AUDIT_FILTER } from '../audit.ts';
@@ -28,6 +31,7 @@ import { type Path, bot, circleUser, logOut, monitor, play, plug, plus, squareTe
 import { want } from '../intent.ts';
 import { type MessageKey, t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
+import { Prefs } from '../preferences.ts';
 import { NO_FILTER } from '../recordings.ts';
 import { href, stepsHref } from '../routes.ts';
 import { resolve, setTheme, storedTheme } from '../theme.ts';
@@ -64,8 +68,9 @@ function to(url: string): void {
   go(url, url === location.pathname + location.search ? { replace: true } : {});
 }
 
-/** The most runs it lists. */
+/** The most runs it lists, and the most recent targets with nothing typed. */
 const RUNS = 5;
+const RECENT = 5;
 
 /** Agents' pages after its first (Service principals, which Agents opens on), for an admin. */
 const AGENT_PAGES = [
@@ -86,6 +91,16 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
   // what is typed now) until the next comes.
   const [found, setFound] = useState<{ readonly term: string; readonly targets: readonly Target[] } | null>(null);
   const [runs, setRuns] = useState<readonly Run[] | null>(person ? null : []);
+  // The targets opened last, shown with nothing typed; a read that fails shows none.
+  const [recent, setRecent] = useState<readonly RecentTarget[]>([]);
+  const showRecent = useContext(Prefs).preferences.recent_targets;
+  useEffect(() => {
+    if (!showRecent) return;
+    api.recentTargetList().then(
+      (list) => setRecent(list.items.slice(0, RECENT)),
+      () => {},
+    );
+  }, []);
   // Each read's own failure, so that a search that answers doesn't hide the runs' failure.
   const [runsError, setRunsError] = useState('');
   const [targetsError, setTargetsError] = useState('');
@@ -133,11 +148,11 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
     const s = score(text, typed);
     if (s !== null) all.push({ id, icon, text, kind, order, score: s, act });
   };
-  if (term !== null) {
-    for (const target of found?.targets ?? []) {
-      const terminal = target.kind === 'ssh';
-      add(`target ${target.name}`, terminal ? squareTerminal : monitor, target.name, t(terminal ? 'palette.kind.terminal' : 'palette.kind.desktop'), 0, () => to(href({ view: 'session', target: target.name })));
-    }
+  // With nothing typed, the actions come before the places, which the navigation has too.
+  const empty = typed.trim() === '';
+  for (const target of term !== null ? (found?.targets ?? []) : empty ? recent : []) {
+    const terminal = target.kind === 'ssh';
+    add(`target ${target.name}`, terminal ? squareTerminal : monitor, target.name, t(terminal ? 'palette.kind.terminal' : 'palette.kind.desktop'), 0, () => to(href({ view: 'session', target: target.name })));
   }
   if (typed.trim() !== '') {
     let listed = 0;
@@ -164,10 +179,10 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
     }
   }
   const page = t('palette.kind.page');
-  for (const place of places) add(`place ${place.id}`, place.icon, place.text, page, 2, () => to(place.href));
+  for (const place of places) add(`place ${place.id}`, place.icon, place.text, page, empty ? 4 : 2, () => to(place.href));
   // Agents' own pages: "providers" finds LLM providers, which a new server needs first.
   if (admin) {
-    for (const [view, label] of AGENT_PAGES) add(`place ${view}`, bot, t(label), page, 2, () => to(href({ view })));
+    for (const [view, label] of AGENT_PAGES) add(`place ${view}`, bot, t(label), page, empty ? 4 : 2, () => to(href({ view })));
   }
   const action = t('palette.kind.action');
   if (person) {
@@ -204,7 +219,7 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
     act();
   }, [open]);
   // The active result in view, as the arrows move it.
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [at, results.length]);
@@ -229,6 +244,39 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
   };
   const status = loading ? t('palette.searching') : results.length === 0 ? t('palette.none', { typed: typed.trim() }) : t('palette.count', { count: results.length });
   const optionId = (i: number) => `app-palette-option-${i}`;
+  // With nothing typed the results stand under their kinds' names: the targets opened last, the
+  // actions, the pages (each a run of the ranked list, whose kinds are together then). A group's
+  // name says its kind, so a row's own kind is for a screen reader alone, but a target's.
+  const from = (order: number) => {
+    const first = results.findIndex((r) => r.order >= order);
+    return first === -1 ? results.length : first;
+  };
+  const groups = empty
+    ? [
+        { id: 'recent', name: t('palette.group.recent'), from: 0, to: from(1) },
+        { id: 'actions', name: t('palette.group.actions'), from: from(1), to: from(4) },
+        { id: 'pages', name: t('palette.group.pages'), from: from(4), to: results.length },
+      ]
+    : null;
+  const option = (result: Result, i: number) => (
+    <div
+      key={result.id}
+      id={optionId(i)}
+      role="option"
+      aria-selected={i === at ? 'true' : 'false'}
+      data-testid="app-palette-option"
+      onMouseMove={() => i !== at && setActive(result.id)}
+      onClick={() => choose(result)}
+    >
+      <Icon icon={result.icon} />
+      <span class="palette-text" title={result.text}>
+        {result.text}
+      </span>{' '}
+      <span class="palette-kind" data-unseen={groups !== null && result.order > 0 ? '' : undefined} title={result.kind}>
+        {result.kind}
+      </span>
+    </div>
+  );
   const error = targetsError !== '' ? targetsError : runsError;
 
   return (
@@ -241,7 +289,7 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
         type="text"
         role="combobox"
         aria-label={t('palette.label')}
-        placeholder={t('palette.label')}
+        placeholder={t('palette.placeholder')}
         aria-expanded={results.length > 0 ? 'true' : 'false'}
         aria-controls="app-palette-list"
         aria-autocomplete="list"
@@ -257,31 +305,40 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
         onKeyDown={onKeyDown}
       />
       {results.length > 0 && (
-        <ul ref={list} id="app-palette-list" class="palette-list" role="listbox" aria-label={t('palette.results')}>
-          {results.map((result, i) => (
-            <li
-              key={result.id}
-              id={optionId(i)}
-              role="option"
-              aria-selected={i === at ? 'true' : 'false'}
-              data-testid="app-palette-option"
-              onMouseMove={() => i !== at && setActive(result.id)}
-              onClick={() => choose(result)}
-            >
-              <Icon icon={result.icon} />
-              <span class="palette-text" title={result.text}>
-                {result.text}
-              </span>{' '}
-              <span class="palette-kind" title={result.kind}>
-                {result.kind}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <div ref={list} id="app-palette-list" class="palette-list" role="listbox" aria-label={t('palette.results')}>
+          {groups === null
+            ? results.map(option)
+            : groups.map(
+                (group) =>
+                  group.to > group.from && (
+                    <div key={group.name} role="group" aria-labelledby={`app-palette-group-${group.id}`} class="palette-group">
+                      <div id={`app-palette-group-${group.id}`} class="palette-group-name" data-testid="app-palette-group">
+                        {group.name}
+                      </div>
+                      {results.slice(group.from, group.to).map((result, k) => option(result, group.from + k))}
+                    </div>
+                  ),
+              )}
+        </div>
       )}
-      <p class="palette-status" role="status" data-testid="app-palette-status">
-        {status}
-      </p>
+      <div class="palette-foot">
+        <p class="palette-status" role="status" data-testid="app-palette-status">
+          {status}
+        </p>
+        {/* The keys, for someone who sees them: the field's role says them to a screen reader. */}
+        <p class="palette-keys" aria-hidden="true" data-testid="app-palette-keys">
+          <span>
+            <kbd>↑</kbd>
+            <kbd>↓</kbd> {t('palette.keys.move')}
+          </span>
+          <span>
+            <kbd>{t('palette.keys.enter')}</kbd> {t('palette.keys.open')}
+          </span>
+          <span>
+            <kbd>{t('palette.keys.escape')}</kbd> {t('palette.keys.close')}
+          </span>
+        </p>
+      </div>
       {error !== '' && (
         <p class="palette-error" data-testid="app-palette-error">
           {error}

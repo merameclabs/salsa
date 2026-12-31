@@ -105,6 +105,21 @@ export function lists(runs: readonly Run[], sessions: readonly AgentSession[]): 
   return { needs, running, ended: done.sort((a, b) => endOf(b.run) - endOf(a.run)) };
 }
 
+/** `rows` with what runs out first at the top: a confirmation by when it expires (`expires`, by
+ * the confirmation's id), the soonest first; then the rest, which wait as long as it takes, in the
+ * order they came in. Home shows only the first few, and what it leaves out must not be the one
+ * that is lost by waiting. */
+export function soonestFirst(rows: readonly Row[], expires: (approval: string) => string | undefined): Row[] {
+  const at = (row: Row): number => {
+    const ms = row.need?.kind === 'confirm' ? Date.parse(expires(row.need.approval) ?? '') : NaN;
+    return Number.isNaN(ms) ? Infinity : ms;
+  };
+  return rows
+    .map((row, k) => ({ row, k, at: at(row) }))
+    .sort((a, b) => (a.at === b.at ? a.k - b.k : a.at < b.at ? -1 : 1))
+    .map((r) => r.row);
+}
+
 /** How many runs need the person: the banner's Runs. */
 export function needingCount(runs: readonly Run[], sessions: readonly AgentSession[]): number {
   return lists(runs, sessions).needs.length;

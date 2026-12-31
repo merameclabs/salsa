@@ -1226,7 +1226,7 @@ U=https://localhost:8444        # what `just dev-login` printed (in slot N, 100 
 $H/browser start; $H/browser open $U/app/runs
 $H/browser click 'data-testid=app-sign-in-oidc'             # Dex's form
 $H/browser fill '#login' bob@example.test; $H/browser fill '#password' password; $H/browser click '#submit-login'
-$H/browser wait-text 'No LLM provider is set up for you yet' --selector 'data-testid=app-runs-new'
+$H/browser wait-text 'No model provider is set up for you yet' --selector 'data-testid=app-runs-new'
 F=$($H/agent-run --no-run --as bob -- say 'I run it.' shell 'printf "X-%s\n" DONE' say 'It printed X-DONE.' done)
 $H/browser reload               # Runs read its providers when it loaded: one set up since isn't offered until now
 $H/browser fill 'data-testid=app-runs-new-target' lab-ssh          # a target picker: typed, then its option
@@ -1349,7 +1349,7 @@ $H/browser wait "$A.querySelector('[data-testid=salsa-agent-task]')" --timeout 1
 $H/browser fill "$D >> data-testid=salsa-agent-task" 'Type salsa in the window'
 $H/browser click "$D >> data-testid=salsa-agent-start"
 $H/browser wait-text Done. --selector "$D >> data-testid=salsa-agent-status" --timeout 60   # or "It failed.": the steps say why
-$H/browser text "$D >> data-testid=salsa-agent-steps"    # click at (300, 200), type “salsa”, press Return … Ended: Done.
+$H/browser text "$D >> data-testid=salsa-agent-steps"    # click at (300, 200), type “salsa”, press Return … Done. Ended
 $H/agent-run --stop "$F" --rm
 ```
 
@@ -1387,7 +1387,8 @@ $H/browser click "$(card "$P") >> data-testid=app-runs-run-answer"  # Details: /
 $H/browser open $U/app/runs
 $H/browser click "$(card "$M") >> [data-testid=app-runs-run-session][data-target=dev-vnc] >> data-testid=app-runs-run-session-recording"
 $H/browser open $U/app/runs
-$H/browser click "$(card "$R") >> data-testid=app-runs-run-stop"    # Stop; data-testid=app-runs-status then says "Stopped the run “TASK” on dev-ssh."
+$H/browser click "$(card "$R") >> data-testid=app-runs-run-stop"    # Stop asks (Stop the run / Cancel: app-runs-run-stop-cancel)
+$H/browser click "$(card "$R") >> data-testid=app-runs-run-stop"    # Stop the run; data-testid=app-runs-status then says "Stopped the run “TASK” on dev-ssh."
 for r in "$R" "$P" "$M"; do $H/agent-run --stop "$r" --rm; done
 ```
 
@@ -1429,8 +1430,9 @@ for r in "$R" "$P" "$M"; do $H/agent-run --stop "$r" --rm; done
   that refuses a connection) and names them on stderr, so after it the first is a live one. `curl
   -sk $U/api/v1/admin/providers -H 'sec-fetch-site: same-origin' | jq '.items[].name'` lists them.
 - **In the app instead of agent-run:** `$U/app/admin/providers`, `data-testid=app-providers-add`,
-  then `browser fill` the dialog's `app-providers-edit-name`, `-url` and `-key`, and
-  `app-providers-save` (as `app-runs.spec.ts`'s first test).
+  then `browser click` its `app-providers-edit-more-summary` (More options), `browser fill` the
+  dialog's `app-providers-edit-name`, `-url` and `-key`, and `app-providers-save` (as
+  `app-runs.spec.ts`'s first test).
 
 ### An agent's LLM: a real model, its requests logged
 

@@ -1,6 +1,6 @@
 // The instance's nodes: each `salsa serve`, its state (serving; draining, and what
 // still holds it; drained, when it can be stopped; gone), address, version, what it holds, its
-// room and when it was last seen (`admin_node_list`, read again every 2 s while the page is open,
+// room and, once it has been quiet for half a minute, when it was last seen (`admin_node_list`, read again every 2 s while the page is open,
 // as `salsa node list` reads it); Drain (`admin_node_drain`) and Undrain (`admin_node_undrain`).
 // Draining the last node serving asks first (a dialog, Cancel focused), as the server does
 // (409 `precondition_failed`). The status line says what the last action did, or why it was refused.
@@ -16,6 +16,7 @@ import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { allPages, api, isCode, messageOf, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
+import { StatusPill, type Tone } from '../ds/pill.tsx';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
 import { Unread } from '../views/states.tsx';
@@ -24,18 +25,33 @@ import { useRead } from './pages.ts';
 /** How often the page reads the nodes again. */
 const EVERY_MS = 2000;
 
-/** A node's state for people. Each key is a `t()` literal of its own, so the build numbers it
- * (catalogue-split.ts: a key named by a template's prefix ships whole, as its siblings do). */
-function stateOf(n: AdminNode): string {
-  if (n.state === 'serving') return t('nodes.serving');
-  if (n.state === 'drained') return t('nodes.drained');
-  if (n.state === 'gone') return t('nodes.gone');
-  return n.holding.length > 0 ? t('nodes.draining.what', { what: n.holding.join(', ') }) : t('nodes.draining');
+/** A node's state as a dot and a word, and under it what the word leaves out: what a draining node
+ * still waits for, and that a drained one can be stopped. Each key is a `t()` literal of its own, so
+ * the build numbers it (catalogue-split.ts: a key named by a template's prefix ships whole, as its
+ * siblings do). */
+function stateOf(n: AdminNode): readonly [Tone, string, string | null] {
+  if (n.state === 'serving') return ['success', t('nodes.serving'), null];
+  if (n.state === 'drained') return ['neutral', t('nodes.drained'), t('nodes.drained.line')];
+  if (n.state === 'gone') return ['danger', t('nodes.gone'), null];
+  return ['warning', t('nodes.draining'), n.holding.length > 0 ? t('nodes.draining.what', { what: n.holding.join(', ') }) : null];
 }
 
-/** What a node holds: its sessions, runs and client links. */
+/** What a node holds: its sessions, runs and client links, those it has none of left out. */
 function holdsOf(n: AdminNode): string {
-  return [t('nodes.sessions', { count: n.sessions }), t('nodes.runs', { count: n.runs }), t('nodes.links', { count: n.client_links })].join(', ');
+  const held = [
+    n.sessions > 0 && t('nodes.sessions', { count: n.sessions }),
+    n.runs > 0 && t('nodes.runs', { count: n.runs }),
+    n.client_links > 0 && t('nodes.links', { count: n.client_links }),
+  ].filter((part) => part !== false);
+  return held.length === 0 ? t('nodes.holds.nothing') : held.join(', ');
+}
+
+/** When a node was last seen, once that is worth saying: a node that beats says nothing, so its
+ * row stands still; one that has been quiet for half a minute, or is gone, says how long. */
+function seenOf(n: AdminNode): string | null {
+  const s = Math.floor(n.seen_ago_ms / 1000);
+  if (s < 30) return null;
+  return s < 120 ? t('nodes.ago', { s }) : t('nodes.ago.min', { count: Math.floor(s / 60) });
 }
 
 export function NodesView() {
@@ -107,20 +123,46 @@ export function NodesView() {
           id="app-nodes-table"
           wraps
           caption={t('nodes.title')}
-          columns={[t('admin.table.name'), t('nodes.state'), t('admin.table.address'), t('nodes.version'), t('nodes.holds'), t('nodes.room'), t('nodes.seen')]}
+          captionHidden
+          columns={[t('admin.table.name'), t('nodes.state'), t('nodes.holds'), t('nodes.version')]}
           actions={t('admin.table.actions')}
-          rows={ready.nodes.map((n) => ({
+          rows={ready.nodes.map((n) => {
+            const [tone, word, line] = stateOf(n);
+            const seen = seenOf(n);
+            return {
             key: n.name,
-            header: <span data-testid={`app-nodes-node-${n.name}`}>{n.name}</span>,
+            header: (
+              <span class="admin-two">
+                <span data-testid={`app-nodes-node-${n.name}`}>{n.name}</span>
+                <span class="admin-two-more">{n.address}</span>
+                <span class="admin-two-more nodes-narrow">{t('nodes.version.of', { version: n.version, schema: n.schema_version })}</span>
+              </span>
+            ),
             cells: [
-              <span key="state" data-testid={`app-nodes-state-${n.name}`}>
-                {stateOf(n)}
+              <span key="state" class="admin-two">
+                <span class="admin-standing" data-testid={`app-nodes-state-${n.name}`}>
+                  <StatusPill tone={tone}>{word}</StatusPill>
+                  {line !== null && (
+                    <>
+                      {' '}
+                      <span class="admin-standing-line">{line}</span>
+                    </>
+                  )}
+                </span>
+                {seen !== null && (
+                  <span class="admin-two-more" data-testid={`app-nodes-seen-${n.name}`}>
+                    {seen}
+                  </span>
+                )}
               </span>,
-              n.address,
-              t('nodes.of-store', { version: n.version, schema: n.schema_version }),
-              holdsOf(n),
-              t('nodes.desktops', { count: n.room.desktops }),
-              t('nodes.ago', { s: Math.floor(n.seen_ago_ms / 1000) }),
+              <span class="admin-two">
+                <span>{holdsOf(n)}</span>
+                <span class="admin-two-more">{t('nodes.desktops', { count: n.room.desktops })}</span>
+              </span>,
+              <span class="admin-two nodes-wide">
+                <span>{n.version}</span>
+                <span class="admin-two-more">{t('nodes.of-store', { schema: n.schema_version })}</span>
+              </span>,
             ],
             // Undrain where Drain was, and back: one button, its words and its act changed.
             actions: (
@@ -135,7 +177,8 @@ export function NodesView() {
                 {n.draining ? t('nodes.undrain') : t('nodes.drain')}
               </Button>
             ),
-          }))}
+            };
+          })}
         />
       )}
       {/* "Drain NAME, the last node serving?" */}

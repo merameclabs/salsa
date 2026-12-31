@@ -286,6 +286,11 @@ export declare class PointerOverlay {
     /** Whether it is hidden. */
     get hidden(): boolean;
     hide(): void;
+    /** Covers `over`, the shown canvas, where it is now: at each `show`, and while it shows, when
+     * the canvas's size or place changed (a new size's picture, a box that fits it anew, a desktop
+     * that stands in its box's middle), so that the layer is never left larger than the canvas, or
+     * beside it. */
+    place(over: HTMLElement): void;
     /** Shows `shape` at `box` over `over`, the shown canvas: a shape's pixels are desktop pixels,
      * at `k` to a CSS px; the arrow keeps its CSS size. */
     show(shape: {

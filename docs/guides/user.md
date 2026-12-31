@@ -31,11 +31,11 @@ a Linux server with a terminal, and `desk-1`, a Linux desktop, and gave both to
 
 ## Signing in
 
-![The sign-in page: Salsa's card, with Sign in with your identity provider, and Sign in with a passkey](images/user-sign-in.png)
+![The sign-in page: Salsa's card, with Continue with single sign-on, and Use a passkey](images/user-sign-in.png)
 
-- **Sign in with your identity provider** takes you to your organisation's sign-in (the same
+- **Continue with single sign-on** takes you to your organisation's sign-in (the same
   account as your other work tools) and back.
-- **Sign in with a passkey** uses a passkey you added before ([below](#passkeys)): your device
+- **Use a passkey** uses a passkey you added before ([below](#passkeys)): your device
   asks for your PIN, fingerprint or face, and you type no name or password. On a server with no
   identity provider, a passkey is the only way in.
 
@@ -49,7 +49,7 @@ licences of the open-source software Salsa is built from) and **Sign out**.
 **Signing out, and a sign-in that runs out.** Your sign-in belongs to the browser, so signing out
 in one tab signs out its other tabs too. A sign-in also runs out by itself, after 12 hours unless
 your administrator set another time. Either way, the terminals and desktops open in that browser
-pause, each saying "You are signed out, so this session is paused". Sign in again, with the
+pause, each saying "You’re signed out, so this session is paused". Sign in again, with the
 session's **Sign in in a new tab** or in any other tab, and each goes on where it was. Sessions in
 another browser, signed in on its own, are not affected.
 
@@ -78,21 +78,21 @@ session or playing their recording, if your role lets you.
 
 Home (**Targets** in the navigation, or the Salsa logo) lists the targets your roles give you. A
 target is a computer you may open: each shows its name, whether it is a terminal (SSH) or a
-desktop (VNC or RDP), and its host. Click one to open it.
+desktop (VNC or RDP), and its host. **Open**, or a click anywhere on its card, opens it.
 
-![Home: What should an agent do?, a line that says nothing needs you now, and the targets web-1 (SSH) and desk-1 (VNC), each with its host, under the search field](images/user-home.png)
+![Home: What should an agent do?, and the targets web-1 (SSH) and desk-1 (VNC), each with its host, under the search field](images/user-home.png)
 
 - **Search targets** finds one by name.
 - **Folders**, when your administrator has sorted targets into them, are listed above the targets:
   click one to see what is in it, and the path above it to go back up. A search looks inside the
   folders too.
 - **Recent** shows the targets you opened last, newest first (up to six), once you have opened
-  some. The server keeps them, so they are there in another browser too. While Recent shows, the
+  some and have more than six targets. The server keeps them, so they are there in another browser too. While Recent shows, the
   full list below it is headed **All targets**. Preferences can hide Recent.
 - **Give a task**, on each target, puts it in the task box at the top of the page
   ([Directing an agent](#directing-an-agent)).
 
-"You have no targets yet" means no role of yours has a target: ask your administrator.
+"You have no targets yet" means no role of yours has a target: ask an admin.
 
 A terminal opens with the server's shell, a desktop with its screen. Click into it and type as you
 would on that machine. If the target asks something as it signs you in (a password, a one-time
@@ -107,7 +107,8 @@ scrolled, while the page on it keeps updating. Real time.
 
 **Ctrl+K** (**Cmd+K** on a Mac), or **Search** at the head of the navigation, opens one search for
 your targets, your runs (by their task), the app's pages and a few actions: New task, Preferences,
-the other theme, Sign out. Type a few letters, move with the arrow keys, press Enter to open the
+the other theme, Sign out. Before you type, it lists the targets you opened last, then the
+actions, then the pages. Type a few letters, move with the arrow keys, press Enter to open the
 one marked, Escape to close.
 
 In a session that has the keyboard, Ctrl+K belongs to the remote computer: press **Search**, or
@@ -115,7 +116,7 @@ the [escape chord](#the-keyboard-and-the-escape-chord) first. Preferences can tu
 
 ## Working in a session
 
-![A terminal on web-1, its Session menu open: Screen reader mode, Copy join link, Share to watch, Details and Close, and the escape chord](images/user-terminal.png)
+![A terminal on web-1, its Session menu open: Screen reader mode, Copy join link, Share a watch link, Details and Close, and the escape chord](images/user-terminal.png)
 
 One slim bar above the session has a tab for each session you have open and the session's buttons;
 the session has the rest of the window.
@@ -139,20 +140,21 @@ sessions are open at once.
 | --- | --- | --- |
 | **Send Ctrl+Alt+Del**, **Send the Windows key**, **Send Alt+Tab** | a desktop | Sends keys your own computer would keep |
 | **Paste from this computer** | a desktop | Pastes your clipboard's text into the desktop |
+| **Upload a file…**, **Download a file…** | a terminal | [Files in a terminal](#files-in-a-terminal) |
 | **Full screen with the mouse locked** | a desktop | For a program that takes the mouse, such as a game or a 3D view: a click on the desktop locks the mouse to it, and Escape lets it go |
 | **Mute sound** | a desktop with sound | Silences it in this tab |
-| **Zoom**: **Fit to window**, **Actual size (100%)** | a desktop | Fit (how a desktop opens) shows a large desktop smaller, whole; actual size scrolls |
-| **Teach a skill** | a desktop | Records a task as you do it, for an agent to repeat ([Skills](#skills)) |
 | **Screen reader mode** | a terminal | Lets a screen reader read the terminal's lines |
-| **Upload a file…**, **Download a file…** | a terminal | [Files in a terminal](#files-in-a-terminal) |
 | **Skipped lines…** | a terminal | Shows lines the terminal skipped ([below](#when-a-terminal-skips-lines)) |
+| **Zoom**: **Fit to window**, **Actual size (100%)** | a desktop | Fit (how a desktop opens) shows a large desktop smaller, whole, in the middle of the room it has; actual size scrolls |
 | **Copy join link** | both | [Sharing a session](#sharing-a-session) |
-| **Share to watch** | a session you opened | [Sharing a session](#sharing-a-session) |
+| **Share a watch link** | a session you opened | [Sharing a session](#sharing-a-session) |
+| **Teach a skill** | a desktop | Records a task as you do it, for an agent to repeat ([Skills](#skills)) |
 | **Details** | both | The session's id, whether you control it or watch, how it is connected (WebTransport or WSS), and on a desktop its picture's kind, size, keyboard and sound |
 | **Close** | both | Ends the session |
 
-The menu offers only what applies: a session you only watch has no keys to send, and a target
-whose settings allow no uploads has no **Upload a file…**.
+The menu is in groups, a line between them: what goes to the remote computer, how its screen
+shows, showing it to others, and the session itself. It offers only what applies: a session you only
+watch has no keys to send, and a target whose settings allow no uploads has no **Upload a file…**.
 
 ### The keyboard and the escape chord
 
@@ -208,8 +210,9 @@ it, underlined until the server confirms it. It never does so at a password prom
 
 - **Copy join link** copies a link that opens this same session in another window or on another
   device, for you. There it watches.
-- **Share to watch** copies the same link and lets a colleague open it too: anyone who may use the
-  session's target can watch it (they see it, and can't type into it) until the session ends.
+- **Share a watch link** copies the same link and lets a colleague open it too: anyone who may use the
+  session's target can watch it (they see it, and can't type into it: their bar says "View only"
+  and who is in control) until the session ends.
   Everyone else is told there is no such session. The share and each watch are in the audit log.
 
 The bar says who is watching ("Watching (2): …"), and a notice says when someone starts.
@@ -228,21 +231,29 @@ the account your tab uses, your tab ends and offers **Watch the agent**, where y
 
 Your sessions are recorded, and so are your agents'. **Recordings** in the navigation lists them,
 newest first: when each started, its target, who, its kind (Terminal, Desktop or Agent), its
-length and its state (Live while it goes on, then Complete). Narrow the list by who or target,
-kind and dates, then press **Find**.
+length and its state (Live while it goes on, then Complete). Narrow the list by who or target
+and by kind, then press **Find**. **More filters** has one target by its name and the dates.
 
-Click a recording's time to open it. Its page shows its details in one strip, says that Salsa
-checked the recording (**Verified**), and has the player:
+Click a recording's time to open it. Its page has a line of its details, the player, and under
+it that Salsa checked the recording (**Verified**):
 
 ![A recording of web-1, played to its end: its details over the terminal's lines, and under them one bar of Play, the position, the time, Speed and Download](images/user-recording.png)
 
 - **Play** and **Pause**; the position, which you drag or move with the arrow keys, Home and End;
-  and **Speed**, from 1× to 16×.
+  **Speed**, from 1× to 16×; and **Full screen**.
 - **Download** saves a terminal's recording as an asciicast file (`.cast`).
-- A desktop's recording plays two ways, each in a tab: **Forensic replay**, which replays the
+- A desktop's recording plays two ways, each in a tab: **Exact replay**, which replays the
   session's own records in the page, and **Video**, which the server makes from them the first
   time it is asked for (a long one takes a while).
-- An agent's recording lists the agent's calls beside it: click one to go to its moment.
+- An agent's recording lists what the agent did under the player (**Actions and marks**), each in
+  plain words with the call it was in small print: click one to go to its moment. Each has a tick
+  on the position.
+- An agent's work on a terminal plays as a transcript: each command, then what it printed. A
+  command that waited for someone to confirm it says so under it, and how it was answered.
+  **Download** gives the transcript as the server recorded it, every call the agent made included.
+- A recording opens at its start (an agent's transcript shows its last screen until you play
+  it). The time beside the position is of its whole length, the one
+  the list shows.
 
 [![The Recordings page lists one complete terminal recording of web-01. Its page shows its details and Verified, and a player: Play replays the typed commands and their coloured output, Speed is set to 4× and it runs to the end, then the position is dragged back and the terminal shows that earlier moment.](https://github.com/merameclabs/salsa/raw/docs-media/recording.webp)](https://github.com/merameclabs/salsa/raw/docs-media/recording.webm)
 
@@ -251,22 +262,23 @@ back along the position. Real time.
 
 ## Directing an agent
 
-When your administrator has set up an LLM provider for one of your roles, an agent can work on
+When your administrator has set up a model provider for one of your roles, an agent can work on
 your targets for you. You give it a task in your own words; it works in a session of its own,
 which you can watch; it stops and asks before an action your administrator's policy holds; and
 you can pause it, take over or stop it at any moment. A task, with the agent at work on it, is a
 **run**.
 
-Without a provider, the app says "No LLM provider is set up for you yet": ask your administrator.
+Without a provider, the app says "No model provider is set up for you yet": ask your administrator.
 
 ### Giving a task
 
 There are three places, and they start the same kind of run:
 
 - **On home**, under **What should an agent do?**: choose the **Target**, type the task, press
-  **Start**. A target's **Give a task** chooses it for you. If the task spans several computers,
-  add the others under **Also on**; if you have [skills](#skills), you can start from one.
-- **On the Runs page**: **New task** is the same form.
+  **Start**. A target's **Give a task** chooses it for you. **More options** has the rest: if the
+  task spans several computers, add the others under **Also on**, and choose the provider if you
+  have more than one. If you have [skills](#skills), you can start from one.
+- **On the Runs page**: **New task**, over the lists, is the same form.
 - **In a session**: press **Agent** in the session's bar, and type the task in the panel that
   opens beside it. The agent works on that target.
 
@@ -283,18 +295,18 @@ What you typed and did not start stays in the box. If no answer came when you pr
 
 ### Following a run
 
-The agent panel is a conversation. At its head, a word says the run's state, beside its provider,
-its target and its controls. Under it, your task is on your side and the agent's words on its own,
-and each thing the agent does is a row ("click at (683, 384)", "type “salsa”") with what came back
-under it. Click a row for its details.
+The agent panel is a conversation. At its head, a word says the run's state, beside its provider
+and its target, and **Stop** is always at the end of that row. Under it, your task is on your side
+and the agent's words on its own, and each thing the agent does is a row ("click at (683, 384)",
+"type “salsa”") with what came back under it. Click a row for its details.
 
 | The panel says | It means |
 | --- | --- |
 | **Working** | The agent is at work |
 | **Waiting for you** | It needs a confirmation, a reply, or you at the keyboard |
-| **Paused**, **Yours** | You paused it, or you have its session ([Taking over](#watching-taking-over-and-handing-back)) |
+| **Paused**, **You're in control** | You paused it, or you have its session ([Taking over](#watching-taking-over-and-handing-back)) |
 | **Sleeping** | It waits for something to change ([A task that waits](#a-task-that-waits)) |
-| **Retrying** | Its provider can't answer just now; Salsa asks again |
+| **Retrying** | The provider isn't answering; Salsa keeps trying |
 | **Done** | The agent says it finished. Salsa doesn't check that it did |
 | **Unfinished** | It ended, but its last change failed, or nobody confirmed it in time |
 | **Failed**, **Stopped**, **Out of tokens**, **Killed** | It ended without finishing; the last step says why |
@@ -302,21 +314,26 @@ under it. Click a row for its details.
 The controls at the panel's head:
 
 - **Stop** ends the run at once.
-- **Watch its screen** (the eye) opens the agent's own session in a tab, live.
+- **Watch** opens the agent's own session in a tab, live.
+- **Pause** stops the agent before its next action; **Resume** lets it go on.
 - **Read aloud** has your browser say the agent's words, and tells you when another run needs you,
   so your eyes can stay elsewhere.
 - **Talk**, where your administrator has set up speech, listens: what you say is sent to the agent
   as your message, and "pause" or "stop" said alone pauses it. Escape turns Talk off.
-- The thin line under the head fills as the agent uses its token budget: point at it for the
-  numbers.
+- When a run has used three quarters of its token budget, a line under the head says how many
+  tokens it has used, and of how many.
+
+While the agent is at work, the steps end in "Working…": a model can think for a while between
+steps. On a terminal the agent works in a session of its own, so the terminal beside the panel
+stays as it is; what the agent runs, and what came of it, shows in the panel.
 
 When the run has ended, **New task** starts another.
 
 ### Talking to the agent
 
-While the run goes, **Message to the agent**, under its steps, sends it your words: "use the
-staging server instead", "the file is in /srv/app". Press Enter to send (Shift+Enter starts a new
-line). The agent reads it at its next step.
+While the run goes, the box under its steps (**Tell the agent what to change**) sends it your
+words: "use the staging server instead", "the file is in /srv/app". Press Enter to send
+(Shift+Enter starts a new line). The agent reads it at its next step.
 
 When the agent needs something from you, it asks in words and waits: the panel says **Waiting for
 you**, and the box becomes **Your reply to the agent**. The run is also listed, with its question
@@ -341,42 +358,45 @@ An agent's click on Issue refund waits until the person presses Confirm. Real ti
 - **Details** shows the whole action: the full command or message, and on a desktop the screen it
   was held on, with a mark where it acts.
 
-You can read all of an action before you confirm it. Where the whole of a long one can't be shown
-(in a chat message, say), there is no **Confirm** there: open it in Salsa.
+You can read all of an action before you confirm it. In the Inbox a long one shows its first lines
+and says **Cut here**: **Show all … lines** under them shows the rest. A desktop action's screen
+is a small picture there, and a press on it shows it large. Where the whole of a long one can't be shown
+(in a chat message, say), there is no **Confirm** there: open it in Salsa. A double-click answers
+one action only: its second press never lands on the next one in the list.
 
 **If nobody answers.** A confirmation expires after 5 minutes, unless your administrator chose
-another time. The action isn't done. The run waits where it is, for a day by default, and its row
-in Runs offers **Ask again**, which holds the action anew for you to confirm, and **Decline**. If
-nobody comes at all, the run ends and says what wasn't done.
+another time. The action isn't done. The run waits where it is, for a day by default, and its
+panel and its row in Runs offer **Ask again**, which holds the action anew for you to confirm, and
+**Decline**. If nobody comes at all, the run ends and says what wasn't done.
 
 **A countdown instead of a question.** For some actions the policy only gives you a moment to
-object: "The agent will type on desk-1 in 4 s". **Stop** refuses it; **Go now** lets it run at
+object: "The agent will type on desk-1 in 4 s". **Stop** refuses it; **Run now** lets it run at
 once; left alone, it runs when the count reaches zero.
 
 **Approvers.** Some actions need a second person: an approver, whom your administrator names.
-Yours says **Waits for an approver** and has no buttons; the agent goes on once an approver
+Yours says **An approver must confirm this, not you** and has no buttons; the agent goes on once an approver
 confirms it. If you are an approver, other people's agents' actions wait in your Inbox, each
 saying whose agent asks. You never approve your own agent's.
 
 ### Watching, taking over and handing back
 
-You can watch an agent at work: **Watch its screen** in the panel, or **Watch** on its row in Runs
-or in the Inbox, opens the agent's session in a tab of its own. On a desktop you see what it does
-as it does it: a ripple where it clicks, a drag's path, and a chip for its keys ("Ctrl+S", or
-"typed 5 characters", never the text itself).
+You can watch an agent at work: **Watch** in the panel, on its row in Runs or in the Inbox opens
+the agent's session in a tab of its own. On a desktop you see what it does as it does it: a ripple
+where it clicks, a drag's path, and a chip for its keys ("Ctrl+S", or "typed 5 characters", never
+the text itself).
 
 The bar above a watched session says who is acting, and has the controls:
 
 - **Pause** stops the agent before its next action. Nobody acts on the session until you take over
-  or hand back.
-- **Take over** gives you the keyboard and mouse. The bar says "You are in control.":
+  or press **Resume**, which lets the agent go on.
+- **Take over** gives you the keyboard and mouse. The bar says "You're in control.":
 
-  ![The agent's desktop in its own tab: You are in control, with Hand back](images/user-take-over.png)
+  ![The agent's desktop in its own tab: You're in control, with Hand back](images/user-take-over.png)
 
   An action the agent tries meanwhile doesn't run, and the agent is told that a person took
   control.
 - **Hand back** gives the session back: the bar says "The agent is in control.", and the agent
-  looks at the screen again and goes on. It hears how much you typed and clicked, not what. To say
+  looks at the screen again and goes on. It sees how much you typed and clicked, not what. To say
   more, write it in **Tell the agent** beside Hand back ("I signed in as alice; use the second
   account").
 - **Follow along**, on a desktop, slows the agent to a pace you can follow: before each click its
@@ -392,11 +412,11 @@ your next ones do), and Escape twice within a second pauses the agent. Moving th
 does nothing. Preferences can turn this off.
 
 **When the agent asks for you.** An agent can ask for a person, for a CAPTCHA, a second factor, a
-sign-in, or a `sudo` password on a server. The run says **Needs you** and what for. Take over, do
+sign-in, or a `sudo` password on a server. The run says **Waiting for you** and what for. Take over, do
 it, and hand back. The agent isn't shown what a terminal displayed while you signed in or typed a
 code there, since that may hold what you typed: if it needs something from it, tell it in words.
 
-[![A watched desktop session. The bar says The agent is in control while it approves a return; at a Manager sign-in page it changes to Paused, with the agent's request to sign in. The person clicks the desktop (You are in control), types a password, writes Signed in as manager in Tell the agent and presses Hand back; the agent opens the next return.](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webp)](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webm)
+[![A watched desktop session. The bar says The agent is in control while it approves a return; at a Manager sign-in page it changes to Paused, with the agent's request to sign in. The person clicks the desktop (You're in control), types a password, writes Signed in as manager in Tell the agent and presses Hand back; the agent opens the next return.](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webp)](https://github.com/merameclabs/salsa/raw/docs-media/take-over.webm)
 
 An agent approving returns reaches a manager sign-in and asks for its person, who clicks into the
 desktop (which takes it over), types the password, tells the agent what they did and hands back.
@@ -408,13 +428,13 @@ what the agent said it did. **See its steps** opens the run's steps beside its r
 ### A task that waits
 
 Some tasks wait for something to come: a window to open, a request to be approved, a file to
-appear. The agent can wait for it, for hours or days: the panel says "It waits for … until …",
+appear. The agent can wait for it, for hours or days: the panel says "Sleeping until …",
 and the run holds no session meanwhile. Salsa checks for it every so often (on a desktop it looks
 at the screen; on a terminal it runs a command the agent gave), and wakes the agent once it has
-come. The Inbox lists the run under **Waiting for a change**. While it waits:
+come. The Inbox lists the run under **Sleeping**. While it waits:
 
 - **Wake** makes it look now.
-- **Message to the agent** wakes it too, with your words ("it was approved by email").
+- A message to the agent wakes it too, with your words ("it was approved by email").
 - **Stop** ends it.
 
 A restart of the server doesn't end a waiting run, nor one at work: each goes on from where it
@@ -430,15 +450,19 @@ recording.
 
 **Runs**, in the navigation, lists your runs on every target in three lists:
 
-- **Need you**: a run that waits for a confirmation or a reply, asks for a person, is paused, or
+- **Waiting for you**: a run that waits for a confirmation or a reply, asks for a person, is paused, or
   whose session you hold. Each says what it needs and can be answered in place: **Confirm** or
   **Decline**, type **Your reply**, **Hand back**.
-- **At work**. A run that has taken no step for two minutes, or keeps taking the same step with
+- **Working**. A run that has taken no step for two minutes, or keeps taking the same step with
   nothing changing, says so: its command may hang.
 - **Ended**, newest first.
 
-Each row has the run's state, its task, its targets, its provider and its last step, with
-**Watch**, **Steps** and **Stop**. For a run that has ended, **Steps** opens what came of it: what
+Each row's first line has the run's state, its task, its targets and how long it has run or
+waited. Under it is its last step, with **Watch**, **Steps** and **Stop**. **Stop** asks first, in
+place: press **Stop the run** to end it, or **Cancel**. An ended run is its
+first line, with when it ended, and one line of what came of it; the arrow at its end opens the
+rest: why it ended in full, its last step, how long it ran, its provider and its sessions. When
+several runs failed because of one provider, a line over the lists says so once. **Steps** opens what came of it: what
 you asked, what the agent says it did, each form it sent or command that may have changed
 something, with the screen or output it got back, and under them every step beside the run's
 recording. Look at those before you take the agent's word: **Done** is what the agent says, and
@@ -447,14 +471,17 @@ they may show what it leaves out.
 The navigation's badges count what waits for you, and so does the browser tab's title, so it shows
 from another tab. On a phone, a bar at the top of every page says it ("2 runs need you").
 
-Home shows the same at a glance: **Needs you** first, then **Running now**, runs that **Ended
-unfinished** in the last day, and those that are **Done**, each with the first lines of what the
+Home shows the same at a glance: **Waiting for you** first, then **Working**, runs that ended
+**Unfinished** in the last day, and those that are **Done**, each with the first lines of what the
 agent said.
 
-The **Inbox** gathers everything that waits for a person: each confirmation as a card (what the
-agent wants to do, on which target, for which task, since when, the screen it acts on, and its
-reason in its own words), with **Confirm**, **Decline** and **Open the session**; then the runs
-that wait for your reply or for a change; and your agents' open sessions, each with **Watch**. An
+The **Inbox** gathers everything that waits for a person, a card for each thing its badge
+counts, the one that expires soonest first: each confirmation (what the agent wants to do, on
+which target, for which task, since when, the screen it acts on, and its reason in its own
+words), with **Confirm**, **Decline** and **Open the session**; and each request for you at the
+keyboard (a sign-in, a code, a CAPTCHA), with **Watch**, which opens the session to take over.
+Then come the runs that wait for your reply or for a change, and your agents' open sessions, each
+with its run's state and **Watch**. An
 agent you connected yourself ([Your agents](#your-agents-apps-tokens-and-the-kill-switch)) asks
 there too.
 
@@ -471,13 +498,14 @@ recipient and the text. Decline it, and it isn't sent.
 
 A skill is a task you teach Salsa once, so that an agent can do it again with different values
 each time: "file a change request", with the change's number as an input. **Skills** in the
-navigation lists yours and those shared with you.
+navigation lists yours and those shared with you: each one's card says what it does, the inputs a
+run of it asks for, and the targets it works on.
 
 There are two ways to make one:
 
 - **Write it.** **New skill**: a name, a one-line description, the instructions (as you would
-  write them for a colleague who has never done it), the inputs a run fills in, and the targets it
-  may use. Or describe the task in your own words and press **Write the skill**: the model drafts
+  write them for a colleague who has never done it) and the inputs a run fills in. **More
+  options** has the targets it may use (any of yours, unless you name some). Or describe the task in your own words and press **Write the skill**: the model drafts
   it and asks what it can't tell. Read the draft before you save it.
 - **Show it.** Open a desktop, choose **Teach a skill** in its Session menu, do the task once, and
   press **Stop**. Salsa lists what you did. Leave out a slip, name what changes each time, and say
@@ -485,7 +513,7 @@ There are two ways to make one:
   **Secret** and isn't sent to the model: untick what the skill should know. **Draft the skill**
   then opens the draft in New skill, to read, edit and save.
 
-To use one, press **Start a task** on the skill, or choose it under **Skill** in Runs' **New
+To use one, press **Give a task** on the skill, or choose it under **Skill** in Runs' **New
 task**, and fill in its inputs.
 
 **Change** edits a skill; each save is a new version, and **Earlier versions** brings one back.
@@ -504,15 +532,16 @@ out. It doesn't act on the desktop.
 ## Preferences
 
 Your menu, then **Preferences**. The server keeps them, so they follow you to another browser or
-device. Press **Save** when you have changed one.
+device. They are in four groups, **Keyboard**, **Sessions**, **Home** and **Runs**. Press **Save**
+when you have changed one.
 
 | Preference | What it sets |
 | --- | --- |
-| **Escape chord** | **Change**, then press the new chord: two or more of Ctrl, Alt, Shift and Meta with one key. Ctrl+Alt with a letter is AltGr on many keyboards, so add Shift or Meta. **Reset** goes back to Ctrl+Alt+Shift+Enter |
+| **Keys to leave a session** | The [escape chord](#the-keyboard-and-the-escape-chord), which takes the keyboard back from a session. **Change**, then press the new chord: two or more of Ctrl, Alt, Shift and Meta with one key. Ctrl+Alt with a letter is AltGr on many keyboards, so add Shift or Meta. **Reset** goes back to Ctrl+Alt+Shift+Enter |
 | **Keyboard layout** | For RDP desktops: Automatic, one of eight layouts, or Translated (any layout) |
 | **Cmd as Ctrl** | On a Mac, Cmd+C on the remote machine is its Ctrl+C. Automatic turns it on for a Mac |
 | **Ctrl+K opens the search** | On or Off |
-| **Your hand on an agent's desktop you watch** | Whether a click or a key takes over from the agent and Escape twice pauses it (the default), or only **Take over** and **Pause** do |
+| **When you click or type on a desktop an agent is using** | You take over, and Escape twice pauses the agent (the default); or nothing happens, and only **Take over** and **Pause** do |
 | **Sound in new desktops** | On or Muted |
 | **Screen-reader mode in new terminals** | Off or On |
 | **Recent targets on home** | Shown or Hidden |
@@ -561,20 +590,20 @@ also keep the agent's words out of the chat; the messages then say so. **Unlink*
 ## Your agents: apps, tokens and the kill switch
 
 Agents other than Salsa's own can act for you too: an MCP client such as Claude Code, or a
-connector that sends a fixed token. Your menu, then **Your agents**, lists them, and shows the
-command that connects Claude Code. [Directing agents](agents.md) has the rest.
+app that sends a fixed token. Your menu, then **Your agents**, lists them, and **Connect an
+app** there has the command that connects Claude Code. [Directing agents](agents.md) has the rest.
 
-- **Connected apps** are the MCP clients you allowed. The first time one connects, Salsa shows you
-  **Authorize an app**: what the app is, and the targets it may use as you (uncheck the ones it
+- **Connected apps** are the apps (MCP clients such as Claude Code) you allowed. The first time one connects, Salsa shows you
+  **Allow an app**: what the app is, and the targets it may use as you (untick the ones it
   shouldn't reach). **Allow** or **Deny**.
 - **Connector tokens**: **New connector token** makes a token for a connector that can't sign in:
   its name, the tools and targets it may use, and how long it lasts (an hour, eight hours or a
   day). Copy it when it is shown: Salsa never shows it again.
-- **Kill** stops one at once: its sessions close, its jobs stop, and its calls are refused until
+- **Kill** stops one at once: its sessions close, the commands it left running stop, and its calls are refused until
   you press **Lift the kill**. A kill by an administrator only an administrator can lift.
 - **Revoke** ends one for good. An app must ask for your consent again.
 
-Each line says how many sessions and jobs the agent has open now. What these agents do is recorded
+Each line says how many sessions the agent has open now, and how many commands it has running. What these agents do is recorded
 like anything else ([Recordings](#recordings)), and what they need from you comes to your Inbox.
 
 ## When something goes wrong
@@ -583,12 +612,12 @@ A session that fails says why on its screen. The ones you are most likely to mee
 
 | The app says | What to do |
 | --- | --- |
-| "There is no such target, or you may not use it." | You no longer have the role, or the target was removed. Ask your administrator |
+| "There is no such target, or you may not use it. Ask an admin if you expected it." | You no longer have the role, or the target was removed. Ask your administrator |
 | "The target can't be reached: it may be off or still starting." | Try again shortly; if it goes on, ask your administrator to check the machine |
 | "The target refused the sign-in" | A password, key or answer was wrong. **Reopen** to try again; if it goes on, ask your administrator |
 | **Reconnecting…** | Your network dropped. The session comes back by itself |
-| "You are signed out, so this session is paused." | Sign in again, and it goes on where it was |
+| "You’re signed out, so this session is paused." | Sign in again and it continues where it was |
 | "An admin ended this session." | An administrator ended it from the live sessions |
 | "Input is paused: this session's recording is behind." | Wait: what you type is ignored until the recording catches up, then input resumes |
 | "You have 8 sessions open. Close one to open …" | Close a tab you no longer need |
-| "No LLM provider is set up for you yet" | Ask your administrator for one |
+| "No model provider is set up for you yet" | Ask your administrator for one |

@@ -1,8 +1,9 @@
 // The agent panel as a conversation, on the --dev server with a fake LLM provider
 // (app-runs-helpers.ts): what a person sees of a run beside its session, and does to it.
 //
-// - The head is one row at 1280 wide: the run's state in a word (a pill), its provider and target,
-//   and its controls together, Stop the danger action. At 800 × 600 it is at most two rows, and the
+// - The head at 1280 wide: the run's state in a word (a pill), its provider and target, and Stop,
+//   the danger action, at the row's end; under them a row of what else the person may do (Pause,
+//   Take over, Watch), each with its name on show. At 800 × 600 it is at most two rows, and the
 //   steps have at least half of the panel's height, on a desktop and on a terminal.
 // - The steps are a conversation: the task and the person's messages on the person's side, the
 //   agent's words on its own, an action a row with an icon that opens to its details, by the mouse
@@ -162,27 +163,35 @@ test('a run is a conversation with its state on top, and a held action is a card
   const card = agent.getByTestId('salsa-agent-held');
   await expect(card).toBeVisible({ timeout: 90_000 });
 
-  // The head: the state in a word, the provider and target, and the controls, in one row; Stop is
-  // the danger action, and the tokens a meter.
+  // The head: the state in a word, the provider and target, and Stop, the danger action, at the
+  // end of one row; the other controls in a row under it, each with its name on show; and the
+  // tokens a meter.
   const pill = agent.getByTestId('salsa-agent-state');
   await expect(pill).toHaveText('Waiting for you');
   await expect(pill).toHaveAttribute('data-tone', 'warning');
-  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(`${name} · ${desk.target}`);
+  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(name);
   await expect(agent.getByTestId('salsa-agent-stop')).toHaveText('Stop');
   await expect(agent.getByTestId('salsa-agent-stop')).toHaveClass(/\bdanger\b/);
-  for (const [id, named] of [['salsa-agent-pause', 'Pause'], ['salsa-agent-take-over', 'Take over'], ['salsa-agent-watch', 'Watch its screen']] as const) {
+  const controls = ['salsa-agent-pause', 'salsa-agent-take-over', 'salsa-agent-watch'] as const;
+  for (const [id, named] of [['salsa-agent-pause', 'Pause'], ['salsa-agent-take-over', 'Take over'], ['salsa-agent-watch', 'Watch']] as const) {
     await expect(agent.getByTestId(id)).toHaveAccessibleName(named);
-    await expect(agent.getByTestId(id)).toHaveAttribute('title', named);
+    await expect(agent.getByTestId(id)).toHaveText(named);
+    await expect(agent.getByTestId(id).getByText(named)).toBeVisible();
   }
   await expect(agent.getByTestId('salsa-agent-tokens')).toHaveAttribute('role', 'meter');
-  const head = await boxes(agent, ['salsa-agent-state', 'salsa-agent-run-task', 'salsa-agent-pause', 'salsa-agent-take-over', 'salsa-agent-watch', 'salsa-agent-stop', 'salsa-agent-log']);
+  const head = await boxes(agent, ['salsa-agent-state', 'salsa-agent-run-task', ...controls, 'salsa-agent-stop', 'salsa-agent-log']);
   const row = head['salsa-agent-stop']!;
-  for (const id of ['salsa-agent-state', 'salsa-agent-run-task', 'salsa-agent-pause', 'salsa-agent-take-over', 'salsa-agent-watch']) {
+  for (const id of ['salsa-agent-state', 'salsa-agent-run-task']) {
     const piece = head[id]!;
     expect(piece.y, `${id} is in Stop's row: ${JSON.stringify(head)}`).toBeLessThan(row.bottom);
     expect(piece.bottom, `${id} is in Stop's row: ${JSON.stringify(head)}`).toBeGreaterThan(row.y);
+    expect(piece.right, `${id} is before Stop: ${JSON.stringify(head)}`).toBeLessThanOrEqual(row.x);
   }
-  expect(head['head']!.height, JSON.stringify(head)).toBeLessThanOrEqual(row.height + 1);
+  expect(Math.abs(row.right - head['head']!.right), `Stop ends the head's row: ${JSON.stringify(head)}`).toBeLessThanOrEqual(1);
+  const second = head[controls[0]]!;
+  expect(second.y, `the controls are under Stop's row: ${JSON.stringify(head)}`).toBeGreaterThanOrEqual(row.bottom);
+  for (const id of controls) expect(Math.abs(head[id]!.y - second.y), `${id} is in the controls' one row: ${JSON.stringify(head)}`).toBeLessThanOrEqual(1);
+  expect(head['head']!.height, JSON.stringify(head)).toBeLessThanOrEqual(row.height + second.height + 8);
 
   // The conversation: the task on the person's side (the right), the agent's words on its own (the
   // left), neither as wide as the list.
@@ -197,7 +206,11 @@ test('a run is a conversation with its state on top, and a held action is a card
   await expect(steps.getByTestId('salsa-agent-step-started')).toHaveText('Task: Click the window once it has drawn');
 
   // The card: what the agent will do and where, in plain words; the held call in its details.
+  // And what holding it means: it doesn't run unless they confirm. Its title starts the sentence
+  // its plain words end, as the Inbox's card says it.
+  await expect(card).toHaveAccessibleName('Your agent wants to');
   await expect(card.getByTestId('salsa-agent-held-what')).toHaveText(`Click at (683, 384) on ${desk.target}`);
+  await expect(card.getByText('It doesn’t run unless you confirm.', { exact: true })).toBeVisible();
   await expect(card.getByTestId('salsa-agent-held-raw')).toBeHidden();
   // It stays in view while the steps scroll, and the steps scroll under it.
   const log = agent.getByTestId('salsa-agent-log');
@@ -211,14 +224,17 @@ test('a run is a conversation with its state on top, and a held action is a card
   expect(under['salsa-agent-held']!.bottom, JSON.stringify(under)).toBeLessThanOrEqual(under['salsa-agent-log']!.bottom);
   expect(under['salsa-agent-held']!.y, JSON.stringify(under)).toBeGreaterThanOrEqual(under['salsa-agent-log']!.y);
 
-  // An action is a row with an icon, on one line; a click opens its details, the raw action.
+  // An action is a row with an icon, on one line; a click opens it to its whole words, and to
+  // nothing of the tool's own.
   const action = steps.getByTestId('salsa-agent-step-action').last();
   await expect(action).toHaveText('It does: click at (683, 384)');
   await expect(action.locator('summary svg')).toHaveCount(1);
   await action.locator('summary').click();
-  await expect(action.locator('pre')).toHaveText('{"tool":"act"}');
+  await expect(action.locator('details')).toHaveAttribute('open', '');
+  await expect(action.locator('.text')).toHaveCSS('white-space', 'pre-wrap');
+  await expect(action.locator('pre')).toHaveCount(0);
   await action.locator('summary').click();
-  await expect(action.locator('pre')).toBeHidden();
+  await expect(action.locator('details')).not.toHaveAttribute('open');
 
   // From the keyboard: the steps are one stop. Enter goes to the newest action, the arrows between
   // actions, Space opens one, Escape goes back to the steps; and Confirm is the next Tab stop.
@@ -239,7 +255,7 @@ test('a run is a conversation with its state on top, and a held action is a card
   await expect(before.locator('summary')).toHaveCSS('outline-style', 'solid');
   await expect(before).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('Space');
-  await expect(before.locator('pre')).toHaveText('{"tool":"observe"}');
+  await expect(before.locator('details')).toHaveAttribute('open', '');
   await page.keyboard.press('ArrowDown');
   await expect(action.locator('summary')).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -262,13 +278,16 @@ test('a run is a conversation with its state on top, and a held action is a card
   await expect(agent.getByTestId('salsa-agent-step-decided')).toHaveText('You confirmed it.', { timeout: 30_000 });
   await expect(card).toHaveCount(0);
   await expect(log).toBeFocused();
-  await expect(steps.getByTestId('salsa-agent-step-confirmation')).toHaveText(new RegExp(`^Confirm\\? pointer.* on ${desk.target}$`));
+  // Decided, the question is no step: the action's row and the decision say it.
+  await expect(steps.getByTestId('salsa-agent-step-confirmation')).toHaveCount(0);
   await expect(agent.getByTestId('salsa-agent-status')).toHaveText('Done.', { timeout: 30_000 });
   await expect(pill).toHaveText('Done');
   await expect(pill).toHaveAttribute('data-tone', 'neutral');
   // What came of an action is under it, and the end is said.
+  // A bare "done" is for a screen reader alone: the next step says as much to the eye.
   await expect(steps.getByTestId('salsa-agent-step-result').last()).toHaveText('Result: done');
-  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended: Done.');
+  await expect(steps.getByTestId('salsa-agent-step-result').last()).toHaveClass(/\bunseen\b/);
+  await expect(steps.getByTestId('salsa-agent-step-ended')).toHaveText('Ended');
 });
 
 test('on a terminal run, a held command is a card that says it in plain words, and Decline from the keyboard ends the hold @app', async ({ page }) => {
@@ -286,9 +305,13 @@ test('on a terminal run, a held command is a card that says it in plain words, a
   const pill = agent.getByTestId('salsa-agent-state');
   await expect(pill).toHaveText('Waiting for you');
   await expect(pill).toHaveAttribute('data-tone', 'warning');
-  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(`${name} · ${ssh.target}`);
+  await expect(agent.getByTestId('salsa-agent-run-task')).toHaveText(name);
+  // On a terminal the agent's session isn't the one beside the panel: a line says so while it goes on.
+  await expect(agent.getByTestId('app-agent-own-session')).toHaveText('The agent works in a session of its own, not in this terminal. What it runs shows here.');
   // The steps as a conversation: the task on the person's side, the agent's words, the command a row.
   const steps = agent.getByTestId('salsa-agent-steps');
+  // It waits for the person, so the steps don't end in the word for an agent at work.
+  await expect(steps).not.toHaveAttribute('data-at');
   await expect(steps.getByTestId('salsa-agent-step-started')).toHaveClass(/\bme\b/);
   await expect(steps.getByTestId('salsa-agent-step-model').first()).toHaveText('It said: I will print the date.');
   await expect(steps.getByTestId('salsa-agent-step-action').filter({ hasText: 'run date' }).locator('summary svg')).toHaveCount(1);
@@ -321,7 +344,7 @@ test('on a terminal run, a held command is a card that says it in plain words, a
   expect(await brokenLabels(agent)).toEqual([]);
 });
 
-test("a message shows on the person's side at once, and is back in the box when it is refused; Pause and Hand back from the keyboard @app", async ({ page }) => {
+test("a message shows on the person's side at once, and is back in the box when it is refused; Pause and Resume from the keyboard @app", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   // The model's first answer never comes: the run is at work, and takes messages.
@@ -351,7 +374,7 @@ test("a message shows on the person's side at once, and is back in the box when 
     },
   );
   const box = agent.getByTestId('salsa-agent-message');
-  await expect(box).toHaveAttribute('placeholder', 'Message to the agent');
+  await expect(box).toHaveAttribute('placeholder', 'Tell the agent what to change');
   await box.fill('Use the first window.');
   await page.keyboard.press('Enter');
   const pending = agent.getByTestId('salsa-agent-pending');
@@ -378,20 +401,27 @@ test("a message shows on the person's side at once, and is back in the box when 
   await expect(agent.getByTestId('salsa-agent-step-message')).toHaveCount(1);
   await page.unroute((u) => /^\/api\/v1\/runs\/[^/]+\/messages$/.test(u.pathname));
 
-  // Pause, from the keyboard: Shift+Tab from the box reaches the steps, then Stop, the link that
-  // watches, Take over and Pause. Enter on Pause: the pill says so, and the focus is on the steps.
+  // While the agent is at work (its model thinks: the vendor holds its answer), the steps end in
+  // the word for it.
+  await expect(agent.getByTestId('salsa-agent-steps')).toHaveAttribute('data-at', 'Working…');
+  await expect(agent.getByTestId('app-agent-own-session')).toHaveCount(0);
+
+  // Pause, from the keyboard: Shift+Tab from the box reaches the steps, then the link that
+  // watches, Take over and Pause, and before them Stop; Tab from Stop is Pause. Enter on Pause:
+  // the pill says so, and the focus is on the steps.
   await tabTo(page, 'salsa-agent-log', true, 3);
-  await tabTo(page, 'salsa-agent-stop', true, 2);
+  await tabTo(page, 'salsa-agent-stop', true, 4);
   await ringed(page);
-  await tabTo(page, 'salsa-agent-pause', true, 4);
+  await tabTo(page, 'salsa-agent-pause', false, 1);
   await ringed(page);
   await page.keyboard.press('Enter');
   await expect(pill).toHaveText('Paused', { timeout: 15_000 });
   await expect(pill).toHaveAttribute('data-tone', 'neutral');
   await expect(agent.getByTestId('salsa-agent-log')).toBeFocused();
   await expect(agent.getByTestId('salsa-agent-pause')).toHaveCount(0);
-  // Hand back, the same way: the agent acts again.
-  await expect(agent.getByTestId('salsa-agent-hand-back')).toHaveAccessibleName('Hand back');
+  // Resume, the same way (nobody took over, so it isn't Hand back): the agent acts again.
+  await expect(agent.getByTestId('salsa-agent-hand-back')).toHaveAccessibleName('Resume');
+  await expect(agent.getByTestId('salsa-agent-hand-back')).toHaveClass('primary');
   await tabTo(page, 'salsa-agent-hand-back', true, 5);
   await page.keyboard.press('Enter');
   await expect(pill).toHaveText('Working', { timeout: 15_000 });
@@ -402,6 +432,58 @@ test("a message shows on the person's side at once, and is back in the box when 
   await expect(pill).toHaveText('Stopped', { timeout: 15_000 });
   await expect(agent.getByTestId('salsa-agent-step-ended')).toHaveText('Ended: Stopped by you');
   await expect(agent.getByTestId('salsa-agent-message-form')).toHaveCount(0);
+});
+
+test('an action nobody confirmed in time is a card that says it hasn’t run, with Ask again and Decline @app', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const ssh = sshTargetFor(env('SALSA_E2E_STATE'), [], 'run-ssh');
+  targets.push(ssh);
+  // A run at work whose reads say that its confirmation lapsed, as the server says it of one
+  // nobody answered within `[policy] confirm_ttl_s`.
+  const lapsed = { approval: `ap-${'9'.repeat(24)}`, text: `shell.run: date on ${ssh.target}`, at: new Date().toISOString(), until: new Date(Date.now() + 3_600_000).toISOString() };
+  await page.route(
+    (u) => /^\/api\/v1\/runs\/[^/]+\/events$/.test(u.pathname),
+    async (route) => {
+      try {
+        const response = await route.fetch();
+        const body = (await response.json()) as { run: { state: string } };
+        // While it goes on: its end (Stop, below) is read as the server says it.
+        await route.fulfill({ response, json: body.run.state === 'running' ? { ...body, run: { ...body.run, state: 'waiting', lapsed } } : body });
+      } catch {
+        // The read was given up as the page went.
+      }
+    },
+  );
+  const sent: unknown[] = [];
+  await page.route(
+    (u) => /^\/api\/v1\/runs\/[^/]+\/(ask-again|confirmations\/.+)$/.test(u.pathname),
+    (route) => {
+      const request = route.request();
+      sent.push([request.method(), new URL(request.url()).pathname.replace(/^\/api\/v1\/runs\/[^/]+\//, ''), request.postDataJSON()]);
+      return route.fulfill({ json: {} });
+    },
+  );
+  const name = await provider(page, await startVendor(undefined, ['0:/nonexistent/never']));
+  const agent = await startTask(page, ssh.target, name, 'Print the date');
+
+  // The pill says who it waits for, and the card what for, in the held card's words: the action,
+  // that it hasn't run, and the two things to do about it. It can't be confirmed as it was.
+  // (These events have no confirmation of that id, so the action is in the server's words.)
+  const card = agent.getByTestId('salsa-agent-lapsed');
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(agent.getByTestId('salsa-agent-state')).toHaveText('Waiting for you');
+  await expect(card).toHaveAccessibleName('Your agent wants to');
+  await expect(card.locator('p')).toHaveText(['Your agent wants to', lapsed.text, 'Nobody answered in time, so it hasn’t run.']);
+  await expect(agent.getByTestId('salsa-agent-confirm')).toHaveCount(0);
+  await expect(card.getByRole('button')).toHaveText(['Ask again', 'Decline']);
+  await card.getByTestId('salsa-agent-ask-again').click();
+  await expect.poll(() => sent).toEqual([['POST', 'ask-again', null]]);
+  await card.getByTestId('salsa-agent-decline').click();
+  await expect.poll(() => sent.slice(1)).toEqual([['POST', `confirmations/${lapsed.approval}`, { decision: 'decline' }]]);
+
+  await agent.getByTestId('salsa-agent-stop').click();
+  await expect(agent.getByTestId('salsa-agent-state')).toHaveText('Stopped', { timeout: 15_000 });
 });
 
 test('at 800 × 600 the head is at most two rows and the steps have at least half of the panel, on a desktop and on a terminal @app', async ({ page }) => {
@@ -457,7 +539,7 @@ test('no axe violation on the conversation, the held card and a message on its w
       // The card with its details open, an action open, and a message on its way.
       await card.getByText('Details').click();
       await agent.getByTestId('salsa-agent-step-action').last().locator('summary').click();
-      await expect(agent.getByTestId('salsa-agent-step-action').last().locator('pre')).toBeVisible();
+      await expect(agent.getByTestId('salsa-agent-step-action').last().locator('details')).toHaveAttribute('open', '');
       let release: () => void = () => {};
       const kept = new Promise<void>((resolve) => {
         release = resolve;
@@ -581,7 +663,8 @@ test("in a target's agent panel a person chooses a skill, fills its input and st
       await expect(agent.getByTestId('salsa-agent-step-skill')).toHaveText(`It uses your skill: ${skill}, version 1`);
       expect(await focusedPiece(agent)).toBe('salsa-agent-log');
       await expect(agent.getByTestId('salsa-agent-state')).toHaveText('Done', { timeout: 30_000 });
-      await expect(agent.getByTestId('salsa-agent-step-ended')).toContainText('Restarted it.');
+      await expect(agent.getByTestId('salsa-agent-step-model').last()).toContainText('Restarted it.');
+      await expect(agent.getByTestId('salsa-agent-step-ended')).toHaveText('Ended');
       await check(page, 'a run from a skill that ended done', theme);
       await noSidewaysScroll(page);
 

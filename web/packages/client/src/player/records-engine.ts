@@ -43,6 +43,7 @@ import { Marked } from './agent-marks.ts';
 import { Blanked, type Field, paintBlanks } from './blanks.ts';
 import { CheckpointCache, CheckpointError, type CheckpointPicture, type NoCheckpoint } from './checkpoint.ts';
 import type { FromDisplay, ToDisplay } from '../display/protocol.ts';
+import { middle } from '../desktop-size.ts';
 import { DisplayTally } from '../display/tally.ts';
 import { paintPointer, remotePointerBox } from '../pointer.ts';
 import { HEAD, Kind, type RecordEntry, RecordsError, RecordsReader, type Summary } from '../records.ts';
@@ -857,7 +858,7 @@ export class RecordsEngine implements Engine {
   }
 
   /** The checkpoint over the shown canvas, at its size; before any picture, or over one of another
-   * size, fitted into the box from its top left, as the desktop is. */
+   * size, fitted into the box and in its middle, as the desktop is. */
   #placeShot(): void {
     const canvas = this.#surface.checkpoint;
     const shot = this.#showing;
@@ -869,7 +870,8 @@ export class RecordsEngine implements Engine {
     const same = shown.width === shot.image.width && shown.height === shot.image.height;
     if (!same || width === 0 || height === 0 || shown.hidden) {
       const k = Math.min(1, s.box.clientWidth / shot.image.width, s.box.clientHeight / shot.image.height) || 1;
-      [left, top, width, height] = [0, 0, shot.image.width * k, shot.image.height * k];
+      [width, height] = [shot.image.width * k, shot.image.height * k];
+      [left, top] = middle([s.box.clientWidth, s.box.clientHeight], width, height, devicePixelRatio);
     }
     canvas.style.left = `${left}px`;
     canvas.style.top = `${top}px`;

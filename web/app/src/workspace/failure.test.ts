@@ -142,10 +142,12 @@ test('a server that draws in a way Salsa doesn’t show: the person is told that
       assert.match(text, /^[A-Z].*\.$/);
     }
     // xrdp hosts: a legacy host's lean target opens full from then on, so anyone reopens it.
-    const next = why === 'legacy' ? /Salsa opens its sessions full from now on: reopen it\.$/ : /Ask an admin/;
+    const next = why === 'legacy' ? /Salsa has switched to it\. Reopen it\.$/ : /Ask an admin/;
     assert.match(failureText('target_unsupported', false, null, why), next);
   }
-  assert.match(failureText('target_unsupported', false, null, 'legacy'), /graphics pipeline, which only a full session shows/);
+  // The person needs only what to do; why is the admin's to read.
+  assert.equal(failureText('target_unsupported', false, null, 'legacy'), 'This desktop needs another kind of session, and Salsa has switched to it. Reopen it.');
+  assert.match(failureText('target_unsupported', true, null, 'legacy'), /graphics pipeline, which only a full session shows/);
   assert.match(failureText('target_unsupported', true, null, 'legacy'), /this connection’s sessions are lean\. Salsa opens its sessions full from now on: reopen it\.$/);
   assert.match(failureText('target_unsupported', true, null, 'drawing'), /RemoteFX or NSCodec, drawing orders, or a graphics codec/);
   // Only target_unsupported's words change.
@@ -176,9 +178,9 @@ test('a computer that waits for an admin says so, and names Admit for an admin, 
 });
 
 test("a code the app doesn't know still says it, and a code named like a message's key isn't one", () => {
-  assert.equal(failureText('brand_new', false), 'The session failed (brand_new).');
-  assert.equal(failureText('brand_new', true), 'The session failed (brand_new).');
-  assert.equal(failureText('other', false), 'The session failed (other).');
+  assert.equal(failureText('brand_new', false), 'The session failed (brand_new). Reopen to try again; if it goes on, give an admin that code.');
+  assert.equal(failureText('brand_new', true), 'The session failed (brand_new). Reopen to try again; if it goes on, give an admin that code.');
+  assert.equal(failureText('other', false), 'The session failed (other). Reopen to try again; if it goes on, give an admin that code.');
   assert.equal(failureText('protocol', true), failureText('truncated', true));
 });
 

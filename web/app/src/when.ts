@@ -9,6 +9,11 @@ export function when(iso: string): string {
 
 const HOUR = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
+/** The time of day of `iso`, to the minute ("2:41 PM"). */
+export function hour(iso: string): string {
+  return HOUR.format(new Date(iso));
+}
+
 const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
 
 /** The time of day of `iso`, to the second. */

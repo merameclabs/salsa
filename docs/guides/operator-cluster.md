@@ -405,7 +405,7 @@ only with `--force`, since it stops and its sessions end: it finds out at its ne
 manager should leave it stopped: `RestartPreventExitStatus=3` in a systemd unit). To add that
 machine again, join it as a new node on a new state directory; it may take the same name.
 
-- **Its recordings stay listed,** as `removed` (Node removed in the app): their files were in its
+- **Its recordings stay listed,** as `removed` (Server removed in the app): their files were in its
   spool. With `[storage]`, `salsa recording fetch` puts one back in another node's spool from the
   bucket.
 - **Removing a node doesn't take back what it was given:** it still has the instance's keys and

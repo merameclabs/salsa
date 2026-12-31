@@ -167,7 +167,7 @@ test('an action nobody confirmed in time says so in its run\'s row, on a phone t
   // What waits, since when, and until when the run does.
   await expect(row.getByTestId('app-runs-run-lapsed')).toContainText(lapsed.text);
   await expect(row.getByTestId('app-runs-run-lapsed')).toContainText('Nobody answered: it hasn’t run. It waits 22 h more.');
-  await expect(row.getByTestId('app-runs-run-time')).toHaveText('Waiting 2 h 5 min for you');
+  await expect(row.getByTestId('app-runs-run-time')).toHaveText('2 h 5 min');
   // It can't be confirmed as it was.
   await expect(row.getByTestId('app-runs-run-confirm')).toHaveCount(0);
   await row.getByTestId('app-runs-run-ask-again').click();

@@ -66,7 +66,7 @@ async function canSignOut(page: Page): Promise<void> {
 test('signs in through the identity provider and opens a permitted target', async ({ page }) => {
   await page.goto(appUrl('', loginUrl()));
   await expect(page.getByTestId('app-sign-in')).toBeVisible();
-  await expect(page.getByTestId('app-sign-in-oidc')).toHaveText('Sign in with your identity provider');
+  await expect(page.getByTestId('app-sign-in-oidc')).toHaveText('Continue with single sign-on');
   await expect(page.getByTestId('salsa-targets-list')).toHaveCount(0);
   await page.getByTestId('app-sign-in-oidc').click();
   await expect(page).toHaveURL(/^https:\/\/127\.0\.0\.1:\d+\/dex\/auth\/local\/login/);
@@ -117,7 +117,7 @@ test('shows why a sign-in failed', async ({ page }) => {
   // An unknown code is named, never given a known code's reason.
   await page.goto(appUrl('sign-in?login_error=made_up', loginUrl()));
   await expect(page.getByTestId('app-sign-in')).toBeVisible();
-  await expect(page.getByTestId('app-sign-in-error')).toHaveText('The sign-in failed (made_up). Try again, or ask your administrator.');
+  await expect(page.getByTestId('app-sign-in-error')).toHaveText('The sign-in failed (made_up). Try again, or ask an admin.');
 });
 
 test("a same-site page can't use the session", async ({ page }) => {
