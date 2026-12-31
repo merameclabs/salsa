@@ -347,11 +347,11 @@ origins` (CORS); a refusal rejects with Salsa's `code` and its `detail` as the m
 `file transfers on NAME are off`), a broken connection with `network`. A grant source's answer that
 isn't a grant is `grant_source`.
 
-## `@salsa/client/internal`
+## `@salsa/client/internal/`
 
-Salsa's own page and its tests import `@salsa/client/internal` (and single modules under it): its
-asset URLs, the link it shares between its two sessions, and members marked `@internal`. It is
-Salsa's own, unstable, in no API report, and not for embedders.
+Salsa's own code and its tests import single modules under `@salsa/client/internal/` (the
+package's sources), and use members marked `@internal`. Both are Salsa's own, unstable, in no API
+report, and not for embedders.
 
 The whole public surface, as declarations, is `api/client.api.d.ts` in the repository: it has
 what this file leaves out (the microphone's `listen`, `pasteFormats`, and each type by name).

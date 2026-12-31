@@ -14,7 +14,7 @@
 set -euo pipefail
 source "$REPO_ROOT/checks/00-walking-skeleton/lib.sh"
 DEV=${SALSA_DEV_BIN:-$REPO_ROOT/target/release/salsa-dev}
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase32-demo.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate32-demo.XXXXXX")
 DIR=$W/demo
 BIN=$W/bin/salsa
 TITLE='the vision, end to end, on the release binary'

@@ -2770,7 +2770,17 @@ fn vnc_requests_are_paced_by_the_floor() {
     s.server.write(&update(&[raw(0, 0, 4, 4)]));
     s.next_frame();
     s.send(Event::Paced { on: false, seq: 7 });
+    assert_eq!(s.server.request(), (true, 64, 48));
+    assert_eq!(s.server.request(), (false, 1, 1));
     s.send(Event::Paced { on: true, seq: 8 });
+    // The update comes once the pacer has the floor again: one that its reader took before
+    // that would be the lift's answer.
+    let paced = &s.stats.pacing.paced;
+    let deadline = Instant::now() + WAIT;
+    while !paced.load(Ordering::Relaxed) {
+        assert!(Instant::now() < deadline, "the floor holds again");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     s.server.write(&update(&[raw(0, 0, 4, 4)]));
     let (_, others) = s.collect(200);
     assert!(

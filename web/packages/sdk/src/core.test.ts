@@ -246,6 +246,13 @@ test('tokens are reused and renewed', async () => {
   const proofs = fake.requests.filter((r) => r.url.endsWith('/oauth/token')).slice(-2);
   const jwks = proofs.map((r) => JSON.stringify(jwt(r.headers.get('dpop')!).header.jwk));
   assert.notEqual(jwks[0], jwks[1]);
+
+  // The file read again names another server: the calls stay on the one they began with.
+  writeAgent(dir, { url: 'https://127.0.0.1:9443' });
+  fake.unauthorized.push('DPoP error="invalid_token"');
+  await salsa.api.sessionList();
+  await salsa.mcp.listTools();
+  assert.ok(fake.requests.slice(-4).every((r) => r.url.startsWith(`${SERVER_URL}/`)));
 });
 
 test('errors carry code, retryable and retry-after', async () => {

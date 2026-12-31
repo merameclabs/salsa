@@ -104,7 +104,7 @@ paths = ["bench/**", "docs/reports/bench.md", "README.md"]
 paths = ["tools/sweep/**", "tools/checks/unittest_jobs.py"]
 
 [areas.crates]  # checks/crates: the crates' graph where it costs every build (no crate salsa-dev is built from depends on it; one build of each crate whatever a cargo command names: crates/salsa-workspace-hack), read from their manifests; and the npm packages' licences, read from every package-lock.json
-paths = ["crates/*/Cargo.toml", "Cargo.lock", "Cargo.toml", ".config/hakari.toml", "package-lock.json", "**/package-lock.json",
+paths = ["crates/*/Cargo.toml", "Cargo.lock", "Cargo.toml", ".config/hakari.toml", "**/package-lock.json",
   "THIRD-PARTY-NOTICES", "licences/**", "tools/notices/**"]  # the notices every artifact carries, held to the lockfiles (crates.notices)
 
 [areas.link]  # checks/link: the salsa binary's link order (crates/salsa/build.rs, its link/ linker and order file, tools/idle-order, which writes the file), for gate 00's idle_pss
@@ -194,7 +194,7 @@ paths = [
   "crates/salsa-adapter/src/sftp.rs", "crates/salsa-adapter/src/fs.rs", "crates/salsa-adapter/src/mask.rs",
   "crates/salsa-adapter/src/history.rs", "crates/salsa-adapter/tests/scripts.rs",
   "crates/salsa/src/fs.rs", "crates/salsa/tests/api.rs", "crates/salsa-edge/src/api.rs",
-  "web/src/history*", "web/tests/e2e/history.spec.ts",
+  "web/tests/e2e/history.spec.ts",
 ]
 
 [areas.mcp]  # the agent surface: MCP, agents' sessions and calls, the SDKs
@@ -203,7 +203,7 @@ paths = [
   "crates/salsa-edge/src/agent.rs", "crates/salsa-edge/src/agents_api.rs", "crates/salsa-edge/src/calls.rs",
   "crates/salsa-edge/src/request_tests.rs", "crates/salsa-devkit/src/agent.rs", "api/mcp-tools.json",
   "crates/salsa-dev/src/mcp.rs", "crates/salsa/tests/mcp_call.rs",
-  "web/src/agents*", "web/src/apps.ts", "web/tests/e2e/agents.spec.ts", "web/tests/apps-host/**",
+  "web/tests/e2e/agents.spec.ts", "web/tests/apps-host/**",
 ]
 
 [areas.sdk]  # the Python SDK and the vendors' computer-use adapters; the TypeScript SDK (@salsa/sdk), and the scripts that build and pack it
@@ -234,7 +234,6 @@ paths = [
   "crates/salsa-dev/src/idp.rs", "crates/salsa-devkit/src/ticket.rs", "crates/salsa-dev/src/ticket_cmd.rs",
   "crates/salsa-devkit/src/cert.rs", "crates/salsa-devkit/src/authsshd.rs", "crates/salsa-devkit/src/kdc.rs",
   "crates/salsa-devkit/tests/authsshd.rs",
-  "web/src/passkeys.ts", "web/src/consent*", "web/src/tokens.ts", "web/src/remembered.ts", "web/src/revocable.ts",
   "web/tests/e2e/identity.spec.ts", "web/tests/e2e/oauth.spec.ts", "web/tests/e2e/passkeys.spec.ts",
   "web/tests/e2e/tickets.spec.ts", "web/tests/e2e/auth-prompts.spec.ts", "web/tests/e2e/connectors.spec.ts",
 ]
@@ -247,7 +246,7 @@ paths = [
   "crates/salsa-edge/src/approve_tests.rs", "crates/salsa-edge/src/kills.rs", "crates/salsa-edge/src/kills_tests.rs",
   "crates/salsa-edge/src/policy_api.rs", "crates/salsa-edge/src/kills_api.rs", "crates/salsa-edge/src/agents_admin_tests.rs",
   "crates/salsa-edge/src/limits.rs", "crates/salsa-session/src/budget.rs", "crates/salsa-edge/src/budget_tests.rs",
-  "crates/salsa/src/kills.rs", "web/src/confirms*", "web/tests/e2e/confirm.spec.ts",
+  "crates/salsa/src/kills.rs", "web/tests/e2e/confirm.spec.ts",
   # The app's confirmations: their API, views and specs are app's too; a change to how a call is
   # held (its link) runs them, and a change to them runs gate 21.
   "crates/salsa-edge/src/me_approvals_api.rs", "web/app/src/confirms/**", "web/tests/e2e/app-inbox*",
@@ -272,8 +271,7 @@ paths = [
   # The audit track recorded at the source.
   "crates/salsa-frame/src/audit.rs",
   "web/packages/client/src/player/**", "web/packages/client/src/records*",
-  "web/src/player.ts", "web/src/desktop-player.ts", "web/src/recordings.ts", "web/src/asciicast*",
-  "web/src/playback*", "web/src/timeline*", "web/app/src/recordings/**", "web/app/src/recordings*",
+  "web/app/src/recordings/**", "web/app/src/recordings*",
   "web/tests/e2e/recordings.spec.ts", "web/tests/e2e/desktop-playback*.spec.ts",
   "web/tests/e2e/app-recordings*", "web/tests/e2e/app-skipped-lines.spec.ts",
 ]
@@ -304,7 +302,7 @@ paths = [
   "web/packages/client/src/compose*", "web/packages/client/src/chord*", "web/packages/client/src/keyfilter*",
   "web/packages/client/src/clipboard*", "web/packages/client/src/fullscreen*", "web/packages/client/src/resize*",
   "web/packages/client/src/overlay.ts", "web/packages/client/src/watchers*", "web/packages/client/src/stats.ts",
-  "web/src/live-view/**", "web/src/watchers*", "web/src/lease*",
+  "web/src/live-view/**",
   "web/tests/e2e/desktop*", "web/tests/e2e/watch.spec.ts", "web/tests/e2e/live-view*",
   "web/tests/e2e/zz-live-view-states.spec.ts",
 ]
@@ -377,12 +375,11 @@ paths = [
 paths = [
   "web/packages/elements/**", "web/packages/api/**", "web/packages/client/api/**",
   "web/packages/client/package.json", "web/packages/client/README.md", "web/packages/client/src/index.ts",
-  "web/packages/client/src/internal.ts", "web/packages/client/src/trusted-types*",
+  "web/packages/client/src/trusted-types*",
   "web/packages/client/src/assets.ts", "web/scripts/**", "web/examples/**",
   "crates/salsa-edge/src/embed.rs", "crates/salsa-edge/src/embed/**", "crates/salsa-edge/src/embed_tests.rs",
   "crates/salsa-ledger/src/events.rs", "crates/salsa-control/src/embed_events.rs",
   "api/openapi.json", "web/tests/e2e/embed*",
   "api/released/**",  # the last release of the packages and the API, which embed.stability holds the tree to
   "web/packages/LICENSE.md",  # the packages' licence, which their tarballs carry (embed.packages.install)
-  "web/vite.config.ts",  # how the page's bundle is built: 52.bundle's budgets
 ]

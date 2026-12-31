@@ -95,7 +95,7 @@ hold_desktop G dev-vnc 8000 --egress v --type 'echo gateway-latency'
 wait_for 6 typed_stats || fail "after typing over V, the dev stats: $(head -c 800 "$W/stats-g.json" 2>/dev/null)"
 probe_done G 20 || fail "the typing probe didn't end"
 
-# A desktop larger than H.264 allows: scaled by 2 to fit 3840x2160.
+# A desktop larger than V's largest picture: scaled by 2 to fit 3840x2160.
 desktop big dev-vnc-big --egress v --hold-ms 2000
 [[ $RC == 0 ]] || fail "big: the probe exited $RC: $(tail -c 600 "$W/big.err")"
 jq -e '.error == null and .egress == "v" and .surface == [4096, 2160] and .picture == [2048, 1080]

@@ -299,7 +299,9 @@ def targets_list(self, q: str | None = None) -> tuple[int, object]:
 ```
 
 The page draws them in its own list, and opens one in the element of its kind: an ssh target in
-`<salsa-terminal>`, a vnc or rdp one in `<salsa-desktop>`:
+`<salsa-terminal>`, a vnc or rdp one in `<salsa-desktop>`, which is told which of the two it is
+(`protocol`: an rdp desktop opens at the element's size, with its sound and the person's keyboard
+layout):
 
 <!-- snippet: web/examples/plain/host.js -->
 ```js
@@ -310,6 +312,7 @@ function openTarget(target) {
     element.close();
   }
   element.target = target.name;
+  if (kind === 'desktop') element.protocol = target.kind === 'rdp' ? 'rdp' : 'vnc';
   byId(`host-${kind}-target`).textContent = target.name;
   element.connect();
   element.focus();
@@ -981,6 +984,7 @@ useEffect(() => {
   const element = ref.current;
   if (!['idle', 'closed', 'error'].includes(element.status.status)) element.close();
   element.target = opened.name;
+  if (kind === 'desktop') element.protocol = opened.protocol;
   element.connect();
   element.focus();
 }, [opened]);

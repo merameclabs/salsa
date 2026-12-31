@@ -12,7 +12,6 @@
       "types": "./dist/types/index.d.ts",
       "import": "./dist/salsa-client.js"
     },
-    "./internal": "./src/internal.ts",
     "./internal/*": "./src/*"
   },
   "files": [

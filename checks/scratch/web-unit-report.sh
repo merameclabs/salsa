@@ -154,7 +154,7 @@ check plain -- bash -c 'echo web-unit-required.sh is only named here'
 check tests.required -- bash "$C0/require-rust-tests.sh" a_test
 EOF
 listed=$(REPO_ROOT=$real GATE_MODE=list GATE_ID=list GATE_RESULTS=/dev/null GATE_DIR=$W/gate \
-  GATE_LOGDIR=/dev/null GATE_TMP=/dev/null GATE_RUN_DIR=/dev/null GATE_STAGE=any bash "$W/gate/gate.sh")
+  GATE_LOGDIR=/dev/null GATE_TMP=/dev/null GATE_RUN_DIR=/dev/null bash "$W/gate/gate.sh")
 want=$(printf 'check\tweb.unit-required\t900\tweb-unit\ncheck\tweb.unit.required\t60\tweb-unit\ncheck\tboth\t900\ttests-list,web-unit\ncheck\tplain\t900\t\ncheck\ttests.required\t900\ttests-list')
 [[ $listed == "$want" ]] || fail "gatelib.sh lists the lines as: $(printf '%s' "$listed" | cat -A)"
 echo ok

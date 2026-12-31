@@ -30,10 +30,9 @@ afterEach(() => {
   Object.assign(globalThis, { AudioContext: saved });
 });
 
-const storage = { getItem: () => null, setItem: () => {} };
 
 test('a context is made at a click only for a page that asks for sound, and for a desktop that has some', () => {
-  const audio = new PageAudio(() => {}, 'audio-worklet.js', storage);
+  const audio = new PageAudio(() => {}, 'audio-worklet.js');
   // The page can't play, or doesn't know yet: nothing is made.
   audio.ensure();
   assert.equal(made, 0);

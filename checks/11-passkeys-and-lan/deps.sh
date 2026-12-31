@@ -14,7 +14,8 @@
 # - rsa, that advisory's crate, reaches the tree only through webauthn-rs: its dependent is
 #   crypto-glue, whose dependents are webauthn-rs's own crates. It also reaches the adapter through
 #   IronRDP's sspi and picky (with winscard, sspi's), which parse RDP's certificates; the adapter
-#   holds no RSA private key (NTLM only: no smart card, no Kerberos). rsa's dependents are exactly
+#   holds no RSA private key (an RDP login is a password's, by Kerberos or NTLM: never a smart
+#   card's). rsa's dependents are exactly
 #   crypto-glue, picky, sspi and winscard, and the last three's dependents are IronRDP's own.
 # - The supervisor's normal tree has neither webauthn-rs nor rsa; the adapter's has no webauthn-rs.
 set -euo pipefail

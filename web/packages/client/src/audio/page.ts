@@ -1,25 +1,14 @@
 // The page's sound: whether it can play, its one `AudioContext`,
-// the worklet and the gain, Mute and its setting, and what the session bar and the test hook show.
+// the worklet and the gain, Mute, and what the test hook shows.
 // The frames never reach this thread: the net worker decodes them and posts them to the worklet
 // over a port this hands both.
 
 import { blankNetAudioStats, type NetAudioStats, type WorkletStats, type FromWorklet, type WorkletPort } from './protocol.ts';
-import { saveSetting, type SettingsStorage } from '../keyboard.ts';
 import { AAC_PROBE_CONFIG, OPUS_CONFIG } from './pipe.ts';
 
-/** `localStorage`'s key: `on` or `off`; anything else, or none, is `off`. */
-export const MUTED_KEY = 'salsa.audio.muted';
 /** Onsets kept for the test hook. */
 const ONSETS_KEPT = 100;
 
-/** The stored setting: muted only when it is `on`, and not when storage throws. */
-export function loadMuted(storage: SettingsStorage): boolean {
-  try {
-    return storage.getItem(MUTED_KEY) === 'on';
-  } catch {
-    return false;
-  }
-}
 
 /** Whether this page can play the sound: WebCodecs takes Opus, and there are audio worklets. */
 export async function canPlay(): Promise<boolean> {
@@ -56,11 +45,10 @@ export type PostToWorker = (
 export class PageAudio {
   readonly #post: PostToWorker;
   readonly #workletUrl: string | URL;
-  readonly #storage: SettingsStorage;
   #context: AudioContext | null = null;
   #gain: GainNode | null = null;
   #latencyTimer: ReturnType<typeof setInterval> | undefined;
-  #muted: boolean;
+  #muted = false;
   /** Whether this page asks for sound (the worker can decode, and the page can play). */
   asked = false;
   /** What the session opened last has no sound to play (a vnc desktop): `ensure()` makes no
@@ -74,11 +62,9 @@ export class PageAudio {
   /** The bar and the button follow. */
   onchange: () => void = () => {};
 
-  constructor(post: PostToWorker, workletUrl: string | URL, storage: SettingsStorage) {
+  constructor(post: PostToWorker, workletUrl: string | URL) {
     this.#post = post;
     this.#workletUrl = workletUrl;
-    this.#storage = storage;
-    this.#muted = loadMuted(storage);
   }
 
   get muted(): boolean {
@@ -101,20 +87,6 @@ export class PageAudio {
     if (!this.#heard) return 'none';
     if (this.#context?.state === 'suspended') return 'suspended';
     return this.#muted ? 'muted' : 'playing';
-  }
-
-  /** The session bar's text: null while hidden. */
-  get barText(): string | null {
-    switch (this.state) {
-      case 'none':
-        return null;
-      case 'suspended':
-        return 'audio: click to play';
-      case 'muted':
-        return 'audio: muted';
-      case 'playing':
-        return 'audio: playing';
-    }
   }
 
   /** In a click that opens or joins a desktop, or into one, or on Mute: the page's one context,
@@ -183,10 +155,9 @@ export class PageAudio {
     this.#worklet = m.stats;
   }
 
-  /** Mute's click: the gain alone, at once, and for later sessions. */
+  /** Mute's click: the gain alone, at once. */
   toggleMute(): void {
     this.#muted = !this.#muted;
-    saveSetting(this.#storage, MUTED_KEY, this.#muted ? 'on' : 'off');
     if (this.#gain !== null) this.#gain.gain.value = this.#muted ? 0 : 1;
     this.ensure();
     this.onchange();
