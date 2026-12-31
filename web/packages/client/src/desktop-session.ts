@@ -58,7 +58,7 @@ export interface DesktopFullscreenOptions {
 const NO_STORAGE: SettingsStorage = { getItem: () => null, setItem: () => {} };
 
 /** The egress a desktop asks for: `auto` (the default) lets the library
- * choose (V, rects where the browser can't decode H.264, passthrough for an rdp open in desktop
+ * choose (V, rects where the browser decodes none of the gateway's video codecs, passthrough for an rdp open in desktop
  * mode); `v`, `rects` (lossless) and `passthrough` are asked for as given, and `stills` asks a join
  * for stills (an open sends V). */
 export type DesktopEgress = 'auto' | 'v' | 'rects' | 'passthrough' | 'stills';
@@ -119,7 +119,7 @@ export type TappedInput =
   | { readonly kind: 'pointer'; readonly x: number; readonly y: number; readonly buttons: number }
   | { readonly kind: 'key'; readonly keysym: number; readonly down: boolean };
 
-/** What desktop mode needs, as the display worker and the H.264 probe report it. */
+/** What desktop mode needs, as the display worker and the codec probe report it. */
 export interface DesktopModeState {
   wasm: boolean;
   webgl2: boolean;

@@ -125,21 +125,6 @@ export type KeyMode = 'keysym' | 'scancode';
 /** A key the toolbar sends: its keysym, and its scancode for physical mode. */
 export type ToolbarKey = readonly [keysym: number, scancode: number];
 
-/** The toolbar's buttons: each one's keys, pressed in order and released in
- * reverse. */
-export const TOOLBAR_KEYS = {
-  'send-ctrl-alt-del': [
-    [0xffe3, 0x1d],
-    [0xffe9, 0x38],
-    [0xffff, 0xe053],
-  ],
-  'send-win': [[0xffeb, 0xe05b]],
-  'send-alt-tab': [
-    [0xffe9, 0x38],
-    [0xff09, 0x0f],
-  ],
-} as const satisfies Record<string, readonly ToolbarKey[]>;
-
 /** The Paste button's keystroke: Shift+Insert, which pastes in Windows'
  * edit controls and consoles and in X programs. */
 export const PASTE_KEYS: readonly ToolbarKey[] = [

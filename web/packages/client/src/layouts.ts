@@ -1,7 +1,7 @@
 // The keyboard layouts an RDP desktop connects with, and detecting the
 // user's from what Chromium's `navigator.keyboard.getLayoutMap()` resolves to.
 //
-// - Each layout has the id the wire carries (`Open.keyboard`), its name in the page, and its base
+// - Each layout has the id the wire carries (`Open.keyboard`) and its base
 //   layer: the character each of 48 keys types with no modifier, in `LAYOUT_CODES`' order. `·`
 //   marks a key that isn't compared: a dead key, Japanese's Hankaku/Zenkaku key, and
 //   `IntlBackslash` on `us` and `jp`, where platforms differ.
@@ -29,21 +29,20 @@ export const SKIP = '·';
 
 export interface KeyboardLayout {
   id: KeyboardLayoutId;
-  name: string;
   /** 48 characters, one per `LAYOUT_CODES` entry; `SKIP` for a key that isn't compared. */
   base: string;
 }
 
 /** The layouts, in the order detection tries them. */
 export const LAYOUTS: readonly KeyboardLayout[] = [
-  { id: 'us', name: 'English (US)', base: "`1234567890-=qwertyuiop[]asdfghjkl;'\\·zxcvbnm,./" },
-  { id: 'gb', name: 'English (UK)', base: "`1234567890-=qwertyuiop[]asdfghjkl;'#\\zxcvbnm,./" },
-  { id: 'de', name: 'German', base: '·1234567890ß·qwertzuiopü+asdfghjklöä#<yxcvbnm,.-' },
-  { id: 'fr', name: 'French', base: '²&é"\'(-è_çà)=azertyuiop·$qsdfghjklmù*<wxcvbn,;:!' },
-  { id: 'es', name: 'Spanish', base: "º1234567890'¡qwertyuiop·+asdfghjklñ·ç<zxcvbnm,.-" },
-  { id: 'it', name: 'Italian', base: "\\1234567890'ìqwertyuiopè+asdfghjklòàù<zxcvbnm,.-" },
-  { id: 'se', name: 'Swedish', base: "§1234567890+·qwertyuiopå·asdfghjklöä'<zxcvbnm,.-" },
-  { id: 'jp', name: 'Japanese (JIS)', base: '·1234567890-^qwertyuiop@[asdfghjkl;:]·zxcvbnm,./' },
+  { id: 'us', base: "`1234567890-=qwertyuiop[]asdfghjkl;'\\·zxcvbnm,./" },
+  { id: 'gb', base: "`1234567890-=qwertyuiop[]asdfghjkl;'#\\zxcvbnm,./" },
+  { id: 'de', base: '·1234567890ß·qwertzuiopü+asdfghjklöä#<yxcvbnm,.-' },
+  { id: 'fr', base: '²&é"\'(-è_çà)=azertyuiop·$qsdfghjklmù*<wxcvbn,;:!' },
+  { id: 'es', base: "º1234567890'¡qwertyuiop·+asdfghjklñ·ç<zxcvbnm,.-" },
+  { id: 'it', base: "\\1234567890'ìqwertyuiopè+asdfghjklòàù<zxcvbnm,.-" },
+  { id: 'se', base: "§1234567890+·qwertyuiopå·asdfghjklöä'<zxcvbnm,.-" },
+  { id: 'jp', base: '·1234567890-^qwertyuiop@[asdfghjkl;:]·zxcvbnm,./' },
 ];
 
 // The ids are the wire's, in its order.
@@ -65,11 +64,6 @@ export function detectLayout(map: LayoutMapLike): KeyboardLayoutId | null {
     if (LAYOUT_CODES.every((code, i) => chars[i] === SKIP || map.get(code) === chars[i])) return layout.id;
   }
   return null;
-}
-
-/** A layout's name in the page. */
-export function layoutName(id: KeyboardLayoutId): string {
-  return LAYOUTS.find((l) => l.id === id)?.name ?? id;
 }
 
 /** Whether `value` is a layout id. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { LAYOUTS, LAYOUT_CODES, SKIP, detectLayout, isLayoutId, layoutName } from './layouts.ts';
+import { LAYOUTS, LAYOUT_CODES, SKIP, detectLayout, isLayoutId } from './layouts.ts';
 import { KEYBOARD_LAYOUTS } from './swp/control.ts';
 
 /** A map that types each layout's base layer, with `·` keys typing `fill` (as a real keyboard's
@@ -38,8 +38,6 @@ test("each layout's base layer identifies it, and no other", () => {
   // German's dead keys, as Chromium reports them.
   const de = mapOf(LAYOUTS[2]!.base, 'Dead');
   assert.equal(detectLayout(de), 'de');
-  assert.equal(layoutName('de'), 'German');
-  assert.equal(layoutName('jp'), 'Japanese (JIS)');
 });
 
 test('a map that differs in one compared key, lacks one, or is empty identifies no layout', () => {
@@ -76,10 +74,6 @@ test("the layout ids are the wire's", () => {
     [...KEYBOARD_LAYOUTS],
   );
   assert.deepEqual([...KEYBOARD_LAYOUTS], ['us', 'gb', 'de', 'fr', 'es', 'it', 'se', 'jp']);
-  assert.deepEqual(
-    LAYOUTS.map((l) => l.name),
-    ['English (US)', 'English (UK)', 'German', 'French', 'Spanish', 'Italian', 'Swedish', 'Japanese (JIS)'],
-  );
   for (const id of KEYBOARD_LAYOUTS) assert.ok(isLayoutId(id));
   for (const other of ['xx', '', 'US', 'auto', 'translated']) assert.ok(!isLayoutId(other), other);
 });

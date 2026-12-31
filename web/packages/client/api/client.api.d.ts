@@ -1330,7 +1330,7 @@ export declare const Channel: {
 export declare const FIRST_DYNAMIC_CHANNEL = 16;
 /** `display/0`: the display channel of output 0, a desktop session's main channel. */
 export declare const DISPLAY_CHANNEL = 16;
-/** `video/0`: the gateway's H.264 stream of a desktop session. Server → client only. */
+/** `video/0`: the gateway's video stream of a desktop session. Server → client only. */
 export declare const VIDEO_CHANNEL = 17;
 /** A decoded message, tagged with the channel registry that decoded it. */
 export type ChannelMessage = {
@@ -2858,7 +2858,7 @@ export interface DesktopFullscreenOptions {
     pointerLock?: boolean;
 }
 /** The egress a desktop asks for: `auto` (the default) lets the library
- * choose (V, rects where the browser can't decode H.264, passthrough for an rdp open in desktop
+ * choose (V, rects where the browser decodes none of the gateway's video codecs, passthrough for an rdp open in desktop
  * mode); `v`, `rects` (lossless) and `passthrough` are asked for as given, and `stills` asks a join
  * for stills (an open sends V). */
 export type DesktopEgress = 'auto' | 'v' | 'rects' | 'passthrough' | 'stills';
@@ -2912,7 +2912,7 @@ export interface DesktopPlayerLink {
         frames: number;
     };
 }
-/** What desktop mode needs, as the display worker and the H.264 probe report it. */
+/** What desktop mode needs, as the display worker and the codec probe report it. */
 export interface DesktopModeState {
     wasm: boolean;
     webgl2: boolean;
