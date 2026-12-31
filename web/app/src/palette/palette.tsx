@@ -72,7 +72,7 @@ function to(url: string): void {
 const RUNS = 5;
 const RECENT = 5;
 
-/** Agents' pages after its first (Service principals, which Agents opens on), for an admin. */
+/** Agents' pages after its first (the service principals, which Agents opens on), for an admin. */
 const AGENT_PAGES = [
   ['admin-providers', 'agents.nav.providers'],
   ['admin-clients', 'agents.nav.clients'],
@@ -180,7 +180,7 @@ export function Palette({ open, places, admin, dev, person, onClose, onSignOut }
   }
   const page = t('palette.kind.page');
   for (const place of places) add(`place ${place.id}`, place.icon, place.text, page, empty ? 4 : 2, () => to(place.href));
-  // Agents' own pages: "providers" finds LLM providers, which a new server needs first.
+  // Agents' own pages: "providers" finds Model providers, which a new server needs first.
   if (admin) {
     for (const [view, label] of AGENT_PAGES) add(`place ${view}`, bot, t(label), page, empty ? 4 : 2, () => to(href({ view })));
   }

@@ -24,7 +24,7 @@ export interface WorkspaceTab {
   readonly kind: 'target' | 'join';
   /** A target's name, or a joined session's id. */
   readonly name: string;
-  /** A join's element, from its link; null for a target until the view reads its kind. */
+  /** A join's element, from its link; null for a target, whose kind the session view reads. */
   readonly sessionKind: SessionKind | null;
   /** A join's session, once the view has read it (the live sessions' readers alone can). */
   readonly joined?: Joined;
@@ -100,9 +100,4 @@ export function withJoined(ws: Workspace, key: string, joined: Joined): Workspac
 export function joinedOf(ws: Workspace, route: Route): Joined | null {
   if (route.view !== 'join') return null;
   return ws.tabs.find((tab) => tab.key === keyOf(route))?.joined ?? null;
-}
-
-/** Sets a target tab's kind once the view has read it. */
-export function withKind(ws: Workspace, key: string, sessionKind: SessionKind): Workspace {
-  return { ...ws, tabs: ws.tabs.map((tab) => (tab.key === key ? { ...tab, sessionKind } : tab)) };
 }

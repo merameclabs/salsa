@@ -168,7 +168,7 @@ export function unpackTask(me: string, kept: KeptTask): void {
 export function sayBack(back: string, unsure: string, again: ((names: string) => string) | null): void {
   if (who === '' || draft === EMPTY || starting) return;
   const names = Object.keys(draft.values).filter((name) => draft.values[name] === '');
-  const said = once.doubt === 'none' ? back : once.doubt === 'safe' ? unsure : why;
+  const said = once.doubt === 'none' ? back : unsure;
   why = again === null || names.length === 0 ? said : `${said} ${again(names.join(', '))}`;
 }
 

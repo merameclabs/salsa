@@ -11,8 +11,8 @@
 // Its steps show where the admin is: their passkey (this page), then the server's
 // set-up (home's checklist, whose title the second step's is).
 //
-// The body of its page: the shell gives it its root and heading (the welcome card), and loads it as a
-// chunk of its own.
+// The body of its page: the shell gives it its root and heading (the welcome card), and loads it with
+// the person's views' chunk.
 
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 

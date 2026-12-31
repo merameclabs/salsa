@@ -227,7 +227,7 @@ export class RecordsEngine implements Engine {
     try {
       this.#caps = await this.#surface.capabilities();
       const stream = await this.#open();
-      if (this.#disposed) return;
+      if (this.#disposed) return void this.#drop(stream);
       const s = stream.summary;
       if (s.kind !== 'desktop') {
         stream.abort.abort();
@@ -246,11 +246,6 @@ export class RecordsEngine implements Engine {
 
   get position(): number {
     return this.#position;
-  }
-
-  /** The records' summary, once it has come. */
-  get summary(): Summary | null {
-    return this.#summary;
   }
 
   get duration(): number {
@@ -486,13 +481,25 @@ export class RecordsEngine implements Engine {
       summary: null as unknown as Summary,
       reading: null,
     };
-    while (stream.reader.summary === null) {
-      if (!(await this.#readOnce(stream))) {
-        stream.reader.finish();
+    try {
+      while (stream.reader.summary === null) {
+        if (!(await this.#readOnce(stream))) {
+          stream.reader.finish();
+        }
       }
+    } catch (e) {
+      // Not yet `#stream`, so nothing else would end the request.
+      this.#drop(stream);
+      throw e;
     }
     stream.summary = stream.reader.summary;
     return stream;
+  }
+
+  /** Ends a request that isn't to be read (further). */
+  #drop(stream: Stream): void {
+    stream.abort.abort();
+    void stream.body.cancel().catch(() => {});
   }
 
   /** Makes `stream` the one read, and the worker's attachment starts again. */
@@ -776,7 +783,10 @@ export class RecordsEngine implements Engine {
     // A drain of the old attachment's answers in order; it isn't waited for.
     this.#draining?.resolve();
     this.#draining = null;
-    this.#begin(await this.#open(fromMs));
+    const stream = await this.#open(fromMs);
+    // Closed meanwhile: `dispose()` had no stream to end, and nothing starts again.
+    if (this.#disposed) return void this.#drop(stream);
+    this.#begin(stream);
     this.#position = 0;
   }
 

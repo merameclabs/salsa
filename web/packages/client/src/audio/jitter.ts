@@ -190,7 +190,7 @@ export class JitterBuffer {
     }
     this.#overFor = this.#overFor < 0 ? 0 : this.#overFor + played;
     if (msOf(this.#overFor) < TRIM_AFTER_MS) return;
-    // The head may be partly played: whole frames after it go first, then it if still over.
+    // The head may be partly played, so it stays: whole frames after it go.
     while (this.#chunks.length > 1) {
       const next = this.#chunks[1]!;
       if (msOf(this.#depth - next.left.length) < target) break;

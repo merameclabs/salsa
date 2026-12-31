@@ -15,7 +15,7 @@
 // created only where `trustedTypes` exists.
 
 /** Salsa's page's assets base, under its origin. */
-export const PAGE_ASSETS = '/assets/';
+const PAGE_ASSETS = '/assets/';
 
 /** The path an assets base names, ending in `/`; throws if it isn't on `origin`. */
 export function assetsPath(base: string | URL, origin: string): string {

@@ -215,7 +215,7 @@ export class RecordingPlayer extends EventTarget {
     return this.#engine.load();
   }
 
-  /** Plays from the position. In a user gesture, a desktop's sound starts at 1×. */
+  /** Plays from the position. In a user gesture, a desktop's sound starts. */
   play(): void {
     if (!this.#disposed) this.#engine.play();
   }
@@ -234,7 +234,8 @@ export class RecordingPlayer extends EventTarget {
     return this.#engine.speed;
   }
 
-  /** 1, 2, 4, 8 or 16; any other is a `RangeError`. A desktop's sound plays at 1× only. */
+  /** 1, 2, 4, 8 or 16; any other is a `RangeError`. A desktop's sound plays up to 8×
+   * (`SOUND_SPEED_MAX`), and is silent above. */
   set speed(speed: PlayerSpeed) {
     if (!SPEEDS.includes(speed)) throw new RangeError(`speed is 1, 2, 4, 8 or 16, not ${String(speed)}`);
     this.#engine.speed = speed;
