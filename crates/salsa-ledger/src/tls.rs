@@ -17,7 +17,7 @@
 //!   [`DEV_CERT_DAYS`] from an hour before it is made, with `digitalSignature` and `serverAuth`,
 //!   as Apple's platforms require. Each start makes a new one in its place when a file is missing,
 //!   when fewer than [`DEV_CERT_RENEW_DAYS`] remain or it has expired (`expiring`), or when it is
-//!   valid for longer than [`DEV_CERT_DAYS`] (`no_expiry`: every one an older build made). A
+//!   valid for longer than [`DEV_CERT_DAYS`] (`no_expiry`). A
 //!   server that runs into those 30 days renews it while it serves ([`watch`]): the supervisor,
 //!   which may write `tls/` as the sandboxed edge may not, makes the new files and sends them, and
 //!   new connections get the new certificate ([`Served`]), which a Salsa client's code pins from
