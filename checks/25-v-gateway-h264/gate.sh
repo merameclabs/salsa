@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate 25: V: gateway H.264 decoded with WebCodecs. Run with `just gate`. Line types:
+# Gate 25: V: the gateway's video decoded with WebCodecs. Run with `just gate`. Line types:
 # tools/checks/gatelib.sh.
 # - Gate 00 builds the release binaries and runs every Rust, web and e2e test, the V tests
 #   included (three times).

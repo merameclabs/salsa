@@ -10,7 +10,7 @@
 # picture, so `salsa encode`'s low-delay CBR picks the QP):
 # - the dev stats show the CBR's QP for the native rung's last access unit;
 # - each key frame that came after SETTLE_S is at most KEY_MAX_MS of the line (the CBR's target is a
-#   quarter second of the edge's rate; OpenH264's own rate control made them 3 to 4 times that);
+#   quarter second of the edge's rate);
 # - over the hold's last WINDOW_S seconds the picture kept coming: at least MIN_FPS access units a
 #   second, none more than GAP_MS after the one before, key frames and all.
 set -euo pipefail
