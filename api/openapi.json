@@ -23033,26 +23033,6 @@
           }
         }
       },
-      "TeamsAccount": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "linked_at"
-        ],
-        "description": "A linked Teams account: never its ids or its conversation.",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "The name Teams shows for it."
-          },
-          "linked_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When it was linked."
-          }
-        }
-      },
       "TeamsLinkCode": {
         "type": "object",
         "additionalProperties": false,

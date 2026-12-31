@@ -532,7 +532,7 @@ RESPONSE_SCHEMAS = {"Error", "Session", "SessionOpened", "SessionList", "JobResu
                     "Skill", "SkillList", "RunSkill",
                     "SkillDraft",
                     "PushSubscription", "PushSubscriptionList",
-                    "TeamsAccount", "TeamsLinkCode",
+                    "TeamsLinkCode",
                     "ClientStatus", "ClientCode",
                     "EmbedEvents", "EmbedEvent",
                     "FileUploaded",

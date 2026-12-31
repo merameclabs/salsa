@@ -4999,14 +4999,6 @@ export interface PushSubscriptionCreate {
   readonly keys: PushSubscriptionKeys;
 }
 
-/** A linked Teams account: never its ids or its conversation. */
-export interface TeamsAccount {
-  /** The name Teams shows for it. */
-  readonly name: string;
-  /** When it was linked. */
-  readonly linked_at: string;
-}
-
 /** A code that links the chat account that sends it to the bot. */
 export interface TeamsLinkCode {
   /** Eight letters and digits. */
