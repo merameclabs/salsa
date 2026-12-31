@@ -96,7 +96,7 @@ development (`crates/salsa-edge/src/http.rs`):
 
 | Route | Answer |
 |---|---|
-| `GET /` | 303 to `/app/`. A root link with a query (`/?join=ID`, `/?confirm=ID`, `/?consent=ID`, `/?play=ID`, `/?login_error=CODE`) goes to the app's page for the same thing. |
+| `GET /` | 303 to `/app/`, and `/?login_error=CODE`, where a sign-in that failed lands, to `/app/sign-in?login_error=CODE`. |
 | `GET /app` | 308 to `/app/` |
 | `GET /app/` and `GET /app/{*path}` | `index.html`, `Cache-Control: no-cache`, so every route of the app has a deep link. A path under `assets/` with no file is 404, never the page. |
 | `GET /app/assets/{*path}` | the file, `public, max-age=31536000, immutable`: each name carries a hash of its content |

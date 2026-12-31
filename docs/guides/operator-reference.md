@@ -207,7 +207,7 @@ The classes' defaults:
 Connections, their secrets, people's roles, the agents' policy and model providers are in the
 store, set in the app or with the CLI below: not in the config. The mail server is set in the app
 too, unless `[smtp]` gives one. `[[target]]`,
-`[terminal]` and `[jobs]` are read with `--dev` alone, and `[secrets]` is refused.
+`[terminal]` and `[jobs]` are read with `--dev` alone.
 
 ## The CLI
 
