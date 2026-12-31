@@ -12,6 +12,11 @@ half of sspi 0.23.1's fix for Devolutions/sspi-rs#772:
   sequence number.
 - `src/pku2u/mod.rs`: PKU2U enforces it, as before.
 
+Every other file under `src/` is as published. The published crate's files that no build reads
+are left out: `Cargo.lock`, `Cargo.toml.orig`, `.cargo_vcs_info.json`, `CHANGELOG.md`, `tools/`
+and its repository's settings (`.github/`, `.gitignore`, `cliff.toml`, `clippy.toml`,
+`release-plz.toml`, `rustfmt.toml`, `rust-toolchain.toml`, `Info.plist`).
+
 Without it, every Kerberos login to a Windows host failed after its tickets: "invalid MIC token
 sequence number: expected N but got 0". sspi 0.23.1 has the fix, but changes `KerberosConfig` and
 more, which IronRDP 0.12's connector doesn't compile against. Drop this directory, and the patch

@@ -128,7 +128,7 @@ struct Latest {
 #[derive(Debug)]
 pub struct Epochs {
     opened: Instant,
-    /// `[rdp] epochs`: `Off` forces none.
+    /// What the target's probe found ([`RdpEpochs`]): `Off` forces none.
     mode: RdpEpochs,
     /// The `Epoch`s in the display stream, the first included.
     count: u64,
@@ -408,7 +408,7 @@ impl Epochs {
     /// moment to look at them again (the time and idle rules' exact moment, the bytes rule's
     /// recheck).
     fn earliest(&self, now: Instant) -> Option<Instant> {
-        // With `[rdp] epochs = "off"` nothing is forced, ever.
+        // With `RdpEpochs::Off` nothing is forced, ever.
         if self.mode == RdpEpochs::Off
             || !self.returning()
             || self.capable == Some(false)

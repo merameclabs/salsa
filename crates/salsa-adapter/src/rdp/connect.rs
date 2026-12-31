@@ -56,6 +56,8 @@ use crate::{Failure, fail};
 pub const CLIENT_NAME: &str = "salsa";
 /// The most characters of the core data's `clientName` (MS-RDPBCGR 2.2.1.3.2: 15 and a null).
 pub const MAX_CLIENT_NAME: usize = 15;
+// A session's code, which the edge finds the session by, is as long as the name may be.
+const _: () = assert!(MAX_CLIENT_NAME == salsa_ipc::SESSION_CODE_CHARS);
 
 /// A session's code (`design/security.md` §12), the core data's
 /// `clientName` and device redirection's computer name, which the target logs (its
@@ -72,9 +74,6 @@ pub fn session_code(id: &str) -> String {
         CLIENT_NAME.to_owned()
     }
 }
-/// The keyboard layout at connect without one from the page: US English,
-/// as [`KeyboardLayout::Us`], with an IBM enhanced keyboard (type 4, subtype 0).
-pub const KEYBOARD_LAYOUT: u32 = 0x0409;
 
 /// The TLS stream to the server.
 pub type Tls<S> = tokio_rustls::client::TlsStream<S>;
