@@ -44,7 +44,7 @@
 // - A keysym goes with the set-1 scancode of its key (scancode.ts), when it has one: a vnc server
 //   that takes QEMU's Extended Key Event gets both. Composed text has none.
 // - An RDP desktop's keys are keysyms too (translated mode): the adapter finds their
-//   keys. With `?keyboard=physical` they are set-1 scancodes from `KeyboardEvent.code`
+//   keys. In physical mode (keyboard.ts) they are set-1 scancodes from `KeyboardEvent.code`
 //   (scancode.ts): RDP's physical keyboard, repeats included, released as keysyms are. Composed
 //   text goes as keysyms in both modes.
 // - A key whose character needs Shift and came without it (Playwright's `type`, an on-screen

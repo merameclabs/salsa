@@ -28,7 +28,7 @@ import { poolSize } from './display/pool.ts';
 import { sessionWorker } from './workers.ts';
 import type { Cover, FromDisplay, Look, LookAsk, ToDisplay } from './display/protocol.ts';
 import { type DecoderHost, chooseEgress, decodableCodecs, desktopMode, joinEgress, openEgress } from './egress.ts';
-import { isLayoutSetting, type KeyboardChoice, type LayoutSetting, type SettingsStorage, keyboardMode, loadSettings } from './keyboard.ts';
+import { isLayoutSetting, type KeyboardChoice, type LayoutSetting, keyboardMode } from './keyboard.ts';
 import { browserLayout } from './layouts.ts';
 import { Lifecycle, type LifecycleAction } from './lifecycle.ts';
 import type { FromWorker, NetState, PointerSent, SessionState } from './net/protocol.ts';
@@ -53,9 +53,6 @@ export interface DesktopFullscreenOptions {
   /** A click on the desktop locks the pointer to it while the full screen lasts (design §9). */
   pointerLock?: boolean;
 }
-
-/** A storage that keeps nothing: an embedder's session remembers no setting. */
-const NO_STORAGE: SettingsStorage = { getItem: () => null, setItem: () => {} };
 
 /** The egress a desktop asks for: `auto` (the default) lets the library
  * choose (V, rects where the browser decodes none of the gateway's video codecs, passthrough for an rdp open in desktop
@@ -149,7 +146,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   /** The egress the host asked for (the page's `?egress=`, or the `egress` option); null for the
    * library's choice. */
   readonly #asked: Egress | null;
-  readonly #keyboard: { query: string | null; settings: KeyboardSettings; detected: Promise<KeyboardLayoutId | null> };
+  readonly #keyboard: { settings: KeyboardSettings; detected: Promise<KeyboardLayoutId | null> };
   #detected: KeyboardLayoutId | null = null;
   #keyboardChoice: KeyboardChoice | null = null;
   #details: DesktopDetails = NO_DETAILS;
@@ -184,8 +181,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     super(container, options);
     this.#asked = EGRESSES.find((e) => e === options.egress) ?? null;
     this.#keyboard = {
-      query: null,
-      settings: loadSettings(NO_STORAGE, applePlatform()),
+      settings: { layout: 'auto', cmdCtrl: applePlatform() },
       detected: browserLayout(),
     };
     void this.#keyboard.detected.then((id) => {
@@ -227,7 +223,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     } catch {
       // The sound fails alone; the worker's failure says why.
     }
-    this.#audio = new PageAudio((m, t) => this.#audioPost(m, t), workletUrl, NO_STORAGE);
+    this.#audio = new PageAudio((m, t) => this.#audioPost(m, t), workletUrl);
     this.#audio.onchange = () => this.#detailsChanged();
     // A session that connects asks for sound: the answer is known before a
     // click, so that the click's `ensure()` may start the context.
@@ -724,7 +720,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
    * the open and kept for the session. */
   async chooseKeyboard(): Promise<KeyboardChoice> {
     const k = this.#keyboard;
-    return keyboardMode(k.query, k.settings.layout, await k.detected);
+    return keyboardMode(k.settings.layout, await k.detected);
   }
 
   /** @internal The open's keyboard: an rdp desktop's choice, or null (a vnc desktop's keys are

@@ -3418,9 +3418,6 @@ export declare class CheckpointCache {
 
 // src/keyboard.d.ts
 import type { KeyboardLayoutId } from './swp/control.ts';
-/** `localStorage`'s keys. */
-export declare const LAYOUT_KEY = "salsa.keyboard.layout";
-export declare const CMD_CTRL_KEY = "salsa.keyboard.cmd-ctrl";
 /** The setting: detection, translated mode, or a layout the user chose. */
 export type LayoutSetting = 'auto' | 'translated' | KeyboardLayoutId;
 /** What an `Open` of an rdp target does with the keyboard. */
@@ -3429,22 +3426,10 @@ export interface KeyboardChoice {
     /** `Open.keyboard`: the layout the host connects with, or `null` for none (US). */
     layout: KeyboardLayoutId | null;
 }
-/** The keyboard's mode, from the query's `keyboard` (or `null`), the setting, and the detected layout. */
-export declare function keyboardMode(query: string | null, setting: LayoutSetting, detected: KeyboardLayoutId | null): KeyboardChoice;
+/** The keyboard's mode, from the setting and the detected layout. */
+export declare function keyboardMode(setting: LayoutSetting, detected: KeyboardLayoutId | null): KeyboardChoice;
 /** Whether `value` is a setting's value. */
 export declare function isLayoutSetting(value: string): value is LayoutSetting;
-/** The storage the settings live in: `localStorage`, or a stand-in. */
-export interface SettingsStorage {
-    getItem(key: string): string | null;
-    setItem(key: string, value: string): void;
-}
-/** The stored settings, or their defaults: `auto`, and the remap on for an Apple platform. */
-export declare function loadSettings(storage: SettingsStorage, apple: boolean): {
-    layout: LayoutSetting;
-    cmdCtrl: boolean;
-};
-/** Stores a setting; a storage that throws keeps it for this page only. */
-export declare function saveSetting(storage: SettingsStorage, key: string, value: string): void;
 /** What a key or pointer event carries that `LockSync` reads. */
 export interface ModifierStateLike {
     /** A key event's `code`; a pointer event has none. */
