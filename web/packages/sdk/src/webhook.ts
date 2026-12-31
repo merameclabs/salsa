@@ -33,8 +33,10 @@ export function readWebhook(
     return typeof value === 'string' ? value : '';
   };
   const text = secret.trim();
-  const key = Buffer.from(text.startsWith(PREFIX) ? text.slice(PREFIX.length) : text, 'base64');
-  if (key.length === 0) throw new SalsaError('invalid_request', "the secret isn't whsec_ and base64");
+  const encoded = text.startsWith(PREFIX) ? text.slice(PREFIX.length) : text;
+  // `Buffer.from` skips what isn't base64: a secret with such a character is refused whole.
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 !== 0) throw new SalsaError('invalid_request', "the secret isn't whsec_ and base64");
+  const key = Buffer.from(encoded, 'base64');
   const at = named('webhook-timestamp');
   const signed = createHmac('sha256', key).update(`${named('webhook-id')}.${at}.`).update(body).digest();
   const expected = Buffer.from(`v1,${signed.toString('base64')}`);

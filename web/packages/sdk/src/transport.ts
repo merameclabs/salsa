@@ -58,6 +58,9 @@ async function restError(response: Response): Promise<SalsaError> {
 /** HTTPS to the server, with tokens and proofs. */
 export class Transport {
   #agent: AgentFile;
+  /** The server, as the agent file named it when the transport was made: the file read again
+   * (`#fetchToken`) brings a new key, never another server. */
+  readonly #url: string;
   readonly #options: TransportOptions;
   #token: string | null = null;
   #tokenUntil = 0;
@@ -68,11 +71,12 @@ export class Transport {
 
   constructor(agent: AgentFile, options: TransportOptions) {
     this.#agent = agent;
+    this.#url = agent.server.url;
     this.#options = options;
   }
 
   get url(): string {
-    return this.#agent.server.url;
+    return this.#url;
   }
 
   get principal(): string {
