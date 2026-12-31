@@ -340,7 +340,7 @@ pub(crate) fn note(kind: Kind, id: &str, task: &str, target: &str, event: &Value
                 // model's or the target's): its `ended_reason`.
                 _ => match detail["why"].as_str() {
                     Some(crate::runs::WHY_PROVIDER) => format!(
-                        "it failed: {}. Its LLM provider {} is an admin's to mend, under Agents, \
+                        "it failed: {}. Its model provider {} is an admin's to mend, under Agents, \
                          Model providers",
                         reason_of(event),
                         detail["provider"].as_str().unwrap_or("")
@@ -614,8 +614,9 @@ pub(crate) async fn server(state: &AppState, title: String, body: String, mut di
     }
 }
 
-/// Sends `note` to each browser of `owner`'s, and to their Teams chat ([`crate::teams::notify`],
-/// with `event`, what it tells of), if their preferences choose `kind`.
+/// Sends `note` to each browser of `owner`'s, and to their chat ([`crate::chat::notify`], with
+/// `event`, what it tells of), if their preferences choose `kind`; with no browser to push to, to
+/// their email ([`crate::mail::notify`]).
 pub(crate) async fn send(state: &AppState, owner: &str, kind: Kind, note: &Note, event: &Value) {
     let who = owner.to_owned();
     let read = state
@@ -1401,7 +1402,7 @@ pub(crate) mod tests {
         assert_eq!(
             n.body,
             "Print it, on box: it failed: the provider answered 400: You have reached your \
-             specified API usage limits. Its LLM provider claude is an admin's to mend, under \
+             specified API usage limits. Its model provider claude is an admin's to mend, under \
              Agents, Model providers."
         );
         let long = json!({"text": format!("{}\nmore", "b".repeat(300)), "detail": {"state": "failed", "why": "turns"}});
