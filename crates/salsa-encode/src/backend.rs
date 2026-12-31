@@ -219,7 +219,8 @@ pub fn bitrate(geometry: &Geometry) -> u32 {
 }
 
 /// Why a build without the `h264` feature makes no H.264.
-pub const NO_H264: &str = "this build has no H.264 encoder: Salsa's streams are AV1, and its H.264      encoder (OpenH264) is a cargo feature, `h264`, that the builds Salsa ships leave out";
+pub const NO_H264: &str = "this build has no H.264 encoder: Salsa's streams are AV1, and its \
+     H.264 encoder (OpenH264) is a cargo feature, `h264`, that the builds Salsa ships leave out";
 
 /// A software encoder of one stream, in one of the codecs `salsa encode` makes.
 pub enum Coder {
@@ -706,6 +707,10 @@ mod tests {
         let mut software = Software::default();
         let h264 = software.set_codec(VideoCodec::H264);
         assert_eq!(h264.is_ok(), cfg!(feature = "h264"));
+        if let Err(StreamError::Encoder(why)) = h264 {
+            // What a person reads in the session's failure: one sentence, spaced as one.
+            assert!(why == NO_H264 && !why.contains("  "), "{why:?}");
+        }
         assert_eq!(CODECS.contains(&VideoCodec::H264), cfg!(feature = "h264"));
         assert_eq!(CODECS[0], DEFAULT_CODEC);
     }
