@@ -467,7 +467,7 @@ kind; a confirmation's once it is decided), `salsa-agent-request-reason`, `salsa
   value when unset. The recordings list and the agent also read the status colours, each with the
   `-subtle` it stands on (`--salsa-color-success`, `-warning`, `-danger` and `-info`: a
   recording's state, a run's pill, a held action's card, the agent's request; a run that is Done
-  has the neutral colours). The agent reads `--salsa-color-danger-text` (Stop's words, on `-danger`),
+  has the neutral colours). The agent reads
   `--salsa-color-accent-subtle` (behind the person's own words) and `--salsa-radius-lg` (a
   message's and a card's corners). What it colours with a token it also
   gives that theme's text colour, so a host that sets the surfaces sets `--salsa-color-text` too. Two fall back to another token when unset: `-sunken` (a field's background) to `-bg`, and `-border-subtle` (the lines between rows and
