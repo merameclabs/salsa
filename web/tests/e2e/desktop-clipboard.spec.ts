@@ -119,7 +119,7 @@ test('text selected in the desktop reaches the local clipboard', async ({ page, 
   const stats = await desktopClipboard(page);
   expect(stats.received).toBeGreaterThanOrEqual(1);
   expect(stats.written).toBeGreaterThanOrEqual(1);
-  expect(stats).toMatchObject({ promised: 0, failed: 0, toast: false });
+  expect(stats).toMatchObject({ promised: 0, failed: 0 });
   await expect(offer(page)).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
 });
@@ -143,7 +143,7 @@ test("a copy chord takes the desktop's next text", async ({ page, context }) => 
   await selectWord(page, v, 3, 1);
   await expect.poll(() => localClipboard(page), { timeout: 5000 }).toBe(second);
   await expect.poll(async () => (await desktopClipboard(page)).promised, { timeout: 3000 }).toBe(1);
-  expect(await desktopClipboard(page)).toMatchObject({ failed: 0, toast: false });
+  expect(await desktopClipboard(page)).toMatchObject({ failed: 0 });
   // The chord went to the desktop as keys, like any other.
   const keys = (await desktopKeys(page)).filter((k) => k.down).map((k) => k.keysym);
   expect(keys.slice(-2)).toEqual([0xffe3, 0x43]);
@@ -167,7 +167,7 @@ test('where the browser refuses the write, a toast offers the text', async ({ pa
   const copy = toast.getByTestId('app-toast-action');
   await expect(copy).toHaveText('Copy it here');
   const refused = await desktopClipboard(page);
-  expect(refused).toMatchObject({ written: 0, toast: true });
+  expect(refused).toMatchObject({ written: 0 });
   expect(refused.failed).toBeGreaterThanOrEqual(1);
   // With the permission, the button writes the text in its click (the app's, with the text the
   // toast holds), and the toast hides.
@@ -221,7 +221,7 @@ test("a to-remote target blocks the desktop's text, with a notice", async ({ pag
   await expect(notice(page).locator('.ds-toast-text')).toHaveText('Blocked: this target doesn’t allow copying text out', { timeout: 5000 });
   await expect(notice(page)).toHaveAttribute('data-kind', 'clipboard_from_remote');
   expect(await localClipboard(page)).toBe(pasted);
-  expect(await desktopClipboard(page)).toMatchObject({ received: 0, written: 0, toast: false });
+  expect(await desktopClipboard(page)).toMatchObject({ received: 0, written: 0 });
 });
 
 test('a from-remote target blocks a paste, with a notice', async ({ page, context }) => {

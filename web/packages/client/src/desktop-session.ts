@@ -246,7 +246,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     visibility();
 
     // A desktop's text on its way to the local clipboard: through a copy
-    // chord's promise, directly, or by the toast's button where the browser refuses.
+    // chord's promise, or directly. A write the browser refuses is told in the `clipboard` event.
     this.#clipboard = new DesktopClipboard(
       {
         writeText: (text) =>
@@ -295,7 +295,6 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         },
       },
       realClock,
-      () => {},
     );
 
     this.#view = new DesktopView(container, canvas, gl, input, {

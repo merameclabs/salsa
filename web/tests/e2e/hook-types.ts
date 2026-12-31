@@ -121,8 +121,8 @@ export interface SalsaTestHook {
    * and the last 100 `Resize`s sent, timed as keys are. */
   desktopResize(): DesktopResizeView;
   /** A desktop's clipboard: texts sent, texts received, writes to the local clipboard
-   * that worked, how many of them went through a copy chord's promise, writes the browser
-   * refused, and whether the toast shows. Never a text. */
+   * that worked, how many of them went through a copy chord's promise, and writes the browser
+   * refused. Never a text. */
   desktopClipboard(): ClipboardStats;
   /** The desktop's keyboard: the key mode, the layout the last `Open` sent (null for
    * none), the detected layout, the setting, the Cmd remap, the last 100 `Sync`s sent, whether

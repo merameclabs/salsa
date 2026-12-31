@@ -153,30 +153,24 @@ export interface ClipboardStats {
     promised: number;
     /** Writes the browser refused. */
     failed: number;
-    /** Whether the toast shows. */
-    toast: boolean;
     /** Of `sent` and `received`, those with a format beyond text (the rich clipboard). */
     richSent: number;
     richReceived: number;
 }
 export declare class DesktopClipboard {
     #private;
-    constructor(api: ClipboardApi, timers: Timers, showToast: (show: boolean) => void);
+    constructor(api: ClipboardApi, timers: Timers);
     /** A text went to the target; `rich`, with a format beyond it. */
     sent(rich?: boolean): void;
     /** A copy chord, in its key event's handler: the local clipboard takes the desktop's next
      * text, if one comes within `COPY_WAIT_MS`. */
     copyChord(): void;
     /** A rich copy from the target (a `Rich`): written with every format, directly, as a chord's
-     * promise can't carry them; the toast where the browser refuses. */
+     * promise can't carry them. */
     receivedRich(clip: ClipboardFormats): void;
     /** A `Text` from the target. */
     received(text: string): void;
-    /** The toast's copy button, in its click: writes the newest copy, then the toast hides. */
-    toastCopy(): void;
-    /** The toast's dismiss button: the text is dropped. */
-    toastDismiss(): void;
-    /** The session ended: nothing waits, the toast hides, and the text is dropped. */
+    /** The session ended: nothing waits. */
     end(): void;
     stats(): ClipboardStats;
 }
