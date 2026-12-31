@@ -15,7 +15,7 @@ set -euo pipefail
 source "$REPO_ROOT/checks/00-walking-skeleton/lib.sh"
 DEV=${SALSA_DEV_BIN:-$REPO_ROOT/target/release/salsa-dev}
 DIST=$REPO_ROOT/web/dist
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase32-package.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate32-package.XXXXXX")
 BIN=$W/bin/salsa
 SALSA_PID=""
 

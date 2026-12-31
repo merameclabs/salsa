@@ -2,7 +2,7 @@
 # Gate 49: which desktops the broker encodes, and what happens when it
 # dies, with the software stand-in and `[gpu] sessions = 2`, in --dev, on two 1024x768 vnc testenvs.
 # 1. An agent's desktop (MCP session_open) gets its own `salsa encode`, with the broker empty: no
-#    `display attached` line for it, and its stats say encoder kind process, backend openh264, color
+#    `display attached` line for it, and its stats say encoder kind process, backend libaom, color
 #    bt709-full.
 # 2. Two people's desktops attach to the broker; a third gets its own `salsa encode`, with `gpu
 #    broker full (2 of 2); session S gets its own salsa encode`. All three get V.

@@ -1,7 +1,7 @@
 // A run that failed says why on its card, on the --dev server
 // with the fake provider: its provider answers 400 with a message, as a real one out of credit does.
 // Its Runs card says it failed because of its LLM provider, whose it is to mend (the --dev person is
-// an admin: a link to LLM providers), and what the provider answered; home's Ended unfinished has
+// an admin: a link to Model providers), and what the provider answered; home's Ended unfinished has
 // the same row; both at 1280 and at 390 px, with nothing
 // scrolling sideways.
 //
@@ -182,7 +182,7 @@ test('a run whose target refuses its session, and one whose model declines, each
       const card = cardIn(page, 'ended', c.id);
       await expect(card.getByTestId('app-runs-run-pill')).toHaveText('Failed');
       await expect(card.getByTestId('app-runs-run-state')).toHaveText(c.why);
-      // Neither is an admin's to mend in LLM providers.
+      // Neither is an admin's to mend in Model providers.
       await expect(card.getByTestId('app-runs-run-why-mend')).toHaveCount(0);
       await expect(card.getByTestId('app-runs-run-summary')).toContainText(c.said);
     }

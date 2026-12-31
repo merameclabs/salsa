@@ -9,7 +9,7 @@
 # - The release binary, run without --web-root, serves that file as application/wasm, byte for byte.
 set -euo pipefail
 source "$REPO_ROOT/checks/00-walking-skeleton/lib.sh"
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase33-codecs.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate33-codecs.XXXXXX")
 SERVE=""
 # shellcheck disable=SC2329  # the EXIT trap calls it
 cleanup() {

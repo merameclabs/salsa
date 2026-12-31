@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate 40: the time a Kerberos login adds (`measure krb`).
 # testenv kdc, testenv rdp --kerberos (planar), and a Kerberos vault target through the KDC proxy,
-# every CPU kept awake (README §11). 22 opens one after another, each `probe desktop` waiting for its
+# every CPU kept awake (tools/keep-awake). 22 opens one after another, each `probe desktop` waiting for its
 # first frame and closing; the first two are left out. Prints
 # {"first_frame_ms": {n, p50, p95}, "credssp_ms": {n, p50, p95}, "samples": N}.
 set -euo pipefail

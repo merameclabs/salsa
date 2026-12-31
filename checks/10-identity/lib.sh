@@ -42,7 +42,7 @@
 #   login_cleanup              the EXIT trap: salsa serve, the IdP and the sshd
 source "$REPO_ROOT/checks/01-ssh-terminal/lib.sh"
 
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase10.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate10.XXXXXX")
 RESP=$W/response
 HDRS=$W/headers
 STATE=$W/state

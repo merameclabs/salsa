@@ -38,7 +38,6 @@ echo "ok: the approvals are the contract's operations, not routes of their own"
 STATE=$W/login
 conn_env
 m21_serve
-HOME_T=$SSHD_DIR/home
 tagged prod-ssh ops prod
 tagged bprod lab prod
 BH=$(policy_hash)
