@@ -581,7 +581,7 @@ sessions = 40              # each agent's open sessions: 1–1000
 jobs = 64                  # each agent's running and queued jobs: 1–10000
 runs = 16                  # each person's agent runs going at once: 1–1000
 run_wait_s = 604800        # an agent run's longest wait, in seconds: 60–2592000
-run_provider_wait_s = 600  # how long a run keeps asking an LLM provider that can't answer: 10–86400
+run_provider_wait_s = 600  # how long a run keeps asking a model provider that can't answer: 10–86400
 run_unanswered_s = 86400   # how long a run waits on an action nobody confirmed: 0–2592000; 0 goes on
 run_checks_per_s = 200     # the whole instance's checks of waiting runs a second: 1–100000
 ```

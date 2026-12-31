@@ -97,7 +97,8 @@ those in your project: `npm install PATH/target/packages/salsa-*.tgz`
 ### 3. The page
 
 `index.html` loads the elements and gives the terminal a `tickets` function that asks its own
-backend. Put `<salsa-desktop>` in its place for a VNC or RDP target:
+backend. Put `<salsa-desktop>` in its place for a VNC target, and `<salsa-desktop protocol="rdp">`
+for an RDP one:
 
 <!-- snippet: web/examples/minimal/index.html -->
 ```html
@@ -907,6 +908,8 @@ The panel does more when the host gives it what each needs:
 | `link` | a link that watches the run's session |
 | `moment` | each step's time, with a link to that moment |
 | `source.skills` (the backend's `skill_list`) | a choice of the person's skills over the task box, with the chosen one's inputs; `start` then gets `skill` and `inputs`, `run_create`'s |
+| `source.askAgain` (`run_ask_again`) | Ask again, on an action nobody confirmed in time |
+| `source.transcribe` (`speech_transcribe`), while the providers' list says `speech` | a microphone beside the task and the message box |
 
 Its `salsa-events` event says each read's new events, and its `watch` what a person watches of the
 run now: the session to `join()` in a `<salsa-desktop>`, as [Watching the run](#watching-the-run)

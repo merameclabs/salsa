@@ -233,7 +233,7 @@ inverse.
   the history's addresses (the entry's state keeps it, for a reload), and doesn't ask for it: its
   form asks for an email and a name, and makes the first admin, a local account with a new
   passkey. Opened without a code, or with one the server refuses, it has a field for it. Home then
-  shows that admin a checklist (a connection, an LLM provider, people with roles) until it is done
+  shows that admin a checklist (a connection, a model provider, people with roles) until it is done
   or hidden.
 - **An invitation's link** (`/app/invite#code=`) works the same way: the page says who is invited
   and by whom, and Add a passkey and sign in makes the account.
