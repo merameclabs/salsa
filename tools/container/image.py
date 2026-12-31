@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Salsa's container image (docs/guides/operator.md, "Salsa in a container"): `just image`.
 
-    python3 -I tools/container/image.py --bin SALSA --ca-bundle FILE --out DIR [--revision REV]
-        [--epoch SECONDS]
+    python3 -I tools/container/image.py --bin SALSA --ca-bundle FILE --out DIR [--clients DIR]
+        [--revision REV] [--epoch SECONDS]
 
 Writes DIR/salsa-VERSION-linux-ARCH.tar.gz, which `docker load` takes (and `podman load`): an
 image tagged NAME:VERSION and NAME:latest, for the architecture SALSA was built for. VERSION is
@@ -28,7 +28,8 @@ The image holds no distribution. Its two layers:
   one's source is (tools/notices/libraries.py, which refuses a store path whose library it has
   no texts for: FILE too is in the Nix store).
 - the binary: SALSA without its debug info, as /usr/local/bin/salsa, with a RUNPATH of its Nix
-  store directories alone.
+  store directories alone. With --clients, the Salsa client's builds in that DIR (`just
+  client-downloads`) too, as /usr/local/share/salsa-client/, which the binary offers for download.
 
 It runs as salsa: `salsa serve --container`, listening on 0.0.0.0:8443 (TCP, and UDP for
 WebTransport) with the state directory /var/lib/salsa (a volume) and the config
@@ -291,7 +292,10 @@ def main() -> None:
     layers = [blob(base_tar), blob(app_tar)]
     labels = {
         "org.opencontainers.image.title": "Salsa",
-        "org.opencontainers.image.description": "Salsa: a browser-native remote-access gateway for RDP, SSH and VNC",
+        "org.opencontainers.image.description": (
+            "AI agents that use computers as people do, with a person in charge: "
+            "a browser-native gateway to RDP, VNC and SSH"
+        ),
         "org.opencontainers.image.version": version,
         "org.opencontainers.image.source": "https://github.com/merameclabs/salsa",
     }
