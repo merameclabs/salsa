@@ -319,8 +319,8 @@ reports every message as `unknown_message_type`.
 - **`video`**, on `Open`, `Join` and `Resume`, names the codecs this viewer decodes the
   gateway's video with (WebCodecs): any of `av1`, `vp9` and `h264`, in that order, none twice
   (anything else is `invalid_value`); an empty list says it decodes none. Without the field the
-  viewer is taken to decode `h264` alone, which is what a client older than the field probed
-  before it asked for `v`. A desktop session's V is made in one codec: the server's first choice
+  viewer is taken to decode `h264` alone: a client that decodes `av1` says so. A desktop
+  session's V is made in one codec: the server's first choice
   among those its opener decodes (an agent's desktop's: the server's first choice). A viewer
   that would be served `v` and doesn't decode the session's codec is served in its place
   `rects`, or `stills` of an `rdp` desktop and on a live view; an `Open` of an `rdp` target

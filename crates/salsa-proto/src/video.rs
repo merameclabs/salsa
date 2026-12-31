@@ -678,8 +678,8 @@ impl VideoCodec {
 pub struct VideoCodecs(u8);
 
 impl VideoCodecs {
-    /// What a viewer that sends no `video` is taken to decode: H.264 alone, which is what a
-    /// client older than the field probed before it asked for V.
+    /// What a viewer that sends no `video` is taken to decode: H.264 alone. A client that
+    /// decodes AV1 says so.
     pub const LEGACY: Self = Self(1 << VideoCodec::H264 as u8);
 
     /// Every codec.
