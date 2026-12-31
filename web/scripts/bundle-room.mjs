@@ -193,8 +193,9 @@ function mergeBase(root) {
 /** Thrown when a web/ can't be built in the scratch: what main had isn't known. */
 export class Unmeasured extends Error {}
 
-/** What of web/ a build reads: all of it but its tests. */
-const BUILT = ['web', ':(exclude)web/tests'];
+/** What a build of web/ reads: web/ itself, and with its browser tests the tools and the checks,
+ * whose words keep a class's name long in the app's build (scripts/short-classes.ts). */
+const BUILT = ['web', 'tools', 'checks'];
 
 /** Builds the web/ that `into` holds, as `root`'s own build is made, and returns its sizes
  * (`sizes(into)`: a gate's bundle.sh's answer, the app's unless said). `into`/web has the sources;

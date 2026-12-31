@@ -557,7 +557,7 @@ with **Lift the kill**. People can kill their own agents too, on **Your agents**
 ### Agents with a key of their own
 
 This is for an agent that runs without a person, not the way to give an agent a task yourself:
-for that, people need a provider ([below](#llm-providers)), and until one exists the **Agents**
+for that, people need a provider ([below](#model-providers)), and until one exists the **Agents**
 tab says so, with **Set up a provider**.
 
 **Add an agent** takes a name and roles (and, under **More options**, the path of a CA file,

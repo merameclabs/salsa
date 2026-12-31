@@ -174,8 +174,8 @@ variables, and listen on `127.0.0.1` alone. `--confirm` tags the three `prod`, s
 policy holds an agent's commands, file writes, clicks and keys until you click Confirm in the
 app.
 
-**Giving an agent a task.** Click Agent on a target. The demo sets up an LLM provider from each
-key it finds; with none, set one up in the app under Agents, LLM providers. It reads
+**Giving an agent a task.** Click Agent on a target. The demo sets up a model provider from each
+key it finds; with none, set one up in the app under Agents, Model providers. It reads
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` from its environment, or from
 `${XDG_CONFIG_HOME:-~/.config}/salsa/providers.env`, which must be readable by you alone:
 

@@ -27,6 +27,7 @@
 // The short names begin with `_`, which no class of the app or of a library in its page does, and
 // one that the sources or the sheet already name is skipped.
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parseSync, type Plugin } from 'vite';
@@ -389,6 +390,26 @@ function files(dir: string, wanted: (name: string) => boolean): string[] {
     .sort();
 }
 
+/** The text files under `dir`, one of the trees whose words keep a class's name long. In a
+ * checkout they are the ones git has or would take (`git ls-files -co --exclude-standard`), so
+ * that a file git ignores (a tool of one's own, a run's output) changes no build: a checkout's
+ * build is a clean copy's. Elsewhere (a copy with no repository of its own, a test's directory),
+ * every one that is there. */
+function namedFiles(dir: string): string[] {
+  const all = files(dir, (name) => TEXT.test(name));
+  if (!existsSync(dir)) return all;
+  try {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 26 });
+    const top = git('rev-parse', '--show-toplevel').trim();
+    // The repository this build's web/ is in, and no other's (a copy made inside a checkout).
+    if (path.resolve(top) !== path.resolve(import.meta.dirname, '..', '..')) return all;
+    const known = new Set(git('ls-files', '-co', '--exclude-standard', '-z', '--', '.').split('\0').map((f) => path.resolve(dir, f)));
+    return all.filter((file) => known.has(path.resolve(file)));
+  } catch {
+    return all;
+  }
+}
+
 const TEXT = /\.(?:ts|tsx|mts|js|mjs|cjs|py|sh|md|json|html|css|toml|ya?ml|txt)$|^[^.]+$/;
 
 /** How the modules under each of `packages` name classes (their tests aside; each directory is a
@@ -409,7 +430,7 @@ export function readSources(packages: readonly string[], named: readonly string[
   classParts(uses);
   const words = new Set<string>();
   for (const dir of named) {
-    for (const file of files(dir, (name) => TEXT.test(name))) {
+    for (const file of namedFiles(dir)) {
       for (const word of readFileSync(file, 'utf8').match(WORDS) ?? []) words.add(word);
     }
   }

@@ -58,13 +58,13 @@ fn how(
             format!(". Give it one in the app: Connections, {target}, its roles")
         }
         Mend::AddProvider => format!(
-            ". In the app: Agents, LLM providers. Here, with its API key on stdin: salsa provider \
+            ". In the app: Agents, Model providers. Here, with its API key on stdin: salsa provider \
              set {} --kind KIND --model MODEL --role {role}{state}",
             provider.unwrap_or("NAME")
         ),
-        Mend::ProviderKey(p) => format!(". In the app: Agents, LLM providers, {p}"),
+        Mend::ProviderKey(p) => format!(". In the app: Agents, Model providers, {p}"),
         Mend::ProviderRoles(p) => {
-            format!(". Give it one in the app: Agents, LLM providers, {p}, its roles")
+            format!(". Give it one in the app: Agents, Model providers, {p}, its roles")
         }
     }
 }

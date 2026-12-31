@@ -689,7 +689,7 @@ says which are, and for each that is missing what to do about it, in the order t
 principal  ok       ci, whose key is EqGWOTYF4z_FE_WDpgrlVHFvFMQfEiGuUWcbaq8pV0o
 target     ok       desk-1
 role       missing  ci has ops, and desk-1 admits desks. Give ci a role it admits, and with it all else that role may use: salsa principal grant ci desks
-provider   missing  no LLM provider is set up, which only the tasks it gives Salsa's agents need. In the app: Agents, LLM providers. Here, with its API key on stdin: salsa provider set NAME --kind KIND --model MODEL --role ops
+provider   missing  no LLM provider is set up, which only the tasks it gives Salsa's agents need. In the app: Agents, Model providers. Here, with its API key on stdin: salsa provider set NAME --kind KIND --model MODEL --role ops
 ```
 
 It exits 0 once nothing is missing. In the app, **What it needs** in the principal's row, under

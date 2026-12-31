@@ -161,7 +161,7 @@ test("Connections fit ordinary and the longest values, its whole list too, at a 
     for (const kind of await page.locator('.admin-kind').all()) await oneLine(kind);
     expect(await brokenWords(page, 'app-admin-table'), `Connections at ${size.width}`).toEqual([]);
     // A row's actions are in one place at every width: its menu, with Duplicate in it.
-    await expect(page.getByTestId(`app-admin-duplicate-${name}`)).toHaveCount(0);
+    await expect(page.getByTestId(`app-admin-copy-${name}`)).toBeHidden();
     await page.getByTestId(`app-admin-actions-${name}`).click();
     await expect(page.getByTestId(`app-admin-copy-${name}`)).toBeVisible();
     await page.keyboard.press('Escape');
