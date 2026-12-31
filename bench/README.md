@@ -5,28 +5,57 @@ one machine: the same three targets (an SSH shell, a VNC desktop, an RDP desktop
 browser, and between the browser and the two products a network link that is shaped with real
 packets. It is made so that anyone can run it again and get the numbers for themselves.
 
-`bench/run smoke` shows that it stands (all six sessions come to a real picture, behind any
-profile of the link); `bench/run measure` takes the measures and writes one results file;
-`bench/run report` turns a results file into the tables of
-[docs/reports/bench.md](../docs/reports/bench.md), which says what each indicator is; and
-`bench/run video` records the side-by-side videos.
+The published numbers ([docs/reports/bench.md](../docs/reports/bench.md), and the summary in
+the [README](../README.md#salsa-and-guacamole-measured)) are one run of this tool on a GitHub
+runner, with every sample in [`results/latest.json`](results/latest.json). If you doubt them, run
+it again: this page is how.
+
+## Run it yourself
+
+**What you need.** A Linux machine (x86_64 or aarch64) with [Nix](https://nixos.org/download/)
+and flakes turned on, unprivileged user namespaces, about four cores, and no root. Nothing else:
+the bench dev shell (`nix develop .#bench`) is the default dev shell and the programs only the
+benchmark runs (Guacamole, the RDP stand-in, the desktops; "The programs and their licences",
+below). Ubuntu 23.10 and later restrict unprivileged user namespaces with AppArmor:
+`sysctl kernel.apparmor_restrict_unprivileged_userns` says 1 where they do, and the link's
+namespaces can't be made there until it is 0, or with the sudo mode below.
 
 ```sh
-nix develop -c just release                      # Salsa's release binary, from this checkout
-nix develop .#bench -c bench/run up              # everything, in about 5 s; prints the state
-nix develop .#bench -c bench/run smoke --profile lan
-nix develop .#bench -c bench/run smoke --profile mobile
-nix develop .#bench -c bench/run link --verify   # what each profile really delivers
-nix develop .#bench -c bench/run measure --quick # two profiles, fewer of everything: about 10 min
-nix develop .#bench -c bench/run measure --out bench/results/latest.json   # the whole matrix
-nix develop .#bench -c bench/run report --readme # the docs' tables, from bench/results/latest.json
-nix develop .#bench -c bench/run video --out DIR # the side-by-side clips: motion, typing, opening
-nix develop .#bench -c bench/run down            # stops all of it
+git clone https://github.com/merameclabs/salsa && cd salsa
+nix develop -c just release                        # Salsa's release binary, from this checkout
+nix develop .#bench -c bench/run up                # both products, the targets, the link: about 5 s
+nix develop .#bench -c bench/run smoke --profile lan      # all six sessions reach a real picture
+nix develop .#bench -c bench/run link --verify     # what each profile of the link really delivers
+nix develop .#bench -c bench/run measure --quick --out my-quick.json   # two profiles: about 10 min
+nix develop .#bench -c bench/run measure --out my-results.json         # the whole matrix: 1 to 1.5 h
+nix develop .#bench -c bench/run report my-results.json   # your run, as the published page's tables
+nix develop .#bench -c bench/run video --out DIR   # the side-by-side clips: motion, typing, opening
+nix develop .#bench -c bench/run down              # stops all of it
 ```
 
-Everything runs inside the bench dev shell (`nix develop .#bench`): the default dev shell, and
-the programs only the benchmark runs (below, "The programs and their licences"). It needs Linux
-with unprivileged user namespaces, and no root.
+- **Start with `smoke`.** It opens SSH, VNC and RDP in each product behind the link and exits 1
+  unless all six come to a real picture. If it fails, nothing after it means anything.
+- **`measure` writes one results file,** with every sample, both products' versions, the browser,
+  the machine, and how busy the machine was. `report FILE` prints it as the tables of
+  [docs/reports/bench.md](../docs/reports/bench.md), which says what each indicator is, so your
+  page and the published one read alike.
+- **To run what was published,** use Apache's own Docker images and Google Chrome, as the
+  workflow does (`.github/workflows/bench.yml`). That needs Docker and sudo:
+  `bench/run up --guacamole docker`, then `--browser-channel chrome` on `smoke`, `measure` and
+  `video`. Without Docker, `up` runs nixpkgs' build of Guacamole, which differs a little
+  ("Guacamole", below).
+- **Expect your numbers to differ in size.** The published run's machine was a 4-core x86_64
+  runner; times and CPU shares move with the machine, and each results file names its own. A run
+  whose machine was the limit says so ("A run whose machine was its limit", below).
+- **One command for one number.**
+  `bench/run measure --quick --indicators first --protocols rdp --profiles mobile` is one
+  indicator on one protocol and one profile, in a minute or two.
+
+The published page is written by the same tool: `bench/run report --readme` puts
+`bench/results/latest.json` between the `<!-- bench:begin -->` and `<!-- bench:end -->` marks of
+`docs/reports/bench.md` and `README.md`, and the check `bench.report` fails when either differs
+from that file. The workflow runs when Salsa's code changes on `main`, weekly, and on request,
+and publishes the results file and the two pages together.
 
 ## The commands
 
@@ -154,8 +183,7 @@ bytes and 14 of header. They count the whole browser, so one product is measured
 - `--netns sudo` (the default with `--guacamole docker`): the same pair, made with `sudo ip`:
   its products' end in the host's namespace, the browser's in a named namespace `salsa-bench`.
   For a CI runner, where Docker's containers are on the host's network. The addresses, the
-  devices and the shaping are the same. It has not been run where this was written (no sudo
-  there).
+  devices and the shaping are the same. The published run uses it.
 
 ## The targets
 
@@ -244,10 +272,10 @@ the images' digests in docker mode).
   x86 only; the bench shell builds it on aarch64 too, unchanged. With nixpkgs' current FreeRDP
   (3.32) it ends every RDP connection at an assertion: guacd sets up FreeRDP's GDI before it
   connects, which FreeRDP stopped allowing in 3.31. So the bench shell builds it with FreeRDP
-  3.30.0 (`flake.nix`). Docker mode is Apache's own build, and the one to publish numbers from.
-- **Docker mode has not been run** where this was written (no Docker there). It is kept thin:
-  two `docker run` lines (`configs.py`, `docker_runs`), Apache's images each by its digest,
-  around the files nix mode runs on.
+  3.30.0 (`flake.nix`). Docker mode is Apache's own build, and the one the published numbers
+  come from.
+- **Docker mode is kept thin:** two `docker run` lines (`configs.py`, `docker_runs`), Apache's
+  images each by its digest, around the files nix mode runs on.
 
 ## What is made the same, and what isn't
 
@@ -280,7 +308,7 @@ way:
 
 ## The browser rig
 
-`rig.mjs` is the browser's side, for `smoke.mjs` now and the measures later: Playwright's
+`rig.mjs` is the browser's side, for `smoke.mjs`, `measure.mjs` and `video.mjs`: Playwright's
 Chromium from `web/node_modules`, headless, in the browser's namespace.
 
 - **Signed in to both** (`signIn`): Salsa through Dex's form, Guacamole through its own.
@@ -311,22 +339,17 @@ Chromium from `web/node_modules`, headless, in the browser's namespace.
   commonest colour and at least 12 colours, which a black or one-colour screen has not.
 - **The clipboard is granted** (`newContext`: `clipboard-read` and `clipboard-write`), to
   both products' pages, as a person who uses the clipboard grants it once. A headless browser
-  refuses it otherwise, and a product that then says so draws its notice over the session:
-  Salsa's, when the target copied something, covered a corner of the picture the clarity
-  measures compare (17.8 dB, "never sharp", of a picture that was pixel-exact under it).
+  refuses it otherwise, and a product that then says so draws its notice over the picture the
+  clarity measures compare.
 - **A drag is one press, and the window must move** (`measure.mjs`, `dragging` and
   `dragged`). The terminal's title bar is pressed once, dragged 120 px right and 60 down and
-  back, over and over, and let go at the end. Let go and pressed again at each turn, the xrdp
-  desktop's window manager took about every third press for something other than a move, in
-  both products alike, and the window stayed put for a stroke or three: those rows were a
-  pointer moving over a still screen (a tenth of a drag's bytes), in a mix that changed from
-  run to run. The pointer moves every 33 ms by the clock, not 33 ms after the page took
-  the last move: pages take a pointer event in 1 to 9 ms, by product and by link, and the
-  slower one was moved, and drew, a fifth fewer times in the same five seconds. How many
-  pictures of the moving window the page showed a second is kept beside the rows
-  (`outcomes.drags`), so that a drag's CPU and bytes can be read per picture. And the bench asks the target's own screen where the window is (`xdotool`, the
-  `window` command) before the first stroke and as each ends: a stroke that didn't take the
-  window at least half its way fails the try, for either product, and its rows are struck.
+  back, over and over, and let go at the end. The pointer moves every 33 ms by the clock, not
+  33 ms after the page took the last move, so a page that takes a pointer event more slowly isn't
+  moved fewer times. How many pictures of the moving window the page showed a second is kept
+  beside the rows (`outcomes.drags`), so that a drag's CPU and bytes can be read per picture. The
+  bench asks the target's own screen where the window is (`xdotool`) before the first stroke and
+  as each ends: a stroke that didn't take the window at least half its way fails the try, for
+  either product, and its rows are struck.
 - **What the browser can do** (`capabilities`) is recorded with every run: WebTransport, and for
   H.264, VP8, VP9, AV1 and H.265 whether WebCodecs says it decodes them, with a hardware decoder
   or not, and whether one picture encoded by the browser's own encoder really decodes.
@@ -351,57 +374,25 @@ is and how it is read; this is how much of each a run takes (`configs.py`, `meas
 | Outages | a desktop's: 5 s and 20 s, three times each; an SSH shell's 20 s once; on `broadband` | a desktop's 5 s, once, on `lan` |
 | The servers' start | 3 | 1 |
 
-The whole matrix took 55 min on the 7-core machine it was written on while each workload was
-measured once; with each measured three times it is about 25 min more (an estimate, from the
-workloads' own seconds, until a whole run says). `--quick` took 11.5 min before it lost two
-workloads, and measures each once. Every workload row (bandwidth, the servers' CPU, the
-browser's) has three samples or more, from three sessions, so the rule that decides every other
-row decides it: a lead is medians more than 5 % apart, or spreads (p10 to p90) that don't
-overlap; one sample of a CPU share or a rate decided rows either way from one run to the next.
-Where the matrix trims, it trims what says least: a desktop's key on a slow link is the link's
-round trip in both products, and an
-SSH session's outage is its desktop's (the same transport), so it is run once, for whether the
-same shell is there afterwards.
+The published run of the whole matrix took 84 minutes on a 4-core GitHub runner; `--quick`
+takes about 10. Every workload row (bandwidth, the servers' CPU, the browser's) has three
+samples or more, from three sessions, so the rule that decides every other row decides it too
+("Who leads a row", below). Where the matrix trims, it trims what says least: a desktop's key on
+a slow link is the link's round trip in both products, and an SSH session's outage is its
+desktop's (the same transport), so it is run once, for whether the same shell is there
+afterwards.
 
 - **Time to sharp is counted from the motion's real end, against the target's screen at each
-  moment** (`measure.mjs`, `sharpness`; `run`, `stop_group` and `terminal_active`). Three
-  things were wrong with it, for both products alike, and made it a lottery (Guacamole's tries
-  on `constrained` read 324 ms, 6995 ms and never; Salsa's 732 to 2743 ms):
-  - *The removal was stamped 3.1 s late.* `bench/run` starts a scene as its own child and
-    never waited for it, so a scene that had ended stayed a zombie, which `killpg(pgid, 0)`
-    goes on finding: every stop waited 2 s, sent SIGKILL and waited 1 s more. The time
-    `scene` gave for the video's end was 3.07 to 3.11 s after its window had gone (a page's
-    picture taken just before the stop was 3,066 to 3,113 ms older than the stamp, six tries).
-    A time to sharp of 320 ms was a page sharp at some time in the 3.4 s after the removal,
-    and that number was the measure's floor: its fixed 250 ms sleep and one screenshot. The
-    child is now waited for, and the stamp is when the window was told to go. (Every change of
-    scene is 3 s quicker for it, too.)
-  - *The target's own screen went on changing.* The video's window takes the focus as it
-    opens, and Xfce's dock, which hides under the active window, comes out; when the window
-    goes the terminal is active again and the dock slides away half a second later. Captured
-    every 20 ms from the window's end, both desktops' screens showed the dock until 520 ms
-    after it and stood still only from 650 ms on, 25.3 dB apart: with a true stamp the
-    reference, taken once at 250 ms, would have been a picture the target leaves. The terminal
-    is now made the active window again once the video shows (the video's window stays above
-    it), so the dock never comes out, and the screen is its final picture within 50 ms of the
-    window's end; and each of the page's pictures is compared with the target's framebuffer
-    taken with it, not with one reference.
-  - *Nothing said the video had shown in the page, and the page wasn't watched to the end.*
-    The loop ended at three sharp pictures in a row. A product that is seconds behind on a slow
-    link shows the text as it was before the video, then the video's last seconds, then the
-    text again: in one try of three, Guacamole's RDP session on `constrained` was still showing
-    the video 6.4 s after its window had gone. The video must now have shown in the page (a
-    frame of it made after the scene began) before the 3 s of it are counted; a try where it
-    never does has no time, and a note. And the page is watched to the end of the wait, every
-    40 ms until it has been sharp three times running and every second after that: the time is
-    that of the first picture from which every one is sharp (`frames.mjs`, `sharpFrom`).
-
-  The 45 dB and the waits are as they were. On the same build, three tries each, the repaired
-  measure read: `lan` VNC, Salsa 786, 836 and 832 ms, Guacamole never (27 dB); `lan` RDP, Salsa
-  177, 49 and 45 ms, Guacamole never; `constrained` VNC, Salsa 3943, 4120 and 3967 ms,
-  Guacamole 1097, 1569 and 1280 ms; `constrained` RDP, Salsa 3108, 3324 and 3126 ms, Guacamole
-  1813, 1453 and 14099 ms. The settled picture is the one at the end of the wait, as the docs
-  always said; before, it was the one after the third sharp picture.
+  moment** (`measure.mjs`, `sharpness`; `run`, `stop_group` and `terminal_active`). The video
+  must have shown in the page (a frame of it made after the scene began) before its 3 s are
+  counted; a try where it never does has no time, and a note. The stamp is when the video's
+  window was told to go. From then the page is watched to the end of the wait, every 40 ms until
+  it has been sharp three times running and every second after that, and each of the page's
+  pictures is compared with the target's own framebuffer taken with it, not with one reference:
+  sharp is 45 dB or more. The time is that of the first picture from which every later one is
+  sharp (`frames.mjs`, `sharpFrom`), and the settled picture is the one at the end of the wait.
+  The terminal is kept the active window under the video, so that the desktop's dock doesn't
+  slide in and out as the video goes and change the target's screen under the measure.
 - **CPU is each thread's run time,** not `/proc/PID/stat`'s ticks: `bench/run`'s `snapshot`
   reads `/proc/PID/task/TID/schedstat` (nanoseconds the scheduler gave the thread) for every
   thread of a tree, and `configs.cpu_between` sums what each grew by between two snapshots. A
@@ -409,9 +400,8 @@ same shell is there afterwards.
   time with them, so theirs is what the tree's ticks grew by beyond the ticks of the threads
   still there. The same code reads Salsa's tree, Guacamole's three (in docker mode the
   containers' first processes and what is under them, as the host sees them) and the browser's,
-  over the same window. Ticks are a hundredth of a second each: over a few seconds an idle
-  server's CPU came out in steps of 0.17 % of a core. They are still what is used where a
-  thread's `schedstat` can't be read, and the results' notes then say which tree's.
+  over the same window. Where a thread's `schedstat` can't be read, the tree's ticks (a
+  hundredth of a second each) are used, and the results' notes say which tree's.
 - **What only the bench's side can do** (put a profile on the link, start a scene, read the
   servers' CPU and memory from `/proc`, dump a desktop's framebuffer with `xwd`) the browser's
   side asks `bench/run` for, over its stdout and stdin (`measure.mjs`, `control`).
@@ -428,8 +418,7 @@ same shell is there afterwards.
   the product's own reason, that step has no number, and the next step gets a new session.
 - **The servers' numbers** are each product's whole process tree: Salsa's (not its identity
   provider), and guacd, Tomcat and nginx together. In docker mode they are read from the
-  containers' processes as the host sees them, and the sizes from the images; that path is
-  written and has not been run.
+  containers' processes as the host sees them, and the sizes from the images.
 - **The results file** (`schema` 1) names Salsa's commit and version, Guacamole's versions (the
   images' digests in docker mode), the browser, the machine, each profile as `link --verify`
   measured it, each session's transport, egress and video codec, every sample (`samples`), and a
@@ -440,8 +429,8 @@ same shell is there afterwards.
 **Who leads a row** is one rule (`report.py`, `lead`): a lead counts when the medians differ by
 more than 5 % of the larger, or when both have at least three samples and their p10 to p90
 spreads don't overlap. Otherwise the row is level. The check `bench.report` fails when the
-block in `docs/reports/bench.md` (or `README.md`'s, once it has one) isn't what
-`bench/results/latest.json` renders.
+block in `docs/reports/bench.md` or in `README.md` isn't what `bench/results/latest.json`
+renders.
 
 **A run whose machine was its limit** is one rule too (`report.py`, `saturated`): 90 % or more of
 the CPU busy at the 90th percentile of the samples taken every 5 s. `report.py machine FILE` says
@@ -500,7 +489,7 @@ and bytes, and `sessions`, six of them:
 {"product": "salsa", "protocol": "vnc", "target": "bench-vnc", "ok": true,
  "connected": true, "settled": true, "first_picture_ms": 1769,
  "transport": "webtransport", "egress": "v",
- "video_streams": [{"rung": "native", "width": 1280, "height": 800, "codec": "avc1.42c020", "bitrate": 3950617}],
+ "video_streams": [{"rung": "native", "width": 1280, "height": 800, "codec": "av01.0.05M.08", "bitrate": 3950617}],
  "display": {"width": 1280, "height": 800, "scale": 100},
  "region": {"x": 72, "y": 72, "width": 1280, "height": 800}, "frame": {"width": 1368, "height": 888},
  "picture": {"points": 256000, "content": 0.447, "colours": 111}, "real_picture": true, "one_to_one": true,

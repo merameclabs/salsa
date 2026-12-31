@@ -60,9 +60,10 @@ pub struct RdpArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum RdpCommand {
-    /// Connect to an rdp target as a session would, watch its graphics for a few seconds, and
-    /// write a readiness report and a PNG of its desktop. It logs in to the host as the target's
-    /// user, sends no input, and is audited (target.probed).
+    /// Connect to an rdp target as a session would, watch its graphics for a few seconds, and write
+    /// a readiness report and a PNG of its desktop.
+    ///
+    /// It logs in to the host as the target's user, sends no input, and is audited (target.probed).
     Probe(ProbeArgs),
 }
 
@@ -81,12 +82,12 @@ struct ProbeArgs {
     /// [default: rdp-probe-NAME in the current directory].
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
-    /// Also write the graphics stream to gfx.sgfx, for `salsa-dev gfx replay`. It holds what
-    /// was on the screen.
+    /// Also write the graphics stream, as the host sent it, to gfx.sgfx, for a developer to
+    /// replay. It holds what was on the screen.
     #[arg(long)]
     record: bool,
     /// Re-advertise the graphics pipeline's capabilities once, half-way through --seconds, to see
-    /// whether the host resets in-channel, as `[rdp] epochs = "in-channel"` needs.
+    /// whether the host resets in-channel.
     /// The report's `epoch` says what followed. A host that doesn't reset isn't a failure: Windows
     /// Server doesn't, and its session may end or draw wrongly after the re-advertise.
     /// A reset that follows a Windows host's re-advertise is its own: stored as no reset.

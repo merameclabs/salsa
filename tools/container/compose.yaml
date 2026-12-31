@@ -17,7 +17,7 @@ services:
       - seccomp=salsa-seccomp.json
     environment:
       # The URL browsers use. For another port, change it here and the host's port (the first
-      # number) below; for others, see "For others".
+      # 8443) below; for others, see "For others".
       SALSA_PUBLIC_URL: http://localhost:8443
     ports:
       # The Docker host's loopback alone: Salsa serves http://localhost to the host, and refuses

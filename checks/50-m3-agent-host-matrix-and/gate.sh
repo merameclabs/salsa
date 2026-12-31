@@ -6,7 +6,7 @@
 #   as $SALSA_CLAUDE) driven by a scripted model, the MCP TypeScript SDK's client (1.32.2) through
 #   salsa mcp's 2025-11-25 front, and the Agents SDK's MCPServerStdio (0.20.0), each through a tap
 #   that logs every line, against `salsa serve --dev`, gate 30's fake desktops and gate 05's sshd.
-#   Then it checks the S8 record and the M3 report, and measures `step` under parallel calls and
+#   Then it checks the S8 record and the guide's table of it, and measures `step` under parallel calls and
 #   image tokens per step.
 # shellcheck source=../../tools/checks/gatelib.sh
 source "$REPO_ROOT/tools/checks/gatelib.sh"
@@ -42,7 +42,7 @@ check s8.agents-sdk --timeout 600 -- bash "$C/hosts.sh" agents-sdk
 # fetches it, and the line fails with how to, once, on a machine that hasn't.
 check s8.codex --timeout 300 -- bash "$C/hosts.sh" codex
 
-# The S8 record and the M3 report.
+# The S8 record, and docs/agent-reference.md's Tested hosts table of it.
 check s8.record -- python3 -I "$C/s8.py" check-record "$REPO_ROOT/docs/reports/s8.json"
 check m3.report -- python3 -I "$C/report.py"
 

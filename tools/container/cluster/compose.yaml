@@ -1,4 +1,4 @@
-# Salsa as several containers, one instance (docs/guides/operator.md, "Several containers as one
+# Salsa as several containers, one instance (docs/guides/operator-cluster.md, "Several containers as one
 # instance"): three nodes on Postgres, behind a front. Beside this file: salsa.toml (the one beside
 # it here), .env (SALSA_NAME, and SALSA_PORT if not 8443), salsa.crt, salsa-seccomp.json, and
 # secrets/ (instance, store-password, tls-key), as the guide makes them. Then `docker compose up

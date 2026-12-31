@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 420" role="img" aria-labelledby="t d">
+  <title id="t">What runs: Apache Guacamole and Salsa</title>
+  <desc id="d">Guacamole is a Java web application in a servlet container, the guacd proxy daemon and usually a database. Salsa is one binary.</desc>
+  <!-- Written by hand. The colours are the app's tokens (web/app/src/ds/tokens.css), light and
+       dark; the picture draws its own background, so it reads on any page. -->
+  <style>
+    :root {
+      --bg: #f7f7f8; --surface: #ffffff; --sunken: #f0f0f2; --line: #d4d4d8;
+      --text: #18181b; --muted: #52525b; --arrow: #71717a;
+      --accent: #b23c0b; --accent-subtle: #fbe9e0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111113; --surface: #1b1b1f; --sunken: #09090b; --line: #3f3f46;
+        --text: #f4f4f5; --muted: #a1a1aa; --arrow: #8b8b94;
+        --accent: #fb923c; --accent-subtle: #3b2110;
+      }
+    }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, sans-serif; fill: var(--text); }
+    .bg { fill: var(--bg); stroke: var(--line); }
+    .box { fill: var(--surface); stroke: var(--line); }
+    .row { fill: var(--sunken); }
+    .row-accent { fill: var(--accent-subtle); }
+    .chip { fill: var(--sunken); stroke: var(--line); }
+    .label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+    .title { font-size: 16px; font-weight: 600; }
+    .big { font-size: 22px; font-weight: 600; }
+    .sub { font-size: 13.5px; fill: var(--muted); }
+    .item { font-size: 14px; }
+    .item-accent { font-size: 14px; font-weight: 600; fill: var(--accent); }
+    .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; font-size: 12.5px; }
+    .on { font-size: 13px; text-anchor: middle; }
+    .under { font-size: 13px; text-anchor: middle; fill: var(--muted); }
+    .ico { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .ico-accent { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .mid { text-anchor: middle; }
+    .rule { stroke: var(--line); }
+    .arrow { fill: none; stroke: var(--arrow); stroke-width: 1.5; }
+    .head { fill: var(--arrow); }
+  </style>
+  <defs>
+    <marker id="end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0 1l9 4-9 4z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="939" height="419" rx="12"/>
+
+  <!-- Apache Guacamole -->
+  <text class="label" x="24" y="38">APACHE GUACAMOLE 1.6</text>
+  <rect class="box" x="24.5" y="56.5" width="110" height="80" rx="10"/>
+  <text class="title mid" x="79" y="102">Browser</text>
+  <rect class="box" x="244.5" y="56.5" width="200" height="80" rx="10"/>
+  <text class="title mid" x="344" y="93">Web application</text>
+  <text class="sub mid" x="344" y="114">Java, in a servlet container</text>
+  <rect class="box" x="554.5" y="56.5" width="140" height="80" rx="10"/>
+  <text class="title mid" x="624" y="93">guacd</text>
+  <text class="sub mid" x="624" y="114">proxy daemon</text>
+  <rect class="box" x="800.5" y="56.5" width="116" height="80" rx="10"/>
+  <text class="title mid" x="858" y="102">Computers</text>
+  <rect class="box" x="244.5" y="176.5" width="200" height="56" rx="10"/>
+  <text class="title mid" x="344" y="210">Database, usually</text>
+  <path class="arrow" d="M146 96H232" marker-start="url(#end)" marker-end="url(#end)"/>
+  <text class="on" x="189" y="85">images</text>
+  <text class="under" x="189" y="117">WebSocket</text>
+  <path class="arrow" d="M456 96H542" marker-start="url(#end)" marker-end="url(#end)"/>
+  <text class="on" x="499" y="85">Guacamole</text>
+  <text class="under" x="499" y="117">protocol</text>
+  <path class="arrow" d="M706 96H788" marker-end="url(#end)"/>
+  <text class="on" x="747" y="85">RDP, VNC,</text>
+  <text class="under" x="747" y="117">SSH</text>
+  <path class="arrow" d="M344 144V168" marker-start="url(#end)" marker-end="url(#end)"/>
+
+  <path class="rule" d="M24 258.5H916"/>
+
+  <!-- Salsa -->
+  <text class="label" x="24" y="292">SALSA</text>
+  <rect class="box" x="24.5" y="310.5" width="110" height="80" rx="10"/>
+  <text class="title mid" x="79" y="356">Browser</text>
+  <rect class="box" x="244.5" y="310.5" width="450" height="80" rx="10"/>
+  <g transform="translate(264 330) scale(1.25)">
+    <circle cx="16" cy="16" r="14" fill="#c2410c"/>
+    <path d="M10 20c2 2 10 2 12-2s-8-4-6-8 8-2 8-2" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <text class="title" x="318" y="346">One binary</text>
+  <text class="sub" x="318" y="367">the gateway and the web app; its store is a SQLite file</text>
+  <rect class="box" x="800.5" y="310.5" width="116" height="80" rx="10"/>
+  <text class="title mid" x="858" y="356">Computers</text>
+  <path class="arrow" d="M146 350H232" marker-start="url(#end)" marker-end="url(#end)"/>
+  <text class="on" x="189" y="339">AV1 video</text>
+  <text class="under" x="189" y="371">WebTransport</text>
+  <path class="arrow" d="M706 350H788" marker-end="url(#end)"/>
+  <text class="on" x="747" y="339">RDP, VNC,</text>
+  <text class="under" x="747" y="371">SSH</text>
+</svg>

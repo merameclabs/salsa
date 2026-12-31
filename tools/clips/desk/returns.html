@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The desktop page of the clips about overseeing agents (tools/clips/scenes/agents-runs.mjs,
+     take-over.mjs, kill.mjs): a made-up shop's returns, waiting for approval. A row opens its
+     return; Approve refund approves it, and a refund over $200 asks for a manager's password
+     first (any password is taken: the page keeps nothing). Its layout is fixed, so that a
+     scripted agent's clicks land where the scenes say. -->
+<title>Returns · Larkspur Supply</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { font: 17px/1.4 system-ui, sans-serif; margin: 0; color: #1d2733; background: #f4f6f8; overflow: hidden; }
+  header { height: 46px; background: #23364a; color: #fff; padding: 0 24px; font-weight: 600; font-size: 19px; display: flex; gap: 12px; align-items: center; }
+  header span { font-weight: 400; font-size: 15px; opacity: .75; }
+  header .who { margin-left: auto; opacity: 1; }
+  main { padding: 12px 24px; }
+  .top { display: flex; align-items: center; gap: 14px; height: 40px; margin-bottom: 8px; }
+  h1 { font-size: 22px; margin: 0; }
+  .flash { margin-left: auto; padding: 5px 14px; border-radius: 7px; background: #e3f3e6; color: #1c6b2d; font-weight: 600; font-size: 16px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d5dbe2; }
+  th, td { text-align: left; padding: 0 14px; height: 46px; border-bottom: 1px solid #e6eaee; white-space: nowrap; }
+  th { font-size: 14px; color: #5b6876; background: #fafbfc; height: 36px; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #eef4fb; }
+  td.num, th.num { text-align: right; }
+  .tag { display: inline-block; padding: 1px 10px; border-radius: 99px; font-size: 14px; font-weight: 600; }
+  .waiting { background: #fdeccf; color: #8a5300; }
+  .approved { background: #e3f3e6; color: #1c6b2d; }
+  .rejected { background: #e8eaed; color: #4a5560; }
+  .card { background: #fff; border: 1px solid #d5dbe2; border-radius: 8px; padding: 16px 20px; }
+  dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; margin: 0 0 16px; }
+  dt { color: #5b6876; } dd { margin: 0; }
+  button { font: inherit; font-weight: 600; height: 42px; padding: 0 18px; border-radius: 7px; border: 1px solid #b9c2cc; background: #fff; color: #1d2733; cursor: pointer; }
+  button.primary { background: #1f6f43; border-color: #1f6f43; color: #fff; }
+  button.link { border: 0; padding: 0; height: 40px; color: #1d4fa3; background: none; font-weight: 400; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  label { display: block; margin: 0 0 6px; color: #5b6876; font-size: 15px; }
+  input { font: inherit; width: 320px; height: 42px; padding: 0 12px; border: 1px solid #b9c2cc; border-radius: 7px; }
+  input:focus { outline: 3px solid #9cc2f5; border-color: #1d4fa3; }
+  .ask { font-size: 18px; margin: 0 0 16px; }
+  /* Beside another window (the clip agents-mcp): no Item column. */
+  @media (max-width: 700px) {
+    header, main { padding-left: 16px; padding-right: 16px; }
+    th:nth-child(3), td:nth-child(3), header .who { display: none; }
+    .flash { font-size: 14px; padding: 5px 10px; }
+    input { width: 220px; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>Larkspur Supply <span>Returns desk</span> <span class="who" id="who"></span></header>
+<main>
+  <section id="queue">
+    <div class="top"><h1>Returns to approve</h1><span class="flash" id="flash" hidden></span></div>
+    <table>
+      <thead><tr><th>Return</th><th>Customer</th><th>Item</th><th class="num">Refund</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+  <section id="return" hidden>
+    <div class="top"><button class="link" id="back">‹ All returns</button></div>
+    <div class="card">
+      <h1 id="return-title" style="margin-bottom: 12px"></h1>
+      <dl>
+        <dt>Customer</dt><dd id="return-customer"></dd>
+        <dt>Item</dt><dd id="return-item"></dd>
+        <dt>Reason</dt><dd id="return-reason"></dd>
+        <dt>Refund</dt><dd id="return-refund"></dd>
+      </dl>
+      <div class="row">
+        <button class="primary" id="approve">Approve refund</button>
+        <button id="reject">Reject</button>
+      </div>
+    </div>
+  </section>
+  <section id="manager" hidden>
+    <div class="top"><button class="link" id="manager-back">‹ Back to the return</button></div>
+    <form class="card" id="manager-form">
+      <h1 style="margin-bottom: 8px">Manager sign-in</h1>
+      <p class="ask" id="manager-ask"></p>
+      <label for="password">Manager password</label>
+      <div class="row">
+        <input type="password" id="password" autocomplete="off">
+        <button class="primary" id="sign-in">Sign in and approve</button>
+      </div>
+    </form>
+  </section>
+</main>
+<script>
+  const returns = [
+    { id: 'R-2207', customer: 'Priya Raman', item: 'Monitor arm, dual', reason: 'Wrong size', refund: 84, status: 'Waiting' },
+    { id: 'R-2208', customer: 'Dana Whitfield', item: 'Standing desk frame', reason: 'Arrived damaged', refund: 329, status: 'Waiting' },
+    { id: 'R-2209', customer: 'Tomas Okafor', item: 'Desk lamp, brass', reason: 'Changed their mind', refund: 46.5, status: 'Waiting' },
+    { id: 'R-2210', customer: 'Mei Tanaka', item: 'Cable tray, 2 pack', reason: 'Ordered twice', refund: 31, status: 'Waiting' },
+    { id: 'R-2211', customer: 'Jonas Brandt', item: 'Keyboard tray', reason: 'Does not fit the desk', refund: 58, status: 'Waiting' },
+    { id: 'R-2212', customer: 'Aiko Mori', item: 'Footrest, adjustable', reason: 'Wrong colour', refund: 39, status: 'Waiting' },
+    { id: 'R-2213', customer: 'Lucas Ferreira', item: 'Laptop stand', reason: 'Arrived late', refund: 42, status: 'Waiting' },
+  ];
+  const MANAGER_OVER = 200;
+  const $ = (id) => document.getElementById(id);
+  const money = (n) => `$${n.toFixed(2)}`;
+  const tag = (s) => `<span class="tag ${s.toLowerCase()}">${s}</span>`;
+  let open = null;
+  let manager = false;
+  function show(view, title) {
+    for (const v of ['queue', 'return', 'manager']) $(v).hidden = v !== view;
+    document.title = `${title} · Larkspur Supply`;
+  }
+  function queue(flash) {
+    $('rows').innerHTML = returns.map((r) => `<tr data-id="${r.id}"><td>${r.id}</td><td>${r.customer}</td><td>${r.item}</td><td class="num">${money(r.refund)}</td><td>${tag(r.status)}</td></tr>`).join('');
+    $('flash').hidden = !flash;
+    $('flash').textContent = flash ?? '';
+    show('queue', 'Returns');
+  }
+  function view(r) {
+    open = r;
+    $('return-title').textContent = `Return ${r.id}`;
+    $('return-customer').textContent = r.customer;
+    $('return-item').textContent = r.item;
+    $('return-reason').textContent = r.reason;
+    $('return-refund').innerHTML = `${money(r.refund)} ${tag(r.status)}`;
+    $('approve').hidden = $('reject').hidden = r.status !== 'Waiting';
+    show('return', `Return ${r.id}`);
+  }
+  function approve() {
+    open.status = 'Approved';
+    queue(`${open.id} approved: ${money(open.refund)} to ${open.customer}`);
+  }
+  $('rows').addEventListener('click', (e) => view(returns.find((r) => r.id === e.target.closest('tr').dataset.id)));
+  $('back').addEventListener('click', () => queue());
+  $('manager-back').addEventListener('click', () => view(open));
+  $('approve').addEventListener('click', () => {
+    if (open.refund <= MANAGER_OVER || manager) return approve();
+    $('manager-ask').textContent = `A refund over ${money(MANAGER_OVER)} needs a manager: ${open.id} is ${money(open.refund)}.`;
+    $('password').value = '';
+    show('manager', 'Manager sign-in');
+  });
+  $('reject').addEventListener('click', () => {
+    open.status = 'Rejected';
+    queue(`${open.id} rejected`);
+  });
+  $('manager-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if ($('password').value === '') return $('password').focus();
+    manager = true;
+    $('who').textContent = 'Manager signed in';
+    approve();
+  });
+  queue();
+</script>
+</body>
+</html>

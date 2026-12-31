@@ -19,13 +19,17 @@ pub struct GpuArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum GpuCommand {
-    /// Check that the GPU encodes as the broker needs: it loads, its capabilities, surface
-    /// zeroing, the stream's colour, its shape, key frames, temporal layers, the access-unit cap
-    /// and refinement. Exits 0 when every check passes, 1 when one fails, and 2 when the backend
-    /// is unavailable (no NVIDIA driver, or no such device).
+    /// Check that the GPU encodes as the broker needs: it loads, its capabilities, surface zeroing,
+    /// the stream's colour, its shape, key frames, temporal layers, the access-unit cap and
+    /// refinement.
+    ///
+    /// Exits 0 when every check passes, 1 when one fails, and 2 when the backend is unavailable (no
+    /// NVIDIA driver, or no such device).
     Check(Common),
-    /// Measure how many streams the GPU encodes at once: N encoders for S seconds, each fed from
-    /// 30 frames held on the GPU. Set [gpu] sessions from the largest N that keeps up.
+    /// Measure how many streams the GPU encodes at once: N encoders for S seconds, each fed from 30
+    /// frames held on the GPU.
+    ///
+    /// Set [gpu] sessions from the largest N that keeps up.
     Bench(BenchArgs),
 }
 

@@ -41,10 +41,11 @@ pub struct RecordingArgs {
 enum RecordingCommand {
     /// List the recordings, newest first: every node's, from the recordings' index in the store,
     /// and those in this state directory's spool that it doesn't hold yet, from their headers.
-    /// No recording key needed, and nothing is verified. STATE is complete or incomplete (one
-    /// being written here reads as incomplete), live (being written on another node), removed
-    /// (its node was removed with salsa node remove, and its file with it), missing (this node's,
-    /// its file gone from the spool) or invalid (its header can't be read).
+    ///
+    /// No recording key needed, and nothing is verified. STATE is complete or incomplete (one being
+    /// written here reads as incomplete), live (being written on another node), removed (its node
+    /// was removed with salsa node remove, and its file with it), missing (this node's, its file
+    /// gone from the spool) or invalid (its header can't be read).
     List {
         /// Print JSON: {"recordings":[{"id","kind","target","principal","started_at",
         /// "duration_ms","state","bytes","error"}]}.
@@ -53,11 +54,13 @@ enum RecordingCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Verify a recording: its header, every segment's seal and its place in the hash chain,
-    /// then its anchors. Prints whether it is complete or incomplete (still being written, or its
-    /// writer died) and how many of its segments are anchored, and exits 1 naming the segment if
-    /// it was changed: anchored segments catch a recording cut at a segment boundary, and one
-    /// rewritten with this node's keys.
+    /// Verify a recording: its header, every segment's seal and its place in the hash chain, then
+    /// its anchors.
+    ///
+    /// Prints whether it is complete or incomplete (still being written, or its writer died) and
+    /// how many of its segments are anchored, and exits 1 naming the segment if it was changed:
+    /// anchored segments catch a recording cut at a segment boundary, and one rewritten with this
+    /// node's keys.
     Verify {
         /// The recording's id: its session's id, ^s-[0-9a-f]{24}$.
         id: String,
@@ -73,7 +76,9 @@ enum RecordingCommand {
     /// default), which players such as asciinema play; JSONL, every record byte for byte, for
     /// audits; an agent session's trajectory, a line per call and per approval; or a desktop
     /// recording's video, an MP4 that any player seeks, decoded again from its records in a
-    /// sandbox. A recording that fails verification exports nothing. The export is audited.
+    /// sandbox.
+    ///
+    /// A recording that fails verification exports nothing. The export is audited.
     Export {
         /// The recording's id: its session's id, ^s-[0-9a-f]{24}$.
         id: String,
@@ -100,11 +105,12 @@ enum RecordingCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Read a recording back from the config's [storage] bucket: each part's first version,
-    /// which Object Lock keeps as it was put whatever was written over it later. With the
-    /// recording in the spool, check that the spool's copy starts with the bucket's (exit 1 when
-    /// they differ); without it, put the bucket's copy in the spool, where verify and export read
-    /// it.
+    /// Read a recording back from the config's [storage] bucket: each part's first version, which
+    /// Object Lock keeps as it was put whatever was written over it later.
+    ///
+    /// With the recording in the spool, check that the spool's copy starts with the bucket's (exit
+    /// 1 when they differ); without it, put the bucket's copy in the spool, where verify and export
+    /// read it.
     Fetch {
         /// The recording's id: its session's id, ^s-[0-9a-f]{24}$.
         id: String,

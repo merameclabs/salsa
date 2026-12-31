@@ -8,7 +8,7 @@ A guide names a picture as `![what it shows](images/NAME.png)`. Each is a file i
 (web/tests/e2e/embed-shots.ts), which `just guide-shots` writes there. A picture that no test takes
 would go stale unseen, so it fails, as a picture that isn't there does. (That a picture a test
 takes is still what the app shows is the test's own check: guideShot compares them.)
-docs/guides/README.md ("Pictures") describes the mechanism.
+docs/development.md ("The guides' pictures") describes the mechanism.
 
 It prints one line per picture, `ok NAME (TEST)`, and exits 1 after naming each that breaks the rule.
 """

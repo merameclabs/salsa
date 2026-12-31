@@ -2,7 +2,7 @@
 
 An application that signs its users in to Apache Guacamole with the encrypted JSON extension
 (`guacamole-auth-json`) moves to Salsa by changing the address it posts to: Salsa takes the same
-blob ([the operator's guide](../guides/operator.md#an-application-that-signs-its-users-in-with-guacamoles-encrypted-json)).
+blob ([the operator's guide](../guides/operator-guacamole-json.md)).
 Salsa's own tests make their blobs by the recipe in Guacamole's manual. This report is the same
 claim against Guacamole itself: one set of blobs, posted to both products' `/api/tokens` on one
 host in a test lab, in December 2026, and what each answered.

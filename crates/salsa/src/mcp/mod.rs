@@ -45,7 +45,7 @@ const BROKEN: &str = "salsa mcp: the connection to salsa serve broke before the 
 #[derive(clap::Args, Debug)]
 #[command(
     after_long_help = "salsa mcp acts through salsa serve's agent API as its agent file's \
-principal: a service principal in login mode, or under salsa serve --dev its dev principal, dev. \
+principal: a service principal, or under salsa serve --dev its dev agent, dev. \
 It finds the agent file as salsa exec does: the one --agent-file names, else $SALSA_AGENT_FILE, \
 else dev-agent.json (which salsa serve --dev writes) in --state-dir, else $SALSA_STATE_DIR, else \
 salsa serve's default state directory. For every request it reads the agent file and its key \
@@ -81,14 +81,15 @@ request_human and annotate (a host that declares MCP Apps also gets live_view_ti
 views): observe and act see and drive a desktop session on a vnc or rdp target, and \
 request_human asks the user to take over for a sign-in or a second factor; annotate \
 points at, boxes, circles or notes part of a desktop on the views of whoever watches it. Under salsa serve \
---dev the dev agent's sessions are in the page, where a person takes such a request; in login \
-mode, with an agent file (a service principal, whose sessions Salsa's page doesn't show), such a \
+--dev the dev agent's sessions are in the page, where a person takes such a request; with an \
+agent file (a service principal, whose sessions Salsa's page doesn't show), such a \
 request can only run out: no one can take it. For coding agents with \
 a shell of their own, salsa exec (see salsa agent-guide) is the recommended path."
 )]
 pub struct McpArgs {
-    /// The agent file: JSON with exactly url (https://HOST:PORT), principal (a service
-    /// principal's name in login mode; dev in salsa serve --dev's dev-agent.json), key_file (its PKCS#8 PEM key, mode 0600) and an optional ca_file (PEM
+    /// The agent file: JSON with exactly url (https://HOST:PORT, or http://localhost:PORT for a
+    /// Salsa on this machine), principal (a service
+    /// principal's name; dev in salsa serve --dev's dev-agent.json), key_file (its PKCS#8 PEM key, mode 0600) and an optional ca_file (PEM
     /// certificates to trust, else the web PKI's); relative paths are relative to the file
     /// [default: $SALSA_AGENT_FILE, else dev-agent.json in the state directory, which salsa
     /// serve --dev writes].

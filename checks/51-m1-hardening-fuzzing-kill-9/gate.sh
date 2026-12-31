@@ -6,7 +6,7 @@
 #   t4-perf.spec.ts.
 # - This gate builds the four fuzz targets with cargo fuzz (in target/fuzz) and runs each for 30 s,
 #   kills each process of salsa serve's tree with SIGKILL and checks the start after, checks the
-#   self-signed certificate, and the M1 report, and measures T4 from the click.
+#   self-signed certificate, and measures T4 from the click.
 # shellcheck source=../../tools/checks/gatelib.sh
 source "$REPO_ROOT/tools/checks/gatelib.sh"
 C="$GATE_DIR"
@@ -47,9 +47,6 @@ check kill9.tree --timeout 900 -- bash "$C/kill9-tree.sh"
 
 # The self-signed HTTPS certificate: 397 days with serverAuth, kept, renewed.
 check tls.dev-cert -- bash "$C/cert.sh"
-
-# The M1 report.
-check m1.report -- python3 -I "$C/report.py" check
 
 # T4 from the click: 22 opens of each, the first two left out, every CPU kept awake. The plan's
 # targets are LAN targets on the lab rig; these are the reference machine's limits.

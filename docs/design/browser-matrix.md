@@ -1,41 +1,58 @@
-# Design: browser capability matrix (October 2026)
+# Design: what Salsa needs of a browser
 
-Part of Salsa's design. Everything here is verified in Phase 0 (S2, S3), and every API is
-feature-detected at runtime.
+Salsa's client checks for features, not versions: each API below is detected when the page
+loads, and the page does the next best thing without it. This page says what each is used for,
+what happens without it, and which browsers the app has been run in.
+[`display-and-media.md`](display-and-media.md) §8 describes the client itself.
 
-**Minimum supported browsers:**
-- current Chrome and Edge;
-- Firefox (desktop) 130+ and ESR 128+;
-- Safari 26.x.
+## Browsers it has been run in
 
-**Unsupported, or V/stills only:**
-- Firefox Android, which has no WebCodecs;
-- Firefox ESR 115.
+The app was walked end to end (sign-in, an SSH terminal, a VNC desktop, an RDP desktop, the
+clipboard, full screen, a recording) in Chrome 158, Edge 157 and Firefox 161 on Windows, and in
+Safari 27.2 on macOS. [`reports/browser-matrix.md`](../reports/browser-matrix.md) is the
+record, with the path each session took. The browser tests run in Chromium.
 
-| Capability | Chrome/Edge | Firefox (desktop) | Safari 26.x | Salsa handling |
-|---|---|---|---|---|
-| WebTransport | ✓ (no HTTP/2 fallback) | ✓ (no HTTP/2 fallback) | ✓ 26.4. **Falls back to HTTP/2 unless `requireUnreliable`**. `createWritable()` datagrams only; `maxDatagramSize` 1024. **Safari 27.2 on macOS 15.8: sends no packet, and its networking process crashed under half of Salsa's dials** | `requireUnreliable`; datagram shim; ≤ 1000 B. In WebKit, `auto` is WSS alone (`isWebKit`, transport.ts); `?transport=webtransport` still tries it |
-| WebTransport `reliability` attributes | ≈ 157 | ≈ 158 | ✓ | Assert `supports-unreliable` |
-| `serverCertificateHashes` | 100+ (ECDSA) | 125+ | 26.4 (`allowPooling:false`) | Self-signed homelab, ≤ 14-day certificates |
-| WebCodecs video / audio | ✓ / ✓ | ✓ / ✓ (130+) | ✓ / ✓ (26.0+) | `optimizeForLatency` is mandatory |
-| AV1 in `VideoDecoder` (the gateway's video, V) | ✓ software and hardware | ✓ software and hardware | Only on a device with a hardware AV1 decoder (Apple's M3 and later, iPhone 15 Pro and later); no software decoder | The page probes `av01` and names what it decodes in `Open`'s `video`. A browser without it gets the lossless rects for a VNC desktop, and passthrough for an RDP one, until the gateway makes VP9 (planned, not built) |
-| H.264 in `VideoDecoder` (an RDP host's AVC over passthrough; V from a gateway built with its own H.264) | ✓ | ✓ with the system's libavcodec on Linux | ✓ | The gateway relays a host's AVC and decodes none of it; its own H.264 is a build feature no shipped build has (`display-and-media.md` §7.2) |
-| `isConfigSupported` | Software "yes" for any size unless `prefer-hardware` | Varies | Varies | Probe with `prefer-hardware` and the real dimensions |
-| `copyTo` from GPU-backed frames | Synchronous unless the destination is a SharedArrayBuffer | GPU frames give RGB only | IOSurface can be mapped | No browser full colour until Phase 3 |
-| `desynchronized` | `HTMLCanvasElement` only | ✗ | ✗ | Main-thread presenter spike (S2) |
-| WebGL2 in a worker | ✓. No SwiftShader auto-fallback since 138; 4 contexts off the main thread, 16 on it | ✓ | ✓. No `contextlost` event | basic mode via Canvas2D; poll `isContextLost` |
-| WebGPU | ✓ (Linux: Intel Gen12+ only) | Windows (`importExternalTexture` 144+) and Apple Silicon | ✓ | Deferred to Phase 3 |
-| `devicePixelContentBoxSize` | ✓ | ✓ | ✗ (`observe` with `box: 'device-pixel-content-box'` throws a TypeError) | DPR × CSS-size fallback; the observe falls back to `content-box` (`observeDevicePixels`, desktop.ts) |
-| `pointerrawupdate` | ✓ (secure context; 142+) | 148+ (140–147 report zero movement) | ✗ | Coalesced `pointermove` fallback |
-| Pointer Lock `unadjustedMovement` | Windows, macOS, ChromeOS (not Linux) | 152+ | 18.4+ (no iOS) | Warp emulation |
-| Keyboard lock | `navigator.keyboard.lock()` (top-level, fullscreen) | Fullscreen `keyboardLock` 151+ | Fullscreen `keyboardLock` 26.4 (macOS only) | Toolbar for OS shortcuts |
-| WebSocketStream | ✓ | ✗ | ✗ | Upload gating in the app |
-| `ImageDecoder` | ✓ | ✓ | ✗ | `createImageBitmap` for stills and JPEG |
-| Trusted Types | ✓ | 148+ | 26+ | |
-| ClipboardItem with a Promise | ✓ | ✓ | ✓ (5 s activation window) | Timeout plus reject |
-| `clipboardchange` | 144+ | ✗ | ✗ | Optional |
-| DBSC | 146+ (Windows) | ✗ | ✗ | Where available |
-| MediaStreamTrackGenerator / VideoTrackGenerator | MSTG (main thread) | ✗ | VTG (18+, workers) | Best-effort field presentation timing on V |
-| Window Management API | ✓ | ✗ | ✗ | Phase 3 multi-window |
-| Fullscreen on iPhone | n/a | n/a | ✗ (iPad: limited) | |
-| Codec reclamation (Chromium) | Hidden page, 90 s inactive, above a per-OS pressure threshold (Windows > 6, macOS > 24, Linux > 0) | — | — | 60 s hidden grace, then close decoders (`display-and-media.md` §8.4) |
+Not run: Firefox ESR, ChromeOS, and Firefox on Android. On an iPad, terminals worked and
+desktops didn't open in a first try; the fix hasn't been tried there. The app has no layout
+made for a phone.
+
+## What it uses
+
+| Feature | Used for | Without it |
+|---|---|---|
+| WebAssembly | The terminal's emulator. RDP's codecs, for passthrough | No terminal. A desktop is served as video |
+| WebGL2 | Compositing an RDP desktop on passthrough | Where WebGL runs in software, a 2D compositor draws passthrough. With no WebGL2 at all, the desktop is served as video |
+| WebCodecs `VideoDecoder`, AV1 | The gateway's video (V). The page probes `av01` and tells the server what it decodes | A VNC desktop arrives as lossless rectangles, and an RDP desktop on passthrough. Safari decodes AV1 only on a device with a hardware decoder (Apple's M3 and later, iPhone 15 Pro and later) |
+| WebCodecs `VideoDecoder`, H.264 | An RDP host's own H.264, relayed in the Video profile. Video from a server with `[gpu]` | The host is asked not to send H.264 |
+| WebTransport, with `serverCertificateHashes` | The session's transport, with datagrams for pointer motion and sound | WSS |
+| WebCrypto, with non-extractable keys | The key a session's ticket is bound to | Needed |
+| WebAuthn | Passkeys | Sign-in through an identity provider only, and no changes that ask for a passkey |
+| Keyboard lock (`navigator.keyboard.lock()`, or full screen with `keyboardLock`) | Giving a full-screen desktop the browser's shortcuts | The session menu sends Ctrl+Alt+Del, the Windows key and Alt+Tab |
+| `navigator.keyboard.getLayoutMap()` | Knowing the person's keyboard layout, to send physical keys to RDP | The person's own setting in Preferences, else keys are sent as characters |
+| A `ClipboardItem` whose value is a promise | Copying from the remote desktop on the person's keystroke | A toast offers **Copy it here** |
+| `ResizeObserver` with `devicePixelContentBoxSize` | A canvas whose pixels are the screen's, one to one | The CSS size × the device pixel ratio. Safari throws on the option, and the page falls back |
+| `pointerrawupdate` | Pointer motion as it happens | `pointermove` |
+| Pointer Lock | "Full screen with the mouse locked", for a program that reads the mouse's movement | No locked pointer |
+| Trusted Types | Closing the DOM's script sinks. The server's policy requires them | The policy is ignored by a browser without them |
+| `SharedArrayBuffer` (a cross-origin isolated page) | A ring shared between the page and its network worker, so an echo is drawn a frame sooner | Messages between them |
+
+## Notes on particular browsers
+
+- **Safari and every browser on iOS and iPadOS (WebKit): WSS alone.** In Safari 27.2 on macOS
+  15.8, `WebTransport` sent no packet, and its networking process crashed under half of Salsa's
+  dials, which cuts every tab's connections. So the client doesn't try WebTransport in WebKit.
+  `?transport=webtransport` still does.
+- **WebTransport datagrams** are 1000 bytes or less, since Safari's limit is 1024, and are
+  written with `createWritable()` where the browser has it.
+- **A WebTransport connection is asked for with `requireUnreliable`,** so that a browser doesn't
+  quietly use HTTP/2, which Salsa doesn't serve it over.
+- **A hidden tab.** Chromium reclaims the codecs of a page hidden for a while. Salsa's page gives
+  its decoders up itself after 60 s hidden, and resumes when it is shown.
+- **Firefox on Linux** decodes H.264 with the system's libavcodec.
+
+## Not used
+
+The client doesn't use WebGPU, a
+`desynchronized` canvas, WebSocketStream, the Window Management API (several windows for
+several monitors), device-bound session credentials, `clipboardchange`, or frame timing through
+`MediaStreamTrackGenerator`.

@@ -23,10 +23,11 @@ pub struct StoreArgs {
 enum StoreCommand {
     /// Copy the instance's whole store from SQLite (salsa.db, or [store] path) into an empty
     /// Postgres database, to run on Postgres from then on ([store] url): every table, the audit
-    /// chain as it is, the schema's version. Run it with salsa serve stopped. It refuses a
-    /// database that holds anything, naming what. It is one transaction: interrupted, it leaves
-    /// the database empty, and can be run again. salsa.db is left as it was. There is no way
-    /// back: nothing copies a Postgres store to SQLite.
+    /// chain as it is, the schema's version.
+    ///
+    /// Run it with salsa serve stopped. It refuses a database that holds anything, naming what. It
+    /// is one transaction: interrupted, it leaves the database empty, and can be run again.
+    /// salsa.db is left as it was. There is no way back: nothing copies a Postgres store to SQLite.
     Copy {
         /// The state directory of the instance to copy, whose salsa.db (or [store] path) is the
         /// store [default: $SALSA_STATE_DIR, else salsa serve's default].
@@ -44,10 +45,12 @@ enum StoreCommand {
         ca_file: Option<PathBuf>,
     },
     /// Back up a server on SQLite while it runs: one archive (a tar) of what a restore needs, to
-    /// standard output or --out. It holds the store, copied consistently while the server writes,
-    /// and keys/, tls/, anchors/, the recordings (spool/) and node; the flight records are left
-    /// out. Whoever holds it can log in to every host that trusts the CA: keep it as you keep the
-    /// state directory. It works on a store of any schema version, an older salsa's too.
+    /// standard output or --out.
+    ///
+    /// It holds the store, copied consistently while the server writes, and keys/, tls/, anchors/,
+    /// the recordings (spool/) and node; the flight records are left out. Whoever holds it can log
+    /// in to every host that trusts the CA: keep it as you keep the state directory. It works on a
+    /// store of any schema version, an older salsa's too.
     Backup {
         /// Write it to this new file, mode 0600, rather than to standard output.
         #[arg(long, value_name = "FILE")]
@@ -59,9 +62,10 @@ enum StoreCommand {
         state: StateArgs,
     },
     /// Restore a backup into a new, empty state directory (made when it isn't there): the same
-    /// server, once salsa serve starts on it. It checks the audit log against the anchors first
-    /// (at this salsa's schema version), and writes nothing when the backup isn't whole (cut
-    /// short, or changed since it was taken). The
+    /// server, once salsa serve starts on it.
+    ///
+    /// It checks the audit log against the anchors first (at this salsa's schema version), and
+    /// writes nothing when the backup isn't whole (cut short, or changed since it was taken). The
     /// store is put back as it was taken, migrating nothing: an older salsa can run on it.
     Restore {
         /// The backup; standard input when not given, or -.

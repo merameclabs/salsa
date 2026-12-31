@@ -10,8 +10,8 @@
   that opens in italics (`- *Built by:* …`).
 - §2 is in the new terms, and §3 and §5 say that they are superseded and where each purpose went.
 
-`docs/PLAN.md`: its deployment shapes, its Scale and the first line of Phase 2 cite "Several
-nodes", and the glossary has `node`, `relay` and `store`.
+`docs/PLAN.md`: its deployment shapes and its Scale cite "Several nodes", and the glossary has
+`node`, `relay` and `store`.
 """
 
 from __future__ import annotations
@@ -89,9 +89,6 @@ def plan_faults(text: str) -> list[str]:
         line = next((ln for ln in text.splitlines() if ln.startswith(lead)), None)
         if line is None or f'"{SECTION}"' not in line:
             out.append(f'{PLAN}: {lead} doesn\'t cite "{SECTION}"')
-    m = re.search(r"^### Phase 2.*?\n  - (.*?)\n  - ", text, flags=re.M | re.S)
-    if not m or f'"{SECTION}"' not in m.group(1):
-        out.append(f'{PLAN}: the first line of Phase 2 doesn\'t cite "{SECTION}"')
     glossary = text.partition("\n## 12. Glossary")[2]
     for term in ("node", "relay", "store"):
         if f"\n| **{term}** |" not in glossary:

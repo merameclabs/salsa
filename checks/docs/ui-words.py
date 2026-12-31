@@ -79,7 +79,8 @@ ITEMS: tuple[re.Pattern, str] = (
     "the Details' item, capitalised as the app shows it (`Transport: WSS`, `Egress: V`, "
     "`Display: W × H`, `Keyboard: Physical, German`, `Sound: Playing`)",
 )
-USER_DOCS = ("README.md", "docs/homelab.md", "docs/agent-guide.md")
+USER_DOCS = ("README.md", "docs/homelab.md", "docs/desktops.md", "docs/agent-reference.md",
+             "docs/recordings.md", "docs/server-reference.md", "docs/agent-guide.md")
 
 
 def for_people(path: Path) -> bool:

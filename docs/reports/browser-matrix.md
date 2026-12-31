@@ -15,6 +15,10 @@ expects of each browser; this says what happened.
 - **The record:** [browser-matrix.json](browser-matrix.json), one entry per browser: each step's
   result and what it saw, and each session's path.
 - **Not in it:** iPadOS and ChromeOS, and Safari on macOS 26, which a `mac1.metal` can't run.
+- **Older than the codec:** these builds encoded a desktop's video (V) as H.264, as the paths in
+  the table say. Today's builds encode it as AV1, which every browser here but Safari decodes;
+  Safari decodes AV1 only on a device with a hardware AV1 decoder, and a 2018 Intel Mac has none.
+  The walk hasn't been run again since.
 
 ## The walk, by browser
 

@@ -5,7 +5,7 @@
 #   included (the e2e suite three times).
 # - This gate adds required-test lists, and black-box checks: `[rdp] epochs` with the patched
 #   shadow server, the probe's S1 records, the real hosts' fixtures through salsa frame and
-#   FreeRDP's oracle, and the lab's records and the M2 report. The matrix's runner and its own
+#   FreeRDP's oracle, and the lab's records. The matrix's runner and its own
 #   checks are the lab's tooling, which isn't in this repository.
 # - No measure: the lab's numbers are in docs/reports/; earlier gates measure every path on the
 #   reference machine.
@@ -35,5 +35,4 @@ check s1.epochs -- bash "$C/epochs.sh"
 check s1.probe -- bash "$C/probe-s1.sh"
 check s1.fixtures -- python3 -I "$C/fixtures.py"
 check m2.records -- python3 -I "$C/records.py"
-check m2.report -- python3 -I "$C/report.py"
 check m2.docs-agree -- python3 -I "$C/docs-agree.py"

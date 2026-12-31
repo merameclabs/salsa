@@ -27,10 +27,13 @@ pub struct AgentArgs {
 #[derive(clap::Subcommand, Debug)]
 enum AgentCommand {
     /// Kill an agent: its sessions close, its jobs on targets are stopped (TERM, then KILL, by
-    /// process group), and its calls are refused with agent_killed until the kill is lifted. ID is
-    /// dev, sp-…, mc-…/for:u-…, ct-…/for:u-…, or a run's ru-…/for:u-… (ru-…/for:sp-… for an
+    /// process group), and its calls are refused with agent_killed until the kill is lifted.
+    ///
+    /// ID is dev, sp-…, mc-…/for:u-…, ct-…/for:u-…, or a run's ru-…/for:u-… (ru-…/for:sp-… for an
     /// embedder's run: that run alone).
     Kill {
+        /// The agent's id: dev, a service principal's sp-…, or an app's, a token's or a run's
+        /// (mc-…/for:u-…, ct-…/for:u-…, ru-…/for:u-…).
         id: String,
         /// Why, for the audit and the agent's refusals: at most 200 characters.
         #[arg(long, value_name = "TEXT", default_value = "")]
@@ -44,6 +47,7 @@ enum AgentCommand {
     },
     /// Lift an agent's kill: its calls are served again. Nothing it had restarts.
     Lift {
+        /// The killed agent's id, as salsa agent killed lists it.
         id: String,
         /// How long to wait for a running salsa serve to apply it, in milliseconds.
         #[arg(long, value_name = "N", default_value_t = 5000,

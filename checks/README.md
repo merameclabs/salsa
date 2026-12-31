@@ -1,14 +1,18 @@
 # Salsa's checks
 
-`just gate` runs Salsa's checks. `tools/checks/discover.py` lists them, `tools/checks/areas.toml`
-maps paths to areas, and `tools/checks/run` is the runner.
+`just gate` runs Salsa's checks: the bar a change must clear. This page is for someone changing
+Salsa: what the checks are, which of them a change runs, where a failed run's logs are, and how to
+add one. [Developing Salsa](../docs/development.md#the-checks) has the short version.
+
+`tools/checks/discover.py` lists the checks, `tools/checks/areas.toml` maps paths to areas, and
+`tools/checks/run` is the runner.
 
 ```sh
 just gate                       # the checks that this checkout's change affects
 just gate --plan                # what that would run, without running it
 just gate --only 12.tickets.handshake
-just gate --all                 # every check, the deep ones and the measures too (about an hour)
-just gate --list                # every check's name
+just gate --all                 # every check, the deep ones and the measures too
+just gate --list                # every check's name (about 900)
 ```
 
 Run them in the dev shell (`nix develop`); outside it, `just gate` enters it for the run.

@@ -36,9 +36,10 @@ pub struct ProviderArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum ProviderCommand {
-    /// Set up an LLM provider that Salsa starts agents on, or replace one with --replace. Its API
-    /// key is read from stdin, and only from there: typed with echo off at a terminal, else stdin
-    /// to its end, without one final newline (8–1024 bytes, no NUL, CR or LF).
+    /// Set up an LLM provider that Salsa starts agents on, or replace one with --replace.
+    ///
+    /// Its API key is read from stdin, and only from there: typed with echo off at a terminal, else
+    /// stdin to its end, without one final newline (8–1024 bytes, no NUL, CR or LF).
     Set {
         /// The provider's name, which a run names: ^[a-z0-9][a-z0-9-]{0,62}$.
         name: String,
@@ -85,6 +86,7 @@ enum ProviderCommand {
     },
     /// Remove a provider and its key. A run going on it fails at its next request.
     Remove {
+        /// The provider's name.
         name: String,
         #[command(flatten)]
         state: StateArgs,

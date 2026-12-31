@@ -1,6 +1,6 @@
 //! `salsa-dev flood`: connections that never authenticate, from one address, to see what a
-//! server's pre-auth caps do with them (`[pre_auth]`, `docs/guides/operator.md`, "Connections
-//! before sign-in"). Never shipped.
+//! server's pre-auth caps do with them (`[pre_auth]`, `docs/guides/operator-upkeep.md`,
+//! "Connections before sign-in"). Never shipped.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;

@@ -59,7 +59,8 @@ struct Server {
     /// Print the API's JSON response.
     #[arg(long)]
     json: bool,
-    /// The agent file: JSON with exactly url (https://HOST:PORT), principal, key_file and an
+    /// The agent file: JSON with exactly url (https://HOST:PORT, or http://localhost:PORT for a
+    /// Salsa on this machine), principal, key_file and an
     /// optional ca_file [default: $SALSA_AGENT_FILE, else dev-agent.json in the state directory,
     /// which salsa serve --dev writes].
     #[arg(long, value_name = "FILE")]

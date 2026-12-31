@@ -88,10 +88,11 @@ enum AuditCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Match a content to the clipboard transfers that carried it: the HMAC-SHA256 of FILE's
-    /// bytes under this installation's clipboard key, and each clipboard entry with a format of
-    /// exactly those bytes (a text, an HTML, a PNG). The log holds the HMACs, never the content.
-    /// Reads STATE/keys/instance.key.
+    /// Match a content to the clipboard transfers that carried it: the HMAC-SHA256 of FILE's bytes
+    /// under this installation's clipboard key, and each clipboard entry with a format of exactly
+    /// those bytes (a text, an HTML, a PNG).
+    ///
+    /// The log holds the HMACs, never the content. Reads STATE/keys/instance.key.
     Clipboard {
         /// The content, as its exact bytes (a text's line ends as they were copied); - for
         /// standard input.

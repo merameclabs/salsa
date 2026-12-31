@@ -1,695 +1,495 @@
 # Design: agent surface
 
-Part of Salsa's design (`../PLAN.md` §7, D8). It targets MCP spec 2026-07-28: stateless,
-server-minted handles as tool arguments, MRTR `input_required`, URL elicitation, the tasks
-extension, `x-mcp-header`, and CIMD. Host behaviour is checked in S8.
+How an AI agent uses computers through Salsa, and how a person stays in charge of it: the ways in,
+who an agent is, the tools and their rules, policy and confirmations, the person's lease, what is
+recorded. It describes Salsa as it is; [§15](#15-designed-not-built) lists what is designed and
+not built. [Directing agents](../guides/agents.md) is the guide to using all of this, and
+`api/mcp-tools.json` and `api/openapi.json` are the contracts.
 
-## 1. Three paths, and a host matrix
+The section numbers are cited from the code and from the other design pages.
 
-| Path | For | Notes |
+## 1. Ways in
+
+| Way | For | Notes |
 |---|---|---|
-| **MCP tools** (§12) | MCP hosts | Desktop tools only on hosts that pass images to the model |
-| **`salsa exec` / CLI** through the agent's own Bash tool | Claude Code, Codex and other coding agents | Recommended. Models are trained on Bash, and Salsa adds identity, policy and audit. A `CLAUDE.md`/`AGENTS.md` snippet is shipped |
-| **SDK adapters** (§13) | Vendor computer-use APIs (Anthropic, OpenAI, Gemini) | Pinned, contract-tested against vendor transcripts (built from the vendors' published examples until real ones are recorded), and shipped separately |
+| **MCP over HTTP** (`POST /mcp`) | Hosted MCP clients such as Claude Code and claude.ai | The client signs in with OAuth as the person who allows it, and acts for that person. Stateless, MCP 2026-07-28 |
+| **`salsa mcp`** (MCP on stdin and stdout) | An MCP host on another machine | Takes a service principal's agent file, and holds its DPoP key locally |
+| **`salsa exec TARGET -- COMMAND`** | A coding agent's own shell tool | Models already know a shell; Salsa adds identity, policy and the recording. `salsa agent-guide` prints a snippet for the agent's `CLAUDE.md` or `AGENTS.md` |
+| **REST** (`/api/v1`, OpenAPI 3.1) and the generated Python and TypeScript clients | Programs | The same sessions and tools; also approvals, kills, sandbox targets, recordings and runs |
+| **Vendor adapters** ([§13](#13-vendor-adapters-and-salsas-own-runner)) | Anthropic's, OpenAI's and Gemini's computer-use APIs | In the Python SDK |
+| **Agents in the app** ([§13](#13-vendor-adapters-and-salsas-own-runner)) | A person who gives a task in Salsa itself | Salsa runs the model's loop, under the same policy |
 
-**Starting host matrix.** These were the assumptions at the start; S8 verifies them.
-
-| Host | Images reach the model | Notable constraints | Principal | Tools |
-|---|---|---|---|---|
-| Claude Code (local) | yes | Descriptions are capped at 2,048 characters. It retries only read-only or idempotent tools | `ServicePrincipal` via stdio `salsa mcp` (DPoP key held locally) | All tools; `salsa exec` preferred for shell |
-| claude.ai / Claude Desktop (remote connector) | yes | Elicitation available | `McpClient` | All tools |
-| ChatGPT (developer-mode connectors) | verify | Asks for confirmation on every tool without `readOnlyHint` | `McpClient` | Shell and fs first |
-| VS Code / Cursor | varies | Varies by version | `McpClient` or `ServicePrincipal` | Shell and fs; desktop where images work |
-| OpenAI Agents SDK | `content` only by default (`use_structured_content=False`) | Default timeout is 5 s | `ServicePrincipal` | Desktop via the SDK `Computer` adapter; shell via MCP with the timeout raised to 60 s |
-| Anthropic MCP connector, OpenAI hosted MCP (API-side) | **text only** | Static token | Narrow connector token, ≤ 24 h | Shell and fs only |
-
-> **The adapters' note.** The Agents SDK reaches Salsa's MCP only through the
-> adapter's own server, `SalsaMCPServer`: its `MCPServerStdio` and `MCPServerStreamableHttp` open
-> with `initialize`, which Salsa's stateless 2026-07-28 MCP doesn't have.
-
-> **S8's note** (its record, `docs/reports/s8.json`, and `docs/reports/m3.md`).
-> - **Verified locally,** each through a tap that logged every line: Claude Code 2.1.308
->   itself (over stdio `salsa mcp`, MCP 2026-07-28, driven by a scripted model in place of the
->   API: images reach its model intact, and it gave the model `structuredContent` as JSON text in
->   place of the text line, which is one reason why only who asks gets it now, §4); VS Code 1.142.0's handshake and the MCP TypeScript SDK 1.32.2's client
->   (over `salsa mcp`'s 2025-11-25 front, below), as VS Code and Cursor speak to a stdio server;
->   and the Agents SDK's `MCPServerStdio` (openai-agents 0.20.0 with Python `mcp` 2.2.0, which
->   opens with `server/discover` at 2026-07-28, so the adapters' note above no longer holds for it; its
->   model gets an image as a `data:` URL). Each passed retry, approval, revoke, timeout and image
->   delivery, and `step` was right for 300 of 300 calls under parallel calls.
-> - **The front:** a host whose first request is `initialize` (MCP 2025-11-25 or 2025-06-18: VS
->   Code, Cursor, the TypeScript SDK and Python `mcp` 1.x) gets that protocol from `salsa mcp`,
->   which answers `initialize` from an upstream `server/discover`, carries each request to the edge
->   as a stateless 2026-07-28 request with only `elicitation` in its capabilities, and turns MRTR's
->   `input_required` into the host's `elicitation/create`. MCP Apps doesn't pass through it.
-> - **HTTP serves the two older versions their tools** (it was 2026-07-28 only). The reason: VS Code
->   1.142.0, run against `/mcp`, signs in by itself and then fails at `initialize` alone. It stays
->   stateless: `initialize` keeps nothing and gives no `Mcp-Session-Id`, and what the client says of
->   itself (its capabilities, its name) is dropped, so a held call answers `approval_required` and
->   there is no live view. An older client sends none of the headers a call is carried between
->   nodes by, so its token is checked first and its body read then, and the other node checks the
->   token again: a bearer token alone, since a DPoP proof is good for one check. A request with no
->   `MCP-Protocol-Version` is an older client's unless its `_meta` names a version, as VS Code never
->   sends the header. ChatGPT developer mode and OpenAI's hosted MCP call over 2025-11-25 too, and
->   haven't been tried since.
-> - **Waits:** a client named `mcp` (the Python `mcp` package's default name) is capped at 4 s,
->   which `[[mcp.client]]` overrides (§5).
-> - **No host table gates desktop tools:** every host verified locally passes images to its model,
->   and connector tokens already keep text-only connectors from `observe` and `act`.
-> - **Not verified locally:** claude.ai, ChatGPT, Cursor itself, the Anthropic connector and
->   real models, which need accounts and keys of their own.
+**MCP versions.** `/mcp` serves 2026-07-28: stateless, with server-minted handles as tool
+arguments, `input_required` results for confirmations, URL and form elicitation, and
+`x-mcp-header`. A client whose first request is `initialize` (2025-11-25 or 2025-06-18: VS Code,
+Cursor, the MCP SDKs' older clients) is served its tools too, still statelessly: there is no
+`Mcp-Session-Id`, a held call answers `approval_required`, and there is no live view. Over HTTP
+such a client needs a bearer token; `salsa mcp` fronts the same older versions for service
+principals, and turns `input_required` into the host's `elicitation/create`.
 
 ## 2. Principals and auth
 
-**Control is the MCP authorization server:**
-- **Registration:** Client ID Metadata Documents plus pre-registration. **No DCR**; it is
-  deprecated in 2026-07-28.
-- **Fetching client metadata:** CIMD documents, `jwks_uri` and logos are fetched only through an
-  **isolated egress proxy**:
-  - resolve the name and pin the IP;
-  - refuse RFC 6890 special-use ranges;
-  - follow no redirects;
-  - cap documents at 5 KB;
-  - rate-limit per host.
-- **Tokens:** RFC 8707 audience binding: a hosted client's token to the instance's MCP resource,
-  an agent's DPoP-bound token to the edge whose key signed it, which every node of the instance
-  verifies ([reliability-and-scale.md](reliability-and-scale.md), "Several nodes", point 3).
-  Interactive access tokens last ≤ 10 min.
-  Narrow connector tokens last ≤ 24 h, are scoped to specific tools and targets, and can be
-  revoked.
-- **Login and consent:** login is federated to Entra or Okta. Control keeps per-user, per-client
-  consent, as MCP requires for confused-deputy safety.
+**Who an agent is.** Every call is made by one of:
 
-**`McpClient`** (hosted clients sending bearer tokens):
-- Subject = the user; actor = the CIMD `client_id`, with **`actor_assurance`**. The MCP spec notes
-  that CIMD can't stop localhost impersonation, so `actor` alone isn't trusted for policy.
-- Cedar caps by default:
-  - no `type_secret`;
-  - no `sudo_secret_ref`;
-  - no file download;
-  - risk-tiered holds (§8).
-- A privileged `session_open` needs WebAuthn with user verification, via URL elicitation on
-  control's origin.
+| Principal | Credential | Acts for |
+|---|---|---|
+| Service principal (`sp-…`) | `private_key_jwt` at `POST /oauth/token`, then an access token bound to a DPoP key; a fresh proof with every request | Itself. No person's Inbox lists its sessions; admins see them in Live sessions |
+| Hosted MCP client (`mc-…/for:u-…`) | A bearer client token from the OAuth authorization-code flow | The person who allowed it, with that person's targets, or fewer if they narrowed the grant |
+| Connector token (`ct-…/for:u-…`) | A static token a person mints, for 5 minutes to 24 hours, scoped to tools and at most 32 targets, revocable | That person. For API-side connectors that can't sign in |
+| Run (`ru-…/for:u-…`) | None of its own: Salsa's runner, talking only to the edge | The person who started the run, on the run's targets |
 
-**`ServicePrincipal`:**
-- authenticates with `private_key_jwt`, or by token exchange (RFC 8693) from Kubernetes, GitHub
-  OIDC, SPIFFE or Teleport tbot;
-- **DPoP or mTLS is mandatory**.
+In `--dev` there is also the dev principal, whose key is made at each start.
 
-**`on_behalf_of`:**
-- taken **only** from the token's `act`/`may_act` chain, never from a parameter;
-- the effective rights are the **intersection** of subject and actor.
+**Salsa is the MCP authorization server** in login mode:
 
-**Target accounts:**
-- Agents use their own target accounts, never a human's vaulted credential.
-- SSH certificates carry `key_id=agent:<id>/for:<user>/s:<session>`.
+- **Registration** is by Client ID Metadata Document, or an admin's pre-registration. There is no
+  dynamic client registration.
+- **A client's metadata is fetched only through the dialer's egress,** the process that checks
+  every address Salsa connects to: one `GET` over TLS, no redirects, 200 and JSON only, at most
+  5,120 bytes, within 5 s, and nothing cached.
+- **Tokens** live 10 minutes (access tokens and client tokens alike). An agent's access token is
+  signed by one node and verified by every node of the instance
+  ([reliability-and-scale.md](reliability-and-scale.md), "Several nodes", point 3).
+- **Consent** is per person and per client, kept by Salsa, shown before a client's first token and
+  revocable in the app; revoking refuses the client's tokens at their next request and closes its
+  sessions.
+
+**Fixed caps on hosted principals** (clients, connector tokens and runs), checked before the
+policy, which can add limits and never lift these:
+
+- no `sudo_secret_ref` and no `type_secret`: a hosted client never causes a vault secret to be
+  used;
+- a connector token calls only `session_open`, `session_close` and those of `shell_run`,
+  `shell_write`, `fs_read`, `fs_write` and `wait_event` it was scoped to. It never gets a desktop:
+  API-side connectors pass text only.
+
+**On the target,** an agent's SSH session uses a short-lived certificate whose key ID is
+`agent:ID/s:SESSION`, so the target's own log names the agent and the session.
 
 ## 3. Handles, steps, idempotency
 
-**Handles:**
-- About 24 characters with a route prefix.
-- They are **references**, bound to (subject, actor, `run_id`) and re-checked on every call.
-  A `run_id` is `LANE` or `RUN/LANE`: a handle belongs to the RUN of the call that
-  opened it (no `/` is the unnamed run), and subagents sharing it each take a `RUN/LANE` of their
-  own as their step lane.
-- A handle opened by one actor can't be driven by another; for example, a prompt-injected chat
-  can't drive a session that Claude Code opened.
-- `handle` is a **top-level** property in every tool schema. That way `x-mcp-header` can mirror it
-  for edge routing; under `oneOf` or `$ref` it would invalidate the tool. Edges also route by
-  handle prefix, because `x-mcp-header` covers only `tools/call`.
+**Handles.** `session_open` returns a handle, `sh-` and 24 hex characters. It is a reference, not
+a credential: a session is found only by the principal that opened it, in the run that opened it,
+and anyone else's handle is as if it didn't exist. So a prompt-injected chat can't drive a session
+that Claude Code opened. `handle` is a top-level argument of every other tool, mirrored in a
+header (`x-mcp-header`), so that a node can carry a call to the session's node.
 
-**Steps:**
-- **Shape:** `step = {lease_epoch, base_frame, seq}`, returned on every result.
-- **Lifetime:** a step stays reusable until one of:
-  - the input lease changes;
-  - an `Epoch` or reset occurs;
-  - an approval is decided.
-- **Read-only calls never invalidate a step.**
-- **Execute-once rule:** each (step, `call_id`, args-hash) executes at most once, and a repeat
-  returns the cached result.
-  - Adapters supply `call_id`, which lets intentional repeats such as `Tab`, `Tab` through.
-  - Hosts that send no `call_id` get dedupe on (step, args-hash) within 2 s.
-- **Staleness:**
-  - checked only on the **first desktop action after a new base frame**, against the tiles under
-    its target minus `ignore[]` and `active_regions`;
-  - shell and fs calls are never stale-checked.
-  - A stale call returns `stale_observation` **with a fresh observation**.
-  - An act's later presses are checked against **every** screen the lane was shown, since what an
-    earlier action brings up is expected to differ from the last: only a press on a page that is
-    none of them, at the place pressed and widely, stops the act there (`stopped`), with what ran
-    before it done.
+**Runs and lanes.** `run_id` is `LANE` or `RUN/LANE`. A session belongs to the RUN of the call
+that opened it (none is the unnamed run); an unguessable RUN keeps a session to that run. Subagents
+that share a handle each take a `RUN/LANE` of their own.
 
-**Approvals and MRTR:**
-- `input_required` results are **never** cached.
-- Approval state travels in AEAD-protected `requestState`:
-  `{approval_id, step, args_hash, principal, exp}`.
-- An approval means **resubmit to execute**, and the request is re-validated at execution.
+**Steps.** Every result carries `step`, `E.F.S`: the input lease's epoch, the frame of the newest
+observation the lane was shown (0 for shells and files), and a count of the lane's actions. An
+acting call may name the step it was based on; one whose epoch is no longer the lease's is refused,
+so nothing decided before a person took over runs after it. Reads never change a step.
 
-**Opening sessions:** `session_open{open_key}` is idempotent. A retry returns the same handle and
-doesn't leak a session, CAL or sandbox.
+**Execute-once.** An acting call's key is its lane, tool, `step`, `call_id` and the hash of its
+other arguments. A repeat of a call in progress or remembered returns the first result
+(`replayed=true`) and runs nothing. A client that sends a `call_id` can repeat on purpose (`Tab`,
+`Tab`) by changing it; one that sends neither gets the same protection for 2 s. Only a call that
+succeeded is remembered.
 
-**Dropped streams** count as cancellation under MCP:
-- abort the rest of the action batch;
-- release held inputs (keys, buttons, drags);
-- keep partial results for the resend;
-- detach shell jobs; never kill them.
+**Staleness** (desktops over MCP). The first act after the lane is shown a screen is checked
+against it before any input: the screen's size, and the 64-pixel tiles under the act's targets,
+after a drain of at most 300 ms, without what was animating. If they differ, nothing runs, and the
+result is `stale_observation` with the screen as it is now. Shell and file calls are never checked
+this way.
 
-**Concurrency:** actions are **serialized per session**. Subagents or fleets that share a handle
-each get their own step lane by `run_id`.
+**Opening is idempotent.** `session_open` requires an `open_key`; the same key in the same run
+returns the same session (`created=false`), and concurrent opens with one key make one session.
+A retry never leaks a session.
+
+**A dropped call is a cancelled call.** When the client goes away, an act stops and releases the
+keys and buttons it holds. A shell job is never killed by this: it runs on.
+
+**Order.** A lane's acting calls run one at a time, in arrival order, and a desktop runs one act
+at a time whatever the lane. A call waiting for a confirmation holds no lane.
 
 ## 4. Results, errors, annotations
 
-**Results:**
-- `content` = the image, if any, plus **one text line**:
-  `step=… frame=… image=1366x768 screen=1920x1080 events=…`.
-  All that a model needs is in `content`: many hosts show nothing else.
-- `structuredContent` mirrors it, only for a caller that asks: `"salsa/structuredContent": true`
-  in the request's `_meta`, or the header `Salsa-Structured-Content: true` (`salsa mcp
-  --structured` sends it); and, for a client that declares MCP Apps, in the results its live view reads (`session_open`,
-  `request_human` and the app-only tools). No tool declares an `outputSchema`, which would promise it to all.
-  - Why: hosts give it to their model in place of the text. For Claude Code and VS Code that
-    was two to four times the tokens. Codex 0.180.0, run with a scripted model on
-    29 December 2026, gave its model the JSON alone, so no agent in Codex saw a desktop's picture.
-  - The recording has the whole answer, asked for or not.
+**Results** are for a model. `content` is the image, if any, and one line of text, such as
+`step=… frame=… image=1366x768 screen=1920x1080 events=…`, with a job's output under it.
+Everything the model needs is there, because many hosts show their model nothing else.
 
-**Errors:**
-- `isError: true`, with `code`, `retryable` and what to do next in the text line, plus, for who asks,
-  `structuredContent{code, retryable, retry_after?, observation?}`.
-- Codes:
-  - `policy_denied`, `approval_required`, `control_revoked`, `paused`, `observer_required`;
-  - `precondition_failed`, `stale_observation`, `queued`, `job_running`;
-  - `session_suspended`, `session_expired`, `out_of_bounds`, `rate_limited`,
-    `target_unavailable`;
-  - `agent_killed`, which is not retryable.
-- `lease_returned` and `display_changed` arrive as **events**, not errors.
+`structuredContent` (the same members, as JSON) is sent only to a caller that asks:
+`"salsa/structuredContent": true` in the request's `_meta`, or the header
+`Salsa-Structured-Content: true`, which `salsa mcp --structured` sends. No tool declares an
+`outputSchema`, because several hosts then give their model the JSON in place of the text, at
+two to four times the tokens and, in one, without the desktop's picture.
 
-**Tool schemas:**
-- Annotations are per tool: read-only, destructive, idempotent. Step-bearing tools are
-  `idempotentHint: true`, which is truthful under execute-once.
-- Descriptions are kept under 2 KB, with semantics in the schemas.
+**Errors** are tool results with `isError: true`, whose line has Salsa's code, whether a retry
+can help, and what to do next. The codes an agent meets:
+
+| Code | Meaning |
+|---|---|
+| `policy_denied` | The policy says no. Don't retry |
+| `approval_required` | Held for a person: wait with `wait_event`, then make the same call again |
+| `observer_required` | The policy wants a person watching this session |
+| `control_revoked`, `paused` | A person holds or paused the session: wait for `lease_returned` |
+| `stale_observation` | The screen changed under the act; nothing ran; the new screen is attached |
+| `agent_killed` | A person stopped this agent. Not retryable |
+| `rate_limited` | A `[limits]` budget is used up; `retry_after` says how long |
+| `session_expired`, `target_unavailable`, `precondition_failed`, `out_of_bounds`, `invalid_request`, `not_found`, `forbidden` | As named |
+
+A job still running, a lease handed back and a display that changed size are not errors: the
+first is a status (`running`), the others arrive as events.
+
+**Annotations** are per tool and truthful ([§12](#12-mcp-tools)): the step-bearing tools are
+`idempotentHint: true`, which execute-once makes so. Descriptions stay under 2 KB, since some
+hosts cut them there.
 
 ## 5. Waits and timeouts
 
-- **Clamping:** waits are clamped per host from `clientInfo` in `_meta`. For example, the Agents
-  SDK is capped at ≤ 4 s unless its timeout has been raised. The absolute cap is 25 s. The
-  operator sets a host's cap by its name with `[[mcp.client]]`, in `--dev` and login mode alike.
-- **Progress:** `notifications/progress` every 2–5 s during waits.
-- **Running past the clamp:** the call returns `job_running` or a pending handle, and the agent
-  continues with `wait_event`.
-- **Adapters** set host timeouts to 60 s.
+- **The cap.** No call waits longer than 25 s. A call that would returns what it has: a job's
+  `status=running` with its `next_offset`, or a still-pending approval, and the agent goes on with
+  `wait_event`.
+- **Per host.** The cap is lowered by the client's name (`clientInfo.name` in `_meta`). One is
+  built in: `mcp`, the Python `mcp` package's default name, waits at most 4 s, because the OpenAI
+  Agents SDK gives up after 5. An operator sets any client's cap with `[[mcp.client]]`, from 1 to
+  25 s. The name is self-reported, so a cap is a courtesy to the host and never a security
+  decision.
+- **Progress.** A `tools/call` with a `progressToken` is answered as an SSE stream with a progress
+  notification every 3 s, then the result.
 
 ## 6. Desktop: observe and act
 
-**Image profile:**
-- **Fixed at `session_open`.** The server picks the default from the CIMD `client_id` and the
-  stated model; hosted clients don't run the SDK. The SDK can override it.
-- **Size:** Claude works in native pixels, with 1080p recommended and 720p or 1366×768 for cost.
-  Long histories need ≤ 2000 px per side.
-- **Resize:** emits a `display_changed{transform}` event.
+**The image profile** is fixed at `session_open`: the largest image, 1366×768 unless `image`
+says otherwise (200 to 2000 on each side). Every observation is the screen scaled into it, as a
+PNG. A PNG over `max_bytes` is sent as a JPEG instead (quality 75, then 50, then 25), and left out
+only if it is over as a JPEG too; every place that carries the image names its media type.
 
-**Observation fields:**
-- `frame_id`, `image_size`, `screen_size`, `transform`, `state_age_ms`;
-- the cursor (position, shape, and a busy flag, which is a heuristic because RDP has no semantic
-  busy cursor);
-- `events[]`;
-- `active_regions[{rect, hz}]`;
-- `unsolicited_change{rect}` events for changes not caused by the agent's own actions. A blinking
-  caret isn't one: its first two changes come before it counts as active, so what is active when the
-  next act begins is taken out again.
+**An observation** says: the frame, the image's and the screen's sizes, the pointer, `events`
+(`unsolicited_change`, with the rectangle that changed outside the agent's own acts, and
+`display_changed`), `active_regions` (what animates, each with a rectangle and its `hz`), and
+`silent_ms` when the desktop has stopped answering. A blinking caret is neither an event nor an
+active region.
 
-**Token efficiency:**
-- `if_changed_since: frame_id` returns no image when nothing changed. It is opt-in, so a model
-  isn't left blind after the host clears context;
-- `region` zooms, and is never a coordinate frame;
-- `max_bytes` and `draw_cursor`. A PNG over `max_bytes` comes as a JPEG from the stills'
-  encoder (`image/jpeg`, at quality 75, 50, then 25), and only an image that is over it as a JPEG
-  too is left out; every place that carries the image (MCP and REST, the recording's evidence,
-  the trajectory export, both SDKs' screenshots, the vendor adapters) names its media type;
-- S8 gates on median image tokens per step. `approx_tokens` was dropped, because tokens depend on
-  the model and the request; Salsa returns pixels and bytes instead.
+**Spending fewer tokens:** `if_changed_since: frame` returns no image while the screen is
+unchanged, and is opt-in so that a model whose host cleared its context isn't left blind; `region`
+zooms into part of the screen at full detail, and is never a coordinate frame; `return: crop` on
+an act returns the area around the pointer; `return: none`, nothing.
 
-**Coordinates:** `act` takes `space: screen | image | norm1000`, and the server does the mapping.
+**Coordinates.** `space` is `image` (the default: the whole-screen image's pixels), `screen` or
+`norm1000` (0 to 999 on each axis). The server maps them, with the same integer formulas wherever
+they are used.
 
-**Settling:**
-- `wait{until: change_then_quiet | quiet | change, min_ms, quiet_ms, timeout_ms, ignore[]}`,
-  measured from the effect frame.
-- Change detection uses 64×64 tile hashes of the decoded state.
-- "Settled" also requires every Progressive tile to have reached its final pass.
-- The pre-act drain is bounded at ≤ 300 ms, excluding active regions.
-- Built as `settle` on `act` and `observe` (and at the open), with `active_regions`,
-  `events` and `stale_observation`; the ack floor below came later.
-- A run's own models end nearly every step with a `wait`. After nothing but a scroll the runner makes
-  it the act's settle: it ends once the screen has moved and then held still for half the time asked
-  for, and the result says so. After any other input it is waited out as asked, since a button may
-  grey at once and bring its page after a rest. What it saves: `docs/reports/yardstick.md`, "What
-  Salsa itself costs an agent".
+**Actions.** One `act` takes 1 to 32, run in order: `move`, `click` (button, count 1 to 3),
+`down`/`up`, `drag` (a path of up to 64 points, with a dwell), `scroll` (wheel notches), `key` (a
+chord such as `ctrl+shift+t`), `key_down`/`key_up`, `type`, `type_secret` and `wait`. If any is
+invalid, none runs. What an act still holds at its end is released. Options: `justification`,
+which the person asked to confirm sees, as the agent's words; `model_safety`, the model's own
+safety checks, which always hold the act for confirmation and come back as `acknowledged`.
 
-**Pacing:**
-- an ack floor of about 2 fps;
-- full rate during act→settle and while viewers or full-rate recording are attached;
-- `act` releases acks first, then drains, then validates the step, then executes.
+**Settling.** An act returns the screen once it has settled: by default a change, then 300 ms
+without one (`settle{until: change_then_quiet | quiet | change, min_ms, quiet_ms, timeout_ms,
+ignore[]}`), with `settled=false` at the timeout (2 s by default). Change is measured on 64-pixel
+tiles of the composed picture; what was already animating doesn't hold a settle; a picture that is
+one flat colour (Windows while it logs on) isn't settled. `observe` settles when asked, and the
+open always.
 
-> **Built** (`crates/salsa-session/src/hub_floor.rs`): an agent's RDP desktop that no one
-> watches, under `[recording] agent_rate = "paced"` (the default but under `fail_closed`), acks one
-> of its host's frames every 500 ms, so the host draws about 2 a second; the frames past 30 unacked
-> are acked at once (a host that draws on past its window). Full rate while a call holds it: an act
-> from its turn to the end of its settle (1 s after its last input with `return: none`), an
-> observe's settle, and the open to its first picture and through its settle; and while a viewer is
-> connected. A plain `observe` holds nothing: its picture is at most about 500 ms old. The dev
-> stats' `video.pacing` says `floor`, and `video.floor` counts its acks. The agent profile also
-> advertises `SMALL_CACHE` in every set that can carry it (all but V10.3), and the adapter holds a
-> host that confirms one to 4,096 slots and 16 MB.
->
-> On VNC the floor is on the adapter's requests, and every call, a plain `observe` too, waits for the
-> picture to catch up first ([`display-and-media.md`](display-and-media.md) §3). Two frames a second
-> can't say how fast something moves, so when a place changes for the second time within a second,
-> and every 10 s while it goes on, the server looks closely on its own, over time at most once in 5 s:
-> two requests with no wait between them on VNC, two acks at once on RDP. `active_regions`' `hz` is the
-> rate it saw last, or the changes counted, whichever is more; beside something quicker, a place that
-> changes a few times a second may be told as slow as 2. No call waits for it.
+**Pacing: the ack floor.** Under `[recording] agent_rate = "paced"` (the default), an agent's
+desktop that no one watches is drawn about twice a second instead of thirty times, so a clock or
+a spinner costs the host, the adapter, `salsa frame` and the recording little. It runs at full rate while a call
+needs it (an act from its turn to the end of its settle, an observe's settle, the open) and
+while anyone watches. A plain `observe` holds nothing: its picture is at most about 500 ms old.
+[display-and-media.md](display-and-media.md) §3 has the mechanics for RDP and VNC.
 
-**Actions:**
-- `move`, `click(button, count)`, `down`/`up`, `drag(path, dwell)`;
-- `scroll{dx, dy, unit: notch | px}`;
-- `key`, `key_down`/`key_up`, held keys during pointer actions;
-- `type(text, method)`, `type_secret(ref)`, `wait`, `cursor_position`.
-
-**Action options:**
-- `justification`, which approvers see, and which is rendered as **untrusted** text;
-- `return: none | crop | screenshot`;
-- `model_safety`, which maps vendor safety checks into the `confirm` flow.
-
-**Agent RDP profile:**
-- Text profile with SMALL_CACHE;
-- perf flags that turn off cursor blink, menu animations, full-window drag and wallpaper;
-- VNC agents get lossless encodings only.
+Two frames a second can't say how fast something moves, so when a place changes twice within a
+second, and every 10 s while it goes on, the server takes a few frames at the host's rate on its
+own. `active_regions`' `hz` is the higher of what it saw then and the changes it counted.
 
 ## 7. Shell and files
 
-**`shell_run`:**
-- **Input:** `{handle, cmd, workdir?, env?, login = true, shell?, tty = false, yield_ms,
-  timeout_ms, max_output_tokens, justification?}`.
-- **Output:** `{job, status, exit_code?, head, tail, next_offset, step}`.
+**`shell_run`** runs a command on an SSH target and waits up to `yield_ms` (25 s at most): `cmd`,
+`workdir`, `env`, `login`, `shell`, `stdin`, `tty` (with `cols`, `rows` and `view`), `timeout_ms`,
+`max_output_tokens`, `sudo`, `justification`. The result has the job, its status, its exit code
+when it ended, the head and tail of its output and `next_offset`.
 
-**`shell_write`:**
-- **Input:** `{handle, job, chars?, signal?, view: stream | screen, offset?}`.
-  - Empty `chars` polls.
-  - `signal` targets the job's **process group**.
-  - `view: screen` returns the authoritative emulator's text snapshot, for TUIs and network CLIs
-    that have no exec channel.
-- This replaces separate read and kill tools, following Codex.
-- `resource_link` output is optional. `offset` is the canonical way to read, because API
-  connectors support tools only.
+**`shell_write`** writes to a running job (`chars`, `eof`), signals its process group (`signal`),
+or reads it. **`wait_event`** with a job and an offset waits for more output or the end. With
+`view: screen`, either returns the terminal's screen as text, from the same emulator a person's
+terminal uses ([terminal.md](terminal.md)): that is how an agent reads a TUI.
 
-**Execution semantics:**
-- A POSIX wrapper provides `workdir` and `env`. SSH exec takes one command string, and `AcceptEnv`
-  usually drops env vars. Non-POSIX shells and network gear get documented limits.
-- stdin is closed by default, and a non-interactive env prefix is added.
-- Each job runs under `setsid`.
-- **Job spool on the target:** output plus an exit-code file, with a TTL and cleanup.
-  - Jobs survive gateway drain.
-  - On PAM targets, where writing a spool may be disallowed, policy can turn it off; jobs then
-    don't survive drain.
-- Requests beyond `MaxSessions` are queued.
+**How a job runs:**
 
-**`sudo`:**
-- The gateway builds `/usr/bin/sudo -S -p <nonce> --` itself.
-- It writes the secret only after that exact prompt appears, and scrubs it from all outputs.
-- Scoped NOPASSWD rules are preferred.
-- `sudo_secret_ref` is denied to `McpClient` by default.
+- **A POSIX wrapper** on the target provides `workdir` and `env`: SSH's exec takes one command
+  string, and `AcceptEnv` usually drops variables. Stdin is closed unless asked for.
+- **Its own process group.** Each job starts under `setsid`, so a signal or a kill reaches the
+  whole job and nothing else.
+- **A spool on the target,** `$HOME/.salsa/jobs/JOB/` (mode 0700): the output and the exit code.
+  Output is read by offset from there, so a job outlives the call, the session and a restart of
+  Salsa, and is read back exactly.
+- **Queued over the target's limit.** A session's jobs share one SSH connection; those over the
+  target's `max_sessions` wait their turn.
 
-**Files:**
-- `fs_read{handle, path, offset?, limit?}` returns `{content, sha256}` and is read-only.
-- `fs_write{handle, path, content | edit{old_string, new_string, replace_all}, if_match: sha256}`
-  uses Claude-Code-compatible edit semantics, over SFTP.
+**`sudo`.** `sudo: true` runs the command through the target's `sudo`, non-interactively unless
+`sudo_secret_ref` names a vault secret. Then Salsa builds the `sudo` line itself, with a prompt
+that holds a nonce made for that job, writes the secret only when exactly that prompt appears, and
+keeps it out of the output. Hosted principals can't use `sudo_secret_ref` ([§2](#2-principals-and-auth)).
 
-**Take-over of shell sessions:** freezes new runs and attaches the person to the job's tty.
+**Files** go over SFTP. `fs_read{path, offset, limit}` returns the content and the file's
+`sha256`. `fs_write{path, content | edit{old_string, new_string, replace_all}, if_match}` writes
+only if the file's hash is still `if_match` (`"absent"` to create one), so an agent never
+overwrites what it hasn't read; the edit's semantics are the ones coding agents already use.
+
+**A person in a job.** A tty job can be watched and taken over like a desktop
+([§9](#9-human-in-the-loop)): the person types in the job's terminal, and the agent's calls are
+refused meanwhile.
 
 ## 8. Safety
 
-**Per-action Cedar policy** at the gateway, over named action classes:
-- `observe`, `pointer`, `keyboard`;
-- `clipboard.*`, `file.*`;
-- `shell.run` with the command;
-- `secret.type`, `secret.sudo`;
-- `annotate`, the agent's marks over a watched desktop.
+**Policy.** Every call that touches a target is one action, decided by a Cedar policy over the
+agent, the target (with its tags) and the call:
 
-Holds are **risk-tiered** by target tags, action class and the sensitivity of the region, never as
-blanket holds on everything "destructive". Blanket holds train approvers to rubber-stamp.
-In M1, a permit annotated `@hold("confirm")` holds what it allows, and the built-in
-policy allows every action and holds commands, sudo, input and file writes on targets tagged
-`prod`.
+`session.open`, `shell.run` (with the command), `shell.write`, `secret.sudo`, `file.read`,
+`file.write`, `observe`, `pointer`, `keyboard`, `secret.type`, `annotate`, and two that belong to
+Salsa's own runs, `person.message` and `guide.ask`.
 
-**Two approval flows:**
-- **`confirm` (M1):** by the delegating user, through form or URL elicitation or an in-product
-  page.
-  - On a host timeout it returns a `requestState`-only `input_required`, which the client can
-    retry immediately, or `approval_required`.
-  - Vendor safety checks (`model_safety`, Agents SDK `on_safety_check`) map here, and the result
-    returns `acknowledged[]`.
-- **`approve` (Phase 2):** by a **separate** approver (no self-approval).
-  - URL elicitation to control's origin, with WebAuthn user verification, or
-    `approval_required{id, expires_at}` + `wait_event` + notifications.
-  - **Form-mode elicitation never counts as `approve`.**
-- **Fallback:** if no approver path exists, the result is `policy_denied`, never a silent hold.
+A decision is allow, deny, or hold. Every decision is audited (`policy.decided`) with the hash of
+the policy that made it, and never with a command, a path or a justification. A stored policy that
+doesn't parse denies everything. `salsa policy set` replaces the policy, and it applies to the
+next decision.
 
-**Screen-bound approvals:**
-- An approval binds to (step, action hash, the **tile hashes under each pointer target**, the
-  foreground window).
-- These are re-verified at execution. A dialog that changed from "Cancel" to "Delete" while the
-  approval waited fails.
-- Built for MCP acts: the approval binds the act's step, its arguments, its
-  targets (where a click without a position lands too) and the tile hashes under them, and shows the approver that screen with the targets marked;
-  `model_safety` maps here and returns `acknowledged`. Until the foreground window is known
-  (Phase 3, with accessibility trees), an act of keys and text alone binds the whole screen but
-  what animates (all of it when everything animates: a binding is never empty). `type_secret` isn't
-  built yet.
+**Holds are narrow on purpose.** A permit annotated `@hold(…)` holds what it allows. Blanket holds
+on everything "destructive" train people to confirm without reading, so the built-in policy allows
+every action and holds only commands, sudo, job input, file writes, pointer and keyboard on targets
+tagged `prod`, and any `type_secret` and any message to a person. A desktop act's decision also
+knows the title of the window it lands in, where Salsa can read it, so a policy can hold one page
+of one application.
 
-**`type_secret`:**
-- allowed only for secrets that are **rotated after use**;
-- requires a template-hash match of the target region;
-- the region is **blanked** in agent observations and recordings;
-- held by default unless policy allows that target and region.
+| Annotation | Who decides | How |
+|---|---|---|
+| `@hold("confirm")` | The person the agent acts for | The client's own prompt (URL or form elicitation), the confirmation's page in the app, or the Inbox |
+| `@hold("approver")` | Someone with the approver role who is **not** that person; always, for a service principal | The app only. A client's form never counts |
+| `@hold("grace")` with `@grace("Ns")` | No one needs to | The call waits out its grace with its targets marked on the desktop; a person may stop it or let it go at once |
+| `@require_observer` | — | The call goes only while a person watches the session in a visible tab; otherwise `observer_required`, before anyone is asked |
 
-**Limits:**
-- a per-agent **kill switch** on the priority lane, effective within 2 s on connected gateways;
-- budgets and rate limits.
+A held call answers `input_required`, when the client declared elicitation, or the error
+`approval_required` with the approval's id and a URL. Where no approver can exist (`--dev`), the
+answer is a refusal, never a silent wait. `model_safety` is a fixed rule beside the policy: it
+adds a hold whatever the policy allows.
 
-In M1, a person kills an agent from the page or with `salsa agent kill`: its calls are
-`agent_killed`, its sessions close, and its jobs get TERM, then KILL, by process group; and
-`[limits]` gives every agent the same budget of calls a minute, open sessions and running jobs,
-over which a call is `rate_limited` with `retry_after`.
+**Approval means "make the same call again".** The approval binds the principal, the run, the
+handle, the tool and the hash of the arguments. With `input_required`, its state travels in the
+client's `requestState`, sealed by the server; such a result is never remembered by execute-once.
+A confirmed approval is used once, and expires after `[policy] confirm_ttl_s`.
 
-**Destination policy for ephemeral and bring-your-own targets:**
-- only tenant-registered CIDRs and domains are allowed;
-- resolve and pin the address;
-- deny link-local addresses, metadata IPs and Salsa's own services.
+**Approvals are bound to the screen.** An approval of a desktop act takes a fresh picture, shows it
+to the approver with the act's targets marked, and binds the step and the hashes of the tiles under
+those targets (an act of keys alone binds the whole screen, less what animates). At its turn the
+confirmed act is checked against them: a dialog that changed from "Cancel" to "Delete" while the
+approval waited runs nothing (`stale_observation`), and acting again asks again.
 
-> **As built: sandbox targets' destinations.** Salsa has no tenants before Phase 2, so the server
-> is the one tenant: its config's `[sandboxes]` lists the domains (`*.e2b.app`, matching
-> subdomains only) and CIDRs where agents' sandbox targets may be, and none without it. The
-> dialer applies four rules to a sandbox row's resolved addresses, after the six that deny every
-> target (unspecified, metadata, link-local, multicast, Salsa's own, loopback): an address in a
-> listed CIDR is allowed; a public address of a name a listed domain matches is allowed; a listed
-> name at a private address is denied `private`; anything else `unlisted`. One denied address
-> denies them all; the first resolution of each binding is pinned (so a resume resolves and
-> checks again), and an expired sandbox is denied. Each binding also names the owner the edge
-> read for its target, and a row with another owner (the name registered again by another
-> principal in between) is denied. Registration checks what it can without resolving (an
-> address literal, or a name when there are no CIDRs); the dialer's check is the one that holds.
-> CLI and config targets keep the six rules alone. Per-tenant lists move to Phase 2.
+**`type_secret`** types a vault secret into a field without the agent ever seeing it:
 
-**Prompt injection:**
-- Labeling content as untrusted is hygiene only, since MCP has no "untrusted" annotation.
-- The real mitigations are policy, screen-bound approvals and vendor safety checks.
-- Step tokens provide idempotency, **not** safety.
+- only a secret marked `typeable` and bound to the target, and its value is released once: it must
+  be set again before it can be typed again;
+- held for confirmation by the built-in policy; the person sees the field it will go into, and it
+  is typed only if that part of the screen is still as they saw it;
+- without a person only into a **field template**: a field a person once confirmed, which an
+  admin then registered for the target. It matches when the field lies within the template's, the
+  screen is the same size and every bound tile hashes as it did (the template-hash match). A
+  policy names the template it lets through;
+- the field is greyed in what the agent sees next, and blanked in the recording's playback.
+
+**Stopping and limiting.** A kill (`salsa agent kill ID`, or **Kill** in the app) refuses the
+agent's calls with `agent_killed`, ends those in flight, withdraws its approvals, closes its
+sessions and stops its jobs by process group. The app's kill is applied at once on the node that
+takes it; the CLI's, and every other node, by a poll every 100 ms. Kills never wait for a
+step-up. `[limits]` gives every agent the same budgets (calls a minute, open sessions, running
+jobs), its calls and sessions counted for the instance as a whole; over one, a call is
+`rate_limited` with `retry_after`.
+
+**Where a sandbox may be.** A target an agent registers itself ([§11](#11-targets-and-lifecycle))
+is dialed only at the domains and CIDRs the operator lists in `[sandboxes]`, on top of the rules
+that deny every target the unspecified, metadata, link-local, multicast and loopback addresses
+and Salsa's own. Names are resolved and pinned at each connection, and one denied address denies
+them all.
+
+**Prompt injection.** MCP has no "untrusted" annotation, and labels are hygiene only. What Salsa
+relies on is the policy, screen-bound approvals, the model's own safety checks carried into a
+hold, and showing a person the agent's words as the agent's, never as Salsa's. Steps give
+idempotency, not safety.
 
 ## 9. Human in the loop
 
-**Input lease operations:** `pause`, `take_over` and `hand_back`.
-- **On revoke:** the action batch is aborted, held inputs are released, and the agent gets
-  `control_revoked`.
-- **During take-over:** the agent's observation is **paused**.
-- **On hand-back:**
-  - outstanding steps are invalidated;
-  - a `lease_returned{human_activity, observation, step}` event is emitted;
-  - `human_activity` summarizes what changed and **never carries keystrokes**.
+**The lease** says who acts on an agent's session: the `agent`, no one (`paused`), or one
+`person`. A watcher's **Pause**, **Take over** and **Hand back** move it.
 
-**`request_human{handle, reason, kind: captcha | 2fa | login | approval | other, timeout}`:**
-- `reason` is rendered as untrusted text, because a model could use it to induce MFA fatigue.
-- During `login` and `2fa` take-overs, the tiles that change are masked in agent-visible frames.
+- **When it leaves the agent,** the act in progress stops and releases what it holds before the
+  change answers. While a person holds it every call of the agent's is `control_revoked`; while
+  paused, acting calls are `paused` and reads go on.
+- **During a take-over the agent sees nothing.** Its observations are refused, and a live view
+  gets no picture or pointer, which also hides where the person typed. On a tty job taken over for
+  a `login` or `2fa` request, the output written while the person held it is withheld from the
+  agent's reads.
+- **At the hand-back** the agent's old steps stop working, and `wait_event` with only the handle
+  answers `lease_returned`: a new step, the screen, and `human_activity`, which counts the
+  person's keys and clicks and never says which.
+- **A person who walks away** hands back on their own after the server's lease idle time.
 
-**`require_observer`:** policy can require a human watcher, proven by a visible tab (the Page
-Visibility API plus a heartbeat).
+**`request_human{handle, kind: captcha | 2fa | login | approval | other, reason, timeout_ms}`** is
+the agent asking. It pauses the session and answers at once; the agent then waits with
+`wait_event`. A session has one open request at a time: `pending`, then `taken` at a take-over,
+`done` or `declined` at the hand-back, `expired` after its timeout (10 minutes by default), which
+gives the lease back. The reason is shown as the agent's words, after Salsa's own sentence for
+the kind, because a model could use it to talk a person into something.
 
-**Notifications:**
-- Phase 1: in-product.
-- Phase 2: signed webhooks, Slack and Teams.
+**`annotate`** lets an agent point: marks (a point, a box, a circle, a note) drawn over the
+watchers' view, never in the desktop's pixels and never in an observation. It needs no lease, so
+an agent can show a person where to type while they hold the session.
 
-> **As built, the webhooks.** `[[webhook]]` in `salsa.toml` names an address for one service
-> principal; the API and the app can't, so nothing an agent or a page reaches chooses where Salsa
-> calls. It is told of `run.needs_person` and of a run's end, and of nothing else. The queue is the
-> principal's events in the store (`embed_events`), read from a cursor of the webhook's own under a
-> lease, as `[siem]`'s export reads the audit log. Messages are signed as Standard Webhooks has it,
-> `ev-SEQ` the id at every attempt, and hold ids, a state and a link alone.
-
-> **As built: `request_human` and take-over.**
-> - **`request_human` pauses a lease the agent holds** with a new op, `request` (the agent's own),
->   and answers at once; the agent then waits with `wait_event`'s lease form. On a session
->   already paused it changes no lease, while a person holds the session it is refused
->   (`control_revoked`), and while a request is open it answers that one again. Until the request
->   is taken or ends, the agent's acting calls are refused as `paused`; while the request's own
->   pause holds, in words that name its request, not a person's pause. A session has at most one open
->   request, `pending` until a take-over (`taken`), `done` or `declined` at the hand-back,
->   `expired` after its `timeout_ms` (giving back the lease its own op paused, with the op
->   `expired`), or `closed` with the session. Its reason shows as text, under "In the agent's
->   words (Salsa hasn't checked them):", after Salsa's own sentence for its kind, in the Agents
->   section, the lease bar and the live view; the tab's title shows only how many requests wait
->   (`(N) `).
-> - **Agent-visible frames are held during every take-over,** not only `login` and `2fa`'s, and
->   not tile-masked: while the lease is `person`, a live view (the only frames an agent's
->   credentials can still receive) gets no picture or cursor at all, which also hides where the
->   person typed. The agent's observations are already refused then. The hold starts when
->   the take-over is in force (before the act in progress has stopped), and nothing made during
->   it follows at the hand-back: a live view's first still is made after the hand-back, and its
->   key frame shows the screen no older than its last change before it.
-> - **`require_observer` and REST's `request_human`** came later, with watching in depth, as
->   did hiding a person's typing from an agent's reads of a watched tty job.
-
-> **`require_observer`'s choices.** The rule is a Cedar annotation with no value,
-> `@require_observer`, on a permit: what that permit allows goes only while a person watches the
-> call's session, and is `observer_required` (403, retryable; audited `unobserved`) otherwise,
-> before a hold asks anyone. The proof is a slot of the session's watchers (a desktop's hub, or a
-> tty job's watch session, which stands for its shell session) that is attached, so SWP's
-> heartbeat holds, and whose page last said `Visibility visible`; a terminal's page sends
-> `Visibility` for this alone. The agent's own live view is no proof (its ticket is the agent's,
-> so an agent could hold one open itself), nor is an admin's unlisted watch (its effect would tell
-> the agent of it). `session.open` asks for no one.
+**Being told.** A person is told in the app (the Inbox, the tab's title), by web push and by mail
+where configured, and in a chat they linked (Microsoft Teams, Slack or Discord, each a bot the
+operator sets up), where a held confirmation can be confirmed or declined. A program is told by
+webhook: `[[webhook]]` in the server's configuration names an address for one service principal,
+which hears when one of its runs needs a person and when one ends. Only the operator's file can name an address, so nothing an agent or a page reaches
+chooses where Salsa calls. Messages are signed as Standard Webhooks has it, and hold ids, a state
+and a link alone.
 
 ## 10. Live view and the lite viewer
 
-**Live view:** humans watch through V (`watch` rung) or stills.
+A person watches an agent's desktop in the app, with the same video or stills as any shared
+session, and with the agent's pointer and what it does shown as it goes.
 
-**Lite viewer in MCP Apps:**
-1. The iframe generates a WebCrypto key.
-2. It calls the **app-only** tool `live_view_ticket{handle, jwk}` through the host bridge
-   (`visibility: ["app"]`), so the ticket never enters model context.
-3. The ticket is bound to that key and is **view-only**.
-4. Messages are accepted only from `event.source === window.parent`.
-5. The ticket goes to the edge by postMessage. Third-party cookies are blocked and storage is
-   partitioned, so cookies aren't used.
+**In an MCP host that shows apps,** the live view comes to the conversation. To a client that
+declares MCP Apps (`io.modelcontextprotocol/ui`), `session_open` and `request_human` link the
+resource `ui://salsa/live-view`, and two **app-only** tools appear, which the model never sees:
 
-**Pausing from the embed:** the app-only tool `lease{pause | take_over}` lets the person in the embed
-stop the agent.
+1. The view's iframe makes a WebCrypto key and calls `live_view_ticket{handle, jwk}` through the
+   host's bridge, so the ticket never enters the model's context.
+2. The ticket is bound to that key, single-use, good for 60 s and **view-only**.
+3. It opens `GET /swp/live`, a WebSocket that takes only such tickets and any `Origin` (a host's
+   sandbox is on an origin of its own, often `null`). Cookies aren't used: they would be
+   third-party there. Its slot is always a viewer and never takes the lease.
+4. `lease{op: pause | take_over}` lets the person in the embed stop the agent. Both only pause:
+   to take over, the view opens Salsa's own watch page in a new tab, with a sign-in of its own.
+   The embed never controls the desktop.
 
-**Pop out to take over:** opens a **fresh launch** on control's origin and never reuses the
-iframe's ticket.
-
-> **As built: the live view.**
-> - **`GET /swp/live`:** the live view's WebSocket, which takes any `Origin` (a host's sandbox is
->   on an origin of its own, often `null`) and only `view` tickets; `/swp` refuses them. A `view`
->   ticket is minted only by `live_view_ticket`, for the agent principal that owns the session,
->   bound to the view's key, single-use, 60 s. Its slot is always a viewer, never takes the lease
->   and never resumes.
-> - **The `view` act** joins only its own principal's agent desktop, over V or stills.
-> - **`lease`'s two ops both only pause:** `pause` and `take_over` each pause a session the agent
->   holds and change nothing otherwise (a session no page shows refuses both, below); after `take_over` the view opens Salsa's watch page
->   (the app's watching tab, `/app/sessions/HANDLE?kind=desktop`; the app's Inbox for an ssh session, whose row has Pause and Hand back), where the person takes over and hands
->   back. The embed never controls the
->   desktop. Its call comes with the agent's credentials, so the `pause` entry's actor is the
->   agent's principal. An ssh session's view has no connection, so it never says who is in
->   control: it keeps both buttons (neither for a session no page shows, below), and says of a
->   Pause only that Salsa was asked.
-> - **A session no page shows gets neither op:** a service principal's session (an agent file's,
->   in login mode) is in nobody's page, so no one could end a pause or take over. For it `lease`
->   is refused (`precondition_failed`) and pauses nothing, `live_view_ticket`'s `watch_url` is
->   null, and the view offers neither button: it is view-only.
-> - **What a view says of a request and of a failure**:
->   it shows the agent's request only while it can say something true of it. A session that has
->   ended has none; a failure shows its line alone; a view whose connection is lost keeps the
->   request with a note that it can't follow it, for at most an hour. A failed call of the
->   agent's shows Salsa's code for it and never the result's line, which can quote the agent's
->   arguments: in Salsa's frame those would read as Salsa's words.
-> - **MCP Apps** are offered per request, only to clients that declare
->   `io.modelcontextprotocol/ui`: the resource `ui://salsa/live-view`, `_meta.ui` on
->   `session_open` and `request_human`, and the two app-only tools.
+A session that no person's page shows (a service principal's) gets no `lease` op and no watch
+link, since nobody could end the pause: its view is view-only. A failed call shows Salsa's code
+in the view and never the result's line, which can quote the agent's arguments.
 
 ## 11. Targets and lifecycle
 
-**Phase 1:**
-- **Ephemeral connections** with a TTL.
-- **RFB and SSH over WebSocket,** for sandboxes reachable only over HTTPS, such as E2B.
-  Per-target headers come from secret refs; for example, E2B's traffic access token for
-  sandboxes created with `allowPublicTraffic:false`.
-- **Bring-your-own sandbox registration,** under the destination policy.
+**Targets** are the inventory's, by name, with the rights of the principal or of the person it
+acts for. Left out of `session_open`, the answer names the caller's targets.
 
-**`idle_ttl`:**
-- **Suspend:** drop the transport, keep the handle.
-- **Resume:** reconnect on the next call and return `resumed: true`.
+**Sandbox targets** are an agent's own: a sandbox it started elsewhere and wants to reach through
+Salsa.
 
-> **As built: ephemeral targets.**
-> - **WebSocket targets:** an ssh or vnc target may have a `wss://` URL: the adapter runs TLS
->   (a pin, or the web PKI compiled in) and the RFC 6455 upgrade over the dialer's socket, with
->   the subprotocol `binary`, no `Origin` or cookie, and the target's headers, whose values are
->   vault secrets for CLI and config targets. Not `ws://`, proxies or RDP over WebSocket.
-> - **Sandbox targets** (`sbx-…`, source `agent`) are an agent's own: registered over REST
->   (`POST /api/v1/targets`, with header values and a VNC password) or by `session_open`'s
->   `ephemeral` (no secrets through MCP), with a TTL, at most 16 per principal, used by their
->   owner alone. Their header values and passwords are held in the edge's memory only, so they
->   don't survive a restart, which removes every sandbox row (a shortcut until Phase 2's stage H
->   keeps them in a vault). They go at their TTL, their owner's removal, the end of the session
->   they were opened for, or the restart, and their owner's agent sessions on them end. An
->   expiry or a session's end removes exactly its registration (owner and `expires_at`, which
->   the edge never gives a name twice), never one made since under the name. An admin's `salsa
->   target remove` leaves their sessions open, as for any target, and the edge forgets the
->   held values within a second. A sandbox target gets no vault secrets. REST takes `--dev`'s
->   agent and service principals only, so a hosted MCP client has `ephemeral` alone: public
->   sandboxes without a VNC password. Its user watches and takes over its sessions on its own
->   sandbox, terminal jobs included, though no person may use that target.
-> - **Suspend for every agent session** (ssh, vnc and rdp): after `idle_ttl_ms` with the agent
->   holding the lease, nothing in flight and no watcher attached, the adapter (and a desktop's
->   display processes and budget place) stop, `session.closed` says `suspended`, and the handle,
->   lease, steps and jobs stay. The next call, an open's reuse or a person's Watch reconnects it
->   with every check of an open (inventory, right, dialer, vault, budget), a new session id and
->   recording; its first MCP result says `resumed`, and an act on an older observation is
->   `stale_observation`. A failed resume leaves it suspended; a day suspended ends it. A lost
->   connection (a sandbox paused by its provider, a target that restarted) suspends the session
->   too, at once: a call waiting on it answers `target_unavailable`, and the next call reconnects
->   it.
-> - **Moved to Phase 2's stage H:** `TargetProvider` (Salsa creating, pausing and resetting
->   sandboxes), `session_close{on_close: logoff | reset}`, sandboxes shared with people by role,
->   and per-tenant `[sandboxes]`.
+- Registered over REST (`POST /api/v1/targets`, with header values and a VNC password) or for one
+  session by `session_open{ephemeral}`, which carries no secrets. SSH or VNC, at a `tcp://`
+  address or a `wss://` URL (SSH or RFB inside a WebSocket, for sandboxes reachable only over
+  HTTPS).
+- Named `sbx-…`, with a TTL, a bounded number per principal, used by their owner alone, under the
+  destination rules of [§8](#8-safety).
+- Their header values and passwords are held in the edge's memory only. A restart removes every
+  sandbox target.
+- They go at their TTL, at their owner's removal, or with the session they were opened for.
 
-**Phase 2:**
-- **`TargetProvider`:** `create`, `pause`, `resume`, `snapshot`, `fork` and `destroy`, with warm
-  pools and a Proxmox reference provider.
-- **Host-lite,** a Linux sandbox daemon:
-  - capture, damage, input injection, AT-SPI and exec;
-  - dials out over WSS and terminates in an **adapter**, not the shared edge;
-  - enrolls with **per-instance, single-use tokens** issued by the TargetProvider and bound to
-    the target name;
-  - accepts exec only under a signed session grant;
-  - encodes only when a human watches.
+**Suspend and resume.** A session idle for `idle_ttl_ms` (10 minutes by default), with nothing in
+flight and no watcher, suspends: its connection and processes stop, and its handle, lease, steps
+and jobs stay. The next call reconnects it, with every check of an open made again, and its first
+result says `resumed`; an act based on an older screen is `stale_observation`. A connection lost
+to the target suspends the session too, at once. A day suspended ends it.
+
+**Closing** a session disconnects it. Its jobs keep running on the target either way.
 
 ## 12. MCP tools
 
-There are eleven model-visible tools and two app-only tools.
+Eleven tools a model sees, and two only an app sees.
 
 | Tool | Annotations | Notes |
 |---|---|---|
-| `session_open{target \| ephemeral, display?, profile?, ttl, idle_ttl, open_key, run_id}` | idempotent (via `open_key`) | Returns the handle, the first observation and the step |
-| `session_close{handle, on_close: disconnect \| logoff \| reset}` | destructive | |
-| `observe{handle, region?, if_changed_since?, max_bytes?, draw_cursor?, wait?}` | read-only | |
-| `act{handle, step, actions[], space, justification?, return?, model_safety?}` | destructive, idempotent (execute-once) | Serialized per session |
-| `shell_run{…}` | destructive, idempotent (execute-once) | §7 |
-| `shell_write{…}` | destructive | Poll, input, signal, screen view |
-| `fs_read{…}` | read-only | Returns sha256 |
-| `fs_write{…}` | destructive, idempotent (`if_match`) | |
-| `request_human{handle, reason, kind, timeout}` | | |
-| `wait_event{handle, approval_id?, timeout}` | read-only | |
-| `annotate{handle, marks[], space, clear?, ttl_ms?}` | | Marks (point, box, circle, note) drawn on the watchers' views, never in the desktop's pixels; no lease needed; policy action `annotate` |
-| *app-only:* `live_view_ticket`, `lease` | | Not visible to the model |
+| `session_open{target \| ephemeral, open_key, idle_ttl_ms?, image?, run_id?}` | idempotent | Returns the handle, the step and, on a desktop, the first screen |
+| `session_close{handle}` | destructive | |
+| `shell_run{handle, cmd, …}` | destructive, idempotent (execute-once) | [§7](#7-shell-and-files) |
+| `shell_write{handle, job, chars?, eof?, signal?, offset?, view?}` | destructive | Input, signal, poll, screen |
+| `fs_read{handle, path, offset?, limit?}` | read-only | Returns `sha256` |
+| `fs_write{handle, path, if_match, content \| edit}` | destructive, idempotent | |
+| `wait_event{handle, job? \| approval_id?, offset?, timeout_ms?}` | read-only | A job's output, an approval's decision, or, with the handle alone, the lease's return |
+| `observe{handle, region?, space?, if_changed_since?, max_bytes?, draw_cursor?, settle?}` | read-only | Never waits for an act |
+| `act{handle, actions[], space?, return?, justification?, model_safety?, settle?}` | destructive, idempotent (execute-once) | One at a time per desktop |
+| `request_human{handle, kind, reason, timeout_ms?}` | idempotent | [§9](#9-human-in-the-loop) |
+| `annotate{handle, marks[], space?, clear?, ttl_ms?}` | | At most 16 marks; policy action `annotate` |
+| *app-only:* `live_view_ticket`, `lease` | | [§10](#10-live-view-and-the-lite-viewer) |
 
-**REST:** the API (OpenAPI 3.1) mirrors these tools at finer granularity and adds session admin,
-approvals, the kill switch and trajectory export. Python and TypeScript SDKs are generated from
-it.
+Acting tools also take `step` and `call_id`, and every tool `run_id`. Salsa's own runs have one
+more, `message_person`, which no MCP client can call.
 
-## 13. Vendor adapters
+**REST** has the same operations at finer grain, and what isn't a tool: a person's approvals,
+kills, sandbox targets, recordings and their trajectories, runs. REST's acts take no step and no
+`model_safety`.
 
-**Anthropic:**
-- Supports **both** tool shapes: `computer_toolset_20260801` on the Claude API and Google Cloud,
-  and the older display-size tools on Bedrock, Claude Platform on AWS and Foundry.
-- Folds a turn's actions into one `act`.
-- Uses server-side tool-result clearing rather than client-side pruning, because preserved
-  thinking forbids pruning.
-- Keeps images at ≤ 2000 px per side.
+## 13. Vendor adapters and Salsa's own runner
 
-**OpenAI:** an Agents SDK `Computer` implementation.
-- Safety checks are handled in `on_safety_check`, which maps to `confirm`.
-- The adapter sets the MCP timeout to 60 s.
+**The adapters** are in the Python SDK (`sdk/python`, `salsa_sdk.adapters`), each with an example
+loop. They speak MCP to Salsa, because only MCP's `act` has the step and its stale check,
+`call_id` and `model_safety`. Each sends an act at the newest step, sends a held act again
+unchanged once a person has decided, and after a take-over waits for the hand-back and never
+re-sends, since the screen changed.
 
-**Gemini:**
-- Uses Gemini's predefined computer-use function sets, minus the browser-only actions.
-- Converts its 0–999 grid to `space: norm1000`.
+- **Anthropic:** the computer-use tool, in its toolset and its older shape. A turn's actions fold
+  into one `act`.
+- **OpenAI:** an Agents SDK `Computer`. The model's safety checks become `model_safety`, and a
+  flagged call that then doesn't run in full ends the run rather than acknowledge its checks.
+- **Gemini:** its computer-use functions without the browser-only ones, on its 0-to-999 grid
+  (`space: norm1000`). `require_confirmation` becomes `model_safety`.
 
-> **As built: the adapters.** The adapters ship in the Python SDK
-> (`sdk/python`, `salsa_sdk.adapters`), each with an example loop. **The transport is MCP,** which
-> the SDK speaks itself over the same HTTPS and DPoP as REST: only MCP's `act` has the step and
-> its stale check, `call_id`, the hold that `model_safety` asks for, and `wait_event` for approvals
-> and the lease (REST refuses `model_safety` and has no `wait_event`). `Desktop` sends each act at
-> the newest step; a held act is sent again, identically, once a person decided; a take-over waits
-> for the hand-back and never re-sends, since the screen changed. A list over one act's limits
-> goes as several acts, never parting a held key or button from its release (Salsa releases what
-> an act holds at its end). **Anthropic:** both the computer toolset
-> (`computer_toolset_20260801`, whose calls and results carry `toolset_name: computer`) and
-> `computer_20251124`; one act per turn that has actions, `call_id` the first call's id; clearing
-> is `clear_tool_uses_20250919` through `context_management`, and the history is never edited.
-> **OpenAI:** a `Computer` whose methods buffer and whose `screenshot()` sends what is pending, so
-> an unflagged call with `screenshot` actions inside it is several acts; safety checks become
-> `model_safety`, a flagged call is held whole, and one that then doesn't run in full ends the run
-> rather than acknowledge its checks; Salsa's shell and file tools through `SalsaMCPServer`,
-> an `agents.mcp.MCPServer` of the adapter's own (the Agents SDK's clients needed
-> `initialize` when this was built; S8's note in §1 corrects that for its `MCPServerStdio`),
-> with a 60 s timeout. **Gemini:** the Interactions API (`client.interactions.create`), whose
-> `computer_use` tool takes `environment: desktop`, with 17 functions and no browser ones;
-> `require_confirmation` becomes `model_safety`. **Transcripts:** the contract tests replay vendor
-> transcripts through each vendor's pinned SDK; until real ones are recorded with a
-> person's keys, they are built from the vendors' published examples.
+**Agents in the app.** Salsa also runs the loop itself: a person gives a task in the app, and a
+runner holds the conversation with the model and turns its tool calls into the tools above.
 
+- **The runner is part of the one binary,** in Rust, one process per run. It is sandboxed with no
+  network and no filesystem, and talks only to the edge.
+- **The edge runs its calls** as the run's principal: the person's rights on the run's targets,
+  the person as approver, and the same policy, lease, kills, limits and recording as any agent.
+- **The runner never holds the provider's key.** Its requests to the model's provider go through
+  the edge and the dialer's egress to an address an admin set up, and the key is added on the way.
+- **Three providers:** Anthropic's Messages API, OpenAI's Responses API and Gemini's Interactions
+  API, behind one loop.
+- **It errs towards stopping.** A turn cut off by a token limit, a refusal or an unknown stop
+  reason ends the run as failed with none of that turn's calls run, since a call cut off mid-input
+  can parse as a whole one.
+- **A run's end ends what it was doing:** its jobs are stopped and its desktop session closed.
 
-> **Agents in the app's choices.** Salsa starts agents itself. **The runner is Rust,**
-> in the one binary (`salsa agent-run`, `crates/salsa-edge/src/runner/`), not the Python
-> adapters beside the server: one binary, no Python on the server, and the adapter's
-> mapping ported closely (one act per turn, `call_id` the first call's id, results in order, no
-> `OK` for what didn't run). It asked the API to clear old screenshots (`context_management`), as
-> the adapter does, until that was found to break the prompt cache past its trigger: since
-> then it leaves them out of its requests itself, in batches, with
-> the thinking blocks before each batch (`runner/screens.rs`). The screen of a call that didn't
-> run (a stale screen, a take-over, a failed act, a turn a restart cut) is on its errored result
-> in the runner's conversation; the Messages API takes text alone there, so that wire sends the
-> screen after the turn's results (`screens::out_of_errors`). Each run's runner is the
-> supervisor's child under the adapter's profile (no sockets): it talks only to the edge, over its
-> own channel (`salsa_ipc::runner`). The edge runs its tool calls through `mcp::tools::call` as the
-> run's principal (`Principal::Run`, `ru-…/for:u-…`: the person's roles on the run's one target,
-> the person as approver), recorded as MCP calls; and sends its provider requests through the
-> dialer's egress (`EgressRequest::Provider`, the address read from the inventory, by the targets'
-> policy), adding the key from the keys process (`keys/vault/providers/`, bound to no target).
-> Token use counts against the provider's `run_tokens`. Anthropic first; OpenAI and Gemini
-> followed (`runner/openai.rs`, `runner/gemini.rs`). **A run's end ends what it does on its target:** its SSH
-> session ends as a kill ends one (§7: the adapter stops the jobs it launched by process group),
-> closed as `closed` with no kill in force, since nobody could reach a run's command again; a
-> desktop's is closed, and its act stops. **The edge, not the runner, judges a provider's
-> answer:** a 200 that isn't a Messages answer (not JSON, no `content`, no `stop_reason`) ends
-> the run `failed`. **The runner reads an answer's `stop_reason` before its content:** it runs a
-> turn's tool calls only when the model ended the turn itself (`tool_use`, `end_turn`,
-> `stop_sequence`). `max_tokens`, `refusal`, `model_context_window_exceeded` and any reason it
-> doesn't know end the run `failed`, saying which, with none of that turn's calls run: a call cut
-> off mid-input can parse as a whole one. A turn that ends with no words and no call ends the run
-> `failed` too, as the model's end: nobody can tell from it that the task is done.
 ## 14. Recording and debugging
 
-**Agent recordings:**
-- the action log;
-- the **exact bytes** of every observation that preceded an `act` or an approval,
-  content-addressed and deduplicated against checkpoints. This preserves evidence of what the
-  model saw;
-- `traceparent` and `run_id` on every event.
+**Every agent session is recorded,** as a person's is ([security.md](security.md)):
 
-**Exports and playback:**
-- OpenTelemetry GenAI spans and a JSONL trajectory export;
-- the auditor playback viewer shows click overlays. There is no separate trajectory viewer.
+- each call and the reply the agent got, byte for byte (all but `live_view_ticket`'s, whose reply
+  holds a ticket), with its `run_id` and the caller's `traceparent`;
+- its jobs' output, and a desktop's display;
+- **evidence:** for each act, which observation it was based on; for each approval, its events and
+  the exact image the approver saw. Images are stored by their hash, once.
 
-The evidence records (each act's `evidence` event naming the observation it was based on, each
-approval's `approval` events, and the exact PNG each approver saw as content-addressed `image`
-records) and the trajectory export (`salsa recording export --format trajectory --images DIR`)
-are built. The spans are built too: with `[telemetry]`, each recorded call is one
-`execute_tool` span with the GenAI conventions' attributes, sent to the collector over OTLP, in
-the caller's trace when the call came with a `traceparent` and in its run's otherwise
-(`crates/salsa-edge/src/telemetry/spans.rs`, and the operator's guide, "Telemetry and flight
-records").
+**Reading it back.** A recording plays in the app with the agent's calls beside the desktop or as
+a transcript of commands. `salsa recording export ID --format trajectory --images DIR` (and
+`GET /api/v1/recordings/{id}/trajectory`) writes a JSONL line per call and approval, with the
+images they name.
 
-**Local development:**
-- a compose file with `salsa serve --dev`, an XFCE/x11vnc desktop (`-add_keysyms`), OpenSSH, and
-  optionally `dockurr/windows`;
-- MCP config snippets;
-- a fake-desktop target for CI, plus the MCP conformance suite.
+**Spans.** With `[telemetry]` set, each recorded call is one OpenTelemetry span, `execute_tool
+{tool}`, with the GenAI semantic conventions' attributes, sent over OTLP. A call that came with a
+`traceparent` is a child in the caller's trace; otherwise a run's calls share one trace. A span
+names the tool, session, target, principal and outcome (Salsa's error code on a failure), and
+never an argument, a result or an error's message.
+
+## 15. Designed, not built
+
+These are in the design and not in the code. Nothing above depends on them.
+
+- **Other ways for a workload to prove itself:** token exchange (RFC 8693) from Kubernetes, GitHub
+  OIDC or SPIFFE identities, and mTLS in place of DPoP. Today a service principal has
+  `private_key_jwt` and DPoP alone.
+- **Delegation chains:** a service principal acting on behalf of a person through a token's
+  `act` claim, with the rights of both intersected. Today only hosted clients, connector tokens
+  and runs act for a person.
+- **A passkey as part of an approval** or of opening a privileged session. Today a passkey
+  step-up guards admins' changes and watching other people's sessions
+  ([security.md](security.md)), not approvals.
+- **Salsa creating sandboxes:** a provider interface to create, pause, snapshot and destroy them,
+  with warm pools; `session_close` that logs off or resets the target; sandboxes shared with
+  people by role.
+- **A capture daemon for Linux sandboxes** that dials out to Salsa, in place of VNC.
+- **Accessibility trees** in observations.
+- **Recorded vendor transcripts** for the adapters' contract tests.

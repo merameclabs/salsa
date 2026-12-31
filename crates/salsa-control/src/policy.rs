@@ -1877,7 +1877,7 @@ mod tests {
     #[test]
     fn a_policy_lets_a_secret_type_go_without_a_hold_only_under_a_template() {
         // The built-in, its hold of secret.type lifted where the template login-otp matched (as
-        // docs/homelab.md's example).
+        // docs/agent-reference.md's example).
         let held = "permit (principal, action == Salsa::Action::\"secret.type\", resource);";
         assert!(BUILT_IN.contains(held));
         let text = BUILT_IN.replace(
@@ -1928,11 +1928,11 @@ mod tests {
         assert_eq!(Call::default().template, "");
     }
 
-    /// `docs/homelab.md`'s example policy decides as its comments say: on pci targets, only a
+    /// `docs/agent-reference.md`'s example policy decides as its comments say: on pci targets, only a
     /// registered app acts, and claude.ai (`cimd`) and Claude Code (`loopback`) only read.
     #[test]
     fn homelab_example_policy_decides_as_documented() {
-        let doc = include_str!("../../../docs/homelab.md");
+        let doc = include_str!("../../../docs/agent-reference.md");
         let start = doc.find("// No agent wipes a directory anywhere.").unwrap();
         let example = &doc[start..start + doc[start..].find("```").unwrap()];
         let policy = Policy::parse(with(example).as_bytes()).unwrap();

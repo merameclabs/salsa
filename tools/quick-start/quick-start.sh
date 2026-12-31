@@ -631,8 +631,8 @@ fi
 say "2. Add a first connection: Connections, then Add a connection. For this machine's SSH server:"
 if [ -n "$pin" ]; then
   say "     Name this-machine, Host 127.0.0.1, User $user,"
-  say "     Host key $pin;"
-  say "     Password: New secret, and your password on this machine. Then Save."
+  say "     Host key pin $pin;"
+  say "     Password secret: New secret, your password on this machine as its Value. Then Save."
 else
   say "     no SSH server answered on 127.0.0.1:22. Install one (sudo apt install openssh-server)"
   say "     and run the quick start again, or add another machine's: its host key's pin is what"

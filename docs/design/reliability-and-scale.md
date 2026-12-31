@@ -1,596 +1,408 @@
 # Design: reliability and scale
 
-Part of Salsa's design (`../PLAN.md` §9, T5/T10).
+How a Salsa instance stays up, what it does when a part of it fails, and how it grows from one
+machine to many. This page is for someone evaluating the design or changing the code; running a
+cluster day to day (adding, draining, removing and upgrading nodes, Postgres) is in the
+[operator's guide](../guides/operator-cluster.md). The targets it is held to are in
+[`PLAN.md`](../PLAN.md) §3, and what a session of each class costs in §5.3.
+
+The short version:
+
+- **One kind of process tree, any number of them.** A node is a whole `salsa serve`. One node on
+  SQLite is a complete deployment; a cluster is several of the same on one Postgres database.
+  There is no control service, message bus or connector tier.
+- **A session lives in one node's memory**, and the store says which. Any node answers any
+  request, carrying it to the session's node when it must.
+- **Failures have a stated blast radius.** An edge that crashes loses no terminal; a node that
+  dies ends its own sessions and nothing else; a store that is away stops launches, not sessions.
+- **What isn't built** is listed in one place, [at the end](#designed-not-built).
 
 ## Several nodes
 
-How one Salsa instance grows from one machine to many: Salsa scales horizontally to thousands
-of machines, and a small deployment stays simple. It replaces the scale-out this document
-planned before (a separate control service
-with replicas on a message bus, leased gateway nodes, a connector in each site, regional cells),
-none of which was built. §2 is the outage model in the new terms, and §3 and §5 say where each
-purpose of the old parts went.
+**Its words:**
 
-**Built so far:** one node. Control is a library inside the edge, the store is one SQLite file
-in the state directory, and a live session, an agent's handle, a run's driver, a held call and a
-Salsa client's link each live in that edge's memory. Of point 2, the store's own code is built:
-every statement goes through one seam (`crates/salsa-control/src/db/`) and runs on SQLite or on
-Postgres, with one schema and the store's tests on both; and the
-server, its dialer and the CLIs run on a Postgres store (`[store] url`), so that nodes on several
-machines share it and no file.
-Of point 1, and point 3's first part: several `salsa serve` on one machine share a
-SQLite store (`[store] path`), each a node with a name, a row in `nodes` and a beat every 2 s
-(`salsa node list`), and each start tidies only what is its own; `just dev-cluster` runs them on
-one machine behind a front. Of point 8: a node joins with one token (`salsa node
-token`, `salsa serve --join`), and the vault stays the same on every node through the store, sealed
-under an instance key that only the keys processes hold.
-Of point 4: each node's own key, a hello bound to the
-TLS connection it rides, and the relay that carries a person's resume, join and watch and their
-session's thumbnail, files and end to the session's node, with Live listing every node's sessions.
-Of point 6: a node silent for 15 s is given up by one of the others, which
-closes its sessions `node_lost`, drives its runs, and forgets its held calls and agents' places;
-a node that only stood still stops driving its runs by its own clock, and starts its edge again
-when it finds it was given up.
-Each point
-ends with the pieces of work that build it.
-
-**Its words, and the older ones:**
-- A **node** is a whole `salsa serve` on one machine. "Gateway" and "gateway node", here and in
-  the other designs, mean a node.
+- A **node** is a whole `salsa serve` on one machine: the supervisor, the keys process, the
+  edge, the dialer and the per-session processes. "Gateway", here and in the other design pages,
+  means a node.
 - The **store** is the instance's one database. "Control" is no service: its code is a library
-  in each node's edge, and "control is unreachable" means the store is, or a node's link to it.
+  in each node's edge (`crates/salsa-control`), and "control is unreachable" means the store is,
+  or a node's link to it.
 - The **relay** is the cluster's own link from node to node.
-- The **node agent** of §4 and of `security.md` is the node. Whether its duties get a process of
-  their own was settled with the outage model (§2, "Built so far"): they stay in the edge.
 
 **The ten points:**
 
-1. **One kind of node.** Every node is a whole `salsa serve`: supervisor, keys, edge, dialer and
-   the per-session processes, as one server is today. One node is a complete deployment, and a
-   cluster is several of the same. There is no separate control service, no message bus and no
-   connector tier to run.
-   - *Built by:* a second `salsa serve` on the same store is a second node, with
-     a name that outlives its restarts, listed by `salsa node list`, and tidying only what is its
-     own at its start. `just dev-cluster` runs one on a development machine.
+1. **One kind of node.** Every node is a whole `salsa serve`. One node is a complete deployment,
+   and a cluster is several of the same: a second `salsa serve` on the same store is a second
+   node.
+   - *In the code:* `salsa_edge::cluster`. A node's name outlives its restarts (`<state>/node`,
+     or `[node] name`). It writes its row in the store's `nodes` at its start and every 2 s after
+     (its beat), and `salsa node list` and the API's `GET /admin/nodes` read them. At its start a
+     node tidies only what is its own. `just dev-cluster` runs several on a development machine
+     behind a round-robin front.
 
-2. **One store.**
-   - SQLite in the state directory by default, with nothing else to install: the small
-     deployment, unchanged.
-   - `[store] url = "postgres://…"` for nodes on more than one machine.
-   - The same schema and the same store API on both, and the store's tests run on both.
-   - Several nodes on one machine may share one SQLite file (`[store] path`). That is how a development
-     machine runs a cluster cheaply. A network filesystem is not a way to share it.
-   - *Built by:* one seam for SQL, and every store module's tests passing on both stores; the
-     server, the dialer and the CLIs on `[store] url`, and nodes on different machines; a node
-     that rides out the database stopping; TLS to the database; an instance taken from SQLite
-     to Postgres without starting over; and `[store] path`.
+2. **One store.** SQLite in the state directory by default, with nothing else to install.
+   `[store] url = "postgres://…"` is for nodes on more than one machine. Both run the same
+   schema through the same store API, and the store's tests run on both. Several nodes on one
+   machine may share one SQLite file (`[store] path`), which is how a development machine runs a
+   cluster cheaply; a node that finds a SQLite store's other live nodes on another machine
+   refuses to start, since SQLite's locks hold within one kernel only.
+   - *In the code:* `crates/salsa-control/src/db/` is the one seam every SQL statement goes
+     through. `salsa store copy` takes an instance from SQLite to an empty Postgres without
+     starting over.
 
 3. **What lives where.** A live session, an agent's handle, a run's driver, a parked held call
    and a Salsa client's link live in the memory of one node, and the store says which node.
-   Whatever a different node needs to answer a request is in the store. No sticky load balancer
-   is asked of the operator: each request of a sign-in, a launch or an agent's task may reach a
-   different node.
-   - *Built by:* every row that is one node's own says whose it is; what one node begins, any
-     node finishes (sign-in, tickets and tokens); a held confirmation is a row in the store; the
-     Inbox reads a person's own rows, from every node; the embed kit's events stream is numbered
-     once, for every node's events; the store says which node drives each run, and runs are
-     listed and followed from it; it says which node holds a Salsa client's link; a row for each
-     recording, so every node lists them all; and one audit chain with several nodes writing,
-     with the work that is once for the instance done once.
-   - *Built:* sign-in, tickets and tokens. What a sign-in, a launch or an authorization keeps
+   Whatever a different node needs to answer a request is in the store, so no sticky load
+   balancer is asked of the operator: each request of a sign-in, a launch or an agent's task may
+   reach a different node.
+   - *In the code:* `salsa_control::shared`. What a sign-in, a launch or an authorization keeps
      between its requests (a launch code, an OIDC flow, a passkey ceremony, an authorization
-     request or code, a step-up, an embed grant, a Teams link code) is a row of the store's
-     `held`, by the SHA-256 of its id (a Teams link code, short enough to guess from that, by a
-     tag under the edge's key), sealed with the edge's key, taken once by compare-and-swap; what
-     is good once (a ticket's `jti`, a DPoP proof, a client assertion) is a row of `spent_once`,
-     the first writer winning. Each node signs tickets and access tokens with keys it makes and alone holds, and
-     publishes their public halves with its edge id (`signing_keys`): any node verifies any
-     node's token, whose audience is the edge that signed it. The first-run code is the
-     instance's (its SHA-256 in the store), and what an edge seals for another (a held call's
-     `requestState`, a Teams link code at rest) is sealed under one key the keys process derives
-     from the instance key. No private key and no code is in the store in the clear. Agent runs:
-     the node that drives each is in its head (`run_heads`), which each of its writes checks on
-     that row, without the writer lock; any node lists a person's runs a page at a time from the
-     store, each as its card (its head's, the API's `Run` as its node last wrote it), and follows
-     a run's events there; a command to a run going is carried to its node;
-     a person's runs going are counted in the store as one starts, under the writer lock; and a
-     node's start goes on with every run of its own that hasn't ended, in two reads. The
-     conversation its runner goes on from is kept until the run ends, and dropped by the write of
-     its end; those an older salsa left are dropped once an hour, 20 a write, by one node for all.
-     An ended run's events stay. Two things not built that would bound what they take: a setting
-     that removes runs some days after their end (off by default, since a person may look at an
-     old run); and each ended run's events in one zstd piece, in a table of their own, by the hourly
-     drop above. Measured on 30 short runs of real models (215 kB of events): 3.3 times smaller at
-     level 3 (2.0 to 4.0 a run), 3.5 at level 19, and 3.1 times as a SQLite file. A salsa from before
-     would show such a run with no steps, so the store may hold one only once it takes no such salsa
-     (`takes_from`): one upgrade after the one that brings it. That gain is late and small beside the
-     recordings', so it waits. A start's key (`run_keys`): the same start sent again
-     to any node is its run, looked for in the transaction that counts the person's runs, so two at
-     once are one run; it is kept with the run. A node from before keys refuses one (400, an unknown
-     member) and starts nothing, which is why it is a member of the body and not a header. A Salsa client's link: the node that holds it is its row's in `client_links`; a session on another
-     node asks that node for the stream, and the stream dialed back to any node is carried to the
-     session's by its id; and what ends a link (a newer link, a removal, an enrolment, written by
-     any node or CLI) reaches its node through the clients' numbered events (`client_events`),
-     which each node reads once a second, whatever its links: an idle link reads nothing.
+     code, an embed grant) is a row of `held`, keyed by the SHA-256 of its id and taken once by
+     compare-and-swap. What is good once (a ticket's `jti`, a DPoP proof, a client assertion) is
+     a row of `spent_once`, the first writer winning. Each node signs tickets and access tokens
+     with keys it alone holds and publishes the public halves (`signing_keys`), so any node
+     verifies any node's token. No private key is in the store.
+   - Agent runs, held confirmations, recordings, Salsa clients' links and the audit chain follow
+     the same rule: a row says which node holds the live part (`run_heads`, `approvals`,
+     `client_links`), any node lists them a page at a time, and a run's write names its driver,
+     so a write from a node that no longer drives it is refused.
 
 4. **Any node answers.** A request about something another node holds is carried there over the
-   relay, and the caller sees no difference. Nodes authenticate each other on it with keys the
-   store publishes, and nothing but a node of the cluster can use it: each node's Ed25519 key,
-   which its keys process alone holds and whose public half is in `node_keys`, signs a hello (its
-   name, the node it is for, a time within a minute, a nonce) that the other checks against the
-   store (`salsa_control::trust`, `POST /cluster/hello`, which answers with its own). A node an
-   admin removed (`salsa node remove`) has no key there, stops at its next beat, and its state
-   directory never starts again. The relay's hellos are bound to the TLS connection they ride (its
-   exporter, signed into each hello), so neither a hello nor its answer proves anything on another
-   connection; the node that dials checks the answer before anything of a person's crosses. Then
-   an SWP connection whose ticket joins, resumes or views a session another node holds is carried
-   there message by message, and the API's operations on such a session (thumbnail, file, an
-   admin's end, the launch that joins or resumes it) request by request; the session's node checks
-   the caller itself, as for a direct request. A link that breaks to a node that is gone tells the
-   page `Closed { node_lost }`. Going straight to the
-   right node (each node's own public URL, which keeps WebTransport) is an optimisation on top,
-   never a requirement.
-   - *Built by:* people's sessions (resume, join, watch and take over through any node, with
-     files and thumbnails, and Live listing them all); an agent's calls reaching its session on
-     whichever node holds it (MCP, REST and `salsa exec`); a recording made on one node playing,
-     verifying and exporting from any; a connection straight to the session's node, with no
-     second hop; and each node's key, which the relay knows it by.
+   relay, and the caller sees no difference. Carried are an SWP connection that joins, resumes
+   or views a session another node holds, message by message; the API's operations on such a
+   session (its thumbnail, a file, an admin's end, the launch that joins or resumes it); an
+   agent's calls; and a recording's reads, to the node whose spool has it. The session's node
+   checks the cookie, the ticket and the rights itself, as for a direct request, and a relayed
+   request is never relayed again.
+   - *In the code:* `salsa_edge::relay` and `salsa_control::trust`. Nodes authenticate each
+     other with keys, not certificates: each node's keys process holds an Ed25519 key whose
+     public half is in the store's `node_keys`. The dialing node speaks TLS 1.3 to the other and
+     sends a signed hello (`POST /cluster/hello`: its name, the node it is for, a time within a
+     minute, a nonce), bound to that TLS connection by its exporter; the answer is signed and
+     bound the same way and checked before anything of a person's crosses. A request that claims
+     to be relayed on a connection no hello marked is refused 403.
+   - A carried connection whose link breaks to a node that is gone tells the page
+     `Closed { node_lost }`. A node may also publish its own public URL (`[node] url`), and a
+     page then connects straight to its session's node, which keeps WebTransport; that is an
+     optimisation, never a requirement.
 
-5. **Placement.** A new session opens on the node its connection reached when that node has
-   room, else on the node with the most room. `at_capacity` means every node is full. A draining
-   node takes nothing new. A node's room is what its `[budget]` (§4) has left, kept in the store,
-   and an agent's limits hold for the cluster as a whole, not once for each node.
-   - *Built by:* a full node handing a launch to one with room; an admin seeing the nodes and
-     draining one, for an upgrade node by node with no session cut; and that upgrade across a
-     change of the store's schema.
+5. **Placement.** A new desktop opens on the node its connection reached when that node has room
+   in its frame budget (§4), else on another node with room, reached through the relay.
+   `at_capacity` (an agent's `rate_limited`) means every node that is up is full. A draining
+   node takes nothing new, and what it holds goes on until it ends: that is how a node is taken
+   out for an upgrade with no session cut. Terminals take no place in the budget and are not
+   placed.
+   - *In the code:* `salsa_edge::placement`. Each node writes the room it has left in its row.
+     The rows are a hint and each node's own ledger is the truth, so an open is carried to the
+     nodes with room in turn, each asked to hold a place before the request is authenticated
+     there; a node with no place left says so and the next is tried. An agent's `[limits]` are
+     counted in the store, so they hold for the cluster as a whole.
 
-6. **A node's death** ends its sessions, as a server's restart does today (their target legs die
-   with it), and no more: another node closes them in the audit log, takes over its agent runs,
-   and its Salsa clients link to another node. One node tidies, not each, and a run never has
-   two drivers: a node that was only slow, and finds that the cluster gave it up, stops what the
-   others took.
-   - *Built by:* its sessions ending with a reason, its runs carrying on from another node, and
-     nothing happening twice; and a client linking elsewhere, its reconnect spread by jitter.
-   - *Built:* the loss. At each beat a node gives up each other node that has been silent for 15 s
-     of the time it was awake itself (`Awake` in `salsa_edge::cluster`: a gap of 6 s in its own
-     beats, by the store's clock or its own, starts that time again, so nodes paused together give
-     no one up). Giving up is one immediate transaction (`Store::node_give_up`), so of the nodes
-     that try, one does: a row of `node_losses` (store 41) for that start of the node; its open
-     sessions closed `node_lost` (and kept a day in `lost_sessions`, so that a page that comes
-     back to one is told why it ended); its runs going moved to the giver in `run_heads`; its
-     agents' places, its held calls and its embed sessions forgotten, the stream's `started`
-     moved. The giver then removes its agents' sandbox targets and drives its runs as a restart
-     resumes them (`runs::take_over`). A run's write names its driver: one from another node is
-     refused (`put_run`). A node whose last beat the store wrote began 10 s ago or more, by its
-     own `CLOCK_BOOTTIME`, makes no tool call and asks no model (`Trust::driving`); a beat that
-     finds it given up stops its edge, which writes nothing of what was taken, and the supervisor
-     starts another, which adopts no kept session the audit log says ended and starts as the node
-     again, taking back nothing.
+6. **A node's death** ends its sessions, as one server's restart does (their connections to
+   targets die with it), and no more. Another node closes them in the audit log with the reason
+   `node_lost`, takes over its agent runs, and its Salsa clients link to another node. One node
+   tidies, not each, and a run never has two drivers.
+   - *In the code:* `Store::node_give_up`. A node silent for 15 s is given up by one of the
+     others in a single transaction: its open sessions are closed (and remembered for a day, so
+     a page that comes back is told why its session ended), its runs become the giver's, and its
+     agents' places, held calls and embed sessions are forgotten. Silence is counted only over
+     time the judging node was itself awake (a 6 s gap in its own beats starts the count again),
+     so machines paused together give no one up.
+   - A node that was only slow stops itself: one whose last successful beat began 10 s ago or
+     more, by its own `CLOCK_BOOTTIME`, makes no tool call and asks no model. A beat that finds
+     the node given up stops its edge, and the supervisor starts another that takes back nothing
+     the others took.
 
-7. **Kills and what waits for a person** travel through the store, not a bus. Every node reads
-   the kill log every 100 ms already (`crates/salsa-edge/src/kills.rs`). A held confirmation, a
-   run that waits for a reply and an agent's request for a person are rows in the store that
-   name the node where the call is parked: a decision made at any node reaches it, and the
-   person is told once.
-   - *Built by:* held calls that are the store's, decided at any node; what waits for a person,
-     listed from the store for that person alone; what an embedder's backend is told, from every
-     node; and a kill made by the CLI ending an agent's session on a node within 2 s. What a
-     node does when it can't read the log is §2.
-   - *Built:* held confirmations. Each is a row of `approvals` that names the node its call is
-     parked on, with its call and screen sealed with the instance's key: every node's Inbox lists
-     it and any node decides it (a compare-and-set, so of two decisions at once one is made). A
-     node looks in the store every 100 ms for decisions on the calls parked on it, and its start
-     forgets those it held, as one server's restart did. The Inbox's poll (`waiting_get`) reads
-     the person's own rows alone, whatever the server holds: their approvals, their runs, and
-     their agents' sessions' cards (`agent_cards`, which the node that holds each session writes
-     as it changes). A poll that waits reads them again when something of theirs changes on its
-     node, and else once a second, for the other nodes' changes.
+7. **Kills and what waits for a person** travel through the store, not a bus. Every node looks
+   at the kill log every 100 ms (`crates/salsa-edge/src/kills.rs`), so a kill made on any node
+   or by the CLI ends an agent's sessions on every node. A held confirmation, a run that waits
+   for a reply and an agent's request for a person are rows that name the node where the call
+   is parked: a decision made at any node reaches it, and the person is told once.
+   - *In the code:* a held confirmation is a row of `approvals` with its call and screen sealed
+     under the instance's key. Any node decides it by compare-and-set, so of two decisions at
+     once one is made, and the node that parked the call looks for decisions every 100 ms. The
+     Inbox (`GET /me/waiting`) reads the person's own rows alone, from every node. What a node
+     does when it can't read the kill log is §2.
 
 8. **Joining** is one token: `salsa node token` on a running node, `salsa serve --join TOKEN` on
-   the new one. The instance's keys and vault reach the new node, and stay the same on every
-   node. No private key and no secret's value is in the store in the clear, and the edge still
-   never holds one.
-   - *Built by:* the token, and the vault kept the same through the store; and each node's key,
-     which the relay knows it by, and removing a node.
-   - A node nobody types for (a container, an autoscaler's machine) starts from the instance's
-     file instead: `salsa node file --new` once, `salsa serve --instance-file FILE` on each node.
-     The first node on an empty store makes the keys and keeps them there, sealed under the
-     file's secret, for the others.
+   the new one. The token is good once, for an hour. The instance's keys and vault reach the new
+   node and stay the same on every node. A node nobody types for (a container, an autoscaler's
+   machine) starts from the instance's file instead: `salsa node file FILE` once, then
+   `salsa serve --instance-file FILE` on each.
+   - *In the code:* `salsa_control::instance`. The store holds no key and no secret's value in
+     the clear: a join token's bundle is sealed under the token's secret, and each vault entry
+     under the instance key, which only the keys processes hold. Nodes exchange vault changes
+     through the store about once a second; the edge carries sealed bytes alone.
+   - `salsa node remove NAME` takes a node out: its key leaves the store, its hellos are
+     refused, it stops at its next beat, and its state directory never starts again. The removed
+     machine still has the instance key and the store's credentials it was given, so a machine
+     that may be in someone else's hands is also taken off the database and the instance's
+     secrets changed.
 
-9. **The bar** this plan reads into "thousands of machines": one instance with 5,000 target
-   computers (most behind the Salsa client), 2,000 live sessions and 1,000 agent runs at once,
-   on about ten nodes, each added node adding its capacity (PLAN §5.3's numbers for a node, and
-   this document's §4 for its formula). An instance of that size must also cost nothing for
-   being large and idle: a list reads a page, and an idle client's link costs the store nothing.
-   - *Held to it by:* a seeded instance at the bar on three nodes, measured on one machine, and
-     held every day; three real nodes on Postgres behind a load balancer, with thousands of
-     simulated computers, a node added and a node killed; and every day's checks using the app
-     on three nodes behind a front, while still proving one server on SQLite.
-   - *The instance's size is built by:* five thousand targets, in folders, enrolled with one
-     key; five thousand Salsa clients linked at once; a fleet's clients moving to a new build
-     with no visit to each computer; and each list (Live, the recordings, the audit log, the
-     admin's lists) read a page at a time.
+9. **The bar** the design is sized for: one instance with 5,000 target computers (most behind
+   the Salsa client), 2,000 live sessions and 1,000 agent runs at once, on about ten nodes, each
+   added node adding its capacity. An instance of that size must also cost nothing for being
+   large and idle: every list reads a page, and an idle client's link costs the store nothing.
+   - *Held to it by:* [`docs/reports/scale.md`](../reports/scale.md) and the checks in
+     `checks/scale/` and `checks/cluster/`: a seeded instance of the bar's size on three nodes
+     and one Postgres, thousands of simulated computers linked through a front, and a node
+     killed under them. Most of it is measured on one machine, which can't hold the bar's
+     sessions; the report says what each number was measured on.
 
-10. **Not planned here:**
+10. **Not planned:**
     - nodes with different reach: every node is taken to reach every target it can dial, and a
-      computer that a node can't dial is what the Salsa client is for;
-    - regional cells and data residency;
+      computer no node can dial runs the Salsa client, which connects out;
+    - regional cells and data residency (an organisation that must keep data in a region runs an
+      instance there);
     - tenants and per-tenant shards;
-    - a connector in each site: the Salsa client is the path into a network with no inbound
-      port;
-    - several edge processes on one node (eBPF steering);
+    - several edge processes on one node;
     - Kubernetes packaging.
 
-    No planned work brings them.
-
 **The small deployment stays as it is.** One `salsa serve` with no `[store]` and no `[node]` is a
-cluster of one, on this same code: SQLite, no database to install, no token, no relay opened.
-A change that touches what one server does ends with one server alone passing every check it
-passed before, and that is a check of every day's run.
+cluster of one, on this same code: SQLite, no database to install, no token, no relay opened. A
+check (`checks/cluster/small.py`) starts it as the quick start does and fails if it needs
+anything the cluster added.
 
-**Passed over:**
-- **The earlier plan's control replicas, bus and leased gateways.** It needs the edge's 150,000
-  lines split along a network boundary that the code never had, and three new services for an
-  operator to run.
-- **One primary node that owns SQLite,** with the other nodes' store calls sent to it. That is
-  a database protocol of our own, with no way to make the store itself highly available.
-- **A replicated SQLite** (rqlite, LiteFS). It is less known to operators than Postgres, and
-  one more thing to run either way.
+**Why this shape.** A separate control service with replicas on a message bus would split the
+edge along a network boundary the code never had, and give an operator three more services to
+run. One primary node owning SQLite for the others would be a database protocol of Salsa's own,
+with no way to make the store itself highly available. A replicated SQLite is less known to
+operators than Postgres, and one more thing to run either way.
 
 ## 1. Surviving edge failures
 
-**Supervisor (FD-store pattern):**
-- It holds the listening sockets and the edge end of every adapter socketpair, and parses
-  nothing.
-- When an edge crashes or is upgraded:
-  - adapters keep their **target legs for at least 60 s**;
-  - a new edge re-adopts their sockets.
+The edge is the process that parses the network, so it is the one most likely to crash, and the
+one an operator restarts to change its configuration. The supervisor is built so that neither
+costs a person their session.
 
-**Built so far** (edge-restart survival): the supervisor keeps the edge's ends of each person's
-terminal session's adapter, with the edge's record of the session (`ToSupervisor::Keep`); when the
-edge dies, it starts another, which adopts them before it is ready (`FromSupervisor::Adopt`), and
-each page resumes its viewer slot from its last diff (`crates/salsa-edge/src/hub_kept.rs`). An
-agent's ssh session on a target of the inventory is kept the same way by its task, and adopted
-with its handle, so that its next call answers on the new edge and the jobs its adapter streams
-go on (`crates/salsa-edge/src/agent_kept.rs`), with its lease (a person's take-over goes on: a
-change of the lease is answered once the supervisor has its record, `ToSupervisor::Sync`). A
-tty job's watch session is kept as a person's terminal is, and adopted after its agent's session,
-so that its watchers resume it as a terminal page does. An agent run's runner is kept by its run's id, and
-the new edge drives the run on it, telling it that another edge answers (`ToRunner::Again`): it
-sends its request in flight again in full, but a tool call, which it answers as interrupted
-(`crates/salsa-edge/src/runs/mod.rs`). A sender that died inside an IPC message leaves its
-peer's reader whole (`salsa-ipc`'s framing, `FLAG_CONT`). T10 is `salsa-dev bench restart`
-(`sandbox.t10`). A person's `full` desktop on a target of the inventory, whose display may
-start again at an `Epoch`, is kept as a terminal is (its adapter alone, the hub's record naming
-its viewers' egresses and what the hub learnt of its host); its display processes are killed with
-the edge, and the new edge starts its own and asks for an `Epoch`: V viewers resume from a key
-frame, and a passthrough primary on V (its replay buffer went with the edge), which may return to
-passthrough at a later `Epoch`. The storm control is a token bucket per node (`[resync]`,
-`crates/salsa-config/src/resync.rs`): a display started again and a join's key frame each take an
-event before they are asked for, and key frames are charged their bytes as they go. T10 for
-desktops is `salsa-dev bench restart --desktops` (`sandbox.t10.desktops`).
-Make-before-break on one binary: SIGHUP has the
-supervisor start a second keys process and edge beside the serving ones; once that edge's start
-has come as far as adopting (`ToSupervisor::Adopting`), the serving edge is told
-`FromSupervisor::HandOver`: it stops accepting (QUIC Initials go unanswered, and are sent again to
-the new edge), lets its HTTP connections finish what they carry within a second while the SWP
-connections serve on (a TLS handshake under way goes on, a connection's first request is
-answered, a long poll answers at once, and each connection then closes, so that its client's next
-request reaches the new edge), closes each SWP connection with `MOVED` (4005), which the page
-resumes on at once, and, once the supervisor has its last `Keep` (`Sync`), exits as a dead edge
-would. The new edge then adopts what it kept, and only then takes up the node's own files, which
-one edge at a time writes (the anchor log, the witnesses' cursors, the SIEM's and the upload's
-state, what `spool/` and `video/` hold half made): the serving edge anchors and delivers until it
-exits, and a log read before would be forked by the next anchor. A new edge that fails before
-adopting is killed, and the serving one never hears of it. The two edges never serve at once,
-which a shared UDP socket and the node's own work (its beats, its runs, its start's tidying)
-would need. A viewer's gap is the new edge's adoption and its start after it; a new connection
-waits in the listener's backlog from the hand-over on, through the old edge's finishing too (a
-few milliseconds unless a request in flight takes longer, and a second at most). Not yet: another binary (the
-tree's Landlock lets it execute only the file it started from). Lean desktops are still to
-come.
+**The supervisor** holds the listening sockets and parses nothing from a network or a target.
+An edge asks it to keep a session (`ToSupervisor::Keep`): the edge's ends of the session's
+adapter, with the edge's record of the session, which the supervisor doesn't read. When the edge
+dies, the supervisor starts another, which adopts each kept session before it is ready to serve.
+Kept sessions wait up to 60 s for an edge that starts; five edge deaths within ten minutes are
+restarts, and the next stops the server.
 
-**Clients:**
-- Stateless-reset and token keys are derived from a node secret, so a restarted edge can reset
-  stale connections at once instead of leaving clients to hit quinn's 30 s idle timeout. Built:
-  the secret is `<state>/tls/quic-secret`, which the edge makes at its first start and reads
-  before its sandbox; every edge of the state directory derives the same keys from it (HKDF: the
-  reset key, the connection IDs' key, without which the new edge drops the old connections'
-  packets unanswered, and the token key), and another node its own, so that no node resets
-  another's connections (`QuicKeys`, `crates/salsa-edge/src/quic.rs`). A page on WebTransport
-  whose edge was killed gets its reset at its next probe and resumes at once.
-- A 1 s application heartbeat detects failure quickly.
+**What is kept across an edge's death:**
 
-**Resync storms:**
-- A token bucket per node limits resyncs to about 50 events/s and about 50 MB/s. It covers
-  `Epoch`s **and V IDRs**: 1,000 sessions × 200 KB would otherwise burst 200 MB.
-- V viewers resume with an IDR, and terminals with a diff. Only passthrough viewers past their
-  replay bound need an `Epoch`.
+| Session | What happens |
+|---|---|
+| A person's terminal | Kept. Each page resumes its viewer slot from the last diff it applied (`hub_kept.rs`) |
+| An agent's ssh session | Kept with its handle, its jobs and its lease, so its next call answers on the new edge and a person's take-over goes on (`agent_kept.rs`) |
+| An agent run | Its runner is kept, and the new edge drives the run on. A model request in flight is sent again; a tool call in flight is answered as interrupted |
+| A person's `full` desktop whose host can redraw on request | Its adapter is kept; its display processes go with the edge and are started again. V viewers resume from a key frame |
+| A lean desktop, an agent's desktop, a session on a sandbox target | Ends with the edge, closed in the audit log as `unclean_shutdown` |
 
-**Planned maintenance:** server-initiated make-before-break migration to a sibling edge.
-- Phase 1: two edges per node under the supervisor. Built for one binary ("Built so far" above):
-  the second edge is started and checked before the first hands over.
-- Phase 2: K edge shards with eBPF reuseport steering by QUIC connection ID.
-- With several nodes, a node is taken out by draining it: it takes nothing new, and what it
-  holds goes on until it ends ("Several nodes", point 5).
+MCP's execute-once memory is not kept: a call retried after the restart is a new call. Only
+targets of the inventory are kept; an agent's sandbox targets go with their edge.
 
-**Pre-auth hardening:**
-- a separate low-weight handshake thread pool;
-- QUIC Retry above a half-open threshold;
-- per-prefix Initial limits (XDP optional);
-- per-IP and per-tenant caps;
-- 5 s deadlines for TLS and for the first frame.
+**A planned restart** (SIGHUP) is make-before-break. The supervisor starts a second keys process
+and edge beside the serving ones. Once the new edge has come as far as adopting, the serving
+edge stops accepting, lets its HTTP requests finish, closes each SWP connection with `MOVED`
+(4005), which the page resumes on at once, and exits once the supervisor has its last record.
+The new edge then adopts what was kept. The two edges never serve at once, and a new edge that
+fails to start is killed without the serving one hearing of it.
 
-*Built so far* (`crates/salsa-edge/src/pre_auth.rs`, `[pre_auth]`): a connection is unproven from
-its accept (or its first QUIC Initial) until its first request begins, or its WebTransport
-session request is answered, and a WSS or WebTransport session until `Welcome`; each holds a slot
-of its address (an IPv4 address, an IPv6 /64) meanwhile, `per_address` at most (64). Past them a
-TCP connection is closed at its accept, an upgrade answered 429, and a QUIC Initial from a
-validated address refused, from an unvalidated one sent a Retry (a forged source can't shut out
-the address it names); above `quic_retry_above` unproven QUIC connections (256) every unvalidated
-client gets a Retry. The deadlines are 5 s each: TLS, the first request after it, the QUIC
-handshake with its session request, and `Hello`. Refusals are counted by transport and reason
-(`per_address`, `deadline`) with the Retries: the telemetry's `salsa.pre_auth.refused` and
-`.retried`, and a `pre-auth refusals` warning at most every 10 s. `uncapped` lists the addresses
-not capped: the host's loopback ones by default, which a proxy on the host connects from. Not yet:
-the handshake thread pool, per-tenant caps (nothing before authentication names a tenant: the
-caps count addresses) and XDP.
+**The other processes.** An adapter's death ends its own session. The keys process, the dialer
+or the supervisor dying ends `salsa serve` and every session with it; a service manager starts
+it again (about a second in [the measured run](../reports/slo.md)).
 
-**Process memory:**
-- the edge and supervisor get OOM protection;
-- every per-session process has `memory.max`.
+**Clients** notice quickly. QUIC's stateless-reset, connection-ID and token keys are derived
+from a secret in the state directory (`<state>/tls/quic-secret`), so a restarted edge resets
+stale connections at once instead of leaving them to an idle timeout, and no node can reset
+another's. An application heartbeat, 1 s by default, detects a dead peer on either transport.
 
-*Built:* each process sets its `oom_score_adj` as it applies its sandbox
-(`salsa_sandbox::Process::oom_score_adj`): the supervisor and the edge -900 where they may (with
-`CAP_SYS_RESOURCE`, or started there: the release's unit has `OOMScoreAdjust=-900`), else what
-they inherited; above that the keys process and the dialer 100, the GPU broker 300, and every
-per-session process 500, counted from what was inherited when that is above 0, so that the order
-holds unprivileged too.
+### Resync storms
+
+A thousand desktops resuming at once after an edge restart would each burst a full picture. One
+token bucket per node (`[resync]`, `crates/salsa-config/src/resync.rs`) limits the resyncs its
+desktops' viewers are owed to 50 events a second and 50 MB a second by default. It covers each
+`Epoch` and each V key frame: an event is taken before the resync is asked for, and a key
+frame's bytes are charged as it is sent. A resync held back waits, its viewers keeping their
+last picture. Terminals resume with a diff and need none of this.
+
+### Pre-auth hardening
+
+A connection that has proved nothing may hold little (`crates/salsa-edge/src/pre_auth.rs`,
+`[pre_auth]`):
+
+- **Per-address caps.** A connection is unproven from its accept (or first QUIC Initial) until
+  its first request begins, and an SWP connection until `Welcome`. One address (an IPv4 address,
+  or an IPv6 /64) may have `per_address` unproven at once (64). Past that a TCP connection is
+  closed at its accept, a WebSocket upgrade answered 429, and a QUIC Initial from a validated
+  address refused. An unvalidated one is sent a Retry instead, so a forged source can't shut
+  out the address it names.
+- **QUIC Retry under load.** Above `quic_retry_above` unproven QUIC connections (256), every
+  new client must prove its address first.
+- **Deadlines** of 5 s each: the TLS handshake, the first request after it, the QUIC handshake
+  with its session request, and `Hello`.
+- **Uncapped addresses** (`uncapped`) are the host's loopback addresses by default, which a
+  reverse proxy on the host connects from.
+- **Counted:** refusals by transport and reason, and Retries, are in the telemetry
+  (`salsa.pre_auth.refused`, `salsa.pre_auth.retried`) and logged at most every 10 s.
+
+### Process memory
+
+When memory runs out, the kernel should take one session, not the server. Each process sets its
+`oom_score_adj` as it applies its sandbox (`salsa_sandbox::Process::oom_score_adj`): the
+supervisor and the edge -900 where they may (the release's systemd unit grants it), the keys
+process and the dialer 100, the GPU broker 300, and every per-session process 500. Per-session
+processes are also held to their cgroup's `memory.max` (`[cgroups]`).
 
 ## 2. Outage model
 
-This is the single definition used across the plan. It reads in the terms of "Several nodes":
-what was "control" is **the store and a node's link to it**, and the "gateway" is a node. It is
-about a node that runs and can't reach the store. A node that dies is point 6 there. The outage
-model is built for one node, from the kill log's
-age ("Built so far", below); the rest is still to come: a
-store on another machine, and a node among others. What a server does when the rest of the store
-is away is built: open sessions go on, and a launch is refused with a reason
-that says so.
+What a node does when it runs but can't read the store. In the terms of "Several nodes", what
+was once called "control" is **the store and a node's link to it**. A node that dies is point 6
+there.
 
-**Authorization leases:**
-- A node holds an **authorization lease** for each session it runs, valid for **4 h** from the
-  last time the store confirmed it, and renewed in batches.
-- The **revocation heartbeat** is a node's read of the store's kill log (every 100 ms: point 7).
-  The age of its last good read is the staleness, which makes it measurable.
-- Time is measured on `CLOCK_BOOTTIME`.
+**The view.** A node reads the store's kill log continuously (point 7). Its view of who has been
+revoked is as old as its last reading that succeeded, measured on `CLOCK_BOOTTIME`, so a machine
+that slept counts the time it slept (`crates/salsa-config/src/outage.rs`, acted on by
+`salsa_edge::node`).
 
-**Resume:**
-- Authorized **locally**, by the node that holds the session, while its heartbeat is fresher
-  than **T = 5 min**, then re-checked against the store asynchronously.
-- Resuming from a **new network** requires the store.
-- A resume that reaches another node is carried to the session's node (point 4), which decides.
+**What staleness does** (`[outage]`):
 
-**Fencing.** Once its heartbeat is older than T, a node **fences** itself: it refuses launches,
-resumes and joins.
+| View's age | Effect |
+|---|---|
+| Under T (`stale_after_s`, 5 min) | Launches, resumes and joins are authorized as ever |
+| T | The node is **fenced**: it refuses launches, resumes and joins, with a reason that says the store is away. With `locking = "fail_closed"`, input freezes and agents' calls are refused |
+| 2T | With `locking = "fail_closed"`, every session ends (`store_lost`) |
+| The lease (`lease_s`, 4 h) | Every session ends, whatever the locking |
 
-**Live sessions after T:**
-- **Roles with `locking: fail_closed`** (privileged, by default) freeze input at T and terminate at
-  2T. This is like Teleport's `lock: strict`.
-- **Roles with `locking: lease`** run until a kill arrives or the lease expires (≤ 4 h).
+`locking` is `lease` by default: sessions run on until a kill arrives or the lease runs out. If
+the store answers again before a deadline, input resumes. `locking` is one setting for the
+server, and the lease one for all of a node's sessions.
 
-**Kill paths:**
-- **Primary:** the store's kill log, which every node reads.
-- **Independent:** none is planned. The old one was the connector's, which read the same log
-  and cut its reverse legs, and it went with the connector (§5). Its nearest successor is the
-  Salsa client: a client's link may be held by a node that still reaches the store when the
-  session's node doesn't, and that node could cut the session's stream. No planned work brings it.
+There is no separate process for these duties. The edge is what reads the store and authorizes,
+so a process beside it could vouch for nothing the edge can't forge.
 
-**Kill SLOs:**
-- **A node that reaches the store:** p99 ≤ 2 s, whichever node or CLI made the kill.
-- **A node cut off from the store:**
-  - T for fail-closed roles;
-  - otherwise lease expiry.
+**Kills.** The store's kill log is the one kill path. On a node that reaches the store, a kill
+takes effect within 2 s at p99 (`checks/22-kill-switch-budgets-and-rate-limits`, measured on one
+node). On a node cut off from the store, the bound is T under `fail_closed`, else the lease.
 
-**Cut off alone, or with every node.** A node that can't reach the store is in one of two
-cases, and can't tell which until the store answers again:
+**Cut off alone, or with every node.** A node that can't reach the store can't tell which case
+it is in:
+
 - **The store is away for every node:** no node can give another up, and each node's sessions
   go on under the rules above.
-- **This node alone is cut off,** and the others reach the store: to them it looks dead. After
-  15 s it is `gone` (point 6), and they close its sessions in the audit log and drive its runs,
-  while its target legs are still up.
-- **The rules that follow,** which the handling of a node's loss (point 6) and the outage model build between them:
-  - A run has one driver at any moment. A tool call acts on a target, where the store can't
-    refuse it, so a node that hasn't reached the store for as long as the others take to give
-    it up stops driving its runs by its own clock, in both cases. They pause, and carry on, on
-    this node or another, once the store answers.
-  - A node that returns to find itself given up ends at once every session the audit log says
-    ended. Until it returns, those sessions run under the lease and locking rules.
+- **This node alone is cut off:** to the others it looks dead. After 15 s they close its
+  sessions in the audit log and take its runs (point 6), while its connections to targets are
+  still up. So a node that hasn't reached the store for 10 s stops driving its runs by its own
+  clock, in both cases: a tool call acts on a target, where the store can't refuse it. A node
+  that returns to find itself given up restarts its edge, which adopts no session the audit log
+  says ended.
 
-**Recording durability:**
-- `recording: fail_closed` freezes input when **local spool durability** lags by **N = 30 s**.
-- Off-node anchoring lag alone never freezes input. It is reported.
+**Recordings.** `[recording] mode = "fail_closed"` freezes input when the local spool's
+durability lags by `freeze_after_s` (30 s) and ends the session at twice that. Uploading to
+object storage and anchoring off the node never freeze input; their lag is reported.
 
-**Built so far** (the outage model for a node that has lost the store; "control" here is the store
-and a node's link to it): a node reads the store's kill log ten times a second, and its view is
-as old as its last reading that succeeded, on `CLOCK_BOOTTIME` (`salsa_edge::outage`, acted on by
-`salsa_edge::node`). A SQLite store is not read ten times a second while nothing is committed to it. Its
-change counter (`PRAGMA data_version`, on a connection that only watches) moves at every commit of
-any other connection, in the server or in a CLI, so a look that finds it unmoved knows the kill
-log holds what the last reading found. After such a look the kill lane waits for a write to the
-store's file or its write-ahead log (inotify; every commit of every process lands there) and
-looks at that write, so a kill the CLI writes is read as it is written; two looks are 100 ms
-apart at least, as before. While it waits it stands for the view, for two seconds at a time: the
-view is as fresh as the asking, and a lane that stopped would let it age from the end of its
-word, two seconds later than a lane that read every 100 ms. The store is still read once a
-second, which proves it readable and bounds what a lost watch could cost. A store whose files
-can't be watched, any store after a reading that failed, and a Postgres store are looked at
-every 100 ms, as they always were. The node acts on the view's age every 250 ms once it is
-near T, and while it is fresh as far apart as the view is from T, five seconds at most.
-
-The lane's sight of every commit serves the store's other readers too, on a SQLite store: the
-clients' events, the vault's entries from other nodes and the sandbox targets' rows are read when
-a commit lands, which is the only time they can have changed, and every ten seconds besides;
-they were read every second. One thing waits longer for it: a vault change this node couldn't
-put in the store is tried again at the next commit or within ten seconds, not within one. A
-secret a node doesn't find, or may not type, is looked for in the store before the node says so:
-someone may have just added it through another node. Names that don't exist cost one such look a
-second, however many ask. What
-the clock decides is not read this way: the access sweep and the login sweep (a sign-in's
-expiry) are read every second, as before, and a sandbox target's lifetime has a timer of its
-own. What waits for a person (`GET /me/waiting`, the page's one poll) is read at a commit too,
-and at the one instant its answer changes with nothing written: the earliest pending approval's
-expiry, which each read arms a timer for. A person with nothing waiting costs the store no read
-between commits. One commit wakes none of these readers: the node's own beat, every 2 s, which
-writes nothing any of them reads, and which had each of them read the store again at every beat.
-The lane's counter can't say whose commit moved it, but the beat's own connection's can (it
-moves at every commit but its own): the lane's is taken past the beat only when the lane had
-seen everything before the beat began and the beat's connection saw no other commit until the
-lane's counter had been asked again (`Db::run_unread`), so a commit that lands beside a beat is
-seen as any other is. The lane's own look while the beat is being written judges nothing (the
-beat's write to the log wakes the lane before the beat has ended), and a beat that couldn't be
-taken out wakes the readers itself. On Postgres, and wherever the change counter can't be
-asked, every reader ticks as it did. From that age: at T (`[outage] stale_after_s`, 5 min) the node is fenced, and
-refuses launches, resumes and joins; `locking = "fail_closed"` freezes input at T (the adapters'
-`Lock`) and refuses agents' calls, and ends every session at 2T; the lease (`lease_s`, 4 h) ends
-them whatever the locking. `locking` is one setting for the server, and the lease one for all of
-a node's sessions, renewed by each reading. There is no node agent process: its duties stay in
-the edge, which is what reads the store and authorizes (a process beside it could vouch for
-nothing the edge can't forge, and the idle server's memory has no room for one). Kill at p99
-within 2 s on a connected node is measured (`checks/22-kill-switch-budgets-and-rate-limits/gate.sh`). Not yet: the same on a store that is on
-another machine, and the kill SLO across nodes; what a node cut off alone does with its sessions
-until it returns (its runs it stops driving by its own clock, and a return given up ends what the
-audit log says ended: point 6); `locking` per role; a resume from a new network. A sign-out, a sign-in's expiry and a revoked role reach
-live connections: a revoked role ends the sessions it alone allowed (the access sweep), and a
-connection whose sign-in ended detaches within a second or two (close 4004), its session kept for
-the same person's resume.
+**A quiet store costs nothing.** On SQLite, the kill lane doesn't read ten times a second while
+nothing is committed: it watches the database's change counter and its files, reads when a
+commit lands, and reads once a second regardless. The store's other periodic readers (clients'
+events, vault entries, the Inbox's poll) wake on the same signal. On Postgres they poll.
 
 ### Degradation matrix
 
-| Dependency down | Live sessions | Resume | Launch |
+| What is down | Live sessions | Resume | Launch |
 |---|---|---|---|
-| The store, or a node's link to it (was: control, Postgres) | Continue under the lease and locking rules above | On the session's node, until T | Fail, with a reason that says the store is away |
+| The store, or a node's link to it | Continue, under the rules above | On the session's node, until T | Refused, with a reason that says the store is away |
 | Another node | Those it held end (`node_lost`); every other session continues | For those it held, the page is told the session ended | Continue on the nodes that are left |
-| Keys (a node's own keys process) | Continue. SSH reconnects work until certificates expire (≤ 1 h) | Continue | Fail on that node |
-| KMS | Continue, using pre-wrapped key pools | Continue | Degraded once the pools drain |
-| Vault | Continue | Continue | Fail for vaulted credentials |
-| Object storage | Continue, spooling at least 1 h locally | Continue | Continue |
-| TSA or witness | Continue; anchoring lag is reported | Continue | Continue |
-| IdP | Continue | Continue | Fail for new logins |
-| A Salsa client's link (was: a connector) | That computer's sessions end: a stream ends with its link | — | Fail for that computer until its client links again, to any node |
+| The edge of a node | Terminals, agents' ssh sessions, runs and `full` desktops are kept (§1) | Once the new edge has adopted them | After the new edge starts |
+| Object storage | Continue; the spool keeps every recording and uploads retry | Continue | Continue |
+| A witness | Continue; anchoring lag is reported | Continue | Continue |
+| The identity provider | Continue | Continue | Fail for new sign-ins |
+| A Salsa client's link | That computer's sessions end | No | Fail for that computer until its client links again, to any node |
 
 ## 3. Control fabric at scale
 
-**Superseded by "Several nodes".** This section planned a control service of several replicas,
-with gateways assigned to them by consistent hashing over a message bus. There is no control
-service and no bus: every node reads the one store. Where each purpose went:
+**Superseded by "Several nodes".** There is no control service and no message bus. The section
+keeps its number because code and other pages cite this page's sections by number.
 
-| What it planned | Where its purpose went |
+| What it was for | Where its purpose went |
 |---|---|
-| A **sequenced revocation and kill log** on a priority lane, separate from bulk traffic | The store's kill log (`kills`, each row with its sequence number), which every node reads every 100 ms (point 7). The priority lane went with the link to control that it was a lane of |
-| Each gateway's **ack watermark** as the SLI | The sequence number each node has read up to, and the age of its last good read: §2's heartbeat. The kill SLO across nodes is still to come |
-| Resync by delta from the last sequence number | The same read: a node asks for the rows after the last one it has |
-| Gateways assigned to control replicas by **consistent hashing** over a message bus; no Postgres LISTEN/NOTIFY for fan-out | Gone, with the replicas. Nodes poll the store, and nothing is fanned out. What a node holds for the others is reached over the relay (point 4) |
-| Reconnects with jittered backoff | Kept, for a node's link to the store and for a Salsa client's link to a node |
-| Audit anchoring per gateway, in Merkle batches | Each node anchors what it recorded, and any node verifies every node's anchors, over one audit chain |
+| A sequenced kill log that every gateway follows | The store's kill log, which every node reads (point 7); how far a node has read is §2's view |
+| Fan-out from control to gateways | None. Nodes poll the store, and what one node holds is reached over the relay (point 4) |
 
 ## 4. Budgets, admission, fairness
 
-**Frame budget:**
-- The node agent owns the **frame budget**: `salsa-frame` decode plus software encode, plus GPU
-  broker capacity.
-- The details are in `display-and-media.md` §3:
-  - admission at placement;
-  - joiners get stills while there is no budget;
-  - under pressure, rungs degrade first, then low-priority `salsa-frame` instances detach.
-- **Until the node agent,** the edge keeps the budget for its own node: at
-  most `[budget] desktops` desktop sessions with a `salsa frame` (a person's open beyond it gets
-  `at_capacity`, an agent's `rate_limited`), and its V encoding within `[budget] encode_units`,
-  from fixed costs per rung rather than measured capacity. Watch rungs step down to `half_rate`
-  and then `off` (stills) first; a person's own encoder is never degraded. A registered shortcut.
-- **With several nodes,** each node keeps its own budget, and the room it has left is in its row
-  of the store, written as it changes, for placement ("Several nodes", point 5): a desktop a full
-  node has no room for opens on the node up with the most room, carried over the relay, and
-  `at_capacity` (an agent's `rate_limited`) means every node up is full. An agent's `[limits]`
-  sessions and calls are counted in the store while other nodes are up.
+**The frame budget.** A desktop with a `salsa frame` costs memory, and V encoding costs CPU, so
+each node admits against two numbers (`[budget]`):
 
-**Fairness and isolation:**
-- tenant cgroup weights and per-node caps;
-- agent-heavy and `strict` tenants on separate pools.
+- `desktops`: desktop sessions with a `salsa frame` at once. Default: one per 256 MiB of the
+  host's memory, at least 4.
+- `encode_units`: V encoding at once, in units of 640 × 360 at 30 frames a second. Default: 9
+  per CPU. The costs per rung are fixed, not measured as the node runs.
 
-**Edge scheduling:** the edge has its own cpuset, with short scheduler slices (`sched_setattr`)
-for latency-critical threads. T1 is measured at T5 and T5f load.
+Past `desktops`, a person's open is refused `at_capacity` and an agent's `rate_limited`, unless
+it can open elsewhere (point 5) or open lean (`lean_launch`: an RDP desktop over passthrough,
+with its adapter alone). Under encode pressure, watchers' rungs step down to half rate and then
+to stills first; a person's own encoder is never degraded. The details are in
+[`display-and-media.md`](display-and-media.md) §3.
 
-**Capacity formula:**
-
-`sessions per node ≈ min( CPU ÷ per-class CPU , RAM ÷ per-class PSS , NIC egress ÷ mean Mbps ,
-GPU encode capacity ÷ V streams )`
-
-The per-class values are in PLAN §5.3. For example, AWS instances under 32 vCPU are capped at
-5 Gbps to the internet.
+**Capacity** of a node is whichever runs out first: CPU, memory, network egress or GPU encode
+capacity, each divided by what a session of its class costs. The per-class costs are in
+[`PLAN.md`](../PLAN.md) §5.3.
 
 ## 5. Cells, regions, connectors, certificates
 
-**Cells, residency and connectors are superseded by "Several nodes"** (its point 10). What this
-section planned, and where each purpose went:
+**Cells, residency and connectors are superseded by "Several nodes"** (its point 10):
 
-| What it planned | Where its purpose went |
+| What it was for | Where its purpose went |
 |---|---|
-| Regional **cells**, with data residency per tenant (edges see plaintext); anycast for discovery; regional MCP and API endpoints | Not planned. An instance is one cluster on one store, and an organisation that must keep data in a region runs an instance there |
-| **Connectors:** a tunnel into each site, with per-session reverse data legs bound to (tenant, session, nonce), and site-affinity groups of 3–5 gateways | The Salsa client. A computer that no node can dial runs it, and it connects out: one link for a computer, held by any node, and a stream dialled back for each session; a fleet of them enrols with one key. A node near a site, with reach the others lack, is not planned |
-| **Placement** that minimizes RTT(client→gateway) + RTT(gateway→site), within residency, budget and health constraints | Placement by room (point 5). Every node is taken to be as near to a target as any other |
-| Direct addressing for the data plane, behind provider DDoS protection; QUIC-LB server-ID connection IDs where a load balancer is used (for example AWS NLB QUIC passthrough) | Any node answers behind any load balancer, with nothing sticky (points 3 and 4). Going straight to the session's node is each node's own public URL, an optimisation. Whether WebTransport passes a real balancer is measured in the lab. The provider's DDoS protection stays in front either way |
-| `hostNetwork` in Helm, because Kubernetes UDP conntrack breaks QUIC rebinding | Kubernetes packaging is not planned. The finding stands for whoever packages it |
+| Regional cells, with data residency | Not planned. An instance is one cluster on one store |
+| A connector in each site, for networks with no inbound port | The Salsa client: a computer no node can dial runs it, and it connects out. One link for a computer, held by any node, and a stream dialled back for each session |
+| Placement by network distance | Placement by room (point 5). Every node is taken to be as near a target as any other |
+| Load balancers that route a connection to its node | Any node answers behind any load balancer, with nothing sticky (points 3 and 4). `[node] url` sends a page straight to its session's node |
 
-**Certificates:**
-- wildcard certificates or ACME ARI renewal, to stay within Let's Encrypt rate limits;
-- every node answers for the instance's one name, so every node serves a certificate for it:
-  with no `[tls]`, the instance's one self-signed certificate, so that a Salsa client's pin
-  holds whichever node answers.
+**Certificates.** Every node answers for the instance's one name, so every node serves a
+certificate for it. With no `[tls]`, that is the instance's one self-signed certificate, which a
+joined node serves too, so a Salsa client's pin holds whichever node answers.
 
 ## 6. SLOs, observability, chaos
 
-**SLOs:**
-- Salsa-caused terminations per session-hour;
-- resume success rate and p95 time;
-- launch availability;
-- kill p99, connected and partitioned;
-- recording RPO.
+**SLOs under failure.** `salsa-dev bench chaos` kills each process of a node in turn with
+`kill -9`, under live terminal sessions, while launches are begun four times a second. It runs
+daily, holds each target below, and writes [`docs/reports/slo.md`](../reports/slo.md):
 
-**Observability:**
-- OpenTelemetry, with **no per-session metric labels**;
-- a per-session **flight recorder** ring buffer, uploaded on demand or on anomaly;
-- sketches instead of per-frame events;
-- the host readiness check.
+| SLO | Target |
+|---|---|
+| Sessions a failure ended outside its blast radius | 0 |
+| Resume success, of the sessions a failure leaves standing | ≥ 0.999 |
+| Resume time, p95 | ≤ 5 s |
+| Launch available again after the kill | ≤ 10 s |
+| Recording RPO: how far what a person saw is ahead of what the recording holds | ≤ 1 s |
 
-**Chaos testing by phase:**
-- **Phase 1** (single node, SQLite; gates S7 and M4):
-  - kill -9 of the supervisor's children (edge, adapter, `salsa-frame`, encoders, dialer, node
-    agent);
-  - a full spool;
-  - S3 503s;
-  - clock skew;
-  - Initial floods;
-  - a reconnect storm of 1,000 sessions.
-- **Phase 2** (several nodes):
-  - Postgres failover;
-  - KMS throttling;
-  - a node's loss (it was control-replica loss);
-  - network partitions, of a node from the store and of a node from the others (to verify the
-    kill SLOs, and §2's "Cut off alone, or with every node");
-  - a reconnect storm of 10,000 sessions;
-  - a storm of Salsa clients linking again after a node's restart (it
-    was connector loss).
+Edge-restart survival is measured on its own by `salsa-dev bench restart` (200 terminal
+sessions, each with its viewer attached) and `bench restart --desktops`. Kill latency is §2's.
 
-**Drain and patching:**
-- a draining node takes nothing new, and is upgraded once what it held has ended;
-- a maximum session age;
-- RDP migrates across nodes via staggered ARC with a sealed credential hand-off;
-- SSH can't migrate, so agent jobs run detached with target-side spools;
-- CVE response follows `security.md` §11.
+**Telemetry** (`[telemetry]`, `crates/salsa-edge/src/telemetry.rs`): OTLP/HTTP metrics to an
+OpenTelemetry collector every `interval_s` (60), with **no per-session labels**: a label's
+values are a few kinds and reasons, never a session, a person or a target. Each node exports its
+own series, so a collector's sum over the nodes is the instance's. Agents' calls go to the same
+collector as spans. The sums are cumulative, so a lost export loses nothing.
 
-**Containers:**
-- delegated cgroup v2;
-- `podPidsLimit`;
-- Ubuntu 24.04+ AppArmor user-namespace rules;
-- pooled cgroups, to avoid dying memcgs under agent churn.
+**The flight recorder** (`crates/salsa-ledger/src/flight.rs`) answers "what happened to that
+session" without debug logging left on. The edge keeps each open session's last 256 log events,
+at debug and above, in memory. A session that closes for a failure (`adapter_failed`,
+`recording_failed`, `display_failed`, `display_lost`, `error`) has its ring written to
+`<state>/flight/SESSION.jsonl`; any other close drops it. An operator who creates
+`<state>/flight/dump` gets every open session's ring within a second. The newest 100 records
+are kept.
+
+### Designed, not built
+
+These are in the design and not in the code:
+
+- **Restarts:** handing over to a different binary on SIGHUP (the sandbox lets an edge execute
+  only the file it started from), and keeping lean desktops and agents' desktops across an
+  edge's death.
+- **Outage model:** `locking` per role rather than per server; a resume from a new network
+  requiring the store; a kill path that doesn't depend on the session's node reaching the
+  store; the kill SLO measured across nodes.
+- **Pre-auth:** a separate handshake thread pool, and kernel-level (XDP) Initial limits.
+- **Fairness:** CPU weights between groups of sessions, and a cpuset and scheduler policy of
+  the edge's own.
+- **Keys:** a KMS holding the keys that are files today.
+- **Chaos:** a full spool, object-storage errors, clock skew, Initial floods, a reconnect storm
+  of 1,000 sessions, and Postgres failover are not in the daily suite; nor are desktops and
+  agents' sessions in its population. `docs/reports/slo.md` lists what its run doesn't cover.
+- **Moving a live session between nodes.** A drained node waits for its sessions to end.

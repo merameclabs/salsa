@@ -1,4 +1,4 @@
-"""Gate 49: S9's committed record, docs/reports/s9.json, and its report.
+"""Gate 49: S9's committed record, docs/reports/s9.json.
 
 - The record has schema 1's keys and types: the commit it measured, the host (an NVIDIA L4), the
   NVENC selftest (`salsa gpu check`'s JSON, all ok, backend nvenc), and software's, P1's and P4's
@@ -13,7 +13,6 @@
   latency at most 20 ms (no worse than software's target), both capacities at least 1 stream.
 - `meets` agrees with the numbers (T2v at most 8 ms, at least 50 motion and 100 office streams,
   42 dB).
-- docs/reports/s9.md exists, and names the default preset and the GPU.
 - The record reproduces: at least MIN_REPEATS repeats of S9 on other instances are committed in
   docs/reports/s9-repeats/, and `s9-compare.py`, beside this file, passes each against the record
   (a record whose repeat on a fresh instance doesn't reproduce it fails).
@@ -30,7 +29,6 @@ from typing import NoReturn
 
 ROOT = pathlib.Path(os.environ.get("REPO_ROOT", ".")).resolve()
 RECORD = ROOT / "docs" / "reports" / "s9.json"
-REPORT = ROOT / "docs" / "reports" / "s9.md"
 SALSA = os.environ.get("SALSA_BIN", str(ROOT / "target" / "release" / "salsa"))
 CHECKS = ["load", "caps", "zeroing", "colour", "stream", "keyframe", "layers", "cap", "refine"]
 MIN_RUNS = 21
@@ -165,11 +163,6 @@ def main():
     if f"[default: {default}]" not in help_text:
         fail(f"`salsa gpu check --help` doesn't give --preset's default as {default}: {help_text[:600]}")
 
-    if not REPORT.is_file():
-        fail(f"{REPORT.relative_to(ROOT)} is missing")
-    report = REPORT.read_text()
-    if default.upper() not in report.upper() or "L4" not in report:
-        fail("docs/reports/s9.md doesn't name the default preset and the L4")
     repeats = sorted(REPEATS.glob("*.json")) if REPEATS.is_dir() else []
     if len(repeats) < MIN_REPEATS:
         fail(f"docs/reports/s9-repeats/ has {len(repeats)} repeats of S9, want at least {MIN_REPEATS} (s9.sh on fresh instances)")

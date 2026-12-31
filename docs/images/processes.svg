@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 554" role="img" aria-labelledby="t d">
+  <title id="t">Salsa's processes and what each may do</title>
+  <desc id="d">salsa serve is a supervisor that starts an edge, a keys process, a dialer, and for each session an adapter, with a frame and an encode process for a desktop.</desc>
+  <!-- Written by hand. The colours are the app's tokens (web/app/src/ds/tokens.css), light and
+       dark; the picture draws its own background, so it reads on any page. The icons are the
+       app's (Lucide, ISC: web/app/src/ds/icons). -->
+  <style>
+    :root {
+      --bg: #f7f7f8; --surface: #ffffff; --sunken: #f0f0f2; --line: #d4d4d8;
+      --text: #18181b; --muted: #52525b; --arrow: #71717a;
+      --accent: #b23c0b; --accent-subtle: #fbe9e0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111113; --surface: #1b1b1f; --sunken: #09090b; --line: #3f3f46;
+        --text: #f4f4f5; --muted: #a1a1aa; --arrow: #8b8b94;
+        --accent: #fb923c; --accent-subtle: #3b2110;
+      }
+    }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, sans-serif; fill: var(--text); }
+    .bg { fill: var(--bg); stroke: var(--line); }
+    .box { fill: var(--surface); stroke: var(--line); }
+    .row { fill: var(--sunken); }
+    .row-accent { fill: var(--accent-subtle); }
+    .chip { fill: var(--sunken); stroke: var(--line); }
+    .label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+    .title { font-size: 16px; font-weight: 600; }
+    .big { font-size: 22px; font-weight: 600; }
+    .sub { font-size: 13.5px; fill: var(--muted); }
+    .item { font-size: 14px; }
+    .item-accent { font-size: 14px; font-weight: 600; fill: var(--accent); }
+    .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; font-size: 12.5px; }
+    .on { font-size: 13px; text-anchor: middle; }
+    .under { font-size: 13px; text-anchor: middle; fill: var(--muted); }
+    .ico { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .ico-accent { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .group { fill: none; stroke: var(--arrow); stroke-dasharray: 5 4; }
+    .tree { fill: var(--sunken); stroke: var(--line); }
+    .not { font-size: 12.5px; fill: var(--accent); }
+    .mid { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .arrow { fill: none; stroke: var(--arrow); stroke-width: 1.5; }
+    .head { fill: var(--arrow); }
+  </style>
+  <defs>
+    <marker id="end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0 1l9 4-9 4z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="939" height="553" rx="12"/>
+
+  <!-- salsa serve -->
+  <rect class="tree" x="158.5" y="20.5" width="624" height="514" rx="12"/>
+  <text class="mono" x="174" y="46" style="font-size: 14px; font-weight: 600">salsa serve</text>
+  <text class="sub" x="272" y="46">one binary, one process tree</text>
+
+  <rect class="box" x="174.5" y="60.5" width="592" height="64" rx="10"/>
+  <text class="title" x="192" y="88">Supervisor</text>
+  <text class="sub" x="192" y="108">holds the listening socket, starts every process</text>
+  <text class="not end" x="750" y="98">reads nothing from the network</text>
+
+  <!-- Edge -->
+  <rect class="box" x="174.5" y="180.5" width="144" height="226" rx="10"/>
+  <text class="title" x="190" y="208">Edge</text>
+  <text class="sub" x="190" y="236">HTTPS, WSS,</text>
+  <text class="sub" x="190" y="254">WebTransport</text>
+  <text class="sub" x="190" y="282">the app, API, MCP</text>
+  <text class="sub" x="190" y="310">sign-in, policy,</text>
+  <text class="sub" x="190" y="328">the store</text>
+  <text class="not" x="190" y="388">can't read the keys</text>
+
+  <!-- A session's processes -->
+  <rect class="group" x="354.5" y="140.5" width="232" height="300" rx="10"/>
+  <text class="label" x="370" y="164">FOR EACH SESSION</text>
+  <rect class="box" x="370.5" y="180.5" width="200" height="82" rx="10"/>
+  <text class="title" x="386" y="208">Adapter</text>
+  <text class="sub" x="386" y="228">RDP, VNC or SSH; its login</text>
+  <text class="not" x="386" y="248">no files, no network</text>
+  <text class="sub" x="370" y="286">and for a desktop:</text>
+  <rect class="box" x="370.5" y="298.5" width="200" height="44" rx="10"/>
+  <text class="title" x="386" y="326">Frame</text>
+  <text class="sub end" x="556" y="326">the picture</text>
+  <rect class="box" x="370.5" y="362.5" width="200" height="44" rx="10"/>
+  <text class="title" x="386" y="390">Encode</text>
+  <text class="sub end" x="556" y="390">AV1 video</text>
+  <text class="not mid" x="470" y="428">no network, no credential</text>
+
+  <!-- Dialer -->
+  <rect class="box" x="622.5" y="180.5" width="144" height="124" rx="10"/>
+  <text class="title" x="638" y="208">Dialer</text>
+  <text class="sub" x="638" y="236">the only process</text>
+  <text class="sub" x="638" y="254">that connects</text>
+  <text class="sub" x="638" y="272">to a target</text>
+  <text class="not" x="638" y="292">holds no secret</text>
+
+  <!-- Keys -->
+  <rect class="box" x="174.5" y="456.5" width="412" height="56" rx="10"/>
+  <text class="title" x="190" y="490">Keys</text>
+  <text class="sub" x="244" y="490">SSH CA, vault, recording key</text>
+  <text class="not end" x="570" y="490">opens no socket</text>
+
+  <text class="sub" x="622" y="480">Each one confined with</text>
+  <text class="sub" x="622" y="498">seccomp and Landlock</text>
+
+  <!-- Outside -->
+  <rect class="box" x="20.5" y="180.5" width="110" height="82" rx="10"/>
+  <text class="title mid" x="75" y="216">Browsers,</text>
+  <text class="title mid" x="75" y="238">agents</text>
+  <rect class="box" x="810.5" y="180.5" width="110" height="82" rx="10"/>
+  <text class="title mid" x="865" y="227">Targets</text>
+
+  <!-- What talks to what -->
+  <path class="arrow" d="M138 221H168" marker-start="url(#end)" marker-end="url(#end)"/>
+  <path class="arrow" d="M326 221H364" marker-start="url(#end)" marker-end="url(#end)"/>
+  <path class="arrow" d="M616 221H578" marker-end="url(#end)"/>
+  <path class="arrow" d="M774 221H804" marker-end="url(#end)"/>
+  <path class="arrow" d="M326 320H364" marker-end="url(#end)"/>
+  <path class="arrow" d="M470 344V356" marker-end="url(#end)"/>
+  <path class="arrow" d="M364 384H326" marker-end="url(#end)"/>
+  <path class="arrow" d="M246 414V450" marker-start="url(#end)" marker-end="url(#end)"/>
+</svg>

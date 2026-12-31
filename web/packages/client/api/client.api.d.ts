@@ -3626,7 +3626,7 @@ export type PlaybackGrantSource = (request: {
  * A `RecordingSource` that reads each recording from Salsa with a playback grant from `grants`:
  * `<salsa-player>`'s `source`, or a `RecordingPlayer`'s. It asks for a grant once per recording and
  * keeps it while it lives, and asks again when it is near its end, or when Salsa answers 401 (an
- * expired grant, or one a restart of Salsa ended). Salsa's refusal rejects with its `code`.
+ * expired grant). Salsa's refusal rejects with its `code`.
  */
 export declare function playbackSource(grants: PlaybackGrantSource): RecordingSource;
 
@@ -3679,9 +3679,9 @@ export type FileGrantSource = (request: {
 /**
  * A `FileSource` that moves each file with Salsa itself, with a file grant from `grants`:
  * `<salsa-terminal>`'s `files`. It asks for a grant once per session and keeps it while it lives,
- * and asks again when it is near its end, or when Salsa answers 401 (an expired grant, or one a
- * restart of Salsa ended). An upload's progress is what has gone; Salsa's refusal rejects with its
- * `code` and its `detail` as the message.
+ * and asks again when it is near its end, or when Salsa answers 401 (an expired grant). An
+ * upload's progress is what has gone; Salsa's refusal rejects with its `code` and its `detail` as
+ * the message.
  */
 export declare function fileGrantSource(grants: FileGrantSource): FileSource;
 

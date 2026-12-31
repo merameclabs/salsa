@@ -67,7 +67,7 @@ const SECCOMP_PROFILE: &str = include_str!("../../../tools/container/seccomp.jso
 #[command(
     name = "salsa",
     version = VERSION,
-    about = "A browser-native gateway for RDP, SSH and VNC"
+    about = "A browser-native remote-access gateway for RDP, SSH and VNC"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -83,98 +83,131 @@ enum Command {
     /// Wait for a job salsa exec started, read its output by offset, write to its stdin, or
     /// signal it.
     Job(cli::JobArgs),
-    /// Print the headers that sign one request of Salsa's API as an agent file's principal, for
-    /// curl or a program in a language with no SDK.
+    /// Print the headers that sign one request of Salsa's API as an agent file's principal.
+    ///
+    /// For curl, or a program in a language with no SDK.
     Headers(cli::HeadersArgs),
     /// Read, write and edit files on a target, through salsa serve's agent API.
     Fs(fs::FsArgs),
-    /// Serve Salsa's MCP tools on stdin and stdout, through salsa serve's agent API, for MCP
-    /// hosts such as Claude Code.
+    /// Serve Salsa's MCP tools on stdin and stdout, for MCP hosts such as Claude Code.
+    ///
+    /// It acts through salsa serve's agent API.
     Mcp(mcp::McpArgs),
-    /// Register and remove your own sandbox targets through salsa serve's agent API, as an agent
-    /// file's principal: header values and the VNC password come from stdin, never the command
-    /// line.
+    /// Register and remove your own sandbox targets, as an agent file's principal.
+    ///
+    /// Through salsa serve's agent API. Header values and the VNC password come from stdin, never
+    /// the command line.
     Sandbox(sandbox::SandboxArgs),
     /// Manage the target inventory: add, remove and list targets, with their roles.
     Target(admin::TargetArgs),
     /// Grant and revoke roles by email, and list users and grants.
     User(admin::UserArgs),
-    /// Move to Salsa from another gateway: Apache Guacamole's connections, users and groups,
-    /// as targets, vault secrets and role grants, with a report of what Salsa does otherwise.
+    /// Move to Salsa from another gateway, such as Apache Guacamole.
+    ///
+    /// Apache Guacamole's connections, users and groups, as targets, vault secrets and role
+    /// grants, with a report of what Salsa does otherwise.
     Import(import::ImportArgs),
-    /// Manage the LLM providers Salsa starts agents on (Agents in the app): set one up with its
-    /// kind, model and base URL, list and remove them. The API key is read from stdin and never
-    /// printed.
+    /// Manage the LLM providers Salsa starts agents on (Agents in the app).
+    ///
+    /// Set one up with its kind, model and base URL, list and remove them. The API key is read
+    /// from stdin and never printed.
     Provider(provider::ProviderArgs),
-    /// Manage service principals, the agents that use the agent API: make keys, add, remove and
-    /// list principals, change their roles, and check what one still needs to work on a target.
+    /// Manage service principals, the agents that use the agent API.
+    ///
+    /// Make keys, add, remove and list principals, change their roles, and check what one still
+    /// needs to work on a target.
     Principal(admin::PrincipalArgs),
-    /// Manage hosted MCP clients, the apps that sign in to /mcp with OAuth as the user who
-    /// consents: pre-register one, remove one (revoking its grants), and list them.
+    /// Manage hosted MCP clients, the apps that sign in to /mcp with OAuth.
+    ///
+    /// Each acts as the user who consents. Pre-register one, remove one (revoking its grants),
+    /// and list them.
     Client(admin::ClientArgs),
-    /// Make a TLS certificate for a server's name, for a network no public authority sees: [tls]'s
-    /// cert.pem and key.pem, and ca.pem, the authority your phones and computers trust. Its key
-    /// is thrown away once it has signed, so nobody can sign another certificate with it.
+    /// Make a TLS certificate for a server's name, for a network no public authority sees.
+    ///
+    /// It writes [tls]'s cert.pem and key.pem, and ca.pem, the authority your phones and
+    /// computers trust. Its key is thrown away once it has signed, so nobody can sign another
+    /// certificate with it.
     Cert(admin::CertArgs),
     /// Salsa's SSH user CA, which signs every session's certificate.
     Ca(admin::CaArgs),
-    /// Manage the vault: the secrets sessions use, such as sudo passwords and targets' login
-    /// passwords. A secret is sent only to the targets it is bound to. Values are read from stdin
-    /// and never printed.
+    /// Manage the vault: the secrets sessions use, such as sudo and login passwords.
+    ///
+    /// A secret is sent only to the targets it is bound to. Values are read from stdin and never
+    /// printed.
     Secret(admin::SecretArgs),
-    /// A target's field templates, the fields an agent's type_secret may type into without a
-    /// person where the policy allows it: list and remove them. One is registered in the app
-    /// from a confirmed type_secret (or the admin API), from the confirmation salsa serve keeps.
+    /// List and remove a target's field templates, for an agent's type_secret.
+    ///
+    /// A field template is a field an agent's type_secret may type into without a person, where
+    /// the policy allows it. One is registered in the app from a confirmed type_secret (or the
+    /// admin API), from the confirmation salsa serve keeps.
     Template(admin::TemplateArgs),
-    /// The agent policy: a Cedar policy decides each agent action on a target (allow, deny, or
-    /// hold it for the confirmation of the user the agent acts for). Print its schema, show the
-    /// policy in force, check a file, and set a new version.
+    /// The agent policy: print its schema, show it, check a file, and set a new version.
+    ///
+    /// A Cedar policy decides each agent action on a target: allow, deny, or hold it for the
+    /// confirmation of the user the agent acts for.
     Policy(admin::PolicyArgs),
-    /// Stop agents at once: kill one (its sessions close, its jobs on targets stop, its calls are
-    /// refused with agent_killed), lift a kill, and list the kills in force.
+    /// Stop agents at once: kill one, lift a kill, and list the kills in force.
+    ///
+    /// A killed agent's sessions close, its jobs on targets stop, and its calls are refused with
+    /// agent_killed.
     Agent(kills::AgentArgs),
-    /// The instance's nodes: each salsa serve on its store, with its address and version, and
-    /// whether it is up or gone.
+    /// The instance's nodes: each salsa serve on its store.
+    ///
+    /// With its address and version, and whether it is up or gone.
     Node(node::NodeArgs),
-    /// The store itself: copy an instance's from SQLite into an empty Postgres, to go from one
-    /// machine to several (salsa store copy).
+    /// The store itself: back it up, restore it, and copy it from SQLite to Postgres.
+    ///
+    /// salsa store copy copies an instance's store from SQLite into an empty Postgres, to go
+    /// from one machine to several.
     Store(store::StoreArgs),
-    /// RDP hosts: probe an rdp target before users meet it (its GFX version, the codecs and
-    /// commands it sends, its frame rate, and a PNG of its desktop).
+    /// RDP hosts: probe an rdp target before users meet it.
+    ///
+    /// The probe reports its GFX version, the codecs and commands it sends, its frame rate, and
+    /// a PNG of its desktop.
     Rdp(rdp::RdpArgs),
     /// Check an NVIDIA GPU for the GPU encode broker, and measure how many streams it encodes.
     Gpu(gpu::GpuArgs),
-    /// Recorded sessions (terminal and agent) in the spool (STATE/spool): list them, verify them,
-    /// export them as asciicast v2 or JSONL.
+    /// Recorded sessions: list them, verify them, and export them.
+    ///
+    /// Terminal and agent recordings in the spool (STATE/spool), exported as asciicast v2 or
+    /// JSONL.
     Recording(recording::RecordingArgs),
-    /// Anchors: the signed Merkle roots that bind recordings and the audit log (STATE/anchors):
-    /// their state, each witness's lag, and a check of everything they hold.
+    /// Anchors: the signed Merkle roots that bind recordings and the audit log.
+    ///
+    /// In STATE/anchors: their state, each witness's lag, and a check of everything they hold.
     Anchor(anchors::AnchorArgs),
-    /// The audit log in salsa.db: sessions opened and closed, recordings played and exported,
-    /// and changes made through these CLIs; list it, and check its hash chain against the
-    /// anchors.
+    /// The audit log: list it, and check its hash chain against the anchors.
+    ///
+    /// In salsa.db: sessions opened and closed, recordings played and exported, and changes made
+    /// through these CLIs.
     Audit(anchors::AuditArgs),
     /// Print the CLAUDE.md / AGENTS.md snippet that tells coding agents how to use salsa.
     AgentGuide,
-    /// Print the window reader to install on a Windows desktop, so that a policy can hold an
-    /// agent's act there by its window's title: a PowerShell script, which says how.
+    /// Print the window reader to install on a Windows desktop.
+    ///
+    /// With it, a policy can hold an agent's act there by its window's title. It is a PowerShell
+    /// script, which says how to install it.
     WindowReader,
-    /// Print the seccomp profile that gives Salsa's sandbox its user and network namespaces in a
-    /// container: Docker's default, with unshare allowed for those two namespaces alone. Give it
-    /// to docker run as --security-opt seccomp=FILE.
+    /// Print the seccomp profile that keeps all of Salsa's sandbox in a container.
+    ///
+    /// It gives the sandbox its user and network namespaces: Docker's default profile, with
+    /// unshare allowed for those two namespaces alone. Give it to docker run as --security-opt
+    /// seccomp=FILE.
     SeccompProfile,
     /// Print the version.
     Version,
-    /// Print Salsa's licence and the notices that go with every copy of it: whose work it
-    /// carries, and the copyright notices and licence texts of every work it is built from.
-    /// With a NAME (LICENSE, NOTICE or THIRD-PARTY-NOTICES), that file alone.
+    /// Print Salsa's licence and the notices that go with every copy of it.
+    ///
+    /// Whose work it carries, and the copyright notices and licence texts of every work it is
+    /// built from. With a NAME (LICENSE, NOTICE or THIRD-PARTY-NOTICES), that file alone.
     #[command(alias = "licenses")]
     Licences {
         /// One file: LICENSE, NOTICE or THIRD-PARTY-NOTICES.
         name: Option<String>,
     },
-    /// Whether salsa serve answers on this machine (GET /healthz, over HTTP or TLS): exits 0 when
-    /// it answers 200. The container image's health check.
+    /// Whether salsa serve answers on this machine: exits 0 when it answers 200.
+    ///
+    /// It asks GET /healthz, over HTTP or TLS. The container image's health check.
     Healthcheck(health::HealthcheckArgs),
     /// One session's adapter process. salsa serve starts it; never run it by hand.
     #[command(hide = true)]
@@ -186,7 +219,7 @@ enum Command {
     /// salsa serve and salsa recording export start it; never run it by hand.
     #[command(hide = true)]
     Replay(ReplayArgs),
-    /// One desktop session's H.264 encoder. salsa serve starts it; never run it by hand.
+    /// One desktop session's video encoder. salsa serve starts it; never run it by hand.
     #[command(hide = true)]
     Encode(DisplayArgs),
     /// The GPU encode broker, which encodes people's desktops on the GPU. salsa serve starts it
@@ -239,7 +272,7 @@ enum Process {
     /// salsa serve and salsa recording export start it; never run it by hand.
     #[command(hide = true)]
     Replay(ReplayArgs),
-    /// One desktop session's H.264 encoder. salsa serve starts it; never run it by hand.
+    /// One desktop session's video encoder. salsa serve starts it; never run it by hand.
     #[command(hide = true)]
     Encode(DisplayArgs),
     /// The GPU encode broker, which encodes people's desktops on the GPU. salsa serve starts it
@@ -450,7 +483,8 @@ struct ServeArgs {
     /// loopback addresses only.
     #[arg(long)]
     dev: bool,
-    /// The URL browsers use, such as https://localhost:8444. The OIDC redirect URI is
+    /// The URL browsers use, such as https://salsa.example.com, or http://localhost:8443 with a
+    /// loopback --listen, for this machine alone. The OIDC redirect URI is
     /// URL/auth/oidc/callback, and its host, a domain name, is the passkeys' relying party ID.
     /// Required without --dev.
     #[arg(long, value_name = "URL", env = "SALSA_PUBLIC_URL")]
@@ -460,14 +494,15 @@ struct ServeArgs {
     #[arg(long, value_name = "ADDR", default_value = "127.0.0.1:8443")]
     listen: SocketAddr,
     /// Where state lives: salsa.db (the inventory, users and sessions) and the TLS certificate
-    /// [default: $XDG_STATE_HOME/salsa].
+    /// [default: $XDG_STATE_HOME/salsa, else ~/.local/state/salsa].
     #[arg(long, value_name = "DIR")]
     state_dir: Option<PathBuf>,
     /// Serve the web client from DIR, a Vite build (app/index.html and app/assets/), instead of
     /// the one built into this binary: for developing the web client.
     #[arg(long, value_name = "DIR")]
     web_root: Option<PathBuf>,
-    /// How long a new SWP connection may take to send Hello, in milliseconds.
+    /// How long a session's new connection from the browser may take to send its first message,
+    /// in milliseconds.
     #[arg(long, value_name = "MS", default_value_t = 5000)]
     first_frame_timeout: u64,
     /// The config file (TOML). With --dev, its [[target]] tables provision the inventory;
@@ -1088,8 +1123,9 @@ fn check_serve_flags(args: &ServeArgs) -> Result<(), String> {
     match (&args.public_url, args.dev) {
         (None, false) => {
             return Err(
-                "login mode (without --dev) needs --public-url (or SALSA_PUBLIC_URL), \
-                 such as --public-url https://localhost:8444"
+                "salsa serve needs --public-url (or SALSA_PUBLIC_URL), the URL browsers use: \
+                 --public-url http://localhost:8443 for this machine alone, or a name of this \
+                 host's, such as --public-url https://salsa.example.com"
                     .into(),
             );
         }

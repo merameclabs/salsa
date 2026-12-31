@@ -7,7 +7,7 @@ is a function in `src/lib.rs` (`salsa_fuzz::swp`, `vt`, `rfb`, `gfx`), which the
 every committed input. A body panics only on a finding: a panic in the code under test, or its
 oracle's `assert!`.
 
-This crate is in no binary Salsa ships (`salsa`, `salsa-dev`): the gate's `fuzz.isolated` checks
+This crate is in no binary Salsa ships (`salsa`, `salsa-dev`): the gate's `51.fuzz.isolated` checks
 it, and `deny.toml`'s one NCSA exception is for `libfuzzer-sys` alone.
 
 ## The targets
@@ -45,8 +45,8 @@ are `target/fuzz/<host triple>/release/{swp,vt,rfb,gfx}` (`fuzz.sh bin TARGET` p
 Its own target directory keeps the build from waiting on, or rebuilding, `target/release`.
 `fuzz.sh check` type-checks the four targets with the build's flags (`--cfg fuzzing` among them),
 target directory and build scripts, without optimizing or linking: a few seconds where the build
-takes about a minute. It's the gate's `fuzz.check`, which runs before a merge. The build itself
-(`fuzz.build`) runs daily.
+takes about a minute. It's the gate's `51.fuzz.check`, which a change to the parsers runs. The build itself
+(`51.fuzz.build`) is a setup step of the deep fuzz checks.
 
 Run at most two targets at once on a shared machine, one libFuzzer process each.
 
@@ -58,7 +58,7 @@ then `-merge=1 -use_counters=0`, which adds each larger input that reaches an ed
 (With hit counts, swp's hour kept 3,785 files and 4.7 MB. One set cover of every input kept vt's
 25 KiB inputs that sync after every 2 bytes, and libFuzzer, which mutates each input in turn, ran
 vt at 60 inputs a second; the two steps cover the same edges at about 100.) The campaign's whole corpus stays in `target/fuzz/corpus/TARGET` for the next run. Commit the merge
-after a campaign. The corpus and the regressions together stay under 10 MiB (`fuzz.corpus`).
+after a campaign. The corpus and the regressions together stay under 10 MiB (`51.fuzz.corpus`).
 
 `seeds.py` wrote the first corpus (`seed-*` files): the SWP vectors, the terminal recordings, hand-
 built RFB streams with one real opening tapped from `salsa-dev testenv vnc`, and the graphics
@@ -72,7 +72,7 @@ recordings. The campaign's minimized corpus grew from them.
    target/fuzz TARGET crates/salsa-fuzz/artifacts/TARGET/crash-…` writes `minimized-from-…`.
 3. **Keep it:** copy the minimized input to `regressions/TARGET/NNN-what` (the next number, and a
    few words for what failed: `001-cursor-mask-overflow`). Never commit it under libFuzzer's own
-   name (`crash-*` and the rest): `fuzz.corpus` refuses those. The replay test
+   name (`crash-*` and the rest): `51.fuzz.corpus` refuses those. The replay test
    (`fuzz_TARGET_corpus_replays`) and the gate's 30 s smoke run then feed it every time.
 4. **Fix it** in the product's code: the parser refuses the input as the protocol's violation
    already does (`target_protocol` for RFB and GFX; a `DecodeError` for SWP), and never hides the

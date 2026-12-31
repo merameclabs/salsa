@@ -1,35 +1,28 @@
 # @salsa/api
 
-Salsa's API client for TypeScript: every operation of `api/openapi.json` (`/api/v1`) as a typed
-method, and the transport that makes the calls with `fetch`. Salsa's web application makes every
-call through it, as an embedder's page or backend can.
+The REST API of [Salsa](https://github.com/merameclabs/salsa), a remote-access gateway for SSH,
+VNC and RDP, as a TypeScript client: every operation of the API's contract (`api/openapi.json`,
+served by a Salsa server at `/api/v1/openapi.json`) as a typed method, an interface for every
+schema, and the transport that makes the calls with `fetch`. Salsa's own web application makes
+every call through it. It is one ES module that imports nothing, for Node 24 or later or a
+browser.
 
-- **`src/api.ts` is generated** from `api/openapi.json` by `sdk/python/gen.py --lang typescript`,
-  on the same model as the Python SDK's client. Never edit it: change the document, then run
-  `just sdk-gen`, which writes both clients. The gate's `api.generated` line fails when the file
-  isn't what the document generates.
-- **`src/index.ts` is the hand-written part:** `createApi`, `ApiError`, `guacamoleTokens`, and a
-  re-export of everything `api.ts` has (an interface or a type for each schema, `OPERATIONS`, and
-  `Api`).
-
-`createApi({authorization})` sends that `Authorization` header with every call, in place of the
-cookie: Salsa's iframe page at Guacamole's address (`/guacamole/`) launches its connection with its
-sign-in's session so (`Guacamole SESSION`, the security scheme `guacamole`).
-`guacamoleTokens(url, form)` posts Guacamole's encrypted JSON (`{data}`), or a token it answered
-(`{token}`), to Guacamole's `POST /api/tokens` (`url`, outside `/api/v1`), and answers its JSON, or
-null when the sign-in was refused (the operator's guide, "An application that signs its users in
-with Guacamole's encrypted JSON").
+On Node, **most programs want [`@salsa/sdk`](../sdk/README.md)** instead: it signs in from an
+agent file and gives you this package's `Api`, ready to call. Use `@salsa/api` alone in a page on
+Salsa's own origin (it sends the sign-in cookie), or in a backend that makes the DPoP headers
+itself.
 
 ## Installing it
 
-Salsa's app, scripts and tests import the package's sources (its workspace `exports`). A host's
-backend, or a page outside Salsa's repository, installs the tarball `just packages` makes,
-`target/packages/salsa-api-VERSION.tgz` (`npm install ./salsa-api-VERSION.tgz`): `dist/salsa-api.js`,
-one ES module that imports nothing, for Node 24 or a browser, with its declarations in
-`dist/types/` (its `publishConfig.exports`, which `web/scripts/pack-packages.mjs` publishes). Its
-version is the API's, `info.version` of `api/openapi.json`, which `just sdk-gen` writes into its
-`package.json` and `checks/embed/stability.py` holds there. The embedder's guide
-(`docs/guides/embedding.md`, "Installing the packages") shows a backend that calls with DPoP.
+**The package isn't on npm.** `nix develop -c just packages`, in a clone of Salsa's repository,
+makes its tarball, `target/packages/salsa-api-VERSION.tgz`, and a project installs it by its path
+(`npm install ./salsa-api-VERSION.tgz`). A release of Salsa carries the same file. The tarball has
+`dist/salsa-api.js` and its declarations in `dist/types/`.
+
+Its version is the API's own: `@salsa/api` X.Y.Z is the API whose contract says `info.version`
+X.Y.Z. [The embedder's guide](../../../docs/guides/embedding.md#installing-the-packages)
+(`docs/guides/embedding.md`, "Installing the packages") shows a backend that calls with DPoP, and
+says what a new version may change.
 
 ## Use
 
@@ -51,11 +44,14 @@ try {
 `Api` has a method per operation, in camelCase of its `operationId`, in the document's order. Its
 arguments are the path parameters in path order, then the query object (when the operation has
 query parameters), then the body (when it takes one), then the headers object (when it has header
-parameters), then `options?: {signal?: AbortSignal}`. It returns a `Promise` of the success's
-schema (a 201 is read as a 200 is), or of `void` for a 204.
+parameters), then `options?: {signal?: AbortSignal, progress?}` (`progress(sent, total)` is called
+as an upload's bytes go). It returns a `Promise` of the success's schema (a 201 is read as a 200
+is), of `void` for a 204, or, for an operation that answers bytes (`recordingCast`,
+`recordingRecords`), of the `Response` itself, its body unread, for the caller to
+stream.
 
 **Header parameters** are an edit's preconditions: each `PUT` takes `{ifMatch?: string,
-ifNoneMatch?: '*'}` and each `DELETE` `{ifMatch?: string}`, each member the header's name in
+ifNoneMatch?: '*'}` and each `DELETE` of a setting `{ifMatch?: string}`, each member the header's name in
 camelCase, sent as `If-Match` and `If-None-Match` when given. Create with `ifNoneMatch: '*'`, and
 replace or delete with `ifMatch` set to the `etag` you read (quotes included):
 
@@ -87,14 +83,14 @@ import { TargetSettingsSchema } from '@salsa/api';
 | `fetch` | `globalThis.fetch` | What sends each request. |
 
 - **Requests.** Query values are encoded with `URLSearchParams`, and those left out (`undefined`)
-  aren't sent. A body is JSON, with `Content-Type: application/json`. Every request asks for
-  `credentials: 'same-origin'`, so a page on Salsa's origin sends its sign-in cookie: the API's
-  `session` scheme, which the operations whose own `security` names it take (`me`, `target_list`,
-  `target_get`, `launch_create`, the admin's seven, and `preferences_get` and `preferences_put`;
-  `ticket_redeem` takes no credentials: its launch code is one).
-  See the document's description, "Browsers".
+  aren't sent. A body is JSON, with `Content-Type: application/json`; a body of bytes goes with
+  its own type. Every request asks for `credentials: 'same-origin'`, so a page
+  on Salsa's origin sends its sign-in cookie: the API's `session` scheme, which each operation
+  whose own `security` names it takes. See the contract's description, "Browsers".
 - **Headers.** The header parameters given are sent; those left out (`undefined`) aren't.
-- **Answers.** A 2xx is parsed as JSON (a 200 and a 201 alike); a 204 is `undefined`.
+- **Answers.** A 2xx is parsed as JSON (a 200 and a 201 alike); a 204 is `undefined`; an answer
+  of bytes is the `Response`, unread.
+- **`authorization`** sends that `Authorization` header with every call, in place of the cookie.
 - **An embedder's backend** calls as a service principal: it passes a `fetch` that adds the DPoP
   headers (`Authorization: DPoP <token>` and a fresh `DPoP` proof) to each request.
 
@@ -116,3 +112,13 @@ operations answer the envelope `{"error": {"code", "message", "retryable"}}`. Bo
 `ApiError`. An answer that is neither is `internal`, with `detail` `HTTP STATUS`. A `fetch` that
 rejects (the network is down, or the call was aborted) rejects the call with its own error,
 unchanged.
+
+## In Salsa's repository
+
+`src/api.ts` is generated from `api/openapi.json` (`just sdk-gen` writes it and the Python SDK's
+client): never edit it. `src/index.ts` is the hand-written part: `createApi`, `ApiError`,
+`guacamoleTokens`, and a re-export of everything `api.ts` has. `guacamoleTokens(url, form)` is for
+Salsa's own page at Guacamole's address: it posts Guacamole's encrypted JSON (`{data}`), or a
+token it answered (`{token}`), to `POST /api/tokens` (`url`, outside `/api/v1`), and answers its
+JSON, or null when the sign-in was refused (the operator's guide, "An application that signs its
+users in with Guacamole's encrypted JSON").

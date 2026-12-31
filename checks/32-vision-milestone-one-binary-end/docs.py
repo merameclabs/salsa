@@ -4,12 +4,13 @@ $SALSA_BIN is the release salsa (default target/release/salsa).
 
 1. docs/guides/operator.md and docs/guides/agents.md exist, with their heading lines in
    order, and each names its terms. README.md has a `## Documentation` section that links both
-   guides, docs/homelab.md and docs/reports/vision.md.
-2. Every relative link in README.md, docs/homelab.md, docs/guides/*.md and docs/reports/vision.md
+   guides and docs/homelab.md.
+2. Every relative link in README.md, docs/homelab.md, its reference pages and docs/guides/*.md
    names a file that exists, and its #anchor a heading of that file (GitHub's slugs).
-3. Every `salsa …` command in the guides' fenced code blocks names a real command, and each of
-   its --flags is one that command's --help lists.
-4. No line of README.md, docs/homelab.md or docs/guides/*.md that runs `salsa serve` passes
+3. Every `salsa …` command in the guides' fenced code blocks (the operator's guide with its
+   other pages, docs/guides/operator-*.md, and the agents' guide) names a real command, and each
+   of its --flags is one that command's --help lists.
+4. No line of README.md, docs/homelab.md, its reference pages or docs/guides/*.md that runs `salsa serve` passes
    --web-root: the binary carries its web client.
 
 Prints `ok: …` lines, or every problem as a `FAIL: …` line and exits 1.
@@ -26,10 +27,13 @@ ROOT = pathlib.Path(os.environ.get("REPO_ROOT") or ".").resolve()
 SALSA = os.environ.get("SALSA_BIN") or str(ROOT / "target" / "release" / "salsa")
 
 OPERATOR = ROOT / "docs" / "guides" / "operator.md"
+# The operator's guide's other pages, one subject each.
+OPERATOR_PAGES = sorted((ROOT / "docs" / "guides").glob("operator-*.md"))
 AGENTS = ROOT / "docs" / "guides" / "agents.md"
 README = ROOT / "README.md"
 HOMELAB = ROOT / "docs" / "homelab.md"
-REPORT = ROOT / "docs" / "reports" / "vision.md"
+# The reference pages beside it, read as it is.
+REFERENCE = [ROOT / "docs" / f"{name}.md" for name in ("desktops", "agent-reference", "recordings", "server-reference")]
 
 HEADINGS = {
     OPERATOR: [
@@ -81,7 +85,7 @@ TERMS = {
     ],
 }
 
-USING_LINKS = ["docs/guides/operator.md", "docs/guides/agents.md", "docs/homelab.md", "docs/reports/vision.md"]
+USING_LINKS = ["docs/guides/operator.md", "docs/guides/agents.md", "docs/homelab.md"]
 
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -199,7 +203,7 @@ def check_structure():
 
 
 def check_links():
-    docs = [README, HOMELAB, REPORT] + sorted((ROOT / "docs" / "guides").glob("*.md"))
+    docs = [README, HOMELAB, *REFERENCE] + sorted((ROOT / "docs" / "guides").glob("*.md"))
     count = 0
     for doc in docs:
         text = read(doc)
@@ -283,7 +287,7 @@ def salsa_words(seg):
 
 def check_commands():
     count = 0
-    for doc in (OPERATOR, AGENTS):
+    for doc in (OPERATOR, *OPERATOR_PAGES, AGENTS):
         text = read(doc)
         if text is None:
             continue
@@ -346,7 +350,7 @@ def check_commands():
 
 
 def check_web_root():
-    docs = [README, HOMELAB] + sorted((ROOT / "docs" / "guides").glob("*.md"))
+    docs = [README, HOMELAB, *REFERENCE] + sorted((ROOT / "docs" / "guides").glob("*.md"))
     for doc in docs:
         text = read(doc) or ""
         for n, line in enumerate(text.splitlines(), 1):

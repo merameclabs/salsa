@@ -1489,6 +1489,21 @@ guide-shots:
     [ "$status" = 0 ] || echo "guide-shots: the run failed (exit $status): a picture after the failure was not taken"
     exit "$status"
 
+# Each scene of tools/clips/scenes (NAME.mjs), or the ones named, is recorded on a Salsa of its own
+# (tools/clips/stage, on the release binary): target/clips/NAME.webm, the full clip, NAME.webp, the
+# animation a README shows, and review/NAME-sheet.png. SALSA_SLOT moves its port and its
+# directories, as it does the dev recipes'.
+# Record product clips of the real app (tools/clips/README.md): every scene, or the ones named.
+clips *names: release
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --release --locked -p salsa-dev
+    names=({{ names }})
+    if ((${#names[@]} == 0)); then
+      for f in tools/clips/scenes/*.mjs; do names+=("$(basename "$f" .mjs)"); done
+    fi
+    for name in "${names[@]}"; do node tools/clips/record.mjs "$name"; done
+
 # Regenerate the REST clients from api/openapi.json: the Python SDK's (sdk/python/src/salsa_sdk/api.py)
 # and @salsa/api's (web/packages/api/src/api.ts).
 # A release build of the Salsa client, stripped and made to run on any glibc

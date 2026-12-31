@@ -96,13 +96,6 @@ PLAN = """\
 **Scale** (`design/reliability-and-scale.md`, "Several nodes"):
 - **Nodes:** several.
 
-### Phase 2: enterprise and scale
-
-- **Scale and connectivity:**
-  - several nodes on one store
-    (`design/reliability-and-scale.md`, "Several nodes");
-  - edge shards.
-
 ## 12. Glossary
 
 | Term | Meaning |
@@ -163,12 +156,6 @@ class Plan(unittest.TestCase):
     def test_a_summary_that_doesnt_cite_the_design_fails(self):
         text = PLAN.replace('**Scale** (`design/reliability-and-scale.md`, "Several nodes"):', "**Scale:**")
         self.assertEqual(faults(design(), text), ['docs/PLAN.md: **Scale** doesn\'t cite "Several nodes"'])
-
-    def test_phase_2_is_read_by_its_first_line(self):
-        text = PLAN.replace("several nodes on one store\n    (`design/reliability-and-scale.md`, \"Several nodes\");", "HA control (Postgres plus a bus);").replace(
-            "edge shards.", 'edge shards ("Several nodes").'
-        )
-        self.assertEqual(faults(design(), text), ['docs/PLAN.md: the first line of Phase 2 doesn\'t cite "Several nodes"'])
 
     def test_a_glossary_without_the_new_words_fails(self):
         text = PLAN.replace("| **relay** | The cluster's own link |\n", "")

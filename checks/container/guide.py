@@ -25,9 +25,10 @@
   Docker Hub's 25,000 characters.
 - Each block that moves the image Compose runs (`docker compose pull`, or the older image given its
   name back) writes that image's profile after it (WRITE_PROFILE).
-- "Several containers as one instance" names tools/container/cluster/compose.yaml, whose nodes take
-  the profile its commands write, and its fourth node is that file's node-3 with its number
-  changed.
+- "Several containers as one instance", in the guide's page on several nodes (CLUSTER_GUIDE), names
+  tools/container/cluster/compose.yaml, whose nodes take the profile its commands write, and its
+  fourth node is that file's node-3 with its number changed. Its `docker run` commands and its
+  moves to another image are held as the container section's are.
   Its upgrade goes node by node: no `docker compose down`, and each `docker compose up` makes one
   node of that file again (`--no-deps NODE`), between a `salsa node drain` of it and its `salsa node
   undrain`.
@@ -53,6 +54,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GUIDE = ROOT / "docs/guides/operator.md"
+CLUSTER_GUIDE = ROOT / "docs/guides/operator-cluster.md"
 README = ROOT / "README.md"
 COMPOSE = ROOT / "tools/container/compose.yaml"
 QUADLET = ROOT / "tools/container/salsa.container"
@@ -117,8 +119,8 @@ def profiles(text: str) -> list[str]:
 
 def section(text: str, heading: str) -> str:
     start = text.index(f"\n## {heading}\n")
-    end = text.index("\n## ", start + 1)
-    return text[start:end]
+    end = text.find("\n## ", start + 1)
+    return text[start:] if end < 0 else text[start:end]
 
 
 def sh_blocks(text: str) -> list[str]:
@@ -276,10 +278,10 @@ def compose_settings(path: pathlib.Path) -> list[str]:
 
 
 def cluster(text: str) -> list[str]:
-    """The cluster's part of the section: the compose file it names exists, and its fourth node is
-    the file's node-3 with its number changed."""
+    """The cluster's section (TEXT, of CLUSTER_GUIDE): the compose file it names exists, and its
+    fourth node is the file's node-3 with its number changed."""
     errors = []
-    sub = text[text.index("\n### Several containers as one instance\n") :]
+    sub = text
     if f"`{CLUSTER.relative_to(ROOT)}`" not in sub:
         errors.append(f"the cluster's section doesn't name {CLUSTER.relative_to(ROOT)}")
     compose = CLUSTER.read_text()
@@ -509,7 +511,10 @@ def main() -> None:
         )
     found, served = runs(blocks, "the guide")
     errors += found
-    errors += cluster(text)
+    several = section(CLUSTER_GUIDE.read_text(), "Several containers as one instance")
+    found, _ = runs(sh_blocks(several), "the guide's cluster")
+    errors += found + profiles(several)
+    errors += cluster(several)
     errors += quadlet(text)
     if served < 5:
         errors.append(
