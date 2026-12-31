@@ -245,7 +245,7 @@ test('the escape chord leaves the session for its toolbar @app', async ({ page }
   await expect(page.getByTestId('salsa-targets-search')).toBeFocused();
 });
 
-// The Product milestone's fifth task, which the Guacamole walk did by hand (docs/reports/guacamole-walk.md, §5):
+// What a person coming from Guacamole's clipboard box expects:
 // Ctrl+Shift+V pastes the local clipboard into a terminal, with no menu in between; and a
 // selection in the terminal reaches the local clipboard.
 test('a terminal pastes the local clipboard with Ctrl+Shift+V, and a selection reaches it @app', async ({ page, context }) => {

@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 500" role="img" aria-labelledby="t d">
+  <title id="t">How Salsa fits together</title>
+  <desc id="d">People in a browser and AI agents on the left, Salsa in the middle, the computers it reaches on the right.</desc>
+  <!-- Written by hand. The colours are the app's tokens (web/app/src/ds/tokens.css), light and
+       dark; the picture draws its own background, so it reads on any page. The icons are the
+       app's (Lucide, ISC: web/app/src/ds/icons). -->
+  <style>
+    :root {
+      --bg: #f7f7f8; --surface: #ffffff; --sunken: #f0f0f2; --line: #d4d4d8;
+      --text: #18181b; --muted: #52525b; --arrow: #71717a;
+      --accent: #b23c0b; --accent-subtle: #fbe9e0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111113; --surface: #1b1b1f; --sunken: #09090b; --line: #3f3f46;
+        --text: #f4f4f5; --muted: #a1a1aa; --arrow: #8b8b94;
+        --accent: #fb923c; --accent-subtle: #3b2110;
+      }
+    }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, sans-serif; fill: var(--text); }
+    .bg { fill: var(--bg); stroke: var(--line); }
+    .box { fill: var(--surface); stroke: var(--line); }
+    .row { fill: var(--sunken); }
+    .row-accent { fill: var(--accent-subtle); }
+    .chip { fill: var(--sunken); stroke: var(--line); }
+    .label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+    .title { font-size: 16px; font-weight: 600; }
+    .big { font-size: 22px; font-weight: 600; }
+    .sub { font-size: 13.5px; fill: var(--muted); }
+    .item { font-size: 14px; }
+    .item-accent { font-size: 14px; font-weight: 600; fill: var(--accent); }
+    .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; font-size: 12.5px; }
+    .on { font-size: 13px; text-anchor: middle; }
+    .under { font-size: 13px; text-anchor: middle; fill: var(--muted); }
+    .ico { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .ico-accent { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .arrow { fill: none; stroke: var(--arrow); stroke-width: 1.5; }
+    .head { fill: var(--arrow); }
+  </style>
+  <defs>
+    <marker id="end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0 1l9 4-9 4z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="939" height="499" rx="12"/>
+
+  <text class="label" x="24" y="38">WHO USES IT</text>
+  <text class="label" x="350" y="38">THE GATEWAY</text>
+  <text class="label" x="736" y="38">THE COMPUTERS</text>
+
+  <!-- People -->
+  <rect class="box" x="24.5" y="56.5" width="200" height="150" rx="10"/>
+  <path class="ico" transform="translate(40 76)" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3.128a4 4 0 0 1 0 7.744M22 21v-2a4 4 0 0 0-3-3.87M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0"/>
+  <text class="title" x="74" y="94">People</text>
+  <text class="sub" x="40" y="130">in a browser, with</text>
+  <text class="sub" x="40" y="150">nothing to install</text>
+  <text class="sub" x="40" y="182">use, watch, take over</text>
+
+  <!-- Agents -->
+  <rect class="box" x="24.5" y="326.5" width="200" height="150" rx="10"/>
+  <path class="ico" transform="translate(40 346)" d="M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2"/>
+  <text class="title" x="74" y="364">AI agents</text>
+  <rect class="chip" x="40.5" y="386.5" width="50" height="26" rx="6"/>
+  <text class="mono" x="65.5" y="404" text-anchor="middle">MCP</text>
+  <rect class="chip" x="98.5" y="386.5" width="84" height="26" rx="6"/>
+  <text class="mono" x="140.5" y="404" text-anchor="middle">REST API</text>
+  <rect class="chip" x="40.5" y="420.5" width="54" height="26" rx="6"/>
+  <text class="mono" x="67.5" y="438" text-anchor="middle">SDKs</text>
+  <rect class="chip" x="102.5" y="420.5" width="96" height="26" rx="6"/>
+  <text class="mono" x="150.5" y="438" text-anchor="middle">salsa exec</text>
+
+  <!-- People to Salsa -->
+  <path class="arrow" d="M236 131H338" marker-start="url(#end)" marker-end="url(#end)"/>
+  <text class="on" x="287" y="102">AV1 video,</text>
+  <text class="on" x="287" y="119">terminal state</text>
+  <text class="under" x="287" y="152">WebTransport,</text>
+  <text class="under" x="287" y="169">or WSS</text>
+
+  <!-- Agents to Salsa -->
+  <path class="arrow" d="M236 401H338" marker-start="url(#end)" marker-end="url(#end)"/>
+  <text class="on" x="287" y="389">tool calls</text>
+  <text class="under" x="287" y="422">HTTPS</text>
+
+  <!-- Salsa -->
+  <rect class="box" x="350.5" y="56.5" width="260" height="420" rx="10"/>
+  <g transform="translate(370 76) scale(1.25)">
+    <circle cx="16" cy="16" r="14" fill="#c2410c"/>
+    <path d="M10 20c2 2 10 2 12-2s-8-4-6-8 8-2 8-2" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <text class="big" x="422" y="94">Salsa</text>
+  <text class="sub" x="422" y="114">one binary</text>
+
+  <rect class="row" x="366" y="140" width="228" height="48" rx="8"/>
+  <path class="ico" transform="translate(380 154) scale(0.8333)" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-16a2 2 0 0 1-2-2v-12a2 2 0 0 1 2-2zM10 4v4M2 8h20M6 4v4"/>
+  <text class="item" x="410" y="169">The web app</text>
+
+  <rect class="row" x="366" y="200" width="228" height="48" rx="8"/>
+  <path class="ico" transform="translate(380 214) scale(0.8333)" d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M9 10a3 3 0 1 0 6 0a3 3 0 1 0-6 0M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662"/>
+  <text class="item" x="410" y="229">OIDC or passkey sign-in</text>
+
+  <rect class="row" x="366" y="260" width="228" height="48" rx="8"/>
+  <path class="ico" transform="translate(380 274) scale(0.8333)" d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M16 9l-5.5 5.5L8 12"/>
+  <text class="item" x="410" y="289">Policy and confirmations</text>
+
+  <rect class="row-accent" x="366" y="320" width="228" height="48" rx="8"/>
+  <path class="ico-accent" transform="translate(380 334) scale(0.8333)" d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4"/>
+  <text class="item-accent" x="410" y="349">Credentials stay here</text>
+
+  <rect class="row" x="366" y="380" width="228" height="48" rx="8"/>
+  <path class="ico" transform="translate(380 394) scale(0.8333)" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2zM7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4"/>
+  <text class="item" x="410" y="409">Every session recorded</text>
+
+  <text class="sub" x="480" y="456" text-anchor="middle">each session in a sandbox</text>
+
+  <!-- Salsa to the computers -->
+  <path class="arrow" d="M622 101H724" marker-end="url(#end)"/>
+  <text class="on" x="673" y="90">RDP</text>
+  <path class="arrow" d="M622 211H724" marker-end="url(#end)"/>
+  <text class="on" x="673" y="200">VNC</text>
+  <path class="arrow" d="M622 321H724" marker-end="url(#end)"/>
+  <text class="on" x="673" y="310">SSH</text>
+  <path class="arrow" d="M622 431H724" marker-start="url(#end)"/>
+  <text class="on" x="673" y="420">dials out</text>
+  <text class="under" x="673" y="452">HTTPS</text>
+
+  <!-- The computers -->
+  <rect class="box" x="736.5" y="56.5" width="180" height="90" rx="10"/>
+  <path class="ico" transform="translate(752 72) scale(0.8333)" d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-16a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2zM8 21L16 21M12 17L12 21"/>
+  <text class="title" x="782" y="88">Desktops</text>
+  <text class="sub" x="752" y="122">Windows, GNOME</text>
+
+  <rect class="box" x="736.5" y="166.5" width="180" height="90" rx="10"/>
+  <path class="ico" transform="translate(752 182) scale(0.8333)" d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-16a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2zM8 21L16 21M12 17L12 21"/>
+  <text class="title" x="782" y="198">Desktops</text>
+  <text class="sub" x="752" y="232">Linux, macOS</text>
+
+  <rect class="box" x="736.5" y="276.5" width="180" height="90" rx="10"/>
+  <path class="ico" transform="translate(752 292) scale(0.8333)" d="M7 11l2-2-2-2M11 13h4M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2z"/>
+  <text class="title" x="782" y="308">Servers</text>
+  <text class="sub" x="752" y="342">shells, commands, files</text>
+
+  <rect class="box" x="736.5" y="386.5" width="180" height="90" rx="10"/>
+  <path class="ico" transform="translate(752 402) scale(0.8333)" d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2"/>
+  <text class="title" x="782" y="418">Salsa client</text>
+  <text class="sub" x="752" y="452">no inbound port open</text>
+</svg>

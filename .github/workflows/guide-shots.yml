@@ -1,7 +1,7 @@
 # The guides' pictures (docs/guides/images/*.png), taken again when what they show may have changed,
 # and proposed as a pull request when any did.
 #
-# `just guide-shots` (docs/guides/README.md, "Pictures") runs the tests that take the pictures
+# `just guide-shots` (docs/development.md, "The guides' pictures") runs the tests that take the pictures
 # against a Salsa built from this commit, and writes only the pictures that are missing or stale:
 # one that differs from the committed picture by no more than a run's noise is left byte for byte.
 # So a run on an unchanged app changes no file, and opens no pull request.

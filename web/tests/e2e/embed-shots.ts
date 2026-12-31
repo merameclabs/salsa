@@ -1,6 +1,6 @@
 // The guides' screenshots, taken by the tests. A
 // guide names a picture as `![what it shows](images/NAME.png)`, and the test that shows it calls
-// `guideShot(locator, 'NAME.png')` at that moment. docs/guides/README.md ("Pictures") is the
+// `guideShot(locator, 'NAME.png')` at that moment. docs/development.md ("The guides' pictures") is the
 // mechanism's description for a person.
 //
 // - Every run takes it, into the test's output directory, and compares it with the committed one,

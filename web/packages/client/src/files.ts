@@ -118,9 +118,9 @@ function send(url: string, auth: string, file: Blob, progress: (sent: number, to
 /**
  * A `FileSource` that moves each file with Salsa itself, with a file grant from `grants`:
  * `<salsa-terminal>`'s `files`. It asks for a grant once per session and keeps it while it lives,
- * and asks again when it is near its end, or when Salsa answers 401 (an expired grant, or one a
- * restart of Salsa ended). An upload's progress is what has gone; Salsa's refusal rejects with its
- * `code` and its `detail` as the message.
+ * and asks again when it is near its end, or when Salsa answers 401 (an expired grant). An
+ * upload's progress is what has gone; Salsa's refusal rejects with its `code` and its `detail` as
+ * the message.
  */
 export function fileGrantSource(grants: FileGrantSource): FileSource {
   if (typeof grants !== 'function') throw new TypeError('fileGrantSource takes a function that asks for a grant');
@@ -133,7 +133,7 @@ export function fileGrantSource(grants: FileGrantSource): FileSource {
         return send(at(g, request.path), `Files ${g.grant}`, request.file, request.progress, signal);
       };
       let sent = await put(false);
-      // Once more with a new grant: the one kept had ended (its time, or Salsa's restart).
+      // Once more with a new grant: the one kept had ended.
       if (sent.status === 401) sent = await put(true);
       if (sent.status < 200 || sent.status > 299) throw refusal(sent.status, sent.text);
       const answer = JSON.parse(sent.text) as { path?: unknown };

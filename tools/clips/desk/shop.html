@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The hero clip's desktop page (tools/clips/scenes/hero.mjs): a made-up shop's orders. Its
+     refund page has a title of its own, which the scene's policy holds an agent's acts in. -->
+<title>Orders · Larkspur Supply</title>
+<style>
+  * { box-sizing: border-box; }
+  html { overflow: hidden; }
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; color: #1d2733; background: #f4f6f8; }
+  header { background: #23364a; color: #fff; padding: 9px 20px; font-weight: 600; font-size: 18px; display: flex; gap: 12px; align-items: baseline; }
+  header span { font-weight: 400; font-size: 15px; opacity: .75; }
+  main { padding: 14px 20px; }
+  h1 { font-size: 21px; margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d5dbe2; border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e6eaee; white-space: nowrap; }
+  th { font-size: 14px; color: #5b6876; background: #fafbfc; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #eef4fb; }
+  td.num, th.num { text-align: right; }
+  .tag { display: inline-block; padding: 1px 10px; border-radius: 99px; font-size: 14px; font-weight: 600; }
+  .paid { background: #e3f3e6; color: #1c6b2d; }
+  .returned { background: #fdeccf; color: #8a5300; }
+  .refunded { background: #dfe9fb; color: #1d4fa3; }
+  .archived { background: #e8eaed; color: #4a5560; }
+  .card { background: #fff; border: 1px solid #d5dbe2; border-radius: 8px; padding: 14px 16px; }
+  dl { display: grid; grid-template-columns: 100px 1fr; gap: 4px 12px; margin: 0 0 12px; }
+  dt { color: #5b6876; } dd { margin: 0; }
+  button { font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 7px; border: 1px solid #b9c2cc; background: #fff; color: #1d2733; cursor: pointer; }
+  button.primary { background: #b3261e; border-color: #b3261e; color: #fff; }
+  button.link { border: 0; padding: 0; color: #1d4fa3; background: none; font-weight: 400; margin-bottom: 10px; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  label { margin-left: 28px; color: #5b6876; font-size: 15px; white-space: nowrap; }
+  input[type=text] { font: inherit; flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid #b9c2cc; border-radius: 7px; }
+  .done { margin: 0 0 10px; padding: 8px 14px; border-radius: 7px; background: #e3f3e6; color: #1c6b2d; font-weight: 600; }
+  .ask { font-size: 19px; margin: 0 0 16px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>Larkspur Supply <span>Back office</span></header>
+<main>
+  <section id="list">
+    <h1>Orders</h1>
+    <table>
+      <thead><tr><th>Order</th><th>Customer</th><th>Item</th><th class="num">Total</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+  <section id="order" hidden>
+    <button class="link" id="back">‹ All orders</button>
+    <div class="card">
+      <p class="done" id="done" hidden></p>
+      <h1 id="order-title"></h1>
+      <dl>
+        <dt>Customer</dt><dd id="order-customer"></dd>
+        <dt>Total</dt><dd id="order-total"></dd>
+        <dt>Status</dt><dd id="order-status"></dd>
+      </dl>
+      <div class="row">
+        <button id="refund">Refund…</button>
+        <button id="archive">Archive</button>
+        <label for="note">Internal note</label>
+        <input type="text" id="note" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+  </section>
+  <section id="confirm" hidden>
+    <div class="card">
+      <h1 id="confirm-title"></h1>
+      <p class="ask" id="confirm-ask"></p>
+      <div class="row">
+        <button class="primary" id="issue">Issue refund</button>
+        <button id="cancel">Cancel</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+  const orders = [
+    { id: 1044, customer: 'Priya Raman', item: 'Monitor arm', total: '$84.00', status: 'Paid', note: '' },
+    { id: 1043, customer: 'Tomas Okafor', item: 'Desk lamp', total: '$46.50', status: 'Paid', note: '' },
+    { id: 1042, customer: 'Dana Whitfield', item: 'Desk frame', total: '$129.00', status: 'Returned', note: '' },
+    { id: 1041, customer: 'Mei Tanaka', item: 'Cable tray', total: '$31.00', status: 'Paid', note: '' },
+  ];
+  const $ = (id) => document.getElementById(id);
+  const tag = (s) => `<span class="tag ${s.toLowerCase()}">${s}</span>`;
+  let open = null;
+  function show(view, title) {
+    for (const v of ['list', 'order', 'confirm']) $(v).hidden = v !== view;
+    document.title = `${title} · Larkspur Supply`;
+  }
+  function list() {
+    $('rows').innerHTML = orders.map((o) => `<tr data-id="${o.id}"><td>${o.id}</td><td>${o.customer}</td><td>${o.item}</td><td class="num">${o.total}</td><td>${tag(o.status)}</td></tr>`).join('');
+    show('list', 'Orders');
+  }
+  function order(o, done) {
+    open = o;
+    $('order-title').textContent = `Order ${o.id}`;
+    $('order-customer').textContent = o.customer;
+    $('order-total').textContent = o.total;
+    $('order-status').innerHTML = tag(o.status);
+    $('note').value = o.note;
+    $('refund').hidden = o.status !== 'Returned';
+    $('archive').hidden = o.status === 'Archived';
+    $('done').hidden = !done;
+    $('done').textContent = done ?? '';
+    show('order', `Order ${o.id}`);
+  }
+  $('rows').addEventListener('click', (e) => order(orders.find((o) => String(o.id) === e.target.closest('tr').dataset.id)));
+  $('back').addEventListener('click', list);
+  $('note').addEventListener('input', () => (open.note = $('note').value));
+  $('refund').addEventListener('click', () => {
+    $('confirm-title').textContent = `Refund order ${open.id}`;
+    $('confirm-ask').textContent = `Refund ${open.total} to ${open.customer}? This cannot be undone.`;
+    show('confirm', `Refund order ${open.id}`);
+  });
+  $('cancel').addEventListener('click', () => order(open));
+  $('issue').addEventListener('click', () => {
+    open.status = 'Refunded';
+    order(open, `Refunded ${open.total} to ${open.customer}.`);
+  });
+  $('archive').addEventListener('click', () => {
+    open.status = 'Archived';
+    order(open, `Order ${open.id} is archived.`);
+  });
+  list();
+</script>
+</body>
+</html>

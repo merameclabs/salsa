@@ -1,7 +1,8 @@
 # @salsa/sdk: Salsa from TypeScript
 
-`@salsa/sdk` lets your own TypeScript or JavaScript on Node give a task to an agent that a Salsa
-server runs, answer it, and collect its result:
+`@salsa/sdk` lets your own TypeScript or JavaScript on Node give a task to an agent that a
+[Salsa](https://github.com/merameclabs/salsa) server runs on one of its computers, answer it, and
+collect its result:
 
 ```ts
 import { Salsa } from '@salsa/sdk';
@@ -12,14 +13,29 @@ console.log(await run.result({ onQuestion: () => null }));
 ```
 
 It also lets your code be the agent: run jobs and read and write files over Salsa's REST API, call
-its MCP tools, and drive a desktop while the person who directs the agent watches it in Salsa's page, confirms what is held for
-them, and can pause it, take over and hand it back. It is the Python SDK (`sdk/python`) in
-TypeScript, without the vendors' computer-use adapters: your loop calls the model, and the SDK
-does Salsa's part.
+its MCP tools, and drive a desktop while the person who directs the agent watches it in Salsa's
+page, confirms what is held for them, and can pause it, take over and hand it back. And it is what
+a web application's backend uses to put a Salsa session in its own page (`salsa.ticket`). It is
+the [Python SDK](../../../sdk/python/README.md) in TypeScript, without the vendors' computer-use
+adapters: your loop calls the model, and the SDK does Salsa's part.
 
 ## Install
 
-Each of Salsa's releases has it, as two tarballs. In your project:
+It is two tarballs, `@salsa/sdk` and the `@salsa/api` it depends on. **They aren't on npm.** Build
+them from a clone of Salsa's repository, with `nix develop -c just packages`, which writes them into
+`target/packages/`, and install them in your project by their paths (`npm install
+PATH/salsa-api-*.tgz PATH/salsa-sdk-*.tgz`).
+
+<!-- unpublished-note -->
+> [!NOTE]
+> Salsa's container image, release and packages are not published yet, so the commands here that
+> pull `merameclabs/salsa`, download a release or install a published package don't work today.
+> What works today is a build from source, in a clone of the repository:
+> `nix develop -c just demo-local` runs Salsa on this machine with three targets, and
+> `nix develop -c just release` builds the binary.
+
+A release of Salsa carries the same two files. Once one is published, install the ones made with
+your server from its page:
 
 ```sh
 v=$(curl -s https://salsa.home.example:8443/version | jq -r .version)   # your server's: 0.2.0-dev.25
@@ -30,8 +46,7 @@ npm install "$base/salsa-api-0.23.0.tgz" "$base/salsa-sdk-$v.tgz"
 `@salsa/sdk` has its release's version, and the first line asks your server for its own, so the SDK is
 the one made with it. Once the server is updated, the same lines move you to its new one. `@salsa/api`
 has the API's version, 0.23.0 here: the release's page lists its files, and `SHA256SUMS` has their
-digests. Install both from one release. They aren't on npm. From Salsa's repository, `just packages` writes
-the same two into `target/packages/`, and `npm install` takes them by their paths.
+digests. Install both from one release.
 
 Your program needs `"type": "module"` in its `package.json` (`npm pkg set type=module`), as every
 ES module does, and Node runs its TypeScript as it is: `node task.ts`.
@@ -43,8 +58,9 @@ WebCrypto and speaks HTTPS with `node:https`. Each tarball's `dist/types/` has i
 ## The agent file
 
 `Salsa.connect()` signs in as a principal named by an agent file, the way `salsa exec` does: JSON
-with exactly `url` (`https://HOST[:PORT]`, or `http://` for a server on this machine), `principal`, `key_file` (a P-256 PKCS#8 PEM key, mode
-0600) and an optional `ca_file` (then the only certificates trusted). Relative paths are the file's.
+with exactly `url` (`https://HOST[:PORT]`, or `http://` for a server on this machine), `principal`,
+`key_file` (a P-256 PKCS#8 PEM key that only its owner can read, mode 0600) and an optional
+`ca_file` (then the only certificates trusted). Relative paths are the file's.
 It is found in this order:
 
 1. the `agentFile` option;
@@ -122,7 +138,7 @@ salsa.close();
   `discover()` asks `server/discover`, and `callRaw()` gives the result as Salsa sent it.
 - **`salsa.openDesktop(target, options)`** opens a desktop session (below).
 - **`salsa.ticket(request, { user, targets })`** is the ticket a page of yours asks for, to show a
-  session ([the embedder's guide](../../../docs/guides/embedding.md#the-smallest-page)); `watch` and
+  session ([the embedder's guide](../../../docs/guides/embedding.md#quick-start)); `watch` and
   `takeOver` name the runs' sessions it may show, or take over too.
 - **`salsa.httpSeconds`** is the time spent inside HTTP requests to the server.
 - **`salsa.close()`** ends the connections it keeps open (`using salsa = await Salsa.connect()`
@@ -203,13 +219,13 @@ node web/packages/sdk/examples/desktop.ts
 It prints what each step did: the job's `salsa-sdk-ts`, then the act on dev-vnc, which clicks into
 its terminal (at 300,200 of the screenshot: `--click X,Y` moves it), types `echo salsa-sdk-ts` and
 presses Return, so that the terminal shows `salsa-sdk-ts`. Watch it from the app's **Inbox**,
-whose **Your agents' sessions** lists the dev agent's. A check runs it on every change to the SDK (`checks/sdk/gate.sh`).
+whose **Your agents' sessions** lists the dev agent's.
 
 ## Developing it
 
 Its sources are `src/`: `auth.ts` (the agent file, the key, the JWTs), `transport.ts` (tokens,
 proofs, the 401 renewal), `https.ts` (HTTPS with the agent file's `ca_file`), `mcp.ts`,
-`desktop.ts`, `run.ts`, `ticket.ts` and `index.ts`. The tests are `src/*.test.ts`, on a stand-in server
+`desktop.ts`, `run.ts`, `ticket.ts`, `webhook.ts`, `errors.ts` and `index.ts`. The tests are `src/*.test.ts`, on a stand-in server
 (`fake-salsa.ts`), in the web unit tests (`npm --prefix web test`). `npm --prefix web -w
 @salsa/sdk run build` writes `dist/`, and `checks/sdk/gate.sh` holds the tests, the tarball and the
 example to what this file says.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The Salsa client as a service on Linux, black-box (docs/guides/operator.md, "A computer with no
-# inbound port"), by a stand-in for systemctl (checks/app/fake_systemctl.py) that runs the unit it
+# The Salsa client as a service on Linux, black-box (docs/guides/operator-clients.md, "On
+# Linux"), by a stand-in for systemctl (checks/app/fake_systemctl.py) that runs the unit it
 # writes: this machine's systemd is never asked for anything. In a HOME with a space, a % and a $.
 # - With no systemd that answers, --service stops before it uses the code.
 # - `enrol --service` ends, and the client runs, linked, from a copy that outlives the download; it

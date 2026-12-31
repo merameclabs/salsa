@@ -1,7 +1,8 @@
 # salsa-sdk: Salsa from Python
 
-`salsa-sdk` (module `salsa_sdk`) lets your own Python code give a task to an agent that a Salsa
-server runs, answer it, and collect its result:
+`salsa-sdk` (module `salsa_sdk`) lets your own Python code give a task to an agent that a
+[Salsa](https://github.com/merameclabs/salsa) server runs on one of its computers, answer it, and
+collect its result:
 
 ```python
 from salsa_sdk import Salsa
@@ -12,14 +13,28 @@ with Salsa() as salsa:
 ```
 
 It also lets your code be the agent: run jobs and read and write files over Salsa's REST API, call
-its MCP tools, and drive a desktop with a vendor's computer-use model (Anthropic's, OpenAI's or Google's) while the person who directs the
-agent watches it in Salsa's page, confirms what the model flags, and can pause it, take over and
-hand it back.
+its MCP tools, and drive a desktop with a vendor's computer-use model (Anthropic's, OpenAI's or
+Google's) while the person who directs the agent watches it in Salsa's page, confirms what the
+model flags, and can pause it, take over and hand it back. And it is what a web application's
+backend uses to put a Salsa session in its own page (`salsa.ticket`).
 
 ## Install
 
-Each of Salsa's releases has it, as a wheel. Install it in a virtual environment (`python3 -m venv
-.venv`, then `. .venv/bin/activate`), with the extra for the vendor you use, if any:
+**It isn't on PyPI.** Install it in a virtual environment (`python3 -m venv .venv`, then
+`. .venv/bin/activate`) from a clone of Salsa's repository: `pip install ./sdk/python`, or with
+the extra for the vendor you use, `pip install "./sdk/python[anthropic]"` (`[openai]`,
+`[gemini]`).
+
+<!-- unpublished-note -->
+> [!NOTE]
+> Salsa's container image, release and packages are not published yet, so the commands here that
+> pull `merameclabs/salsa`, download a release or install a published package don't work today.
+> What works today is a build from source, in a clone of the repository:
+> `nix develop -c just demo-local` runs Salsa on this machine with three targets, and
+> `nix develop -c just release` builds the binary.
+
+A release of Salsa carries it as a wheel. Once one is published, install the one made with your
+server from its page:
 
 ```sh
 v=$(curl -s https://salsa.home.example:8443/version | jq -r .version)   # your server's: 0.2.0-dev.25
@@ -33,8 +48,8 @@ pip install "salsa-sdk[gemini] @ $wheel"       # + GeminiComputer
 The wheel has its release's version, `salsa_sdk.__version__` (0.2.0.dev25 for the release 0.2.0-dev.25),
 and the first line asks your server for its own, so the SDK is the one made with it. Once the server is
 updated, the same lines move you to its new one. The release's page lists the files, and `SHA256SUMS`
-has their digests. For a server built from the repository, install from there. It isn't on PyPI. From Salsa's repository, `pip install ./sdk/python` (or `"./sdk/python[anthropic]"`)
-installs the same.
+has their digests. An install from the repository is the same code, with the tree's own version
+(0.1.0) in place of a release's.
 
 It needs Python 3.10 or later, `httpx` and `cryptography`. The adapters were tested with
 `anthropic` 1.8, `openai-agents` 0.20 (with `openai` 2.53) and `google-genai` 2.28. The extras
@@ -44,8 +59,9 @@ take ranges from those versions (`openai` from 2.45) to below the next major ver
 ## The agent file
 
 `Salsa()` signs in as a principal named by an agent file, the way `salsa exec` does: JSON with
-exactly `url` (`https://HOST[:PORT]`, or `http://` for a server on this machine), `principal`, `key_file` (a P-256 PKCS#8 PEM key, mode 0600)
-and an optional `ca_file` (the only certificates trusted when given). Relative paths are the
+exactly `url` (`https://HOST[:PORT]`, or `http://` for a server on this machine), `principal`,
+`key_file` (a P-256 PKCS#8 PEM key that only its owner can read, mode 0600) and an optional
+`ca_file` (the only certificates trusted when given). Relative paths are the
 file's. It is found in this order:
 
 1. the `agent_file` argument;
@@ -114,7 +130,8 @@ with Salsa() as salsa:
   (`session_open`, `shell_run`, `fs_read`, `target_register`, …) taking path parameters and a
   `body` typed by the document's schemas, and returning the response's JSON.
   **`api.last_resumed`** is true when the last answer carried `Salsa-Resumed: true`: the session
-  had idled out and was reconnected, and this is the first success since (MCP shares the flag).
+  had idled out and was reconnected, and this is the first success since (an MCP result says it
+  as `resumed`).
 - **A person and the lease, over REST.** When a person pauses the session or takes it over, its
   calls raise `SalsaError` with `code` `paused` or `control_revoked` (`retryable`).
   `api.wait_event(handle, {})` waits for the hand-back, up to 25 s a call: loop until its
@@ -154,8 +171,9 @@ salsa.api.annotate(
 - **`salsa.mcp`** calls Salsa's MCP tools: `salsa.mcp.call("shell_run", {...})` returns a
   `ToolResult` (`structured`, `text`, `png`, `resumed`); `salsa.mcp.list_tools()` lists them.
 - **`salsa.open_desktop(target, …)`** opens a desktop session (below).
-- **`salsa.ticket(request, user=…, targets=…, watch=…, take_over=…)`** is the ticket a page of yours asks for, to show a
-  session ([the embedder's guide](../../docs/guides/embedding.md#the-smallest-page)).
+- **`salsa.ticket(request, user=…, targets=…, watch=…, take_over=…)`** is the ticket a page of
+  yours asks for, to show a session
+  ([the embedder's guide](../../docs/guides/embedding.md#quick-start)).
 - **`salsa.http_seconds`** is the time spent inside HTTP requests to the server.
 
 Every failure is a `SalsaError` with `code` (the server's, such as `policy_denied`; `protocol`
@@ -281,8 +299,8 @@ desk.close()
 
 An Agents SDK `Computer` (`SalsaComputer`, through `computer_tool`), whose safety checks wait for
 the person's confirmation; and Salsa's shell and file tools through `SalsaMCPServer`, an MCP
-server of the adapter's own with a 60 s timeout (the Agents SDK's own MCP clients can't reach
-Salsa's stateless MCP).
+server of the adapter's own with a 60 s timeout, over the SDK's own sign-in (the Agents SDK's
+`MCPServerStdio` reaches Salsa too, through `salsa mcp`).
 
 ```python
 import asyncio
@@ -336,9 +354,13 @@ while True:
 desk.close()
 ```
 
-## Transcripts and the contract tests
+## Developing
 
-`tests/transcripts/{anthropic,openai,gemini}/` hold vendor transcripts, which the tests replay
+- `just sdk-gen` regenerates `src/salsa_sdk/api.py` from `api/openapi.json` (`gen.py`; with
+  `--check` it only compares).
+- `just sdk-test` runs that check, `ruff`, `mypy` (strict) and `pytest`.
+
+**The adapters' contract tests.** `tests/transcripts/{anthropic,openai,gemini}/` hold vendor transcripts, which the tests replay
 through each vendor's own SDK against a scripted Salsa: the SDK must parse every response and
 send every result the adapter makes. Until real ones are recorded, they are built from the
 vendors' published examples: their `source` starts `docs:`, with the page's URL, or for OpenAI
@@ -355,9 +377,3 @@ python3 sdk/python/examples/claude_desktop.py --target dev-vnc \
 ```
 
 The recorder keeps no API key, and replaces every screenshot in a request with its size and hash.
-
-## Developing
-
-- `just sdk-gen` regenerates `src/salsa_sdk/api.py` from `api/openapi.json` (`gen.py`; with
-  `--check` it only compares).
-- `just sdk-test` runs that check, `ruff`, `mypy --strict` and `pytest`.

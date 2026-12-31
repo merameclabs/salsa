@@ -79,11 +79,8 @@ Guacamole leads, the page says so, in a list of its own.
   in nanoseconds), summed over every thread of every process of the tree, read at the work's
   start and at its end. One reading and one sum serve both products' servers and the browser.
   A thread that starts meanwhile counts whole; threads that end meanwhile are counted from the
-  tree's ticks. `/proc/PID/stat`'s ticks alone, which this replaced, are a hundredth of a second
-  each: over six seconds an idle server's few thousandths of a core came out in steps of 0.17 %,
-  and to either product's side by chance. Where a thread's `schedstat` can't be read the ticks
-  are used, and the run's notes say so. An idle session is measured three times, ten seconds
-  each.
+  tree's ticks. Where a thread's `schedstat` can't be read the tree's ticks (a hundredth of a
+  second each) are used, and the run's notes say so.
 
 ## What the numbers can't say
 
@@ -102,11 +99,6 @@ Guacamole leads, the page says so, in a list of its own.
   Salsa's page is the larger, since its session is a box inside its app. Typing is measured with
   no screencast, since nothing reads its pictures. The video's browser CPU includes it, for both.
 - **A session that failed under its work has no number for it,** and is listed.
-- **The times to sharp of a run made before the measure was repaired count from 3.1 s after
-  the video's removal,** against a single picture of the target's screen, and end at the
-  third sharp picture: [bench/README.md](../../bench/README.md), "The measures", says what was
-  wrong and what the same build read afterwards. Such a run's 320 to 340 ms is a page that was
-  sharp at some time in the first 3.4 s; the run's commit says which it is.
 - **A frame's age is less the target's own delay** in showing it, which is measured before each
   watch (by dumping the target's screen) to within a frame's time or so.
 - **Salsa's terminal and desktops draw with WebGL,** which this headless browser does in

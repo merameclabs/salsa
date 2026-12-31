@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate 42: docs/homelab.md agrees with the record, where a program can tell. Run with `python3 -I`
+"""Gate 42: docs/desktops.md agrees with the record, where a program can tell. Run with `python3 -I`
 from the repository root.
 
 Against docs/reports/m2-interop.json:
@@ -24,7 +24,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(os.environ.get("REPO_ROOT") or ".").resolve()
-DOC = pathlib.Path(os.environ.get("DOCS_AGREE_DOC") or ROOT / "docs" / "homelab.md")
+DOC = pathlib.Path(os.environ.get("DOCS_AGREE_DOC") or ROOT / "docs" / "desktops.md")
 RECORD = ROOT / "docs" / "reports" / "m2-interop.json"
 JUSTFILE = ROOT / "justfile"
 

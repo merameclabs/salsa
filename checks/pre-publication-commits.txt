@@ -9,9 +9,6 @@
 #
 # Nothing is added here: a record made since names a commit of this history. A line goes when its
 # record is measured again.
-16e5abea  # docs/reports/s4-terminal.md, Measured at
-c4640764aac940db8e1d40be7d3bf5f5e562afcb  # docs/reports/vision.md, Measured at
-aa8cbaeb8ecb9a34f0f5b9696fc8aab00a6f8545  # docs/reports/m2.md, Measured at
 3ed5434d73ca40e41bf18775833b3b03a80b4cd4  # docs/reports/m2-interop.json, measured_at of server2016, server2016-gpo, server2022; testdata/rdp/gfx/hosts/manifest.json, recorded_at of server2016-gpo-video.sgfx, server2016-text.sgfx, server2022-text.sgfx
 02d712379407ab9e9f284eb6fbd4e3c630ce7956  # docs/reports/m2-interop.json, measured_at of server2019, server2019-gpo, server2022-gpo, server2025-gpo, server2022-gpu, gnome, xrdp; testdata/rdp/gfx/hosts/manifest.json, recorded_at of server2019-text.sgfx, server2022-gpo-video.sgfx
 30faca3483b1d1ed7844bc8c76aff2d6d1d2e3d0  # docs/reports/m2-interop.json, measured_at of server2025; testdata/rdp/gfx/hosts/manifest.json, recorded_at of server2025-text.sgfx
@@ -20,6 +17,4 @@ ece86ee6078602c7f539ae55b02c8fe8a43ab2a0  # docs/reports/m2-density.json, measur
 01820fbbbc404fedfc8cecffd8aa1b27d26a193e  # testdata/rdp/gfx/hosts/manifest.json, recorded_at of server2025-gpo-video.sgfx
 288402e4b9bfe1a52bbf7845f11e331694b6af8e  # docs/reports/s9.json, sha
 17bb75fc5abfdf1c7c8be551bd98692e8bfd6d4e  # docs/reports/s8.json, measured_at
-f325bc77f17935c95651b0385d28f4eca02b190a  # docs/reports/m1.json, measured_at, and m1.md, Measured at
-e0c1a410b3384505adbe2f546f725ffa01492f9a  # docs/reports/m1.md, L10's Run
 699afb6dd6bf1b4ba3e1232291c5a0e6afc312a2  # docs/reports/t9-density.json, measured_at

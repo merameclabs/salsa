@@ -320,9 +320,6 @@ areas = ["records"]
 
 # The lines that hold a record's commit to the history ask tools/checks/recorded_commit.py, which
 # reads checks/pre-publication-commits.txt: a change to either runs them before it merges.
-[lines."04.s4.report"]
-areas = ["records"]
-
 [lines."42.s1.fixtures"]
 areas = ["records"]
 
@@ -840,7 +837,6 @@ build = false
 "31.e2e.required" = { needs = ["00.web.install"] }
 "31.swp.vectors" = { build = false }
 "32.e2e.required" = { needs = ["00.web.install"] }
-"32.vision.report" = { build = false, areas = ["records"] }
 "33.e2e.required" = { needs = ["00.web.install"] }
 "33.swp.vector-cases" = { build = false }
 "33.swp.vectors" = { build = false }
@@ -876,7 +872,6 @@ build = false
 "42.e2e.required" = { needs = ["00.web.install"] }
 "42.m2.docs-agree" = { build = false }
 "42.m2.records" = { build = false, areas = ["records"] }
-"42.m2.report" = { build = false, areas = ["records"] }
 "45.e2e.required" = { needs = ["00.web.install"] }
 "45.swp.vectors" = { build = false }
 "45.vectors.cases" = { build = false }
@@ -898,7 +893,6 @@ build = false
 "51.e2e.required" = { needs = ["00.web.install"] }
 "51.fuzz.corpus" = { build = false }
 "51.fuzz.isolated" = { build = false }
-"51.m1.report" = { build = false, areas = ["records"] }
 "52.api.reports" = { needs = ["00.web.build"] }
 "52.e2e.required" = { needs = ["00.web.install"] }
 "52.packages.imports" = { build = false }
@@ -930,10 +924,8 @@ build = false
 "docs.design.nodes" = { build = false }
 "docs.guides.audit" = { build = false }
 "docs.guides.linked" = { build = false }
-"docs.measures" = { build = false }
 "docs.parity.table" = { build = false }
 "docs.parity.unit" = { build = false }
-"docs.product.report" = { build = false }
 "docs.ui-words" = { build = false }
 "embed.elements.surface" = { build = false }
 "embed.guide.shots" = { build = false }

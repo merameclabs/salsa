@@ -200,17 +200,22 @@ pub struct TargetArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum TargetCommand {
-    /// Add an SSH target to the inventory, or replace one with --replace. Sessions log in with
-    /// certificates from Salsa's user CA (salsa ca show) for the principal NAME/USER, which the
-    /// host lists in its AuthorizedPrincipalsFile. The host key is trusted by its pin
-    /// (--host-key) or by a host CA (--host-ca).
+    /// Add a target to the inventory, or replace one with --replace: an SSH host, or with --kind
+    /// a VNC or RDP desktop.
+    ///
+    /// An SSH target's sessions log in with certificates from Salsa's user CA (salsa ca show) for
+    /// the principal NAME/USER, which the host lists in its AuthorizedPrincipalsFile. Its host
+    /// key is trusted by its pin (--host-key) or by a host CA (--host-ca).
     Add(Box<AddArgs>),
-    /// Remove a target from the inventory. Running sessions on it end within seconds. A client
-    /// target's (--client) computer's Salsa client is told it was removed, deletes its enrolment
-    /// and stops, within seconds: the sessions of the ssh targets reached through it (--client-of)
-    /// end too. Its vault secrets are unbound from it, so that a new target of its name gets none:
-    /// one bound to it alone is removed, and one bound to other targets too stays theirs.
+    /// Remove a target from the inventory.
+    ///
+    /// Running sessions on it end within seconds. A client target's (--client) computer's Salsa
+    /// client is told it was removed, deletes its enrolment and stops, within seconds: the sessions
+    /// of the ssh targets reached through it (--client-of) end too. Its vault secrets are unbound
+    /// from it, so that a new target of its name gets none: one bound to it alone is removed, and
+    /// one bound to other targets too stays theirs.
     Remove {
+        /// The target's name.
         name: String,
         #[command(flatten)]
         state: StateArgs,
@@ -218,9 +223,12 @@ enum TargetCommand {
         remote: RemoteArgs,
     },
     /// Make a one-time code that enrols a computer's Salsa client as a client target (one added
-    /// with --client): `salsa-client enrol URL CODE` on that computer. The code lasts an hour; a
-    /// new one replaces it, and enrolling again shuts out the computer enrolled before.
+    /// with --client): `salsa-client enrol URL CODE` on that computer.
+    ///
+    /// The code lasts an hour; a new one replaces it, and enrolling again shuts out the computer
+    /// enrolled before.
     Code {
+        /// The client target's name.
         name: String,
         #[command(flatten)]
         state: StateArgs,
@@ -250,6 +258,7 @@ enum TargetCommand {
     /// Admit a computer that waits (salsa target waiting): it and its shell go in its key's
     /// folder, under the folder's grants.
     Admit {
+        /// The waiting computer's name, as salsa target waiting lists it.
         name: String,
         #[command(flatten)]
         state: StateArgs,
@@ -257,6 +266,7 @@ enum TargetCommand {
     /// Refuse a computer that waits: its targets are removed, and its Salsa client is told so,
     /// deletes its enrolment and stops.
     Refuse {
+        /// The waiting computer's name, as salsa target waiting lists it.
         name: String,
         #[command(flatten)]
         state: StateArgs,
@@ -285,9 +295,11 @@ enum UpdatesCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Choose: off (the default), on, or a share of each system's fleet at a time, as 10%, which
-    /// a larger share moves on. A new build goes first to two computers, and to the rest once one
-    /// of them linked on it. Choosing again lifts a halted build (one a client couldn't take).
+    /// Choose: off (the default), on, or a share of each system's fleet at a time, as 10%, which a
+    /// larger share moves on.
+    ///
+    /// A new build goes first to two computers, and to the rest once one of them linked on it.
+    /// Choosing again lifts a halted build (one a client couldn't take).
     Set {
         /// off, on, or a share: 10%.
         mode: String,
@@ -307,10 +319,11 @@ enum UpdatesCommand {
 
 #[derive(clap::Subcommand, Debug)]
 enum KeyCommand {
-    /// Make an enrolment key for the folder FOLDER (made if it isn't there), shown once. Each
-    /// computer that enrols with it becomes a client target named from its host name (its first
-    /// part, lowercased; a second computer of the same name gets NAME-2, then NAME-3…), and with
-    /// a shell, an ssh target NAME-shell through it, in FOLDER under its grants.
+    /// Make an enrolment key for the folder FOLDER (made if it isn't there), shown once.
+    ///
+    /// Each computer that enrols with it becomes a client target named from its host name (its
+    /// first part, lowercased; a second computer of the same name gets NAME-2, then NAME-3…), and
+    /// with a shell, an ssh target NAME-shell through it, in FOLDER under its grants.
     Add(Box<KeyAddArgs>),
     /// List the enrolment keys, the newest first: each one's folder, who made it, and how many
     /// computers it has enrolled.
@@ -324,6 +337,7 @@ enum KeyCommand {
     /// Revoke the enrolment key ID: no computer enrols with it from then on. The computers it
     /// enrolled stay enrolled.
     Revoke {
+        /// The key's id, as salsa target key list shows it.
         id: String,
         #[command(flatten)]
         state: StateArgs,
@@ -647,14 +661,15 @@ struct AddArgs {
     name: String,
     /// What the target serves: SSH, a VNC desktop (which takes --host and --port or --url, and
     /// --user, --password-ref, --cert-sha256 or --cert-ca, --role and --tag), or an RDP desktop (which takes --host, --port,
-    /// --user, --password-ref, --cert-sha256, --role and --tag; the docs give 3389 as its usual
-    /// port). An ssh or vnc target may be reached over WebSocket (--url, --header, --cert-sha256).
+    /// --user, --password-ref, --cert-sha256, --role and --tag; its usual port is 3389). An ssh or vnc target may be reached over WebSocket (--url, --header, --cert-sha256).
     #[arg(long, value_enum, default_value_t = KindArg::Ssh)]
     kind: KindArg,
     /// The SSH, VNC or RDP server's host name or address. Required, with --port, unless --url is
     /// given.
     #[arg(long, value_name = "HOST")]
     host: Option<String>,
+    /// The server's port, 1 to 65535: usually 22 for SSH, 5900 for VNC and 3389 for RDP. Required
+    /// with --host.
     #[arg(long, value_name = "PORT", allow_negative_numbers = true)]
     port: Option<i64>,
     /// An ssh or vnc target reached over WebSocket, in place of --host and --port:
@@ -845,16 +860,21 @@ pub struct UserArgs {
 enum UserCommand {
     /// Grant roles to whoever signs in with this verified email.
     Grant {
+        /// The person's email.
         email: String,
+        /// The roles to grant, one or more.
         #[arg(required = true, value_name = "ROLE")]
         roles: Vec<String>,
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Revoke roles from an email. Running sessions on a target the email's roles no longer let it
-    /// use end within seconds.
+    /// Revoke roles from an email.
+    ///
+    /// Running sessions on a target the email's roles no longer let it use end within seconds.
     Revoke {
+        /// The person's email.
         email: String,
+        /// The roles to revoke, one or more.
         #[arg(required = true, value_name = "ROLE")]
         roles: Vec<String>,
         #[command(flatten)]
@@ -862,8 +882,10 @@ enum UserCommand {
     },
     /// Make a link that adds a passkey to a local account and signs its person in, once, within a
     /// day: for passkeys that no longer work, since the server's name changed (passkeys are bound
-    /// to it) or the device is lost. The account keeps its roles and all it has. Whoever opens the
-    /// link is signed in as them: give it to nobody else.
+    /// to it) or the device is lost.
+    ///
+    /// The account keeps its roles and all it has. Whoever opens the link is signed in as them:
+    /// give it to nobody else.
     Link {
         /// Whose [default: the first admin, made at first run].
         email: Option<String>,
@@ -914,22 +936,28 @@ enum PrincipalCommand {
     },
     /// Remove a service principal: its tokens are refused from their next request.
     Remove {
+        /// The service principal's name.
         name: String,
         #[command(flatten)]
         state: StateArgs,
     },
     /// Give a service principal roles, beside those it has.
     Grant {
+        /// The service principal's name.
         name: String,
+        /// The roles to give it, one or more.
         #[arg(required = true, value_name = "ROLE")]
         roles: Vec<String>,
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Take roles from a service principal. Its sessions on a target its other roles don't let it
-    /// use end within seconds.
+    /// Take roles from a service principal.
+    ///
+    /// Its sessions on a target its other roles don't let it use end within seconds.
     Revoke {
+        /// The service principal's name.
         name: String,
+        /// The roles to take from it, one or more.
         #[arg(required = true, value_name = "ROLE")]
         roles: Vec<String>,
         #[command(flatten)]
@@ -937,8 +965,11 @@ enum PrincipalCommand {
     },
     /// What a service principal still needs to work on a target, and to give Salsa's agents tasks
     /// there: the principal, the target, a role they share, and an LLM provider, each ok or
-    /// missing, with what to do. Exits 1 when one is missing. It changes nothing.
+    /// missing, with what to do.
+    ///
+    /// Exits 1 when one is missing. It changes nothing.
     Check {
+        /// The service principal's name.
         name: String,
         /// The target it is to work on.
         #[arg(long, value_name = "TARGET")]
@@ -967,9 +998,10 @@ pub struct ClientArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum ClientCommand {
-    /// Pre-register a hosted MCP client: a public client (no secret) whose client_id is NAME,
-    /// for an app that can't register through a Client ID Metadata Document. Users still consent
-    /// to it in their browser.
+    /// Pre-register a hosted MCP client: a public client (no secret) whose client_id is NAME, for
+    /// an app that can't register through a Client ID Metadata Document.
+    ///
+    /// Users still consent to it in their browser.
     Add {
         /// Its client_id, which the app sends: ^[a-z0-9][a-z0-9-]{0,62}$.
         name: String,
@@ -984,9 +1016,11 @@ enum ClientCommand {
         state: StateArgs,
     },
     /// Remove a client, registered or CIMD, by its client_id (a name or a URL), and revoke every
-    /// grant users gave it: its tokens are refused from their next request. A CIMD client can
-    /// come back with a new consent.
+    /// grant users gave it: its tokens are refused from their next request.
+    ///
+    /// A CIMD client can come back with a new consent.
     Remove {
+        /// The client's client_id: a name or a URL, as salsa client list shows it.
         client_id: String,
         #[command(flatten)]
         state: StateArgs,
@@ -1028,10 +1062,12 @@ pub struct SecretArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum SecretCommand {
-    /// Put a secret in the vault, bound to the targets it may be sent to. The value is read from
-    /// stdin, and only from there: typed with echo off at a terminal, else stdin to its end,
-    /// without one final newline. It is 8–1024 bytes of UTF-8, with no NUL, CR or LF; 1–1024 when
-    /// each target is a vnc or rdp target already, whose password (a Mac account's) may be short.
+    /// Put a secret in the vault, bound to the targets it may be sent to.
+    ///
+    /// The value is read from stdin, and only from there: typed with echo off at a terminal, else
+    /// stdin to its end, without one final newline. It is 8–1024 bytes of UTF-8, with no NUL, CR or
+    /// LF; 1–1024 when each target is a vnc or rdp target already, whose password (a Mac account's)
+    /// may be short.
     Set {
         /// The secret's name, which a target's password_ref or a job's sudo_secret_ref gives:
         /// ^[a-z0-9][a-z0-9._-]{0,62}$.
@@ -1070,6 +1106,7 @@ enum SecretCommand {
     },
     /// Remove a secret from the vault. Sessions that hold it keep it until they end.
     Remove {
+        /// The secret's name.
         name: String,
         #[command(flatten)]
         state: StateArgs,
@@ -1089,6 +1126,7 @@ enum TemplateCommand {
     /// List a target's field templates: their names and when they were registered (the field
     /// and the screen are sealed with the instance's key: the app and the admin API show them).
     List {
+        /// The target's name.
         target: String,
         /// Print JSON: {"templates":[{"name","created_at"}]}, sorted by name.
         #[arg(long)]
@@ -1099,7 +1137,9 @@ enum TemplateCommand {
     /// Remove a target's field template: the agent's type_secret into its field asks a person
     /// again, or is refused, as the policy says.
     Remove {
+        /// The target's name.
         target: String,
+        /// The template's name, as salsa template list shows it.
         name: String,
         #[command(flatten)]
         state: StateArgs,
@@ -1138,6 +1178,7 @@ enum PolicyCommand {
     /// @require_observer only on permits, no template, no two policies with one @id, at most
     /// 65536 bytes.
     Check {
+        /// The policy file, or - for stdin.
         #[arg(value_name = "FILE")]
         file: PathBuf,
         /// Accepted as every admin CLI's; checking stores nothing.
@@ -1147,6 +1188,7 @@ enum PolicyCommand {
     /// Check a policy file, or - for stdin, and store it as the next version: the policy in force
     /// from the next decision, without a restart.
     Set {
+        /// The policy file, or - for stdin.
         #[arg(value_name = "FILE")]
         file: PathBuf,
         #[command(flatten)]

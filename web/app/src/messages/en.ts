@@ -2212,7 +2212,7 @@ export const en = {
   'agents.files.done': 'Done',
   'agents.added': 'Added {name}.',
   'policy.title': 'Policy',
-  'policy.principals': 'A service principal acts for no one, so a hold refuses its call.',
+  'policy.principals': 'A service principal acts for no one, so an action the policy holds of its waits for an approver.',
   'policy.text': 'The rules for each agent call that acts on a target: allow it, deny it, or hold it for the person the agent acts for to confirm.',
   'policy.built-in': 'The built-in policy is in force (version 0).',
   'policy.version': 'Version {version} is in force, set {when} by {by}.',

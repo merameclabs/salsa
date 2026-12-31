@@ -1132,7 +1132,7 @@ def markdown(r: dict) -> str:
                 "open (a run held at its model's second answer, its terminal open). A 0 is under the window's noise "
                 "(the idle cluster's own reads come in whole scans of thousands of rows). Memory is RSS for the "
                 "sandboxed processes (the adapter, `salsa frame`, `salsa encode`, the runner), which counts what "
-                "they share: `docs/reports/m2.md`'s density bench reads a terminal's PSS as 4.1 MB.", ""]
+                "they share: the density bench in `docs/reports/m2-density.json` reads a terminal's PSS as 4.0 MB.", ""]
         rl = s["relay"]
         out += ["### The relay", "", table([[k, rl[k]["direct_ms"]["p50"], rl[k]["relayed_ms"]["p50"], rl[k]["added_p50_ms"]]
                                             for k in ("terminal", "desktop", "observe")],

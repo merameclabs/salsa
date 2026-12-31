@@ -612,7 +612,7 @@ enum Bench {
         #[arg(long)]
         json: bool,
     },
-    /// The Phase 1 chaos suite: kill -9 of an adapter, the edge, the keys process, the dialer and
+    /// The chaos suite: kill -9 of an adapter, the edge, the keys process, the dialer and
     /// salsa serve in turn, under N people's terminal sessions and launches begun all along,
     /// salsa serve started again after each death that stops it, as a service manager would; each
     /// SLO's figure, its target and whether it was met (docs/reports/slo.md).

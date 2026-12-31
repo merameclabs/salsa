@@ -48,3 +48,10 @@ body {
   border: 2px solid #8a5a2b;
   border-radius: 0.5rem;
 }
+
+/* A task's box is as wide as its column, never wider. */
+.site-form label,
+.site-form textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+}

@@ -56,11 +56,13 @@ enum NodeCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Make a join token on this node: good once, for an hour. On the new machine, `salsa serve
-    /// --join TOKEN --config FILE --state-dir NEW_DIR`, with this node's config file (the store's
-    /// place is in it), makes it a node with the instance's keys: the SSH user CA, the recording
-    /// key, the self-signed certificate, and the vault, which the nodes keep the same from then on.
-    /// The token is shown once, and is as good as those keys for its hour: pass it as a secret.
+    /// Make a join token on this node: good once, for an hour.
+    ///
+    /// On the new machine, `salsa serve --join TOKEN --config FILE --state-dir NEW_DIR`, with this
+    /// node's config file (the store's place is in it), makes it a node with the instance's keys:
+    /// the SSH user CA, the recording key, the self-signed certificate, and the vault, which the
+    /// nodes keep the same from then on. The token is shown once, and is as good as those keys for
+    /// its hour: pass it as a secret.
     Token {
         /// Print JSON: {"token","expires_at"}.
         #[arg(long)]
@@ -68,16 +70,17 @@ enum NodeCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Write the instance's file. A node whose state directory is new starts from it (salsa
-    /// serve --instance-file FILE, with the instance's config file) and becomes a node of the
-    /// instance with nothing typed: a container, or a machine an autoscaler starts. With --new, a
-    /// new instance's file, made with no node running and no store: the first node started from
-    /// it on an empty store makes the instance's keys, and several started at once make one
-    /// instance. Without --new, the instance of the node whose state directory this is: its keys
-    /// go in the store sealed under the new file, which replaces the one made before (a new
-    /// node given the old one is refused, saying so). The file is as good as the instance's keys:
-    /// keep it as you keep a node's keys/, and give it to nodes as a secret (a Docker secret, a
-    /// file only salsa serve's user reads), never in an argument or the environment.
+    /// Write the instance's file. A node whose state directory is new starts from it (salsa serve
+    /// --instance-file FILE, with the instance's config file) and becomes a node of the instance
+    /// with nothing typed: a container, or a machine an autoscaler starts.
+    ///
+    /// With --new, a new instance's file, made with no node running and no store: the first node
+    /// started from it on an empty store makes the instance's keys, and several started at once
+    /// make one instance. Without --new, the instance of the node whose state directory this is:
+    /// its keys go in the store sealed under the new file, which replaces the one made before (a
+    /// new node given the old one is refused, saying so). The file is as good as the instance's
+    /// keys: keep it as you keep a node's keys/, and give it to nodes as a secret (a Docker secret,
+    /// a file only salsa serve's user reads), never in an argument or the environment.
     File {
         /// Where to write it: a new file, made 0600.
         file: PathBuf,
@@ -87,11 +90,13 @@ enum NodeCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Drain a node, to stop it without cutting anyone off (an upgrade): it takes no new
-    /// session, agent run or Salsa client link from now on, its idle client links are told to
-    /// link to another node, and what it holds goes on. salsa node list says what still holds it,
-    /// and says it is drained once nothing does: then it can be stopped. A node started again
-    /// stays drained until salsa node undrain. The last node serving is drained only with --last.
+    /// Drain a node, to stop it without cutting anyone off (an upgrade): it takes no new session,
+    /// agent run or Salsa client link from now on, its idle client links are told to link to
+    /// another node, and what it holds goes on. salsa node list says what still holds it, and says
+    /// it is drained once nothing does: then it can be stopped.
+    ///
+    /// A node started again stays drained until salsa node undrain. The last node serving is
+    /// drained only with --last.
     Drain {
         /// The node's name, as salsa node list shows it.
         name: String,
@@ -109,13 +114,14 @@ enum NodeCommand {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Remove a node from the instance: it is trusted no more. Its row and its key go from the
-    /// store, so it is listed nowhere and the other nodes refuse its hellos; if it is running, it
-    /// stops at its next beat (within 2 s), saying why; its state directory never starts again.
-    /// To add the machine again, join it with a new token on a new state directory (salsa node
-    /// token, then salsa serve --join), or start a new state directory from the instance's file
-    /// (salsa serve --instance-file). A node that is up is removed only with --force: its
-    /// sessions end.
+    /// Remove a node from the instance: it is trusted no more.
+    ///
+    /// Its row and its key go from the store, so it is listed nowhere and the other nodes refuse
+    /// its hellos; if it is running, it stops at its next beat (within 2 s), saying why; its state
+    /// directory never starts again. To add the machine again, join it with a new token on a new
+    /// state directory (salsa node token, then salsa serve --join), or start a new state directory
+    /// from the instance's file (salsa serve --instance-file). A node that is up is removed only
+    /// with --force: its sessions end.
     Remove {
         /// The node's name, as salsa node list shows it.
         name: String,

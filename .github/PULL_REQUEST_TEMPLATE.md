@@ -13,4 +13,4 @@
 - [ ] The documents that describe what changed are updated (`README.md`, `docs/guides/`)
 - [ ] No check, test or limit was removed, skipped or loosened
 - [ ] It isn't a security fix (those go through a private report: `SECURITY.md`)
-- [ ] I have read `CONTRIBUTING.md`, and my commits are signed off (`git commit -s`: the Developer Certificate of Origin)
+- [ ] I have read `CONTRIBUTING.md`, including what contributing under Salsa's licence means, and my commits are signed off (`git commit -s`: the Developer Certificate of Origin)

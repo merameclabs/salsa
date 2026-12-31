@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# The clips' stage: a Salsa of its own with three targets that look like somebody's, for
+# tools/clips/record.mjs to record and for a person to look around in. README.md says how.
+#
+#   tools/clips/stage [--dir DIR] [--port PORT] [--size WxH] [--page FILE] [--prod TARGET]... [--toml FILE]
+#
+# - web-01: a shell on this machine (`salsa-dev testenv sshd`), in the stage's own home (DIR/home).
+# - back-office and back-office-rdp: one desktop of the stage's own (Xvfb, WxH), over VNC and over
+#   RDP (`salsa-dev testenv rdp --vnc-password-file`), with a window manager (jwm, the local
+#   demo's build) and FILE open in a browser window with no address bar (the dev shell's Chromium,
+#   `--app`). The testenv's own xterm is hidden; the bar's Terminal opens a new one.
+# - `--prod TARGET` tags a target prod: the built-in policy then holds an agent's acts there.
+# - `--toml FILE` adds FILE to Salsa's config as it is: tables the stage doesn't write (`[embed]`).
+# - Salsa: `salsa serve --dev` on 127.0.0.1:PORT (no sign-in: the browser is an admin), from
+#   DIR/state, empty at each start. The binaries are target/release/salsa and salsa-dev
+#   (`just release`, `cargo build --release -p salsa-dev`), or $SALSA_BIN and $SALSA_DEV_BIN.
+# - DIR is target/clips-stage (clips-stage-slotN with SALSA_SLOT) and PORT 8475 (100 × SALSA_SLOT
+#   above) unless given. DIR is emptied at each start: it must be new or a stage's.
+# - Once Salsa listens it prints one JSON line (url, dir, state_dir, home, display, width, height,
+#   targets, bin, dev_bin) and runs until SIGINT or SIGTERM, then stops everything it started.
+#
+# Nothing of this machine's is on its screens: the home is the stage's, the prompt is the
+# testenv's (`salsa-test$`), and the browser window shows no path.
+set -euo pipefail
+trap 'rc=$?; echo "stage: line $LINENO: \"$BASH_COMMAND\" exited $rc" >&2' ERR
+die() {
+  echo "stage: $*" >&2
+  exit 2
+}
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+SLOT=${SALSA_SLOT:-0}
+DIR=$REPO/target/clips-stage${SALSA_SLOT:+-slot$SALSA_SLOT}
+PORT=$((8475 + SLOT * 100))
+SIZE=960x600
+PAGE=$HERE/desk/welcome.html
+PROD=()
+TOML=
+while (($# > 0)); do
+  case $1 in
+    --dir) DIR=$2; shift 2 ;;
+    --port) PORT=$2; shift 2 ;;
+    --size) SIZE=$2; shift 2 ;;
+    --page) PAGE=$2; shift 2 ;;
+    --prod) PROD+=("$2"); shift 2 ;;
+    --toml) TOML=$2; shift 2 ;;
+    *) die "no such flag: $1 (see the head of $0)" ;;
+  esac
+done
+SALSA=$(realpath -s -- "${SALSA_BIN:-$REPO/target/release/salsa}")
+DEV=$(realpath -s -- "${SALSA_DEV_BIN:-$REPO/target/release/salsa-dev}")
+DIR=$(realpath -m -s -- "$DIR")
+PAGE=$(realpath -s -- "$PAGE")
+[[ -x $SALSA ]] || die "$SALSA isn't there: just release"
+[[ -x $DEV ]] || die "$DEV isn't there: cargo build --release --locked -p salsa-dev"
+[[ -f $PAGE ]] || die "--page $PAGE isn't a file"
+[[ -z $TOML || -f $TOML ]] || die "--toml $TOML isn't a file"
+[[ $SIZE =~ ^([0-9]+)x([0-9]+)$ ]] || die "--size $SIZE isn't WxH"
+WIDTH=${BASH_REMATCH[1]} HEIGHT=${BASH_REMATCH[2]}
+for tool in sshd Xvfb x11vnc xterm xdotool freerdp-shadow-cli jq nix; do
+  command -v "$tool" >/dev/null || die "$tool isn't on PATH: run it in the dev shell (nix develop -c …)"
+done
+chromes=("${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}"/chromium-*/chrome-linux*/chrome)
+CHROME=${chromes[0]}
+[[ -x $CHROME ]] || die "no Chromium under \$PLAYWRIGHT_BROWSERS_PATH: run it in the dev shell"
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then die "port $PORT is in use: is a stage running already?"; fi
+
+if [[ -e $DIR && -n $(find "$DIR" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
+  [[ -f $DIR/.salsa-clips-stage ]] || die "$DIR isn't empty, and isn't a directory a stage made"
+  find "$DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+fi
+mkdir -p "$DIR"
+chmod 0700 "$DIR"
+: >"$DIR/.salsa-clips-stage"
+mkdir -p "$DIR/logs" "$DIR/bin" "$DIR/run"
+mkdir -m 0700 "$DIR/state" "$DIR/testenv" "$DIR/home"
+T=$DIR/testenv STATE=$DIR/state HOMEDIR=$DIR/home CONFIG=$DIR/salsa.toml
+
+# Everything started, each in a process group of its own; stopped together, TERM then KILL.
+pids=()
+# shellcheck disable=SC2329 # the traps call it
+stop_all() {
+  local p i left
+  for p in "${pids[@]}"; do kill -TERM -- "-$p" 2>/dev/null || true; done
+  for ((i = 0; i < 50; i++)); do
+    left=0
+    for p in "${pids[@]}"; do if kill -0 -- "-$p" 2>/dev/null; then left=1; fi; done
+    ((left)) || break
+    sleep 0.1
+  done
+  for p in "${pids[@]}"; do kill -KILL -- "-$p" 2>/dev/null || true; done
+  # What the window manager or a session started in a session of its own carries the stage's mark.
+  mapfile -t left < <(grep -lzxF "SALSA_CLIPS_STAGE=$DIR" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | grep -vxF -e "$$" -e "$BASHPID" || true)
+  if ((${#left[@]} > 0)); then kill -KILL "${left[@]}" 2>/dev/null || true; fi
+  pids=()
+}
+trap 'trap "" INT TERM; stop_all; exit 0' INT TERM HUP
+trap 'stop_all' EXIT
+
+# The targets' programs get a clean environment: the stage's home, and none of your variables.
+CLEAN=(env -i "HOME=$HOMEDIR" "USER=$(id -un)" "LOGNAME=$(id -un)" "PATH=$DIR/bin:$PATH" "LANG=C.UTF-8"
+  "TERM=xterm-256color" "SHELL=$(command -v bash)" "SALSA_CLIPS_STAGE=$DIR")
+for v in TZ TZDIR LOCALE_ARCHIVE FONTCONFIG_FILE FONTCONFIG_PATH XDG_DATA_DIRS SSL_CERT_FILE NIX_SSL_CERT_FILE; do
+  if [[ -n ${!v:-} ]]; then CLEAN+=("$v=${!v}"); fi
+done
+declare -A pid
+start() {
+  local name=$1
+  shift
+  set -m
+  (cd "$HOMEDIR" && exec "${CLEAN[@]}" "$@") >"$DIR/logs/$name.out" 2>"$DIR/logs/$name.err" </dev/null &
+  pid[$name]=$!
+  set +m
+  pids+=("${pid[$name]}")
+}
+wait_json() {
+  local i
+  for ((i = 0; i < 900; i++)); do
+    if jq -e . "$DIR/logs/$1.out" >/dev/null 2>&1; then
+      cp "$DIR/logs/$1.out" "$T/$1.json"
+      return 0
+    fi
+    kill -0 "${pid[$1]}" 2>/dev/null || die "$1 exited: $(tail -c 800 "$DIR/logs/$1.err")"
+    sleep 0.1
+  done
+  die "$1 printed nothing within 90 s"
+}
+random_pw() {
+  local raw
+  raw=$(head -c 192 /dev/urandom | base64 -w 0 | tr -dc 'A-Za-z0-9')
+  printf '%s\n' "${raw:0:$1}"
+}
+
+# The window manager: the local demo's jwm (tools/demo-local/jwm.nix), built once and kept as a
+# link in the same cache directory, under the same name.
+DEMO=$REPO/tools/demo-local
+JWM_KEY=$(cat "$REPO/flake.lock" "$DEMO/jwm.nix" "$DEMO/jwm-tray-click.patch" <(uname -m) | sha256sum | cut -c1-32)
+JWM_CACHE=${XDG_CACHE_HOME:-$HOME/.cache}
+JWM_LINK=${JWM_CACHE%/}/salsa-demo-local/jwm-$JWM_KEY
+if [[ ! -x $JWM_LINK/bin/jwm ]]; then
+  mkdir -p "$(dirname "$JWM_LINK")"
+  NIXPKGS=$(nix eval --raw --inputs-from "$REPO" nixpkgs#path 2>"$DIR/logs/nix.err") || die "nix eval nixpkgs#path failed: $(tail -c 800 "$DIR/logs/nix.err")"
+  nix build --impure --out-link "$JWM_LINK" -f "$DEMO/jwm.nix" --arg nixpkgs "$NIXPKGS" 2>"$DIR/logs/nix.err" ||
+    die "building the window manager failed: $(tail -c 800 "$DIR/logs/nix.err")"
+fi
+JWM=$(readlink -f "$JWM_LINK")/bin/jwm
+
+# shellcheck disable=SC2016 # the script's own $HOME and $@
+printf '#!/bin/sh\nexec %q --user-data-dir="$HOME/.config/chromium" --no-first-run --no-default-browser-check --password-store=basic --ozone-platform=x11 --disable-gpu --test-type=gpu "$@"\n' \
+  "$CHROME" >"$DIR/bin/chromium"
+chmod 0755 "$DIR/bin/chromium"
+cp "$HERE/desk/jwmrc" "$HOMEDIR/.jwmrc"
+mkdir "$HOMEDIR/desk"
+cp "$HERE"/desk/*.html "$HOMEDIR/desk/"
+cp "$PAGE" "$HOMEDIR/desk/"
+
+"$SALSA" ca show --state-dir "$STATE" >"$T/user-ca.pub" </dev/null
+vnc_pw=$(random_pw 8)
+rdp_pw=$(random_pw 24)
+(umask 077 && printf '%s\n' "$vnc_pw" >"$T/vnc-password" && printf '%s\n' "$rdp_pw" >"$T/rdp-password")
+start sshd "$DEV" testenv sshd --json --user-ca "$T/user-ca.pub" --target web-01 --home "$HOMEDIR" \
+  --session-env "SALSA_CLIPS_STAGE=$DIR"
+start desktop "$DEV" testenv rdp --json --size "$SIZE" --user sam --password-file "$T/rdp-password" \
+  --vnc-password-file "$T/vnc-password" --home "$HOMEDIR"
+wait_json sshd
+wait_json desktop
+j() { jq -r "$2" "$T/$1.json"; }
+DISPLAY_N=$(j desktop .display)
+
+# The desktop: the testenv's xterm out of the way, the window manager, and the page in a window
+# that leaves a margin of the desktop around it.
+start jwm env "DISPLAY=$DISPLAY_N" "$JWM"
+for ((i = 0; i < 100; i++)); do
+  xterm=$(DISPLAY=$DISPLAY_N xdotool search --onlyvisible --class xterm 2>/dev/null | head -n 1 || true)
+  [[ -z $xterm ]] || break
+  sleep 0.1
+done
+sleep 0.5
+if [[ -n ${xterm:-} ]]; then DISPLAY=$DISPLAY_N xdotool windowunmap "$xterm" || true; fi
+start browser env "DISPLAY=$DISPLAY_N" "$DIR/bin/chromium" "--app=file://$HOMEDIR/desk/$(basename "$PAGE")"
+for ((i = 0; i < 600; i++)); do
+  if DISPLAY=$DISPLAY_N xdotool search --onlyvisible --class chrom >/dev/null 2>&1; then break; fi
+  sleep 0.1
+done
+((i < 600)) || die "the desktop's browser didn't show within 60 s ($DIR/logs/browser.err)"
+# Chromium takes its own size: the window manager is asked for the one that leaves a margin.
+win=$(DISPLAY=$DISPLAY_N xdotool search --onlyvisible --class chrom | tail -n 1)
+DISPLAY=$DISPLAY_N xdotool windowsize "$win" $((WIDTH - 64)) $((HEIGHT - 104)) windowmove "$win" 32 22
+
+tags() {
+  local t
+  for t in "${PROD[@]}"; do if [[ $t == "$1" ]]; then echo 'tags = ["prod"]'; fi; done
+}
+{
+  jq -r --arg tags "$(tags web-01)" '"[[target]]\nname = \"web-01\"\nkind = \"ssh\"\nhost = \"127.0.0.1\"\nport = \(.port)\nuser = \(.user | tojson)\nhost_key_sha256 = \(.host_key_sha256 | tojson)\n\($tags)"' "$T/sshd.json"
+  jq -r --arg tags "$(tags back-office)" '"\n[[target]]\nname = \"back-office\"\nkind = \"vnc\"\nhost = \"127.0.0.1\"\nport = \(.vnc_port)\npassword_ref = \"back-office-password\"\n\($tags)"' "$T/desktop.json"
+  jq -r --arg tags "$(tags back-office-rdp)" '"\n[[target]]\nname = \"back-office-rdp\"\nkind = \"rdp\"\nhost = \"127.0.0.1\"\nport = \(.port)\nuser = \(.user | tojson)\npassword_ref = \"back-office-rdp-password\"\nauth = \"ntlm\"\ncert_sha256 = \(.cert_sha256 | tojson)\n\($tags)"' "$T/desktop.json"
+  # The desktop's X display, so that a policy can know the window an agent's act is in.
+  printf '\n[x_displays]\nback-office = "%s"\nback-office-rdp = "%s"\n' "$DISPLAY_N" "$DISPLAY_N"
+  # More of Salsa's settings, as they are (an `[embed]` table, for a clip of the embed kit).
+  if [[ -n $TOML ]]; then echo; cat "$TOML"; fi
+} >"$CONFIG"
+printf '%s\n' "$vnc_pw" | "$SALSA" secret set back-office-password --target back-office --state-dir "$STATE" >/dev/null
+printf '%s\n' "$rdp_pw" | "$SALSA" secret set back-office-rdp-password --target back-office-rdp --state-dir "$STATE" >/dev/null
+unset vnc_pw rdp_pw
+
+set -m
+(cd "$DIR/run" && exec env "SALSA_CLIPS_STAGE=$DIR" "$SALSA" serve --dev --listen "127.0.0.1:$PORT" \
+  --state-dir "$STATE" --config "$CONFIG") >"$DIR/logs/salsa.out" 2>"$DIR/logs/salsa.err" </dev/null &
+salsa=$!
+set +m
+pids+=("$salsa")
+line=""
+for ((i = 0; i < 600; i++)); do
+  line=$(jq -cR 'fromjson? | select(.event? == "listening")' "$DIR/logs/salsa.out" 2>/dev/null | head -n 1)
+  [[ -n $line ]] && break
+  kill -0 "$salsa" 2>/dev/null || die "salsa serve exited before listening: $(tail -c 1500 "$DIR/logs/salsa.err")"
+  sleep 0.1
+done
+[[ -n $line ]] || die "salsa serve printed no startup line within 60 s"
+
+jq -cn --arg url "https://127.0.0.1:$PORT" --arg dir "$DIR" --arg home "$HOMEDIR" --arg display "$DISPLAY_N" \
+  --argjson width "$WIDTH" --argjson height "$HEIGHT" --arg bin "$SALSA" --arg dev "$DEV" '{
+    url: $url, dir: $dir, state_dir: ($dir + "/state"), home: $home, display: $display, width: $width,
+    height: $height, targets: {ssh: "web-01", vnc: "back-office", rdp: "back-office-rdp"}, bin: $bin, dev_bin: $dev}' |
+  tee "$DIR/stage.json"
+
+rc=0
+wait -n "$salsa" "${pid[sshd]}" "${pid[desktop]}" || rc=$?
+echo "stage: Salsa or a host exited ($rc): see $DIR/logs" >&2
+exit 1

@@ -1,23 +1,429 @@
-/* Salsa's accent (the app's --salsa-color-accent family, web/app/src/ds/tokens.css) in place of
-   the default theme's indigo. Each pair holds 4.5:1 on its background. */
+/* The app's look (web/app/src/ds/tokens.css) on VitePress's default theme: its accent, surfaces,
+   text, borders, radii and system fonts, in light and dark. Each text colour holds 4.5:1 on the
+   surfaces it is used on, as the app's does. */
+
 :root {
+  --vp-font-family-base: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, sans-serif;
+  --vp-font-family-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f7f7f8;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f7f7f8;
+  --vp-c-text-1: #18181b;
+  --vp-c-text-2: #52525b;
+  --vp-c-text-3: #6b6b74;
+  --vp-c-border: #c9c9cf;
+  --vp-c-divider: #e2e2e6;
+  --vp-c-gutter: #e2e2e6;
+
   --vp-c-brand-1: #b23c0b;
   --vp-c-brand-2: #8f2f08;
   --vp-c-brand-3: #b23c0b;
-  --vp-c-brand-soft: rgba(178, 60, 11, 0.14);
+  --vp-c-brand-soft: #fbe9e0;
+
+  --vp-button-brand-bg: #b23c0b;
+  --vp-button-brand-hover-bg: #8f2f08;
+  --vp-button-brand-active-bg: #8f2f08;
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-active-text: #ffffff;
+
   --vp-home-hero-name-color: #b23c0b;
+  --vp-code-color: #8f2f08;
+
+  --salsa-radius: 0.375rem;
+  --salsa-radius-lg: 0.625rem;
+  --salsa-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.1);
+  --salsa-shadow-lg: 0 2px 4px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.18);
+  --salsa-good: #126b34;
 }
 
 .dark {
+  --vp-c-bg: #111113;
+  --vp-c-bg-alt: #09090b;
+  --vp-c-bg-elv: #1b1b1f;
+  --vp-c-bg-soft: #1b1b1f;
+  --vp-c-text-1: #f4f4f5;
+  --vp-c-text-2: #a1a1aa;
+  --vp-c-text-3: #8b8b94;
+  --vp-c-border: #45454d;
+  --vp-c-divider: #2f2f35;
+  --vp-c-gutter: #09090b;
+
   --vp-c-brand-1: #fb923c;
   --vp-c-brand-2: #fdba74;
-  --vp-c-brand-3: #b23c0b;
-  --vp-c-brand-soft: rgba(251, 146, 60, 0.16);
+  --vp-c-brand-3: #fb923c;
+  --vp-c-brand-soft: #3b2110;
+
+  --vp-button-brand-bg: #fb923c;
+  --vp-button-brand-hover-bg: #fdba74;
+  --vp-button-brand-active-bg: #fdba74;
+  --vp-button-brand-text: #18181b;
+  --vp-button-brand-hover-text: #18181b;
+  --vp-button-brand-active-text: #18181b;
+
   --vp-home-hero-name-color: #fb923c;
+  --vp-code-color: #fdba74;
+
+  --salsa-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 12px rgb(0 0 0 / 0.5);
+  --salsa-shadow-lg: 0 2px 4px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.65);
+  --salsa-good: #86efac;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* The guides' pictures are of a light app: a hairline keeps their edge on a light page. */
 .vp-doc img {
   border: 1px solid var(--vp-c-divider);
-  border-radius: 6px;
+  border-radius: var(--salsa-radius);
+}
+
+/* A wide table scrolls inside the page, and its first row of names stays readable. */
+.vp-doc table {
+  font-size: 0.9375rem;
+}
+.vp-doc th {
+  text-align: left;
+}
+
+/* ---- A clip (Clip.vue) ---- */
+
+.salsa-clip {
+  margin: 0;
+}
+.salsa-clip-frame {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--vp-c-bg-alt);
+  box-shadow: var(--salsa-shadow);
+  line-height: 0;
+}
+.salsa-clip-frame video,
+.salsa-clip-frame img,
+.vp-doc .salsa-clip-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+}
+.salsa-clip-toggle {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: 999px;
+  background: rgb(24 24 27 / 0.78);
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.5;
+  text-decoration: none;
+  opacity: 0.9;
+  transition: opacity 140ms;
+}
+.vp-doc a.salsa-clip-toggle {
+  color: #ffffff;
+  text-decoration: none;
+}
+.salsa-clip-toggle:hover,
+.salsa-clip-toggle:focus-visible {
+  opacity: 1;
+}
+.salsa-clip-toggle:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+.salsa-clip-toggle svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.salsa-clip figcaption {
+  margin-top: 0.625rem;
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+/* ---- The home page (docs/index.md) ---- */
+
+.VPHome .VPHero .name,
+.VPHome .VPHero .text {
+  letter-spacing: -0.02em;
+}
+.VPHome .VPHero .tagline {
+  max-width: 720px;
+}
+/* No picture beside the hero's words: they are centred over the clip below them. */
+@media (min-width: 960px) {
+  .VPHome .VPHero {
+    padding-top: calc(var(--vp-nav-height) + 48px);
+    padding-bottom: 40px;
+  }
+  .VPHome .VPHero .container {
+    text-align: center;
+  }
+  .VPHome .VPHero .main {
+    max-width: 860px;
+    margin: 0 auto;
+  }
+  .VPHome .VPHero .name,
+  .VPHome .VPHero .text,
+  .VPHome .VPHero .tagline {
+    max-width: none;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .VPHome .VPHero .tagline {
+    max-width: 720px;
+  }
+  .VPHome .VPHero .actions {
+    justify-content: center;
+  }
+}
+@media (min-width: 960px) {
+  .VPHome .VPHero .text {
+    font-size: 44px;
+    line-height: 1.15;
+  }
+}
+
+.VPHome .vp-doc h2 {
+  margin: 0 0 0.75rem;
+  padding-top: 0;
+  border-top: 0;
+  font-size: 1.75rem;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.VPHome .vp-doc h2 .header-anchor {
+  display: none;
+}
+
+.home-lead {
+  max-width: 1000px;
+  margin: 0 auto;
+}
+.home-lead figcaption {
+  text-align: center;
+}
+
+.home-section {
+  margin-top: 5rem;
+}
+.home-section > p:first-of-type,
+.home-section-intro {
+  max-width: 46rem;
+  color: var(--vp-c-text-2);
+  font-size: 1.0625rem;
+}
+
+/* Words beside a picture, the sides swapping from one to the next. */
+.home-show {
+  display: grid;
+  gap: 1.5rem;
+  align-items: center;
+  margin-top: 5rem;
+}
+.home-show-text p {
+  color: var(--vp-c-text-2);
+  font-size: 1.0625rem;
+}
+.home-show-text ul {
+  padding-left: 1.1rem;
+  color: var(--vp-c-text-2);
+}
+.home-show-media p {
+  margin: 0;
+  line-height: 0;
+}
+.home-show-media .salsa-clip + .salsa-clip {
+  margin-top: 1.5rem;
+}
+.vp-doc .home-show-media p > img {
+  width: 100%;
+  border-radius: var(--salsa-radius-lg);
+  box-shadow: var(--salsa-shadow);
+}
+@media (min-width: 960px) {
+  .home-show {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 3.5rem;
+  }
+  .home-show.flip .home-show-text {
+    order: 2;
+  }
+  .home-show.flip {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  }
+}
+
+/* A list as a grid of cards: each item a bold name, then what it is. */
+.home-cards ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.home-cards.four ul {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.vp-doc .home-cards li,
+.vp-doc .home-cards li + li {
+  margin: 0;
+  padding: 1.125rem 1.25rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: var(--salsa-radius-lg);
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.home-cards li > strong:first-child,
+.home-cards li > p > strong:first-child {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--vp-c-text-1);
+  font-size: 1rem;
+}
+.home-cards li p {
+  margin: 0;
+}
+
+/* ---- The measured table (HomeBench.vue) ---- */
+
+.salsa-bench {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+}
+.salsa-bench > * {
+  min-width: 0;
+}
+.salsa-bench-table {
+  overflow-x: auto;
+}
+.vp-doc .salsa-bench table {
+  display: table;
+  width: 100%;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+.vp-doc .salsa-bench tr,
+.vp-doc .salsa-bench tr:nth-child(2n) {
+  border-top: 0;
+  background: transparent;
+}
+.vp-doc .salsa-bench th,
+.vp-doc .salsa-bench td {
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: transparent;
+  text-align: right;
+  white-space: nowrap;
+}
+.vp-doc .salsa-bench thead th {
+  color: var(--vp-c-text-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.vp-doc .salsa-bench tbody th {
+  padding-left: 0;
+  color: var(--vp-c-text-1);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+.vp-doc .salsa-bench td {
+  color: var(--vp-c-text-2);
+}
+.vp-doc .salsa-bench td.salsa-bench-salsa {
+  color: var(--vp-c-text-1);
+  font-weight: 600;
+}
+.vp-doc .salsa-bench td.salsa-bench-factor {
+  padding-right: 0;
+  color: var(--salsa-good);
+  font-weight: 500;
+}
+.salsa-bench-note {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+}
+
+/* On a phone each measure is its name, then the two numbers and the difference under it. */
+@media (max-width: 639px) {
+  .vp-doc .salsa-bench thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .vp-doc .salsa-bench table,
+  .vp-doc .salsa-bench tbody {
+    display: block;
+  }
+  .vp-doc .salsa-bench tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    padding: 0.625rem 0;
+    border-bottom: 1px solid var(--vp-c-divider);
+  }
+  .vp-doc .salsa-bench tbody th {
+    grid-column: 1 / -1;
+    padding: 0 0 0.25rem;
+    border: 0;
+  }
+  .vp-doc .salsa-bench td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+  .vp-doc .salsa-bench td.salsa-bench-factor {
+    text-align: right;
+  }
+  .vp-doc .salsa-bench td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--vp-c-text-2);
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+  .vp-doc .salsa-bench td.salsa-bench-factor {
+    align-self: end;
+  }
+}
+
+/* A diagram draws its own card and its own light and dark: no second edge around it. */
+.vp-doc img[src$=".svg"] {
+  border: 0;
+}
+.home-diagram {
+  max-width: 940px;
+  margin: 1.5rem auto 0;
 }

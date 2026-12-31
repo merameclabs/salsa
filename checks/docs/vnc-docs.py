@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The VNC docs list as working each encoding the adapter asks a server for.
 
-    vnc-docs.py [ROOT]     checks README.md and docs/homelab.md against rfb.rs; exits 1 with each fault
+    vnc-docs.py [ROOT]     checks README.md and docs/desktops.md against rfb.rs; exits 1 with each fault
 
 The encodings that draw (Raw, CopyRect, ZRLE, Tight…) are read from rfb.rs's SetEncodings, a
-person's and an agent's. Each must be named where README.md's "VNC desktops" and docs/homelab.md's
+person's and an agent's. Each must be named where README.md's "VNC desktops" and docs/desktops.md's
 "What works" list what works, and must not be named bare in what they say doesn't yet: a part of
 one is (`Tight's JPEG`).
 """
@@ -63,17 +63,17 @@ def faults(root: Path) -> list[str]:
         if bare(name, not_yet):
             out.append(f"README.md: VNC desktops says {name} doesn't work yet")
 
-    homelab = (root / "docs/homelab.md").read_text()
+    homelab = (root / "docs/desktops.md").read_text()
     section = r"\n## VNC desktops\n.*?"
     m = re.search(section + r"\*\*What works:\*\*(.*?)\*\*What doesn't yet:\*\*(.*?)\n\n", homelab, re.S)
     if not m:
-        return out + ["docs/homelab.md: no ## VNC desktops, its **What works:** then **What doesn't yet:**"]
+        return out + ["docs/desktops.md: no ## VNC desktops, its **What works:** then **What doesn't yet:**"]
     works, not_yet = m.group(1), m.group(2)
     for name in sorted(names):
         if not named(name, works):
-            out.append(f"docs/homelab.md: VNC's What works doesn't list {name}")
+            out.append(f"docs/desktops.md: VNC's What works doesn't list {name}")
         if bare(name, not_yet):
-            out.append(f"docs/homelab.md: VNC's What doesn't yet names {name}")
+            out.append(f"docs/desktops.md: VNC's What doesn't yet names {name}")
     return out
 
 

@@ -1815,7 +1815,7 @@ has a unique `name`, a `kind` and lowercase `hex`.
 
 ## 10. Evolution
 
-Until Phase 1 is released, SWP stays at version 1 and changes in place:
+Until Salsa's first release, SWP stays at version 1 and changes in place:
 
 - later changes add messages and fields, and may retire messages;
 - a change to a message updates that message's golden vectors;

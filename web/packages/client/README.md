@@ -1,19 +1,25 @@
 # @salsa/client
 
-The Salsa browser client core: the transport (WebTransport, or a WebSocket), the Salsa Wire
+The browser client of [Salsa](https://github.com/merameclabs/salsa), a remote-access gateway for
+SSH, VNC and RDP: a terminal or a desktop session, or a recording played back, drawn into an
+element of your page. It has the transport (WebTransport, or a WebSocket), the Salsa Wire
 Protocol, the desktop's display (WebCodecs, the WebAssembly codecs, WebGL2), sound, the terminal
 (ghostty-web), the keyboard and the clipboard. Salsa's own page runs its terminals and desktops on
-it, and another web application embeds them with it, or with the custom elements of
-`@salsa/elements`, which wrap it.
+it.
+
+**Most hosts want [`@salsa/elements`](../elements/README.md)**, the custom elements that wrap this
+package (`<salsa-terminal>`, `<salsa-desktop>`, `<salsa-player>`). Use this package directly when
+you want the sessions as objects of your own code. [The embedder's
+guide](../../../docs/guides/embedding.md) walks through a whole host, page and backend.
 
 The package is framework-free. A session connects with a ticket that its host supplies, draws into
-an element it is given, and reports by events. It never calls Salsa's HTTP API and reads nothing
-from the page's `location`: it connects wherever the ticket says.
+an element it is given, and reports by events. It never calls Salsa's HTTP API, and it connects
+wherever the ticket says, never to an address taken from the page's `location`.
 
-The package isn't on npm. It is made in Salsa's repository (`web/packages/client`): `npm --prefix
-web run build` builds its `dist/`, and `just packages` makes its tarball and `@salsa/elements`',
-which a host installs together (the embedder's guide, `docs/guides/embedding.md`, "Installing the
-packages"). The tarball has the package's types, its licence (`LICENSE.md`) and the licences of
+**The package isn't on npm.** It is built from Salsa's repository: `nix develop -c just packages`
+makes its tarball and `@salsa/elements`' in `target/packages/`, which a host installs together
+(`npm install ./salsa-client-VERSION.tgz ./salsa-elements-VERSION.tgz`; the embedder's guide,
+`docs/guides/embedding.md`, "Installing the packages"). A release of Salsa carries the same files. The tarball has the package's types, its licence (`LICENSE.md`) and the licences of
 what its files carry of others' work, ghostty-web, Ghostty (with Zig's library and Unicode's data),
 fzstd, and the Rust crates and standard library linked into the codecs' WebAssembly
 (`THIRD-PARTY-NOTICES.md`). Its version is semantic, and one with
@@ -34,7 +40,7 @@ closes, is disposed, or a newer request replaces this one.
 
 The source asks **its own backend**, never Salsa: the page has no Salsa credential. For each
 request the backend calls Salsa's `POST /api/v1/embed/tickets` as a service principal that the
-server's `[embed] principals` names (`docs/homelab.md`, "Embedding Salsa in another site"):
+server's `[embed] principals` names (`docs/server-reference.md`, "Embedding Salsa in another site"):
 
 ```json
 {"target": "NAME", "user": "USER", "jwk": {…}}
@@ -43,15 +49,17 @@ server's `[embed] principals` names (`docs/homelab.md`, "Embedding Salsa in anot
 ```
 
 (a `join` is a `view`: Salsa mints it for a desktop session the principal's agent drives, and the
-join is a live view's, which watches and never acts; its slot goes with its connection, and its
-`resume` after a drop, minted as the view was, joins the desktop again as a new live view)
+join is a live view's, which watches and doesn't act unless the backend asked for the ticket with
+`"control": true` and then takes the session over (the embedder's guide, "Taking it over"); its
+slot goes with its connection, and its `resume` after a drop, minted as the view was, joins the
+desktop again as a new live view)
 
 with `jwk` as the request carries it and `user` the embedder's own user, whom Salsa's audit and
-recording name. It hands the answer, `{ticket, url, edge, expires_at, webtransport}`, back
-unchanged. For a refusal the source throws `new TicketError(code, message)`: `code` becomes the
+recording name. It hands the answer, `{ticket, url, fallback_url, edge, expires_at,
+webtransport}`, back unchanged. For a refusal the source throws `new TicketError(code, message)`: `code` becomes the
 session's error. A source that fails any other way is `ticket_source`, and an answer that isn't a
 ticket (a `ticket` of at most 4,096 bytes, a `wss:` `url`, an `edge`, and `webtransport` null or
-64-hex hashes) is `ticket_invalid`. A resume retries `busy`, `launch_failed`, `ticket_refused`,
+64-hex hashes) is `ticket_invalid`. A resume retries `busy`, `store_away`, `launch_failed`, `ticket_refused`,
 `ticket_source` and any error that isn't a `TicketError`, at 100, 200, 400 and 800 ms, then every
 2 s; any other code ends the session.
 
@@ -64,8 +72,7 @@ the request for the ticket leaves during that work, not after it. On a page that
 `prepareSessions()` it is called before `open()` returns: the session's key pair was made ahead,
 with its public half read. Without one it is called once WebCrypto has made and read the key,
 each a task of its own, which a busy thread gets to when its work is done. A failure of the source is the session's error
-once the `Open` is ready. A `close()` before the ticket comes aborts the request (its `signal`),
-as it always did.
+once the `Open` is ready. A `close()` before the ticket comes aborts the request (its `signal`).
 
 A host that knows where its tickets go can have the session connect while its ticket is asked, so
 that the connection's handshakes overlap the ticket's request rather than follow it: give the
@@ -142,7 +149,8 @@ terminal.open('dev-ssh');
 
 `new TerminalSession(container, options)` and `new DesktopSession(container, options)` make the
 session's DOM inside `container` and its workers (a terminal's own net worker; a desktop's also a
-display worker and a codec pool). `options` is `{tickets, assets?, transport?}`; `transport` is
+display worker and a codec pool). `options` is `{tickets, assets?, transport?}` (a terminal's also
+takes `theme`, its colours, which `setTheme()` changes); `transport` is
 `auto` (the default: WebTransport where it works, else WSS), `webtransport` or `wss`. A desktop's
 `options` also take `egress`, the egress it asks for: `auto` (the default: V, rects where the
 browser can't decode the server's video codec (AV1), passthrough for an open in desktop mode, which the gateway serves a
@@ -151,7 +159,7 @@ constructor throws a `TypeError` when `tickets` isn't a function.
 
 | Member | What |
 |---|---|
-| `status` | `{status, session, viewer, role, transport, error}`; `status` is `idle`, `connecting`, `prompt`, `open`, `reconnecting`, `closed` or `error` |
+| `status` | `{status, session, recording, viewer, role, transport, path, error, exitStatus, exitSignal}`; `status` is `idle`, `connecting`, `prompt`, `open`, `reconnecting`, `closed` or `error` |
 | `size` | a terminal's `{cols, rows}`, a desktop's `{width, height}` in desktop pixels; `null` before |
 | `open(target)` | asks for a ticket, connects to its URL and opens `target`; a desktop's `open(target, 'rdp')` asks for the container's size in device pixels and follows it, with the keyboard's layout and the sound; `vnc`, the default, asks for it in CSS pixels once open and follows it, where the server can resize |
 | `join(session)` | joins a session as a viewer |
@@ -170,6 +178,8 @@ constructor throws a `TypeError` when `tickets` isn't a function.
 | `muted` | a desktop's sound muted; default `false`; live |
 | `zoom` | a desktop's zoom: `fit` (the default: a desktop larger than the container is scaled down to fit it whole, its aspect kept, never scaled up) or `100%` (one CSS pixel a desktop pixel, one device pixel for an rdp desktop the session sized; it scrolls in the container); a click lands on the desktop pixel under it at either; live, another value is a `RangeError` |
 | `details` | a desktop's `{egress, still, display, keyboard, sound}`: how its picture comes (`v`, `rects`, `passthrough` or `stills`, null before the first), why V's picture is a still (`budget`, `behind`), its `{width, height, scale}`, an rdp open's keyboard `{mode, layout}`, and its sound (`none`, `suspended`, `muted`, `playing`) |
+| `lease` | a watched agent session's input lease (`{state, request}`: who acts on it, `agent`, `paused` or `person`, and the agent's open request for a person), or `null`; the `lease` event says each change |
+| `followAlong` | a desktop's: while set on a watched agent's desktop, each of the agent's pointer actions shows its target first, and goes 600 ms later; live |
 | `screenReader` | a terminal's screen-reader mode, get and set (default `false`); live: a visually hidden mirror of the rows (`role="list"`) and a live region that announces new output, inside the container |
 
 `open` and `join` throw an `InvalidStateError` while the session is connecting, prompting, open or
@@ -181,7 +191,7 @@ Events are `CustomEvent`s on the session, typed by `SessionEventMap` (and a desk
 - `ready` (`{session}`): the first picture of an open or a join (a terminal's first non-blank
   paint, a desktop's first present), not of a resume;
 - `resize`: the terminal's geometry or the desktop's size changed;
-- `clipboard` (`{text, written}`): text the target copied, and whether
+- `clipboard` (`{text, written, formats}`): text the target copied, and whether
   `navigator.clipboard.writeText` took it;
 - `error` (`{code, message}`): `status.error` became non-null; with what the server said of why,
   when it did: `presented` (a `certificate_mismatch`'s certificate, its SHA-256 in hex),
@@ -219,7 +229,7 @@ for none, so a background tab never shrinks its session to nothing.
 (`salsa.surfaces`: the last 32 targets' widths and heights, and nothing else of them): the next
 `open()` of that target gives its canvas that size at once, so that the page has laid it out by
 the first picture. Without storage, or with a size the desktop no longer has, the canvas takes
-its size when the session says it, as it always did.
+its size when the session says it.
 
 **Sound and keyboard** for a desktop come from the host, never from `localStorage`: the session asks
 for sound when the page can play it (a session opened or joined before the page knows, as one
@@ -247,10 +257,11 @@ const api = createApi();
 const player = new RecordingPlayer(document.querySelector('#box')!, {
   recording: 's-0123456789abcdef01234567',
   kind: 'desktop', // 'terminal', 'agent' or 'desktop'
-  source: (request, signal) =>
-    request.format === 'cast'
-      ? api.recordingCast(request.recording, { signal })
-      : api.recordingRecords(request.recording, { from_ms: request.fromMs }, { signal }),
+  source: (request, signal) => {
+    if (request.format === 'cast') return api.recordingCast(request.recording, { signal });
+    if (request.format === 'records') return api.recordingRecords(request.recording, { from_ms: request.fromMs }, { signal });
+    throw new Error('this source answers no checkpoints'); // asked only of a source that says `checkpoints`
+  },
   assets: '/vendor/client/',
 });
 player.addEventListener('state', (e) => console.log(e.detail.state, e.detail.error));
@@ -265,7 +276,7 @@ function the host gives, as a session takes a `TicketSource`, which answers a `R
 with a 2xx `Response`, or rejects. A source that says it answers **display checkpoints**
 (`source.checkpoints = true`, or `Object.assign(fn, {checkpoints: true})`) a desktop's player also
 asks for them (`{recording, format: 'checkpoint', atMs}`: Salsa's
-`recording_checkpoint` with `at_ms`): a seek shows the newest snapshot before its target at once,
+`recording_checkpoint` with `at_ms`): a seek shows the newest snapshot at or before its target at once,
 over the desktop, until the records from the epoch before it draw the exact picture; and
 `thumbnail(ms)` answers one for a seek bar (`{tMs, atMs, image}`, `image` RGBA; `tMs` null when
 there is none yet). `playbackSource` answers it. The package names no URL. A terminal's plays in a terminal of
@@ -293,18 +304,21 @@ grant** its backend asks for (`embed_playback`: one recording, for 300 s), not t
 backend:
 
 ```ts
-import { playbackSource } from '@salsa/client';
+import { RecordingPlayer, playbackSource } from '@salsa/client';
 
-player.source = playbackSource(async ({ recording }, signal) => {
+const source = playbackSource(async ({ recording }, signal) => {
   const response = await fetch('/api/playback', { method: 'POST', body: JSON.stringify({ recording }), signal });
-  return response.json(); // {grant, url, expires_at}, as Salsa answered the backend
+  return response.json(); // {grant, recording, url, expires_at}, as Salsa answered the backend
 });
+const player = new RecordingPlayer(box, { recording: id, kind: 'desktop', source, assets: '/vendor/client/' });
 ```
+
+(`<salsa-player>` takes the same as its `source` property.)
 
 `playbackSource(grants)` is a `RecordingSource` that asks `grants` for a `PlaybackGrant` once per
 recording, keeps it while it lives, and reads `URL/records` (or `URL/cast`) with `Authorization:
 Playback GRANT`. It asks again near the grant's end, and once when Salsa answers 401 (an expired
-grant, or one a restart of Salsa ended). Salsa answers the page only when its origin is one of
+grant, or one whose principal `[embed]` no longer lists; a restart of Salsa keeps grants). Salsa answers the page only when its origin is one of
 `[embed] origins` (CORS); a refusal rejects with Salsa's `code` (`forbidden` for a grant of another
 recording), which the player keeps. A grant source's answer that isn't a grant is `grant_source`.
 
@@ -318,6 +332,7 @@ embed terminal session's files, for 300 s), not through its backend:
 ```ts
 import { fileGrantSource } from '@salsa/client';
 
+const terminal = document.querySelector('salsa-terminal')!; // the element, of @salsa/elements
 terminal.files = fileGrantSource(async ({ session }, signal) => {
   const response = await fetch('/api/files', { method: 'POST', body: JSON.stringify({ session }), signal });
   return response.json(); // {grant, session, url, expires_at}, as Salsa answered the backend
@@ -338,5 +353,5 @@ Salsa's own page and its tests import `@salsa/client/internal` (and single modul
 asset URLs, the link it shares between its two sessions, and members marked `@internal`. It is
 Salsa's own, unstable, in no API report, and not for embedders.
 
-The public surface is `api/client.api.d.ts`, made by `node web/scripts/api-report.mjs write
-web/packages/client`; a change to it shows there.
+The whole public surface, as declarations, is `api/client.api.d.ts` in the repository: it has
+what this file leaves out (the microphone's `listen`, `pasteFormats`, and each type by name).

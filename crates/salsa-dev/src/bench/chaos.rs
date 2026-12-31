@@ -1,4 +1,4 @@
-//! `salsa-dev bench chaos`: the Phase 1 chaos suite's kill -9 of each process
+//! `salsa-dev bench chaos`: the chaos suite's kill -9 of each process
 //! (`docs/design/reliability-and-scale.md` §6), and its SLO report (`docs/reports/slo.md`).
 //!
 //! A release `salsa serve --dev` on the test sshd's `dev-ssh`, with `[limits] sessions = 1000`,
@@ -1050,9 +1050,9 @@ pub fn render(report: &Value) -> String {
             Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         }
     };
-    md.push_str("# Phase 1's SLOs under failure\n\n");
+    md.push_str("# Salsa's SLOs under failure\n\n");
     md.push_str(&format!(
-        "The Phase 1 chaos suite's kill -9 of each process (`docs/design/reliability-and-scale.md` \
+        "The chaos suite's kill -9 of each process (`docs/design/reliability-and-scale.md` \
          §6), on one node (SQLite): `salsa-dev bench chaos` kills {}{}, \
          under people's terminal sessions with every viewer attached, while a launch is begun \
          every 250 ms.",

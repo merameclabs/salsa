@@ -43,14 +43,15 @@ pub struct ImportArgs {
 #[derive(clap::Subcommand, Debug)]
 enum ImportCommand {
     /// Import Apache Guacamole's connections, users and groups: from a dump of its database
-    /// (pg_dump's or mysqldump's, of Guacamole 1.x) or its user-mapping.xml. Each SSH, VNC and
-    /// RDP connection becomes a target named after it, with its password in the vault; each group
-    /// a role (guac-NAME) its connections admit, and a user's own connections a role of theirs
-    /// (guac-user-NAME); each user's roles are granted to their email. Each connection group is
-    /// a folder of its connections, and a role that may see it and use all of them is granted on
-    /// it. It prints what it did and every parameter it left out or that Salsa does its own way.
-    /// Targets, secrets and folders that exist are kept, so running it again (with --pin) adds
-    /// what was skipped.
+    /// (pg_dump's or mysqldump's, of Guacamole 1.x) or its user-mapping.xml.
+    ///
+    /// Each SSH, VNC and RDP connection becomes a target named after it, with its password in the
+    /// vault; each group a role (guac-NAME) its connections admit, and a user's own connections a
+    /// role of theirs (guac-user-NAME); each user's roles are granted to their email. Each
+    /// connection group is a folder of its connections, and a role that may see it and use all of
+    /// them is granted on it. It prints what it did and every parameter it left out or that Salsa
+    /// does its own way. Targets, secrets and folders that exist are kept, so running it again
+    /// (with --pin) adds what was skipped.
     Guacamole(GuacamoleArgs),
 }
 

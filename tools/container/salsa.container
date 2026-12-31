@@ -16,7 +16,7 @@ NoNewPrivileges=true
 # Docker's default seccomp profile, and unshare for the sandbox's own user and network namespaces
 # ("The full sandbox"). Without this line Salsa runs all the same, with less.
 SeccompProfile=%h/.config/containers/systemd/salsa-seccomp.json
-# The URL browsers use. For another port, change it here and the host's port (the second number)
+# The URL browsers use. For another port, change it here and the host's port (the first 8443)
 # below.
 Environment=SALSA_PUBLIC_URL=http://localhost:8443
 # The host's loopback alone: Salsa serves http://localhost to the host, and refuses a connection

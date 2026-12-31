@@ -1,10 +1,11 @@
 # Salsa at scale
 
-What Salsa costs at the scale it is designed for (the bar: 5,000 computers, 2,000 live sessions
-and 1,000 agent runs on about ten nodes), measured in December 2026. Most of it was measured on
-one machine, a 7-core, 24 GB arm64 VM shared with other builds, the load beside each number. The
-checks' `scale.*` lines (`checks/scale/gate.sh`) hold what this records; "The cluster in the lab",
-at the end, is what real machines on AWS showed.
+What Salsa costs at the size it is designed for: 5,000 computers, 2,000 live sessions and 1,000
+agent runs on about ten nodes ("the bar" below). It is for someone sizing a deployment, and it was
+measured in December 2026. Most of it comes from one machine, a 7-core, 24 GB arm64 VM that other
+work shared, with the load beside each number; [The cluster in the lab](#the-cluster-in-the-lab),
+at the end, is what real machines on AWS showed. The checks' `scale.*` lines
+(`checks/scale/gate.sh`) hold Salsa to these numbers.
 
 ## The bar on three nodes
 
@@ -59,19 +60,19 @@ bar rests on: what nothing costs at the bar's size, and that a node added is its
 ### What the bar needs
 
 The bar is 2,000 live sessions and 1,000 agent runs on about ten nodes of 16 vCPUs and 64 GB.
-From the numbers here, `docs/reports/m2.md`'s density bench (PSS on a 16 vCPU / 64 GB machine) and PLAN
-§5.3's per-class costs; a row marked *estimate* rests on PLAN's figures or arithmetic, not on a
-measure of that class at that size.
+From the numbers here and a density measure on a 16 vCPU / 64 GB machine (PSS):
 
 | 2,000 sessions of | What bounds a node | A node carries | Nodes for 2,000 | |
 |---|---|---|---|---|
-| a person's terminal | memory: 4.1 MB PSS (m2; 14.7 MB RSS here, which counts the shared pages) | about 16,000 | 1 | measured |
-| an agent's terminal | memory: 2.7 MB PSS (m2) | about 25,000 | 1 | measured |
-| a `lean` desktop | the network, at PLAN's 3 Mbit/s each | about 1,000 | 2 | *estimate* |
-| a `full` desktop, office content | memory at 1080p (m2: `salsa frame` 70 MB with the full cache) | 250 to 400 | 5 to 8 | *estimate* (PLAN §5.3) |
-| a `full` desktop, full-motion video | CPU: 0.7 to 1.4 cores each, software decode | 30 to 100 | 20 to 67 | *estimate* (PLAN §5.3) |
-| a `strict` desktop | the GPU | 50 to 100 a GPU | 20 to 40 GPUs | *estimate* (PLAN §5.3) |
+| a person's terminal | memory: 4.0 MB PSS (14.7 MB RSS here, which counts the shared pages) | about 16,000 | 1 | measured |
+| an agent's terminal | memory: 2.6 MB PSS | about 25,000 | 1 | measured |
 | **1,000 runs** | memory: a runner (13 MB RSS) and its session's adapter (14 MB) | about 2,000 | 1 | measured idle at its model; *estimate* for its turns' work |
+
+A desktop costs far more, and what it costs depends on what is on it. A `full` RDP desktop holds
+70 MB for its picture at 1080p and takes up to 0.9 of a core while the whole screen changes
+([the architecture](../PLAN.md#53-cost-per-class) has each class's cost); "The cluster in the
+lab" has agents' desktops by the hundred. By default a node admits one desktop for each 256 MiB of
+its memory.
 
 The 4,000 to 5,000 computers' links are nothing to a node (5,000 are 130 MB and 2% of one CPU).
 
@@ -86,9 +87,9 @@ in the lab" measures Postgres's load).
 
 **What gives out first:**
 
-1. **A node's CPU, for full-motion desktops.** The bar's ten nodes carry 2,000 sessions of every
-   class but `full` video (300 to 1,000 on ten nodes) and `strict` (GPUs): those take 20 to 67
-   nodes, each node added its capacity added (the capacity measure: 4, 8, 12).
+1. **A node's CPU, for desktops whose content moves.** Ten nodes carry 2,000 terminals and 1,000
+   runs many times over; desktops showing video are counted in tens a node, each node added its
+   capacity added (the capacity measure: 4, 8, 12).
 2. **Then the store, at about three times the bar** (*estimate*): each desktop and each running
    run is about a transaction a second, so 6,000 to 8,000 of them are a busy database's ten
    thousand, and no node added helps. Not sooner for runs that wait: 1,000 waiting runs at the
@@ -169,7 +170,7 @@ Added in turn to the seeded cluster with its 4,000 links, a window after each:
 | a desktop (a simulated computer's) | 8 | 0.104 | 41.44 | 0.014 | 0.977 | 0.0 | 0.3–0.4 |
 | a run, running | 12 | 0.0 | 26.17 | 0.0 | 1.032 | 12.8 | 0.6–0.6 |
 
-Each is what the class added to the window before it, over the sessions added: idle sessions, held open (a run held at its model's second answer, its terminal open). A 0 is under the window's noise (the idle cluster's own reads come in whole scans of thousands of rows). Memory is RSS for the sandboxed processes (the adapter, `salsa frame`, `salsa encode`, the runner), which counts what they share: `docs/reports/m2.md`'s density bench reads a terminal's PSS as 4.1 MB.
+Each is what the class added to the window before it, over the sessions added: idle sessions, held open (a run held at its model's second answer, its terminal open). A 0 is under the window's noise (the idle cluster's own reads come in whole scans of thousands of rows). Memory is RSS for the sandboxed processes (the adapter, `salsa frame`, `salsa encode`, the runner), which counts what they share: the density bench in `docs/reports/m2-density.json` reads a terminal's PSS as 4.0 MB.
 
 ### The relay
 
@@ -504,7 +505,7 @@ The bar is 5,000 computers, 2,000 live sessions and 1,000 agent runs. At the cos
 - **CPU and memory:** 1,000 runs (a look every 20 s, still desktops) are 1.3 CPUs and 10.4 GB,
   2,000 terminals 0.35 CPU and 6 GB, 5,000 links 0.01 CPU and 140 MB: **all of it fits one node**
   of 16 vCPUs and 64 GB, which ran at 1.4% of its CPU at the most here. Moving desktops cost far more
-  ("What the bar needs", above: a `full` desktop's video 0.7 to 1.4 cores): they, not this, set the
+  (a `full` desktop takes up to 0.9 of a core while its whole screen changes): they, not this, set the
   count for people's desktops.
 - **The desktop budget** is what a node runs out of first: 246 desktops a node by default on 64 GB
   (one per 256 MiB), so **1,000 agent desktops need 5 nodes**, and **6** so that a node's loss
@@ -512,7 +513,7 @@ The bar is 5,000 computers, 2,000 live sessions and 1,000 agent runs. At the cos
   per-person limit of 16 runs at once means 1,000 runs need at least 63 people running them.
 - **The store:** the bar's runs at a look every 20 s were about **8,200 queries and 2,400
   transactions a second**, which an m7g.xlarge Postgres carries at about 40% of one CPU (3,958 queries
-  were 18% here). At T9's look every 3 s they would be 55,000, more than one Postgres: the runs'
+  were 18% here). At a look every 3 s they would be 55,000, more than one Postgres: the runs'
   queries a turn are the store's limit, before any node's. Measured again (above), a turn's 19.3
   statements make the bar's runs about 960 queries a second at a look every 20 s, and 6,400 at
   one every 3 s.

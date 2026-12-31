@@ -7,8 +7,8 @@
 # - This gate adds the required tests; the release binary alone, from an empty directory, serving
 #   its built-in web client (package.sh); the vision demo walked end to end on it, in login mode,
 #   from an empty state directory (demo.sh: tools/demo-env.sh's environment and the Playwright walk
-#   web/tests/demo/vision.spec.ts, with a scripted MCP agent); the guides (docs.py); and the vision
-#   report (report.py). No measure: earlier gates measure every path, and the report quotes them.
+#   web/tests/demo/vision.spec.ts, with a scripted MCP agent); and the guides (docs.py). No measure:
+#   earlier gates measure every path.
 # shellcheck source=../../tools/checks/gatelib.sh
 source "$REPO_ROOT/tools/checks/gatelib.sh"
 C="$GATE_DIR"
@@ -30,4 +30,3 @@ check e2e.required -- bash "$C/e2e-required.sh"
 check package.embedded --timeout 300 -- bash "$C/package.sh"
 check demo.walk --timeout 900 -- bash "$C/demo.sh"
 check docs.guides -- python3 -I "$C/docs.py"
-check vision.report -- python3 -I "$C/report.py"

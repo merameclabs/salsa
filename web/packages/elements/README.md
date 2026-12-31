@@ -1,17 +1,34 @@
 # @salsa/elements
 
-Salsa's custom elements, `<salsa-terminal>` and `<salsa-desktop>`: a Salsa terminal or desktop in
-any page, and `<salsa-player>`, a recording; and the parts of Salsa's app with text and controls of
-their own: `<salsa-targets>` (the target picker), `<salsa-recordings>` (the recordings list),
-`<salsa-confirmations>` (the confirmations inbox) and `<salsa-agent>` (the agent panel). They are on
-`@salsa/client`'s public entry. Importing the package defines the seven tags (a tag that is already
-defined is skipped) and types them in `HTMLElementTagNameMap`. `salsa-elements.js` is one file,
-which imports `@salsa/client` by that name and nothing else: a page maps that name (an import map,
-or a bundler), and a host that serves the files itself serves `salsa-elements.js` alone.
+Salsa's custom elements: a terminal, a desktop, a recording or an agent's panel of
+[Salsa](https://github.com/merameclabs/salsa), a remote-access gateway for SSH, VNC and RDP, as a
+tag in any page, with or without a framework.
+
+| Tag | What it shows |
+|---|---|
+| `<salsa-terminal>` | a live terminal on an SSH target |
+| `<salsa-desktop>` | a live desktop on a VNC or RDP target, or an agent's desktop watched and taken over |
+| `<salsa-player>` | a recording, played back |
+| `<salsa-targets>` | the target picker |
+| `<salsa-recordings>` | the recordings list |
+| `<salsa-confirmations>` | the inbox: what an agent's run holds for a person's decision or reply |
+| `<salsa-agent>` | the agent panel: a task, the run's steps, Confirm and Decline, Stop |
+
+The first three draw a picture and nothing else; the last four are the parts of Salsa's own app
+that have text and controls. None of them calls Salsa's API or holds a credential: each asks
+functions the host page gives it, which ask the host's backend.
+
+Importing the package defines the seven tags (a tag that is already defined is skipped) and types
+them in `HTMLElementTagNameMap`. `salsa-elements.js` is one file, which imports
+[`@salsa/client`](../client/README.md) by that name and nothing else: a page maps that name (an
+import map, or a bundler).
+
+**The package isn't on npm.** It is built from Salsa's repository, with `@salsa/client`
+([Installing, versions and licences](#installing-versions-and-licences)).
+[The embedder's guide](../../../docs/guides/embedding.md) walks through a whole host, page and
+backend; this file is the reference.
 
 ## A minimal page
-
-As `web/examples/plain` does:
 
 ```html
 <script type="importmap">{"imports": {"@salsa/client": "/vendor/client/salsa-client.js",
@@ -35,11 +52,12 @@ As `web/examples/plain` does:
 ```
 
 The page's backend answers `/tickets` by asking Salsa's `POST /api/v1/embed/tickets` (the
-`@salsa/client` README says how), and serves `@salsa/client`'s `dist/` under `assets`. The example
-puts the module in `host.js`, so that its CSP allows scripts from `'self'` and the import map by its
-hash alone.
+`@salsa/client` README says how; the guide's quick start has one in under 40 lines), and serves
+`@salsa/client`'s `dist/` under `assets`. `web/examples/plain` in the repository is a fuller page:
+it puts the module in a file of its own, so that its CSP allows scripts from `'self'` and the
+import map by its hash alone.
 
-## Members
+## `<salsa-terminal>` and `<salsa-desktop>`
 
 Both elements have these:
 
@@ -71,6 +89,7 @@ Both elements have these:
 | `aria-describedby` | attribute (desktop) | ids, in the element's own tree, of what describes the desktop (a hint of how to leave it, say): its text field, which has the keyboard, takes them as its description, since an id can't reach into the shadow root; live |
 | `muted` | boolean attribute and property (desktop) | the sound muted; live |
 | `zoom` | attribute and property (desktop) | `fit` (the default; another value reads as it): a desktop larger than the element is scaled down to fit it, never up; or `100%`: it scrolls in the element; live |
+| `follow-along` / `followAlong` | boolean attribute and property (desktop) | while it is set on a watched agent's desktop, each of the agent's pointer actions shows its target first, and goes 600 ms later; live |
 | `screen-reader` / `screenReader` | boolean attribute and property (terminal) | screen-reader mode: a visually hidden mirror of the rows and a live region in the shadow root; live |
 | `watchers` | read-only property | the session's `WatchersDetail`, or `null` |
 | `lease` | read-only property | a watched agent session's `LeaseDetail`, or `null` |
@@ -78,10 +97,10 @@ Both elements have these:
 | `join(session)` | method | as `connect()`, but joins the session: a `TypeError` without `tickets`, an `InvalidStateError` while one is connecting or open |
 | `answer(round, answers)` | method | answers a `salsa-prompt` round |
 | `paste(text)` | method | the library's `paste` |
+| `pasteFormats(formats)` | method (desktop) | the library's `pasteFormats`: a clipboard's text, and its HTML and PNG |
 | `refreshTheme()` | method (terminal) | reads the `--salsa-terminal-*` colours again and redraws the open terminal, its scrollback too, in them, and gives them to the gateway; a host calls it after it changes its theme. A change of `prefers-color-scheme` calls it by itself |
 
-Attributes set before `connect()` or `join()` apply to the session made there. Removing the element
-still closes its session.
+Attributes set before `connect()` or `join()` apply to the session made there.
 
 `<salsa-desktop>` also has `protocol` (attribute and property): `vnc`, the default, keeps the
 desktop's own size, fitted to the element or scrolling in it (`zoom`); `rdp` asks the target for the element's size and
@@ -128,7 +147,7 @@ over and Hand back through the API's `agent_session_lease`
 (`POST /api/v1/me/agent-sessions/{handle}/lease`): `{"op": "pause" | "hand_back"}`, or
 `{"op": "take_over", "viewer": element.status.viewer}`, which gives this element the keyboard and
 the pointer. In a host's own page, the host's backend makes that call, and the element takes over
-only if its `join` ticket (and its `resume`s) were asked for with `"control": true` (`embed_ticket`;
+only if its `join` ticket (and its `resume`s) was asked for with `"control": true` (`embed_ticket`;
 the embedder's guide, "Taking it over"): without it the element is a live view, which only watches.
 
 ## `<salsa-player>`
@@ -146,8 +165,9 @@ the embedder's guide, "Taking it over"): without it the element is a live view, 
 ```
 
 A recording, played by `@salsa/client`'s `RecordingPlayer`. It is **headless**: it draws the
-recording (`::part(screen)`), a desktop's pointer (`::part(pointer)`) and a seek's display
-checkpoint (`::part(checkpoint)`), and has no control and no text; the host draws its own. Where it
+recording (`::part(screen)`), a desktop's pointer (`::part(pointer)`), a seek's display
+checkpoint (`::part(checkpoint)`) and, greyed, the fields an agent typed a secret into
+(`::part(blanks)`), and has no control and no text; the host draws its own. Where it
 is shorter than a recorded terminal, it scrolls to the row the output reached.
 
 | Member | Kind | What |
@@ -180,8 +200,12 @@ as Salsa's app does), and the four constants are then empty objects. A host that
 `<salsa-confirmations>` can leave it out the same way: `__SALSA_ELEMENTS_CONFIRMATIONS__` as `false`
 skips its `define`, and its bundler drops the element's code (Salsa's app does this too). And one
 whose own code never reads `PROPERTIES.tokens`, the table of the design tokens' names, defines
-`__SALSA_ELEMENTS_HOST__` as `false`: the table is then empty. Each piece a host's tests look for has a `data-testid` starting `salsa-`, inside an
-open shadow root (Playwright's `getByTestId` finds it), and is in the tree only while it shows.
+`__SALSA_ELEMENTS_HOST__` as `false`: the table is then empty.
+
+Each piece a host's tests look for has a `data-testid` starting `salsa-`, inside an open shadow
+root (Playwright's `getByTestId` finds it). Most are in the tree only while they show; a few (the
+counts, an error's line, the agent's status) stay there, empty or hidden.
+
 `web/examples/plain/elements.js` uses all four. The three lists (not the agent) are also the entry
 `@salsa/elements/lists` (`dist/salsa-lists.js`), which imports nothing: a page that shows only lists
 loads none of the sessions' code, as Salsa's home does. The main entry has a copy of its own, so
@@ -215,6 +239,9 @@ agent.source = { providers, start, events, stop, decide };                      
 | `items`, `state` | read-only | the targets shown; `idle`, `loading`, `error` or `ready` |
 | `refresh()` | method | lists again from the first page |
 
+It has two slots for the host's own pieces: `above`, between the search and the list (Salsa's home
+puts the targets opened last there), and `heading`, the list's heading beside its count.
+
 Each change of the search asks the source again, and an older answer that comes later is dropped
 (its `signal` aborts); the list shown stays until the new one comes. Show more follows
 `next_cursor` with the search it listed with, and is busy while a first page is on its way (a new
@@ -246,6 +273,9 @@ A recording is `{id, kind, target, who?, principal?, started_at, duration_ms, st
 `recording_list` gives it; the Who column shows when an item has `who`. Event: `salsa-open`
 (`{recording}`, cancelable: it keeps a link from being followed and the player from playing it).
 A recording still listed keeps its row as a target does, a Live one turned Complete among them.
+Its table scrolls sideways in a region that the keyboard reaches, a landmark named by the table's
+caption ("Recordings"): don't also name the section around it "Recordings", or a screen reader
+lists two landmarks with the same name.
 Test ids: `salsa-recordings-table`, `salsa-recording-ID`, `salsa-recordings-who`, `-count`, `-more`,
 `-empty`, `-loading`, `-error`, `-retry`.
 
@@ -257,7 +287,7 @@ change (`sleeping`) with Open, each of which calls the host's `open`.
 | Member | Kind | What |
 |---|---|---|
 | `interval` | attribute and property | seconds between reads of the source; 0 (the default): only at `refresh()` and after a decision |
-| `source` | property | `(signal) => Promise<{items}>`, each `{id, kind?, what, task?, target?, detail?, expires_at?}` (and any member of the host's own) |
+| `source` | property | `(signal) => Promise<{items}>`, each `{id, kind?, what, task?, target?, detail?, expires_at?, cut?}` (and any member of the host's own). `cut: true` says the item's words aren't all of what is held: it then has Decline and no Confirm (`messages.cut` in its place) |
 | `decide` | property | `(item, 'confirm' \| 'decline') => Promise`: its rejection is shown on the item |
 | `open` | property | `(item) => unknown`, for an item whose `kind` is `asking` or `sleeping`: shows the run where the person replies or wakes it (its `<salsa-agent>`); a rejection or a throw is shown on the item. With none, Reply and Open are disabled |
 | `messages`, `items`, `state`, `refresh()` | | as above |
@@ -315,8 +345,9 @@ it can show the agent's desktop.
 
 - **The head** is one row where it has the room (Salsa's panel, 22rem wide, has it), and two where
   it hasn't: the run's state in a word, a pill in the state's colour (`part="state"`: Starting,
-  Working, Waiting for you, Paused, Yours, Sleeping, Retrying, Done, Failed, Stopped, Out of
-  tokens, Killed; `messages.pill`); its provider and target (`part="run"`, `messages.meta`; pointed at, it says the
+  Working, Waiting for you, Paused, Yours, Sleeping, Retrying, Done, Unfinished (its agent says
+  it is done, and its last change failed), Failed, Stopped, Out of tokens, Killed;
+  `messages.pill`); its provider and target (`part="run"`, `messages.meta`; pointed at, it says the
   model and the task); and its controls together (`part="actions"`): Wake, the lease's group
   (`part="lease"`: Pause, Take over, Hand back), the link that watches, Stop (the danger action),
   then New task (the task form again, with the providers read again: one chosen stays chosen while
@@ -404,15 +435,16 @@ kind; a confirmation's once it is decided), `salsa-agent-request-reason`, `salsa
 
 ## Styling, and what it leaves alone
 
-- The shadow root is open, with `delegatesFocus`. Its styles are one adopted (constructable) style
-  sheet. Nothing goes into the document: no `<style>` or `<link>`, no change to
-  `document.adoptedStyleSheets`, and no global property.
+- The shadow root is open, with `delegatesFocus` (but `<salsa-player>`'s, which takes no focus).
+  Its styles are adopted (constructable) style sheets. Nothing goes into the document: no
+  `<style>` or `<link>`, no change to `document.adoptedStyleSheets`, and no global property.
 - `:host` is a block, 24rem tall unless the host page says otherwise: the host gives the element
   its size. A terminal fits it, an rdp desktop asks for it, and a vnc desktop larger than it is fitted
   to it (or scrolls in it at `zoom="100%"`). A terminal that joined as a viewer keeps its
   controller's size, and scrolls in the element when larger: a sideways wheel (or Shift with the
   wheel) scrolls it, and the wheel up and down the terminal's scrollback.
-- `--salsa-background` colours the box around the picture (default `#1a1b26`, as Salsa's page).
+- `--salsa-background` colours the box around the picture (default `#1a1b26`, as Salsa's page),
+  and `--salsa-agent-mark` an agent's marks over a watched desktop (default `#7c3aed`).
 - `--salsa-terminal-padding` is room between a terminal's text and the element's edges, on every
   side, in the terminal's background (default `0`; Salsa's app sets 12 px). `<salsa-terminal>`'s
   columns and rows fit the space inside it, and `<salsa-player>` keeps it around a terminal's or an
@@ -426,18 +458,19 @@ kind; a confirmation's once it is decided), `salsa-agent-request-reason`, `salsa
   for the rest: `--salsa-color-bg`, `-surface`, `-sunken`, `-text`, `-text-muted`, `-border`,
   `-border-subtle`, `-accent`, `-accent-text`, `-danger` and `-focus`, `--salsa-font-family-mono`,
   `--salsa-font-size-1`, `--salsa-space-1` to `-4` and `--salsa-radius`, each Salsa's light theme's
-  value when unset. The agent also reads the status colours, each with the `-subtle` it stands on
-  (`--salsa-color-warning`, `-danger` and `-info`: a state's pill, a held action's
-  card, the agent's request; Done has the neutral colours), `--salsa-color-danger-text` (Stop's words, on `-danger`),
+  value when unset. The recordings list and the agent also read the status colours, each with the
+  `-subtle` it stands on (`--salsa-color-success`, `-warning`, `-danger` and `-info`: a
+  recording's state, a run's pill, a held action's card, the agent's request; a run that is Done
+  has the neutral colours). The agent reads `--salsa-color-danger-text` (Stop's words, on `-danger`),
   `--salsa-color-accent-subtle` (behind the person's own words) and `--salsa-radius-lg` (a
   message's and a card's corners). What it colours with a token it also
   gives that theme's text colour, so a host that sets the surfaces sets `--salsa-color-text` too. Two fall back to an older one first, so that a theme written before them still
   holds: `-sunken` (a field's background) to `-bg`, and `-border-subtle` (the lines between rows and
   around cards) to `-border`. Their pieces are named by `part` (`::part(list)`, `::part(target)`,
   `::part(table)`, `::part(steps)`…).
-- `PROPERTIES` names every custom property the elements read; the embedder's guide
-  (`docs/guides/embedding.md`, "Theming") lists the same, with Salsa's values, and
-  `checks/embed/theme.py` holds the two together.
+- `PROPERTIES` names every custom property the elements read;
+  [the embedder's guide](../../../docs/guides/embedding.md#theming) (`docs/guides/embedding.md`,
+  "Theming") lists each with Salsa's value and what it colours.
 - `::part(screen)` is the drawing surface: the terminal's canvas, or the desktop's visible canvas.
 - Under a host CSP of `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'
   data: blob:; connect-src 'self' wss://SALSA https://SALSA; worker-src 'self';
@@ -445,17 +478,18 @@ kind; a confirmation's once it is decided), `salsa-agent-request-reason`, `salsa
   `connect-src` needs `'self'` for the WebAssembly the library fetches from the assets base, as
   well as Salsa's `wss:` and `https:` (WebTransport) URLs, and `img-src` the desktop's cursor
   (`@salsa/client`'s README, "Assets, and the host page's CSP"). The plain example's `serve.py`
-  sends this policy, with a hash for its import map in `script-src`.
+  sends these directives, with a hash for its import map in `script-src`.
 
-The public surface is `api/elements.api.d.ts`, made by `node web/scripts/api-report.mjs write
-web/packages/elements`.
+The whole public surface, as declarations, is `api/elements.api.d.ts` in the repository.
 
 ## Installing, versions and licences
 
-The package isn't on npm. `just packages`, in Salsa's repository, makes its tarball and
-`@salsa/client`'s, which a host installs together: it depends on `@salsa/client` at exactly its
-own version, and on nothing else (the embedder's guide, `docs/guides/embedding.md`, "Installing
-the packages"). The tarball has the package's types, its licence (`LICENSE.md`) and the licence of
+The package isn't on npm. `nix develop -c just packages`, in a clone of Salsa's repository, makes
+its tarball and `@salsa/client`'s in `target/packages/`, which a host installs together (`npm
+install ./salsa-client-VERSION.tgz ./salsa-elements-VERSION.tgz`): it depends on `@salsa/client`
+at exactly its own version, and on nothing else (the embedder's guide,
+`docs/guides/embedding.md`, "Installing the packages"). A release of Salsa carries the same two
+files. The tarball has the package's types, its licence (`LICENSE.md`) and the licence of
 the icons its files carry, Lucide's (`THIRD-PARTY-NOTICES.md`). Its version is semantic, and one
 with `@salsa/client`'s: what each number promises, and how a member is deprecated before it goes,
 is in the guide's "Versions and what stays stable".

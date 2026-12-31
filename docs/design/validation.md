@@ -1,137 +1,127 @@
 # Design: validation
 
-Part of Salsa's design (`../PLAN.md` §3, §10).
+How Salsa's claims are held: what is measured and how, which hosts, browsers and agent hosts it
+has been run against, and what hasn't been tried. It is for someone weighing the numbers on
+other pages, or adding a check. [`checks/README.md`](../../checks/README.md) lists the checks
+themselves, and [the reports](../reports/README.md) are the measurements.
+[§8](#8-not-done) lists what a reader might expect and hasn't been done.
 
-## 1. Measurement rig
+## 1. How things are measured
 
-**Glass-to-glass latency:**
-- A USB HID microcontroller injects keyboard and mouse input.
-- A photodiode on the panel detects the result.
-- This is the only true glass-to-glass measure. It covers native mstsc and Windows App too.
+Every number Salsa publishes is software timing: a check, a benchmark or a lab script reads a
+clock on the machine it runs on.
 
-**Browser-internal timing:** Perfetto. Canvas presentation time isn't exposed to web APIs.
+- **Latency in the browser** is taken from the page's own events and frames in a headless
+  Chromium (a key's event to the first frame that shows its effect).
+- **Latency the gateway adds** is the time from a message's arrival at the node to its
+  departure.
+- **Cost** is CPU time and proportional memory (PSS) read from `/proc`, for each process.
+- **Limits in checks.** A check that measures holds the number to a limit, and fails when it is
+  over. The limits are set for a development machine, so they are looser than the targets in
+  [the architecture](../PLAN.md) §3, which they name.
 
-**Gateway latency (T1):** SO_TIMESTAMPING, or packet capture with key logging. Pacing and
-congestion-window waits are reported separately.
+Nothing is measured glass to glass, from a physical key to light on a panel, and nothing is
+compared with a native client such as `mstsc`.
 
-**Field telemetry:**
-- per-frame source id, ingress, egress, arrival, decode and *submitted* timestamps;
-- presentation time only on V paths rendered through `<video>` with rVFC (MediaStreamTrackGenerator
-  on Chrome, VideoTrackGenerator on Safari 18+).
+## 2. Networks
 
-## 2. Network matrix
+- **The benchmark** shapes a real link into six profiles (`bench/profiles.toml`): a LAN,
+  broadband, transcontinental, lossy Wi-Fi (2% loss each way), mobile and a constrained link
+  (250 ms, 1 Mbit/s).
+- **Checks** of the transports use `netem` for delay and loss, and a link that drops UDP, to
+  hold the fall back to WSS.
 
-**Synthetic cases:** about 20 netem cases, each with:
-- **fixed-millisecond bottleneck buffers**;
-- Gilbert-Elliott bursty loss at 0.5–5%;
-- RTT of 1, 20, 80 or 200 ms;
-- rate caps of 2, 10 or 50 Mbps.
+## 3. Hosts and browsers
 
-**Real traces:** Mahimahi recordings of LTE and hotel Wi-Fi.
+**RDP hosts** run in a lab, with the table in [Desktops](../desktops.md#rdp-desktops): Windows
+Server 2016, 2019, 2022 and 2025, and GNOME Remote Desktop. xrdp 0.9 works with `auth = "tls"`. The checks run against FreeRDP's server.
 
-**Constrained networks:**
-- a case where UDP is rate-policed;
-- a WSS-only enterprise proxy.
+**VNC servers:** TigerVNC and x11vnc in the checks. macOS Screen Sharing and a Proxmox console
+by hand in a lab.
 
-**S3 comparisons:**
-- V against WebRTC at 1–2% bursty loss;
-- Cubic against BBRv3.
+**SSH servers:** OpenSSH.
 
-## 3. Interop lab (nightly)
+**Browsers:** the app was walked in Chrome, Edge and Firefox on Windows and in Safari on macOS
+([`reports/browser-matrix.md`](../reports/browser-matrix.md)). The browser tests run in
+Chromium.
 
-**Windows:**
-- **Versions:** Windows 10 22H2; Windows 11 24H2 and 25H2; Server 2016, 2019, 2022 and 2025.
-- **Variants:** each with and without a GPU, with and without the AVC444 GPO, plus an RDSH farm
-  with a broker.
-- **Recorded per host:**
-  - the negotiated caps, including Server 2016's ceiling;
-  - W;
-  - the codec histogram and LC mix;
-  - whether the first frame after an `Epoch` is an IDR;
-  - whether a re-advertise accepts changed flags.
+## 4. Agents
 
-**Other targets:**
-- **RDP:** xrdp 0.9 (legacy) and 0.10, gnome-remote-desktop, KRDP.
-- **VNC:** TigerVNC, x11vnc/Xvfb, QEMU/Proxmox, macOS Screen Sharing, RealVNC.
-- **SSH:** OpenSSH, Dropbear, and network gear images.
-
-**Browsers:**
-- Chrome, Edge, Firefox (current and ESR 128+; **not** ESR 115, which lacks WebCodecs) and
-  Safari 26.x;
-- on Windows, macOS, Linux, iPadOS and ChromeOS.
-
-## 4. Agent host matrix (S8)
-
-**Hosts:**
-- Claude Code;
-- claude.ai and Claude Desktop;
-- ChatGPT developer mode;
-- VS Code;
-- Cursor;
-- the OpenAI Agents SDK;
-- the Anthropic MCP connector and OpenAI hosted MCP (text-only connectors).
-
-**Tests for each host:**
-- **retry** with no double actions, and `step` handled correctly ≥ 99% of the time under
-  parallel calls;
-- **approval** (`confirm` timeouts, MRTR without loops);
-- **revoke** and take-over;
-- **timeout** clamping;
-- **image delivery**.
-
-**Settle corpus:** spinners, video, toasts, first-logon Windows, Progressive refinement, caret
-blink. The target is zero false settles.
-
-**Measurements:**
-- T9 density, with paced recording and with full-rate recording;
-- median image tokens per step;
-- the 60-minute ack-floor behaviour on Windows.
+- **Agent hosts.** Claude Code, VS Code's MCP handshake (with the MCP TypeScript SDK's client)
+  and the OpenAI Agents SDK ran the retry, confirmation, revocation, timeout and image scenarios
+  against Salsa's server, each driven by a scripted model, not its real one. [Agents on real tasks](../reports/yardstick.md) has
+  runs with real models.
+- **Settling.** An observation after an action waits for the screen to settle. A corpus of
+  screens that never quite settle (a spinner, a toast, a video, a blinking caret) is held to
+  zero false "settled" answers (`checks/43-settling-steps-and-staleness-on/corpus.sh`).
+- **Density.** `checks/desktop/t9.py` runs 200 agents' desktops on one machine
+  (`reports/t9-density.json`).
+- **MCP conformance:** the MCP conformance suite's server scenarios that apply to Salsa run
+  against it (`checks/08-mcp-server/conformance.sh`).
 
 ## 5. Correctness
 
-- **Codecs:** differential decoding against FreeRDP on recorded GFX streams. Lossless codecs must
-  be bit-exact.
-- **V:** text legibility on the text corpus at the configured bitrate.
-- **Terminals:** fuzzed differential tests between the gateway engine and the client renderer,
-  plus vttest and esctest.
-- **Agents:** the MCP conformance suite.
-- **Parsers:** continuous fuzzing of every parser (SWP, GFX, RFB, VT, SSH callbacks, CIMD
-  documents).
+- **The wire protocol:** the Rust and TypeScript implementations of SWP are held to one file of
+  golden vectors (`testdata/swp/vectors.json`).
+- **RDP codecs:** Salsa's decoders are compared with FreeRDP's on recorded streams
+  (`checks/27-rdp-windows-codecs/differential.sh`).
+- **Terminals:** the gateway's engine and the browser's are fed the same random streams, at
+  least 100,000 of them, and must end on the same screen with none diverging
+  (`checks/04-terminal-client/`). `vttest` and `esctest` run against the gateway's engine
+  (`checks/03-terminal-fidelity/`).
+- **Fuzzing:** four targets, for the parsers of bytes an attacker controls: SWP, the terminal's
+  VT stream, RFB and RDP graphics (`crates/salsa-fuzz/`). The checks run each briefly.
+- **Failure:** `kill -9` of each of Salsa's processes, and of a whole node in a cluster, with
+  what must survive checked ([`reports/slo.md`](../reports/slo.md)).
+- **The API:** every request the app makes must be an operation of `api/openapi.json`, and the
+  guides' examples are checked against it.
 
 ## 6. Comparators
 
-- **Humans:** Guacamole 1.6, rustguac (H.264 passthrough), KasmVNC 1.5, Selkies 2.0, IronRDP web,
-  native Windows App and mstsc.
-- **Agents:** E2B Desktop, Daytona, Cua.
+One: Apache Guacamole 1.6, on the same targets, in the same browser, over the same shaped
+links ([`reports/bench.md`](../reports/bench.md)). `bench/` is the tool, and anyone can run it.
 
 ## 7. Accessibility
 
 Each line names the test that holds it (`web/tests/e2e/`).
 
-- The canvas has `role="application"` and an accessible name ("Remote desktop", on a desktop's
-  screen). Held by `app-a11y.spec.ts`, "no axe violation on any route, in either theme", which
-  finds the desktop's screen by that role and name, and runs axe on every route of the app in both
+- A desktop's canvas has `role="application"` and an accessible name ("Remote desktop"). Held
+  by `app-a11y.spec.ts`, "no axe violation on any route, in either theme", which finds the
+  desktop's screen by that role and name, and runs axe on every route of the app in both
   themes: it fails for a view of `web/app/src/routes.ts` it ran no axe on.
 - There is a documented escape from key capture (WCAG 2.1.2): Ctrl+Alt+Shift+Enter, or the
-  person's own chord, which the session's toolbar says beside it and `docs/homelab.md` documents.
-  Held by `app-session.spec.ts`, "the escape chord leaves the session for its toolbar" (and its
-  hint, in "a terminal opens in the app through the elements, and closes"), `desktop-input.spec.ts`,
+  person's own chord, which the session's toolbar says beside it and
+  [the user's guide](../guides/user.md#the-keyboard-and-the-escape-chord) documents. Held by
+  `app-session.spec.ts`, "the escape chord leaves the session for its toolbar" (and its hint, in
+  "a terminal opens in the app through the elements, and closes"), `desktop-input.spec.ts`,
   "a viewer's escape chord moves focus out of the desktop, which has no toolbar", and
   `desktop-keyboard.spec.ts`, "full screen locks the keyboard, and the escape chord leaves it".
-- The take-over and hand-back controls sit outside the capture area: in the session's bar, never in
-  the element. Held by `app-runs-lease.spec.ts`, "an MCP agent's desktop, watched in a tab, asks
-  for a person; they take over and hand back".
+- The take-over and hand-back controls sit outside the capture area: in the session's bar,
+  never in the element. Held by `app-runs-lease.spec.ts`, "an MCP agent's desktop, watched in a
+  tab, asks for a person; they take over and hand back".
 - An `aria-live` log announces agent actions: the agent panel's steps are a `role="log"` (polite
-  live region) that each step joins as it happens. Held by `app-runs.spec.ts`, "an admin sets up a
-  provider, and a person gives an agent a task beside a desktop and follows it to the end".
-- The terminal has a screen-reader mode, which is a pass criterion for S4. Held by
-  `app-session-controls.spec.ts`, "screen-reader mode mirrors the terminal's rows and announces new
-  output", and `screen-reader.spec.ts` (its four tests: off until turned on, the rows mirrored,
-  new output announced once, the alternate screen followed).
+  live region) that each step joins as it happens. Held by `app-runs.spec.ts`, "an admin sets up
+  a provider, and a person gives an agent a task beside a desktop and follows it to the end".
+- The terminal has a screen-reader mode. Held by `app-session-controls.spec.ts`, "screen-reader
+  mode mirrors the terminal's rows and announces new output", and `screen-reader.spec.ts` (its
+  four tests: off until turned on, the rows mirrored, new output announced once, the alternate
+  screen followed).
 - The web UI has stable test IDs, and every UI action has an API equivalent. Held by
   `app-a11y.spec.ts`, whose run of every route also fails for a control (a link, a button, a
   field, anything focusable) with no `data-testid`, and by `app-contract.spec.ts`, "every request
   the app makes is an operation of api/openapi.json or a sign-in route, and the CSP holds".
-- A screen-reader pass in a real screen reader is a person's to do:
-  sign in, a terminal in screen-reader mode, a desktop and its escape chord, the agent panel's log
-  during a run, a confirmation answered.
+
+## 8. Not done
+
+- **A glass-to-glass latency rig,** and any comparison with native clients.
+- **A pass with a real screen reader.** The tests above check roles, names and live regions,
+  not what a person using NVDA, JAWS or VoiceOver hears.
+- **Hosts not run:** desktop Windows 10 and 11, KDE's KRDP, RealVNC, QEMU's own VNC server,
+  Dropbear and network gear's SSH.
+- **Browsers not run:** Firefox ESR, ChromeOS, and Safari on an iPad (a first try failed to
+  open desktops, and the fix hasn't been tried there).
+- **Agent hosts not run:** claude.ai, ChatGPT and Cursor.
+- **Networks not run:** recorded traces of mobile and hotel networks, and bursty loss models.
+- **Comparators not run:** KasmVNC, Selkies, rustguac, and agents' desktop services.
+- **Continuous fuzzing,** and fuzz targets for the SSH, clipboard, audio and CredSSP parsers.
+- **A cluster larger than three nodes** ([`reports/scale.md`](../reports/scale.md)).

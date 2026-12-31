@@ -285,7 +285,7 @@ metric t10.desktops t10_desktops_key_p99 .first_key_ms.p99 le 5000 ms "each from
 metric t10.desktops t10_desktops_rate '.rate_held | if . then 1 else 0 end' ge 1 bool "the resyncs' bucket holds its rates"
 metric t10.desktops t10_desktops_held .resyncs.held ge 1 count "the bucket held resyncs back"
 
-# The Phase 1 chaos suite (docs/design/reliability-and-scale.md §6; docs/reports/slo.md): kill -9
+# The chaos suite (docs/design/reliability-and-scale.md §6; docs/reports/slo.md): kill -9
 # of an adapter, the edge, the keys process, the dialer and salsa serve in turn, under 10 people's
 # terminal sessions and a launch begun every 250 ms, salsa serve started again 1 s after each death
 # that stops it (the operator guide's RestartSec). Each SLO on one node: no session ended outside

@@ -39,7 +39,7 @@ async function refusal(response: Response): Promise<Error> {
  * A `RecordingSource` that reads each recording from Salsa with a playback grant from `grants`:
  * `<salsa-player>`'s `source`, or a `RecordingPlayer`'s. It asks for a grant once per recording and
  * keeps it while it lives, and asks again when it is near its end, or when Salsa answers 401 (an
- * expired grant, or one a restart of Salsa ended). Salsa's refusal rejects with its `code`.
+ * expired grant). Salsa's refusal rejects with its `code`.
  */
 export function playbackSource(grants: PlaybackGrantSource): RecordingSource {
   if (typeof grants !== 'function') throw new TypeError('playbackSource takes a function that asks for a grant');
@@ -54,7 +54,7 @@ export function playbackSource(grants: PlaybackGrantSource): RecordingSource {
   };
   const source = async (request: RecordingRequest, signal: AbortSignal): Promise<Response> => {
     let response = await read(await grant(request.recording, signal, false), request, signal);
-    // Once more with a new grant: the one kept had ended (its time, or Salsa's restart).
+    // Once more with a new grant: the one kept had ended.
     if (response.status === 401) {
       void response.body?.cancel();
       response = await read(await grant(request.recording, signal, true), request, signal);

@@ -1941,7 +1941,7 @@ curl -sk https://127.0.0.1:8543/api/dev/clients             # {"links","store_ca
 ### A flood before sign-in: `salsa-dev flood`
 
 `salsa-dev flood` is one address's connections that never authenticate, to see what the server's
-`[pre_auth]` caps do with them (docs/guides/operator.md, "Connections before sign-in"): `--tcp N`
+`[pre_auth]` caps do with them (docs/guides/operator-upkeep.md, "Connections before sign-in"): `--tcp N`
 connections that never start TLS and `--quic N` WebTransport sessions that never send `Hello`, from
 `--from IP` (any of 127.0.0.0/8 but 127.0.0.1, which the caps don't apply to by default). It holds
 what the server takes until the server closes it, and prints one line. Against `just dev-ssh`

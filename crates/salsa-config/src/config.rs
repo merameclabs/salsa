@@ -267,7 +267,7 @@
 //!                           # recording holds about that; "full_rate" by default under
 //!                           # fail_closed
 //! audit_track = false       # true: a desktop with a salsa frame (not a lean one) also records
-//!                           # a 2-a-second H.264 video of its picture, which its recording's
+//!                           # a 2-a-second AV1 video of its picture, which its recording's
 //!                           # video is muxed from at once instead of replayed; it costs about
 //!                           # 30 MB and up to 2% of a core per 1080p session
 //! checkpoints = true        # false: a desktop with a salsa frame records no display
@@ -2241,7 +2241,8 @@ pub const NO_H264_DECODER: &str = "this build of Salsa has no H.264 decoder of i
 /// `[rdp] h264_decoder`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum H264Decoder {
-    /// OpenH264, compiled from source (homelab.md's licensing note).
+    /// OpenH264, compiled from source (the licensing note in `docs/guides/operator.md`, "Build
+    /// from source").
     OpenH264,
 }
 

@@ -51,7 +51,8 @@ pub struct ServerArgs {
     /// Print the API's JSON response instead of the output. The exit status doesn't change.
     #[arg(long)]
     pub json: bool,
-    /// The agent file: JSON with exactly url (https://HOST:PORT), principal (a service
+    /// The agent file: JSON with exactly url (https://HOST:PORT, or http://localhost:PORT for a
+    /// Salsa on this machine), principal (a service
     /// principal's name), key_file (its PKCS#8 PEM key, mode 0600) and an optional ca_file (PEM
     /// certificates to trust, else the web PKI's); relative paths are relative to the file
     /// [default: $SALSA_AGENT_FILE, else dev-agent.json in the state directory, which salsa
@@ -154,7 +155,7 @@ pub struct ExecArgs {
     pub sudo_secret_ref: Option<String>,
     #[command(flatten)]
     pub server: ServerArgs,
-    /// The target, as salsa serve's config names it.
+    /// The target's name, as salsa target list and the app show it.
     pub target: String,
     /// The command. Its words are joined with spaces, as ssh does.
     #[arg(

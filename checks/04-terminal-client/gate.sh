@@ -43,8 +43,6 @@ metric fuzz fuzz_self_test_kinds \
   ge 6 kinds "the comparator catches each kind"
 metric fuzz fuzz_2027_divergent_cases .mode2027.divergent_cases ge 0 cases \
   "evidence only: mode 2027 stays pinned off"
-# After the fuzz measurement: the report's numbers must be this run's.
-check s4.report -- bash "$C/s4-report.sh"
 
 # T3 in the browser, and screen-reader mode under a flood.
 measure browser --timeout 900 -- bash "$C/browser-perf.sh"

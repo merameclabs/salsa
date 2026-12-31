@@ -65,7 +65,7 @@ def faults(readme: str, homelab: str) -> list[str]:
         (root / "crates/salsa-adapter/src/vnc/rfb.rs").write_text(RFB)
         (root / "docs").mkdir()
         (root / "README.md").write_text(readme)
-        (root / "docs/homelab.md").write_text("# Homelab\n\n" + homelab)
+        (root / "docs/desktops.md").write_text("# Homelab\n\n" + homelab)
         return vnc_docs.faults(root)
 
 
@@ -75,8 +75,8 @@ class Faults(unittest.TestCase):
         found = faults(README_STALE, HOMELAB_STALE)
         self.assertIn("README.md: VNC desktops says Tight doesn't work yet", found)
         self.assertIn("README.md: VNC desktops doesn't list Tight as working", found)
-        self.assertIn("docs/homelab.md: VNC's What doesn't yet names Tight", found)
-        self.assertIn("docs/homelab.md: VNC's What works doesn't list Tight", found)
+        self.assertIn("docs/desktops.md: VNC's What doesn't yet names Tight", found)
+        self.assertIn("docs/desktops.md: VNC's What works doesn't list Tight", found)
 
     def test_a_part_still_to_come_passes(self):
         self.assertEqual(faults(README_NOW, HOMELAB_NOW), [])
