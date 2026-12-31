@@ -50,7 +50,7 @@ tracing.workspace = true
 url.workspace = true
 web-transport-quinn.workspace = true
 zeroize.workspace = true
-# A viewer's packed display stream (`pack.rs`): compression of what the adapter checked.
+# The built-in web client's files, compressed as the edge starts (`web_pack.rs`).
 zstd.workspace = true
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 

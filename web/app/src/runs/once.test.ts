@@ -13,6 +13,7 @@ const OTHER: RunRequest = { ...ASKED, task: 'Count the words.' };
 const LOST = new TypeError('Failed to fetch');
 const AWAY = new ApiError(503, 'store_away', 'try again', true, null);
 const FULL = new ApiError(400, 'invalid_request', 'you have 16 runs going', false, null);
+const NO_KEY = new ApiError(400, 'invalid_request', 'a member breaks its rule', false, [{ in: 'body', name: '/start_key', detail: "isn't a member of RunRequest" }]);
 
 /** A server that answers with `answers` in turn, then with a run; `keys` are those it was sent. */
 function server(...answers: Error[]) {
@@ -52,6 +53,24 @@ test('a refusal of what was asked for leaves nothing in doubt', async () => {
   await assert.rejects(once.start(ASKED, create), FULL);
   assert.equal(once.doubt, 'none');
   assert.equal(once.leaves(OTHER), false);
+});
+
+test('a server from before keys gets the Start without one, unless one went unanswered', async () => {
+  const once = new Once();
+  const old = server(NO_KEY);
+  assert.equal((await once.start(ASKED, old.create)).id, 'ru-2');
+  assert.equal(old.keys[1], undefined);
+  assert.equal(once.doubt, 'none');
+  // An earlier one may have started it: nothing more is sent, and the doubt can't be settled.
+  const mixed = server(LOST, NO_KEY);
+  await assert.rejects(once.start(ASKED, mixed.create), LOST);
+  await assert.rejects(once.start(ASKED, mixed.create), /no answer came to an earlier start/);
+  assert.equal(mixed.keys.length, 2);
+  assert.equal(once.doubt, 'unsafe');
+  // Nor when the one without a key had no answer.
+  once.forget();
+  await assert.rejects(once.start(ASKED, server(NO_KEY, LOST).create), LOST);
+  assert.equal(once.doubt, 'unsafe');
 });
 
 test('an answer that comes after a sign-out says nothing of the next Start', async () => {

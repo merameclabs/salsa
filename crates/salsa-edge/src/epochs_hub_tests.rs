@@ -20,8 +20,7 @@ use super::primary_tests::{
 use super::testing::{Conn, PlayedHub, rdp_desktop_with, settle};
 use super::*;
 
-/// These hubs force `Epoch`s: that is `[rdp] epochs =
-/// "in-channel"`, which these run under.
+/// These hubs force `Epoch`s: their host resets in-channel (`RdpEpochs::InChannel`).
 async fn rdp_desktop(
     audit: Arc<crate::audit::Audit>,
     lean: bool,
@@ -36,7 +35,7 @@ async fn rdp_desktop(
     rdp_desktop_with(audit, lean, egress, link, linger, Vec::new(), mode).await
 }
 
-/// A full session of a host that makes no `Epoch` when asked (`[rdp] epochs` off): a `salsa
+/// A full session of a host that makes no `Epoch` when asked (`RdpEpochs::Off`): a `salsa
 /// frame` a second behind its passthrough primary can't be detached there, and paces the acks
 /// again (D6's `both`).
 async fn unresetting_desktop(

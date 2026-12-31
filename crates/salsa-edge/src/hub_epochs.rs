@@ -21,7 +21,7 @@ impl HubTask {
     /// a legacy host's or one that sent RemoteFX (`framed_only`), nor one on V for its link until the link recovered ([`crate::degraded`]).
     /// Joiners, other watchers and slots that asked for `v` or `rects` never return. In a
     /// person's vnc session, the opener alike, while its V link is a LAN's (Tight's JPEG,
-    /// [`super::hub_link`]).
+    /// [`super::link`]).
     pub(super) fn returning_id(&self) -> Option<String> {
         if self.degraded.is_some_and(|d| !d.recovered(Instant::now())) {
             return None;
@@ -139,7 +139,7 @@ impl HubTask {
     pub(super) async fn epoch_rules(&mut self) {
         let now = Instant::now();
         if self.epochs.answer_timed_out(now) {
-            tracing::info!("no answer to a NewEpoch in 10 s: the host doesn't reset in-channel");
+            tracing::info!("no answer to a NewEpoch in its time: the host makes no Epoch");
             // A lean session's promotion waited for it, a display
             // restart, or a lean primary.
             self.promotion_epoch(false).await;
@@ -246,7 +246,7 @@ impl HubTask {
     }
 
     /// The adapter's answer to a `NewEpoch`: `true` counts a forced `Epoch`, `false`
-    /// leaves the returning primary on V for the rest of the session (S1's fallback).
+    /// leaves the returning primary on V for the rest of the session.
     pub(super) fn epoch_answer(&mut self, started: bool) {
         tracing::info!(started, "the adapter answered a NewEpoch");
         self.epochs.answer(started);

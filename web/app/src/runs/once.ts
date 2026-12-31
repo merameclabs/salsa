@@ -1,5 +1,8 @@
 // A Start that is one run however often it is sent: each has a key (`start_key`), kept while its
-// answer hasn't come, so that the same words started again are answered with the run they began.
+// answer hasn't come, so that the same words started again are answered with the run they began. A
+// 0.2.0 node, which a cluster upgraded node by node still has behind the same front as the node
+// that served this app, knows no key: it refuses one and starts nothing. It gets the Start
+// without, unless an earlier one went unanswered.
 
 import { ApiError, type Run, type RunRequest } from '@salsa/api';
 
@@ -9,8 +12,14 @@ function unanswered(e: unknown): boolean {
   return !(e instanceof ApiError) || (e.status >= 500 && e.code === 'internal');
 }
 
-/** What an unanswered Start leaves: `safe`, since the same one sent again starts no second run. */
-export type Doubt = 'none' | 'safe';
+/** Whether `e` is the refusal of a node that doesn't know `start_key` (a 0.2.0 node during a
+ * rolling upgrade). */
+function refusesKey(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 400 && (e.errors ?? []).some((f) => f.name === '/start_key' && f.detail.includes("isn't a member"));
+}
+
+/** What an unanswered Start leaves: `safe` when the same one sent again starts no second run. */
+export type Doubt = 'none' | 'safe' | 'unsafe';
 
 /** A Start in doubt as it is written to storage: what it said, with no input's value. */
 export interface KeptStart {
@@ -77,7 +86,7 @@ export class Once {
   /** Starts `request` with `create`: the run it begins, or that the same one began before. */
   async start(request: RunRequest, create: (request: RunRequest) => Promise<Run>): Promise<Run> {
     const said = JSON.stringify(request);
-    if (!this.#same(said)) {
+    if (!this.#same(said) || this.#doubt === 'unsafe') {
       this.#key = `app-${Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
       this.#doubt = 'none';
     }
@@ -93,14 +102,29 @@ export class Once {
       if (this.#key === mine) this.forget();
       return run;
     } catch (e) {
-      if (unanswered(e)) doubt('safe');
-      // The key is another run's: the next Start has its own.
-      else if (startedInstead(e) !== null) {
-        if (this.#key === mine) this.forget();
+      if (!refusesKey(e)) {
+        if (unanswered(e)) doubt('safe');
+        // The key is another run's: the next Start has its own.
+        else if (startedInstead(e) !== null) {
+          if (this.#key === mine) this.forget();
+        }
+        // The server looks for the key before it refuses what was asked for: no run has it.
+        else if (e instanceof ApiError && (e.status === 400 || e.status === 409)) doubt('none');
+        throw e;
       }
-      // The server looks for the key before it refuses what was asked for: no run has it.
-      else if (e instanceof ApiError && (e.status === 400 || e.status === 409)) doubt('none');
-      throw e;
+      if (this.#doubt !== 'none') {
+        doubt('unsafe');
+        // Not this refusal, which says nothing of the earlier one.
+        throw new Error('no answer came to an earlier start', { cause: e });
+      }
+      try {
+        const run = await create(request);
+        if (this.#key === mine) this.forget();
+        return run;
+      } catch (e) {
+        if (unanswered(e)) doubt('unsafe');
+        throw e;
+      }
     }
   }
 }

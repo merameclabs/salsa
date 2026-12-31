@@ -38,6 +38,7 @@ import { Field, TextArea } from '../ds/field.tsx';
 import { graduationCap, play, plus } from '../ds/icons.ts';
 import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
+import { NAME, splitOnce } from '../names.ts';
 import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
 import { ErrorState, Loading } from '../views/states.tsx';
@@ -45,7 +46,7 @@ import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { sentence } from '../workspace/agent-model.ts';
 import { type Drafted, type Improving, type KeptEdit, handStart, heldEdit, keepEdit, takeDraft, takeImproving } from './handoff.ts';
-import { INPUT, LIMITS, NAME, aboutOf, firstOf, lineChanges, longOf, namesOf, wrongNames } from './model.ts';
+import { INPUT, LIMITS, aboutOf, firstOf, lineChanges, longOf, wrongNames } from './model.ts';
 import { useWriter } from './provider.tsx';
 
 /** What the dialog edits: a new skill (a draft's, or empty), or one to change. */
@@ -300,7 +301,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
   const current = editing?.skill ?? null;
   const [texts, setTexts] = useState(() => textsOf(null));
   const [name, description, instructions] = [texts.name.trim(), texts.description.trim(), texts.instructions.trim()];
-  const [inputs, targets, roles] = [namesOf(texts.inputs), namesOf(texts.targets), namesOf(texts.roles)];
+  const [inputs, targets, roles] = [splitOnce(texts.inputs), splitOnce(texts.targets), splitOnce(texts.roles)];
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   // More options (the targets, and for an admin the roles): open when the skill or the draft has

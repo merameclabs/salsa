@@ -25,6 +25,7 @@ import { Button } from '../ds/button.tsx';
 import { LICENCE_FILES } from '../licences.ts';
 import { t } from '../messages/index.ts';
 import { when } from '../when.ts';
+import { copyText } from './form.tsx';
 
 /** How often the target is read while a code waits for its computer. */
 const POLL_MS = 2000;
@@ -176,12 +177,7 @@ export function EnrolSteps({ id, downloads, linux, windows, run = t('admin.clien
   readonly run?: string;
 }) {
   const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
-  const copy = (text: string) => {
-    navigator.clipboard.writeText(text).then(
-      () => setCopied('yes'),
-      () => setCopied('failed'),
-    );
-  };
+  const copy = (text: string) => void copyText(text).then((ok) => setCopied(ok ? 'yes' : 'failed'));
   if (localOnly()) return <LocalOnly />;
   return (
     <>

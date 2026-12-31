@@ -5,13 +5,6 @@ import type { RunRequest, Skill } from '@salsa/api';
 
 import { t } from '../messages/index.ts';
 
-/** Names typed with spaces or commas between them, once each, in the order typed. */
-export function namesOf(text: string): string[] {
-  return [...new Set(text.split(/[\s,]+/).filter((n) => n !== ''))];
-}
-
-/** The rule of a skill's name, a target's and a role's (the server's). */
-export const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** The rule of an input's name (the server's). */
 export const INPUT = /^[a-z][a-z0-9_]{0,31}$/;
 /** The server's limits: the most characters of a description, of instructions, of what a

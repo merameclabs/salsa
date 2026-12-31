@@ -1,7 +1,8 @@
 // The page header: a page's title (its <h1>, which takes the focus on
 // navigation, as `Page`'s does), one line that says what the page is for, and the page's main
 // action at its end. `as` makes the title another heading, where the page already has its <h1> (the
-// gallery's sample).
+// gallery's sample). The gallery alone draws this one: a view's header is `Page`'s
+// (views/states.tsx), which writes the same classes round its own <h1>.
 
 import type { ComponentChildren } from 'preact';
 

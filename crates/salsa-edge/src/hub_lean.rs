@@ -18,9 +18,8 @@
 //!
 //! Until the `Epoch` comes, nothing of the display stream reaches the page, and its frames count
 //! as delivered for the acks: no one draws them. A host that refuses the `Epoch`, or doesn't
-//! answer, ends the session `display_lost`, as a lean primary's lost picture did before; so does
-//! a lost picture where the host was never asked for an `Epoch`, and a resume that can't continue
-//! is refused `lean_session` there.
+//! answer, ends the session `display_lost`; so does a lost picture where the host was never asked
+//! for an `Epoch`, and a resume that can't continue is refused `lean_session` there.
 
 use super::*;
 

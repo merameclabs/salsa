@@ -11,8 +11,8 @@
 //!   space, the key names, the text and the total wait. An act that fails any check runs nothing.
 //!   What passes becomes a [`Plan`]: the inputs in screen pixels, the waits, its policy class and
 //!   its summary.
-//! - **Running** ([`Desk::act`]): one act at a time per session, in arrival order, whatever its
-//!   lane, in a task of its own. What the act holds (keys from `key_down`, buttons from `down`)
+//! - **Running** ([`Desk::act_with`]): one act at a time per session, in arrival order, whatever
+//!   its lane, in a task of its own. What the act holds (keys from `key_down`, buttons from `down`)
 //!   is released in reverse order at its end, and when it ends early: its client went (the call
 //!   was dropped), a kill, a close or shutdown. Nothing is held between acts.
 //! - **The screen it returns** waits for the screen to settle first
@@ -3311,7 +3311,7 @@ impl Desk {
         let image = image_of(screen, self.profile);
         let cursor = s
             .pointer
-            .filter(|_| o.width > 0 && o.height > 0)
+            .filter(|_| pictured)
             .map(|p| screen_to_image(p, image, screen));
         let sha256 = o
             .image
@@ -3379,7 +3379,7 @@ impl Desk {
             .await
     }
 
-    /// [`Desk::act`], checked against `base` at its turn when given (an
+    /// [`Desk::act`], checked against `sight`'s base at its turn when given (an
     /// MCP lane's), calling `started` once its turn has come and it isn't stale, just before its
     /// inputs may go: from then on the act may have acted, even if the call goes away or its
     /// screen fails. A stale act fails with `stale_observation` having sent nothing. With
@@ -4048,7 +4048,7 @@ impl Desk {
             let mut composed = self.composed();
             crate::settle::drain(&self.screen, &mut composed, &moving, turn).await;
             // The hashes alone: no image fits in no bytes. No answer is no reason to stop: the
-            // press goes, as it did.
+            // press goes.
             let request = ObserveRequest {
                 id: 0,
                 region: Some(Rect {

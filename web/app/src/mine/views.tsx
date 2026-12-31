@@ -28,8 +28,8 @@ import { StatusPill } from '../ds/pill.tsx';
 import { plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { splitOnce } from '../names.ts';
 import { TargetsPicker } from '../runs/target-picker.tsx';
-import { namesOf } from '../skills/model.ts';
 import { Loading, Unread } from '../views/states.tsx';
 import { when } from '../when.ts';
 import { TOOLS, TTLS, draftErrors, loadText, stateText, toolsOf } from './model.ts';
@@ -263,7 +263,7 @@ function NewTokenDialog({ open, onClose, onMade }: {
   }, [open]);
 
   const { name, ttl } = form.values;
-  const draft = { name, tools: namesOf(form.values.tools), targets: namesOf(form.values.targets), ttl };
+  const draft = { name, tools: splitOnce(form.values.tools), targets: splitOnce(form.values.targets), ttl };
   const create = () => {
     if (!form.check({ ...draftErrors(draft), ...(targetsTyped === '' ? {} : { targets: t('picker.unadded', { typed: targetsTyped }) }) })) return;
     form.setBusy(true);

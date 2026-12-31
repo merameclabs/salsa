@@ -155,7 +155,7 @@ pub(crate) const QUEUED_HOLD: Duration = Duration::from_secs(2);
 /// The window before a link that answers has shown its rate: the bytes in flight from its first
 /// access unit until its incoming rate is measured.
 pub(crate) const START_WINDOW: u64 = 16 * 1024;
-/// The window is the incoming rate × (the least round trip + this): S3's target of a queue of
+/// The window is the incoming rate × (the least round trip + this): a target of a queue of
 /// two frame intervals at 30 a second.
 pub(crate) const SLACK: Duration = Duration::from_millis(66);
 /// The native rung's frames a second, at which `salsa encode` spends its target.

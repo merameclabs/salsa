@@ -152,8 +152,7 @@ pub fn routes(dev: bool) -> Vec<Route> {
     use Fetch::{Any as Unchecked, SameOrigin, SameOriginOrNone, WebSocket};
     use Methods::{Any, Get, Post};
     let shell = [
-        // The server's root opens the app, and the links the old page gave out
-        // open the app's view of the same thing.
+        // The server's root opens the app.
         route(Get, "/", Public, Unchecked, |web| {
             let index = web.map(|w| w.join("app").join("index.html"));
             get(
@@ -510,7 +509,7 @@ pub(crate) fn router(state: AppState) -> Router {
         ))
 }
 
-/// Every route's checks but `/healthz`'s.
+/// Every route's checks but `/healthz`'s and `/readyz`'s.
 ///
 /// Login mode, in this order: the `Host`, then `Sec-Fetch-Site` and `Origin` by the
 /// route's rule (a missing header counts as cross-site), then the session for `login` routes.
@@ -657,7 +656,7 @@ const CACHE_ASSET: &str = "public, max-age=31536000, immutable";
 pub const NO_WEB_CLIENT: &str = "This salsa was built without its web client: build it with just \
     release, or serve one with --web-root.";
 
-/// The root's 503 when `--web-root` has no app: an older build of the old page's alone, say.
+/// The root's 503 when `--web-root` has no app.
 pub const NO_WEB_ROOT_APP: &str = "The --web-root directory has no build of the app \
     (app/index.html): build the web client into it with just web-build.";
 
@@ -681,17 +680,10 @@ fn cache(mut response: Response, value: &'static str) -> Response {
     response
 }
 
-/// `/`: a 303 to the app, or a 503 that says why there is none: a build without
-/// it and no `--web-root`, or a `--web-root` (`index`, its `app/index.html`) with no app in it,
-/// which an older build of the old page's alone is. The old page's links go to the app's view of the same thing, so that
-/// those Salsa gave out keep working: `?consent=ID` to `/app/consent/ID`, `?confirm=ID` to
-/// `/app/confirmations/ID`, `?join=ID` to `/app/sessions/ID?kind=KIND`, `?play=ID` to
-/// `/app/recordings/ID` and `?login_error=CODE` to `/app/sign-in?login_error=CODE`, the first of
-/// those the query has (an empty value isn't one); anything else to `/app/`. The page's own
-/// parameters (`?transport=`, `?egress=`, `?dev_latency_ms=`) go with it. A join's kind is the
-/// running session's or the watched agent session's ([`session_kind`]), and a terminal's when
-/// none runs by that id: the app then says the session is gone, as it does for its own link of a
-/// session that ended.
+/// `/`: a 303 to the app, or a 503 that says why there is none: a build without it and no
+/// `--web-root`, or a `--web-root` (`index`, its `app/index.html`) with no app in it. A failed
+/// sign-in's `?login_error=CODE` goes to `/app/sign-in?login_error=CODE` ([`app_link`]), and the
+/// page's own parameters (`?transport=`, `?egress=`, `?dev_latency_ms=`) go with the link.
 async fn root(
     State(state): State<AppState>,
     uri: Uri,
@@ -730,11 +722,11 @@ async fn root(
         )
             .into_response();
     }
-    axum::response::Redirect::to(&app_link(&state, uri.query().unwrap_or(""))).into_response()
+    axum::response::Redirect::to(&app_link(uri.query().unwrap_or(""))).into_response()
 }
 
 /// Where `/?QUERY` goes in the app ([`root`]).
-fn app_link(state: &AppState, query: &str) -> String {
+fn app_link(query: &str) -> String {
     let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
         .into_owned()
         .collect();
@@ -744,27 +736,15 @@ fn app_link(state: &AppState, query: &str) -> String {
             .find(|(k, v)| k == name && !v.is_empty())
             .map(|(_, v)| v.as_str())
     };
-    let link = if let Some(id) = value("consent") {
-        format!("/app/consent/{}", path_segment(id))
-    } else if let Some(id) = value("confirm") {
-        format!("/app/confirmations/{}", path_segment(id))
-    } else if let Some(id) = value("join") {
-        format!(
-            "/app/sessions/{}?kind={}",
-            path_segment(id),
-            session_kind(state, id)
-        )
-    } else if let Some(id) = value("play") {
-        format!("/app/recordings/{}", path_segment(id))
-    } else if let Some(code) = value("login_error") {
+    let link = if let Some(code) = value("login_error") {
         let code: String = url::form_urlencoded::byte_serialize(code.as_bytes()).collect();
         format!("/app/sign-in?login_error={code}")
     } else {
         "/app/".to_owned()
     };
     // The page's own parameters, which the app reads from the URL it loads at
-    // (web/app/src/workspace/page-params.ts), go with the link: an old link's `&egress=stills`, or
-    // a bookmark of `/?transport=wss`, keeps asking for what it asked for.
+    // (web/app/src/workspace/page-params.ts), go with the link: a bookmark of `/?transport=wss`
+    // keeps asking for what it asked for.
     let mut carried = url::form_urlencoded::Serializer::new(String::new());
     let mut any = false;
     for name in PAGE_PARAMS {
@@ -795,22 +775,6 @@ pub(crate) fn path_segment(text: &str) -> String {
         }
     }
     out
-}
-
-/// The kind of what a join of `id` attaches to, as the app's join link names it: a running
-/// session's own (a person's or an embed's, by its session id), or that of an agent's session by
-/// its watch id ([`crate::watch`]), which the old page's Watch links carried: a desktop's handle
-/// is a desktop, and `HANDLE/JOB`, a tty job's, a terminal. `terminal` when `id` names neither.
-fn session_kind(state: &AppState, id: &str) -> &'static str {
-    let hub = crate::hub::lookup(&state.sessions, id)
-        .filter(|h| !h.is_closed())
-        .map(|h| h.info.desktop);
-    let desktop = hub.or_else(|| state.agents.by_handle(id).map(|a| a.is_desktop()));
-    if desktop == Some(true) {
-        "desktop"
-    } else {
-        "terminal"
-    }
 }
 
 /// The built-in client's `/app/assets/P` (`prefix` `app/assets/`): the table's `{prefix}P`, by an
@@ -1759,8 +1723,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// A `--web-root` without the app (the tests that want it add `app/`), but with what an
-    /// older build left: the old page's `index.html` and `assets/`, which nothing serves.
+    /// A `--web-root` without the app (the tests that want it add `app/`), but with files
+    /// outside `app/`, which nothing serves: an `index.html` and `assets/` at its top.
     fn web_root() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -1939,7 +1903,7 @@ pub(crate) mod tests {
             ("/app/assets/missing.js", StatusCode::NOT_FOUND),
             ("/app/assets/", StatusCode::NOT_FOUND),
             ("/app/assets/../../secret.txt", StatusCode::NOT_FOUND),
-            // The old page's files, left in the root by an older build, aren't served.
+            // Files outside `app/` aren't served.
             ("/assets/app.js", StatusCode::NOT_FOUND),
             ("/assets/", StatusCode::NOT_FOUND),
             ("/assets/../secret.txt", StatusCode::NOT_FOUND),
@@ -1988,9 +1952,9 @@ pub(crate) mod tests {
         ("app/assets/noext", b"raw"),
         ("app/assets/vt-3.wasm", b"\0asm\x01\0\0\0"),
         ("app/index.html", b"<div data-testid=\"app\">built in</div>"),
-        // What an older build had: the old page, which nothing serves.
+        // A page outside `app/`, which nothing serves.
         ("assets/app-1.js", b"export {};"),
-        ("index.html", b"<div data-testid=\"app\">the old page</div>"),
+        ("index.html", b"<div data-testid=\"app\">not the app</div>"),
         ("other.txt", b"not served"),
     ];
 
@@ -2189,7 +2153,7 @@ pub(crate) mod tests {
             let body = response.into_body().collect().await.unwrap().to_bytes();
             assert!(body.is_empty(), "HEAD {uri}");
         }
-        // Nothing else of the table (the old page's files neither), and no path out of it.
+        // Nothing else of the table (the files outside `app/` neither), and no path out of it.
         for uri in [
             "/index.html",
             "/other.txt",
@@ -2215,13 +2179,13 @@ pub(crate) mod tests {
         assert_eq!(status, StatusCode::SEE_OTHER);
         assert_eq!(headers["location"], "/app/");
         assert_secure(&headers, "/");
-        // A build without the web client, or with the old page alone: / is the 503, and no asset
-        // is served.
-        const OLD_PAGE: &[(&str, &[u8])] = &[
+        // A build without the web client, or with a page outside `app/` alone: / is the 503, and
+        // no asset is served.
+        const NO_APP: &[(&str, &[u8])] = &[
             ("assets/app-1.js", b"export {};"),
-            ("index.html", b"<div data-testid=\"app\">the old page</div>"),
+            ("index.html", b"<div data-testid=\"app\">not the app</div>"),
         ];
-        for files in [&[][..], OLD_PAGE] {
+        for files in [&[][..], NO_APP] {
             let (app, _dir) = built_in_app(files).await;
             let (status, headers, body) = get(&app, "/").await;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -2237,12 +2201,12 @@ pub(crate) mod tests {
                 assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
             }
         }
-        // A --web-root with the old page's build alone: the 503 says so, rather than a 303 to an
+        // A --web-root with no app in it: the 503 says so, rather than a 303 to an
         // /app/ that is 404. The directory is read at each request, so a build
         // into it is served without a restart.
         let root = web_root();
         let rooted = router(dev_state(root.path()).await);
-        let (status, headers, body) = get(&rooted, "/?join=s-1").await;
+        let (status, headers, body) = get(&rooted, "/?transport=wss").await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(headers[CONTENT_TYPE], "text/plain; charset=utf-8");
         assert_eq!(
@@ -2267,15 +2231,15 @@ pub(crate) mod tests {
         );
         std::fs::remove_dir(root.path().join("app/index.html")).unwrap();
         std::fs::write(root.path().join("app/index.html"), "<title>app</title>").unwrap();
-        let (status, headers, _) = get(&rooted, "/?join=s-1").await;
+        let (status, headers, _) = get(&rooted, "/?transport=wss").await;
         assert_eq!(status, StatusCode::SEE_OTHER);
-        assert_eq!(headers["location"], "/app/sessions/s-1?kind=terminal");
+        assert_eq!(headers["location"], "/app/?transport=wss");
     }
 
-    /// The root opens the app, and each link the old page gave out opens the
-    /// app's view of the same thing, from the built-in client and from `--web-root`.
+    /// The root opens the app, and a failed sign-in's link its sign-in view, from the built-in
+    /// client and from `--web-root`; the page's own parameters go with either.
     #[tokio::test]
-    async fn the_root_opens_the_app_and_the_old_page_s_links_its_views() {
+    async fn the_root_opens_the_app_and_a_failed_sign_in_its_sign_in_view() {
         let root = web_root();
         std::fs::create_dir(root.path().join("app")).unwrap();
         std::fs::write(root.path().join("app/index.html"), "<title>app</title>").unwrap();
@@ -2291,48 +2255,17 @@ pub(crate) mod tests {
                 ),
                 ("/?transport=&dev_latency_ms=40", "/app/?dev_latency_ms=40"),
                 (
-                    "/?join=s-1&egress=stills",
-                    "/app/sessions/s-1?kind=terminal&egress=stills",
-                ),
-                (
-                    "/?confirm=ap-1&transport=wss",
-                    "/app/confirmations/ap-1?transport=wss",
-                ),
-                (
                     "/?login_error=x&egress=a%26b",
                     "/app/sign-in?login_error=x&egress=a%26b",
-                ),
-                ("/?consent=AbC_-0123456789", "/app/consent/AbC_-0123456789"),
-                (
-                    "/?confirm=ap-0123456789abcdef01234567",
-                    "/app/confirmations/ap-0123456789abcdef01234567",
-                ),
-                (
-                    "/?join=s-0123456789abcdef01234567",
-                    "/app/sessions/s-0123456789abcdef01234567?kind=terminal",
-                ),
-                (
-                    "/?play=s-0123456789abcdef01234567&kind=desktop",
-                    "/app/recordings/s-0123456789abcdef01234567",
                 ),
                 (
                     "/?login_error=login_expired",
                     "/app/sign-in?login_error=login_expired",
                 ),
-                // The first the query has, of those with a value.
-                ("/?confirm=&consent=c1&join=s-1", "/app/consent/c1"),
-                ("/?join=s-1&confirm=ap-1", "/app/confirmations/ap-1"),
-                ("/?play=&login_error=x", "/app/sign-in?login_error=x"),
-                // A value is one path segment, or one query value, whatever it holds.
-                (
-                    "/?confirm=a%2Fb%20c%3F%23",
-                    "/app/confirmations/a%2Fb%20c%3F%23",
-                ),
-                ("/?consent=..", "/app/consent/.."),
-                (
-                    "/?join=%2F%2Fevil.example",
-                    "/app/sessions/%2F%2Fevil.example?kind=terminal",
-                ),
+                // One with a value; and no other parameter names a view.
+                ("/?login_error=&transport=wss", "/app/?transport=wss"),
+                ("/?join=s-1&confirm=ap-1", "/app/"),
+                // A value is one query value, whatever it holds.
                 (
                     "/?login_error=a%26return_to%3D%2F%2Fevil",
                     "/app/sign-in?login_error=a%26return_to%3D%2F%2Fevil",
@@ -2344,58 +2277,6 @@ pub(crate) mod tests {
                 assert_secure(&headers, uri);
             }
         }
-        // A join link names its session's kind: a running desktop's is `desktop`; once it ends,
-        // `terminal` (the app says the session is gone).
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("app")).unwrap();
-        std::fs::write(dir.path().join("app/index.html"), "<title>app</title>").unwrap();
-        let state = dev_state(dir.path()).await;
-        let (mut hub, rx) = crate::hub::Hub::played("dev", false);
-        std::sync::Arc::get_mut(&mut hub.info).unwrap().desktop = true;
-        let (terminal, terminal_rx) = crate::hub::Hub::played("dev", false);
-        {
-            let mut sessions = state.sessions.lock().unwrap();
-            sessions.insert("s-desk".to_owned(), hub);
-            sessions.insert("s-term".to_owned(), terminal);
-        }
-        // An agent's session is joined by its watch id, as the old page's Watch links had it: a
-        // desktop's handle, and `HANDLE/JOB` for a tty job of an ssh session (a terminal, as is
-        // anything else that names no desktop).
-        let (desk, _played) = state.agents.insert_desk("o", "", "dev-vnc", false);
-        let (ssh, _closed) = state.agents.insert_for_test("o", "dev-ssh");
-        let watches = [
-            (
-                format!("/?join={}", desk.handle),
-                format!("/app/sessions/{}?kind=desktop", desk.handle),
-            ),
-            (
-                format!("/?join={}%2Fj-1", ssh.handle),
-                format!("/app/sessions/{}%2Fj-1?kind=terminal", ssh.handle),
-            ),
-            (
-                format!("/?join={}", ssh.handle),
-                format!("/app/sessions/{}?kind=terminal", ssh.handle),
-            ),
-            (
-                format!("/?join={}%2Fj-1", desk.handle),
-                format!("/app/sessions/{}%2Fj-1?kind=terminal", desk.handle),
-            ),
-        ];
-        let app = router(state);
-        for (uri, location) in [
-            ("/?join=s-desk", "/app/sessions/s-desk?kind=desktop"),
-            ("/?join=s-term", "/app/sessions/s-term?kind=terminal"),
-        ]
-        .map(|(uri, location)| (uri.to_owned(), location.to_owned()))
-        .into_iter()
-        .chain(watches)
-        {
-            let (_, headers, _) = get(&app, &uri).await;
-            assert_eq!(headers["location"], location.as_str(), "{uri}");
-        }
-        drop((rx, terminal_rx));
-        let (_, headers, _) = get(&app, "/?join=s-desk").await;
-        assert_eq!(headers["location"], "/app/sessions/s-desk?kind=terminal");
     }
 
     #[test]
@@ -2652,8 +2533,6 @@ pub(crate) mod tests {
         };
 
         // An owner: their own recording only; 403 for another's, an unknown id and a bad one.
-        // (The old page's `/api/recordings` routes were these: the contract's `recording_list`
-        // and `recording_cast` are what the page and the tools ask now.)
         let (status, body) = call(as_user(&alice), "/api/v1/recordings".into()).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(ids(&body), [a.as_str()]);
@@ -2890,7 +2769,7 @@ pub(crate) mod tests {
                 send(&app, "GET", &uri, &h).await
             }
         };
-        // `recording_lines`, which the old page's `/api/recordings/{id}/lines` was.
+        // `recording_lines`.
         let lines = |id: &str, q: &str| format!("/api/v1/recordings/{id}/lines?{q}");
         let ok = "first=10&count=2";
         let code = |body: &str| -> String {
@@ -3334,8 +3213,7 @@ pub(crate) mod tests {
         assert_eq!(
             public,
             [
-                // The root, which sends the browser to the app (the old page's
-                // /assets/ went with it).
+                // The root, which sends the browser to the app.
                 "GET /",
                 // The web application.
                 "GET /app",
@@ -3459,9 +3337,8 @@ pub(crate) mod tests {
             }
             login += 1;
         }
-        // The contract's operations that the old page's routes were deny the same, in the
-        // contract's problem format: `me`, `target_list` and `launch_create` (its session, targets
-        // and launch routes), the recordings' operations, a person's passkeys, apps,
+        // The contract's operations deny the same, in the contract's problem format: `me`,
+        // `target_list` and `launch_create`, the recordings' operations, a person's passkeys, apps,
         // connector tokens and authorization requests, the approvals (and
         // their screen), the person's agents' lists, kill and lift, and their
         // sessions and lease. With a session, each reaches its operation, which answers
@@ -3663,8 +3540,7 @@ pub(crate) mod tests {
         let agent = crate::oauth::testing::TestAgent::dev(&mut state);
         let app = router(state);
         // A tool's request with no credentials is the dev user for the contract's approvals,
-        // its person's kill switch and sessions, which the old page's open
-        // routes were.
+        // its person's kill switch and sessions.
         let dev_routes = routes(true);
         for (method, uri, want) in [
             ("GET", "/api/v1/me/approvals", StatusCode::OK),
@@ -3779,12 +3655,10 @@ pub(crate) mod tests {
                 }
             }
         }
-        // The contract's operations that the old page's routes were keep the same table,
-        // refusing in the contract's problem format: a `GET` takes same-origin and none, any other
-        // method only same-origin. `me`, `target_list` and `launch_create` (the old
-        // `/api/session`, `/api/targets` and `/api/launch`); the passkeys, the authorization
-        // requests, the apps and the connector tokens (the old `/api/passkeys…` and
-        // `/api/oauth/…`); the approvals (and their screen); the
+        // The contract's operations keep the same table, refusing in the contract's problem
+        // format: a `GET` takes same-origin and none, any other method only same-origin. `me`,
+        // `target_list` and `launch_create`; the passkeys, the authorization requests, the apps
+        // and the connector tokens; the approvals (and their screen); the
         // person's agents' lists, kill and lift; their live sessions and
         // the input lease. What passes reaches the operation, which
         // answers for itself: a POST refuses `send`'s body (a lift reads none), a `DELETE` with
