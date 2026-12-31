@@ -1,5 +1,5 @@
 // The SSH user CA in the app: in the form of an ssh target that a host's sshd
-// signs in to, after its user, what that host needs to take Salsa's certificates, each with Copy,
+// signs in to, after its password, what that host needs to take Salsa's certificates, each with Copy,
 // so that an admin adding a machine needs no shell on Salsa's server (`salsa ca show`, `salsa
 // target list`). They are open while they are the next step (`open`: a new connection with no
 // password, a saved one whose host just refused the sign-in), and folded under their heading

@@ -1,14 +1,15 @@
 // A workspace tab's panel: the session's element, <salsa-terminal> or
 // <salsa-desktop>, and its controls, in this order:
-// - the actions, at the end of the workspace's bar: Agent, Full screen and the
+// - the actions, at the end of the workspace's bar: Agent, Ask, Full screen and the
 //   Session menu, which holds the keys, the clipboard, the zoom, Details and Close, and at its foot
 //   the escape chord's hint, with the person's chord, which describes a desktop's keyboard and is
 //   Full screen's tooltip (the escape chord lands on Full screen). While the tab is shown, the
 //   chord held presses nothing in the page, and leaves the session's full screen wherever the
 //   focus is. The first session a person opens says the hint once, as a toast (not on a phone).
-//   Before them, while another run needs the person, Next, a link to it;
-// - the strip, when it has something to say: who watches, the recording's paused input, a watched
-//   desktop's paused picture (while the server's picture work catches up: D6); and while
+//   Before them, in the bar too: who watches, while another run needs the person Next, a link to
+//   it, the recording's paused input, the outage's freeze, and a watched desktop's paused picture
+//   (while the server's picture work catches up: D6);
+// - the strip, when it has something to say: while
 //   it watches an agent's session, who acts on it with Pause, Take over and Hand
 //   back (`agent_session_lease`), and the agent's request for a person, its reason as text; on a
 //   desktop, Follow along, this tab's toggle of the agent's pace; for a run of the person's, also its
@@ -835,8 +836,6 @@ function Session({
     setTransfers((list) => list.filter((each) => each.id !== id));
     back();
   };
-  // Closing the tab stops what it moves: the element's removal cancels its transfers.
-
   // The details' own Hide: the focus to the menu that shows them again.
   const hideDetails = () => {
     setShowDetails(false);
@@ -1557,8 +1556,8 @@ function exitWords(status: StatusDetail | null): string | null {
   return null;
 }
 
-/** The details panel: the session, the role and the transport; a terminal's exit; a desktop's
- * egress, display, keyboard and sound. */
+/** The details panel: the session, the role, the transport and its path; a terminal's exit; a
+ * desktop's egress, display, keyboard and sound. */
 function Details({ id, shown, status, kind, details, onHide }: {
   readonly id: string;
   readonly shown: boolean;

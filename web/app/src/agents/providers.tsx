@@ -13,7 +13,7 @@
 // laptop's width; a provider with no role says "No one yet" in a pill under Who can use it, and a
 // line under the table says what to do (but not in `--dev`, whose one user may use every provider:
 // "You (dev mode)"); its key's state is a pill. A row's Change is its button, and its menu has
-// Change, Test and Remove, as Connections' rows have Duplicate and their menu; where the table is narrow
+// Change, Test and Remove; where the table is narrow
 // (a tablet's width), the button goes (`ds-table-spare`), and the menu is the row's. Under the
 // table, Speech to text (speech.tsx): the provider that transcribes what people say aloud.
 
@@ -250,7 +250,7 @@ const MAX_MODEL = 128;
 /** More options' fields: what a new provider starts with as its API's, and what few change. */
 const FOLDED = ['name', 'model', 'url', 'roles', 'budget', 'ca'] as const;
 
-/** Add a provider, its key's field focused, or change one, its model's. A new provider shows its
+/** Set up a provider, its key's field focused, or change one, its model's. A new provider shows its
  *  API and key; a change, its model too. The rest is under More options, which opens by itself
  *  when one of its fields is refused. */
 function EditDialog({ editing, onClose, onSaved, onFailed }: {
@@ -287,7 +287,6 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
   useLayoutEffect(() => {
     if (FOLDED.some((name) => (current === null || name !== 'model') && form.at(name) !== undefined)) setMore(true);
   }, [form.seq]);
-  const open = more;
 
   const changeKind = (kind: string) => {
     const was = KINDS.find((k) => k.kind === values.kind);
@@ -359,7 +358,7 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
       send="save"
     >
       {form.select('kind', t('providers.kind'), KINDS.map((k) => ({ value: k.kind, label: kindLabel(k.kind) })), {
-        description: current === null && !open ? t('providers.new.kind.model', { model: values.model }) : t('providers.new.kind.help'),
+        description: current === null && !more ? t('providers.new.kind.model', { model: values.model }) : t('providers.new.kind.help'),
         onChange: changeKind,
       })}
       {form.field('key', t('providers.key'), {
@@ -369,7 +368,7 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
         first: current === null,
       })}
       {current !== null && form.field('model', t('providers.model'), { description: t('providers.new.model.help'), required: true, first: true })}
-      <details class="providers-more" data-testid="app-providers-edit-more" open={open} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
+      <details class="providers-more" data-testid="app-providers-edit-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
         <summary data-testid="app-providers-edit-more-summary">{t('providers.new.more')}</summary>
         <div class="ds-form">
           {current === null && form.field('name', t('providers.name'), { description: t('providers.new.name.help'), required: true })}

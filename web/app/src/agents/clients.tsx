@@ -37,7 +37,7 @@ export function ClientsView() {
   });
   const [removing, setRemoving] = useState<AdminClient | null>(null);
   const [adding, setAdding] = useState(false);
-  // The page header's Pre-register a client.
+  // The page header's Pre-register an app.
   useAsked('client', () => setAdding(true));
 
   const grants = ready === null ? [] : grantRows(ready.clients);
@@ -165,7 +165,7 @@ export function ClientsView() {
   );
 }
 
-/** Pre-register a client: its client ID, name and redirect URIs; the client ID has the focus. */
+/** Pre-register an app: its client ID, name and redirect URIs; the client ID has the focus. */
 function AddDialog({ open, onClose, onAdded }: {
   readonly open: boolean;
   readonly onClose: () => void;

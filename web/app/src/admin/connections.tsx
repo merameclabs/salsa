@@ -25,8 +25,8 @@
 // (admin/keys.tsx). A computer a key with admission enrolled waits for an admin: its pill says so,
 // its row's button is Admit (`admin_client_admit`: into its key's folder, the row as it is then)
 // and its menu has Admit and Refuse (a dialog, Cancel focused: `admin_client_refuse` removes its
-// connections, and its client stops). After Admit the focus goes to the row's menu (its
-// menu, where narrow); after Refuse, the row goes, as a delete's does, and the focus to the heading.
+// connections, and its client stops). After Admit the focus goes to the row's menu;
+// after Refuse, the row goes, as a delete's does, and the focus to the heading.
 // One admitted or refused elsewhere meanwhile is said in the status line, and the list read again.
 //
 // The Salsa clients' updates: a client target's row says its client's version

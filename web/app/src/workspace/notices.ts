@@ -1,7 +1,8 @@
 // Notices' words, with no DOM: a `NoticeDetail` (the library's `notice`
 // event, or the workspace's own for the Session menu's Paste and Full screen) to its message in the
-// catalogue. Null for the two that make no toast: a clipboard write
-// that was allowed (the `salsa-clipboard` event decides) and a blocked `recording` (the bar's line).
+// catalogue. Null for those that make no toast: a clipboard write that was allowed (the
+// `salsa-clipboard` event decides), and a blocked `recording`, a `locking` freeze and a paused
+// `picture`, each of which the bar's line says while it lasts.
 
 import type { MessageKey, Params } from '../messages/index.ts';
 
@@ -72,12 +73,12 @@ export function noticeMessage(notice: Notice): NoticeMessage | null {
       return null;
     case 'recording/allowed':
       return { key: 'notice.recording.allowed' };
-    // The outage model's freeze: the session's strip says it while it lasts.
+    // The outage model's freeze: the session's bar says it while it lasts.
     case 'locking/blocked':
       return null;
     case 'locking/allowed':
       return { key: 'notice.locking.allowed' };
-    // A desktop's paused picture (D6): the session's strip says it while it lasts.
+    // A desktop's paused picture (D6): the session's bar says it while it lasts.
     case 'picture/blocked':
     case 'picture/allowed':
       return null;
