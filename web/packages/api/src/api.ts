@@ -1147,8 +1147,9 @@ export interface EmbedTicket {
   /**
    * The ticket: PASETO v4.public, single use, valid for 60 s, bound to `jwk`, with the claims
    * `aud`, `sub` (the principal's id: `sp-…`, or `dev` in `--dev`), `jti`, `iat`, `exp`, `act`
-   * (`open` with `target`, or `resume` with `sid` and `vid`), `cnf: {jwk}` and `embed: {user}`.
-   * Hand it to the page's ticket source unchanged; never log it.
+   * (`open` with `target`, `view` with `sid`, or `resume` with `sid` and `vid`), `cnf: {jwk}` and
+   * `embed: {user}` (with `control: true` when a view's page may take the session over). Hand it to
+   * the page's ticket source unchanged; never log it.
    */
   readonly ticket: string;
   /**
@@ -1200,8 +1201,8 @@ export interface Problem {
   readonly type: "about:blank";
   /**
    * The status's reason phrase (RFC 9110): `Bad Request`, `Unauthorized`, `Forbidden`, `Not Found`,
-   * `Precondition Failed`, `Content Too Large`, `Precondition Required`, `Too Many Requests`,
-   * `Internal Server Error` or `Service Unavailable`.
+   * `Conflict`, `Gone`, `Precondition Failed`, `Content Too Large`, `Precondition Required`, `Too
+   * Many Requests`, `Internal Server Error`, `Bad Gateway` or `Service Unavailable`.
    */
   readonly title: string;
   /** The response's HTTP status. */
@@ -1211,8 +1212,8 @@ export interface Problem {
   /**
    * What went wrong: one of the envelope's codes, or `busy` (503, retryable: too many launches in
    * progress), `precondition_required` (428: an edit without `If-Match` or `If-None-Match: *`),
-   * `stale` (412: an `If-Match` that isn't the current tag) `exists` (412: `If-None-Match: *` for a
-   * name that is taken), `recording_invalid` (409: a recording that fails verification)
+   * `stale` (412: an `If-Match` that isn't the current tag), `exists` (412: `If-None-Match: *` for
+   * a name that is taken), `recording_invalid` (409: a recording that fails verification),
    * `history_unavailable` (409: skipped lines that can't be read) or `step_up_required` (403: an
    * admin's risky change needs a recent passkey). See the document's description for each code's
    * status and meaning.
@@ -1447,8 +1448,9 @@ export interface Ticket {
   /**
    * The ticket: PASETO v4.public, single use, valid for 60 s, bound to `jwk`, with the claims
    * `aud`, `sub` (the caller's id: `u-…`, or `dev` in --dev), `jti`, `iat`, `exp`, `act` (`open`
-   * with `target`, `join` with `sid`, or `resume` with `sid` and `vid`) and `cnf: {jwk}`. Hand it
-   * to the page's ticket source unchanged; never log it.
+   * with `target`, `join` with `sid`, or `resume` with `sid` and `vid`), `cnf: {jwk}`, in login
+   * mode `login` (the sign-in that launched it), and `unlisted: true` for an admin's unlisted join.
+   * Hand it to the page's ticket source unchanged; never log it.
    */
   readonly ticket: string;
   /**
@@ -2852,7 +2854,7 @@ export interface AdminPrincipalNeeds {
 /** One thing a service principal needs. */
 export interface AdminPrincipalNeed {
   /**
-   * The principal itself, the target, a role that both have, or an LLM provider that one of its
+   * The principal itself, the target, a role that both have, or a model provider that one of its
    * roles may use, which only the tasks it gives Salsa's agents need. A target that isn't there has
    * no `role` line.
    */
@@ -3504,7 +3506,7 @@ export interface SshUserCa {
   readonly fingerprint: string;
 }
 
-/** What an admin sets of an LLM provider (Agents in the app), but its key. */
+/** What an admin sets of a model provider (Agents in the app), but its key. */
 export interface ProviderSettings {
   /**
    * The provider's API: `anthropic` (the Messages API), `openai` (the Responses API) or `gemini`
@@ -3581,7 +3583,7 @@ export interface ProviderWrite {
   readonly key?: string;
 }
 
-/** An LLM provider, as an admin sees it: never its key. */
+/** A model provider, as an admin sees it: never its key. */
 export interface AdminProvider {
   /** Its name: `^[a-z0-9][a-z0-9-]{0,62}$`, as a target's. */
   readonly name: string;
@@ -3606,7 +3608,7 @@ export interface AdminProviderList {
   readonly items: ReadonlyArray<AdminProvider>;
 }
 
-/** Whether an LLM provider answered (`admin_provider_test`). */
+/** Whether a model provider answered (`admin_provider_test`). */
 export interface ProviderTest {
   /** Whether it answered as an LLM's API does. */
   readonly ok: boolean;
@@ -3738,7 +3740,7 @@ export interface Run {
    * with neither words nor a tool call), `failed` (the text of its `ended` event says why: the
    * target didn't open, the provider answered an error that asking again can't mend (such as 401),
    * kept failing past `[limits] run_provider_wait_s`, or answered, with a 200, something that isn't
-   * a Messages answer, or the run reached its turns), `stopped`, `budget` (its tokens reached the
+   * its API's answer, or the run reached its turns), `stopped`, `budget` (its tokens reached the
    * budget) or `killed` (its agent was killed).
    */
   readonly state:
@@ -3815,8 +3817,8 @@ export interface Run {
    */
   readonly summary: string | null;
   /**
-   * Why a `failed` run failed, when Salsa knows: `provider`, its LLM provider refused its request
-   * or couldn't be reached (an admin mends that, under Agents, LLM providers; `summary` says what
+   * Why a `failed` run failed, when Salsa knows: `provider`, its model provider refused its request
+   * or couldn't be reached (an admin mends that, under Agents, Model providers; `summary` says what
    * the provider answered); `turns`, the model used its turns before it finished; `target`, a
    * target refused it: its session wouldn't open (whoever looks after the target mends that;
    * `summary` says what it answered); `model`, the model gave up: it declined, its answer was cut
@@ -4229,7 +4231,7 @@ export interface Approval {
   readonly policies: ReadonlyArray<string>;
   /**
    * A grace hold's (`@hold("grace")`): when its grace ends, to the millisecond. It needs no
-   * confirmation: unless you decline it (Stop) or confirm it (Go now) before then, the server lets
+   * confirmation: unless you decline it (Stop) or confirm it (Run now) before then, the server lets
    * it run then. Null for a call that waits for your confirmation.
    */
   readonly grace_until: string | null;
@@ -5282,7 +5284,8 @@ export interface AskRequest {
    */
   readonly picture?: string | null;
   /**
-   * The LLM provider to answer on, by name (one `provider_list` gives); null or absent: your first.
+   * The model provider to answer on, by name (one `provider_list` gives); null or absent: your only
+   * one.
    */
   readonly provider?: string | null;
 }
@@ -5379,7 +5382,7 @@ export const TargetGroupChoiceSchema = {"$schema": "https://json-schema.org/draf
 export const TargetRenameSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TargetRename", "type": "object", "additionalProperties": false, "required": ["name"], "description": "A target's new name.", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The name it is given, by the rule of a target's (`SshSettings.name`'s), and not starting `sbx-`: not its own, nor another target's."}}} as const;
 
 /** AskRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const AskRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:AskRequest", "type": "object", "additionalProperties": false, "required": ["question"], "description": "`live_session_ask`'s body.", "properties": {"question": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "What you ask about the screen, in your words: 1\u20134,000 characters, trimmed, with no NUL."}, "picture": {"type": ["string", "null"], "description": "A picture of your screen you chose to send with your words, only to an Ask's run: a PNG in base64, of at most 3 MiB and 4,096 pixels a side. The agent sees nothing else of the screen; its marks are in this picture's pixels."}, "provider": {"type": ["string", "null"], "description": "The LLM provider to answer on, by name (one `provider_list` gives); null or absent: your first."}}} as const;
+export const AskRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:AskRequest", "type": "object", "additionalProperties": false, "required": ["question"], "description": "`live_session_ask`'s body.", "properties": {"question": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "What you ask about the screen, in your words: 1\u20134,000 characters, trimmed, with no NUL."}, "picture": {"type": ["string", "null"], "description": "A picture of your screen you chose to send with your words, only to an Ask's run: a PNG in base64, of at most 3 MiB and 4,096 pixels a side. The agent sees nothing else of the screen; its marks are in this picture's pixels."}, "provider": {"type": ["string", "null"], "description": "The model provider to answer on, by name (one `provider_list` gives); null or absent: your only one."}}} as const;
 
 /** PrincipalSettings as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const PrincipalSettingsSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:PrincipalSettings", "type": "object", "additionalProperties": false, "required": ["jwk", "roles"], "description": "What an admin sets of a service principal: its public key and its roles. The request of `admin_principal_put`, and `AdminPrincipal.settings`.", "properties": {"jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "Its public key, which signs its client assertions and DPoP proofs: a P-256 JWK with exactly `kty`, `crv`, `x` and `y`, never the private key's `d`. It never changes once the principal is made.", "properties": {"kty": {"const": "EC", "description": "The key type: EC."}, "crv": {"const": "P-256", "description": "The curve: P-256."}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The point's x, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The point's y, 32 bytes, base64url without padding."}}}, "roles": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "maxLength": 63}, "description": "The roles whose targets it may use: 0\u201364 role names, each once; answered sorted. A role of `[admin] roles` makes it an admin of this server."}}} as const;
@@ -6014,7 +6017,7 @@ export type AdminPrincipalListQuery = {
 export type AdminPrincipalNeedsQuery = {
   /** The target it is to work on, by its name. */
   readonly target: string;
-  /** The LLM provider its tasks are to name. Without it, any it may use will do. */
+  /** The model provider its tasks are to name. Without it, any it may use will do. */
   readonly provider?: string;
 };
 
@@ -7520,7 +7523,7 @@ export class Api {
     }) as Promise<AuthorizationDecided>;
   }
 
-  /** LLM providers */
+  /** Model providers */
   adminProviderList(options?: CallOptions): Promise<AdminProviderList> {
     return this.#transport.call({
       operation: "admin_provider_list",
@@ -7530,7 +7533,7 @@ export class Api {
     }) as Promise<AdminProviderList>;
   }
 
-  /** Set up or change an LLM provider */
+  /** Set up or change a model provider */
   adminProviderPut(
     name: string,
     body: ProviderWrite,
@@ -7547,7 +7550,7 @@ export class Api {
     }) as Promise<AdminProvider>;
   }
 
-  /** Remove an LLM provider */
+  /** Remove a model provider */
   adminProviderDelete(
     name: string,
     headers: { readonly ifMatch?: string } = {},
@@ -7562,7 +7565,7 @@ export class Api {
     }) as Promise<void>;
   }
 
-  /** Test an LLM provider */
+  /** Test a model provider */
   adminProviderTest(name: string, options?: CallOptions): Promise<ProviderTest> {
     return this.#transport.call({
       operation: "admin_provider_test",
@@ -7572,7 +7575,7 @@ export class Api {
     }) as Promise<ProviderTest>;
   }
 
-  /** The LLM providers you may run tasks on */
+  /** The model providers you may run tasks on */
   providerList(options?: CallOptions): Promise<ProviderList> {
     return this.#transport.call({
       operation: "provider_list",
