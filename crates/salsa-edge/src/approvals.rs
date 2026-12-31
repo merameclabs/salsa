@@ -1177,7 +1177,7 @@ pub(crate) fn record(state: &AppState, a: &Approval, call: Option<u64>, via: Opt
 }
 
 /// The URL of an approval's page: the app's, through its sign-in
-/// when the person is signed out. The root's `/?confirm=ID` goes there too.
+/// when the person is signed out.
 pub(crate) fn url(state: &AppState, id: &str) -> String {
     format!("{}/app/confirmations/{id}", state.public_url())
 }

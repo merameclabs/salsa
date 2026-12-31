@@ -129,7 +129,7 @@ impl Op {
             return crate::push_api::PushOp::find(method, push).map(Self::Push);
         }
         if let Some(chat) = rest.strip_prefix("me/")
-            && (chat == "teams" || chat.starts_with("teams/") || chat.starts_with("chats/"))
+            && chat.starts_with("chats/")
         {
             return crate::chat_api::ChatOp::find(method, chat).map(Self::Chat);
         }

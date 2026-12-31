@@ -3,15 +3,13 @@
 //!
 //! - **The operations:** `chat_link_get` and `chat_link_delete` at `/api/v1/me/chats/{chat}`, and
 //!   `chat_link_code` at `/api/v1/me/chats/{chat}/code`, `{chat}` one of
-//!   `teams`, `slack` and `discord`. Microsoft Teams' own came first, and stay:
-//!   `teams_link_get`, `teams_link_delete` and `teams_link_code` at `/api/v1/me/teams`,
-//!   the same as `chat_link_*` with `teams`.
+//!   `teams`, `slack` and `discord`.
 //! - **The order:** the API's steps run in `app_api`; then here the query, `If-Match` (a delete),
 //!   the caller's kind (a person, or `--dev`'s browser), and the server's bot, each answering its
 //!   first failure.
 //! - **What it shows:** whether the server has the chat's bot (`bot`), the account linked (the
 //!   name the chat shows, and when), the code waiting to be sent to the bot, and what to send it
-//!   (`command`, chat_link_* alone). Never the chat's ids or the conversation.
+//!   (`command`). Never the chat's ids or the conversation.
 //! - **The link's tag** is a hash of who it links and when, or of nothing when there is none: a
 //!   delete by tag removes the link that was read.
 //! - **Audited:** a link and an unlink (`chat.linked`, `chat.unlinked`): a linked account
@@ -42,38 +40,22 @@ pub(crate) enum Act {
 }
 
 /// One of the operations: what it does, to which chat's link (`None`: a name that is no chat,
-/// 404), and whether by Teams' own path.
+/// 404).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChatOp {
     pub(crate) act: Act,
     pub(crate) chat: Option<Chat>,
-    /// `/me/teams`'s (`teams_link_*`).
-    teams_path: bool,
-}
-
-/// An operation on a chat there is.
-#[derive(Debug, Clone, Copy)]
-struct Known {
-    act: Act,
-    chat: Chat,
-    teams_path: bool,
 }
 
 impl ChatOp {
-    /// The operation `method` and `rest` (the path after `/api/v1/me/`) name: `teams…` or
-    /// `chats/{chat}…`.
+    /// The operation `method` and `rest` (the path after `/api/v1/me/`) name: `chats/{chat}…`.
     pub(crate) fn find(method: &axum::http::Method, rest: &str) -> Option<Self> {
         use axum::http::Method;
-        let (chat, tail, teams_path) = if let Some(tail) = rest.strip_prefix("teams") {
-            (Some(Chat::Teams), tail, true)
-        } else {
-            let named = rest.strip_prefix("chats/")?;
-            let (name, tail) = named.split_at(named.find('/').unwrap_or(named.len()));
-            if name.is_empty() {
-                return None;
-            }
-            (Chat::parse(name), tail, false)
-        };
+        let named = rest.strip_prefix("chats/")?;
+        let (name, tail) = named.split_at(named.find('/').unwrap_or(named.len()));
+        if name.is_empty() {
+            return None;
+        }
         let act = match (method, tail) {
             (&Method::GET, "") => Act::Get,
             (&Method::DELETE, "") => Act::Delete,
@@ -82,19 +64,15 @@ impl ChatOp {
         };
         Some(Self {
             act,
-            chat,
-            teams_path,
+            chat: Chat::parse(name),
         })
     }
 
     pub(crate) fn id(self) -> &'static str {
-        match (self.teams_path, self.act) {
-            (true, Act::Get) => "teams_link_get",
-            (true, Act::Code) => "teams_link_code",
-            (true, Act::Delete) => "teams_link_delete",
-            (false, Act::Get) => "chat_link_get",
-            (false, Act::Code) => "chat_link_code",
-            (false, Act::Delete) => "chat_link_delete",
+        match self.act {
+            Act::Get => "chat_link_get",
+            Act::Code => "chat_link_code",
+            Act::Delete => "chat_link_delete",
         }
     }
 }
@@ -121,15 +99,10 @@ pub(crate) async fn serve(
             "no such chat: name teams, slack or discord",
         ));
     };
-    let op = Known {
-        act: op.act,
-        chat,
-        teams_path: op.teams_path,
-    };
     match op.act {
-        Act::Get => get(state, op, &owner(&principal, op.chat)?).await,
-        Act::Code => code(state, op, &owner(&principal, op.chat)?),
-        Act::Delete => delete(state, op.chat, &principal, headers).await,
+        Act::Get => get(state, chat, &owner(&principal, chat)?).await,
+        Act::Code => code(state, chat, &owner(&principal, chat)?),
+        Act::Delete => delete(state, chat, &principal, headers).await,
     }
 }
 
@@ -187,26 +160,26 @@ async fn read(state: &AppState, chat: Chat, principal: &str) -> Result<Option<Li
         .map_err(ApiError::store_failed)
 }
 
-/// `TeamsLink`, or `ChatLink` (its `chat` and `command` too).
-fn shown(state: &AppState, op: Known, who: &str, link: Option<&Linked>) -> Value {
-    let code = crate::chat::codes(state, op.chat).waiting(who);
-    let mut shown = json!({
-        "bot": op.chat.configured(state),
+/// `ChatLink`.
+fn shown(state: &AppState, chat: Chat, who: &str, link: Option<&Linked>) -> Value {
+    let code = crate::chat::codes(state, chat).waiting(who);
+    json!({
+        "bot": chat.configured(state),
         "linked": link.map(|l| json!({"name": l.name, "linked_at": rfc3339(l.linked_at)})),
         "code": code.as_ref().map(|c| json!({"code": c.code, "expires_at": rfc3339(c.expires_at)})),
         "etag": etag(who, link),
-    });
-    if !op.teams_path {
-        shown["chat"] = json!(op.chat.as_str());
-        shown["command"] = json!(code.map(|c| op.chat.command(&c.code)));
-    }
-    shown
+        "chat": chat.as_str(),
+        "command": code.map(|c| chat.command(&c.code)),
+    })
 }
 
 /// `GET`: the caller's link.
-async fn get(state: &AppState, op: Known, who: &str) -> Result<Response, ApiError> {
-    let link = read(state, op.chat, who).await?;
-    Ok(tagged(StatusCode::OK, shown(state, op, who, link.as_ref())))
+async fn get(state: &AppState, chat: Chat, who: &str) -> Result<Response, ApiError> {
+    let link = read(state, chat, who).await?;
+    Ok(tagged(
+        StatusCode::OK,
+        shown(state, chat, who, link.as_ref()),
+    ))
 }
 
 /// The error when the server has no bot of `chat`.
@@ -222,21 +195,22 @@ fn no_bot(chat: Chat) -> ApiError {
 }
 
 /// `POST …/code`: a new code to send to the bot, replacing the caller's.
-fn code(state: &AppState, op: Known, who: &str) -> Result<Response, ApiError> {
-    if !op.chat.configured(state) {
-        return Err(no_bot(op.chat));
+fn code(state: &AppState, chat: Chat, who: &str) -> Result<Response, ApiError> {
+    if !chat.configured(state) {
+        return Err(no_bot(chat));
     }
-    if op.chat == Chat::Discord {
+    if chat == Chat::Discord {
         let state = state.clone();
         state.tracker.clone().spawn(async move {
             crate::chat::discord::register(&state).await;
         });
     }
-    let code = crate::chat::codes(state, op.chat).code(who);
-    let mut body = json!({"code": code.code, "expires_at": rfc3339(code.expires_at)});
-    if !op.teams_path {
-        body["command"] = json!(op.chat.command(&code.code));
-    }
+    let code = crate::chat::codes(state, chat).code(who);
+    let body = json!({
+        "code": code.code,
+        "expires_at": rfc3339(code.expires_at),
+        "command": chat.command(&code.code),
+    });
     Ok((StatusCode::CREATED, axum::Json(body)).into_response())
 }
 
@@ -311,16 +285,12 @@ mod tests {
         let found = |m: &Method, rest: &str| ChatOp::find(m, rest).map(|op| (op.id(), op.chat));
         let teams = Some(Chat::Teams);
         assert_eq!(
-            found(&Method::GET, "teams"),
-            Some(("teams_link_get", teams))
+            found(&Method::GET, "chats/teams"),
+            Some(("chat_link_get", teams))
         );
         assert_eq!(
-            found(&Method::DELETE, "teams"),
-            Some(("teams_link_delete", teams))
-        );
-        assert_eq!(
-            found(&Method::POST, "teams/code"),
-            Some(("teams_link_code", teams))
+            found(&Method::POST, "chats/teams/code"),
+            Some(("chat_link_code", teams))
         );
         assert_eq!(
             found(&Method::GET, "chats/slack"),
@@ -340,11 +310,13 @@ mod tests {
             Some(("chat_link_get", None))
         );
         for (m, rest) in [
-            (Method::PUT, "teams"),
-            (Method::POST, "teams"),
-            (Method::GET, "teams/code"),
+            (Method::GET, "teams"),
+            (Method::POST, "teams/code"),
+            (Method::PUT, "chats/teams"),
+            (Method::POST, "chats/teams"),
+            (Method::GET, "chats/teams/code"),
             (Method::DELETE, "chats/slack/code"),
-            (Method::GET, "teams/x"),
+            (Method::GET, "chats/teams/x"),
             (Method::GET, "chats/"),
             (Method::GET, "chats"),
         ] {

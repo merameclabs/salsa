@@ -287,10 +287,6 @@ OPERATIONS = {
     ("get", "/me/push-subscriptions"): ("push_subscription_list", {200, 400, 401, 403, 500}),
     ("post", "/me/push-subscriptions"): ("push_subscription_create", {200, 201, 400, 401, 403, 413, 500}),
     ("delete", "/me/push-subscriptions/{id}"): ("push_subscription_delete", {204, 400, 401, 403, 404, 412, 428, 500}),
-    # A person's Microsoft Teams link.
-    ("get", "/me/teams"): ("teams_link_get", {200, 400, 401, 403, 500}),
-    ("delete", "/me/teams"): ("teams_link_delete", {204, 400, 401, 403, 404, 412, 428, 500}),
-    ("post", "/me/teams/code"): ("teams_link_code", {201, 400, 401, 403, 404, 500}),
     # A person's link in each chat.
     ("get", "/me/chats/{chat}"): ("chat_link_get", {200, 400, 401, 403, 404, 500}),
     ("delete", "/me/chats/{chat}"): ("chat_link_delete", {204, 400, 401, 403, 404, 412, 428, 500}),
@@ -456,9 +452,6 @@ BODIES = {
     "push_subscription_list": (None, False, {200: "PushSubscriptionList"}),
     "push_subscription_create": ("PushSubscriptionCreate", True, {200: "PushSubscription", 201: "PushSubscription"}),
     "push_subscription_delete": (None, False, {}),
-    "teams_link_get": (None, False, {200: "TeamsLink"}),
-    "teams_link_delete": (None, False, {}),
-    "teams_link_code": (None, False, {201: "TeamsLinkCode"}),
     "chat_link_get": (None, False, {200: "ChatLink"}),
     "chat_link_delete": (None, False, {}),
     "chat_link_code": (None, False, {201: "ChatLinkCode"}),
@@ -663,8 +656,6 @@ PROBLEM = {"me", "target_list", "target_get", "launch_create", "ticket_redeem",
            "skill_draft",
            # A person's browsers that notifications reach.
            "push_subscription_list", "push_subscription_create", "push_subscription_delete",
-           # A person's Microsoft Teams link.
-           "teams_link_get", "teams_link_code", "teams_link_delete",
            # A person's links in chats.
            "chat_link_get", "chat_link_code", "chat_link_delete",
            # A client target's enrolment code.
@@ -780,9 +771,7 @@ SECURITY = {
     # A browser's push subscription is its own, by a browser's sign-in alone.
     **{op: [{"session": []}] for op in (
         "push_subscription_list", "push_subscription_create", "push_subscription_delete")},
-    # A person links their own Teams account, by a browser's sign-in alone.
-    **{op: [{"session": []}] for op in ("teams_link_get", "teams_link_code", "teams_link_delete")},
-    # And their Slack and Discord accounts.
+    # A person links their own chat accounts, by a browser's sign-in alone.
     **{op: [{"session": []}] for op in ("chat_link_get", "chat_link_code", "chat_link_delete")},
     # An admin's, by DPoP or a browser's session, as the admin operations are.
     "admin_target_client_code": [{"dpop": []}, {"session": []}],
@@ -849,11 +838,10 @@ NO_TOKEN = {op for op, sec in SECURITY.items() if {"dpop": []} not in sec}
 # (a_shared_session_is_watched_by_who_may_use_its_target) and app-share.spec.ts make one.
 # openapi.sh's [embed] names the dev principal, the only one --dev has, so the events stream's
 # "not enabled" (404) is login mode's: checks/embed/events.sh reaches it.
-# These flows' --dev server has no Teams bot, so a link code (201) and a link to remove (204, 412)
-# are a bot's: app-teams.spec.ts makes a code, links and unlinks through the bot's stand-in, and
-# teams_api.rs's and teams/tests.rs's tests cover the tag. So are Slack's and
-# Discord's (app-chats.spec.ts with their stand-ins, chat_api.rs's and chat/tests.rs's).
-UNEXERCISED = {("embed_events", 404), ("embed_files", 200), ("live_session_share", 204), ("teams_link_code", 201), ("teams_link_delete", 204), ("teams_link_delete", 412),
+# These flows' --dev server has no chat bot, so a link code (201) and a link to remove (204, 412)
+# are a bot's: app-teams.spec.ts and app-chats.spec.ts make a code, link and unlink through the
+# bots' stand-ins, and chat_api.rs's, teams/tests.rs's and chat/tests.rs's tests cover the tag.
+UNEXERCISED = {("embed_events", 404), ("embed_files", 200), ("live_session_share", 204),
                ("chat_link_code", 201), ("chat_link_delete", 204), ("chat_link_delete", 412),
                ("run_confirmation", 200), ("run_decide", 200), ("run_decide", 412), ("run_message", 200), ("run_ask_again", 200), ("run_wake", 200), ("run_done", 200), ("admin_invitation_create", 201),
                ("approval_get", 200), ("approval_decide", 200), ("approval_decide", 412),
@@ -1973,7 +1961,6 @@ def flows(server, doc):
     people_flows(s)
     passkey_flows(s)
     push_flows(s)
-    teams_flows(s)
     chat_flows(s)
     recording_flows(s)
     live_flows(s)
@@ -2352,26 +2339,11 @@ def push_flows(s):
     expect(s.call("delete", one, auth=None, headers={"If-Match": "*"}), 404)
 
 
-def teams_flows(s):
-    """The statuses of a person's Teams link that a --dev server with no Teams bot reaches, as
-    its browser: the link read (no bot, nothing linked), a code refused for want of a bot, and a
-    delete of no link."""
-    p = "/me/teams"
-    expect(s.call("get", p + "?bogus=1", auth=None), 400)
-    shown = expect(s.call("get", p, auth=None), 200)
-    if shown != {"bot": False, "linked": None, "code": None, "etag": shown.get("etag")}:
-        bad(f"teams_link_get with no bot answered {short(shown)}")
-    expect(s.call("post", p + "/code?bogus=1", auth=None), 400)
-    expect(s.call("post", p + "/code", auth=None), 404)
-    expect(s.call("delete", p + "?bogus=1", auth=None, headers={"If-Match": "*"}), 400)
-    expect(s.call("delete", p, auth=None), 428)
-    expect(s.call("delete", p, auth=None, headers={"If-Match": "*"}), 404)
-
-
 def chat_flows(s):
-    """The statuses of a person's Slack and Discord links that a --dev server with no
-    bots reaches, as its browser, and a chat there is no such thing as (404)."""
-    for chat in ("slack", "discord"):
+    """The statuses of a person's Teams, Slack and Discord links that a --dev server with no
+    bots reaches, as its browser: the link read (no bot, nothing linked), a code refused for want
+    of a bot, and a delete of no link; and a chat there is no such thing as (404)."""
+    for chat in ("teams", "slack", "discord"):
         p = f"/me/chats/{chat}"
         expect(s.call("get", p + "?bogus=1", auth=None), 400)
         shown = expect(s.call("get", p, auth=None), 200)
