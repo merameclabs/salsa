@@ -1,7 +1,7 @@
 //! The RFB client's socket: the dialed TCP socket, or, for a target
 //! over WebSocket, the client's end of the relay's `socketpair` ([`crate::ws`]). Both have what
 //! the client uses: blocking reads and writes, `try_clone` for its two halves, `set_read_timeout`,
-//! and `shutdown` to cut a handshake short. Over TCP nothing changes.
+//! `set_write_timeout`, and `shutdown` to cut a handshake short. Over TCP nothing changes.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -27,6 +27,13 @@ impl Socket {
         match self {
             Self::Tcp(s) => s.set_read_timeout(timeout),
             Self::Unix(s) => s.set_read_timeout(timeout),
+        }
+    }
+
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Tcp(s) => s.set_write_timeout(timeout),
+            Self::Unix(s) => s.set_write_timeout(timeout),
         }
     }
 
