@@ -1,11 +1,11 @@
-//! `--dev`'s agent files (in place of the old `dev-api.json`):
+//! `--dev`'s agent files:
 //! `dev-agent.json`, the API's URL and the dev principal, and `dev-agent-key.pem`, its key, for
 //! `salsa exec`.
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
-use salsa_edge::oauth::{DEV_AGENT_FILE, DEV_AGENT_KEY_FILE, OLD_DEV_API_FILE};
+use salsa_edge::oauth::{DEV_AGENT_FILE, DEV_AGENT_KEY_FILE};
 use salsa_edge::{Edge, EdgeConfig};
 
 async fn bind(state: &Path, dev: bool) -> Edge {
@@ -62,17 +62,12 @@ async fn dev_api_file_is_private() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(DEV_AGENT_FILE);
     let key = dir.path().join(DEV_AGENT_KEY_FILE);
-    let old = dir.path().join(OLD_DEV_API_FILE);
 
-    // Without --dev there is no dev principal, and no file; an old build's dev-api.json goes.
-    std::fs::write(&old, r#"{"url":"https://127.0.0.1:1","token":"0"}"#).unwrap();
+    // Without --dev there is no dev principal, and no file.
     drop(bind(dir.path(), false).await);
     assert!(!file.exists() && !key.exists());
-    assert!(!old.exists(), "login mode deletes a stale dev-api.json");
 
-    std::fs::write(&old, r#"{"url":"https://127.0.0.1:1","token":"0"}"#).unwrap();
     let edge = bind(dir.path(), true).await;
-    assert!(!old.exists(), "--dev deletes a stale dev-api.json");
     assert_eq!(mode(&file), 0o600);
     assert_eq!(mode(&key), 0o600);
     let first = read(&file);
