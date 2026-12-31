@@ -362,7 +362,7 @@ test('the details show the transport, the egress, the display, the keyboard and 
   await expect(value('transport')).toHaveText('WebTransport');
   await expect(value('egress')).toHaveText('Passthrough', { timeout: 10_000 });
   await expect(value('display')).toHaveText(/^\d+ × \d+( at \d+%)?$/);
-  // Headless Chromium detects no layout (README §11): translated.
+  // Headless Chromium detects no layout: translated.
   await expect(value('keyboard')).toHaveText('Translated');
   // The sound: playing, or held by the browser until a click into the desktop.
   await expect(value('sound')).toHaveText(/^(Playing|Click the desktop to play)$/, { timeout: 10_000 });

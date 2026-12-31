@@ -4,7 +4,7 @@
 # alternating 1280x720@100 and 1600x900@100, each once the one before has been shown: first with
 # --egress passthrough, then with --egress v. A sample is a `resizes` entry's shown_ms - sent_ms; the
 # first two of each run are left out. Every CPU is kept awake (tools/keep-awake: the shadow
-# server's capture loop sleeps between frames, README §11). Prints one JSON object on stdout;
+# server's capture loop sleeps between frames). Prints one JSON object on stdout;
 # everything else goes to stderr.
 set -euo pipefail
 exec 3>&1 1>&2

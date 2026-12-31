@@ -5,7 +5,7 @@
 # its release's version, so that pip moves to the next release's wheel with no --force-reinstall.
 set -euo pipefail
 source "$REPO_ROOT/checks/00-walking-skeleton/lib.sh"
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase48-wheel.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate48-wheel.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 
 SALSA_VERSION=0.2.0-dev.24 python3 -I "$REPO_ROOT/sdk/python/wheel.py" "$W/before" >"$W/wheel.log" 2>&1 ||

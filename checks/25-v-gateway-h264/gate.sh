@@ -50,7 +50,7 @@ metric video v_text_luma_psnr_min .text_luma_psnr_db.min ge 42 dB "T8: V text le
 # woke, and these two processes wake 20 times a second, so their CPU time read 4.3-15.3 % and
 # 0.3-0.6 % for the same work as the host's state changed. Awake they read 2.7 % and 0.1 %. The two
 # CPU limits were the plan's 15 and 10, and came down with the readings: 6 is about twice the
-# reading (README §6), and 3 is the 10 scaled as the reading fell, 0.3 to 0.1.
+# reading, and 3 is the 10 scaled as the reading fell, 0.3 to 0.1.
 measure office --timeout 600 -- bash "$C/office.sh"
 metric office v_encode_cpu .encode_cpu_pct le 6 % "T5v: software <= 15% of a core per office-content 1080p stream. Every CPU awake; expected about 2.7"
 metric office v_frame_cpu .frame_cpu_pct le 3 % "T5f: decode <= 10% of a core per active session. Every CPU awake; expected about 0.1"

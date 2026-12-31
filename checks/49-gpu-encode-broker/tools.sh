@@ -13,7 +13,7 @@
 #   would refuse (relative, a file, no libcuda.so.1, a libc.so.6).
 set -euo pipefail
 source "$REPO_ROOT/checks/00-walking-skeleton/lib.sh"
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase49-tools.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate49-tools.XXXXXX")
 
 rc=0
 "$SALSA_BIN" gpu check --backend software --json >"$W/check.json" 2>"$W/check.err" || rc=$?

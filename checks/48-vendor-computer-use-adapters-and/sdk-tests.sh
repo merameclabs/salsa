@@ -4,7 +4,7 @@
 # by its base name.
 set -euo pipefail
 source "$REPO_ROOT/checks/00-walking-skeleton/lib.sh"
-W=$(mktemp -d "${GATE_TMP:-/tmp}/phase48-pytest.XXXXXX")
+W=$(mktemp -d "${GATE_TMP:-/tmp}/gate48-pytest.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 
 REQUIRED=(
