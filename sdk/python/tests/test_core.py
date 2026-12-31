@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 from salsa_sdk import Salsa, SalsaError, _auth
+from salsa_sdk import api as generated
 from salsa_sdk._auth import parse_server
 from salsa_sdk.api import Api
 
@@ -397,6 +398,18 @@ def test_the_generated_client_covers_every_operation() -> None:
         text=True,
     )
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_a_schema_of_several_shapes_is_no_class_without_members() -> None:
+    """A schema that is only a `oneOf` has no members of its own: as a `TypedDict` with none it
+    would refuse, to a type checker, every key a caller gives it. It is an alias."""
+    doc = json.loads((REPO / "api" / "openapi.json").read_text())
+    schemas = doc["components"]["schemas"]
+    several = [n for n, s in schemas.items() if "oneOf" in s and "properties" not in s]
+    assert "EmbedTicketRequest" in several and "LaunchRequest" in several
+    for name in several:
+        made = getattr(generated, name)
+        assert not hasattr(made, "__required_keys__"), name
 
 
 def test_rest_reports_resumed(agent_file: Path, fake: FakeSalsa) -> None:

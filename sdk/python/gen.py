@@ -319,6 +319,16 @@ def py_field(f: Field) -> list[str]:
 
 def emit_record(r: Record) -> list[str]:
     out: list[str] = []
+    if r.variants is not None or r.alias is not None:
+        # One of several shapes, or no object at all: an alias. A class with no member would
+        # refuse every key a caller gives it. The type is a string, since a later schema may be
+        # named.
+        text = " ".join(r.description.split())
+        out += [f"# {line}" for line in wrap(text, 98)] if text else []
+        t = "dict[str, Any]" if r.alias is None else py_type(r.alias)
+        quoted = f"'{t}'" if '"' in t else f'"{t}"'
+        out.append(f"{r.name}: TypeAlias = {quoted}")
+        return out
     usable = all(f.name.isidentifier() and not keyword.iskeyword(f.name) for f in r.fields)
     if usable:
         out.append(f"class {r.name}(TypedDict, total=False):")
@@ -453,7 +463,7 @@ success for a session after it resumed.
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 from urllib.parse import quote
 
 if sys.version_info >= (3, 11):
