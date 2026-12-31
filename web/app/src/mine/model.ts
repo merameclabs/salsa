@@ -60,7 +60,7 @@ export function killedText(name: string, sessions: number, jobs: number): string
 }
 
 /** A kill's status line `killed`, then the targets where its jobs couldn't be stopped, when the
- * kill names any: the person is told what it didn't reach, as the old page told them. */
+ * kill names any: the person is told what it didn't reach. */
 export function withUnreached(killed: string, unreached: readonly string[]): string {
   return unreached.length === 0 ? killed : t('kill.unreached', { killed, targets: unreached.join(', ') });
 }

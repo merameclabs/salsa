@@ -341,7 +341,6 @@ export function RunRow({ row, approvals, kept, fold = false, now, admin, busy: a
           // Stop is two presses in place, among many rows a pointer may miss in: the first asks
           // (Stop the run, with Cancel beside it), the second stops. Leaving the two takes it back.
           <span
-            class="run-stop"
             onFocusOut={(e) => {
               if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setStopping(false);
             }}

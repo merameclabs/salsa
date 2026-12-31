@@ -4,10 +4,10 @@
 // session menu's Skipped lines… (the newest gap), so the keyboard reaches every gap. A marker that
 // matches no gap the session received, a session that has ended, or one whose lines can't be read
 // (409 `history_unavailable`) points to its recording instead. A page the recording doesn't reach
-// yet (a live recording's tail isn't durable at once) says so and keeps More, as the old page's
-// history panel does. More stays in place, busy, while its page loads, and after a
-// failed page (it asks again), so the focus it holds stays in the dialog; when it reads the gap's
-// last page and goes, the focus moves to the lines. Every line is set as text.
+// yet (a live recording's tail isn't durable at once) says so and keeps More. More stays in place,
+// busy, while its page loads, and after a failed page (it asks again), so the focus it holds stays
+// in the dialog; when it reads the gap's last page and goes, the focus moves to the lines. Every
+// line is set as text.
 
 import type { RecordingLines } from '@salsa/api';
 import type { TerminalGap } from '@salsa/client';

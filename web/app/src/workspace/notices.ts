@@ -1,6 +1,6 @@
 // Notices' words, with no DOM: a `NoticeDetail` (the library's `notice`
 // event, or the workspace's own for the Session menu's Paste and Full screen) to its message in the
-// catalogue, the old page's words unchanged. Null for the two that make no toast: a clipboard write
+// catalogue. Null for the two that make no toast: a clipboard write
 // that was allowed (the `salsa-clipboard` event decides) and a blocked `recording` (the bar's line).
 
 import type { MessageKey, Params } from '../messages/index.ts';

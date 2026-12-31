@@ -530,7 +530,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
   // On home, a person with no target has no task box: the targets' empty state says what to do.
   if (home && none) return null;
   return (
-    <section id="app-runs-new" class={`inbox-section runs-new${home ? ' home-task' : ''}`} data-testid="app-runs-new" aria-labelledby="app-runs-new-heading">
+    <section id="app-runs-new" class={`inbox-section${home ? ' home-task' : ''}`} data-testid="app-runs-new" aria-labelledby="app-runs-new-heading">
       <h2 id="app-runs-new-heading">{t(home ? 'home.task.title' : 'runs.new.title')}</h2>
       <p ref={says} role="status" class="admin-status" data-testid="app-runs-new-status">
         {typeof status === 'string' ? (
@@ -582,7 +582,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
       )}
       {choices.state === 'ready' && choices.providers.length > 0 && choices.targets.length > 0 && (
         <form
-          class={`agent-form runs-form${home ? ' home-task-form' : ''}`}
+          class="agent-form runs-form"
           onFocusIn={() => setUsed(true)}
           onSubmit={(e) => {
             e.preventDefault();

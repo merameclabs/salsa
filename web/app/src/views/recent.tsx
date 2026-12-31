@@ -69,7 +69,7 @@ export function RecentTargets({ items, onTask }: { readonly items: readonly Rece
             </a>
             <div class="target-actions">
               {/* Not in the accessibility tree: the link is named by its target, and is what opens. */}
-              <span class="ds-button small target-open" aria-hidden="true">
+              <span class="ds-button small" aria-hidden="true">
                 {t('home.open')}
               </span>
               {onTask !== undefined && (

@@ -663,7 +663,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
         />
         <details class="providers-more" data-testid="app-skills-edit-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
           <summary data-testid="app-skills-edit-more-summary">{t('admin.section.more')}</summary>
-          <div class="providers-more-fields">
+          <div>
             <Field
               {...field('targets')}
               label={t('skills.targets.label')}

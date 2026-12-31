@@ -56,7 +56,7 @@ import { hrefOfRun } from '../runs/sessions.ts';
 import { useNow } from '../runs/words.tsx';
 import { agentOf, decided, refresh, runOf, sessionSays } from './waiting.ts';
 
-/** How often the agents' sessions are read while the inbox is visible: the old page's 5 s. */
+/** How often the agents' sessions are read while the inbox is visible. */
 export const SESSIONS_POLL_MS = 5000;
 
 /** How often one pending confirmation is read again. */

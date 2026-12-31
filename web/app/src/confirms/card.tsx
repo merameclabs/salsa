@@ -117,7 +117,7 @@ export function ConfirmationCard({ approval: a, busy = false, onDecide, level = 
   const now = useNow();
   return (
     <article class="confirm-card" data-testid="app-confirm" data-id={a.id} aria-labelledby={headingId}>
-      <Heading id={headingId} class="confirm-what" data-testid="app-confirm-plain">
+      <Heading id={headingId} data-testid="app-confirm-plain">
         {wantsText(a)}
       </Heading>
       {grace && decidable(a) && <GraceCountdown approval={a} short />}
@@ -177,7 +177,7 @@ export function ConfirmationCard({ approval: a, busy = false, onDecide, level = 
         </p>
       )}
       {a.justification !== null && a.justification !== '' && (
-        <div class="confirm-why" data-testid="app-confirm-why">
+        <div data-testid="app-confirm-why">
           <p class="confirm-label">{t('confirm.why')}</p>
           <p class="confirm-words" data-testid="app-confirm-why-text">
             {shown(a.justification)}

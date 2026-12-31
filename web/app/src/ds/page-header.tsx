@@ -25,7 +25,7 @@ export function PageHeader({ title, as: Heading = 'h1', text, action, testId, he
         </Heading>
         {text !== undefined && <p>{text}</p>}
       </div>
-      {action !== undefined && <div class="ds-page-header-action">{action}</div>}
+      {action !== undefined && <div>{action}</div>}
     </header>
   );
 }

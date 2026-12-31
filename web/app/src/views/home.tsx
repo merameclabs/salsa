@@ -159,7 +159,7 @@ export function HomeView({ q: initial, folder, sessions }: { readonly q: string;
         )}
       </salsa-targets>
       {admin && none && q === '' && (
-        <p class="home-add-target">
+        <p>
           <a class="ds-button primary" href={href({ view: 'admin-new', from: null })} data-testid="app-home-add-target">
             {t('home.add-target')}
           </a>

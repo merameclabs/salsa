@@ -166,7 +166,7 @@ export function Page({ testId, title, headingTestId, text, textTestId, action, c
               <p data-testid={textTestId ?? `${testId}-text`}>{text}</p>
             </div>
           )}
-          {action !== undefined && <div class="ds-page-header-action">{action}</div>}
+          {action !== undefined && <div>{action}</div>}
         </header>
       )}
       {children}

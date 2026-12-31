@@ -491,7 +491,7 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
                     ),
                   cells: [
                     <Kind kind={target.settings.kind} />,
-                    <code class="admin-address" data-testid={`app-admin-address-${name}`}>
+                    <code data-testid={`app-admin-address-${name}`}>
                       {breakable(addressOf(target))}
                     </code>,
                     <>
