@@ -139,7 +139,7 @@
 //! secrets. `[secrets]`, the dev secret file, is gone, and refused in both modes.
 //!
 //! **Both modes** take `[[mcp.client]]`: an MCP host's wait cap, for a host whose own tool-call
-//! timeout is shorter than Salsa's waits (`mcp::hosts`):
+//! timeout is shorter than Salsa's waits (`salsa_edge::mcp::hosts`):
 //!
 //! ```toml
 //! [[mcp.client]]                        # optional, repeatable: the wait cap for one MCP
@@ -162,8 +162,8 @@
 //! ```
 //!
 //! Both keys are required when the table is there, and relative paths are relative to the config
-//! file. The edge reads the files at startup (`tls::load_configured`); the config's parse never
-//! does.
+//! file. The edge reads the files at startup (`salsa_ledger::tls::load_configured`); the config's
+//! parse never does.
 //!
 //! **Both modes** take `[notify]`: push services the operator names. A person's
 //! push subscription is otherwise sent to over `https:` on a public address alone, as a CIMD
@@ -239,9 +239,10 @@
 //! (an X server and its VNC server here), read over its socket, `/tmp/.X11-unix/XN`, with no
 //! authorization. `"SSH_TARGET:N"` is display `:N` of
 //! the machine an SSH target reaches, the desktop's own: read over an agent session on it, with
-//! the account's X cookie (`salsa_edge::xwindow_over`). The SSH target is looked up when a desktop
-//! session opens; every other desktop's title is `""`. The dialer's parse accepts it and ignores
-//! it.
+//! the account's X cookie (`salsa_edge::xwindow_over`). `"SSH_TARGET:windows"` is the Windows
+//! desktop of that target's account, read by `salsa window-reader` there. The SSH target is
+//! looked up when a desktop session opens; every other desktop's title is `""`. The dialer's
+//! parse accepts it and ignores it.
 //!
 //! ```toml
 //! [x_displays]
@@ -306,8 +307,7 @@
 //! ```
 //!
 //! **Both modes** take `[budget]`, every key optional: the frame budget the
-//! edge keeps for its own node (until the node agent does). The dialer's parse accepts it and
-//! ignores it.
+//! edge keeps for its own node. The dialer's parse accepts it and ignores it.
 //!
 //! ```toml
 //! [budget]
@@ -334,7 +334,7 @@
 //!
 //! **Both modes** take `[pre_auth]` (pre-auth hardening, `design/reliability-and-scale.md` §1),
 //! every key optional: the caps on connections that haven't authenticated yet
-//! (`crate::pre_auth`). The dialer's parse accepts it and ignores it.
+//! (`salsa_edge::pre_auth`). The dialer's parse accepts it and ignores it.
 //!
 //! ```toml
 //! [pre_auth]
@@ -377,10 +377,10 @@
 //! ```
 //!
 //! **Both modes** take `[siem]`: the SIEM every audit entry goes to, in `seq`
-//! order, each entry in OCSF (`salsa_edge::siem`): as RFC 5425 syslog over TLS to `host`, or as OTLP
-//! log records to `otlp`, an OpenTelemetry collector's or SIEM's OTLP/HTTP endpoint (one of the
-//! two). A SIEM that is down never touches sessions: entries wait in the audit log until it takes
-//! them.
+//! order, each entry in OCSF (`salsa_ledger::siem`): as RFC 5425 syslog over TLS to `host`, or as
+//! OTLP log records to `otlp`, an OpenTelemetry collector's or SIEM's OTLP/HTTP endpoint (one of
+//! the two). A SIEM that is down never touches sessions: entries wait in the audit log until it
+//! takes them.
 //!
 //! ```toml
 //! [siem]
@@ -393,8 +393,8 @@
 //! otlp = "https://collector.example.com:4318"   # https only; the entries go to its /v1/logs
 //! ```
 //!
-//! **Both modes** take `[dlp]`: a DLP webhook that decides each clipboard
-//! transfer of a desktop session, both ways, after the target's own policy (`salsa_edge::dlp`). The
+//! **Both modes** take `[dlp]`: a DLP webhook that decides each clipboard transfer
+//! of a desktop session, both ways, after the target's own policy (`salsa_ledger::dlp`). The
 //! transfer crosses only when the webhook answers 2xx with `{"allow": true}`: a refusal, any other
 //! answer, an error, no answer within `timeout_ms`, or a webhook that is down refuses it (`dlp`).
 //!
@@ -434,8 +434,8 @@
 //! interval_s = 60                                # optional: 1–3600, 60 by default
 //! ```
 //!
-//! **Both modes** take `[storage]`: the S3-compatible bucket the recordings
-//! and the anchor log go to, each object under Object Lock in compliance mode (`salsa_edge::storage`).
+//! **Both modes** take `[storage]`: the S3-compatible bucket the recordings and the anchor log
+//! go to, each object under Object Lock in compliance mode (`salsa_ledger::storage`).
 //! The bucket must have Object Lock enabled. The secret access key is the first line of a file
 //! with no group or other permission bits, as `[oidc]`'s client secret is. The dialer's parse
 //! accepts it and ignores it.
@@ -527,8 +527,7 @@ pub type LimitKey = (
     fn(&mut Limits) -> &mut u32,
 );
 
-/// `[limits]`' keys: defaults 3, 2 and 5 times what the earlier checks ask
-/// of one agent.
+/// `[limits]`' keys.
 /// `runs`: 16 by default, one person's.
 /// `run_wait_s`: a week by default, at most 30 days.
 /// `run_provider_wait_s`: ten minutes by default, at most a day.
@@ -630,7 +629,7 @@ pub struct Config {
     pub budget_defaults: Budget,
     /// `[resync]`: the node's resyncs' rates (storm control).
     pub resync: Resync,
-    /// `[pre_auth]`: the caps on connections not yet authenticated (`crate::pre_auth`).
+    /// `[pre_auth]`: the caps on connections not yet authenticated (`salsa_edge::pre_auth`).
     pub pre_auth: PreAuth,
     /// `[rdp] h264_decoder`: `salsa frame`'s H.264 decoder, the operator's
     /// choice. The Video profile needs it: without it every session is Text, whatever a target's
@@ -786,7 +785,7 @@ pub struct StoreSettings {
     /// Where the store is: `None`, `salsa.db` in the state directory.
     pub location: Option<Location>,
     /// `connections` on Postgres: the most connections the edge holds to it at once (the
-    /// dialer holds one more). On SQLite the edge's own pool, as before.
+    /// dialer holds one more). On SQLite the edge's own pool.
     pub connections: usize,
 }
 
@@ -2449,7 +2448,7 @@ impl Resync {
     }
 }
 
-/// `[pre_auth]`: the caps on connections not yet authenticated (`crate::pre_auth`).
+/// `[pre_auth]`: the caps on connections not yet authenticated (`salsa_edge::pre_auth`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreAuth {
     /// The unproven connections one address (an IPv6 address's /64) may have at once.
@@ -7475,7 +7474,7 @@ mod tests {
     fn limits_config_is_checked() {
         let dir = Path::new("/tmp");
         let parse = |limits: &str| Config::parse(&format!("{limits}\n{}", target("")), dir);
-        // The defaults: 3, 2 and 5 times the earlier checks' peaks.
+        // The defaults.
         let defaults = Limits {
             calls_per_minute: 1200,
             sessions: 40,
