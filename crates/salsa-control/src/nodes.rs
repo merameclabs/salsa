@@ -393,8 +393,8 @@ impl Store {
             }
             others.push(other);
         }
-        // Nodes of one cluster run the salsa of the versions the store takes (cluster-rolling-
-        // upgrade: the one before an upgrade under way, and the one after). This node's is one of
+        // Nodes of one cluster run the salsa of the versions the store takes (the one before
+        // an upgrade under way, and the one after). This node's is one of
         // them, or the store's open refused it; a live node of another is refused beside it, both
         // versions named.
         let (from, to) = crate::store::takes(&tx)?;

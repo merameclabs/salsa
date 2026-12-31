@@ -1724,7 +1724,10 @@ mod tests {
             // Bind, Execute, Sync: a row of two columns, and the rest of a good answer.
             assert!(stream.read(&mut asked).unwrap() > 0);
             let mut answer = message(b'2', &[]);
-            answer.extend(message(b'D', &[0, 2, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 2]));
+            answer.extend(message(
+                b'D',
+                &[0, 2, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 2],
+            ));
             answer.extend(message(b'C', b"SELECT 1\0"));
             answer.extend(message(b'Z', b"I"));
             stream.write_all(&answer).unwrap();

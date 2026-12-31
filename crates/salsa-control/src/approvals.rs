@@ -301,7 +301,7 @@ impl Store {
     }
 
     /// Forgets every approval of this connection's node (its start: the calls were in its memory,
-    /// and a restart forgets them, as one server's always did): their ids.
+    /// and a restart forgets them): their ids.
     pub fn approvals_forget_node(&mut self) -> Result<Vec<String>> {
         let node = self.node.clone().unwrap_or_default();
         let tx = self
