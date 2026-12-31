@@ -161,7 +161,7 @@ fn forced_epochs_answers_and_idle() {
     assert!(i.may_force(s(10), true));
 }
 
-/// With `[rdp] epochs = "off"` (the default) no `Epoch` is ever forced, not
+/// With `RdpEpochs::Off` (the default) no `Epoch` is ever forced, not
 /// for a primary returning for an hour with no input, keyed, and every budget free; the stats say
 /// `mode` "off" with `capable` null and `forced` 0. A host's own `Epoch` still counts. The same
 /// session under "in-channel" forces one at once.
