@@ -8698,7 +8698,7 @@ mod run_tests {
         };
         // The store refuses the run's writes while its table is away.
         batch("ALTER TABLE runs RENAME TO runs_away").await;
-        run.set_state(State::Done);
+        run.end_for_test();
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(run.unwritten(), "the write was refused");
         batch("ALTER TABLE runs_away RENAME TO runs").await;
