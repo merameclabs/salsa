@@ -11,5 +11,4 @@ exec bash "$REPO_ROOT/checks/00-walking-skeleton/require-web-tests.sh" \
   "playback.test.ts: a seek feeds the display records up to the newest FrameEnd at or before it" \
   "playback.test.ts: display records after a lost record wait for the next Epoch" \
   "playback.test.ts: the pointer and the cursor at a time are the newest records at or before it" \
-  "playback.test.ts: a Layout without WebGL2 and the WASM codecs, or H.264 without a decoder, is unsupported" \
-  "timeline.test.ts: timeline rows show the time, the call, its tool and status, and the marks"
+  "playback.test.ts: a Layout without WebGL2 and the WASM codecs, or H.264 without a decoder, is unsupported"

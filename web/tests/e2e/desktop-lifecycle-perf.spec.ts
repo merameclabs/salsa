@@ -13,7 +13,7 @@ import { type Desktop, TICKS_PER_SECOND, type Vnc, cpuTicks, env, rdpDesktopFor,
 // Three windows (visible; hidden; away, after a 1 s grace), each the renderer processes' CPU as a
 // percentage of one core; the presents over the hidden window; and the time from visible to the
 // first present over 5 away-and-back cycles of 2 s. With SALSA_LIFECYCLE_PERF_OUT set it writes its
-// JSON there (checks/lifecycle-perf.sh) with 10 s windows; without it, a short version (2 s windows,
+// JSON there (checks/34-gfx-acks-resume-and-the/lifecycle-perf.sh) with 10 s windows; without it, a short version (2 s windows,
 // 2 cycles) checks that it runs.
 
 const out = process.env['SALSA_LIFECYCLE_PERF_OUT'];

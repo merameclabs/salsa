@@ -5,7 +5,7 @@
 # 05's (`jobs_env`, `serve_env`, `api`, `cli`, `wait_for`):
 #
 #   C30                          this directory
-#   fake_start NAME [--size WxH] starts checks/fake_desktop.py (1920x1080 by default); sets
+#   fake_start NAME [--size WxH] starts fake_desktop.py (1920x1080 by default); sets
 #                                NAME_PORT, NAME_EVENTS (its input log) and NAME_PID
 #   fake_toml NAME PORT [TAG...] a [[target]] table of kind vnc on the fake desktop, with tags
 #   desk_env TOML                salsa serve --dev with TOML as its config, then serve_env (no sshd)

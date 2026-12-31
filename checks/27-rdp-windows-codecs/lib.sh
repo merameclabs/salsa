@@ -45,7 +45,7 @@ oracle_build() {
     fail "pkg-config finds no freerdp3 and winpr3 (the dev shell's freerdp has them): $(cat "$W/pkg-config.err")"
   # shellcheck disable=SC2086  # the flags are several words
   cc -O2 -Wall -Wextra -o "$W/freerdp_oracle" "$C27/freerdp_oracle.c" $flags -lm 2>"$W/oracle-build.err" ||
-    fail "building checks/freerdp_oracle.c: $(head -c 800 "$W/oracle-build.err")"
+    fail "building checks/27-rdp-windows-codecs/freerdp_oracle.c: $(head -c 800 "$W/oracle-build.err")"
 }
 
 oracle() { # NAME DIR
