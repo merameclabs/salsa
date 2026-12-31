@@ -1270,6 +1270,73 @@ async fn a_typed_field_is_blanked_before_its_first_key() {
     assert_eq!(fields(&p.desk), [FIELD]);
 }
 
+/// A call dropped while the store writes its field's blank, before its inputs may go, has typed
+/// nothing: the blank goes again, on every session of the desktop, and nothing was sent.
+#[tokio::test]
+async fn a_call_dropped_while_its_blank_is_written_leaves_no_blank() {
+    /// Says when the act it polls may go on.
+    struct Woken(std::sync::atomic::AtomicBool);
+    impl std::task::Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path()).await;
+    let kept = || Arc::new(desktop::DesktopBlanks::kept(Some(state.db.clone()), "desk"));
+    let p = desktop::testing::played_on("sh-dropped", false, kept());
+    // The desktop's blanks as another session, or another node, reads them from the store.
+    let other = desktop::testing::played_on("sh-other", false, kept());
+    let args = desktop::act_request(
+        &serde_json::to_vec(
+            &json!({"space": "screen", "actions": [{"type": "type_secret",
+            "ref": "otp", "region": {"x": 400, "y": 300, "width": 240, "height": 32}}]}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let plan = p.desk.compile(&args, tools::MAX_WAIT).unwrap();
+    let reveal: desktop::Reveal<'static> =
+        Box::pin(async { Ok(salsa_ipc::Secret::new(VALUE.as_bytes().to_vec())) });
+    let started = std::sync::atomic::AtomicBool::new(false);
+    {
+        let mut act = std::pin::pin!(p.desk.act_with(
+            plan,
+            desktop::Return::None,
+            None,
+            None,
+            None,
+            None,
+            Some(reveal),
+            || started.store(true, std::sync::atomic::Ordering::SeqCst),
+        ));
+        // Polled only when it was woken, and never again once the store has the blank: it is
+        // dropped at the await of the blank's write.
+        let woken = Arc::new(Woken(true.into()));
+        let waker = std::task::Waker::from(woken.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while other.desk.blanks_read().await.is_empty() {
+            assert!(std::time::Instant::now() < deadline, "never blanked");
+            if woken.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                let mut cx = std::task::Context::from_waker(&waker);
+                assert!(act.as_mut().poll(&mut cx).is_pending());
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !other.desk.blanks_read().await.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a blank is left where nothing was typed: {:?}",
+            other.desk.blanks()
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(inputs_of(&p.got()).is_empty());
+}
+
 /// An ink `salsa frame` would tell of: ten blocks at `x`, `y`, each found by its hash.
 fn ink(x: u16, y: u16) -> salsa_ipc::frame::Ink {
     salsa_ipc::frame::Ink {
