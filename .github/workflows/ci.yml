@@ -45,6 +45,8 @@ jobs:
     steps:
       # The files come from the API, not a checkout. A list the API cut short (3000 files), or one
       # that names the dev shell, the justfile or this workflow, runs everything.
+      # An area has what its job reads beyond its own directory: the Rust tests hold three documents
+      # to the code, and the web unit tests read testdata/'s vectors as the Rust tests do.
       - name: Sort the changed files into areas
         id: areas
         env:
@@ -70,11 +72,12 @@ jobs:
               esac
               case $f in
                 crates/* | vendor/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml | deny.toml | \
-                  .config/* | api/* | testdata/* | tools/*)
+                  .config/* | api/* | testdata/* | tools/* | \
+                  docs/agent-guide.md | docs/agent-reference.md | docs/guides/admin.md)
                   on[rust]=true ;;
               esac
               case $f in
-                web/* | api/* | crates/salsa-codecs/* | Cargo.toml | Cargo.lock | rust-toolchain.toml)
+                web/* | api/* | testdata/* | crates/salsa-codecs/* | Cargo.toml | Cargo.lock | rust-toolchain.toml)
                   on[web]=true ;;
               esac
               case $f in

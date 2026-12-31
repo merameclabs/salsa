@@ -74,9 +74,9 @@ have one thing to read.
 | Resets | `Epoch{reason}`: everything starts again (surfaces, caches, codec contexts). `Layout{monitors}`: the desktop's size changed (RDP's ResetGraphics); caches and codec state survive |
 | Surfaces | `CreateSurface`, `DeleteSurface`, `MapSurfaceToOutput` |
 | Drawing and caches | `SolidFill`, `SurfaceToSurface`, `SurfaceToCache`, `CacheToSurface`, `EvictCache` |
-| Codec payloads | `Codec{surface, codec, context, dest, regions, payload}`, `DeleteEncodingContext` |
+| Codec payloads | `Codec{surface, codec, x, y, width, height, payload}`; `CodecPart`, the first bytes of the next `Codec`'s payload; `Packed`, messages compressed together for a client that asked |
 | Frames | `FrameBegin{id, source_ts}`, `FrameEnd{id}` |
-| Cursor | `CursorShape`, `CursorPosition`, `CursorVisibility` (on their own channel) |
+| Cursor | `CursorShape`, `CursorPosition`, and `Act`, what a watched agent just did (on their own channel) |
 
 **Codecs carried:**
 
@@ -317,8 +317,9 @@ back to `no-preference`.
   gives no picture within a second, loses the picture, and a `full` session's viewer goes to V.
 
 **Who gets the Video profile.** A person's rdp session over passthrough, whose host allows AVC
-(§2.9) and whose browser decodes H.264, when it is a `lean` session: the gateway relays the
-host's H.264 and decodes none of it. A `full` session needs `salsa frame` to decode the stream
+(§2.9) and whose browser decodes H.264, when it is a `lean` session, its probe asked for an
+`Epoch` as Video, and the host sent H.264 to that probe or the page's scale is 200% or more:
+the gateway relays the host's H.264 and decodes none of it. A `full` session needs `salsa frame` to decode the stream
 too, which only a build with the `h264` cargo feature (and `[rdp] h264_decoder = "openh264"`)
 can; in a shipped build a `full` rdp session takes the Text profile, and the key is refused when
 the config loads. Such a build also can't promote a `lean` Video session for a joiner (refused
