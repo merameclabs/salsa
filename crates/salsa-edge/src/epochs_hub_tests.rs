@@ -410,6 +410,33 @@ async fn remotefx_inside_gfx_serves_the_opener_v_from_then_on() {
     assert_eq!(closed, Some(salsa_proto::control::CloseReason::DisplayLost));
 }
 
+/// A kept desktop's record says so at once when its host starts to send RemoteFX: the next
+/// edge, which adopts the session from the record, must not return its opener to a passthrough
+/// stream no browser draws.
+#[tokio::test]
+async fn remotefx_inside_gfx_is_in_the_kept_record_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    super::testing::KEEPABLE.with(|k| k.set(true));
+    let (_conn, link) = Conn::new();
+    let (played, _controller, _frame) =
+        rdp_desktop(state.audit.clone(), false, Egress::Passthrough, link).await;
+    super::testing::KEEPABLE.with(|k| k.set(false));
+    display(&played, &start()).await;
+    let framed_only = async || {
+        let record = played.hub.kept().await?;
+        Some(record.desktop.expect("a desktop's record").framed_only)
+    };
+    assert_ne!(framed_only().await, Some(true), "before Legacy");
+    played
+        .events
+        .send(Event::Message(FromAdapter::Legacy))
+        .await
+        .unwrap();
+    settle(&played.hub).await;
+    assert_eq!(framed_only().await, Some(true), "kept as Legacy came");
+}
+
 /// Input within 1 s holds the `NewEpoch`, and 10 s of returning sends it anyway; no `NewEpoch`
 /// goes while the returning slot awaits its V key frame, even after 10 s, and it goes once the hub
 /// routes that key frame.
