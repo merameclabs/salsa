@@ -370,18 +370,6 @@ impl Tickets {
         Ok(ticket)
     }
 
-    /// The session a ticket joins, resumes or views, when it is a good one not yet expired:
-    /// where its connection goes. Neither spent nor checked against replay: the
-    /// node the connection is carried to checks the whole ticket, and spends it.
-    pub fn session_of(&self, ticket: &str) -> Option<String> {
-        match self.attachment_of(ticket)? {
-            Attachment::Open { .. } => None,
-            Attachment::Join { session }
-            | Attachment::Resume { session, .. }
-            | Attachment::View { session } => Some(session),
-        }
-    }
-
     /// What `ticket` attaches to, its signature and expiry checked, not spent: an open's target,
     /// which a full node hands to one with room, or a session.
     pub fn attachment_of(&self, ticket: &str) -> Option<Attachment> {

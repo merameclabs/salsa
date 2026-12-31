@@ -16,8 +16,8 @@
 //!   embed grant), by kind and the SHA-256 of its id, which the store never sees. It is taken out
 //!   once ([`Shared::swap`] is a compare-and-swap: of two nodes that take it at once, one does).
 //!
-//! The edge's is the store ([`StoreShared`] here, the edge's pool there); [`Memory`] is a node's
-//! memory alone, for the tests of the modules built on it. Every time is the caller's clock,
+//! The edge's is the store, through its pool; [`Memory`] is a node's memory alone, for the tests
+//! of the modules built on it. Every time is the caller's clock,
 //! Unix seconds, so that a test's clock holds on both.
 
 use std::collections::HashMap;
@@ -266,11 +266,13 @@ impl Store {
     }
 }
 
-/// Every [`Shared`] call on one store connection: a CLI's, or a test's node.
-pub struct StoreShared(Mutex<Store>);
+/// Every [`Shared`] call on one store connection: a test's node.
+#[cfg(test)]
+struct StoreShared(Mutex<Store>);
 
+#[cfg(test)]
 impl StoreShared {
-    pub fn new(store: Store) -> Self {
+    fn new(store: Store) -> Self {
         Self(Mutex::new(store))
     }
 
@@ -279,6 +281,7 @@ impl StoreShared {
     }
 }
 
+#[cfg(test)]
 impl Shared for StoreShared {
     fn publish_key(&self, purpose: &str, key: &[u8; 32], owner: &str, ends_at: i64) -> Result<()> {
         self.with(|s| s.signing_key_publish(purpose, key, owner, ends_at))

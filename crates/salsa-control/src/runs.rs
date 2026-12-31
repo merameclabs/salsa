@@ -644,8 +644,9 @@ impl Store {
         Ok(kept)
     }
 
-    /// Forgets the run `id`, with its events.
-    pub fn delete_run(&mut self, id: &str) -> Result<bool> {
+    /// Forgets the run `id`, with its events: for the tests of what goes with a run's row.
+    #[cfg(test)]
+    pub(crate) fn delete_run(&mut self, id: &str) -> Result<bool> {
         Ok(self
             .conn
             .execute("DELETE FROM runs WHERE id = ?1", params![id])?

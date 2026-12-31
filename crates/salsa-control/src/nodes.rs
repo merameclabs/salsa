@@ -2109,7 +2109,11 @@ mod tests {
     /// either opens it.
     #[test]
     fn a_state_directory_s_store_path_names_a_store_elsewhere() {
-        use crate::store::{DB_FILE, set_store_path, store_file};
+        use crate::store::{DB_FILE, Location, set_store_location, store_file};
+        let set_store_path = |state: &std::path::Path, path: Option<&std::path::Path>| {
+            let file = path.map(|p| Location::File(p.to_path_buf()));
+            set_store_location(state, file.as_ref())
+        };
         let dir = tempfile::tempdir().unwrap();
         let (one, two) = (dir.path().join("one"), dir.path().join("two"));
         let shared = dir.path().join("shared/instance.db");

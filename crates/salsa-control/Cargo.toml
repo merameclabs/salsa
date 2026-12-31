@@ -1,6 +1,6 @@
 [package]
 name = "salsa-control"
-description = "Control v0: the store (SQLite, or Postgres), the target inventory, users and role grants, login sessions and the OIDC client"
+description = "The control plane: the store (SQLite, or Postgres), the target inventory, users and role grants, login sessions and the OIDC client"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
