@@ -1,9 +1,10 @@
 # Salsa
 
-A browser-native remote-access gateway for RDP, SSH and VNC, built for both humans and AI agents:
-the people and agents you let in reach your machines' desktops and terminals from a browser, or
-through Salsa's API, with nothing to install on their side. One container serves it, for arm64 and
-amd64 (x86_64 with AVX2), with its state in a volume.
+AI agents that use computers the way people do, with a person in charge. Salsa reaches desktops
+and terminals over RDP, VNC and SSH and puts them in a browser tab: an agent clicks, types and runs
+commands there, and you watch it live, confirm what matters, take over, and hand back. With no
+agent at all, it is a modern Apache Guacamole that feels local. One container serves it, for arm64
+and amd64 (x86_64 with AVX2), with its state in a volume.
 
 ## Quick start
 

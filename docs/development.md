@@ -174,7 +174,7 @@ clip must be.
 | `api/` | The contracts: `openapi.json` and the MCP tools' schemas. The REST clients are generated from them (`just sdk-gen`) |
 | `testdata/` | Golden vectors that the Rust and TypeScript codecs both read |
 | `checks/` | The gate's checks: `NN-<name>/` and `<area>/`, each with its `gate.sh` |
-| `tools/` | `checks/` (the gate's machinery), `harness/` (driving Salsa without a screen), `walk/` (the browser walk), `container/`, `quick-start/` and `client/` (packaging), `demo-local/` and `demo-env.sh` (the demos), `notices/` (the third-party notices the packages carry), `pg-scratch` (a throwaway Postgres for tests) |
+| `tools/` | `checks/` (the gate's machinery), `harness/` (driving Salsa without a screen), `walk/` (the browser walk), `container/`, `quick-start/` and `client/` (packaging), `demo-local/` and `demo-env.sh` (the demos), `notices/` (the third-party notices the packages carry), `pg-scratch` (a throwaway Postgres for tests), `clips/` (the README's and the guides' clips), `e2e-run/` (what `just e2e` runs), and smaller helpers of the checks and the recipes |
 | `bench/` | The benchmark beside Apache Guacamole: both products on the same targets behind a shaped network link, and the browser that opens their sessions ([its README](../bench/README.md)). It has a dev shell of its own, `nix develop .#bench` |
 | `licences/` | Licence texts that go with what Salsa ships and are in no package's own files: those of the libraries beside the binary, and the standard texts `THIRD-PARTY-NOTICES` falls back to |
 | `vendor/` | Vendored crates with a backported fix, and `salsa-aom` (Salsa's safe encoder over libaom, which calls C), outside the workspace; each one's `SALSA.md` says what changed and why |

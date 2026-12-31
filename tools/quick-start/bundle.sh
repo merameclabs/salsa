@@ -37,7 +37,7 @@ while (($# > 0)); do
     *) die "usage: tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE] [--clients DIR]" ;;
   esac
 done
-[[ -n $BIN && -n $OUT ]] || die "usage: tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE]"
+[[ -n $BIN && -n $OUT ]] || die "usage: tools/quick-start/bundle.sh --bin SALSA --out DIR [--url BASE] [--clients DIR]"
 [[ -x $BIN && -f $BIN ]] || die "$BIN isn't an executable file"
 # Plain characters alone: the URL goes into a sed replacement and into quick-start.sh's
 # ${SALSA_DOWNLOAD:-…}, where $, `, |, & or } would be code.
