@@ -29,7 +29,7 @@ pub const VERSION: RedirectionVersion = RedirectionVersion::V4;
 /// What a connection tells its server of redirection.
 #[derive(Debug, Default)]
 pub enum Redirection {
-    /// A target without session hosts: no Client Cluster Data, as before brokers.
+    /// A target without session hosts: no Client Cluster Data.
     #[default]
     None,
     /// A broker target's first connection: `REDIRECTION_SUPPORTED`.

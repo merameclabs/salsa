@@ -36,8 +36,8 @@ side. A measure runs only in a run of every check, alone, so that it times a qui
 (`alone`), and so does a check that follows a measure in its gate (it may read what was
 measured). A budget is a measure of what doesn't vary from run to run (a bundle's size, read from
 what the build left): it runs before a merge as a check does, wherever it is in its gate. Gate 00
-is the global bar and is listed here by hand: its builds are `setup` checks, and its e2e line is
-`tools/checks/e2e.sh`.
+is the global bar and is listed here by hand: its builds are `setup` checks. The browser suite is
+no gate's line: `e2e` and `e2e.changed` run `tools/checks/e2e.sh`.
 
 **The Rust tests are built and listed once a run.** `00.tests.list` is a setup step: it builds the
 test binaries and writes `cargo nextest list`'s answer to the run's directory. A line that runs
@@ -144,7 +144,6 @@ GATE_00 = {
     "web.unit": {"areas": ["web"]},  # it reads the step's report: `needs` it, below
     "swp.vectors": {"areas": ["transport", "shared"], "needs": ["00.web.install"]},
     "serve.blackbox": {"areas": ["transport", "shared"], "needs": ["00.build.release"]},
-    "e2e": None,  # replaced by e2e.sh, below
     "e2e.skeleton-test": {"areas": ["web"]},
     "perf": {"areas": ["transport"], "needs": ["00.build.release", "00.build.perf"]},
 }
@@ -232,7 +231,7 @@ def list_env(gate: str, **more: str) -> dict[str, str]:
     """What a gate file is listed with (gatelib.sh's GATE_MODE=list): it runs nothing."""
     return dict(os.environ, REPO_ROOT=str(ROOT), GATE_MODE="list", GATE_ID="list", GATE_RESULTS="/dev/null",
                 GATE_DIR=str((ROOT / gate).parent), GATE_LOGDIR="/dev/null", GATE_TMP="/dev/null",
-                GATE_RUN_DIR="/dev/null", GATE_STAGE="any", **more)
+                GATE_RUN_DIR="/dev/null", **more)
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -554,10 +553,7 @@ def discover(lint: bool = False, pins: bool = True) -> dict:
             check = {"name": f"{gid}.{name}", "run": run, "timeout": timeout + 60, "group": own}
             setting = by_line.get(check["name"], {})  # what gates.toml's `[lines]` sets for it
             if gid == "00":
-                special = GATE_00.get(name, {"areas": ["*"]})
-                if special is None:
-                    continue
-                check.update(special)
+                check.update(GATE_00.get(name, {"areas": ["*"]}))
                 if check.get("setup"):
                     check.pop("group")
                 elif reads:

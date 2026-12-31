@@ -1,4 +1,4 @@
-// Agents' access (Agents' access): axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules and its best-practice
+// Agents' access: axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules and its best-practice
 // rules find nothing on the agents' views, in either theme, on the `--dev` server (whose browser is
 // an admin): the new principal's form with its errors, its files' step, the service principals with
 // one killed (both tables) and each dialog open, and the policy with a check's problems. As in

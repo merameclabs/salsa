@@ -426,7 +426,7 @@ pub fn watch(job: &str) -> String {
     )
 }
 
-/// Resizes a running tty job's terminal to `size` (watching in depth): `stty -F` on its device
+/// Resizes a running tty job's terminal to `size`: `stty -F` on its device
 /// (`pts`, or the session leader's stdin for a job started before it was recorded), so the kernel
 /// sends the job SIGWINCH, then its `tty` file, by a rename. A device that isn't a `/dev/pts/N`
 /// is the leader's stdin instead, so a spool written by hand aims it at no other terminal. It

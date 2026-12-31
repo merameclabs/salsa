@@ -29,7 +29,7 @@ Its only changes are in `src/encoder.rs`:
   which OpenH264 takes without a reset), the mode through `ENCODER_OPTION_RC_MODE`. And
   `Encoder::average_qp()`: the last frame's average QP, from `ENCODER_OPTION_GET_STATISTICS`.
 
-Why: `salsa encode`'s `watch` rung encodes with temporal layers (L1T2 at first, L1T3 since).
+Why: `salsa encode`'s `watch` rung encodes with three temporal layers (L1T3).
 OpenH264 writes the top layer's slices with `nal_ref_idc` 0, so the edge can drop them for a
 congested watcher and leave a stream that still decodes. The stock crate fixes the count at 1
 and offers no setting, and the workspace forbids `unsafe`, so its `raw_api()` is out. And V's

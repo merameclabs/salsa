@@ -2,15 +2,14 @@
 // server (SALSA_URL) and on the login-mode server with its test IdP (SALSA_LOGIN_URL). What a test
 // reads, it reads from the DOM, the elements' public members, the servers' own dev endpoints and
 // CLI, and the app's test hook, `window.__salsaAppTest`
-// (web/tests/test-hook.ts): the old page's `__salsaTest` for each session element. The app doesn't
+// (web/tests/test-hook.ts), which answers for each session element. The app doesn't
 // carry it: `withHook(page)` puts it in the page, and `hookOf` and `playerHook` call it.
 //
 // A test reaches a session's hook with `hookOf(page, which)`: `which` names the session by its
 // panel's test id (`app-panel-dev-ssh`, the way to tell two sessions of a workspace apart), its
-// element's, or its session id, and with none it is the session shown. Each member is the old
-// hook's, called in the page: `await hookOf(page).terminalText()`. Inside a `page.evaluate`, the
-// same is `window.__salsaAppTest.of(which)`, after `await withHook(page)`. A spec file moved from the old page says so in
-// checks/old-page/old-page-tests.txt, which says the rest.
+// element's, or its session id, and with none it is the session shown. Each member is the
+// hook's (hook-types.ts), called in the page: `await hookOf(page).terminalText()`. Inside a
+// `page.evaluate`, the same is `window.__salsaAppTest.of(which)`, after `await withHook(page)`.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -29,7 +28,7 @@ import { PROMPT, devGet, loginUrl, salsaUrl } from './helpers.ts';
 import { NARROW_FROM, WIDE_FROM } from '../../app/src/nav.ts';
 
 // The test sshd's shell prompt, and the test id of the element with the focus (through open shadow
-// roots, the host's): the old page's helpers.
+// roots, the host's).
 export { focused } from './desktop-helpers.ts';
 export { PROMPT } from './helpers.ts';
 
@@ -554,9 +553,9 @@ export async function panelDrawn(p: Locator, timeout = 10_000): Promise<void> {
 
 // -- The app's test hook ------------------------------------------------------------------------
 
-/** One session's hook in the app: the old page's, less what an element's session doesn't have
- * (its key pair, the old page's players), with the old status bar's connection and session. */
-export interface SessionTestHook extends Omit<SalsaTestHook, 'popKey' | 'playerText' | 'playerPosition' | 'desktopPlayer'> {
+/** One session's hook in the app: `SalsaTestHook`'s members, less a recording's player's, with
+ * the connection and the session. */
+export interface SessionTestHook extends Omit<SalsaTestHook, 'playerText' | 'playerPosition' | 'desktopPlayer'> {
   kind(): 'terminal' | 'desktop';
   /** The connection, null before the session's first. */
   net(): NetView | null;
@@ -564,8 +563,8 @@ export interface SessionTestHook extends Omit<SalsaTestHook, 'popKey' | 'playerT
   state(): SessionView | null;
 }
 
-/** A recording player's hook in the app: the old page's player members,
- * and what its desktop members read of a desktop's recording, from the desktop session the
+/** A recording player's hook in the app: the player's members,
+ * and what the desktop members read of a desktop's recording, from the desktop session the
  * `<salsa-player>` draws it with (a terminal's recording has none, and those throw). */
 export interface PlayerTestHook
   extends Pick<SalsaTestHook, 'playerText' | 'playerPosition' | 'desktopPlayer' | 'desktopSnapshot' | 'desktopRgb' | 'desktopStats' | 'desktopAudio' | 'setVisibility' | 'selection'> {

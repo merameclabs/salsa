@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate 41: playback's performance (`measure play`), every CPU kept awake (gate 25's keep_awake:
 # the browser's processes sleep and wake many times a second, and the reference machine slows a
-# vCPU that just woke, README §11). Prints one JSON object that merges:
+# vCPU that just woke: tools/keep-awake). Prints one JSON object that merges:
 # - `salsa-dev bench playback --json`: "recording_bytes", "records_first_byte_ms", "records_mb_s"
 #   and "records_rss_mb";
 # - the @play-perf Playwright test, alone on one worker, through $SALSA_PLAY_PERF_OUT:

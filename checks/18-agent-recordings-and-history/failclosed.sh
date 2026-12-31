@@ -31,7 +31,7 @@ sleep_until() { # MS after the stall
 
 # --- fail_closed, N = 5 s ----------------------------------------------------------------------
 agent_serve fc "$(printf '[recording]\nmode = "fail_closed"\nfreeze_after_s = 5')"
-ar_open o1 phase18-fc
+ar_open o1 gate18-fc
 ar_act j0 POST "/sessions/$HANDLE/jobs" '{"cmd": "sleep 60", "login": false, "yield_ms": 0}'
 arj j0 '.status == 201' >/dev/null || fail "starting a long job: $(cat "$W/j0.json")"
 J0=$(jq -r .body.job "$W/j0.json")
@@ -106,7 +106,7 @@ salsa_stop || fail "salsa serve didn't stop cleanly"
 
 # --- best_effort -------------------------------------------------------------------------------
 agent_serve be "$(printf '[recording]\nfreeze_after_s = 5')"
-ar_open o2 phase18-be
+ar_open o2 gate18-be
 spool "$ASID" true
 T_STALL=$(stamp)
 ar_act bpoll POST "/sessions/$HANDLE/jobs" "$(run_body 'echo be-1')"
