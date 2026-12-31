@@ -67,7 +67,8 @@ const SECCOMP_PROFILE: &str = include_str!("../../../tools/container/seccomp.jso
 #[command(
     name = "salsa",
     version = VERSION,
-    about = "A browser-native remote-access gateway for RDP, SSH and VNC"
+    about = "AI agents that use computers as people do, with a person in charge: a browser-native \
+             gateway to RDP, VNC and SSH"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -169,8 +170,8 @@ enum Command {
     Gpu(gpu::GpuArgs),
     /// Recorded sessions: list them, verify them, and export them.
     ///
-    /// Terminal and agent recordings in the spool (STATE/spool), exported as asciicast v2 or
-    /// JSONL.
+    /// Terminal, agent and desktop recordings in the spool (STATE/spool), exported as asciicast
+    /// v2, JSONL, an agent session's trajectory or a desktop's MP4.
     Recording(recording::RecordingArgs),
     /// Anchors: the signed Merkle roots that bind recordings and the audit log.
     ///
@@ -178,8 +179,8 @@ enum Command {
     Anchor(anchors::AnchorArgs),
     /// The audit log: list it, and check its hash chain against the anchors.
     ///
-    /// In salsa.db: sessions opened and closed, recordings played and exported, and changes made
-    /// through these CLIs.
+    /// In the store: sessions opened and closed, recordings played and exported, and changes made
+    /// through these CLIs and the app.
     Audit(anchors::AuditArgs),
     /// Print the CLAUDE.md / AGENTS.md snippet that tells coding agents how to use salsa.
     AgentGuide,
@@ -1136,7 +1137,7 @@ fn check_serve_flags(args: &ServeArgs) -> Result<(), String> {
             ));
         }
         (Some(url), false) => {
-            // Plain HTTP only where nothing but this machine reaches it (quick start fix): a
+            // Plain HTTP only where nothing but this machine reaches it: a
             // browser counts http://localhost as a secure context, so passkeys work there. In a
             // container the listener can't be loopback for the published port to reach it: the
             // edge then serves the host alone.
@@ -1741,8 +1742,7 @@ mod tests {
     }
 
     /// The policy's schema, which `salsa policy schema` prints for a policy's author, names only
-    /// commands and flags this CLI has
-    /// (it named a `salsa template` that is still to be built). A command is `salsa` and the words
+    /// commands and flags this CLI has. A command is `salsa` and the words
     /// after it (`(salsa target add --tag)`), its subcommands' names and its flags, up to the
     /// first other word or a mark.
     #[test]

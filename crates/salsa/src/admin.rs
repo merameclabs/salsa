@@ -1,8 +1,9 @@
 //! The admin CLIs over the store: `salsa target` (the inventory),
 //! `salsa user` (users and role grants) and `salsa principal` (service principals),
 //! `salsa client` (hosted MCP clients), `salsa ca` (the SSH
-//! user CA), `salsa secret` (the vault), `salsa policy`
-//! (the agent policy), and the hidden `salsa routes` (the route table).
+//! user CA), `salsa secret` (the vault), `salsa template` (field templates), `salsa policy`
+//! (the agent policy), `salsa cert` (a private certificate), and the hidden `salsa routes` (the
+//! route table).
 //!
 //! - **The state directory:** `--state-dir`, else `$SALSA_STATE_DIR`, else `salsa serve`'s
 //!   default. The first read-write opener creates `salsa.db` there.
@@ -702,7 +703,8 @@ struct AddArgs {
     #[arg(long, value_name = "NAME")]
     client_of: Option<String>,
     /// The SSH user: 1–255 bytes, with no whitespace or control character. Required for ssh.
-    /// An rdp target's user, required: USER, DOMAIN\USER or USER@DOMAIN, 1–256 bytes.
+    /// An rdp target's user, required unless --credentials prompt: USER, DOMAIN\USER or
+    /// USER@DOMAIN, 1–256 bytes.
     /// A vnc target's, optional: the macOS account Apple Remote Desktop authentication (Screen
     /// Sharing) logs in as, with --password-ref's password; 1–63 bytes.
     #[arg(long, value_name = "USER")]
@@ -724,7 +726,8 @@ struct AddArgs {
     /// The vault secret that holds the target account's password (salsa secret set NAME --target
     /// TARGET): sessions log in with it when the target asks for a password after the
     /// certificate. A vnc target's VNC password, of which only the first 8 bytes count. An rdp
-    /// target's password, required: it logs in with NTLM. ^[a-z0-9][a-z0-9._-]{0,62}$.
+    /// target's password, required unless --credentials prompt: --auth's login takes it.
+    /// ^[a-z0-9][a-z0-9._-]{0,62}$.
     #[arg(long, value_name = "NAME")]
     password_ref: Option<String>,
     /// Whether programs may write the browser's clipboard (OSC 52) [default: deny].

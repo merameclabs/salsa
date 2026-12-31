@@ -29,7 +29,7 @@
 //! with a new control channel and a new egress for the dialer. Before that edge is ready, it is offered each kept session
 //! (`Adopt`, then `Adopted`), and what it asks meanwhile is answered. Kept sessions wait up to
 //! [`KEEP_FOR`] for an edge that starts; at most [`MAX_RESTARTS`] deaths within
-//! [`RESTART_WINDOW`] are restarts, and the next stops everything, as an edge's death did before.
+//! [`RESTART_WINDOW`] are restarts, and the next stops everything.
 //!
 //! **SIGHUP moves the sessions to a new edge** (planned maintenance, make-before-break): a second
 //! keys process and edge start beside the serving ones (`--restarted`, so they read `salsa.toml`
@@ -759,7 +759,7 @@ pub const KEEP_FOR: Duration = Duration::from_secs(60);
 const RESTART_BACKOFF: Duration = Duration::from_millis(250);
 const RESTART_BACKOFF_MAX: Duration = Duration::from_secs(5);
 /// At most this many edges are started in a dead one's place within [`RESTART_WINDOW`]; past
-/// that, an edge's death stops `salsa serve`, as it did before edges were restarted.
+/// that, an edge's death stops `salsa serve`.
 pub const MAX_RESTARTS: usize = 5;
 pub const RESTART_WINDOW: Duration = Duration::from_secs(600);
 
