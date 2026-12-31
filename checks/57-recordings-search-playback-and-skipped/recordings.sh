@@ -157,6 +157,11 @@ LATER=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
 v1 f8 "/recordings?since=$LATER"
 ok f8
 bj f8 "since an hour from now finds none" '.items == []'
+# f7's bound is the first recording's start, so its answer is empty: an `until` that found nothing
+# at all would pass it. One an hour from now finds them all.
+v1 f9 "/recordings?until=$LATER&limit=200"
+ok f9
+bj f9 "until an hour from now finds them all" --argjson all "$ALL" '[.items[].id] == $all'
 walk=()
 cursor=""
 FIRST_CURSOR=""

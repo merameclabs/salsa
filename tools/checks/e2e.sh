@@ -21,7 +21,7 @@
 # Each try writes Playwright's output (a failed test's error-context.md, its trace, what it saved
 # with testInfo.outputPath) to a directory of its own in the run, <run>/tmp/e2e/try-N/, N counting
 # the tries of this run: Playwright empties its output directory as it starts, so with one
-# directory a second try would delete the first failure's evidence. A try that passes leaves
+# directory another try would delete the first failure's evidence. A try that passes leaves
 # nothing there (`retain-on-failure` keeps a failed test's files only, and the directory is
 # removed). A failed one ends its log with that directory and the names of the tests that failed.
 #
@@ -32,18 +32,8 @@
 # deadlines, ran in a slow stretch, and its line says whether the CPUs were shared, and with whom,
 # or the host ran them slower.
 #
-# A try after a failed one in the same run (whoever runs the check again in the run's directory)
-# runs again only the spec files whose tests failed in it (e2e_pins.py failed, from its Playwright
-# output, kept beside its directory as try-N.log), of each what it ran (e2e.changed's FILE:LINE),
-# each test as many times as before: a second try is there to tell a flake from a failure, and
-# the tests that passed had their tries. When the try's output can't say every failed test (an
-# error outside the tests, tests that didn't run, a try cut short), the next one runs everything
-# again.
-#
-# A change that fixes a test that failed on main runs `e2e` on its own code (`just gate --only
-# e2e`). Given `GATE_MAIN_LOG`, the log of the check's failed run on main, and GATE_SCOPE=merge,
-# it runs the spec files that failed there, three times; without it, or when that log can't say
-# every failed test, the whole suite.
+# A check is run once in a run (tools/checks/run). Were it run again in the run's directory, that
+# try runs all of it again, into a directory of its own: no try runs less for an earlier one.
 #
 # `e2e` runs on six workers, and `e2e.changed` on three. `e2e` is `alone` (discover.py): it wants
 # the machine to itself. On 7 cores, one pass of the suite (713 tests, 2026-12-21):
@@ -111,7 +101,6 @@ if [[ ${1:-} == changed ]]; then
   fi
   echo "e2e.changed: $edited spec file(s) the change adds or edits, $((${#specs[@]} - edited)) test(s) or file(s) that pin what it changes"
 fi
-# Which check this try is of: e2e and e2e.changed both keep their tries here.
 # The `video` server (global-setup.ts) is a salsa with its own H.264, which the build that ships
 # doesn't have, and salsa frame's picture of a host's H.264 is such a salsa-dev's
 # (desktop-helpers.ts's h264DevBin): tools/checks/h264-build.sh's. The whole suite has it from the step 36.build.h264
@@ -134,62 +123,12 @@ else
   }
   export SALSA_H264_BIN=$h264 SALSA_H264_DEV_BIN=$h264-dev
 fi
-who=${GATE_CHECK:-e2e${1:+.$1}}
 kept=$run/tmp/e2e
 mkdir -p "$kept"
 n=1
 while [[ -e $kept/try-$n ]]; do n=$((n + 1)); done
 out=$kept/try-$n
 mkdir "$out"
-# failed_in LOG: the spec files whose tests failed in a Playwright run's LOG, into `again`.
-again=()
-failed_in() {
-  local f
-  again=()
-  # A spec file the change has since deleted or renamed isn't there to run (a renamed one is the
-  # change's own, which e2e.changed runs).
-  while IFS= read -r f; do
-    if [[ -f web/$f ]]; then again+=("$f"); fi
-  done < <(python3 -I "$here/e2e_pins.py" failed "$1" || true)
-}
-# The try before this one of the same check, in this run, failed (a passing try leaves nothing).
-last=0
-for ((k = n - 1; k >= 1; k--)); do
-  if [[ -f $kept/try-$k.check && $(<"$kept/try-$k.check") == "$who" ]]; then
-    last=$k
-    break
-  fi
-done
-if ((last)); then
-  failed_in "$kept/try-$last.log"
-  if ((${#again[@]})); then
-    echo "e2e: try $n runs again only the ${#again[@]} spec file(s) whose tests failed in try $last: ${again[*]#tests/e2e/}"
-    # Of each file, what try $last ran of it: e2e.changed's FILE:LINE stays that one test.
-    narrowed=()
-    for f in "${again[@]}"; do
-      had=0
-      for s in "${specs[@]}"; do
-        if [[ $s == "$f" || $s == "$f":* ]]; then
-          narrowed+=("$s")
-          had=1
-        fi
-      done
-      ((had)) || narrowed+=("$f")
-    done
-    specs=("${narrowed[@]}")
-  else
-    echo "e2e: try $last's output can't say every test that failed in it: try $n runs all it ran again"
-  fi
-elif [[ $who == e2e && ${GATE_SCOPE:-} == merge && -n ${GATE_MAIN_LOG:-} ]]; then
-  failed_in "$GATE_MAIN_LOG"
-  if ((${#again[@]})); then
-    echo "e2e: a fix: the ${#again[@]} spec file(s) whose tests failed on main ($GATE_MAIN_LOG), the next run of every check the rest: ${again[*]#tests/e2e/}"
-    specs=("${again[@]}")
-  else
-    echo "e2e: main's log ($GATE_MAIN_LOG) can't say every test that failed there: the whole suite"
-  fi
-fi
-echo "$who" >"$kept/try-$n.check"
 echo "e2e: ${#specs[@]} spec file(s) named (0 means the whole suite); try $n's output: $out"
 pauses_log=${GATE_RUN_LOGS:-$run/logs}/vm-pauses.log
 mkdir -p "${pauses_log%/*}"
@@ -200,7 +139,7 @@ recorder=$!
 # (`|| true` on both: under `set -e` the kill of a recorder already stopped made every failed try
 # exit 1, not as npm did.)
 trap 'kill "$recorder" 2>/dev/null || true; wait "$recorder" 2>/dev/null || true' EXIT
-# Playwright's output, kept beside its directory (which it empties as it starts) for the next try.
+# Playwright's output, kept beside its directory (which it empties as it starts) when the try fails.
 # Through watch.py, not `| tee`: the try ends when npm does. A runner SIGKILLed (out of memory)
 # leaves global setup's servers holding the pipe, and `tee` waited for them until the check's
 # timeout (2400 s); watch.py ends what the suite left and says so.
@@ -210,7 +149,7 @@ python3 -I "$here/../../tools/e2e-run/watch.py" --as e2e "$kept/try-$n.log" -- \
 rc=$?
 set -e
 if ((rc == 0)); then
-  rm -rf "$out" "$kept/try-$n.log" "$kept/try-$n.check"
+  rm -rf "$out" "$kept/try-$n.log"
   rmdir "$kept" 2>/dev/null || true
   exit 0
 fi

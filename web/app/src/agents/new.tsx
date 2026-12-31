@@ -8,14 +8,15 @@
 import type { AdminPrincipal } from '@salsa/api';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { type MadeKey, agentFile, fileNames, makeKey, roleInvalid, rolesOf, serverUrl } from '../agents.ts';
+import { type MadeKey, agentFile, fileNames, makeKey, roleInvalid, serverUrl } from '../agents.ts';
 import { api, isCode } from '../api.ts';
 import { setFlash } from '../admin/common.ts';
-import { useForm } from '../admin/form.tsx';
+import { CopyButton, useForm } from '../admin/form.tsx';
 import { saveAs } from '../download.ts';
 import { Button } from '../ds/button.tsx';
 import { Form } from '../ds/form.tsx';
-import { type MessageKey, t } from '../messages/index.ts';
+import { t } from '../messages/index.ts';
+import { splitOnce } from '../names.ts';
 import { go } from '../navigate.ts';
 import { href } from '../routes.ts';
 import { AgentsNav } from './nav.tsx';
@@ -30,23 +31,12 @@ interface Made {
 /** A step's sentence, which ends with its command after a colon, and Copy, which takes the
  * command alone and says whether it copied. */
 function Command({ id, text }: { readonly id: string; readonly text: string }) {
-  const [copied, setCopied] = useState<MessageKey>('form.once.copy');
   return (
     <div class="agents-buttons">
       <p class="agents-command" data-testid={id}>
         {text}
       </p>
-      <Button
-        testId={`${id}-copy`}
-        onClick={() => {
-          navigator.clipboard.writeText(text.slice(text.lastIndexOf(': ') + 2)).then(
-            () => setCopied('form.once.copied'),
-            () => setCopied('form.once.copy-failed'),
-          );
-        }}
-      >
-        {t(copied)}
-      </Button>
+      <CopyButton testId={`${id}-copy`} text={text.slice(text.lastIndexOf(': ') + 2)} />
     </div>
   );
 }
@@ -74,7 +64,7 @@ export function NewPrincipal() {
       return form.fail([null, t('agents.new.key-failed')]);
     }
     try {
-      const principal = await api.adminPrincipalPut(name, { jwk: key.jwk, roles: rolesOf(roles) }, { ifNoneMatch: '*' });
+      const principal = await api.adminPrincipalPut(name, { jwk: key.jwk, roles: splitOnce(roles) }, { ifNoneMatch: '*' });
       form.setBusy(false);
       setMade({ principal, key, agent: agentFile(serverUrl(location), principal.name, ca) });
     } catch (e: unknown) {

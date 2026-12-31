@@ -66,10 +66,6 @@ Each is narrowed to the test that holds the match (`FILE:LINE`, which Playwright
 the whole file when the match is outside every test. `e2e_pins.py select` prints them, one a line,
 after a `#` line that says why each; `backtest` runs the rules over main's merges.
 
-`e2e_pins.py failed LOG` is e2e.sh's too: the spec files whose tests failed in a Playwright run's
-log (its list reporter's summary), one a line, or nothing and exit 1 when the log can't say all of
-them (no summary, an error outside the tests, tests that didn't run).
-
 test_e2e_pins.py holds the rules, and the merges they would have saved (each change recorded in
 testdata/pins/e2e/); checks/scratch/e2e-check.sh holds how e2e.sh runs what they pick.
 """
@@ -926,55 +922,6 @@ def targets(picks: list[Pick]) -> list[str]:
     return out
 
 
-# ---- What failed ---------------------------------------------------------------------------------
-
-SUMMARY = re.compile(r"^\s+(\d+) (failed|flaky|interrupted|skipped|passed|did not run)\b")
-OUTSIDE = re.compile(r"^\s+(\d+) errors? (?:was|were) not a part of any test")
-LISTED = re.compile(r"^\s+\[[\w-]+\] › (tests/e2e/\S+?\.spec\.ts):\d+:\d+ › ")
-
-
-def failed(log: str) -> list[str]:
-    """The spec files whose tests failed in a Playwright run, by its list reporter's summary at the
-    log's end (`  3 failed` and a line for each test), in the order they are listed. Empty when the
-    log can't say all of them: no summary, an error outside the tests, tests that didn't run, a
-    count its lines don't match, or nothing failed."""
-    lines = log.splitlines()
-    start = max((i for i, line in enumerate(lines) if SUMMARY.match(line)), default=-1)
-    if start < 0:
-        return []
-    while start > 0 and (SUMMARY.match(lines[start - 1]) or LISTED.match(lines[start - 1])
-                         or OUTSIDE.match(lines[start - 1])):
-        start -= 1  # the summary's first line
-    counts: dict[str, int] = {}
-    listed: dict[str, list[str]] = {}
-    head = ""
-    for line in lines[start:]:
-        if m := SUMMARY.match(line):
-            head = m.group(2)
-            counts[head] = counts.get(head, 0) + int(m.group(1))
-        elif OUTSIDE.match(line):
-            return []
-        elif (m := LISTED.match(line)) and head:
-            listed.setdefault(head, []).append(m.group(1))
-    bad = [k for k in ("failed", "flaky") if counts.get(k)]
-    if not bad or counts.get("did not run") or counts.get("interrupted"):
-        return []
-    if any(len(listed.get(k, [])) != counts[k] for k in bad):
-        return []
-    out: list[str] = []
-    for f in (f for k in bad for f in listed[k]):
-        if f not in out:
-            out.append(f)
-    return out
-
-
-def cmd_failed(a) -> int:
-    files = failed(Path(a.log).read_text(errors="replace")) if Path(a.log).is_file() else []
-    for f in files:
-        print(f)
-    return 0 if files else 1
-
-
 # ---- Git -----------------------------------------------------------------------------------------
 
 def git(root: Path, *args: str) -> str:
@@ -1137,9 +1084,6 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--base", required=True, help="the commit the change is against")
     s.add_argument("--changed", required=True, help="a file of the change's paths, one a line ($GATE_CHANGED)")
     s.set_defaults(fn=cmd_select)
-    f = sub.add_parser("failed", help="the spec files whose tests failed in a Playwright run's log, one a line")
-    f.add_argument("log")
-    f.set_defaults(fn=cmd_failed)
     h = sub.add_parser("h264", help="those of the specs (FILE or FILE:LINE) that need the build with Salsa's own H.264")
     h.add_argument("--root", default=".")
     h.add_argument("specs", nargs="+")

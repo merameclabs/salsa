@@ -70,6 +70,19 @@ test('an admin sees, watches and ends live sessions as they start and end, and a
   expect(asked.status, JSON.stringify(asked.body)).toBe(403);
   // quinn, an auditor, reads it, and can neither watch nor end it.
   await expect(row(quinn, first)).toBeVisible({ timeout: 10_000 });
+  // One read of the list that fails (the server away for a moment) keeps what is shown, and the
+  // list is read again.
+  let failed = 0;
+  let after = 0;
+  const reads = (u: URL) => u.pathname === '/api/v1/live-sessions';
+  await quinn.route(reads, (route) => {
+    if (failed++ === 0) return route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Away', status: 503, code: 'store_away', detail: 'away' }) });
+    after += 1;
+    return route.continue();
+  });
+  await expect.poll(() => after, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(row(quinn, first)).toBeVisible();
+  await quinn.unroute(reads);
   await expect(quinn.getByTestId('app-live-watch')).toHaveCount(0);
   await expect(quinn.getByTestId('app-live-end')).toHaveCount(0);
   await expect(quinn.getByTestId('app-nav-live')).toBeVisible();

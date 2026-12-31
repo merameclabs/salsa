@@ -324,7 +324,10 @@ export function Connections({ q: initial, folder }: { readonly q: string; readon
         setFoldersMore(false);
         if (seq === foldersAsked.current) setFolders({ ...shown, items: [...shown.items, ...page.items], next: page.next_cursor });
       },
-      () => setFoldersMore(false),
+      (e: unknown) => {
+        setFoldersMore(false);
+        if (seq === foldersAsked.current) setStatus(messageOf(e));
+      },
     );
   };
 

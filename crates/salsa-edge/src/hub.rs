@@ -47,8 +47,8 @@
 //!   first; a congested watcher misses droppable access units, then falls behind and rejoins. A
 //!   `stills` slot gets stills alone. The native rung's slot over [`VIEWER_BACKPRESSURE_BYTES`]
 //!   holds that rung; no watcher holds the watch rung.
-//! - **RDP desktops** reach viewers only as V: an `Open`, `Join` or
-//!   `Resume` of one that asks for rects is refused. `salsa frame`'s `Done` reaches the adapter
+//! - **RDP desktops** never reach a viewer as rects: an `Open`, `Join` or
+//!   `Resume` of one that asks for them is refused. `salsa frame`'s `Done` reaches the adapter
 //!   as `FramesDone`, for its acks. The hub keeps the last cursor message, and sends it to a V
 //!   viewer that joins or resumes, before any video: an RDP adapter sends a shape only when it
 //!   changes. The frame queue's crossings go to the adapter from the hub alone, in their order.
@@ -182,7 +182,7 @@ pub(crate) struct Hub {
     embed_user: Option<Arc<str>>,
     /// Held by the history request the session's adapter replays: one at a time.
     history: Arc<tokio::sync::Mutex<()>>,
-    /// An rdp session's picture reaches viewers only as V.
+    /// An rdp session: its picture never reaches a viewer as rects.
     rdp: bool,
     /// A lean session: only its opener views it, unless it is promotable.
     lean: bool,
@@ -1128,7 +1128,7 @@ fn rdp_refuses(rdp: bool, egress: Egress) -> bool {
 /// whether the session is lean; or the `Error` code that refuses it. Passthrough is served to an
 /// rdp target only, and V to a vnc target that asks for it. A lean session is an rdp open that
 /// asks for passthrough of a target whose class is lean, unless its sessions need `salsa frame`
-/// (`full`); any other open runs as before.
+/// (`full`); no other open is lean.
 pub(crate) fn open_served(
     rdp: bool,
     asked: Egress,
@@ -1603,7 +1603,7 @@ pub(crate) struct Spawn {
     /// then promotes.
     pub(crate) frame_draws: bool,
     /// The egress the `Open` asked for: a vnc opener that asked for passthrough is served V,
-    /// and returns to passthrough on a LAN (Tight's JPEG, [`hub_link`]).
+    /// and returns to passthrough on a LAN (Tight's JPEG, [`link`]).
     pub(crate) asked: Egress,
     /// The opener's link wasn't near at its open ([`far_link`]): a `full` rdp session's opener
     /// that asked for passthrough is served V, and returns to passthrough only once its V link
@@ -4396,9 +4396,6 @@ impl HubTask {
         self.input(message, Some(&viewer_id)).await;
     }
 
-    /// The lease changed: a holder that lost it has its keys and scancodes released,
-    /// newest first, and a held button let go; then each attached watcher hears the lease and its
-    /// role.
     /// The agent's marks changed, or a guide's on a person's own
     /// session: every attached slot hears them, live views too.
     async fn marks_changed(&mut self) {
@@ -4415,6 +4412,9 @@ impl HubTask {
         }
     }
 
+    /// The lease changed: a holder that lost it has its keys and scancodes released,
+    /// newest first, and a held button let go; then each attached watcher hears the lease and its
+    /// role.
     async fn lease_changed(&mut self) {
         let Some(w) = self.watched.as_mut() else {
             return;

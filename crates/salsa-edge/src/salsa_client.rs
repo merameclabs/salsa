@@ -975,7 +975,7 @@ async fn run_link<Tx, Rx>(
                 Some(Ok(_)) => heard = Instant::now(),
             },
             _ = ping.tick() => {
-                // The VM's pauses aren't the client's silence: three pings' worth.
+                // A machine's pause isn't the client's silence: three pings' worth.
                 if heard.elapsed() > PING_EVERY * 3 {
                     break Ended::Silent;
                 }

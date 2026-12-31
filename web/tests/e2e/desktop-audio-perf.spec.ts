@@ -13,7 +13,7 @@ import { type Desktop, type Rdp, env, playTone, rdpDesktopFor, stopTone, summary
 // from the host's onset to the worklet's. Then a steady 10 s tone over WebTransport gives the
 // underruns, the received bitrate and the adapter's CPU (its dev stats' `cpu_ms`). Both clocks are
 // this machine's wall clock (CLOCK_REALTIME, and `performance.timeOrigin + performance.now()`).
-// With SALSA_AUDIO_PERF_OUT set it writes its JSON there (checks/audio-perf.sh). In the app:
+// With SALSA_AUDIO_PERF_OUT set it writes its JSON there (checks/38-audio-and-datagrams/audio-perf.sh). In the app:
 // each page is the desktop's deep link with `?transport=`.
 
 test.use({ viewport: { width: 1400, height: 1300 } });

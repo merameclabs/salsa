@@ -1,4 +1,4 @@
-// What a person typed survives a sign-in that ran out (#416), on the login server: a task not yet
+// What a person typed survives a sign-in that ran out, on the login server: a task not yet
 // started and the changes to a skill not yet saved are back once the same person is signed in, through
 // the identity provider (which leaves the page) or in another tab (which doesn't), however long the
 // page showed its sign-in meanwhile. Nobody else finds them, nor does anyone after a sign-out. Every

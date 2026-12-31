@@ -336,8 +336,8 @@ impl Terminal {
         };
         let or = |v: u16, default: u16| if v == 0 { default } else { v };
         // Relative to the region's top-left, then clipped to it.
-        let top = (or(top, 1) + mt - 1).max(mt);
-        let left = (or(left, 1) + ml - 1).max(ml);
+        let top = or(top, 1).saturating_add(mt - 1).max(mt);
+        let left = or(left, 1).saturating_add(ml - 1).max(ml);
         let bottom = or(bottom, mb - mt + 1).saturating_add(mt - 1).min(mb);
         let right = or(right, mr - ml + 1).saturating_add(ml - 1).min(mr);
         let mut sum = 0u32;

@@ -22,7 +22,6 @@ import { useContext, useEffect, useLayoutEffect, useState } from 'preact/hooks';
 
 import { useAsked } from '../admin/ask.ts';
 import { FormDialog, useForm } from '../admin/form.tsx';
-import { rolesOf } from '../agents.ts';
 import { api, isCode, notFound } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
@@ -31,6 +30,7 @@ import { bot, plus } from '../ds/icons.ts';
 import { StatusPill } from '../ds/pill.tsx';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { NAME, splitOnce } from '../names.ts';
 import { href } from '../routes.ts';
 import { Unread } from '../views/states.tsx';
 import { User } from '../views/user.ts';
@@ -49,7 +49,6 @@ const KINDS: readonly { readonly kind: Kind; readonly name: string; readonly url
   { kind: 'gemini', name: 'gemini', url: 'https://generativelanguage.googleapis.com', model: 'gemini-3.8-flash' },
 ];
 const kindLabel = (kind: Kind) => t(`providers.kind.${kind}`);
-const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** The longest model's name kept on one line: `claude-opus-5-5`, `gpt-6.2-sol`, `gemini-3.8-flash`
  *  and their kind. */
 const WHOLE_MODEL = 24;
@@ -322,7 +321,7 @@ function EditDialog({ editing, onClose, onSaved, onFailed }: {
       kind: values.kind as Kind,
       model,
       base_url: url,
-      roles: rolesOf(values.roles),
+      roles: splitOnce(values.roles),
       run_tokens: tokens,
       ca_certificates: pem,
       ...(key === '' ? {} : { key }),

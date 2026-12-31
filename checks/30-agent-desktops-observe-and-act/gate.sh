@@ -4,8 +4,8 @@
 # - Gate 00 builds the release binaries and runs every Rust, web and e2e test, the new ones
 #   included.
 # - This gate adds the required-test list and black-box checks with an agent client
-#   (checks/desk.py, on gate 21's mcp21.py) against salsa serve --dev: a scripted RFB server
-#   (checks/fake_desktop.py) that draws a known picture and logs every input event, x11vnc and
+#   (desk.py, on gate 21's mcp21.py) against salsa serve --dev: a scripted RFB server
+#   (fake_desktop.py) that draws a known picture and logs every input event, x11vnc and
 #   FreeRDP's shadow server. Its measure times an agent's first observation, an observe and a click.
 # shellcheck source=../../tools/checks/gatelib.sh
 source "$REPO_ROOT/tools/checks/gatelib.sh"

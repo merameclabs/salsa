@@ -534,7 +534,7 @@ pub(crate) enum Front {
     /// Serves WebTransport sessions.
     Endpoint(quinn::Endpoint),
     /// `blackhole`: holds the socket, and never reads it.
-    Blackhole(#[allow(dead_code)] std::net::UdpSocket),
+    Blackhole(std::net::UdpSocket),
 }
 
 impl Front {

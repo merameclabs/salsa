@@ -460,7 +460,7 @@ impl HubTask {
 
     /// A viewer's `Lost`: a V slot starts again at a key frame; a full primary
     /// becomes V at once; a lean primary's stream starts again at an `Epoch` where its host
-    /// resets in-channel ([`super::lean_hub`]), and ends the session, `display_lost`, where it
+    /// makes one ([`super::lean_hub`]), and ends the session, `display_lost`, where it
     /// doesn't. Rects slots ignore it.
     pub(super) async fn lost(&mut self, viewer_id: &str, generation: u64) {
         if !self.attached_as(viewer_id, generation) {
@@ -529,7 +529,7 @@ impl HubTask {
 
     /// The replay bound's rules, at `now`: a full primary past it while detached or
     /// hidden lapses, as does one attached and visible whose link held its acks for most of the
-    /// last 3 s after the shaping (it goes to V for its link), as does a lean one detached past it where its host resets in-channel
+    /// last 3 s after the shaping (it goes to V for its link), as does a lean one detached past it where its host makes an `Epoch`
     /// ([`super::lean_hub`]); a lean session's target is told to stop drawing while its primary
     /// is away, or detached past the bound or for 60 s, and to draw again once it is back; a lean
     /// buffer at the cap ends the session. A full primary that lapses while attached and visible

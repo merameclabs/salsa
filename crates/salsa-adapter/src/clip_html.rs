@@ -465,7 +465,7 @@ fn decode_entities(raw: &str) -> String {
                     })
                 })
                 .unwrap_or(digits.len());
-            let value = u32::from_str_radix(&digits[..len.min(8)], if hex { 16 } else { 10 }).ok();
+            let value = u32::from_str_radix(&digits[..len], if hex { 16 } else { 10 }).ok();
             if len > 0 {
                 out.push(value.and_then(char::from_u32).unwrap_or('\u{fffd}'));
                 let used = (num.len() - digits.len()) + len;
@@ -582,6 +582,12 @@ mod tests {
                 r#"<a href="h&#116;tps://ok">x</a>"#,
                 r#"<a href="https://ok">x</a>"#,
             ),
+            // Zeros before a number don't change it, however many.
+            (
+                r#"<a href="h&#0000000116;tps://ok">x</a>"#,
+                r#"<a href="https://ok">x</a>"#,
+            ),
+            (r#"<img src="&#x000000066;ile://evil/x">"#, "<img>"),
             (r#"<a href=#top>x</a>"#, r##"<a href="#top">x</a>"##),
             (
                 r#"<a href="mailto:a@b">x</a>"#,
