@@ -5,8 +5,8 @@
 //! watching their session, the live sessions' thumbnails.
 //!
 //! - **What steps up** ([`steps_up`]): `admin_policy_put`, `admin_secret_put` and
-//!   `admin_secret_delete`, `admin_field_template_put` and `admin_field_template_delete` (what a
-//!   secret's fields are), `admin_user_put` (roles, turning off), `admin_user_delete` (removing
+//!   `admin_secret_delete`, `admin_field_template_put` and `admin_field_template_delete` (the
+//!   fields an agent types a secret into without a person), `admin_user_put` (roles, turning off), `admin_user_delete` (removing
 //!   a person), `admin_email_grant` and
 //!   `admin_invitation_create` (roles for an email, or for a new account), and
 //!   `admin_principal_put` and `admin_principal_delete` (service principals' roles). Reads never

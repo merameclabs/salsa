@@ -1,6 +1,7 @@
-//! The admin API: seven operations under
-//! `/api/v1/admin/`, under the API's conventions, with the `dpop` and `session` schemes; and the
-//! people, users and roles ([`crate::users_api`]).
+//! The admin API: the operations under `/api/v1/admin/` ([`AdminOp`]), under the API's
+//! conventions, with the `dpop` and `session` schemes. [`serve`] makes the admin check and hands
+//! each to its module: the targets and the secrets are here, the people, users and roles in
+//! [`crate::users_api`], and the rest in the module of what they change.
 //!
 //! - **The inventory's targets:** `admin_target_list`, `admin_target_get`, `admin_target_put` and
 //!   `admin_target_delete`, each target one `TargetSettings` document
@@ -49,7 +50,7 @@ pub const NOT_AN_ADMIN: &str = "you aren't an admin of this server";
 /// The most bytes of an admin `PUT`'s body.
 pub const MAX_BODY: usize = settings::MAX_BODY;
 
-/// One of the admin's seven operations, found by its method and path under `/api/v1/admin/`.
+/// One of the admin's operations, found by its method and path under `/api/v1/admin/`.
 /// A name is its path segment, still percent-encoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminOp {
@@ -555,7 +556,7 @@ pub(crate) async fn admin_of(
     Ok(Admin::of(state, &roles_now(state, principal).await?))
 }
 
-/// One of the seven, for its caller, after `app_api`'s steps.
+/// One of them, for its caller, after `app_api`'s steps.
 pub(crate) async fn serve(
     state: &AppState,
     op: &AdminOp,

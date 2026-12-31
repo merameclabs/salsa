@@ -12105,7 +12105,7 @@
               "null"
             ],
             "maxLength": 1000,
-            "description": "Why the job runs, for the server's log, where it is written with the job's id: at most 1000 characters. Default: none."
+            "description": "Why the job runs: written to the server's log with the job's id, and shown, as untrusted text, to whoever decides the job when the policy holds it. At most 1000 characters. Default: none."
           },
           "sudo": {
             "type": [
