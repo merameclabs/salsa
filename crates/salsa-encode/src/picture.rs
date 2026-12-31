@@ -1,5 +1,5 @@
 //! The picture `salsa encode` reads: the sealed memfd's checks, the scaling
-//! of desktops beyond H.264's limits, and the conversion into I420: BT.709 at full range, or
+//! of desktops larger than their rung's box, and the conversion into I420: BT.709 at full range, or
 //! BT.601 at limited range for the GPU broker's software stand-in, which also scales
 //! into its own surfaces with [`scale_into`].
 //!

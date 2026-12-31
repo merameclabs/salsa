@@ -1,12 +1,14 @@
 //! The stream's own low-delay CBR: while the edge's rate control holds a rung under the bitrate
 //! rule, the viewer's link is the limit, and the stream picks each access unit's QP itself, which
-//! OpenH264 codes with its own rate control off.
+//! the encoder codes with its own rate control off. On libaom, the encoder of every build Salsa
+//! ships, the stream picks the QPs over the rule too
+//! ([`crate::backend::Picture::rate_control`]).
 //!
-//! OpenH264's rate control can't keep an access unit to a slow link's frame intervals: it codes a
-//! key frame at QP 40 at most, and moves a frame's QP at most 4 from the last one's. On a
-//! 1024 × 768 page of text at 300 kbit/s a join's key frame was 365 kB (ten seconds of the link)
-//! and a scroll after a still screen began with frames of 271, 112 and 68 kB, against 1.25 kB an
-//! interval.
+//! An encoder's own rate control doesn't keep an access unit to a slow link's frame intervals.
+//! OpenH264's (the `h264` feature's encoder) codes a key frame at QP 40 at most, and moves a
+//! frame's QP at most 4 from the last one's: on a 1024 × 768 page of text at 300 kbit/s a join's
+//! key frame was 365 kB (ten seconds of the link) and a scroll after a still screen began with
+//! frames of 271, 112 and 68 kB, against 1.25 kB an interval.
 //!
 //! - **The VBV** is two frame intervals of the link's bytes at the edge's rate: a content access
 //!   unit targets one interval less half of what the stream has queued on such a link
@@ -19,7 +21,7 @@
 //! - **A key frame** targets [`KEY_HOLD`] of the link, and one over [`KEY_OVER`] times that is
 //!   coded again at the QP that would have fit (`stream`'s loop), up to QP 51.
 //! - **The QP** comes from a model of each kind of access unit, with its `k` learnt from the last
-//!   ones of the kind, those OpenH264's rate control picked included (so that the CBR takes up
+//!   ones of the kind, those the encoder's rate control picked included (so that the CBR takes up
 //!   from where it left the stream). A key frame's or a content access unit's bytes are `k ×
 //!   pixels × 2^(-QP / 6)`, the pixels a content access unit codes those of the damage since the
 //!   last (the first after a refinement costs what a key frame's model says, if more). A
@@ -33,9 +35,10 @@
 //!   sharpens too, and refinement ends where it doesn't, or at [`MIN_QP`] ([`Cbr::refines`],
 //!   asked again as each refinement goes, at the rate then). On a slow link that is a coarser QP
 //!   than on a fast one: a step of the whole picture there is most of a second.
-//! - **Over the rule** OpenH264's rate control picks the QP, unless the CBR runs the encoder
-//!   already: then the CBR keeps it, at the rule's rate, until a key frame's new encoder
-//!   (`stream`'s `cbr_keeps`), since OpenH264's rate control takes up from the state it had.
+//! - **Over the rule** libaom's QPs are still the CBR's, at the rule's rate. OpenH264's rate
+//!   control picks the QP there, unless the CBR runs the encoder already: then the CBR keeps it,
+//!   at the rule's rate, until a key frame's new encoder (`stream`'s `cbr_keeps`), since
+//!   OpenH264's rate control takes up from the state it had.
 //!
 //! A content access unit over its target can't be coded again (the encoder has moved on to it):
 //! the next ones' targets are smaller until the link has carried it, and the model learns from it.

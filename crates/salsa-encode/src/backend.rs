@@ -197,8 +197,9 @@ pub trait Picture {
     /// surface, whose viewer is sent no exact parts.
     fn exact(&mut self, _rects: &[Rect]) {}
 
-    /// Refinement of the picture ended: what the stream shows is as good as it makes it. OpenH264's
-    /// picture encodes only what changes after it ([`crate::shown`]); the others ignore it.
+    /// Refinement of the picture ended: what the stream shows is as good as it makes it. A
+    /// picture that is given only what changed ([`crate::shown`]) encodes only what changes
+    /// after it; the others ignore it.
     fn settled(&mut self) {}
 
     /// Whether refining the picture as it is now would sharpen it: false once its last access
