@@ -124,7 +124,8 @@ export interface Error {
       | "auth_failed"
       | "internal"
       | "store_away"
-      | "rate_limited";
+      | "rate_limited"
+      | "busy";
     readonly message: string;
     readonly retryable: boolean;
   };
