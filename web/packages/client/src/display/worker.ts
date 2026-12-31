@@ -178,7 +178,7 @@ let lastDrawn = 0;
 let wholeDue = true;
 /** Whether the frames are shown late: the net worker tells the server while they are. */
 const lateness = new Lateness();
-/** The `Exact` parts drawn, for the stats. */
+/** The `Exact` parts drawn: a message that drew one keeps the picture shown. */
 let exactDrawn = 0;
 /** The stills that have come, and the V frames drawn: a still whose decoding ends
  * after a newer still came, or after a frame was drawn, is stale. A `VideoConfig` alone doesn't

@@ -200,8 +200,7 @@ export type FromDisplay =
   | { type: 'jpeg' }
   /** A V stream's decoder is configured. */
   | { type: 'video'; stream: VideoStream }
-  /** A still went onto the canvas (`drawn`), or arrived while the page was hidden and
-   * waits for it (`drawn` false); `width` × `height` is the image. Stills aren't presents. */
+  /** A still went onto the canvas; `width` × `height` is the image. Stills aren't presents. */
   | { type: 'still'; source: number; reason: StillReason; at: number; width: number; height: number }
   /** A still that didn't decode as an image, dropped. */
   | { type: 'stillFailed' }

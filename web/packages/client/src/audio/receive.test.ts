@@ -68,3 +68,15 @@ test('the delay goes after the first frame, then on a 10 ms change, at most once
   d.begin();
   assert.equal(d.update(0, 10_100), 0);
 });
+
+test("a jump of any size is counted at once: the frame's seq is the wire's", () => {
+  const r = new Receiver();
+  r.begin();
+  r.receive(0, Uint8Array.of(0));
+  // As far as a varint goes: counted one by one, this never came back.
+  const far = Number.MAX_SAFE_INTEGER - 1;
+  const jump = r.receive(far, Uint8Array.of(1));
+  assert.equal(jump.filter((i) => i.kind === 'gap').length, MAX_GAPS);
+  assert.deepEqual(jump.at(-1), { kind: 'frame', seq: far, packet: Uint8Array.of(1), recovered: false });
+  assert.equal(r.lost, far - 1);
+});

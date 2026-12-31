@@ -325,9 +325,9 @@ export interface NetState {
     /** Why the connection ended, for people. */
     detail?: string;
 }
-/** A session's lifecycle, as the `session-status` test id shows it. `prompt`: the target asks
- * keyboard-interactive questions, from an `AuthPrompt` until it is answered (then
- * `connecting` again), or until the session opens or fails. */
+/** A session's lifecycle. `prompt`: the target asks keyboard-interactive questions, from an
+ * `AuthPrompt` until it is answered (then `connecting` again), or until the session opens or
+ * fails. */
 export type SessionStatus = 'connecting' | 'prompt' | 'open' | 'closed' | 'error';
 /** Whether a session is opening or open: another can't be opened or joined meanwhile. */
 export declare function sessionBusy(status: SessionStatus | undefined): boolean;
@@ -1388,8 +1388,6 @@ export interface ClipboardRich {
     png?: Uint8Array;
 }
 export type ClipboardMessage = ClipboardText | ClipboardRich;
-/** What a log line may say of a clipboard message: its sizes, never its content. */
-export declare function describeClipboard(m: ClipboardMessage): string;
 export declare function encodeClipboard(m: ClipboardMessage): Uint8Array;
 /** Whether `data` starts with the PNG signature and holds more than it. */
 export declare function isPng(data: Uint8Array): boolean;
@@ -1447,7 +1445,7 @@ export declare const ROLES: readonly ['controller', 'viewer'];
 export type Role = (typeof ROLES)[number];
 export declare const CLIENT_MODES: readonly ['desktop', 'basic', 'lite'];
 export type ClientMode = (typeof CLIENT_MODES)[number];
-/** The client's first message. Tags 6–15 are reserved for later capability reports. */
+/** The client's first message. Tags 10–15 are reserved for later capability reports. */
 export interface Hello {
     type: 'Hello';
     versions: number[];
@@ -1818,8 +1816,6 @@ export declare function encodeVideo(m: VideoMessage): Uint8Array;
  * `Join` and `Resume`), in the server's order of choice. */
 export declare const VIDEO_CODECS: readonly ['av1', 'vp9', 'h264'];
 export type VideoCodec = (typeof VIDEO_CODECS)[number];
-/** The codec of a valid `VideoConfig.codec` string. */
-export declare function videoCodecOf(codec: string): VideoCodec | null;
 /** A `video` field's names: each a codec's, in `VIDEO_CODECS`' order, none twice. */
 export declare function validVideoCodecs(names: readonly string[]): names is VideoCodec[];
 /** A `VideoConfig.codec`, as WebCodecs takes it: AV1's `av01.P.LLT.DD` (profile 0–2, the level's
@@ -3300,8 +3296,7 @@ export type FromDisplay = {
     type: 'video';
     stream: VideoStream;
 }
-/** A still went onto the canvas (`drawn`), or arrived while the page was hidden and
- * waits for it (`drawn` false); `width` × `height` is the image. Stills aren't presents. */
+/** A still went onto the canvas; `width` × `height` is the image. Stills aren't presents. */
  | {
     type: 'still';
     source: number;
@@ -3516,13 +3511,14 @@ export declare class RecordingPlayer extends EventTarget {
     constructor(container: HTMLElement, options: PlayerOptions);
     /** Reads the cast, or the records' summary: `ready` at 0, or `error`. */
     load(): Promise<void>;
-    /** Plays from the position. In a user gesture, a desktop's sound starts at 1×. */
+    /** Plays from the position. In a user gesture, a desktop's sound starts. */
     play(): void;
     pause(): void;
     /** Shows the recording at `ms`; playing goes on playing from there. */
     seek(ms: number): void;
     get speed(): PlayerSpeed;
-    /** 1, 2, 4, 8 or 16; any other is a `RangeError`. A desktop's sound plays at 1× only. */
+    /** 1, 2, 4, 8 or 16; any other is a `RangeError`. A desktop's sound plays up to 8×
+     * (`SOUND_SPEED_MAX`), and is silent above. */
     set speed(speed: PlayerSpeed);
     /**
      * A desktop's recording's zoom: `fit` (the default) shows it scaled down to fit the container
