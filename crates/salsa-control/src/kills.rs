@@ -125,7 +125,8 @@ pub enum AgentKind {
 }
 
 impl AgentKind {
-    /// The policy schema's word for it (`Agent.kind`): `dev`, `service`, `client`, `connector` or `run`.
+    /// The policy schema's word for it (`Agent.kind`): `dev`, `service`, `client`, `connector`
+    /// or `run`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Dev => "dev",

@@ -1611,8 +1611,8 @@ impl Edge {
 
     /// What the edge does before its sandbox, on one thread and with no runtime:
     /// it opens the store, creating `salsa.db`; makes `spool/`, `anchors/` and each
-    /// missing file witness's file, and sets up the witnesses; with `dev` makes the dev principal: a new key in
-    /// `<state>/dev-agent-key.pem`, and `<state>/dev-agent.json` with the API's URL; and loads
+    /// missing file witness's file, and sets up the witnesses; with `dev` makes the dev
+    /// principal: a new key in `<state>/dev-agent-key.pem`, and `<state>/dev-agent.json` with the API's URL; and loads
     /// `[tls]`'s certificate, or loads or creates the dev certificate; and writes down the URL and
     /// the certificate served ([`tls::ServedAt`]). `listener` is `salsa edge`'s
     /// fd 3, and `udp` its fd 7: the UDP socket for WebTransport, unless `config.webtransport` is

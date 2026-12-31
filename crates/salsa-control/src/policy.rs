@@ -633,8 +633,8 @@ impl Store {
         known: Option<(i64, &str)>,
     ) -> Result<Facts> {
         use crate::Principal;
-        // One statement: one snapshot, in one round trip on Postgres. `?4` is the id whose name it reads,
-        // `?5` a hosted client's.
+        // One statement: one snapshot, in one round trip on Postgres. `?4` is the id whose name
+        // it reads, `?5` a hosted client's.
         let email = "(SELECT email FROM users WHERE id = ?4)";
         let service = "(SELECT name FROM service_principals WHERE id = ?4)";
         let (name, client): (Option<(&str, &str)>, Option<&str>) = match principal {

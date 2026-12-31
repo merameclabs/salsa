@@ -214,7 +214,8 @@ pub struct Target {
     pub rdp_audio: RdpAudio,
 }
 
-/// An rdp target's class: kept in the store's `target_rdp_class`, whose row a target has only when it is `Lean`.
+/// An rdp target's class: kept in the store's `target_rdp_class`, whose row a target has only
+/// when it is `Lean`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RdpClass {
     /// Every session runs `salsa frame` and `salsa encode`. The default.
