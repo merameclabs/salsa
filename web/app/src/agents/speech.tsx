@@ -1,10 +1,10 @@
-// Speech to text under LLM providers: the provider that transcribes
+// Speech to text under Model providers: the provider that transcribes
 // what people say aloud, a task or a message, and its model; or Off, as it is until an admin
 // chooses (`admin_speech_get`, then `admin_speech_put` by the tag read). Only the providers that
 // can are offered: OpenAI's (a transcription model, `gpt-4o-transcribe` unless one is named) and
 // Google's (the provider's own model unless one is named). With one chosen, the people who may use
 // it see a microphone beside the task and the message boxes. A save says so in the status; one
-// refused says why, and reads the choice again.
+// refused says why, and one whose tag is stale reads the choice again.
 
 import type { AdminProvider, AdminSpeech } from '@salsa/api';
 import { useEffect, useState } from 'preact/hooks';

@@ -1,5 +1,5 @@
-// The agent panel (Agents in the app), beside a target's session in the workspace: a person gives an
-// agent a task on this target, on an LLM provider they may use, and follows it. The panel is
+// The agent panel, beside a target's session in the workspace: a person gives an
+// agent a task on this target, on a model provider they may use, and follows it. The panel is
 // @salsa/elements' `<salsa-agent>`, the one an embedder gets:
 // the task and the provider, the run's state, the steps as a conversation, a held action's card with
 // Confirm and Decline, Stop, Wake, the lease's Pause, Take over and Hand back, the message box, the
@@ -7,14 +7,15 @@
 // element's (the element's source, its agent.ts, says each). What the app adds:
 //
 // - **Its source:** the API's `provider_list`, `run_create`, `run_events`, `run_stop`,
-//   `run_decide`, `run_message`, `run_wake`, `agent_session_lease` and `speech_transcribe` (the
+//   `run_decide`, `run_confirmation`, `run_ask_again`, `run_message`, `run_wake`,
+//   `agent_session_lease` and `speech_transcribe` (the
 //   task's and the message box's microphones, while `provider_list` says the person may speak), with each refusal in the
 //   app's words: a field's on the field, one that is no field's (the most runs one person may have
 //   going) as the server's sentence, a run that is gone (no run of the person's has its id) as
 //   `agent.gone`, which shows the task box again. A read that fails otherwise is tried again.
 // - **From a skill**: the source's `skills` is the
 //   API's `skill_list`, so the task box offers Skill (the person's skills that work on this
-//   target) and the chosen one's inputs, as the Runs view's Start a run does and in its words. A
+//   target) and the chosen one's inputs, as the Runs view's New task does and in its words. A
 //   refusal of the skill is the source's on `skill`, and of its inputs on each by name (one over
 //   the server's most characters before it is sent); the element reads the skills again and shows
 //   the skill as it is now.
@@ -233,7 +234,7 @@ export function AgentPanel({ id, target, shown, opened, focusAsked, focusRun, on
   const source = useMemo<AgentSource>(() => {
     // Start pressed again after no answer is the run that the first one began.
     const once = new Once();
-    /** A refusal in the app's words, and the sign-in when it says the browser is signed out. */
+    /** A refusal in the app's words. */
     const refuse = (e: unknown, more: { readonly retryable?: boolean } = {}): never => {
       throw Object.assign(new Error(messageOf(e)), more);
     };

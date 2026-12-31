@@ -1,5 +1,5 @@
 // WebAuthn for the app: the browser's JSON forms of a passkey's options
-// and credentials, as the old page uses them (`PublicKeyCredential.parseCreationOptionsFromJSON`,
+// and credentials (`PublicKeyCredential.parseCreationOptionsFromJSON`,
 // `parseRequestOptionsFromJSON` and the credential's `toJSON()`). No DOM at import.
 
 /** Whether this browser makes and uses passkeys with the JSON forms. */

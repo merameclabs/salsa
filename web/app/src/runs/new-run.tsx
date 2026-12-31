@@ -12,8 +12,8 @@
 // person may use, each asked for alone (`target_get`) as it is chosen.
 //
 // When nothing can start, it says what to do next in one sentence: with no target, who gives them
-// (an admin is offered Add a connection); with no provider, who sets one up (an admin is offered Add
-// a provider). On home, a person with no target sees no task box at all: the targets' own empty
+// (an admin is offered Add a connection); with no provider, who sets one up (an admin is offered
+// Set up a provider). On home, a person with no target sees no task box at all: the targets' own empty
 // state says it there.
 
 import { ApiError, type ProviderList, type Run, type Skill, type Target } from '@salsa/api';
@@ -69,11 +69,10 @@ function firstWrong(errors: RunErrors, inputs: readonly string[]): string | null
 
 /** Why a Start brought no run, in a sentence: the server's own words when the request is at fault.
  * With no answer of the server's own to it, or to the same Start before (the connection broke, a
- * proxy gave up, or it failed on the way), the run may have started: started again, it is that run,
- * unless the server is from before keys. */
+ * proxy gave up, or it failed on the way), the run may have started: started again, it is that run. */
 function refusal(e: unknown): Refusal {
   const left = doubt();
-  if (left !== 'none') return { why: t(left === 'safe' ? 'runs.unsure' : 'runs.unsure.unsafe'), unsure: true };
+  if (left !== 'none') return { why: t('runs.unsure'), unsure: true };
   const run = startedInstead(e);
   if (run !== null) return { why: t('runs.kept.other'), unsure: true, run };
   if (!(e instanceof ApiError)) return { why: messageOf(e), unsure: false };
@@ -92,7 +91,7 @@ export interface NewRunProps {
   readonly onStarted?: ((id: string) => void) | undefined;
 }
 
-/** Start a run: a skill with its inputs, or none; a target, a provider and the task.
+/** New task: a skill with its inputs, or none; a target, a provider and the task.
  * The skills are read again when one is chosen and when the server refuses a run from one, so that
  * a skill changed or removed meanwhile is offered as it is now. A skill that works on none of the
  * person's targets (it names only others', or one that is gone) is never left chosen with nothing
@@ -173,7 +172,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
   /** Reads the providers again (one set up or removed meanwhile, in another tab); `then` has them,
    * the newest answer only. The chosen one stays while it is listed. With none left, the focus in
    * the form goes to the sentence that says who sets one up; with some again, the focus in that
-   * sentence (or its Add a provider) goes to the form in its place. */
+   * sentence (or its Set up a provider) goes to the form in its place. */
   const readProviders = (then?: (items: ProviderList['items']) => void) => {
     const seq = ++providersAsked.current;
     api.providerList().then(
@@ -332,7 +331,6 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
     if (chosen.current !== name) return;
     setSkillName('');
     setValues({});
-    narrow(null);
     // With no skill left, Skill isn't shown: the status says it.
     if (skills.length > 0) {
       setErrors({ skill: detail });
@@ -343,7 +341,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
     }
   };
 
-  /** Chooses the skill `value` names, or None (''); `started`: from its Start a task, which has its
+  /** Chooses the skill `value` names, or None (''); `started`: from its Give a task, which has its
    * one target chosen too (never in the form, where the person may be choosing one meanwhile). */
   const choose = (value: string, started = false) => {
     setSkillName(value);
@@ -383,7 +381,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
     setStatus(had.why);
   }, [choices.state]);
 
-  // A skill's Start a task (the Skills page) chooses it here.
+  // A skill's Give a task (the Skills page) chooses it here.
   useEffect(() => {
     if (place !== 'runs' || choices.state !== 'ready') return;
     const name = takeStart();
@@ -530,7 +528,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
   // On home, a person with no target has no task box: the targets' empty state says what to do.
   if (home && none) return null;
   return (
-    <section id="app-runs-new" class={`inbox-section runs-new${home ? ' home-task' : ''}`} data-testid="app-runs-new" aria-labelledby="app-runs-new-heading">
+    <section id="app-runs-new" class={`inbox-section${home ? ' home-task' : ''}`} data-testid="app-runs-new" aria-labelledby="app-runs-new-heading">
       <h2 id="app-runs-new-heading">{t(home ? 'home.task.title' : 'runs.new.title')}</h2>
       <p ref={says} role="status" class="admin-status" data-testid="app-runs-new-status">
         {typeof status === 'string' ? (
@@ -582,7 +580,7 @@ export function NewRun({ place = 'runs', preset = null, onStarted }: NewRunProps
       )}
       {choices.state === 'ready' && choices.providers.length > 0 && choices.targets.length > 0 && (
         <form
-          class={`agent-form runs-form${home ? ' home-task-form' : ''}`}
+          class="runs-form"
           onFocusIn={() => setUsed(true)}
           onSubmit={(e) => {
             e.preventDefault();

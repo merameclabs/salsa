@@ -1,4 +1,4 @@
-// The per-action policy (Agents' access): the policy in force (its version, who set it and when, its
+// The per-action policy: the policy in force (its version, who set it and when, its
 // policies' ids), its text to edit, Check (`admin_policy_check`, nothing stored) and Save as the
 // next version (`admin_policy_put` by the tag this page read), and the schema a policy is checked
 // against. A check's or a save's problems are listed under the text, and announced; a save someone

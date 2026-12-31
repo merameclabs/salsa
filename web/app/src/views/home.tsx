@@ -12,7 +12,7 @@
 // `heading`), with the count beside it, as Guacamole's "All Connections": the count is always just
 // above the list it counts.
 //
-// Above it all, from the agent views' chunk (views/home-agents.tsx), the task box, "What should
+// Above it all, from the person's views' chunk (views/home-agents.tsx), the task box, "What should
 // an agent do?" (the runs view's form), and what needs the person and what runs now (nothing of
 // them while there is nothing to say). Each target's card says Open, and
 // has Give a task (the element's `tasks`, and Recent's own), which chooses it in the task box. A
@@ -159,7 +159,7 @@ export function HomeView({ q: initial, folder, sessions }: { readonly q: string;
         )}
       </salsa-targets>
       {admin && none && q === '' && (
-        <p class="home-add-target">
+        <p>
           <a class="ds-button primary" href={href({ view: 'admin-new', from: null })} data-testid="app-home-add-target">
             {t('home.add-target')}
           </a>

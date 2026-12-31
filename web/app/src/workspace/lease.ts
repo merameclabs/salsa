@@ -1,6 +1,6 @@
-// The input lease in the app, with no DOM: what a watching tab's lease bar and
-// the agent panel say of who acts on an agent's session, which of Pause, Take over and Hand back
-// they offer, and the agent's request for a person. Both change the lease through the API's
+// The input lease in the app, with no DOM: what a watching tab's lease bar says of who acts on an
+// agent's session, which of Pause, Take over and Hand back it offers, and the agent's request for
+// a person. The bar and the agent panel both change the lease through the API's
 // `agent_session_lease`.
 //
 // - **Take over** names a watching attachment's slot (its status's `viewer`). The agent panel isn't
@@ -26,7 +26,7 @@ export { requestKey };
 
 export type LeaseState = 'agent' | 'paused' | 'person';
 
-/** The words of the lease, as an attachment with `role` (or the panel, which drives nothing) sees it. */
+/** The words of the lease, as an attachment with `role` sees it (null: its status isn't read yet). */
 export function leaseKey(state: LeaseState, role: 'controller' | 'viewer' | null): MessageKey {
   if (state === 'agent') return 'lease.state.agent';
   if (state === 'paused') return 'lease.state.paused';

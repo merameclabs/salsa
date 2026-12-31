@@ -1,4 +1,4 @@
-// Agents' access for admins' words and rules, with no DOM: a
+// The words and rules of the admin's agents' pages, with no DOM: a
 // pre-registration's client ID and redirect URIs, every person's agent of a hosted client, a
 // setting's value and range, and a section's heading; and which mail server is in use, said after a
 // save too.

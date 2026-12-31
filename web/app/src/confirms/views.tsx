@@ -56,7 +56,7 @@ import { hrefOfRun } from '../runs/sessions.ts';
 import { useNow } from '../runs/words.tsx';
 import { agentOf, decided, refresh, runOf, sessionSays } from './waiting.ts';
 
-/** How often the agents' sessions are read while the inbox is visible: the old page's 5 s. */
+/** How often the agents' sessions are read while the inbox is visible. */
 export const SESSIONS_POLL_MS = 5000;
 
 /** How often one pending confirmation is read again. */
@@ -459,6 +459,8 @@ export function ConfirmView({ id }: { readonly id: string }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
   const asked = useRef(0);
+  // Whether the last read that answered said it still waits: it is then read again.
+  const pending = useRef(false);
   const stateRef = useRef<HTMLParagraphElement>(null);
   // The person's runs and their sessions, from what waits: the run it holds, by which its card is
   // named (two runs held on one target read alike else), and its session to see first.
@@ -484,17 +486,23 @@ export function ConfirmView({ id }: { readonly id: string }) {
       (approval) => {
         if (!alive.current || seq !== asked.current) return;
         setShown({ state: 'ready', approval });
-        if (approval.status === 'pending') timer.current = setTimeout(load, CONFIRM_POLL_MS);
+        pending.current = approval.status === 'pending';
+        if (pending.current) timer.current = setTimeout(load, CONFIRM_POLL_MS);
       },
       (e: unknown) => {
         if (!alive.current || seq !== asked.current) return;
         if (notFound(e)) setShown({ state: 'gone' });
-        else setShown((now) => (now.state === 'ready' ? now : { state: 'error', message: messageOf(e) }));
+        else {
+          setShown((now) => (now.state === 'ready' ? now : { state: 'error', message: messageOf(e) }));
+          // One that is shown and waits is read again: a read that failed once doesn't end them.
+          if (pending.current) timer.current = setTimeout(load, CONFIRM_POLL_MS);
+        }
       },
     );
   };
   useEffect(() => {
     alive.current = true;
+    pending.current = false;
     load();
     return () => {
       alive.current = false;

@@ -13,13 +13,12 @@
 
 import type { TargetTest as TestAnswer } from '@salsa/api';
 import { Fragment } from 'preact';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, signedOut } from '../api.ts';
+import { api, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { type MessageKey, t } from '../messages/index.ts';
 import { href } from '../routes.ts';
-import { User } from '../views/user.ts';
 import { takeTestOnOpen } from './common.ts';
 import { probeWords, trustLabel, why } from './test-words.ts';
 
@@ -102,7 +101,6 @@ export function TargetTest({ name, kind, hostTrust, onResult }: {
   /** Told each test's result as it comes, and null as one starts. */
   readonly onResult?: (result: TestResult) => void;
 }) {
-  const { signedOut: onSignedOut } = useContext(User);
   const [shown, setShown] = useState<State>({ state: 'idle' });
   // The latest test's number: an answer to any other is dropped.
   const latest = useRef(0);
@@ -118,10 +116,6 @@ export function TargetTest({ name, kind, hostTrust, onResult }: {
         onResult?.(answer.ok ? 'passed' : answer.code === 'auth_failed' ? 'refused' : null);
       },
       (e: unknown) => {
-        if (signedOut(e)) {
-          onSignedOut();
-          return;
-        }
         if (ticket === latest.current) setShown({ state: 'failed', message: messageOf(e) });
       },
     );
