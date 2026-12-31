@@ -8,11 +8,11 @@
 //! fails on a stream that breaks one.
 //!
 //! `--with-shift` holds Left Shift around each character that needs it on a
-//! US layout, as a person's typing does; `--clipboard-send` and `--clipboard-send-file` send a
+//! US layout, as a person's typing does; `--clipboard-send` sends a
 //! clipboard `Text` once the session is open, before any key; `--until-clipboard N` ends the hold
 //! once N `Text`s have arrived; and the JSON lists each `Text` received (`clipboard`) and each
-//! notice's `detail`. The rich clipboard: `--clipboard-send-html` and
-//! `--clipboard-send-png` make it a `Rich`, and a `Rich` received is listed with its `formats`
+//! notice's `detail`. The rich clipboard: `--clipboard-send-html`
+//! makes it a `Rich`, and a `Rich` received is listed with its `formats`
 //! and each format's bytes.
 //!
 //! With `--egress passthrough` the probe is a passthrough client. It applies
@@ -185,14 +185,12 @@ pub struct Options {
     /// `--codes-of TEXT` (the VNC keyboard extensions): `type_text`'s keysyms carry the US
     /// scancodes of TEXT's characters ([`keysyms_with_codes`]).
     pub codes_of: Option<String>,
-    /// `--clipboard-send` or `--clipboard-send-file`: a clipboard `Text`, sent once
+    /// `--clipboard-send`: a clipboard `Text`, sent once
     /// the session is open and before `type_text`'s keys.
     pub clipboard_send: Option<String>,
     /// `--clipboard-send-html` (the rich clipboard): the clipboard goes as a `Rich` with this
     /// HTML.
     pub clipboard_send_html: Option<String>,
-    /// `--clipboard-send-png`: the clipboard goes as a `Rich` with this PNG.
-    pub clipboard_send_png: Option<Vec<u8>>,
     /// `--until-clipboard N`: the hold ends once N `Text`s have arrived.
     pub until_clipboard: Option<u64>,
     /// `--end-file FILE`: the hold ends once FILE exists, looked for every [`END_FILE_POLL`].
@@ -224,8 +222,6 @@ pub struct Options {
     pub expect_close: Option<u16>,
     /// `--audio`: `Open.audio`.
     pub audio: bool,
-    /// `--audio-aac` (AAC passthrough): `Open.audio` is `aac`.
-    pub audio_aac: bool,
     /// `--drop-audio-every N`: every N-th channel-7 datagram is discarded, first; 0 none.
     pub drop_audio_every: u64,
     /// `--audio-delay MS`: one `AudioDelay`, after the first `OpusFrame`.
@@ -864,11 +860,7 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
             egress: o.egress,
             size: o.size,
             keyboard: o.keyboard.clone(),
-            audio: if o.audio_aac {
-                Some(AudioCodec::Aac)
-            } else {
-                o.audio.then_some(AudioCodec::Opus)
-            },
+            audio: o.audio.then_some(AudioCodec::Opus),
             scale: o.scale,
             ..Open::default()
         }))
@@ -960,12 +952,12 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
     for &locks in &o.syncs {
         client.send_input(&InputMessage::Sync { locks }).await?;
     }
-    if o.clipboard_send_html.is_some() || o.clipboard_send_png.is_some() {
+    if o.clipboard_send_html.is_some() {
         client
             .send_clipboard(&ClipboardMessage::Rich {
                 text: o.clipboard_send.clone(),
                 html: o.clipboard_send_html.clone(),
-                png: o.clipboard_send_png.clone(),
+                png: None,
             })
             .await?;
     } else if let Some(text) = &o.clipboard_send {
@@ -1656,12 +1648,9 @@ async fn next(
                 }
             }
             Event::Audio {
-                message: AudioMessage::AacFrame(f),
-                datagram,
-                bytes,
-            } => seen
-                .audio
-                .aac_frame(f.aac.len(), &f.config, datagram.then_some(bytes)),
+                message: AudioMessage::AacFrame(_),
+                ..
+            } => bail!("the server sent an AacFrame, and the probe asked for Opus"),
             Event::Closed(code, reason) => {
                 if seen.expect_close.is_none() {
                     bail!("the server closed the connection ({code:?}, {reason:?})")
