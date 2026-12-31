@@ -23,13 +23,6 @@ port_idp_lan := `echo $((5557 + ${SALSA_SLOT:-0} * 100))`
 port_embed_plain := `echo $((8453 + ${SALSA_SLOT:-0} * 100))`
 port_embed_react := `echo $((8454 + ${SALSA_SLOT:-0} * 100))`
 port_embed_iframe := `echo $((8463 + ${SALSA_SLOT:-0} * 100))`
-# The Windows client's build (`just client-windows`).
-client_windows := "target/x86_64-pc-windows-gnu/release/salsa-client.exe"
-# The x86 server's CPU baseline for `just release`: AVX2, FMA, BMI2 and MOVBE, which
-# every x86 server CPU since Intel's Haswell (2013) and AMD's Excavator (2015) has.
-# tools/quick-start/quick-start.sh refuses a CPU without AVX2. `just release_x86_cpu=x86-64 release`
-# builds for the baseline instead (for an old against new measure).
-release_x86_cpu := "x86-64-v3"
 # The origin `just dev-embed` lists with no host on it: tools/harness/embed-page serves a page there.
 port_embed_page := `echo $((8473 + ${SALSA_SLOT:-0} * 100))`
 # `just dev-cluster`'s fronts (dev, then --login), and its nodes after the first: dev's on 8482–8489,
@@ -38,6 +31,13 @@ port_front := `echo $((8448 + ${SALSA_SLOT:-0} * 100))`
 port_front_login := `echo $((8449 + ${SALSA_SLOT:-0} * 100))`
 port_nodes := `echo $((8480 + ${SALSA_SLOT:-0} * 100))`
 port_nodes_login := `echo $((8490 + ${SALSA_SLOT:-0} * 100))`
+# The Windows client's build (`just client-windows`).
+client_windows := "target/x86_64-pc-windows-gnu/release/salsa-client.exe"
+# The x86 server's CPU baseline for `just release`: AVX2, FMA, BMI2 and MOVBE, which
+# every x86 server CPU since Intel's Haswell (2013) and AMD's Excavator (2015) has.
+# tools/quick-start/quick-start.sh refuses a CPU without AVX2. `just release_x86_cpu=x86-64 release`
+# builds for the baseline instead (for an old against new measure).
+release_x86_cpu := "x86-64-v3"
 
 # List the recipes.
 default:
@@ -119,8 +119,8 @@ dev: web-build
 # (preferring one with cpu too), as a systemd service with Delegate=yes runs it: each session's
 # adapter then gets a cgroup of its own with its class's limits. It prints `cgroup: DIR`, and
 # removes DIR when the server stops.
-# `SALSA_DEV_TAGS=TAG[,TAG…] just dev-ssh` gives dev-ssh, dev-vnc, dev-rdp and dev-rdp-progressive
-# those tags, which the agent policy reads: with `prod`, the built-in policy holds
+# `SALSA_DEV_TAGS=TAG[,TAG…] just dev-ssh` gives dev-ssh, dev-vnc and the RDP desktops (dev-rdp,
+# dev-rdp-you, dev-rdp-progressive, dev-rdp-avc) those tags, which the agent policy reads: with `prod`, the built-in policy holds
 # the dev agent's commands and file writes there, and its pointer and keyboard on the desktops,
 # until the page confirms them. A server's tags are fixed when it starts, so there is always a
 # second target on the sshd, prod-ssh, tagged prod (and only prod): what the tag does to an agent's
@@ -494,7 +494,7 @@ _dev-ssh mode: (_dev-settings if mode == "embed" { "dev-embed" } else { "dev-ssh
       "$tmp/sshd.json" >>"$tmp/salsa.toml"
     if [[ -n ${SALSA_DEV_TAGS:-} ]]; then
       jq -rn --arg t "$SALSA_DEV_TAGS" '"tags = \($t | split(",") | tojson)"' >>"$tmp/salsa.toml"
-      echo "dev-ssh's, dev-vnc's, dev-rdp's and dev-rdp-progressive's tags: $SALSA_DEV_TAGS"
+      echo "dev-ssh's, dev-vnc's and the RDP desktops' tags: $SALSA_DEV_TAGS"
     fi
     if [[ -n ${SALSA_DEV_SUDO:-} ]]; then
       sudo_path=$SALSA_DEV_SUDO
