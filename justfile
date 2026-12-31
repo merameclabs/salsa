@@ -51,6 +51,7 @@ default:
 # On a terminal the server runs as its own foreground job (`set -m`), so Ctrl-C reaches only the
 # server and jq, never just (which reports any SIGINT it catches as an error). jq ignores SIGINT
 # and exits when the server closes the pipe, so a clean shutdown exits 0.
+# Build the web client and run `salsa serve --dev` on https://127.0.0.1:8443: no sign-in, no targets.
 dev: web-build
     if [[ -t 0 ]]; then set -m; fi; \
     state=${XDG_STATE_HOME:-$HOME/.local/state}/salsa${SALSA_SLOT:+-slot$SALSA_SLOT}; \
@@ -107,7 +108,7 @@ dev: web-build
 # `SALSA_DEV_RDP_CLASS=lean|full just dev-ssh` writes `class` into the rdp targets' tables
 # (each target's own): with `lean`, a page in desktop mode opens dev-rdp and
 # dev-rdp-progressive over passthrough with no salsa frame and no salsa encode (the session's adapter
-# alone, which only its opener views); `full`, the default, runs both, as before.
+# alone, which only its opener views); `full`, the default, runs both.
 # A target's sessions take the Video profile, and forced Epochs, from what `salsa rdp
 # probe` stored of its host. Once salsa serve has the config's targets, dev-ssh probes those it can
 # (vaulted NTLM: not dev-rdp under Kerberos, which the probe doesn't speak yet) in the background, and
@@ -554,7 +555,7 @@ _dev-ssh mode: (_dev-settings if mode == "embed" { "dev-embed" } else { "dev-ssh
     fi
     # The desktops' clipboard policy: `salsa serve` checks the value.
     clipboard=${SALSA_DEV_CLIPBOARD:-both}
-    # dev-vnc, last of all: an X desktop with an xterm, over VNC with an 8-character
+    # dev-vnc: an X desktop with an xterm, over VNC with an 8-character
     # random password. It reaches files only through printf, a builtin, and the vault through
     # stdin: never a process's argument.
     vnc_pw=$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 8)
@@ -1286,6 +1287,7 @@ release: web-build
 
 # The salsa binary's link order (crates/salsa/link/idle-order.txt; tools/idle-order says when): the
 # functions the idle server runs, read from an instrumented build of its own in target/idle-profile.
+# Write the salsa binary's link order again (tools/idle-order).
 [positional-arguments]
 idle-order *args:
     tools/idle-order "$@"
@@ -1308,6 +1310,7 @@ bundle url="https://github.com/merameclabs/salsa/releases/latest/download": rele
 # The container image (docs/guides/operator.md, "Build from source"; tools/container/image.py): the
 # release binary and the Nix store paths it links, as target/image/salsa-VERSION-linux-ARCH.tar.gz,
 # which `docker load` takes as merameclabs/salsa:VERSION and :latest, for this machine's architecture.
+# The container image, from the release binary, in target/image/.
 image: release (client-downloads "target/clients")
     tools/container/image --bin target/release/salsa --clients target/clients --out target/image
 
@@ -1356,6 +1359,7 @@ _demo-local-free flags:
 
 # The vision demo with first run open: as `just demo`, but nobody is granted a role, so the
 # first-run link salsa serve prints (shown before the last line) makes the first admin in the app.
+# `demo` with nobody granted a role: the first-run link makes the first admin.
 demo-first-run: release
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1366,6 +1370,7 @@ demo-first-run: release
 
 # Formatting, clippy and the web typecheck, with what the typecheck reads made first where it is
 # missing or old (a fresh checkout has none of it).
+# cargo fmt --check, clippy with -D warnings, and the TypeScript typecheck.
 check: web-install
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -1383,6 +1388,7 @@ gate *args:
 # The Rust tests (nextest, no retries) and the web unit tests, with what these read made first, as
 # for `check`. The Rust tests' temporary files go where the gate's do, in RAM when 2000 MB of it are
 # free (tools/checks/scratch.py): all the Rust tests at once were seen to hold 951 MB.
+# The Rust tests (cargo-nextest, no retries) and the web unit tests.
 test: web-install
     tools/checks/scratch.py 2000 cargo nextest run --workspace --locked --retries 0
     node web/scripts/needs.mjs tests
@@ -1413,6 +1419,7 @@ _e2e *args: web-build
 # feature `h264`, OpenH264 from source, which the build that ships doesn't have), into target/h264.
 # The tests of an RDP host's AVC decoded by salsa frame run on it (desktop-h264.spec.ts), and
 # with its salsa-dev (desktop-interop.spec.ts's H.264 fixtures).
+# `e2e` with a second server built with Salsa's own H.264 (the cargo feature `h264`).
 [positional-arguments]
 e2e-h264 *args:
     tools/checks/turn --why "just e2e-h264 in {{ justfile_directory() }}" -- {{ just_executable() }} _e2e-h264 "$@"
@@ -1453,6 +1460,7 @@ _walk *args: web-build
 # `just scale waiting` measures the waiting runs' part alone (about 6 minutes: a waiting run's
 # check, and a crowd of them against the instance's checks a second) and writes that part; `just
 # scale turns` a running run's turn (about 10 minutes: its statements, by Postgres's count).
+# Measure the scale report (docs/reports/scale.md) on three release nodes: about 20 minutes.
 [positional-arguments]
 scale *args:
     tools/checks/turn --alone --why "just scale in {{ justfile_directory() }}" -- {{ just_executable() }} _scale "$@"
@@ -1468,6 +1476,7 @@ _scale *args:
 # writing into docs/guides/images/ each picture that is missing or stale there, to be committed, and
 # leaving the others byte for byte (checks/embed/shots.py holds the guides to them). It ends with the
 # list of what it wrote.
+# Take the guides' pictures that are missing or stale again, into docs/guides/images/.
 guide-shots:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -1504,8 +1513,6 @@ clips *names: release
     fi
     for name in "${names[@]}"; do node tools/clips/record.mjs "$name"; done
 
-# Regenerate the REST clients from api/openapi.json: the Python SDK's (sdk/python/src/salsa_sdk/api.py)
-# and @salsa/api's (web/packages/api/src/api.ts).
 # A release build of the Salsa client, stripped and made to run on any glibc
 # distribution by tools/client/bundle.sh, into DIR, which a server's `[client] downloads` names,
 # and the Windows build beside it.
@@ -1522,8 +1529,10 @@ client-windows:
     CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo zigbuild --release --target x86_64-pc-windows-gnu -p salsa-client --locked
 
-# Both generated clients from api/openapi.json, and @salsa/api's version, which is the API's
+# The Python SDK's client (sdk/python/src/salsa_sdk/api.py) and @salsa/api's
+# (web/packages/api/src/api.ts), and @salsa/api's version, which is the API's
 # (checks/embed/stability.py holds it there).
+# Regenerate the REST clients from api/openapi.json.
 sdk-gen:
     python3 -I sdk/python/gen.py api/openapi.json sdk/python/src/salsa_sdk/api.py
     python3 -I sdk/python/gen.py --lang typescript api/openapi.json web/packages/api/src/api.ts
@@ -1539,11 +1548,13 @@ sdk-test:
 # cargo fuzz build: it reads crates/salsa-fuzz/corpus/TARGET and regressions/TARGET, writes
 # new inputs to target/fuzz/corpus/TARGET, and a finding to crates/salsa-fuzz/artifacts/TARGET/.
 # crates/salsa-fuzz/README.md has the rest.
+# Fuzz one parser (swp, vt, rfb or gfx) for SECONDS.
 fuzz target seconds="3600":
     crates/salsa-fuzz/fuzz.sh run {{ target }} {{ seconds }}
 
 # Merge target/fuzz/corpus/TARGET and the committed corpus into a minimized
 # crates/salsa-fuzz/corpus/TARGET (libFuzzer's -merge=1 into a fresh directory).
+# Minimize a fuzz target's corpus into crates/salsa-fuzz/corpus/TARGET.
 fuzz-cmin target:
     crates/salsa-fuzz/fuzz.sh cmin {{ target }}
 
@@ -1585,6 +1596,7 @@ packages: web-build
 # its own, not web/dist, so it runs beside a `just e2e` or `just dev-ssh` serving that: the codecs
 # and the packages (web/package.json's `build`, less its web/dist steps; each package's dist/ is
 # swapped in whole, and measured where it is), then the app.
+# Where each bundle budget stands; --against REV says where a change's bytes went.
 [positional-arguments]
 bundle-size *args: web-install
     #!/usr/bin/env bash
