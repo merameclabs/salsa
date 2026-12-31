@@ -1,8 +1,7 @@
 // Where a session loads its workers, its worklet and its WebAssembly from.
 // The package's `dist/` holds them under fixed names; a host serves them from its own origin, as
 // module workers require, and names the directory as `assets` (default: the directory of
-// `salsa-client.js`). Salsa's own page keeps its build's hashed `/assets/` names, which its
-// year-long immutable cache needs, and hands them over through the internal entry.
+// `salsa-client.js`).
 
 /** The URLs of a session's assets, each on the document's origin under `base`. */
 export interface AssetUrls {

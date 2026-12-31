@@ -341,7 +341,8 @@ HANDLE = re.compile(r"sh-[0-9a-f]{24}")
 
 
 class Vendor:
-    """A transcript's exchanges, served in order as checks/vendor.py serves them: `{{handle}}` in
+    """A transcript's exchanges, served in order as the vendor check's vendor.py (under checks/)
+    serves them: `{{handle}}` in
     a response is the newest `sh-` handle any request carried. `sent` has each request's path and
     JSON body."""
 

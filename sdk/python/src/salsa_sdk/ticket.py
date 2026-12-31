@@ -4,7 +4,7 @@ between the two, in one place."""
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any, cast
+from typing import Any
 
 from ._errors import SalsaError
 from .api import EmbedTicketRequest
@@ -45,4 +45,4 @@ def ticket_body(
     body |= {"user": user, "jwk": asked.get("jwk")}
     if role is not None:
         body["role"] = role
-    return cast("EmbedTicketRequest", body)
+    return body

@@ -1,8 +1,6 @@
 // A session's link to its net worker: the worker, its messages in order
 // (delivery.ts), and the host's ticket source, which the worker asks through this thread because
-// a worker can't call the page's functions. Each session object has its own link; Salsa's page
-// shares one between its terminal and its desktop (through the internal entry), as its one
-// session is either and a join learns which only once it is attached.
+// a worker can't call the page's functions. Each session object has its own link.
 //
 // An animation frame drains the worker's ring (a cross-origin isolated page's), then runs the
 // sessions' frame work, so that an echo is painted in the first frame after it arrives. Frames
@@ -150,8 +148,8 @@ export class Link {
     this.#frame = requestAnimationFrame(() => this.#onFrame());
   }
 
-  /** Ends the worker: nothing more is posted or delivered. The frame work goes on (Salsa's page
-   * ends its link in a view that connects nowhere, and its terminal is still drawn from frames). */
+  /** Ends the worker: nothing more is posted or delivered. The frame work goes on until
+   * `dispose`. */
   terminate(): void {
     if (this.#ended) return;
     this.#ended = true;
@@ -166,10 +164,6 @@ export class Link {
     this.terminate();
     this.#stopped = true;
     if (this.#framing) cancelAnimationFrame(this.#frame);
-  }
-
-  get terminated(): boolean {
-    return this.#ended;
   }
 
   #onFrame(): void {

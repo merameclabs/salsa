@@ -1,81 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  CMD_CTRL_KEY,
-  LAYOUT_KEY,
-  LockSync,
-  type ModifierStateLike,
-  keyboardMode,
-  loadSettings,
-  lockStates,
-  saveSetting,
-} from './keyboard.ts';
+import { LockSync, type ModifierStateLike, keyboardMode, lockStates } from './keyboard.ts';
 
-test('the mode follows the query, then the setting, then the detected layout', () => {
-  // The table of modes, row by row.
+test('the mode follows the setting, then the detected layout', () => {
   const physical = (layout: string | null) => ({ mode: 'physical', layout });
   const translated = { mode: 'translated', layout: null };
-  // ?keyboard=physical: the setting's layout, else the detected one, else none.
-  assert.deepEqual(keyboardMode('physical', 'fr', 'de'), physical('fr'));
-  assert.deepEqual(keyboardMode('physical', 'auto', 'de'), physical('de'));
-  assert.deepEqual(keyboardMode('physical', 'translated', 'de'), physical('de'));
-  assert.deepEqual(keyboardMode('physical', 'auto', null), physical(null));
-  assert.deepEqual(keyboardMode('physical', 'translated', null), physical(null));
-  // ?keyboard=translated: always, with no layout.
-  for (const setting of ['auto', 'translated', 'de'] as const) {
-    for (const detected of [null, 'us'] as const) {
-      assert.deepEqual(keyboardMode('translated', setting, detected), translated);
-    }
-  }
-  // No query (or another value): a layout the user chose.
-  for (const query of [null, '', 'other']) {
-    assert.deepEqual(keyboardMode(query, 'jp', null), physical('jp'));
-    assert.deepEqual(keyboardMode(query, 'gb', 'us'), physical('gb'));
-    // Translated, whatever was detected.
-    assert.deepEqual(keyboardMode(query, 'translated', 'de'), translated);
-    // Automatic: the detected layout, else translated.
-    assert.deepEqual(keyboardMode(query, 'auto', 'de'), physical('de'));
-    assert.deepEqual(keyboardMode(query, 'auto', null), translated);
-  }
-});
-
-/** An in-memory storage, and one that throws. */
-function memory(): Map<string, string> & { getItem(k: string): string | null; setItem(k: string, v: string): void } {
-  const m = new Map<string, string>() as Map<string, string> & {
-    getItem(k: string): string | null;
-    setItem(k: string, v: string): void;
-  };
-  m.getItem = (k) => m.get(k) ?? null;
-  m.setItem = (k, v) => void m.set(k, v);
-  return m;
-}
-
-test('the settings are stored, with their defaults', () => {
-  const s = memory();
-  assert.deepEqual(loadSettings(s, false), { layout: 'auto', cmdCtrl: false });
-  assert.deepEqual(loadSettings(s, true), { layout: 'auto', cmdCtrl: true });
-  saveSetting(s, LAYOUT_KEY, 'de');
-  saveSetting(s, CMD_CTRL_KEY, 'off');
-  assert.deepEqual(loadSettings(s, true), { layout: 'de', cmdCtrl: false });
-  saveSetting(s, CMD_CTRL_KEY, 'on');
-  saveSetting(s, LAYOUT_KEY, 'translated');
-  assert.deepEqual(loadSettings(s, false), { layout: 'translated', cmdCtrl: true });
-  // An unknown value is the default.
-  saveSetting(s, LAYOUT_KEY, 'xx');
-  saveSetting(s, CMD_CTRL_KEY, 'maybe');
-  assert.deepEqual(loadSettings(s, false), { layout: 'auto', cmdCtrl: false });
-  // A storage that throws leaves the defaults, and saving to it throws nothing.
-  const broken = {
-    getItem(): string | null {
-      throw new Error('denied');
-    },
-    setItem(): void {
-      throw new Error('denied');
-    },
-  };
-  assert.deepEqual(loadSettings(broken, true), { layout: 'auto', cmdCtrl: true });
-  saveSetting(broken, LAYOUT_KEY, 'de');
+  // A layout the user chose.
+  assert.deepEqual(keyboardMode('jp', null), physical('jp'));
+  assert.deepEqual(keyboardMode('gb', 'us'), physical('gb'));
+  // Translated, whatever was detected.
+  assert.deepEqual(keyboardMode('translated', 'de'), translated);
+  assert.deepEqual(keyboardMode('translated', null), translated);
+  // Automatic: the detected layout, else translated.
+  assert.deepEqual(keyboardMode('auto', 'de'), physical('de'));
+  assert.deepEqual(keyboardMode('auto', null), translated);
 });
 
 /** An event with `code` (none for a pointer event), the locks that are on, and its type. */

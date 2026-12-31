@@ -4,7 +4,6 @@ has it (standardwebhooks.com)."""
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import hmac
 import json
@@ -30,7 +29,7 @@ def read_webhook(
     named = {name.lower(): value for name, value in headers.items()}
     try:
         key = base64.b64decode(secret.strip().removeprefix(PREFIX), validate=True)
-    except binascii.Error:
+    except ValueError:
         raise SalsaError("invalid_request", "the secret isn't whsec_ and base64") from None
     id_, at = named.get("webhook-id", ""), named.get("webhook-timestamp", "")
     signed = hmac.new(key, f"{id_}.{at}.".encode() + body, hashlib.sha256).digest()
