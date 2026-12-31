@@ -1284,7 +1284,7 @@ tables on a raised surface, fields on a sunken one, and light lines between rows
 | `--salsa-color-accent-text` | lists, agent | `#ffffff` | a primary button's text |
 | `--salsa-color-accent-subtle` | agent | `#fbe9e0` | behind the person's own words in the agent's conversation |
 | `--salsa-color-danger` | lists, agent | `#b91c1c` | an error's border and words; Stop; a failed run's state and a failed step |
-| `--salsa-color-danger-text` | agent | `#ffffff` | Stop's words, on `--salsa-color-danger` |
+| `--salsa-color-danger-text` | no element | `#ffffff` | text on `--salsa-color-danger`, as Salsa's app has on its own danger buttons: it is among `TOKENS`, and the elements' Stop is in `--salsa-color-danger` itself |
 | `--salsa-color-danger-subtle` | agent | `#fde8e8` | behind a failed run's state |
 | `--salsa-color-success` | recordings | `#126b34` | a complete recording's state. A finished run's has the neutral colours: Done is what its agent says, which Salsa doesn't check |
 | `--salsa-color-success-subtle` | recordings | `#dff5e6` | behind it |
