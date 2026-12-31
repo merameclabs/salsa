@@ -1,15 +1,19 @@
 //! `salsa adapter`: one process per session, started by the supervisor when the edge asks
 //! (`salsa_edge::session`).
 //!
-//! It is the only process that holds the session's credential: after its sandbox it makes an
-//! Ed25519 key that never leaves its memory, and the edge has it certified (`certs`).
-//! It logs in with the certificate only once the target's host key is trusted (`hostkey`), and
-//! reads no file. It talks to the edge over its inherited fd 3 (`salsa_ipc`), gets its target
-//! connection from the dialer over fd 4 and never opens one itself, never writes to stdout, and
-//! dies with the supervisor (`PR_SET_PDEATHSIG`).
+//! The edge's first message says what the session is: an SSH terminal (`Open`, this module), an
+//! agent's SSH session of jobs (`OpenExec`, `exec`), a VNC or an RDP desktop (`OpenVnc`, [`vnc`];
+//! `OpenRdp`, [`rdp`]), or one fetch of what a host presents for its trust (`Fetch`, [`fetch`]).
 //!
-//! Inside, four activities run independently, so a stall in one direction never blocks the
-//! other:
+//! It is the only process that holds the session's credential. For SSH, after its sandbox it
+//! makes an Ed25519 key that never leaves its memory, and the edge has it certified (`certs`);
+//! it logs in with the certificate only once the target's host key is trusted (`hostkey`). A
+//! desktop's credentials come in its open. It reads no file. It talks to the edge over its
+//! inherited fd 3 (`salsa_ipc`), gets its target connection from the dialer over fd 4 and never
+//! opens one itself, never writes to stdout, and dies with the supervisor (`PR_SET_PDEATHSIG`).
+//!
+//! Inside an SSH terminal's adapter, four activities run independently, so a stall in one
+//! direction never blocks the other:
 //! - an IPC reader thread: keys, pastes, mouse events and focus changes go on the engine's input
 //!   lane, which it drains before each piece of output it feeds, so input never queues behind
 //!   output; other messages go to the engine's channel; `Shutdown` stops the session;
@@ -686,7 +690,7 @@ fn ipc_reader(
             Ok(Some(ToAdapter::Ack { viewer_id, seq })) => {
                 to_engine(EngineMsg::Ack { viewer_id, seq })
             }
-            // A watch session's lease holder, whose diffs carry `echo_ack` (watching in depth).
+            // A watch session's lease holder, whose diffs carry `echo_ack`.
             Ok(Some(ToAdapter::Holder { viewer_id })) => to_engine(EngineMsg::Holder { viewer_id }),
             Ok(Some(ToAdapter::ViewerBackpressure {
                 viewer_id,
