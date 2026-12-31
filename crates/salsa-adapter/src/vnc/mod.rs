@@ -123,6 +123,10 @@ pub const PACE_IDLE: Duration = Duration::from_secs(1);
 pub const REFRESH_NUDGE: Duration = Duration::from_millis(100);
 /// Requests are held while the recorder has this much pending: half its cap.
 pub const RECORDER_HOLD: usize = recorder::MAX_PENDING / 2;
+/// How long one write to the server may make no progress. The pacer is the only writer, and takes
+/// `Stop` between writes: a server that stopped reading would hold it, and the session, for good.
+/// After this long with its buffers full the server is gone, and the session ends as closed by it.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most answers to the server's fence requests that wait for the pacer at once. The server
 /// sends the requests, so their queue is bounded: one more is dropped unanswered. TigerVNC has a
 /// few in flight, one or two an update.
@@ -1025,7 +1029,10 @@ impl Serve {
             recorder: self.recorder.clone(),
             stats: self.stats.clone(),
         };
-        let write = match stream.try_clone() {
+        let write = match stream
+            .try_clone()
+            .and_then(|write| write.set_write_timeout(Some(SEND_TIMEOUT)).map(|()| write))
+        {
             Ok(write) => write,
             Err(e) => return Outcome::Protocol(format!("the VNC socket: {e}")),
         };
