@@ -35,6 +35,7 @@ def start(api: Api, body: RunRequest, start_key: str | None) -> RunInfo:
     couldn't then: always with one key, so that however many arrive, they start one run."""
     keyed: RunRequest = {**body, "start_key": start_key or f"salsa-sdk-{secrets.token_hex(16)}"}
     began = time.monotonic()
+    unanswered: SalsaError | None = None
     pause = 1.0
     tries = 0
     while True:
@@ -43,12 +44,33 @@ def start(api: Api, body: RunRequest, start_key: str | None) -> RunInfo:
             return api.run_create(keyed)
         except SalsaError as e:
             status = e.status or 0
+            if status == 400 and _refuses_key(e):
+                # A server from before keys, which started nothing now. Without a key nothing says
+                # whether an earlier try did, so only a first one is sent again.
+                if unanswered is not None:
+                    raise unanswered from None
+                if start_key is not None:
+                    raise
+                return api.run_create(body)
             if not (e.code == "unreachable" or status >= 500):
                 raise
+            if e.code == "unreachable" or status != 503:
+                unanswered = e
             if tries > 1 and time.monotonic() - began > START_FOR_S:
                 raise
             time.sleep(max(pause, e.retry_after or 0.0))
             pause = min(2 * pause, RETRY_MAX_S)
+
+
+def _refuses_key(e: SalsaError) -> bool:
+    """Whether a 400 is a server's that doesn't know `start_key`."""
+    errors = (e.data or {}).get("errors")
+    return isinstance(errors, list) and any(
+        isinstance(f, dict)
+        and f.get("name") == "/start_key"
+        and "isn't a member" in str(f.get("detail"))
+        for f in errors
+    )
 
 
 class Run:
