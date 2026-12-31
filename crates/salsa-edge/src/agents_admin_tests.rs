@@ -539,8 +539,15 @@ async fn an_admin_kills_and_lifts_any_agent() {
     let a = send(&app, "GET", "/api/v1/admin/principals/ci", &dave, &[], None).await;
     assert_eq!(ok(&a)["killed"]["kill"], killed["kill"]);
 
-    // Bad requests: an id that names no agent, a bad reason, a query.
-    for id in ["sp-000000000000000000000000", "nobody", "mc-x%2Ffor%3Au-y"] {
+    // Bad requests: an id that names no agent (the answer names it as it was meant, unless it is
+    // too long to say), a bad reason, a query.
+    let long = "x".repeat(crate::app_api::MAX_NAME + 1);
+    for (id, named) in [
+        ("sp-000000000000000000000000", "sp-000000000000000000000000"),
+        ("nobody", "nobody"),
+        ("mc-x%2Ffor%3Au-y", "mc-x/for:u-y"),
+        (long.as_str(), "of that id"),
+    ] {
         let a = send(
             &app,
             "POST",
@@ -551,6 +558,7 @@ async fn an_admin_kills_and_lifts_any_agent() {
         )
         .await;
         problem(&a, 404, "not_found", &[]);
+        assert_eq!(a.json["detail"], format!("no agent {named}"));
     }
     let a = send(
         &app,
