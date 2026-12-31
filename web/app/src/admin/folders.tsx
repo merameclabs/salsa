@@ -25,7 +25,7 @@ import { holdsOf, joined, nameOf, parentOf, pathOf, pathProblem } from '../folde
 import { t } from '../messages/index.ts';
 import { toFolder } from '../views/folders.tsx';
 import { FormDialog, useForm } from './form.tsx';
-import { splitList } from './schema-form.ts';
+import { splitList } from '../names.ts';
 
 /** What a folder's dialog does: make one in `parent`, or change `folder`. */
 export type FolderAct =

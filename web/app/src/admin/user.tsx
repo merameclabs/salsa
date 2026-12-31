@@ -49,7 +49,7 @@ import { User } from '../views/user.ts';
 import { when } from '../when.ts';
 import { setFlash } from './common.ts';
 import { useForm } from './form.tsx';
-import { splitList } from './schema-form.ts';
+import { splitList } from '../names.ts';
 import { nameOf } from './users.tsx';
 
 type Loaded =

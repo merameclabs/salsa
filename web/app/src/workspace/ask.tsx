@@ -41,8 +41,11 @@ export function AskDialog({ open, session, element, onAsked, onClose, returnFocu
   const [error, setError] = useState<string | undefined>();
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  // This opening's read of the Ask going: a question sent before it answers waits for it.
+  const going = useRef<Promise<string | null>>(Promise.resolve(null));
 
-  // As it opens: the screen now, the Ask going, and whether the person may speak.
+  // As it opens: the screen now, the Ask going, and whether the person may speak. What the last
+  // opening read is gone, and its answers still on their way are left.
   useEffect(() => {
     if (!open) return;
     setQuestion('');
@@ -51,11 +54,21 @@ export function AskDialog({ open, session, element, onAsked, onClose, returnFocu
     setError(undefined);
     setStatus('');
     setBusy(false);
+    setRun(null);
+    setProviders([]);
+    setProvider('');
+    const read = api.liveSessionAskGet(session).then(
+      (state) => state.run?.id ?? null,
+      () => null,
+    );
+    going.current = read;
+    const latest = () => going.current === read;
+    void read.then((id) => latest() && setRun(id));
     const s = watched(element.current);
-    if (s !== null) void s.look({ fit: FIT }).then((l) => setPicture(l?.png ?? null));
-    api.liveSessionAskGet(session).then((state) => setRun(state.run?.id ?? null), () => setRun(null));
+    if (s !== null) void s.look({ fit: FIT }).then((l) => latest() && setPicture(l?.png ?? null));
     api.providerList().then(
       (list) => {
+        if (!latest()) return;
         setSpeech(list.speech === true);
         setProviders(list.items.map((p) => p.name));
         setProvider(list.items[0]?.name ?? '');
@@ -74,7 +87,9 @@ export function AskDialog({ open, session, element, onAsked, onClose, returnFocu
     setBusy(true);
     setStatus('');
     const shown = send ? picture : null;
-    const asked = run === null ? api.liveSessionAsk(session, { question: text, picture: shown, provider: provider || null }).then((r) => r.id) : api.runMessage(run, { text, picture: shown }).then(() => run);
+    const asked = going.current.then((run) =>
+      run === null ? api.liveSessionAsk(session, { question: text, picture: shown, provider: provider || null }).then((r) => r.id) : api.runMessage(run, { text, picture: shown }).then(() => run),
+    );
     asked.then(
       (id) => {
         setBusy(false);

@@ -224,6 +224,8 @@ export function LiveSessions() {
   // The query the next read asks, kept for the poll's timer.
   const query = useRef<LiveSessionListQuery>({ limit: LIVE_PAGE });
   query.current = { limit, ...(q === '' ? {} : { q }), ...WHICH[which] };
+  // The query whose answer the list shows; null while it shows none.
+  const listed = useRef<string | null>(null);
 
   const load = () => {
     clearTimeout(timer.current);
@@ -232,11 +234,19 @@ export function LiveSessions() {
     api.liveSessionList(ask).then(
       (page) => {
         if (!alive.current || seq !== asked.current) return;
+        listed.current = JSON.stringify(ask);
         setList({ state: 'ready', items: page.items, total: page.total, limit: ask.limit ?? LIVE_PAGE, unlistedWatch: page.unlisted_watch });
         timer.current = setTimeout(load, LIVE_POLL_MS);
       },
       (e: unknown) => {
         if (!alive.current || seq !== asked.current) return;
+        // One poll that fails keeps the list it would have read again, and the next still comes;
+        // a first read, or one of another search, says why it failed.
+        if (listed.current === JSON.stringify(ask)) {
+          timer.current = setTimeout(load, LIVE_POLL_MS);
+          return;
+        }
+        listed.current = null;
         setList({ state: 'error', message: messageOf(e) });
       },
     );
