@@ -173,7 +173,7 @@ pub(crate) async fn carry(
         }
     };
     match to {
-        Some(to) => super::carry_to(state, to, tool, method, uri, headers, bytes).await,
+        Some(to) => super::carry_to(state, to, tool, method, uri, headers, bytes, true).await,
         None => Err(bytes),
     }
 }
