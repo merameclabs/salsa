@@ -2,7 +2,8 @@
 //! `[embed] origins` lists is admitted whatever its `Sec-Fetch-Site` says, and its `Hello` takes
 //! only an embed ticket; an embed ticket is refused from any other origin, Salsa's own and none
 //! included. In process, over WSS, in `--dev` and login mode; each refusal's reason is read from
-//! the edge's log. WebTransport's is the black-box check's (`checks/origins.sh`).
+//! the edge's log. WebTransport's is the black-box check's
+//! (`checks/52-embeddable-viewer-the-client-library/origins.sh`).
 
 use std::time::Duration;
 
