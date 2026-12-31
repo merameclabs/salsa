@@ -2,8 +2,7 @@
 # Gate 42: forced Epochs off by default, per target, black-box, on gate 35's helpers, with the
 # patched shadow server, which resets in-channel on a re-advertise (`--gfx-reset`), and `salsa-dev
 # probe desktop` as the passthrough client.
-# - The config: `[rdp] epochs`, once the whole server's switch, stops salsa serve, saying where it
-#   went.
+# - The config: `[rdp] epochs` stops salsa serve: it is no key (a target's probe decides).
 # - Off (a target no probe found resetting, the default): a passthrough primary that goes away and
 #   comes back is on V, and stays there. The hub asked for no Epoch: video.epochs.mode "off", forced
 #   0, capable null, asking false, returning true, and the adapter re-advertised nothing
@@ -26,7 +25,7 @@ refused() { # NAME TOML REGEX: salsa serve stops, naming the problem
   [[ $RC != 0 && $RC != 124 ]] || fail "$name: salsa serve exited $RC, want it to refuse its config"
   grep -Eq -- "$3" "$W/$name.err" || fail "$name: stderr doesn't match /$3/: $(tail -c 500 "$W/$name.err")"
 }
-refused epochs-in-channel $'[rdp]\nepochs = "in-channel"\n' '\[rdp\] epochs was removed: the hub forces an Epoch in a target.s sessions when salsa rdp probe --epoch found'
+refused epochs-in-channel $'[rdp]\nepochs = "in-channel"\n' 'unknown field `epochs`'
 
 rdp_start R --gfx-reset
 target() { rdp_toml dev-rdp-r "$R_PORT" "$R_CERT" r-pw "$R_USER"; }

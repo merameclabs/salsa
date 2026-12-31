@@ -119,7 +119,6 @@
 //! A target has exactly one of `host_key_sha256` and `host_ca`. It has no
 //! key: each session logs in with a certificate from Salsa's user CA (`salsa ca show`), for the
 //! principal `NAME/USER`, which the host lists in its `AuthorizedPrincipalsFile`.
-//! `private_key_file` is refused.
 //!
 //! **Both modes** take `[ssh]`, the session certificates' lifetime and how
 //! long a keyboard-interactive prompt waits for its answer:
@@ -136,7 +135,7 @@
 //!
 //! **Secrets live in the vault**, which `salsa secret` manages and only the
 //! keys process reads: a target's `password_ref` and a job's `sudo_secret_ref` name vault
-//! secrets. `[secrets]`, the dev secret file, is gone, and refused in both modes.
+//! secrets.
 //!
 //! **Both modes** take `[[mcp.client]]`: an MCP host's wait cap, for a host whose own tool-call
 //! timeout is shorter than Salsa's waits (`salsa_edge::mcp::hosts`):
@@ -567,10 +566,6 @@ pub const PRE_AUTH_QUIC_RETRY_ABOVE: RangeInclusive<u32> = 0..=1_000_000;
 /// `[resync] events_per_s`' and `bytes_per_s`' ranges.
 pub const RESYNC_EVENTS: RangeInclusive<u32> = 1..=100_000;
 pub const RESYNC_BYTES: RangeInclusive<u64> = 100_000..=100_000_000_000;
-
-/// The refusal of `[secrets]`, in both modes.
-pub const SECRETS_GONE: &str =
-    "[secrets] is gone: secrets live in the vault (salsa secret set NAME --target TARGET)";
 
 /// Which tables a parse accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2245,8 +2240,7 @@ pub enum H264Decoder {
     OpenH264,
 }
 
-/// `[rdp]`, checked: `h264_decoder` alone. `class`, `profile` and `epochs`, which chose
-/// for the whole server, are gone: each is refused with where it went.
+/// `[rdp]`, checked: `h264_decoder` alone.
 struct RdpSettings {
     h264_decoder: Option<H264Decoder>,
 }
@@ -2254,25 +2248,6 @@ struct RdpSettings {
 impl RdpSettings {
     fn parse(table: Option<RdpTable>) -> Result<Self> {
         let table = table.unwrap_or_default();
-        if table.class.is_some() {
-            bail!(
-                "[rdp] class was removed: a target has a class of its own (class = \"lean\" in \
-                 its [[target]] table, salsa target add --class lean, or the admin's form)"
-            );
-        }
-        if table.profile.is_some() {
-            bail!(
-                "[rdp] profile was removed: a target's sessions take the Video profile when \
-                 salsa rdp probe --profile video found that its host allows AVC, and [rdp] \
-                 h264_decoder is set"
-            );
-        }
-        if table.epochs.is_some() {
-            bail!(
-                "[rdp] epochs was removed: the hub forces an Epoch in a target's sessions when \
-                 salsa rdp probe --epoch found that its host resets in-channel"
-            );
-        }
         let h264_decoder = match table.h264_decoder {
             None => None,
             Some(toml::Value::String(s)) if s == "openh264" => {
@@ -3003,8 +2978,6 @@ struct File {
     #[serde(default, rename = "target")]
     targets: Vec<TargetTable>,
     jobs: Option<Jobs>,
-    /// Refused: the dev secret file is gone.
-    secrets: Option<toml::Value>,
     mcp: Option<McpTable>,
     oidc: Option<OidcTable>,
     login: Option<LoginTable>,
@@ -3514,15 +3487,11 @@ pub fn embed_origin_problem(origin: &str) -> Option<&'static str> {
     None
 }
 
-/// `[rdp]`. The value is any TOML value, so that its check is ours. `class`, `profile` and
-/// `epochs` are read only to be refused with where they went.
+/// `[rdp]`. The value is any TOML value, so that its check is ours.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RdpTable {
-    class: Option<toml::Value>,
-    profile: Option<toml::Value>,
     h264_decoder: Option<toml::Value>,
-    epochs: Option<toml::Value>,
 }
 
 /// `[policy]`. The value is any TOML value, so that its check is ours.
@@ -3680,8 +3649,6 @@ struct TargetTable {
     port: Option<u16>,
     /// Required for an ssh or rdp target; a vnc target refuses it.
     user: Option<String>,
-    /// Refused with a message of its own: static keys are gone.
-    private_key_file: Option<toml::Value>,
     host_key_sha256: Option<String>,
     host_ca: Option<String>,
     terminal: Option<TerminalTable>,
@@ -3791,9 +3758,6 @@ impl Config {
     fn parse_with(text: &str, base: &Path, mode: Option<Mode>) -> Result<Self> {
         let file: File = toml::from_str(text)?;
         let resolve = |p: PathBuf| if p.is_absolute() { p } else { base.join(p) };
-        if file.secrets.is_some() {
-            bail!("{SECRETS_GONE}");
-        }
         match mode {
             Some(Mode::Login) => {
                 if !file.targets.is_empty() {
@@ -3963,7 +3927,6 @@ impl Config {
                 let given = [
                     (t.host_key_sha256.is_some(), "host_key_sha256"),
                     (t.host_ca.is_some(), "host_ca"),
-                    (t.private_key_file.is_some(), "private_key_file"),
                     (t.max_sessions.is_some(), "max_sessions"),
                     (t.sudo_path.is_some(), "sudo_path"),
                     (t.terminal.is_some(), "terminal"),
@@ -4018,13 +3981,6 @@ impl Config {
             let Some(port) = t.port else {
                 bail!("target {:?} needs port", t.name);
             };
-            if t.private_key_file.is_some() {
-                bail!(
-                    "target {:?}: private_key_file is gone: sessions log in with certificates \
-                     from Salsa's user CA (salsa ca show prints it)",
-                    t.name
-                );
-            }
             check(validate::check_not_empty(&what("host"), &host))?;
             validate::check_port(&what("port"), i64::from(port)).map_err(|e| anyhow!(e))?;
             let password_ref = match &t.password_ref {
@@ -4619,7 +4575,6 @@ mod tests {
         for (key, line) in [
             ("host_key_sha256", format!("host_key_sha256 = \"{PIN}\"\n")),
             ("host_ca", format!("host_ca = \"{CA}\"\n")),
-            ("private_key_file", "private_key_file = \"/k\"\n".to_owned()),
             ("max_sessions", "max_sessions = 4\n".to_owned()),
             ("sudo_path", "sudo_path = \"/usr/bin/sudo\"\n".to_owned()),
             (
@@ -4828,7 +4783,6 @@ mod tests {
         for (key, line) in [
             ("host_key_sha256", format!("host_key_sha256 = \"{PIN}\"\n")),
             ("host_ca", format!("host_ca = \"{CA}\"\n")),
-            ("private_key_file", "private_key_file = \"/k\"\n".to_owned()),
             ("max_sessions", "max_sessions = 4\n".to_owned()),
             ("sudo_path", "sudo_path = \"/usr/bin/sudo\"\n".to_owned()),
             (
@@ -4976,7 +4930,7 @@ mod tests {
             "[[witness]] usb has no key \"colour\"; its keys are name, kind, path, url and ca_file"
         );
 
-        // [secrets] is gone, whatever it holds, naming the vault's CLI.
+        // The config has no [secrets], whatever it holds: an unknown key.
         for table in [
             "[secrets]\ndev_file = \"dev-secrets.toml\"\n",
             "[secrets]\n",
@@ -4984,7 +4938,8 @@ mod tests {
             "secrets = \"x\"\n",
         ] {
             let err = Config::parse(&format!("{table}{}", target("")), Path::new("."));
-            assert_eq!(format!("{:#}", err.unwrap_err()), SECRETS_GONE, "{table}");
+            let err = format!("{:#}", err.unwrap_err());
+            assert!(err.contains("unknown field `secrets`"), "{table}: {err}");
         }
         // password_ref: a vault secret's name, refused otherwise, naming the key.
         let password_ref = |value: &str| {
@@ -5019,13 +4974,10 @@ mod tests {
         let long = format!("\"{}\"", "x".repeat(64));
         assert!(password_ref(&long).unwrap_err().contains("password_ref"));
 
-        // Static keys are gone: private_key_file names the target and salsa ca show.
+        // A target has no key file: private_key_file is an unknown key.
         let err = Config::parse(&target("private_key_file = \"/k\"\n"), Path::new("."));
-        assert_eq!(
-            format!("{:#}", err.unwrap_err()),
-            "target \"dev-ssh\": private_key_file is gone: sessions log in with certificates \
-             from Salsa's user CA (salsa ca show prints it)"
-        );
+        let err = format!("{:#}", err.unwrap_err());
+        assert!(err.contains("unknown field `private_key_file`"), "{err}");
         // Exactly one of host_key_sha256 and host_ca: neither and both are refused, naming the
         // target and both keys.
         let neither = target("").replace(&format!("host_key_sha256 = \"{PIN}\"\n"), "");
@@ -5569,7 +5521,7 @@ mod tests {
     #[test]
     fn config_targets_skip_secrets() {
         // The dialer's parse holds no secret: a target's password_ref is only a name, and
-        // [secrets] is refused there too, before anything is read.
+        // [secrets] is no table there either: refused before anything is read.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("salsa.toml");
         let text = target("password_ref = \"dev-password\"\n");
@@ -5587,7 +5539,7 @@ mod tests {
         )
         .unwrap();
         let err = format!("{:#}", Config::load_targets(&path).unwrap_err());
-        assert!(err.contains(SECRETS_GONE), "{err}");
+        assert!(err.contains("unknown field `secrets`"), "{err}");
         // Its other checks still apply.
         std::fs::write(&path, text.replace("port = 2222", "port = 0")).unwrap();
         assert!(Config::load_targets(&path).is_err());
@@ -5617,7 +5569,7 @@ mod tests {
             assert!(err.contains("sudo_path"), "{bad}: {err}");
         }
 
-        // [secrets], the dev secret file, is gone: refused in both modes, naming the vault's CLI.
+        // There is no [secrets], a dev secret file's table: refused in both modes.
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let oidc_secret = dir.path().join("oidc-secret");
@@ -5631,10 +5583,7 @@ mod tests {
                 "{:#}",
                 Config::parse_mode(&text, dir.path(), mode).unwrap_err()
             );
-            assert!(
-                err.contains("[secrets] is gone") && err.contains("salsa secret set"),
-                "{mode:?}: {err}"
-            );
+            assert!(err.contains("unknown field `secrets`"), "{mode:?}: {err}");
         }
         // No dev secret file is read, even one that is there.
         std::fs::write(
@@ -6026,11 +5975,12 @@ mod tests {
         assert!(err(login(&format!("{oidc}{}", target("")))).contains("salsa target add"));
         for (table, name) in [
             ("[terminal]\nosc52 = \"deny\"\n", "[terminal] needs --dev"),
-            ("[secrets]\ndev_file = \"s.toml\"\n", SECRETS_GONE),
             ("[jobs]\nttl_s = 60\n", "[jobs] needs --dev"),
         ] {
             assert_eq!(err(login(&format!("{oidc}{table}"))), name);
         }
+        let secrets = err(login(&format!("{oidc}[secrets]\ndev_file = \"s.toml\"\n")));
+        assert!(secrets.contains("unknown field `secrets`"), "{secrets}");
         // --dev refuses [oidc] and [login].
         for table in [oidc, "[login]\nsession_ttl_s = 600\n"] {
             let e = err(Config::parse(table, dir.path()));
@@ -7571,9 +7521,8 @@ mod tests {
         }
     }
 
-    /// `[rdp] h264_decoder`, in both modes: its value, and an unknown key
-    /// still refused. `[rdp] profile` is gone: a target's profile follows its stored
-    /// readiness data (`hub::rdp_profile`), and the key is refused with where it went.
+    /// `[rdp] h264_decoder`, in both modes: its value, and an unknown key refused. `[rdp]` has
+    /// no `profile`: a target's profile follows its stored readiness data (`hub::rdp_profile`).
     #[test]
     fn rdp_config_checks_profile_and_decoder() {
         use std::os::unix::fs::PermissionsExt;
@@ -7612,15 +7561,17 @@ mod tests {
                     "{mode:?}"
                 );
             }
-            for profile in ["\"video\"", "\"text\"", "\"hd\""] {
-                assert_eq!(
-                    err(&format!(
-                        "[rdp]\nprofile = {profile}\nh264_decoder = \"openh264\""
-                    )),
-                    "[rdp] profile was removed: a target's sessions take the Video profile when \
-                     salsa rdp probe --profile video found that its host allows AVC, and [rdp] \
-                     h264_decoder is set",
-                    "{mode:?}"
+            for key in [
+                "profile = \"video\"",
+                "profile = \"text\"",
+                "profile = \"hd\"",
+                "epochs = \"in-channel\"",
+            ] {
+                let e = err(&format!("[rdp]\n{key}\nh264_decoder = \"openh264\""));
+                let name = key.split(' ').next().unwrap();
+                assert!(
+                    e.contains(&format!("unknown field `{name}`")),
+                    "{mode:?}: {e}"
                 );
             }
             let e = err("[rdp]\nh264_decoder = \"openh264\"\ndecoder = 1");
@@ -7779,18 +7730,13 @@ mod tests {
                 format!("target \"dev-rdp\": class must be one of full, lean; got {shown}")
             );
         }
-        // `[rdp] class`, in both modes.
+        // `[rdp]` has no `class`, in both modes: a target has its own.
         for (mode, base) in [(Mode::Dev, target("")), (Mode::Login, oidc.to_owned())] {
             let parse =
                 |text: &str| Config::parse_mode(&format!("{text}\n{base}"), dir.path(), mode);
             for bad in ["\"lean\"", "\"medium\""] {
                 let e = format!("{:#}", parse(&format!("[rdp]\nclass = {bad}")).unwrap_err());
-                assert_eq!(
-                    e,
-                    "[rdp] class was removed: a target has a class of its own (class = \"lean\" \
-                     in its [[target]] table, salsa target add --class lean, or the admin's form)",
-                    "{mode:?} {bad}"
-                );
+                assert!(e.contains("unknown field `class`"), "{mode:?} {bad}: {e}");
             }
             let e = format!("{:#}", parse("[rdp]\nshape = 1").unwrap_err());
             assert!(e.contains("shape"), "{mode:?}: {e}");

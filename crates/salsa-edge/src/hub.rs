@@ -1127,9 +1127,8 @@ fn rdp_refuses(rdp: bool, egress: Egress) -> bool {
 /// What an `Open` of a person's session is served: its egress, and
 /// whether the session is lean; or the `Error` code that refuses it. Passthrough is served to an
 /// rdp target only, and V to a vnc target that asks for it. A lean session is an rdp open that
-/// asks for passthrough of a target whose class is lean (`[rdp] class` for the
-/// whole server before), unless its sessions need `salsa frame` (`full`); any other open runs as
-/// before.
+/// asks for passthrough of a target whose class is lean, unless its sessions need `salsa frame`
+/// (`full`); any other open runs as before.
 pub(crate) fn open_served(
     rdp: bool,
     asked: Egress,
@@ -1616,7 +1615,7 @@ pub(crate) struct Spawn {
     /// its dev stats say so.
     pub(crate) lean_for_room: bool,
     /// Whether the hub may force an `Epoch` for a returning primary: from the target's stored
-    /// readiness data (`[rdp] epochs` before).
+    /// readiness data.
     pub(crate) epochs: crate::epochs::RdpEpochs,
     /// The session's recording, made before its adapter starts.
     pub(crate) recording: crate::recording::Plan,

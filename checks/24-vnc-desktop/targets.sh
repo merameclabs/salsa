@@ -41,8 +41,7 @@ bad_config() { # NAME WANT TEXT
 }
 for pair in "host_key_sha256|host_key_sha256 = \"$PIN\"" \
   "host_ca|host_ca = \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDvJ7zBHQ/WZUNvyK40kqkDdFH3XvDpYBDzaV4LQ8Ksj\"" \
-  "max_sessions|max_sessions = 4" "sudo_path|sudo_path = \"/usr/bin/sudo\"" \
-  "private_key_file|private_key_file = \"/k\""; do
+  "max_sessions|max_sessions = 4" "sudo_path|sudo_path = \"/usr/bin/sudo\""; do
   key=${pair%%|*}
   bad_config "vnc-$key" "$key is for ssh targets" "$VNC_HEAD${pair#*|}"$'\n'
   grep -qF 'a vnc target takes host, port, user, password_ref, cert_sha256 and tags' "$W/vnc-$key.err" ||

@@ -260,8 +260,7 @@ pub(crate) async fn rdp_desktop_opened(
     rdp_desktop_with(audit, lean, egress, link, linger, before, off).await
 }
 
-/// [`rdp_desktop_opened`] under `[rdp] epochs` = `epochs`; the others are
-/// under the default, `"off"`.
+/// [`rdp_desktop_opened`] with forced `Epoch`s as `epochs`; the others have them off, the default.
 pub(crate) async fn rdp_desktop_with(
     audit: Arc<crate::audit::Audit>,
     lean: bool,
