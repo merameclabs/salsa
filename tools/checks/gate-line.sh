@@ -106,7 +106,7 @@ if [[ ${GATE_SCOPE:-} != main ]] &&
   (cd "$root" && python3 -I tools/checks/deep_pins.py why "$id.$name") 2>&1 || true
 fi
 REPO_ROOT=$root GATE_ID=$id GATE_DIR=$root/$dir GATE_RESULTS=$results \
-  GATE_LOGDIR=$run/gate-logs GATE_TMP=$scratch GATE_RUN_DIR=$run GATE_MODE=only GATE_STAGE=any \
+  GATE_LOGDIR=$run/gate-logs GATE_TMP=$scratch GATE_RUN_DIR=$run \
   GATE_NAMES=$name bash "$root/$gate"
 for log in "$run/gate-logs/$id.$name".*; do
   [[ -s $log ]] || continue

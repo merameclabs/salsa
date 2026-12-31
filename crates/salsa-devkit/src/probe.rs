@@ -124,9 +124,6 @@ pub enum TermMode {
     ExpectError(String),
     /// Wait for the first output, hold, send `Close`, and wait for `Closed`.
     OpenThenClose { hold: Duration },
-    /// Wait for the first output, hold, and drop the TCP connection without a `Close` or a
-    /// WebSocket close.
-    OpenThenDrop { hold: Duration },
     /// Wait for the first output, type `cmd` and Enter, wait until no diff arrives for 500 ms,
     /// `Close`, and once `Closed` arrives write the concatenated `data` of every `Diff` received
     /// before the `Close` to `dump`.
@@ -144,7 +141,7 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Runs `probe term`. Returns `{"opened_ms":…,"exit_status":…}` for [`TermMode::Exit`],
 /// `{"error":CODE}` for [`TermMode::ExpectError`], `{"opened_ms":…,"diffs":N,"bytes":N}` for
-/// [`TermMode::Command`], and `{"opened_ms":…,"closed":REASON}` (or `"dropped"`) for the others.
+/// [`TermMode::Command`], and `{"opened_ms":…,"closed":REASON}` for [`TermMode::OpenThenClose`].
 /// The target's keyboard-interactive prompts are answered from `prompts`; with
 /// `prompts.drop_at_prompt`, it returns `{"dropped_at_round":N}` at the first one.
 pub async fn term(
@@ -208,11 +205,6 @@ pub async fn term(
             term.close().await?;
             let closed = term.wait_closed(STEP_TIMEOUT).await?;
             Ok(serde_json::json!({"opened_ms": opened_ms, "closed": closed.reason.as_str()}))
-        }
-        TermMode::OpenThenDrop { hold } => {
-            term.pump(*hold).await?;
-            term.into_client().drop_connection();
-            Ok(serde_json::json!({"opened_ms": opened_ms, "closed": "dropped"}))
         }
         TermMode::ExpectError(_) => unreachable!(),
     }

@@ -255,7 +255,7 @@ pub enum EngineMsg {
         viewer_id: String,
         seq: u64,
     },
-    /// A watch session's lease holder (watching in depth): the viewer that gets `echo_ack` from
+    /// A watch session's lease holder: the viewer that gets `echo_ack` from
     /// now on, as a controller does; none while no viewer holds the lease. Ignored outside a
     /// watch session, whose controller is its opener's.
     Holder {

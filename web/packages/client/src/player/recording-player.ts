@@ -6,8 +6,8 @@
 // - **Engines:** a terminal's and an agent's recording through its cast (`format: 'cast'`), in a
 //   terminal of its own on the client's WebAssembly; a desktop's through its records (`format:
 //   'records'`, `fromMs` 0 at first and a seek's when it asks again), in a display worker and
-//   canvases of its own, which no connection shares. Salsa's old page passes its own desktop
-//   session through the internal entry. The engines are the old page's players, moved.
+//   canvases of its own, which no connection shares: a desktop session that never connects
+//   (`SessionInternals.offline`).
 // - **No controls, no words:** the host draws them, from the state, position, duration and
 //   timeline the player exposes and the events it sends.
 // - **Zoom**: a desktop's recording shows at its
@@ -27,7 +27,7 @@
 // - **Events:** `state` at each change; `time` while playing at most four a second, and after each
 //   seek; `timeline` once a desktop's summary has come.
 
-import { type AssetUrls, assetUrls, compiledWasm } from '../assets.ts';
+import { assetUrls, compiledWasm } from '../assets.ts';
 import { canPlay } from '../audio/page.ts';
 import { DesktopSession, type DesktopZoom } from '../desktop-session.ts';
 import type { Terminal } from '../ghostty.ts';
@@ -92,11 +92,6 @@ export interface PlayerOptions {
   readonly zoom?: DesktopZoom;
 }
 
-/** @internal A page's own hashed assets. */
-export interface PlayerInternals {
-  readonly assets?: AssetUrls;
-}
-
 /** `time` events while playing: at most this often. */
 const TIME_EVERY_MS = 250;
 const KINDS: readonly RecordingKind[] = ['terminal', 'agent', 'desktop'];
@@ -105,9 +100,7 @@ const KINDS: readonly RecordingKind[] = ['terminal', 'agent', 'desktop'];
 export class RecordingPlayer extends EventTarget {
   readonly #engine: Engine;
   readonly #records: RecordsEngine | null;
-  /** The desktop session this player made, which it disposes. */
-  readonly #own: DesktopSession | null = null;
-  /** The desktop session that draws a desktop's recording: its own, or the old page's. */
+  /** The desktop session that draws a desktop's recording, which the player made and disposes. */
   readonly #session: DesktopSession | null = null;
   readonly #box: HTMLElement;
   #zoom: DesktopZoom;
@@ -126,8 +119,7 @@ export class RecordingPlayer extends EventTarget {
     if (options.zoom !== undefined && options.zoom !== 'fit' && options.zoom !== '100%') throw new RangeError('options.zoom is fit or 100%');
     this.#zoom = options.zoom ?? 'fit';
     if (typeof options.source !== 'function') throw new TypeError('a player needs options.source, a function');
-    const internals = (options as { [INTERNAL]?: PlayerInternals })[INTERNAL];
-    const assets = internals?.assets ?? assetUrls(options.assets);
+    const assets = assetUrls(options.assets);
     const { recording, source } = options;
     const host: EngineHost = {
       current: () => this.#state,
@@ -163,7 +155,7 @@ export class RecordingPlayer extends EventTarget {
       tickets: () => Promise.reject(new Error('a recording player connects nowhere')),
       [INTERNAL]: { assets, offline: true },
     } as never);
-    this.#own = session;
+    this.#session = session;
     const { canvas, gl, input } = session.canvases;
     // Nothing is typed into a recording.
     input.remove();
@@ -201,19 +193,16 @@ export class RecordingPlayer extends EventTarget {
     );
     this.#records = engine;
     this.#engine = engine;
-    this.#session = session;
     session.audioPost = (m) => {
       if (m.type === 'audioPort') engine.soundPort(m.port);
     };
     // The engine takes the worker's size and frames; the view sizes the canvas from them at the
     // zoom, as a live desktop's, before the engine draws the pointer over it.
-    const view = this.#own === null ? null : session.view;
+    const view = session.view;
     const take = (m: Parameters<typeof engine.take>[0]): boolean => {
-      if (view !== null) {
-        if (m.type === 'surface') view.surface(m.width, m.height);
-        else if (m.type === 'egress') view.egress(m.egress, m.gl);
-        else if (m.type === 'present') view.present(m.frame, m.at, m.refine, m.key);
-      }
+      if (m.type === 'surface') view.surface(m.width, m.height);
+      else if (m.type === 'egress') view.egress(m.egress, m.gl);
+      else if (m.type === 'present') view.present(m.frame, m.at, m.refine, m.key);
       return engine.take(m);
     };
     session.player = { take, hidden: () => engine.hidden(), stats: () => engine.stats() };
@@ -325,11 +314,11 @@ export class RecordingPlayer extends EventTarget {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#engine.dispose();
-    this.#own?.dispose();
+    this.#session?.dispose();
     this.#box.remove();
   }
 
-  /** @internal The desktop engine, for Salsa's test hooks (the old page's and the app's). */
+  /** @internal The desktop engine, for the test hook. */
   get records(): RecordsEngine | null {
     return this.#records;
   }

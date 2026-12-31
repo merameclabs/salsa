@@ -3,14 +3,13 @@
 // dev principal. The page holds only the two packages' dist/ files, and its backend asks Salsa for
 // each ticket.
 
-import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type Page, expect, test } from '@playwright/test';
 import { appUrl } from './app-helpers.ts';
-import { type Desktop, type Vnc, desktopFor, env, pointerAt, salsaCli, xEnv } from './desktop-helpers.ts';
+import { type Desktop, desktopFor, env, keyEvents, pointerAt, salsaCli, startXev } from './desktop-helpers.ts';
 
 /** The example at `?terminal=&desktop=`. */
 function hostUrl(terminal: string, desktop = ''): string {
@@ -61,26 +60,6 @@ async function connectTerminal(page: Page): Promise<void> {
   await expect
     .poll(async () => (await detailsOf(page, 'salsa-terminal', 'salsa-ready')).length, { timeout: 15_000 })
     .toBe(readies + 1);
-}
-
-/** xev on the testenv's display, and what it has printed. */
-function startXev(v: Vnc, args: string[]): { child: ChildProcess; out: () => string } {
-  const child = spawn('xev', args, { env: xEnv(v.display) });
-  let out = '';
-  child.stdout!.on('data', (d: Buffer) => {
-    out += d.toString();
-  });
-  return { child, out: () => out };
-}
-
-function keyEvents(out: string): string[] {
-  const found: string[] = [];
-  for (const block of out.split('\n\n')) {
-    const kind = /^(KeyPress|KeyRelease) event/m.exec(block);
-    const name = /keysym 0x[0-9a-f]+, ([A-Za-z0-9_]+)\)/.exec(block);
-    if (kind !== null && name !== null) found.push(`${kind[1] === 'KeyPress' ? 'press' : 'release'} ${name[1]}`);
-  }
-  return found;
 }
 
 /** Where desktop pixel (x, y) is on the page: the element's screen part at 1 CSS px a pixel. */

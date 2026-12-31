@@ -3,7 +3,7 @@
 // word its state is said in (the pill), and the action it holds for the person, in plain words.
 // The package's API has its types and `agentWatch`; the rest is the element's own, tagged internal.
 // (The tag isn't written out up here: tsc strips a declaration whose leading comments have it,
-// and this comment leads `AgentRun`, which the package's declarations then lacked.)
+// and this comment leads `AgentRun`, which the package's declarations must keep.)
 
 /** A run, as the API's `Run` (the members the panel uses). */
 export interface AgentRun {
@@ -113,8 +113,8 @@ export interface AgentStep {
    * (`action`), what came of one (`result`), the agent's request for a person (`request`), or a
    * line of the run's own (`note`). */
   readonly as: 'person' | 'agent' | 'action' | 'result' | 'request' | 'note';
-  /** An action's kind, and its event's detail (the raw action; `looks` is Salsa's own mark, not the action's); null for any other step. */
-  readonly action: { readonly kind: ActionKind; readonly raw: string } | null;
+  /** An action's kind; null for any other step. */
+  readonly action: { readonly kind: ActionKind } | null;
   /** An action that only looked, as Salsa read it: what came of it is said in short. */
   readonly looks: boolean;
   /** A confirmation's id, while the run waits for it. */
@@ -243,7 +243,7 @@ export function agentSteps(events: readonly AgentEvent[], waiting: string | null
       if (approval === null && out.at(-1)?.as === 'action' && out.at(-1)!.text !== '') continue;
     }
     const as = request !== null ? 'request' : e.kind === 'started' || e.kind === 'message' ? 'person' : e.kind === 'model' ? 'agent' : e.kind === 'action' || e.kind === 'result' ? e.kind : 'note';
-    out.push({ seq: e.seq, kind: e.kind, label, text, code, as, action: e.kind === 'action' ? { kind: actionKind(e), raw: JSON.stringify({ ...e.detail, looks: undefined }) } : null, looks: e.kind === 'action' && looks, approval, request });
+    out.push({ seq: e.seq, kind: e.kind, label, text, code, as, action: e.kind === 'action' ? { kind: actionKind(e) } : null, looks: e.kind === 'action' && looks, approval, request });
     const from = e.kind === 'started' ? skillOf(e) : '';
     if (from !== '') out.push({ seq: e.seq, kind: 'skill', label: 'skill', text: from, code: '', as: 'note', action: null, looks: false, approval: null, request: null });
   }

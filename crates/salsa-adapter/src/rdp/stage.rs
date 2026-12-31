@@ -290,7 +290,7 @@ impl Stage {
             })
     }
 
-    /// Frame Acknowledge PDUs for a legacy host's frames (RemoteFX and NSCodec), in order, as
+    /// Frame Acknowledge PDUs for a legacy host's frames, in order, as
     /// bytes for the server.
     pub fn encode_frame_acks(&self, ids: &[u32]) -> Step<Vec<u8>> {
         use ironrdp_pdu::codecs::rfx::FrameAcknowledgePdu;

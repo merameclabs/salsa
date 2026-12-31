@@ -1330,7 +1330,7 @@ export declare const Channel: {
 export declare const FIRST_DYNAMIC_CHANNEL = 16;
 /** `display/0`: the display channel of output 0, a desktop session's main channel. */
 export declare const DISPLAY_CHANNEL = 16;
-/** `video/0`: the gateway's H.264 stream of a desktop session. Server → client only. */
+/** `video/0`: the gateway's video stream of a desktop session. Server → client only. */
 export declare const VIDEO_CHANNEL = 17;
 /** A decoded message, tagged with the channel registry that decoded it. */
 export type ChannelMessage = {
@@ -2431,9 +2431,10 @@ export interface SessionEventMap<Size> {
      */
     escape: CustomEvent<null>;
 }
-/** The internal entry's options, under `INTERNAL` in a session's options: Salsa's page's. */
+/** A session's internal options, under `INTERNAL` in its options: the recording player's, for
+ * the desktop session it draws a desktop's recording with. */
 export interface SessionInternals {
-    /** Explicit asset URLs: the page's hashed ones. */
+    /** The asset URLs, as the player has them. */
     readonly assets?: AssetUrls;
     /** A session that never connects: no net worker. A recording player's own desktop
      * display uses one. */
@@ -2699,7 +2700,7 @@ export declare function scriptUrl(url: string, base?: string | URL): string | UR
 
 // src/terminal-session.d.ts
 import { type TerminalGap } from './gaps.ts';
-import { SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
+import { SalsaSession, type SessionEventMap, type SessionOptions, type TerminalSize } from './session.ts';
 import type { TerminalTheme } from './terminal-theme.ts';
 /** A terminal session's options: a session's, and its colours. */
 export interface TerminalSessionOptions extends SessionOptions {
@@ -2735,9 +2736,6 @@ export interface GapDetail {
 export interface TerminalEventMap extends SessionEventMap<TerminalSize> {
     gap: CustomEvent<GapDetail>;
 }
-/** A terminal session's internal options: the session's (the page that drove its own terminal,
- * with its hooks and its screen-reader toggle, is gone, and its options with it). */
-export type TerminalInternals = SessionInternals;
 /** The terminal's buffer: its scrollback's lines, oldest first, then its screen's rows. */
 export interface TerminalBuffer {
     readonly length: number;
@@ -2787,8 +2785,7 @@ export declare class TerminalSession extends SalsaSession<TerminalSize> {
     setTheme(theme?: TerminalTheme): void;
     /**
      * Screen-reader mode: a visually hidden mirror of the rows and a live region
-     * that announces new output, inside the container. Default false. Live. Salsa's page's toggle
-     * drives its own.
+     * that announces new output, inside the container. Default false. Live.
      */
     get screenReader(): boolean;
     set screenReader(on: boolean);
@@ -2848,7 +2845,7 @@ export interface TerminalTheme {
 import { type ClipboardFormats } from './clipboard.ts';
 import type { FromDisplay } from './display/protocol.ts';
 import { type LayoutSetting } from './keyboard.ts';
-import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
+import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionOptions } from './session.ts';
 import { type KeyboardLayoutId } from './swp/index.ts';
 /** `zoom`'s values. */
 export type DesktopZoom = 'fit' | '100%';
@@ -2858,7 +2855,7 @@ export interface DesktopFullscreenOptions {
     pointerLock?: boolean;
 }
 /** The egress a desktop asks for: `auto` (the default) lets the library
- * choose (V, rects where the browser can't decode H.264, passthrough for an rdp open in desktop
+ * choose (V, rects where the browser decodes none of the gateway's video codecs, passthrough for an rdp open in desktop
  * mode); `v`, `rects` (lossless) and `passthrough` are asked for as given, and `stills` asks a join
  * for stills (an open sends V). */
 export type DesktopEgress = 'auto' | 'v' | 'rects' | 'passthrough' | 'stills';
@@ -2899,10 +2896,7 @@ export interface KeyboardSettings {
     layout: LayoutSetting;
     cmdCtrl: boolean;
 }
-/** A desktop session's internal options: the session's (the page that drove its own desktop,
- * with its hooks, its keyboard settings and its query's egress, is gone, and its options with it). */
-export type DesktopInternals = SessionInternals;
-/** What the desktop player (Salsa's page) takes of the display worker. */
+/** What the desktop player (player/recording-player.ts) takes of the display worker. */
 export interface DesktopPlayerLink {
     /** Whether it took `m`. */
     take(m: FromDisplay): boolean;
@@ -2912,7 +2906,7 @@ export interface DesktopPlayerLink {
         frames: number;
     };
 }
-/** What desktop mode needs, as the display worker and the H.264 probe report it. */
+/** What desktop mode needs, as the display worker and the codec probe report it. */
 export interface DesktopModeState {
     wasm: boolean;
     webgl2: boolean;
@@ -3424,9 +3418,6 @@ export declare class CheckpointCache {
 
 // src/keyboard.d.ts
 import type { KeyboardLayoutId } from './swp/control.ts';
-/** `localStorage`'s keys. */
-export declare const LAYOUT_KEY = "salsa.keyboard.layout";
-export declare const CMD_CTRL_KEY = "salsa.keyboard.cmd-ctrl";
 /** The setting: detection, translated mode, or a layout the user chose. */
 export type LayoutSetting = 'auto' | 'translated' | KeyboardLayoutId;
 /** What an `Open` of an rdp target does with the keyboard. */
@@ -3435,22 +3426,10 @@ export interface KeyboardChoice {
     /** `Open.keyboard`: the layout the host connects with, or `null` for none (US). */
     layout: KeyboardLayoutId | null;
 }
-/** The keyboard's mode, from the query's `keyboard` (or `null`), the setting, and the detected layout. */
-export declare function keyboardMode(query: string | null, setting: LayoutSetting, detected: KeyboardLayoutId | null): KeyboardChoice;
+/** The keyboard's mode, from the setting and the detected layout. */
+export declare function keyboardMode(setting: LayoutSetting, detected: KeyboardLayoutId | null): KeyboardChoice;
 /** Whether `value` is a setting's value. */
 export declare function isLayoutSetting(value: string): value is LayoutSetting;
-/** The storage the settings live in: `localStorage`, or a stand-in. */
-export interface SettingsStorage {
-    getItem(key: string): string | null;
-    setItem(key: string, value: string): void;
-}
-/** The stored settings, or their defaults: `auto`, and the remap on for an Apple platform. */
-export declare function loadSettings(storage: SettingsStorage, apple: boolean): {
-    layout: LayoutSetting;
-    cmdCtrl: boolean;
-};
-/** Stores a setting; a storage that throws keeps it for this page only. */
-export declare function saveSetting(storage: SettingsStorage, key: string, value: string): void;
 /** What a key or pointer event carries that `LockSync` reads. */
 export interface ModifierStateLike {
     /** A key event's `code`; a pointer event has none. */

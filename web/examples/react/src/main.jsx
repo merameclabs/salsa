@@ -74,6 +74,7 @@ function Session({ kind, opened }) {
     const element = ref.current;
     if (!['idle', 'closed', 'error'].includes(element.status.status)) element.close();
     element.target = opened.name;
+    if (kind === 'desktop') element.protocol = opened.protocol;
     element.connect();
     element.focus();
   }, [opened]);
@@ -437,7 +438,7 @@ function App() {
   // opening the same target again opens it again.
   const open = (target) => {
     const kind = target.kind === 'ssh' ? 'terminal' : 'desktop';
-    setOpened((opened) => ({ ...opened, [kind]: { name: target.name } }));
+    setOpened((opened) => ({ ...opened, [kind]: { name: target.name, protocol: target.kind === 'rdp' ? 'rdp' : 'vnc' } }));
   };
   return (
     <>

@@ -1,6 +1,5 @@
-// A desktop's recording: the old page's desktop
-// player's engine, moved here. It plays the records its host's source answers in a display
-// worker: its own, or the old page's.
+// A desktop's recording: the desktop player's engine. It plays the records its host's source
+// answers in the display worker of the player's own desktop session.
 //
 // - **States:** `idle`, `loading`; `ready` once the summary has come, at position 0 with nothing
 //   drawn; `playing`, `paused`, `seeking` and `ended`; `error`.
@@ -93,7 +92,7 @@ export interface DesktopSurface {
   marks?(marks: Marks | null): void;
 }
 
-/** The old page's test hook (`__salsaTest.desktopPlayer()`). */
+/** What the test hook's `desktopPlayer()` answers. */
 export interface DesktopPlayerView {
   state: PlayerState;
   position_ms: number;
@@ -179,7 +178,7 @@ export class RecordsEngine implements Engine {
   #presents = 0;
   /** The desktop's size, as the worker reports it. */
   #size: [number, number] | null = null;
-  /** The worker's other reports, for the old page's `desktopStats()`. */
+  /** The worker's other reports, for the test hook's `desktopStats()`. */
   readonly #tally = new DisplayTally();
   /** The sound, while playing at up to 8×. */
   readonly #sound = new ReplaySound();
@@ -266,7 +265,7 @@ export class RecordsEngine implements Engine {
     return null;
   }
 
-  /** The old page's test hook. */
+  /** The test hook's `desktopPlayer()`. */
   view(): DesktopPlayerView {
     const p = this.#pointer;
     return {
@@ -307,7 +306,7 @@ export class RecordsEngine implements Engine {
     return got;
   }
 
-  /** The old page's `desktopStats()` in play mode. */
+  /** The test hook's `desktopStats()` of a recording. */
   stats(): PlayerDisplayStats {
     const c = this.#pointer.shape;
     return {

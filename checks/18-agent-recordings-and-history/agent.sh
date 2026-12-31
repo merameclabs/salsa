@@ -38,7 +38,7 @@ tr -d '\n' <"$W/secret" >"$D/ar-secret.txt"
 printf 'MR file\n' >"$D/mr-file.txt"
 
 # A live agent session is listed as agent and live, and the dev endpoint answers for it.
-ar_open live phase18-live
+ar_open live gate18-live
 # The server logs its first DEBUG lines once a session opens (its adapter attaching).
 grep -q DEBUG "$LOG_FILE" || fail "the log has no DEBUG lines, so RUST_LOG=debug didn't apply"
 list_live() {

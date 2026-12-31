@@ -44,7 +44,7 @@
 // - A keysym goes with the set-1 scancode of its key (scancode.ts), when it has one: a vnc server
 //   that takes QEMU's Extended Key Event gets both. Composed text has none.
 // - An RDP desktop's keys are keysyms too (translated mode): the adapter finds their
-//   keys. With `?keyboard=physical` they are set-1 scancodes from `KeyboardEvent.code`
+//   keys. In physical mode (keyboard.ts) they are set-1 scancodes from `KeyboardEvent.code`
 //   (scancode.ts): RDP's physical keyboard, repeats included, released as keysyms are. Composed
 //   text goes as keysyms in both modes.
 // - A key whose character needs Shift and came without it (Playwright's `type`, an on-screen
@@ -124,21 +124,6 @@ export type KeyMode = 'keysym' | 'scancode';
 
 /** A key the toolbar sends: its keysym, and its scancode for physical mode. */
 export type ToolbarKey = readonly [keysym: number, scancode: number];
-
-/** The toolbar's buttons: each one's keys, pressed in order and released in
- * reverse. */
-export const TOOLBAR_KEYS = {
-  'send-ctrl-alt-del': [
-    [0xffe3, 0x1d],
-    [0xffe9, 0x38],
-    [0xffff, 0xe053],
-  ],
-  'send-win': [[0xffeb, 0xe05b]],
-  'send-alt-tab': [
-    [0xffe9, 0x38],
-    [0xff09, 0x0f],
-  ],
-} as const satisfies Record<string, readonly ToolbarKey[]>;
 
 /** The Paste button's keystroke: Shift+Insert, which pastes in Windows'
  * edit controls and consoles and in X programs. */
@@ -507,11 +492,6 @@ export class DesktopView {
   /** A watched desktop's agent's marks, as the newest `Marks` has them, or none. */
   marks(marks: Marks | null): void {
     this.#marks.show(marks, this.#canvas);
-  }
-
-  /** Where the remote pointer is drawn, for the test hook: null while it is hidden. */
-  remotePointerAt(): { x: number; y: number } | null {
-    return this.#remote.hidden ? null : this.#remoteAt;
   }
 
   /** Draws the remote pointer: hidden while the page controls the session, and before the first

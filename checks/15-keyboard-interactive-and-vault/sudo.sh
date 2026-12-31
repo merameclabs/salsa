@@ -17,7 +17,7 @@ printf '[secrets]\ndev_file = "s.toml"\n' >"$W/secrets.toml"
 refused_config() { # NAME ARGS...
   local name=$1 rc=0 s
   shift
-  s=$(mktemp -d "${GATE_TMP:-/tmp}/phase15-state.XXXXXX")
+  s=$(mktemp -d "${GATE_TMP:-/tmp}/gate15-state.XXXXXX")
   timeout 15 "$SALSA_BIN" serve "$@" --state-dir "$s" --web-root "$REPO_ROOT/web/dist" \
     >"$W/$name.out" 2>"$W/$name.err" </dev/null || rc=$?
   [[ $rc != 0 && $rc != 124 ]] || fail "$name: salsa serve exited $rc with [secrets]; want a config error"

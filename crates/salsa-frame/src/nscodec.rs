@@ -1,5 +1,5 @@
-//! NSCodec (MS-RDPNSC), the bitmap codec a legacy RDP host may send in Set or Stream Surface Bits
-//! (RemoteFX and NSCodec): decoded here, inside `salsa frame`'s sandbox, as FreeRDP's
+//! NSCodec (MS-RDPNSC), the bitmap codec a legacy RDP host may send in Set or Stream Surface Bits:
+//! decoded here, inside `salsa frame`'s sandbox, as FreeRDP's
 //! `nsc_process_message` decodes it.
 //!
 //! A stream (2.2.1) is four planes' byte counts (luma, orange chroma, green chroma, alpha; u32 LE

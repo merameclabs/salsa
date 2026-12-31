@@ -1,7 +1,6 @@
-// The old page's test hook's types (`window.__salsaTest`, once web/src/test-hook.ts), which the app's
-// hook (`window.__salsaAppTest`, web/tests/test-hook.ts, which the tests put in the page) answers
-// for each session element, and the e2e tests read it with: app-helpers.ts's `hookOf(page, which)`.
-// The old page is gone; its hook's shape stays the tests' contract with the app's.
+// The test hook's types: what the app's hook (`window.__salsaAppTest`, web/tests/test-hook.ts,
+// which the tests put in the page) answers for each session element, and what the e2e tests read
+// it with: app-helpers.ts's `hookOf(page, which)`.
 
 import type { DesktopPlayerView } from '../../packages/client/src/player/records-engine.ts';
 
@@ -70,8 +69,6 @@ export interface SalsaTestHook {
   cellCenter(col: number, row: number): { x: number; y: number };
   /** The text selected in the terminal (ghostty-web's own selection). */
   selection(): string;
-  /** What the page's proof-of-possession private key is, never the key itself. */
-  popKey(): Promise<PopKeyView>;
   /** The recordings player's visible rows, each right-trimmed, joined with `\n`. */
   playerText(): string;
   /** The player's position, in milliseconds of the recording. */
@@ -177,16 +174,6 @@ export interface DesktopResizeView {
   shown: number;
   open: { width: number; height: number; scale: number } | null;
   sent: { width: number; height: number; scale: number; at: number }[];
-}
-
-/** A description of a private key. `exportError` is the `DOMException` name of trying to export
- * it as PKCS#8 (empty if that worked). */
-export interface PopKeyView {
-  extractable: boolean;
-  algorithm: string;
-  namedCurve: string;
-  usages: string[];
-  exportError: string;
 }
 
 /** The diffs applied to the current emulator, and how often it was replaced after a crash. */

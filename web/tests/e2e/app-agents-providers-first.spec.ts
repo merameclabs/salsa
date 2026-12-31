@@ -36,7 +36,7 @@ test('while the server has no LLM provider, an admin is one click from Set up a 
     await answerItems(page, '/api/v1/admin/providers', (items) => items.filter((p) => mine.has(p['name'] as string)));
 
     // From the navigation: Agents says there is none, and Set up a provider opens its dialog on
-    // LLM providers.
+    // Model providers.
     await page.goto(appUrl());
     await page.getByTestId('app-nav-agents').click();
     await expect(page).toHaveURL(appUrl('admin/agents'));

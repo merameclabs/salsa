@@ -68,8 +68,8 @@ pub const INPUT_WINDOW: Duration = Duration::from_millis(250);
 /// Moving pictures this recent ([`Look::Pictures`]) let every picture go at once: a video's
 /// frame that happens to look like text (a title, a page of it) is one of the video's.
 pub const PICTURES_WINDOW: Duration = Duration::from_secs(1);
-/// The least bitrate a `Rate` sets: below it OpenH264 holds QP 51 and overshoots
-/// anyway.
+/// The least bitrate a `Rate` sets: below it an encoder holds its coarsest QP and overshoots
+/// anyway (OpenH264: QP 51).
 pub const MIN_RATE: u32 = 100_000;
 /// How much the QP floor rises when an access unit is over the cap.
 pub const QP_STEP: u8 = 8;
@@ -362,9 +362,9 @@ impl<P: Picture> RungStream<P> {
     }
 
     /// The CBR runs the encoder, and keeps it over the rule until a key frame's new encoder
-    /// gives the QP back to OpenH264's rate control: that rate control would take up from the
+    /// gives the QP back to the encoder's rate control: OpenH264's would take up from the
     /// state it had before the CBR (its QP then, which it moves at most 4 a frame), and began
-    /// with frames of 6 to 15 intervals.
+    /// with frames of 6 to 15 intervals. (libaom's never has it: [`Self::cbr_always`].)
     fn cbr_keeps(&self) -> bool {
         self.qp.is_some() && self.has_encoder()
     }
@@ -500,8 +500,8 @@ impl<P: Picture> RungStream<P> {
         self.picture.as_ref().is_some_and(P::has_encoder)
     }
 
-    /// Drops its encoder: the next is made with OpenH264's rate control, unless the CBR picks
-    /// its first QP.
+    /// Drops its encoder: the next is made with the encoder's own rate control, unless the CBR
+    /// picks its first QP.
     fn drop_encoder(&mut self) {
         if let Some(p) = self.picture.as_mut() {
             p.drop_encoder();
@@ -1100,7 +1100,8 @@ fn encode<P: Picture>(
     let t = std::time::Instant::now();
     let mut key = key;
     if key && r.cbr_keeps() && r.under_rule().is_none() && !r.cbr_always() {
-        // Over the rule, a key frame's new encoder gives the QP back to OpenH264's rate control.
+        // Over the rule, a key frame's new encoder gives the QP back to the encoder's rate
+        // control, where it has one the stream uses.
         r.drop_encoder();
     }
     // The CBR's: what kind of access unit this is, the pixels it codes, and its QP.
@@ -1183,7 +1184,7 @@ fn encode<P: Picture>(
         r.drop_encoder();
         key = true;
     };
-    // The CBR learns from every access unit, those OpenH264's rate control picked the QP of
+    // The CBR learns from every access unit, those the encoder's rate control picked the QP of
     // included, so that it takes up from there.
     if let (Some(bps), Some(q)) = (cbr_bps.or(r.bitrate()), qp.or(au.qp)) {
         r.cbr

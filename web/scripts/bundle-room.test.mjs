@@ -227,7 +227,11 @@ function repo(bytes, elements = 1000) {
   put('web/packages/elements/size.txt', String(elements));
   put('web/packages/pkg/index.js', "export const tag = 'pkg-1';\n");
   put('web/packages/pkg/package.json', JSON.stringify({ name: '@ws/pkg', type: 'module', main: 'index.js' }));
-  put('web/tests/e2e/a.spec.ts', '// a test, which no build reads\n');
+  // What the app's build reads beside web/'s sources: the words of the browser tests, the tools
+  // and the checks (scripts/short-classes.ts).
+  put('web/tests/e2e/a.spec.ts', '// a test\n');
+  put('tools/walk/walk', '// a tool\n');
+  put('checks/app/gate.sh', '# a check\n');
   // What a checkout has and git doesn't: the dependencies and the codecs.
   put('web/node_modules/dep/index.js', 'export const seed = 42;\n');
   put('web/node_modules/dep/package.json', JSON.stringify({ name: 'dep', type: 'module', main: 'index.js' }));
@@ -351,7 +355,7 @@ test('the check on a repository: under 2% on main already, a change is not told;
   assert.match(more.lines[1], /^  ok: it was NEAR on main already \(\w{8}: 0\.\d{3} kB of room\), and this change uses 0\.0\d{2} kB\. No line of web\/bundle-room\.txt makes room in it/);
 });
 
-test('main is measured from its commit, with the checkout\'s dependencies and codecs, and not its tests', () => {
+test('main is measured from its commit, with its tests, tools and checks, and the checkout\'s dependencies and codecs', () => {
   const { root, sh, put, build } = repo(kB(3));
   const scratch = mkdtempSync(path.join(os.tmpdir(), 'bundle-room-test-'));
   dirs.push(scratch);
@@ -367,7 +371,9 @@ test('main is measured from its commit, with the checkout\'s dependencies and co
   const app = (dir) => execFileSync('head', ['-c', '40', path.join(scratch, dir, 'web/dist/app/assets/app.js')], { encoding: 'utf8' });
   assert.match(app('main'), /^\/\/ pkg-1 glue-1\n/, "main's own workspace package, this checkout's codecs");
   assert.match(app('self'), /^\/\/ pkg-2-which-is-longer glue-1\n/);
-  assert.ok(!existsSync(path.join(scratch, 'main/web/tests')) && !existsSync(path.join(scratch, 'self/web/tests')));
+  for (const dir of ['main', 'self']) {
+    for (const read of ['web/tests/e2e/a.spec.ts', 'tools/walk/walk', 'checks/app/gate.sh']) assert.ok(existsSync(path.join(scratch, dir, read)), `${dir}/${read}`);
+  }
   assert.deepEqual(readdirSync(path.join(scratch, 'main/web/node_modules')).sort(), ['@ws', 'dep']);
   // --self: the working tree built that way has web/dist/app's sizes, and says when it hasn't.
   assert.deepEqual(self(root, { budget: [...SMALL, ...ELEMENTS] }).ok, true);

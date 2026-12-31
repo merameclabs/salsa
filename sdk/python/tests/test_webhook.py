@@ -53,3 +53,10 @@ def test_an_old_one_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SalsaError, match="too far from now"):
         read_webhook(BODY, HEADERS, SECRET)
     assert read_webhook(BODY, HEADERS, SECRET, tolerance_s=600) == {"test": 2432232314}
+
+
+@pytest.mark.parametrize("secret", ["whsec_not base64!", "whsec_\u00e9", "whsec_abc"])
+def test_a_secret_that_isnt_base64_is_said_so(secret: str) -> None:
+    with pytest.raises(SalsaError) as e:
+        read_webhook(BODY, HEADERS, secret)
+    assert e.value.code == "invalid_request"

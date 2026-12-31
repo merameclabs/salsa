@@ -20,9 +20,9 @@ What it gives `salsa encode` (`crates/salsa-encode/src/av1.rs`):
 - The threads a picture is coded on, from one picture to the next (`Encoder::set_threads`,
   `aom_codec_enc_config_set`): `salsa encode` codes a picture that codes little on one, since
   libaom readies every thread it has for every picture.
-- `Decoder`: libaom's decoder, for checking a stream. Salsa's tests and its development tools
-  (`salsa-dev`) decode with it what the encoder made; `salsa encode` and the `salsa` binary call
-  none of it, and so link none of it.
+- `Decoder`: libaom's decoder, for checking a stream. Salsa's tests, its development tools
+  (`salsa-dev`) and `salsa gpu check` (`crates/salsa-broker/src/check.rs`) decode with it what
+  an encoder made. No session's process calls it: `salsa encode` and the GPU broker only encode.
 - `step`, `QUANTIZERS` and `level_index`: AV1's quantizer steps, libaom's 64 quantizers, and the
   level a picture's size takes, for the QP scale and the codec string.
 

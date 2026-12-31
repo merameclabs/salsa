@@ -6,7 +6,7 @@
 `uses-client`:
 - web/src has no net/, swp/, display/ or audio/ directory: they are @salsa/client's;
 - no file under web/src (tests and the live view aside) makes a worker, an audio worklet or a
-  WebAssembly module: the package does (its sessions and its internal entry);
+  WebAssembly module: the package does (its sessions);
 - no file under web/packages/*/src (tests aside) names one of Salsa's HTTP paths (`/api/`, `/auth/`,
   `/oauth/`): the library never calls Salsa's HTTP API, it takes tickets from its host.
   web/packages/api, @salsa/api, exists to call the API: it alone is left out, and gate 53's

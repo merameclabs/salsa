@@ -11,7 +11,7 @@ trap jobs_cleanup EXIT
 sshd_start
 # shellcheck disable=SC2034  # gate 05's jobs_cleanup (target_kill) reads it
 TARGET_HOME=$SSHD_DIR/home
-SECRET="phase09-gate-secret-$RANDOM$RANDOM"
+SECRET="gate09-secret-$RANDOM$RANDOM"
 target_toml dev-ssh "$SSHD_PORT" "$SSHD_HOSTKEY" >"$W/salsa.toml"
 RUST_LOG=debug salsa_start --config "$W/salsa.toml"
 # The secret is in the vault, set on stdin through printf before any session opens.
