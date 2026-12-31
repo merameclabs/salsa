@@ -166,8 +166,8 @@ pub use keys::Keys;
 pub use quic::WebTransport;
 pub use recording::{ANCHOR_KEY_HEADER, spool_dir};
 pub use relay::{hello_back, hello_json, link_tls};
-pub(crate) use salsa_config::resync;
-pub use salsa_config::{config, outage};
+pub use salsa_config::config;
+pub(crate) use salsa_config::{outage, resync};
 pub use salsa_dialer as dialer;
 // The modules of the crates below this one, under the names they have here.
 #[cfg(test)]
@@ -179,7 +179,7 @@ pub(crate) use salsa_session::{
 };
 pub use salsa_session::{session, supervisor};
 pub use supervisor::Supervisor;
-pub use video::{audit_push, from_audit_track};
+pub use video::audit_push;
 
 /// How long a client may take to send a request's headers.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -227,7 +227,8 @@ impl std::fmt::Debug for WebFiles {
 #[derive(Debug, Clone)]
 pub struct EdgeConfig {
     pub listen: SocketAddr,
-    /// Holds `tls/` (the dev certificate).
+    /// The state directory: the store, `spool/`, `video/`, `anchors/` and `tls/` (the dev
+    /// certificate).
     pub state_dir: PathBuf,
     /// The web client built into the binary (`salsa_web::FILES` in `salsa edge`): `(path,
     /// bytes)`, sorted by path. `/app/` and its deep links serve its `app/index.html`, and
@@ -246,8 +247,7 @@ pub struct EdgeConfig {
     /// The commit this binary was built from (`SALSA_COMMIT` when it was built), served at
     /// `/version` with [`Self::server_version`]. None in a build that wasn't given one.
     pub commit: Option<String>,
-    /// The `--config` file: in `--dev`, the targets that provision the inventory and the agent
-    /// API's settings; in login mode, `[oidc]` and `[login]`.
+    /// The `--config` file, every table of it. In `--dev`, its targets provision the inventory.
     pub targets: config::Config,
     /// The URL browsers use (`--public-url`): login mode only.
     pub public_url: Option<String>,
@@ -257,7 +257,7 @@ pub struct EdgeConfig {
     /// back to the agent (`--lease-idle`, watching in depth); zero never.
     pub lease_idle: Duration,
     /// Development mode: no sign-in (the browser is the dev user), and the dev endpoints
-    /// (`/api/dev/…`, `/api/v1`, `/mcp`). Without it, login mode.
+    /// (`/api/dev/…`). Without it, login mode.
     pub dev: bool,
     /// Whether the edge serves WebTransport on the UDP socket of its port's number
     /// (`--webtransport`). Off unless asked for.
