@@ -69,11 +69,10 @@ function firstWrong(errors: RunErrors, inputs: readonly string[]): string | null
 
 /** Why a Start brought no run, in a sentence: the server's own words when the request is at fault.
  * With no answer of the server's own to it, or to the same Start before (the connection broke, a
- * proxy gave up, or it failed on the way), the run may have started: started again, it is that run,
- * unless the server is from before keys. */
+ * proxy gave up, or it failed on the way), the run may have started: started again, it is that run. */
 function refusal(e: unknown): Refusal {
   const left = doubt();
-  if (left !== 'none') return { why: t(left === 'safe' ? 'runs.unsure' : 'runs.unsure.unsafe'), unsure: true };
+  if (left !== 'none') return { why: t('runs.unsure'), unsure: true };
   const run = startedInstead(e);
   if (run !== null) return { why: t('runs.kept.other'), unsure: true, run };
   if (!(e instanceof ApiError)) return { why: messageOf(e), unsure: false };

@@ -2544,8 +2544,6 @@ export const en = {
   // No answer to Start came: the run may have started.
   // Start again is then answered with that run.
   'runs.unsure': 'No answer came, so your task may have started or not. Start it again: it won’t run twice. What you typed is kept.',
-  // Of a server from before that.
-  'runs.unsure.unsafe': 'No answer came, so your task may have started or not. Look in Runs before you start it again: what you typed is kept.',
   // Another task was started since.
   'runs.unsure.left': 'The task you started before this one got no answer, so it may be running too.',
   'runs.kept': 'Your task is back as you left it. It hasn’t been started.',
