@@ -330,7 +330,7 @@ pub(crate) async fn joins(state: &AppState, principal: &Principal, hub: &crate::
 }
 
 /// A JSON sign-in's open of its target `target` (a launch): a `singleUse` connection opens once,
-/// and spends its blob as it does. Any other target opens as before.
+/// and spends its blob as it does. Any other target's open is let through.
 pub(crate) async fn opens(state: &AppState, target: &str) -> Result<(), ApiError> {
     let name = target.to_owned();
     match state

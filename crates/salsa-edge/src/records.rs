@@ -241,7 +241,7 @@ impl Index {
                 self.mark(if began { r.t_us.div_ceil(1000) } else { t_ms }, r);
             }
             kind::CALL => {
-                // The edge wrote it; an older build's may lack a field, and is skipped.
+                // The edge wrote it; one that lacks a field is skipped.
                 let v: Value = serde_json::from_slice(r.payload).unwrap_or_default();
                 if let (Some(call), Some(tool)) = (v["call"].as_u64(), v["tool"].as_str()) {
                     let row = json!({

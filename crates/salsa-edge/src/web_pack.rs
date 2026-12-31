@@ -1,9 +1,8 @@
 //! The built-in web client's files, compressed: a browser that takes `zstd` gets each of the
 //! app's scripts, styles, pages and WebAssembly as zstd, about a third of its bytes.
 //!
-//! The files went as they are: a first open with nothing cached fetched about 1.15 MB of them
-//! before its first picture, which is that open's whole wait on a slow link (5 Mbit/s: about
-//! two seconds of it).
+//! As they are, a first open with nothing cached fetches about 1.15 MB of them before its first
+//! picture, which is that open's whole wait on a slow link (5 Mbit/s: about two seconds of it).
 //!
 //! - **Once, as the edge starts:** each file is compressed on a thread of its own making, at
 //!   [`LEVEL`], and kept if that is smaller by more than [`WORTH`]. Until a file's turn has come
