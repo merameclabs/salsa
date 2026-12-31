@@ -18,7 +18,8 @@
 //!   by that surface's OpenH264 decoder, made at its first view and dropped at an `Epoch`, its
 //!   `DeleteSurface` or a new `CreateSurface`. Its first view is an IDR with its SPS and PPS. A
 //!   main view's region rects are converted with FreeRDP's matrix; an auxiliary view's picture is
-//!   decoded and dropped.
+//!   decoded and dropped. That is a build with the `h264-decoder` feature: the builds Salsa ships
+//!   have no decoder, and fail at a view or only count it ([`crate::h264`]).
 //! - **Damage is what changed,** in output pixels: each rect a codec, a fill or a paste draws adds
 //!   the bounding box of the pixels it actually changed, moved by its surface's place and clipped
 //!   to the output.
