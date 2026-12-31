@@ -27,7 +27,7 @@ import {
 //   processes' CPU (the display worker and the pool run in them) as a percentage of one core,
 //   SwiftShader's GPU process's beside it, the frames' times, presents a second, and the pool.
 // With SALSA_PT_PERF_OUT set, each merges its keys into the JSON object in that file
-// (checks/pt-perf.sh); without it, each runs a short version (2 opens and 5 keys; 3 s of load) and
+// (checks/33-gfx-passthrough-wasm-codecs-and/pt-perf.sh); without it, each runs a short version (2 opens and 5 keys; 3 s of load) and
 // checks that it ran.
 
 const out = process.env['SALSA_PT_PERF_OUT'];

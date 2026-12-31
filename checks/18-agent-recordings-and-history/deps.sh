@@ -12,5 +12,6 @@ edge=$(tree salsa-edge)
 for bad in salsa-term libghostty-vt; do
   if grep -qxF "$bad" <<<"$edge"; then fail "salsa-edge's dependency tree contains $bad"; fi
 done
-tree salsa-adapter | grep -qxF salsa-term || fail "salsa-adapter doesn't depend on salsa-term"
+adapter=$(tree salsa-adapter)
+grep -qxF salsa-term <<<"$adapter" || fail "salsa-adapter doesn't depend on salsa-term"
 echo "ok: the edge links no terminal engine; the adapter does"

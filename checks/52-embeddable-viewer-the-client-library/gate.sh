@@ -38,7 +38,7 @@ check packages.typecheck -- bash -c 'npm --prefix web -w @salsa/client run typec
 check packages.dist -- python3 -I "$C/packages.py" dist
 check api.reports -- bash "$C/api.sh"
 
-# Salsa's page runs on the package: web/src makes no worker or WebAssembly module, the packages
+# Salsa's page runs on the package: the app makes no worker or WebAssembly module, the packages
 # call none of Salsa's HTTP paths.
 check page.uses-client -- python3 -I "$C/page.py" uses-client
 

@@ -5,9 +5,9 @@
 //! connection sequence up to licensing (a valid client); then, in place of the Demand Active, an
 //! Enhanced Security Server Redirection PDU, and it closes the connection.
 //!
-//! - **The redirect** names `--to-fqdn` as `TargetFQDN` (and `--to-address` as the address, or
-//!   127.0.0.1), with `--session-id` and the load-balancing information
-//!   `Cookie: msts=<--routing-token>` + CRLF, as Windows' broker sends it. A client follows it to
+//! - **The redirect** names `--to-fqdn` as `TargetFQDN` (and 127.0.0.1 as the address), with a
+//!   session id and the load-balancing information `Cookie: msts=<a routing token>` + CRLF, as
+//!   Windows' broker sends it. A client follows it to
 //!   a session host of its own choosing: `testenv rdp`'s shadow server, which ignores the token.
 //! - **Its log** has one JSON line a connection: whether it redirected the client, or the error
 //!   that ended it (a wrong password ends CredSSP), and what the client's basic settings said:
@@ -47,12 +47,14 @@ pub struct BrokerOptions {
     pub password: String,
     /// The redirect's `TargetFQDN`; `None` sends an address alone, which Salsa refuses.
     pub to_fqdn: Option<String>,
-    /// The redirect's `TargetNetAddress`.
-    pub to_address: String,
-    pub session_id: u32,
-    /// The value after `Cookie: msts=` in the load-balancing information.
-    pub routing_token: String,
 }
+
+/// The redirect's `TargetNetAddress`.
+const TO_ADDRESS: &str = "127.0.0.1";
+/// The session id the redirect names.
+const SESSION_ID: u32 = 7;
+/// The value after `Cookie: msts=` in the load-balancing information.
+const ROUTING_TOKEN: &str = "3640205228.15629.0000";
 
 /// A running broker: its port, its certificate's SHA-256 (lowercase hex), and its log.
 pub struct Broker {
@@ -264,12 +266,10 @@ async fn serve(
     }
     let redirect = ShareControlHeader {
         share_control_pdu: ShareControlPdu::ServerRedirect(ServerRedirectionPdu {
-            session_id: options.session_id,
+            session_id: SESSION_ID,
             flags: ServerRedirectionFlags::empty(),
-            target_net_address: Some(options.to_address.clone()),
-            load_balance_info: Some(
-                format!("Cookie: msts={}\r\n", options.routing_token).into_bytes(),
-            ),
+            target_net_address: Some(TO_ADDRESS.to_owned()),
+            load_balance_info: Some(format!("Cookie: msts={ROUTING_TOKEN}\r\n").into_bytes()),
             target_fqdn: options.to_fqdn.clone(),
             ..ServerRedirectionPdu::default()
         }),

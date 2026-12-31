@@ -426,53 +426,6 @@ class Keyboard(unittest.TestCase):
         self.assertEqual(P.targets(self.picks(d, files, {"web/tests/e2e/h.spec.ts": helper})), ["tests/e2e/h.spec.ts:5"])
 
 
-class Failed(unittest.TestCase):
-    """The spec files whose tests failed in a Playwright run, from its log (e2e.sh's rerun)."""
-
-    RUN = "\n".join([
-        "  ✘   3 [chromium] › tests/e2e/b.spec.ts:7:1 › one (1.0s)",
-        "  1) [chromium] › tests/e2e/b.spec.ts:7:1 › one",
-        "    Error: expected",
-        "",
-        "  3 failed",
-        "    [chromium] › tests/e2e/b.spec.ts:7:1 › one @app ",
-        "    [chromium] › tests/e2e/a.spec.ts:3:1 › two @app ",
-        "    [chromium] › tests/e2e/b.spec.ts:7:1 › one @app ",
-        "  1770 passed (32.8m)",
-        "",
-        "== e2e: try 1 failed (exit 1).",
-    ])
-
-    def test_each_failed_spec_file_once_in_its_order(self):
-        self.assertEqual(P.failed(self.RUN), ["tests/e2e/b.spec.ts", "tests/e2e/a.spec.ts"])
-
-    def test_nothing_when_the_log_can_t_say_every_failed_test(self):
-        cases = {
-            "no summary": "Error in global setup\n",
-            "nothing failed": "  12 passed (3.0s)\n",
-            "an error outside the tests": self.RUN.replace("  1770 passed", "  1 error was not a part of any test, see above for details\n  1770 passed"),
-            "tests that didn't run": self.RUN.replace("  1770 passed", "  40 did not run\n  1770 passed"),
-            "interrupted": self.RUN.replace("  1770 passed", "  1 interrupted\n    [chromium] › tests/e2e/c.spec.ts:1:1 › x\n  1770 passed"),
-            "a count its lines don't match": self.RUN.replace("  3 failed", "  4 failed"),
-        }
-        for why, log in cases.items():
-            self.assertEqual(P.failed(log), [], why)
-
-    def test_a_red_run_of_main(self):
-        """The real summary of a red run of main, as Playwright 1.64 writes it."""
-        log = "\n".join([
-            "  3 failed",
-            "    [chromium] › tests/e2e/app-guides.spec.ts:95:1 › the guides walked: an admin sets up a new server from "
-            "first run, and a person uses it @app ",
-            "    [chromium] › tests/e2e/app-guides.spec.ts:95:1 › the guides walked: an admin sets up a new server from "
-            "first run, and a person uses it @app ",
-            "    [chromium] › tests/e2e/app-guides.spec.ts:95:1 › the guides walked: an admin sets up a new server from "
-            "first run, and a person uses it @app ",
-            "  1770 passed (32.8m)",
-        ])
-        self.assertEqual(P.failed(log), ["tests/e2e/app-guides.spec.ts"])
-
-
 def recorded(case: str, source: bool = True, still=None) -> list:
     """What `select` says of a recorded change (testdata/pins/README.md): the change's diff and
     paths, the spec files it didn't edit, the changed sources it read, and the API before and

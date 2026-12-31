@@ -1,6 +1,5 @@
 //! What `probe desktop --audio` heard: channel 7's frames, how they came,
-//! their `red` copies, and the sound itself, decoded with libopus as the page decodes it. AAC
-//! passthrough's `AacFrame`s (`--audio-aac`) are counted, with their config, and not decoded. And
+//! their `red` copies, and the sound itself, decoded with libopus as the page decodes it. And
 //! `rec sound`: where a desktop recording's sound starts, from its `audio` records decoded the same
 //! way (the oracle of the forensic replay's sound at every speed).
 
@@ -26,10 +25,6 @@ pub struct Heard {
     /// Each frame's packet, and the `red` that came with it, by seq.
     packets: BTreeMap<u64, Vec<u8>>,
     reds: BTreeMap<u64, Vec<u8>>,
-    /// AAC passthrough: the `AacFrame`s, their bytes, and the last config, in hex.
-    aac_frames: u64,
-    aac_bytes: u64,
-    aac_config: Option<String>,
 }
 
 impl Heard {
@@ -55,24 +50,8 @@ impl Heard {
         self.packets.insert(seq, opus);
     }
 
-    /// One `AacFrame` of `len` bytes of AAC: as a datagram of `bytes`, or on the stream.
-    pub fn aac_frame(&mut self, len: usize, config: &[u8], datagram: Option<usize>) {
-        match datagram {
-            Some(bytes) => {
-                self.datagrams += 1;
-                self.max_datagram = self.max_datagram.max(bytes);
-            }
-            None => self.stream += 1,
-        }
-        self.aac_frames += 1;
-        self.aac_bytes += len as u64;
-        self.aac_config = Some(config.iter().map(|b| format!("{b:02x}")).collect());
-    }
-
     /// The report: `{"asked", "frames", "datagrams", "stream", "max_datagram", "seq_first",
-    /// "seq_last", "gaps", "red", "red_matches", "recovered", "freq_hz", "peak", "aac_frames",
-    /// "aac_bytes", "aac_config"}`: `frames` and the seqs and gaps count the Opus frames alone,
-    /// `datagrams` and `stream` both kinds.
+    /// "seq_last", "gaps", "red", "red_matches", "recovered", "freq_hz", "peak"}`.
     pub fn json(&self) -> Value {
         let first = self.packets.keys().next().copied();
         let last = self.packets.keys().next_back().copied();
@@ -107,7 +86,7 @@ impl Heard {
         let (freq_hz, peak) = measure(&decode(&order));
         json!({
             "asked": self.asked,
-            "frames": self.datagrams + self.stream - self.aac_frames,
+            "frames": self.datagrams + self.stream,
             "datagrams": self.datagrams,
             "stream": self.stream,
             "max_datagram": self.max_datagram,
@@ -119,9 +98,6 @@ impl Heard {
             "recovered": recovered,
             "freq_hz": freq_hz,
             "peak": peak,
-            "aac_frames": self.aac_frames,
-            "aac_bytes": self.aac_bytes,
-            "aac_config": self.aac_config,
         })
     }
 }

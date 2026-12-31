@@ -29,11 +29,9 @@ typed() { # FILE TEXT: the testenv's shell wrote TEXT into FILE
 }
 
 # --- full, within the bound -------------------------------------------------------------------------------
-pt_hold R dev-rdp 9000 --drop-at-ms 1500
+# The probe types at 5.5 s, through the session it resumed.
+pt_hold R dev-rdp 9000 --drop-at-ms 1500 --scancodes --type 'echo after-the-resume > resumed.txt' --type-at-ms 5500
 sleep 4
-x11 A xdotool mousemove 100 100
-x11 A xdotool type --delay 30 'echo after-the-resume > resumed.txt'
-x11 A xdotool key Return
 wait_for 5 typed resumed.txt after-the-resume || fail "typing after the resume didn't reach the shell"
 stats_at r "$R_SID"
 jq_at "$W/r.json" '.video.primary.resumes == 1 and .video.primary.attached and (.video.pacing | IN("primary", "both"))
@@ -72,13 +70,10 @@ secret rdp-pw dev-rdp "$A_PASSWORD"
 wait_for 10 still A || fail "testenv A's screen isn't still"
 
 # Within the bound: the same adapter, no display process.
-pt_hold L dev-rdp 8000 --drop-at-ms 1500
+pt_hold L dev-rdp 8000 --drop-at-ms 1500 --scancodes --type 'echo lean-resumed > lean-resumed.txt' --type-at-ms 4500
 sleep 3
 alive "$L_PID" || fail "lean session $L_SID's adapter is gone after the resume"
 no_display "$L_SID" || fail "lean session $L_SID has a display process"
-x11 A xdotool mousemove 100 100
-x11 A xdotool type --delay 30 'echo lean-resumed > lean-resumed.txt'
-x11 A xdotool key Return
 wait_for 5 typed lean-resumed.txt lean-resumed || fail "typing after the lean resume didn't reach the shell"
 probe_done L 30 || fail "probe L didn't end"
 jq_at "$W/L.json" '.error == null and .resumed.egress == "passthrough" and (.resumed.display_seq | type == "number")

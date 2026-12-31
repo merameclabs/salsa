@@ -11,7 +11,7 @@ import { type Desktop, env, rdpDesktopFor, summary } from './desktop-helpers.ts'
 // - keys: 60 keys into the xterm (`x`, then Backspace, alternately), each from its keydown to the
 //   first present after it that isn't a refinement, waiting for each echo, then 50 ms.
 // With SALSA_RDP_PERF_OUT set, it writes {"first_frame_ms", "key_to_present_ms"} there
-// (checks/rdp-perf.sh); without it, it only checks that it ran. In the app:
+// (checks/26-rdp-desktop/rdp-perf.sh); without it, it only checks that it ran. In the app:
 // each open is from home's link, closed with Close, which goes home.
 
 const OPENS = 10;
