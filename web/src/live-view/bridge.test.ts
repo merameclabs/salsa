@@ -43,7 +43,7 @@ test('the bridge takes messages only from its parent, and pins the origin that a
   let early: unknown = 'unsettled';
   void b.callTool('lease', { handle: 'sh-1', op: 'pause' }).then((r) => (early = r));
   assert.equal(posted.length, 0);
-  const init = b.initialize('46');
+  const init = b.initialize('1.2.3');
   deliver(parent, 'https://evil.example', { jsonrpc: '2.0', id: 1, result: { isError: false } });
   await tick();
   assert.equal(b.origin, null);
@@ -54,7 +54,7 @@ test('the bridge takes messages only from its parent, and pins the origin that a
   const request = posted[0]!.message;
   assert.equal(request.method, 'ui/initialize');
   assert.deepEqual(request.params, {
-    appInfo: { name: 'salsa-live-view', version: '46' },
+    appInfo: { name: 'salsa-live-view', version: '1.2.3' },
     appCapabilities: { availableDisplayModes: ['inline'] },
     protocolVersion: PROTOCOL_VERSION,
   });
@@ -109,7 +109,7 @@ test("the bridge initializes, then takes the tool's input and result, and answer
   // Nothing but ui/initialize goes before the host answers it.
   b.notify('ui/notifications/size-changed', { width: 1, height: 1 });
   assert.equal(posted.length, 0);
-  const init = b.initialize('46');
+  const init = b.initialize('1.2.3');
   deliver(parent, HOST, { jsonrpc: '2.0', id: posted[0]!.message.id, result: {} });
   await init;
   assert.deepEqual(
@@ -157,7 +157,7 @@ test("the bridge initializes, then takes the tool's input and result, and answer
 test("the host's context reaches the view: ui/initialize's, then each change, from the pinned origin alone", async () => {
   const contexts: unknown[] = [];
   const { bridge: b, parent, posted, deliver } = bridge({ hostContext: (c) => contexts.push(c) });
-  const init = b.initialize('46');
+  const init = b.initialize('1.2.3');
   deliver(parent, HOST, { jsonrpc: '2.0', id: posted[0]!.message.id, result: { hostContext: { theme: 'dark', displayMode: 'inline' } } });
   await init;
   assert.deepEqual(contexts, [{ theme: 'dark', displayMode: 'inline' }]);
@@ -170,7 +170,7 @@ test("the host's context reaches the view: ui/initialize's, then each change, fr
   // A host that answers with no context says nothing.
   const quiet: unknown[] = [];
   const second = bridge({ hostContext: (c) => quiet.push(c) });
-  const again = second.bridge.initialize('46');
+  const again = second.bridge.initialize('1.2.3');
   second.deliver(second.parent, HOST, { jsonrpc: '2.0', id: second.posted[0]!.message.id, result: {} });
   await again;
   assert.deepEqual(quiet, []);
