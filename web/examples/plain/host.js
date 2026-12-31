@@ -132,6 +132,7 @@ function openTarget(target) {
     element.close();
   }
   element.target = target.name;
+  if (kind === 'desktop') element.protocol = target.kind === 'rdp' ? 'rdp' : 'vnc';
   byId(`host-${kind}-target`).textContent = target.name;
   element.connect();
   element.focus();

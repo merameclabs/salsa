@@ -10,9 +10,6 @@
 //   becomes non-null.
 // - **Close** reads `closed` at once, in every state: an open still making its screen posts
 //   nothing, and the worker gives up a launch the server hasn't seen (connection.ts).
-// - **Salsa's own page** drives its sessions itself, through the internal entry: it shares one link
-//   between its terminal and its desktop and hands each the worker's messages, in the order the
-//   page always applied them, so a session doesn't listen to that link on its own.
 
 import { type AssetUrls, assetUrls } from './assets.ts';
 import { DEFAULT_CHORD, DEFAULT_ESCAPE_CHORD, type EscapeChord, parseEscapeChord } from './escape.ts';
@@ -154,9 +151,10 @@ export interface SessionEventMap<Size> {
   escape: CustomEvent<null>;
 }
 
-/** The internal entry's options, under `INTERNAL` in a session's options: Salsa's page's. */
+/** A session's internal options, under `INTERNAL` in its options: the recording player's, for
+ * the desktop session it draws a desktop's recording with. */
 export interface SessionInternals {
-  /** Explicit asset URLs: the page's hashed ones. */
+  /** The asset URLs, as the player has them. */
   readonly assets?: AssetUrls;
   /** A session that never connects: no net worker. A recording player's own desktop
    * display uses one. */
@@ -282,9 +280,8 @@ export abstract class SalsaSession<Size> extends EventTarget {
   protected readonly link: Link | null;
   /** @internal */
   protected readonly assets: AssetUrls;
-  /** @internal Whether Salsa's page drives this session (a shared link). */
-  protected readonly driven: boolean;
-  #ownLink = false;
+  /** @internal A session that never connects (`SessionInternals.offline`): it has no link. */
+  protected readonly offline: boolean;
   #keys: Promise<CryptoKeyPair> | null = null;
   /** The key pair, when it was made ahead of the session, with its public JWK. */
   #made: MadeKey | null = null;
@@ -329,8 +326,8 @@ export abstract class SalsaSession<Size> extends EventTarget {
     const internals = (options as { [INTERNAL]?: SessionInternals })[INTERNAL];
     this.assets = internals?.assets ?? assetUrls(options.assets);
     this.#transport = transportMode(options.transport ?? null);
-    this.driven = internals?.offline === true;
-    if (this.driven) {
+    this.offline = internals?.offline === true;
+    if (this.offline) {
       this.link = null;
       return;
     }
@@ -342,7 +339,6 @@ export abstract class SalsaSession<Size> extends EventTarget {
       this.#localError = 'trusted_types';
     }
     this.link = link;
-    this.#ownLink = link !== null;
     link?.listen((m) => this.#fromLink(m));
     if (link !== null) link.onloaderror = () => this.assetsFailed();
   }
@@ -437,7 +433,7 @@ export abstract class SalsaSession<Size> extends EventTarget {
     return this.#net;
   }
 
-  /** @internal What the session's proof-of-possession key is, for Salsa's own page's
+  /** @internal What the session's proof-of-possession key is, for Salsa's own
    * tests: never the key, only its kind and whether it can leave the browser. Null before the
    * session's first open or join made it. */
   async popKeyView(): Promise<{
@@ -494,7 +490,7 @@ export abstract class SalsaSession<Size> extends EventTarget {
     this.#fullscreen = null;
     this.#fullscreenOf = null;
     this.disposeScreen();
-    if (!this.#ownLink || this.link === null) return;
+    if (this.link === null) return;
     // The worker ends once its `Close` has gone (the session's state says closed), or after
     // DISPOSE_GRACE_MS: ended at once, the `Close` could be lost, and the server would keep the
     // slot for a resume until its linger ran out.
@@ -639,7 +635,7 @@ export abstract class SalsaSession<Size> extends EventTarget {
   /** @internal The session's own key pair, made once (or taken, where the page made one ahead:
    * workers.ts); the worker is set up with it, at once when the key is at hand. */
   #ensureInit(): void {
-    if (this.driven || this.link === null || this.link.inited) return;
+    if (this.link === null || this.link.inited) return;
     const link = this.link;
     if (this.#keys === null) {
       this.#made = sessionKey();
@@ -716,8 +712,8 @@ export abstract class SalsaSession<Size> extends EventTarget {
     if (this.#fullscreenRefused) throw new DOMException('the browser refused full screen', 'NotAllowedError');
   }
 
-  /** @internal The keyboard lock of the session's own full screen while it is in one (the app's
-   * test hook reads it, as the old page's read its own full screen's). */
+  /** @internal The keyboard lock of the session's own full screen while it is in one (the
+   * test hook reads it). */
   get fullscreenLock(): 'keyboard' | 'fullscreen' | null {
     return this.#fullscreen?.lock ?? null;
   }
@@ -727,13 +723,13 @@ export abstract class SalsaSession<Size> extends EventTarget {
     void this.#fullscreen?.exit();
   }
 
-  /** @internal Takes the worker's newest connection state (the page calls it for a driven one). */
+  /** @internal Takes the worker's newest connection state. */
   trackNet(net: NetState): void {
     this.#net = net;
     this.#refresh();
   }
 
-  /** @internal Takes the worker's newest session state (the page calls it for a driven one). */
+  /** @internal Takes the worker's newest session state. */
   track(state: SessionState): void {
     const before = this.#state?.watchers;
     this.#state = state;

@@ -85,8 +85,8 @@ function drawInline(pieces: readonly Inline[]): Array<Node | string> {
   );
 }
 
-/** `md` drawn, in an element of class `className`: a span of its pieces when it is one paragraph
- * (as plain text was), else a div of its blocks. */
+/** `md` drawn, in an element of class `className`: a span of its pieces when it is one paragraph,
+ * else a div of its blocks. */
 export function markdown(md: string, className: string): HTMLElement {
   const all = blocks(md);
   const [only] = all;

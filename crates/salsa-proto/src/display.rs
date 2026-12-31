@@ -62,20 +62,20 @@ pub const CODEC_AVC444: u64 = 8;
 /// [`CODEC_AVC444`]'s.
 pub const CODEC_AVC444V2: u64 = 9;
 
-/// `Codec.codec` 10 (Legacy RDP hosts): one bitmap of a legacy RDP host's Bitmap Update
+/// `Codec.codec` 10: one bitmap of a legacy RDP host's Bitmap Update
 /// (MS-RDPBCGR 2.2.9.1.1.3.1.2.2, `TS_BITMAP_DATA`), for a host that draws without the graphics
 /// pipeline: a [`BitmapHeader`], then the bitmap's data, rows bottom to top. The rect is drawn from
 /// the bitmap's top-left corner: the bitmap is at least as wide and as high as the rect.
 pub const CODEC_BITMAP: u64 = 10;
 
-/// `Codec.codec` 11 (RemoteFX and NSCodec): one RemoteFX message (MS-RDPRFX 2.2.2), as a legacy
+/// `Codec.codec` 11: one RemoteFX message (MS-RDPRFX 2.2.2), as a legacy
 /// host's Set or Stream Surface Bits or GFX's `RDPGFX_CODECID_CAVIDEO` carries it: at least one
 /// frame, each a region and a tileset. Its tiles lie at the rect's top-left plus 64 times their
 /// indices, and draw where a region rect (from the rect's top-left; none for the whole rect) and the
 /// rect cover. Only `salsa frame` draws it: a session that sends it is served as V.
 pub const CODEC_REMOTEFX: u64 = 11;
 
-/// `Codec.codec` 12 (RemoteFX and NSCodec): one NSCodec bitmap of a legacy host's Set or Stream
+/// `Codec.codec` 12: one NSCodec bitmap of a legacy host's Set or Stream
 /// Surface Bits: an [`NscodecHeader`], then an NSCodec bitmap stream (MS-RDPNSC 2.2.1) of that
 /// size, its rows bottom to top (as FreeRDP's client draws them). The rect is drawn from the bitmap's top-left corner: the bitmap is at least as wide and as
 /// high as the rect. Only `salsa frame` draws it: a session that sends it is served as V.

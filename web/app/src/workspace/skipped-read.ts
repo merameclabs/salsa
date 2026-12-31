@@ -18,8 +18,7 @@ export type Read =
   | { readonly state: 'ended' };
 
 /** The read after a page of `recording_lines` answered `lines` and `complete`, following the
- * `had` lines already shown of a gap of `count` lines. An incomplete page keeps More
- * ("the page shows the note and keeps Show more"). */
+ * `had` lines already shown of a gap of `count` lines. An incomplete page keeps More. */
 export function answered(
   had: readonly (string | null)[],
   answer: { readonly lines: readonly (string | null)[]; readonly complete: boolean },

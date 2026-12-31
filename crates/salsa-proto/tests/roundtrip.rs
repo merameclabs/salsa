@@ -625,17 +625,17 @@ fn open_scale_is_a_percentage_from_100_to_500() {
             "{bad}"
         );
     }
-    // Absent is None, and an Open without it encodes to the bytes it had before the field.
-    let phase38 = MessageWriter::new(6)
+    // Absent is None, and an Open without it encodes with no trace of the field.
+    let without = MessageWriter::new(6)
         .string(1, "dev-rdp")
         .uints(7, &[1024, 768])
         .string(9, "opus")
         .finish();
-    let Ok(ControlMessage::Open(o)) = ControlMessage::decode(&phase38) else {
+    let Ok(ControlMessage::Open(o)) = ControlMessage::decode(&without) else {
         panic!("an Open without scale didn't decode");
     };
     assert_eq!(o.scale, None);
-    assert_eq!(ControlMessage::Open(o).encode(), phase38);
+    assert_eq!(ControlMessage::Open(o).encode(), without);
 }
 
 #[test]
@@ -2048,14 +2048,14 @@ fn pointer_seq_is_optional_and_never_zero() {
         seq: None,
         relative: None,
     });
-    let phase24 = MessageWriter::new(1)
+    let without_seq = MessageWriter::new(1)
         .uint(1, 10)
         .uint(2, 20)
         .uint(3, 0)
         .uint(4, 1)
         .finish();
-    assert_eq!(plain.encode(), phase24);
-    assert_eq!(InputMessage::decode(&phase24), Ok(plain));
+    assert_eq!(plain.encode(), without_seq);
+    assert_eq!(InputMessage::decode(&without_seq), Ok(plain));
     let zero = MessageWriter::new(1)
         .uint(1, 10)
         .uint(2, 20)

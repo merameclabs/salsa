@@ -321,7 +321,7 @@ export const EARLY_FRAMES = 4;
 class EarlyFrames {
   #handler: ((frames: Frame[], bulk: boolean) => void) | null = null;
   #kept: [Frame[], boolean][] = [];
-  /** Told once when more came than may be kept. */
+  /** Told when more came than may be kept: each time. */
   onoverflow: (() => void) | null = null;
 
   get handler(): ((frames: Frame[], bulk: boolean) => void) | null {

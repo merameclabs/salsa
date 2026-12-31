@@ -38,7 +38,7 @@ enum Ev {
 
 const PASTE: &str = "a\x1b[201~b\x03c\td\r\ne\x7ff\u{85}g";
 
-/// `checks/input.sh`'s cases: (name, modes set, events, expected bytes).
+/// `checks/03-terminal-fidelity/input.sh`'s cases: (name, modes set, events, expected bytes).
 fn cases() -> Vec<(&'static str, &'static str, Vec<Ev>, &'static str)> {
     use KeyAction::{Press, Release};
     use MouseAction::{Motion, Press as Down, Release as Up};

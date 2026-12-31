@@ -49,3 +49,13 @@ test('an old one is refused', () => {
   assert.throws(() => readWebhook(BODY, HEADERS, SECRET), /too far from now/);
   assert.deepEqual(readWebhook(BODY, HEADERS, SECRET, { toleranceMs: 600_000 }), { test: 2432232314 } as unknown);
 });
+
+test("a secret that isn't base64 is said so", () => {
+  for (const secret of ['whsec_not base64!', 'whsec_\u00e9', 'whsec_abc', 'whsec_']) {
+    assert.throws(
+      () => readWebhook(BODY, HEADERS, secret),
+      (e) => e instanceof SalsaError && e.code === 'invalid_request',
+      secret,
+    );
+  }
+});

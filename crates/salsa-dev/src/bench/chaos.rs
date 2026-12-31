@@ -1073,8 +1073,8 @@ pub fn render(report: &Value) -> String {
     }
     md.push_str(
         " Its doc comment (`crates/salsa-dev/src/bench/chaos.rs`) says how each figure is taken. \
-         The whole suite runs on `main` every day (`sandbox.chaos`), and holds each SLO below \
-         to its target.",
+         The whole suite is the deep check `sandbox.chaos` (`just gate --all`), which holds \
+         each SLO below to its target.",
     );
     let left_out = Fault::ALL.iter().filter(|f| !faults.contains(f)).count();
     if left_out > 0 {

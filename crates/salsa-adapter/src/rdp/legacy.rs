@@ -88,7 +88,7 @@ pub struct Bitmap {
     pub data: Vec<u8>,
 }
 
-/// One Set or Stream Surface Bits, owned (RemoteFX and NSCodec).
+/// One Set or Stream Surface Bits, owned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurfaceBits {
     /// The destination's left, top, right and bottom, right and bottom exclusive.
@@ -353,7 +353,7 @@ pub struct LegacyCounts {
     pub held: u64,
     /// Bitmaps dropped as repaints of what their rect already shows.
     pub repeats: u64,
-    /// The host's frames acknowledged (RemoteFX and NSCodec).
+    /// The host's frames acknowledged.
     pub acks: u64,
 }
 

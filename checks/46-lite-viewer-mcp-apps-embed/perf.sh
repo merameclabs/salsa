@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate 46: the live view's performance in Chromium. Runs the
 # @live-view-perf Playwright test alone, on one worker, with every CPU kept awake (the view decodes
-# on the page's main thread, and a vCPU that just woke runs slower: README §11), and prints its
+# on the page's main thread, and a vCPU that just woke runs slower: tools/keep-awake), and prints its
 # JSON: {"first_picture_ms": {"n", "p50", "p95"}, "fps"}. Playwright's own output goes to stderr.
 set -euo pipefail
 fail() {

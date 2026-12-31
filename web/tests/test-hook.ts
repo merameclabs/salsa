@@ -1,17 +1,17 @@
-// `window.__salsaAppTest`: the old page's test hook (its `__salsaTest`) for each of the app's
+// `window.__salsaAppTest`: the tests' hook into each of the app's
 // session elements. A workspace holds several sessions, so a test names the
 // one it reads: `of(which)`, where `which` is the element (or anything in its shadow root), its
 // panel or anything in it, its session id, or the test id of the element, of its panel
 // (`app-panel-NAME`) or of anything in it; with nothing, the one shown. Each session's hook
-// answers what the old page's did, read from the element's own session (a `TerminalSession` or a
-// `DesktopSession` of @salsa/client, through members the library keeps for its own page), and
-// the connection's and the session's state the old page showed in its status bar (`net()`,
-// `state()`). The e2e tests' app-helpers.ts types it with the old hook's types.
+// answers from the element's own session (a `TerminalSession` or a
+// `DesktopSession` of @salsa/client, through the library's `@internal` members), and
+// gives the connection's and the session's state (`net()`,
+// `state()`). The e2e tests' app-helpers.ts types it with hook-types.ts's `SalsaTestHook`.
 //
 // A recording's player has a hook of its own: `of(which)` where `which` is
 // a `<salsa-player>` (or anything in its shadow root) or its test id (`app-player-element`). It
-// answers the old page's player members (`playerText()`, `playerPosition()`, `desktopPlayer()`),
-// and what the old page's desktop members read of a desktop's recording (`desktopSnapshot()`,
+// answers the player's members (`playerText()`, `playerPosition()`, `desktopPlayer()`),
+// and what a session's desktop members read, of a desktop's recording (`desktopSnapshot()`,
 // `desktopRgb()`, `desktopStats()`, `desktopAudio()`, `setVisibility()`), from the desktop session the player
 // draws it with (the library's `@internal` `RecordingPlayer.desktopSession`), and a terminal's
 // `selection()`, from the terminal it draws it in (`RecordingPlayer.terminal`).
@@ -25,17 +25,17 @@
 // from then on.
 //
 // It never exposes a secret: no launch code, ticket or key material, and no object of the page's
-// (a session, its link, an element) but the element a test hands it. The old page's `popKey()`
-// isn't here: an element's session keeps its key pair to itself.
+// (a session, its link, an element) but the element a test hands it. It has no `popKey()`:
+// an element's session keeps its key pair to itself.
 //
 // The app uses the library's public entry only, so the few readers of ghostty-web's
 // screen the hook needs are here: they read it as the library's screen text does (an empty cell a
 // space, a wide character's spacer nothing, a cell's whole grapheme, each row right-trimmed), and
-// the moved tests compare what they read with the gateway's own snapshot.
+// the tests compare what they read with the gateway's own snapshot.
 
 import type { SalsaDesktopElement, SalsaPlayerElement, SalsaTerminalElement } from '@salsa/elements';
 
-/** The connection, as the old page's status bar showed it. */
+/** The connection: its status line, the protocol version it agreed and what carries it. */
 export interface NetView {
   status: string;
   version: number | null;
@@ -318,7 +318,7 @@ function markerLine(buffer: { length: number; line(i: number): string }, k: numb
 const rgb = (r: number, g: number, b: number) => (r << 16) | (g << 8) | b;
 const copies = (list: readonly object[] | undefined) => (list ?? []).map((x) => ({ ...x }));
 
-/** `el`'s hook: the old page's members, read at each call. */
+/** `el`'s hook: its members, read at each call. */
 function makeHook(el: Element_): Hook {
   const s = () => insides(el);
   const isTerminal = el.localName === 'salsa-terminal';
@@ -552,7 +552,7 @@ function playerOf(which: Element | string | undefined): SalsaPlayerElement | und
   return undefined;
 }
 
-/** A player's hook: the old page's player members, and its desktop members of a desktop's
+/** A player's hook: the player's members, and the desktop members of a desktop's
  * recording, read at each call. */
 function makePlayerHook(el: SalsaPlayerElement): Hook {
   const insides = (): PlayerInsides | null => (el.player as unknown as PlayerInsides | null) ?? null;
@@ -567,7 +567,7 @@ function makePlayerHook(el: SalsaPlayerElement): Hook {
     playerPosition: () => el.position,
     // A terminal's or an agent's recording: what is selected in its terminal ('' for nothing).
     selection: () => insides()?.terminal?.getSelection() ?? '',
-    // The old page's view: its state never `idle` (`loading` until the player has one).
+    // The view's state is never `idle` (`loading` until the player has one).
     desktopPlayer: () => {
       const view = insides()?.records?.view() ?? null;
       return view === null ? null : { ...view, state: el.state === 'idle' ? 'loading' : el.state };

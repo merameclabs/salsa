@@ -159,12 +159,6 @@ export function encodeVideo(m: VideoMessage): Uint8Array {
 export const VIDEO_CODECS = ['av1', 'vp9', 'h264'] as const;
 export type VideoCodec = (typeof VIDEO_CODECS)[number];
 
-/** The codec of a valid `VideoConfig.codec` string. */
-export function videoCodecOf(codec: string): VideoCodec | null {
-  if (!validCodec(codec)) return null;
-  return codec.startsWith('av01') ? 'av1' : codec.startsWith('vp09') ? 'vp9' : 'h264';
-}
-
 /** A `video` field's names: each a codec's, in `VIDEO_CODECS`' order, none twice. */
 export function validVideoCodecs(names: readonly string[]): names is VideoCodec[] {
   let last = -1;

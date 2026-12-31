@@ -6,15 +6,14 @@
 //   desktop's next `Text`, and rejects after `COPY_WAIT_MS`: a copy that copied nothing leaves the
 //   local clipboard as it was. A new copy chord replaces one that waits.
 // - **A `Text` with no promise waiting** (a copy from the desktop's own menu, or a selection) is
-//   written directly. Where the browser refuses the write, a toast offers the text: its button
-//   writes the newest one, in a click.
+//   written directly. Where the browser refuses the write, the local clipboard keeps what it had:
+//   the session's `clipboard` event says so (`written: false`), with the text, for a host to offer.
 // - **A rich copy** (the rich clipboard: HTML or an image beside the text) is written with every
 //   format it brought, in one `ClipboardItem`. A copy chord's promise names `text/plain` alone (its
 //   types are fixed before the copy comes), so a rich copy ends the promise's wait (the promise
 //   rejects, and the local clipboard keeps what it had for an instant) and is written directly,
-//   within the chord's user activation; where the browser refuses, the toast offers it, and its
-//   button writes every format.
-// - The text is kept only while a promise or the toast needs it, and nothing here logs it.
+//   within the chord's user activation.
+// - The text is kept only while a promise needs it, and nothing here logs it.
 
 import type { Timers } from './pointer.ts';
 import { isPng } from './swp/clipboard.ts';
@@ -86,8 +85,6 @@ export interface ClipboardStats {
   promised: number;
   /** Writes the browser refused. */
   failed: number;
-  /** Whether the toast shows. */
-  toast: boolean;
   /** Of `sent` and `received`, those with a format beyond text (the rich clipboard). */
   richSent: number;
   richReceived: number;
@@ -105,16 +102,12 @@ interface Waiting {
 export class DesktopClipboard {
   readonly #api: ClipboardApi;
   readonly #timers: Timers;
-  readonly #showToast: (show: boolean) => void;
   #waiting: Waiting | null = null;
-  /** What the toast offers: a text, or a rich copy's every format. */
-  #offered: string | ClipboardFormats | null = null;
-  #stats: ClipboardStats = { sent: 0, received: 0, written: 0, promised: 0, failed: 0, toast: false, richSent: 0, richReceived: 0 };
+  #stats: ClipboardStats = { sent: 0, received: 0, written: 0, promised: 0, failed: 0, richSent: 0, richReceived: 0 };
 
-  constructor(api: ClipboardApi, timers: Timers, showToast: (show: boolean) => void) {
+  constructor(api: ClipboardApi, timers: Timers) {
     this.#api = api;
     this.#timers = timers;
-    this.#showToast = showToast;
   }
 
   /** A text went to the target; `rich`, with a format beyond it. */
@@ -140,13 +133,11 @@ export class DesktopClipboard {
       () => {
         this.#stats.written += 1;
         this.#stats.promised += 1;
-        this.#offer(null);
       },
       () => {
         if (waiting.text !== null) {
-          // The browser refused a text that did come: the toast offers it.
+          // The browser refused a text that did come.
           this.#stats.failed += 1;
-          this.#offer(waiting.text);
         } else if (this.#waiting === waiting) {
           // Refused before any text came: the next one goes the direct way.
           this.#abandon('the browser refused the write');
@@ -156,7 +147,7 @@ export class DesktopClipboard {
   }
 
   /** A rich copy from the target (a `Rich`): written with every format, directly, as a chord's
-   * promise can't carry them; the toast where the browser refuses. */
+   * promise can't carry them. */
   receivedRich(clip: ClipboardFormats): void {
     this.#stats.received += 1;
     this.#stats.richReceived += 1;
@@ -178,24 +169,6 @@ export class DesktopClipboard {
     this.#api.writeText(text).then(
       () => {
         this.#stats.written += 1;
-        this.#offer(null);
-      },
-      () => {
-        this.#stats.failed += 1;
-        this.#offer(text);
-      },
-    );
-  }
-
-  /** The toast's copy button, in its click: writes the newest copy, then the toast hides. */
-  toastCopy(): void {
-    const offered = this.#offered;
-    if (offered === null) return;
-    const writing = typeof offered === 'string' ? this.#api.writeText(offered) : this.#api.write(offered);
-    writing.then(
-      () => {
-        this.#stats.written += 1;
-        if (this.#offered === offered) this.#offer(null);
       },
       () => {
         this.#stats.failed += 1;
@@ -203,43 +176,25 @@ export class DesktopClipboard {
     );
   }
 
-  /** Writes a rich copy directly; the toast offers it where the browser refuses. */
+  /** Writes a rich copy directly. */
   #write(clip: ClipboardFormats): void {
     this.#api.write(clip).then(
       () => {
         this.#stats.written += 1;
-        this.#offer(null);
       },
       () => {
         this.#stats.failed += 1;
-        this.#offer(clip);
       },
     );
   }
 
-  /** The toast's dismiss button: the text is dropped. */
-  toastDismiss(): void {
-    this.#offer(null);
-  }
-
-  /** The session ended: nothing waits, the toast hides, and the text is dropped. */
+  /** The session ended: nothing waits. */
   end(): void {
     this.#abandon('the session ended');
-    this.#offer(null);
   }
 
   stats(): ClipboardStats {
     return { ...this.#stats };
-  }
-
-  /** Shows the toast with `offered`, the newest; or hides it and drops what it offered. */
-  #offer(offered: string | ClipboardFormats | null): void {
-    this.#offered = offered;
-    const show = offered !== null;
-    if (show !== this.#stats.toast) {
-      this.#stats.toast = show;
-      this.#showToast(show);
-    }
   }
 
   /** Rejects a waiting promise: its write fails, and the local clipboard keeps what it had. */

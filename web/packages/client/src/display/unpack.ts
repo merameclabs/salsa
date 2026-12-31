@@ -9,7 +9,7 @@
 // of all.
 //
 // The edge is trusted, but what it packed came from a target: the stream's window is held to
-// 1 MiB (the edge's is 256 KiB), a `Packed` must give exactly one whole message of at most
+// 2 MiB (the edge's is 256 KiB), a `Packed` must give exactly one whole message of at most
 // `MAX_MESSAGE` there and then, and anything else breaks the stream.
 
 import { DisplayMsgType, decodeDisplay } from '../swp/index.ts';

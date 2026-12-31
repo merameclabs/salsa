@@ -61,7 +61,6 @@ J_RE = re.compile(r"^j-[0-9a-f]{24}$")
 TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 MAX_BODY_RECORD = 65536
 CAST_BODY_MAX = 4096
-AGENT_KINDS = {"call", "request", "reply_data", "reply", "job_output"}
 CALL_KEYS = ["call", "api", "method", "path", "tool", "rpc_id", "run_id", "traceparent", "bytes"]
 REPLY_KEYS = ["call", "status", "content_type", "bytes", "complete"]
 
@@ -195,7 +194,7 @@ class Calls:
         self.ids += 1
         rpc_id = self.ids if self.ids % 2 else f"r-{self.ids}"
         meta = {"io.modelcontextprotocol/protocolVersion": V, "salsa/structuredContent": True, "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": {"name": "phase18", "version": "18"}}
+                "io.modelcontextprotocol/clientInfo": {"name": "gate18", "version": "18"}}
         if progress is not None:
             meta["progressToken"] = progress
         params = {"name": name, "arguments": args, "_meta": meta}
@@ -252,7 +251,7 @@ def sse_messages(raw):
 def scenario_rest(out, scratch, secret_ref):
     srv = Server()
     c = Calls(srv)
-    r = c.rest("POST", "/sessions", {"target": "dev-ssh", "open_key": "phase18-rest"}, tool="session_open")
+    r = c.rest("POST", "/sessions", {"target": "dev-ssh", "open_key": "gate18-rest"}, tool="session_open")
     want(r.status == 201, f"POST /sessions: HTTP {r.status}: {short(r.raw)}")
     h = r.json()["handle"]
     p = f"/sessions/{h}"
@@ -324,7 +323,7 @@ def scenario_mcp(out, scratch):
         want(not res.get("isError"), f"{what}: an error: {short(res)}")
         return res["structuredContent"]
 
-    s = sc(c.tool("session_open", {"target": "dev-ssh", "open_key": "phase18-mcp"}), "session_open")
+    s = sc(c.tool("session_open", {"target": "dev-ssh", "open_key": "gate18-mcp"}), "session_open")
     h = s["handle"]
     # A job that outlasts one progress period (3 s), so its SSE reply holds a progress notification.
     r = c.tool("shell_run", {"handle": h, "cmd": "sleep 4; printf 'MR-%s\\n' ONE", "login": False, "run_id": "lane-a"},

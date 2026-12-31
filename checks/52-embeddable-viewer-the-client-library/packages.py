@@ -114,8 +114,9 @@ def layout() -> None:
             problem(f"{rel}/package.json has no exports['.']")
         elif f"./dist/{dist}" not in json.dumps(exports["."]):
             problem(f"{rel}/package.json's exports['.'] doesn't name ./dist/{dist}")
-        if name == "@salsa/client" and isinstance(exports, dict) and "./internal" not in exports:
-            problem(f"{rel}/package.json has no exports['./internal']")
+        # The package's sources by path, which web/src (the live view) imports single modules from.
+        if name == "@salsa/client" and isinstance(exports, dict) and "./internal/*" not in exports:
+            problem(f"{rel}/package.json has no exports['./internal/*']")
         # '.' and './lists' (the list elements without the sessions' code), and nothing else.
         if name == "@salsa/elements" and isinstance(exports, dict) and set(exports) != {".", "./lists"}:
             problem(f"{rel}/package.json exports other than '.' and './lists'")
@@ -148,8 +149,7 @@ def imports() -> None:
     allowed = {
         CLIENT / "src": lambda s: s in ("ghostty-web", "fzstd") or s.startswith("ghostty-web/"),
         ELEMENTS / "src": lambda s: s == "@salsa/client",
-        WEB / "src": lambda s: s == "@salsa/client" or s == "@salsa/client/internal"
-        or s.startswith("@salsa/client/internal/"),
+        WEB / "src": lambda s: s == "@salsa/client" or s.startswith("@salsa/client/internal/"),
     }
     for root, bare_ok in allowed.items():
         if not root.is_dir():

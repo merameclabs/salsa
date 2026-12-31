@@ -3,7 +3,8 @@
 //! layout, or sends it as a Unicode event; and the hold that keeps keys behind a clipboard
 //! advertisement.
 //!
-//! - **The layout** is the one fixed at connect: US (0x0409).
+//! - **The layout** is the one fixed at connect: the session's (`OpenRdp.keyboard`), or US
+//!   (0x0409) without one.
 //! - **A named key** (Return, an arrow, a modifier) is its scancode.
 //! - **A character the layout has** is its key's scancode when Control or Alt is down at the
 //!   server (a shortcut names a key), or when the layout's Shift state for it is the server's;

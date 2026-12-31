@@ -523,7 +523,7 @@ a.ds-button:hover {
   padding-inline-start: 2.125rem;
 }
 
-/* A multi-line field (the policy) is as wide as the view, its text monospaced. */
+/* A multi-line field is as wide as the view, its text monospaced. */
 .ds-field-wide {
   max-width: none;
 }
@@ -2051,9 +2051,6 @@ h2 + .run-list,
 .run-target .ds-icon {
   margin-inline-end: var(--salsa-space-1);
   vertical-align: -0.15em;
-}
-
-.run-target .ds-icon {
   color: var(--salsa-color-text-muted);
 }
 
@@ -2813,7 +2810,7 @@ salsa-desktop.session-screen:not(:fullscreen) {
   --salsa-background: var(--salsa-color-sunken);
 }
 
-/* -- The agent panel (Agents in the app) ------------------------------------------------------------ */
+/* -- The agent panel -------------------------------------------------------------------------------- */
 
 .session-main {
   display: flex;
@@ -2893,10 +2890,6 @@ salsa-desktop.session-screen:not(:fullscreen) {
   margin: 0;
 }
 
-.recording-words > p:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
-}
-
 @media (max-width: 30rem) {
   .recording-words {
     grid-template-columns: minmax(0, 1fr);
@@ -2972,7 +2965,7 @@ salsa-desktop.session-screen:not(:fullscreen) {
   display: none;
 }
 
-/* The Runs view's form for a new run (runs/views.tsx), spaced as the panel's task form. */
+/* The speech settings' form (agents/speech.tsx), spaced as the panel's task form. */
 .agent-form {
   display: grid;
   gap: var(--salsa-space-2);
@@ -5795,7 +5788,7 @@ salsa-recordings::part(caption) {
   white-space: pre;
 }
 
-/* Agents' access (Agents' access): the sub-navigation as People's; a new principal's files, and the
+/* The agents' pages: the sub-navigation as People's; a new principal's files, and the
    commands to run, in their own box; the policy's schema and problems as preformatted text. */
 .agents-files,
 .agents-steps {
@@ -5896,13 +5889,11 @@ p.agents-command,
   max-inline-size: 10rem;
 }
 
-/* Service principals' word that the server has no LLM provider yet:
+/* The Agents page's word that the server has no model provider yet:
  * the sentence, and Set up a provider beside it, under it where the page is narrow. */
 .agents-no-provider {
   justify-content: space-between;
 }
-
-/* A time breaks only between its day and its hour. */
 
 /* A key's thumbprint, and a model's name of a word's length, are one line. */
 .agents-when > span,

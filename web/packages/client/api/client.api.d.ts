@@ -153,30 +153,24 @@ export interface ClipboardStats {
     promised: number;
     /** Writes the browser refused. */
     failed: number;
-    /** Whether the toast shows. */
-    toast: boolean;
     /** Of `sent` and `received`, those with a format beyond text (the rich clipboard). */
     richSent: number;
     richReceived: number;
 }
 export declare class DesktopClipboard {
     #private;
-    constructor(api: ClipboardApi, timers: Timers, showToast: (show: boolean) => void);
+    constructor(api: ClipboardApi, timers: Timers);
     /** A text went to the target; `rich`, with a format beyond it. */
     sent(rich?: boolean): void;
     /** A copy chord, in its key event's handler: the local clipboard takes the desktop's next
      * text, if one comes within `COPY_WAIT_MS`. */
     copyChord(): void;
     /** A rich copy from the target (a `Rich`): written with every format, directly, as a chord's
-     * promise can't carry them; the toast where the browser refuses. */
+     * promise can't carry them. */
     receivedRich(clip: ClipboardFormats): void;
     /** A `Text` from the target. */
     received(text: string): void;
-    /** The toast's copy button, in its click: writes the newest copy, then the toast hides. */
-    toastCopy(): void;
-    /** The toast's dismiss button: the text is dropped. */
-    toastDismiss(): void;
-    /** The session ended: nothing waits, the toast hides, and the text is dropped. */
+    /** The session ended: nothing waits. */
     end(): void;
     stats(): ClipboardStats;
 }
@@ -331,9 +325,9 @@ export interface NetState {
     /** Why the connection ended, for people. */
     detail?: string;
 }
-/** A session's lifecycle, as the `session-status` test id shows it. `prompt`: the target asks
- * keyboard-interactive questions, from an `AuthPrompt` until it is answered (then
- * `connecting` again), or until the session opens or fails. */
+/** A session's lifecycle. `prompt`: the target asks keyboard-interactive questions, from an
+ * `AuthPrompt` until it is answered (then `connecting` again), or until the session opens or
+ * fails. */
 export type SessionStatus = 'connecting' | 'prompt' | 'open' | 'closed' | 'error';
 /** Whether a session is opening or open: another can't be opened or joined meanwhile. */
 export declare function sessionBusy(status: SessionStatus | undefined): boolean;
@@ -1330,7 +1324,7 @@ export declare const Channel: {
 export declare const FIRST_DYNAMIC_CHANNEL = 16;
 /** `display/0`: the display channel of output 0, a desktop session's main channel. */
 export declare const DISPLAY_CHANNEL = 16;
-/** `video/0`: the gateway's H.264 stream of a desktop session. Server → client only. */
+/** `video/0`: the gateway's video stream of a desktop session. Server → client only. */
 export declare const VIDEO_CHANNEL = 17;
 /** A decoded message, tagged with the channel registry that decoded it. */
 export type ChannelMessage = {
@@ -1394,8 +1388,6 @@ export interface ClipboardRich {
     png?: Uint8Array;
 }
 export type ClipboardMessage = ClipboardText | ClipboardRich;
-/** What a log line may say of a clipboard message: its sizes, never its content. */
-export declare function describeClipboard(m: ClipboardMessage): string;
 export declare function encodeClipboard(m: ClipboardMessage): Uint8Array;
 /** Whether `data` starts with the PNG signature and holds more than it. */
 export declare function isPng(data: Uint8Array): boolean;
@@ -1453,7 +1445,7 @@ export declare const ROLES: readonly ['controller', 'viewer'];
 export type Role = (typeof ROLES)[number];
 export declare const CLIENT_MODES: readonly ['desktop', 'basic', 'lite'];
 export type ClientMode = (typeof CLIENT_MODES)[number];
-/** The client's first message. Tags 6–15 are reserved for later capability reports. */
+/** The client's first message. Tags 10–15 are reserved for later capability reports. */
 export interface Hello {
     type: 'Hello';
     versions: number[];
@@ -1824,8 +1816,6 @@ export declare function encodeVideo(m: VideoMessage): Uint8Array;
  * `Join` and `Resume`), in the server's order of choice. */
 export declare const VIDEO_CODECS: readonly ['av1', 'vp9', 'h264'];
 export type VideoCodec = (typeof VIDEO_CODECS)[number];
-/** The codec of a valid `VideoConfig.codec` string. */
-export declare function videoCodecOf(codec: string): VideoCodec | null;
 /** A `video` field's names: each a codec's, in `VIDEO_CODECS`' order, none twice. */
 export declare function validVideoCodecs(names: readonly string[]): names is VideoCodec[];
 /** A `VideoConfig.codec`, as WebCodecs takes it: AV1's `av01.P.LLT.DD` (profile 0–2, the level's
@@ -2431,9 +2421,10 @@ export interface SessionEventMap<Size> {
      */
     escape: CustomEvent<null>;
 }
-/** The internal entry's options, under `INTERNAL` in a session's options: Salsa's page's. */
+/** A session's internal options, under `INTERNAL` in its options: the recording player's, for
+ * the desktop session it draws a desktop's recording with. */
 export interface SessionInternals {
-    /** Explicit asset URLs: the page's hashed ones. */
+    /** The asset URLs, as the player has them. */
     readonly assets?: AssetUrls;
     /** A session that never connects: no net worker. A recording player's own desktop
      * display uses one. */
@@ -2673,8 +2664,6 @@ export interface PrepareOptions {
 export declare function prepareSessions(options?: PrepareOptions): void;
 
 // src/trusted-types.d.ts
-/** Salsa's page's assets base, under its origin. */
-export declare const PAGE_ASSETS = "/assets/";
 /** The path an assets base names, ending in `/`; throws if it isn't on `origin`. */
 export declare function assetsPath(base: string | URL, origin: string): string;
 /** The URL `url` resolves to against `origin`, if it is on that origin under the assets base
@@ -2699,7 +2688,7 @@ export declare function scriptUrl(url: string, base?: string | URL): string | UR
 
 // src/terminal-session.d.ts
 import { type TerminalGap } from './gaps.ts';
-import { SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions, type TerminalSize } from './session.ts';
+import { SalsaSession, type SessionEventMap, type SessionOptions, type TerminalSize } from './session.ts';
 import type { TerminalTheme } from './terminal-theme.ts';
 /** A terminal session's options: a session's, and its colours. */
 export interface TerminalSessionOptions extends SessionOptions {
@@ -2735,9 +2724,6 @@ export interface GapDetail {
 export interface TerminalEventMap extends SessionEventMap<TerminalSize> {
     gap: CustomEvent<GapDetail>;
 }
-/** A terminal session's internal options: the session's (the page that drove its own terminal,
- * with its hooks and its screen-reader toggle, is gone, and its options with it). */
-export type TerminalInternals = SessionInternals;
 /** The terminal's buffer: its scrollback's lines, oldest first, then its screen's rows. */
 export interface TerminalBuffer {
     readonly length: number;
@@ -2787,8 +2773,7 @@ export declare class TerminalSession extends SalsaSession<TerminalSize> {
     setTheme(theme?: TerminalTheme): void;
     /**
      * Screen-reader mode: a visually hidden mirror of the rows and a live region
-     * that announces new output, inside the container. Default false. Live. Salsa's page's toggle
-     * drives its own.
+     * that announces new output, inside the container. Default false. Live.
      */
     get screenReader(): boolean;
     set screenReader(on: boolean);
@@ -2848,7 +2833,7 @@ export interface TerminalTheme {
 import { type ClipboardFormats } from './clipboard.ts';
 import type { FromDisplay } from './display/protocol.ts';
 import { type LayoutSetting } from './keyboard.ts';
-import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
+import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionOptions } from './session.ts';
 import { type KeyboardLayoutId } from './swp/index.ts';
 /** `zoom`'s values. */
 export type DesktopZoom = 'fit' | '100%';
@@ -2858,7 +2843,7 @@ export interface DesktopFullscreenOptions {
     pointerLock?: boolean;
 }
 /** The egress a desktop asks for: `auto` (the default) lets the library
- * choose (V, rects where the browser can't decode H.264, passthrough for an rdp open in desktop
+ * choose (V, rects where the browser decodes none of the gateway's video codecs, passthrough for an rdp open in desktop
  * mode); `v`, `rects` (lossless) and `passthrough` are asked for as given, and `stills` asks a join
  * for stills (an open sends V). */
 export type DesktopEgress = 'auto' | 'v' | 'rects' | 'passthrough' | 'stills';
@@ -2899,10 +2884,7 @@ export interface KeyboardSettings {
     layout: LayoutSetting;
     cmdCtrl: boolean;
 }
-/** A desktop session's internal options: the session's (the page that drove its own desktop,
- * with its hooks, its keyboard settings and its query's egress, is gone, and its options with it). */
-export type DesktopInternals = SessionInternals;
-/** What the desktop player (Salsa's page) takes of the display worker. */
+/** What the desktop player (player/recording-player.ts) takes of the display worker. */
 export interface DesktopPlayerLink {
     /** Whether it took `m`. */
     take(m: FromDisplay): boolean;
@@ -2912,7 +2894,7 @@ export interface DesktopPlayerLink {
         frames: number;
     };
 }
-/** What desktop mode needs, as the display worker and the H.264 probe report it. */
+/** What desktop mode needs, as the display worker and the codec probe report it. */
 export interface DesktopModeState {
     wasm: boolean;
     webgl2: boolean;
@@ -3314,8 +3296,7 @@ export type FromDisplay = {
     type: 'video';
     stream: VideoStream;
 }
-/** A still went onto the canvas (`drawn`), or arrived while the page was hidden and
- * waits for it (`drawn` false); `width` × `height` is the image. Stills aren't presents. */
+/** A still went onto the canvas; `width` × `height` is the image. Stills aren't presents. */
  | {
     type: 'still';
     source: number;
@@ -3424,9 +3405,6 @@ export declare class CheckpointCache {
 
 // src/keyboard.d.ts
 import type { KeyboardLayoutId } from './swp/control.ts';
-/** `localStorage`'s keys. */
-export declare const LAYOUT_KEY = "salsa.keyboard.layout";
-export declare const CMD_CTRL_KEY = "salsa.keyboard.cmd-ctrl";
 /** The setting: detection, translated mode, or a layout the user chose. */
 export type LayoutSetting = 'auto' | 'translated' | KeyboardLayoutId;
 /** What an `Open` of an rdp target does with the keyboard. */
@@ -3435,22 +3413,10 @@ export interface KeyboardChoice {
     /** `Open.keyboard`: the layout the host connects with, or `null` for none (US). */
     layout: KeyboardLayoutId | null;
 }
-/** The keyboard's mode, from the query's `keyboard` (or `null`), the setting, and the detected layout. */
-export declare function keyboardMode(query: string | null, setting: LayoutSetting, detected: KeyboardLayoutId | null): KeyboardChoice;
+/** The keyboard's mode, from the setting and the detected layout. */
+export declare function keyboardMode(setting: LayoutSetting, detected: KeyboardLayoutId | null): KeyboardChoice;
 /** Whether `value` is a setting's value. */
 export declare function isLayoutSetting(value: string): value is LayoutSetting;
-/** The storage the settings live in: `localStorage`, or a stand-in. */
-export interface SettingsStorage {
-    getItem(key: string): string | null;
-    setItem(key: string, value: string): void;
-}
-/** The stored settings, or their defaults: `auto`, and the remap on for an Apple platform. */
-export declare function loadSettings(storage: SettingsStorage, apple: boolean): {
-    layout: LayoutSetting;
-    cmdCtrl: boolean;
-};
-/** Stores a setting; a storage that throws keeps it for this page only. */
-export declare function saveSetting(storage: SettingsStorage, key: string, value: string): void;
 /** What a key or pointer event carries that `LockSync` reads. */
 export interface ModifierStateLike {
     /** A key event's `code`; a pointer event has none. */
@@ -3545,13 +3511,14 @@ export declare class RecordingPlayer extends EventTarget {
     constructor(container: HTMLElement, options: PlayerOptions);
     /** Reads the cast, or the records' summary: `ready` at 0, or `error`. */
     load(): Promise<void>;
-    /** Plays from the position. In a user gesture, a desktop's sound starts at 1×. */
+    /** Plays from the position. In a user gesture, a desktop's sound starts. */
     play(): void;
     pause(): void;
     /** Shows the recording at `ms`; playing goes on playing from there. */
     seek(ms: number): void;
     get speed(): PlayerSpeed;
-    /** 1, 2, 4, 8 or 16; any other is a `RangeError`. A desktop's sound plays at 1× only. */
+    /** 1, 2, 4, 8 or 16; any other is a `RangeError`. A desktop's sound plays up to 8×
+     * (`SOUND_SPEED_MAX`), and is silent above. */
     set speed(speed: PlayerSpeed);
     /**
      * A desktop's recording's zoom: `fit` (the default) shows it scaled down to fit the container

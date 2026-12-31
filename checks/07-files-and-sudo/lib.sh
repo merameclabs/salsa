@@ -38,7 +38,7 @@ FS=""
 
 fs_env() {
   jobs_env
-  FS=$(mktemp -d "${GATE_TMP:-/tmp}/phase07-fs.XXXXXX")
+  FS=$(mktemp -d "${GATE_TMP:-/tmp}/gate07-fs.XXXXXX")
 }
 
 sudo_env() { # [MODE]
@@ -46,7 +46,7 @@ sudo_env() { # [MODE]
   TARGET_HOME=$SSHD_DIR/home
   SPOOL=$TARGET_HOME/.salsa/jobs
   FAKE_DIR=$TARGET_HOME/.fake-sudo
-  FS=$(mktemp -d "${GATE_TMP:-/tmp}/phase07-fs.XXXXXX")
+  FS=$(mktemp -d "${GATE_TMP:-/tmp}/gate07-fs.XXXXXX")
   mkdir -p "$FAKE_DIR"
   SECRET_FILE=$W/secret
   local secret

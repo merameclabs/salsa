@@ -100,7 +100,7 @@ export type Role = (typeof ROLES)[number];
 export const CLIENT_MODES = ['desktop', 'basic', 'lite'] as const;
 export type ClientMode = (typeof CLIENT_MODES)[number];
 
-/** The client's first message. Tags 6–15 are reserved for later capability reports. */
+/** The client's first message. Tags 10–15 are reserved for later capability reports. */
 export interface Hello {
   type: 'Hello';
   versions: number[];

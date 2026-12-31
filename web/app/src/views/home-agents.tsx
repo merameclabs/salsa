@@ -2,16 +2,16 @@
 // task box (the one form that starts a run, runs/new-run.tsx, as the runs view has it) and what runs
 // now, from the app's one poller (confirms/waiting.ts):
 //
-// - **Needs you**, first while something does: the first few runs that need them, each the row Runs
+// - **Waiting for you**, first while something does: the first few runs that need them, each the row Runs
 //   has (runs/row.tsx), answered in place and kept where it is while the person is on the rows; then
 //   what an agent that is no run of theirs has held, as the Inbox's card. What an answer given here
 //   did (Confirmed …) is said until something new needs them. What comes while they write a task
 //   waits for them to stop, so that the box doesn't move under their words (the navigation counts it
 //   at once).
 // - **The task box**.
-// - **Running now:** each run at work, a link to its steps, with how long it has taken no step once
+// - **Working:** each run at work, a link to its steps, with how long it has taken no step once
 //   that is a while, and each session open in this browser's workspace, a link to its tab.
-// - **Ended unfinished**: the newest few runs that failed, used their budget or were killed in the
+// - **Unfinished**: the newest few runs that failed, used their budget or were killed in the
 //   last day, or say they are done though their last change failed, each its row in Runs, which says why it ended; then how many more did, which Runs
 //   lists.
 // - **Done**: the runs of the last day that say they are, each a link to what came of it, with the

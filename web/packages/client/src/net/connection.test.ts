@@ -1512,6 +1512,9 @@ test("a ticket asked ahead that fails is the open's failure", async () => {
     await until(() => sessions.some((s) => s.status === 'error'), 'the open fails');
     assert.equal(sessions.find((s) => s.status === 'error')?.error, 'unknown_target');
     assert.equal(asks, 1, 'not asked twice');
+    // The failed request holds nothing back: the next one ahead is asked.
+    connection.launchAhead('gone');
+    await until(() => asks === 2, 'a ticket asked ahead again');
   } finally {
     connection.dispose();
   }

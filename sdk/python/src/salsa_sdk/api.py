@@ -14,7 +14,7 @@ success for a session after it resumed.
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 from urllib.parse import quote
 
 if sys.version_info >= (3, 11):
@@ -636,20 +636,16 @@ class EmbedEvents(TypedDict, total=False):
     sessions: Required[list[EmbedEvent] | None]
 
 
-class EmbedEvent(TypedDict, total=False):
-    """
-    One event, by its `type`: a session started or ended, a confirmation pending, a run that
-    needs a person, or a run's new state.
-    """
+# One event, by its `type`: a session started or ended, a confirmation pending, a run that needs a
+# person, or a run's new state.
+EmbedEvent: TypeAlias = "dict[str, Any]"
 
 
-class EmbedTicketRequest(TypedDict, total=False):
-    """
-    Exactly one of the three shapes, each with a `role` or not, a resume or a view with a
-    `control` or not, and no other field: a ticket to open a target, to resume a slot of the
-    principal's embed session after the page's connection dropped, or to watch a desktop session
-    the principal's agent drives, with `control` to take it over.
-    """
+# Exactly one of the three shapes, each with a `role` or not, a resume or a view with a `control` or
+# not, and no other field: a ticket to open a target, to resume a slot of the principal's embed
+# session after the page's connection dropped, or to watch a desktop session the principal's agent
+# drives, with `control` to take it over.
+EmbedTicketRequest: TypeAlias = "dict[str, Any]"
 
 
 class EmbedFilesRequest(TypedDict, total=False):
@@ -800,11 +796,9 @@ class RecentTargetList(TypedDict, total=False):
     items: Required[list[RecentTarget]]
 
 
-class LaunchRequest(TypedDict, total=False):
-    """
-    Exactly one of the three shapes, each with or without `jwk`, and no other member. Each name
-    is 1–128 bytes; a join's `unlisted` is a boolean.
-    """
+# Exactly one of the three shapes, each with or without `jwk`, and no other member. Each name is
+# 1–128 bytes; a join's `unlisted` is a boolean.
+LaunchRequest: TypeAlias = "dict[str, Any]"
 
 
 class Launch(TypedDict, total=False):
@@ -1089,17 +1083,15 @@ RdpSettings = TypedDict(
 RdpSettings.__doc__ = "An RDP desktop's settings."
 
 
-class TargetSettings(TypedDict, total=False):
-    """
-    A target's settings, one document both ways: `admin_target_put` takes it and
-    `admin_target_get` answers it, every member always present (a `default` is for forms: the
-    wire has none). Its alternatives are nested discriminated objects: `kind`, then `type` in
-    `address`, `host_trust`, `login.auth` and `login.credentials`. The server checks every rule
-    `salsa target add` has, and names each refusal's member by JSON Pointer; besides the schema
-    it checks the rules it can't say (the URL's and the KDC's forms, the headers' names, a host
-    CA's key, a VNC server's CA's certificates, the KDC proxy's pin, the service principal's
-    name, and the vault user's realm). Lengths are bytes on the server.
-    """
+# A target's settings, one document both ways: `admin_target_put` takes it and `admin_target_get`
+# answers it, every member always present (a `default` is for forms: the wire has none). Its
+# alternatives are nested discriminated objects: `kind`, then `type` in `address`, `host_trust`,
+# `login.auth` and `login.credentials`. The server checks every rule `salsa target add` has, and
+# names each refusal's member by JSON Pointer; besides the schema it checks the rules it can't say
+# (the URL's and the KDC's forms, the headers' names, a host CA's key, a VNC server's CA's
+# certificates, the KDC proxy's pin, the service principal's name, and the vault user's realm).
+# Lengths are bytes on the server.
+TargetSettings: TypeAlias = "Any"
 
 
 class AdminTarget(TypedDict, total=False):
@@ -1734,11 +1726,9 @@ class ConnectorTokenRequest(TypedDict, total=False):
     ttl_s: Required[int]
 
 
-class AuthorizationRequest(TypedDict, total=False):
-    """
-    An authorization request's state, by `state`: the consent page's, a redirect, or the app's
-    refusal.
-    """
+# An authorization request's state, by `state`: the consent page's, a redirect, or the app's
+# refusal.
+AuthorizationRequest: TypeAlias = "dict[str, Any]"
 
 
 class AuthorizationDecision(TypedDict, total=False):

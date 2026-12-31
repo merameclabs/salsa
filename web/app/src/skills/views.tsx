@@ -10,7 +10,7 @@
 // listed, and Undo puts the words back; nothing is saved until they save. A skill changed before
 // has its earlier versions there (`skill_versions`): one chosen fills in the fields, what changes is
 // listed the same way, and saving it is a new version. A skill the person may not change (shared with
-// a role of theirs) has neither. A run starts from one in Runs' Start a run. A skill taught by
+// a role of theirs) has neither. A run starts from one in Runs' New task. A skill taught by
 // demonstration (a desktop's Teach a skill) comes here as the
 // model's draft (handoff.ts), and opens New skill with it, to read, edit and save.
 //
@@ -341,7 +341,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
     setWords('');
     setQuestions(draft?.questions ?? []);
     setAnswers([]);
-    setSaid(after !== null && after.version < current!.version ? t('skills.improve.newer', { had: after.version, version: current!.version }) : '');
+    setSaid(after !== null && current !== null && after.version < current.version ? t('skills.improve.newer', { had: after.version, version: current.version }) : '');
     setBefore(null);
     setEarlier([]);
     setChosen('');
@@ -608,7 +608,8 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
             </div>
           </div>
         )}
-        {earlier.length > 0 && (
+        {/* As the dialog closes, the versions read for the skill it had are still held: none without it. */}
+        {current !== null && earlier.length > 0 && (
           <Select
             id="app-skills-edit-earlier"
             label={t('skills.earlier')}
@@ -616,7 +617,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
             disabled={busy}
             onChange={bring}
             choices={[
-              { value: '', label: t('skills.earlier.now', { version: current!.version }) },
+              { value: '', label: t('skills.earlier.now', { version: current.version }) },
               ...earlier.map((v) => ({ value: String(v.version), label: t('skills.version', { version: v.version, when: when(v.written_at) }) })),
             ]}
           />
@@ -663,7 +664,7 @@ function EditDialog({ editing, admin, onClose, onSaved, onFailed }: {
         />
         <details class="providers-more" data-testid="app-skills-edit-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
           <summary data-testid="app-skills-edit-more-summary">{t('admin.section.more')}</summary>
-          <div class="providers-more-fields">
+          <div>
             <Field
               {...field('targets')}
               label={t('skills.targets.label')}
