@@ -2711,15 +2711,20 @@ fn vnc_requests_are_paced_by_the_floor() {
     // Three updates of a screen that never rests: a request each half second.
     let mut last = Instant::now();
     for n in 0..3 {
+        // The adapter has the update after this, so its request goes half a second after this
+        // or later: nothing until 300 ms after it, however late this thread gets there.
+        let before = Instant::now();
         s.server.write(&update(&[raw(0, 0, 64, 48)]));
         s.next_frame();
-        let sent = Instant::now();
-        s.server.quiet(300);
+        let left = (before + Duration::from_millis(300)).saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            s.server.quiet(left.as_millis().max(1) as u64);
+        }
         assert_eq!(s.server.request(), (true, 64, 48), "update {n}");
         assert!(
-            sent.elapsed() >= Duration::from_millis(400),
+            before.elapsed() >= ipc::PACED_EVERY,
             "{:?}",
-            sent.elapsed()
+            before.elapsed()
         );
         last = Instant::now();
     }
