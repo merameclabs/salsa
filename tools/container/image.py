@@ -292,7 +292,10 @@ def main() -> None:
     layers = [blob(base_tar), blob(app_tar)]
     labels = {
         "org.opencontainers.image.title": "Salsa",
-        "org.opencontainers.image.description": "Salsa: a browser-native remote-access gateway for RDP, SSH and VNC",
+        "org.opencontainers.image.description": (
+            "AI agents that use computers as people do, with a person in charge: "
+            "a browser-native gateway to RDP, VNC and SSH"
+        ),
         "org.opencontainers.image.version": version,
         "org.opencontainers.image.source": "https://github.com/merameclabs/salsa",
     }

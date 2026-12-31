@@ -1,5 +1,5 @@
 {
-  description = "Salsa: a browser-native remote-access gateway for RDP, SSH and VNC";
+  description = "Salsa: AI agents that use computers as people do, with a person in charge";
 
   inputs = {
     # flake.lock pins nixos-unstable to 3ec636362e18 (2026-10), the rev the checks were
