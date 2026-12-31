@@ -2,7 +2,7 @@
 //! edge sends a Web Push message to each browser the person turned notifications on in
 //! ([`crate::push`]), for each kind their preferences choose (`notify`).
 //!
-//! - **What notifies** ([`Kind`], [`kind_of`]): a confirmation held (`confirm`), the agent waiting
+//! - **What notifies** ([`Kind`], [`Told::hears`]): a confirmation held (`confirm`), the agent waiting
 //!   for their reply (`reply`), the agent asking for a person (`request`), a run that ended
 //!   without finishing (`failed`: failed, over its budget, or killed), and a run that ended
 //!   (`ended`: done, or stopped). Each is read from the run's own events, which a follower

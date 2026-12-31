@@ -1093,7 +1093,7 @@ async fn target_delete(
 }
 
 /// `POST /admin/targets/{name}/rename`: `{"name": NEW}`, the target given that
-/// name with what names it ([`salsa_control::inventory::Store::rename_target`]). 200, the target
+/// name with what names it ([`salsa_control::Store::rename_target`]). 200, the target
 /// by its new name. Its vault secrets are bound to the new name inside the
 /// store's transaction, once the checks pass, as a delete unbinds them. Sessions open on it end as
 /// a removed target's do (`target_removed`): here at once, on the other nodes at their access
