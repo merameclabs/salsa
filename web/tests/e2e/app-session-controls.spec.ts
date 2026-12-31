@@ -5,7 +5,7 @@
 // (auth-prompts.spec.ts), the details and Mute (desktop-audio.spec.ts), screen-reader mode
 // (screen-reader.spec.ts), and the recording's paused input (recordings.spec.ts).
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -21,13 +21,14 @@ import {
   desktopFor,
   env,
   grantClipboard,
+  keyEvents,
   localClipboard,
   playTone,
   rdpDesktopFor,
   setLocalClipboard,
+  startXev,
   stopTone,
   typeKeys,
-  xEnv,
   xGet,
   xtermCell,
 } from './desktop-helpers.ts';
@@ -74,27 +75,6 @@ async function clickXterm(page: Page, p: Locator): Promise<void> {
 async function choose(p: Locator, item: string): Promise<void> {
   await p.getByTestId('app-session-menu').click();
   await p.getByTestId(`app-session-menu-${item}`).click();
-}
-
-/** xev in the testenv's X display, its output kept. */
-function startXev(v: Vnc, args: string[]): { child: ChildProcess; out: () => string } {
-  const child = spawn('xev', args, { env: xEnv(v.display) });
-  let out = '';
-  child.stdout!.on('data', (d: Buffer) => {
-    out += d.toString();
-  });
-  return { child, out: () => out };
-}
-
-/** xev's key events, in order: `press Control_L`, `release Delete`, … */
-function keyEvents(out: string): string[] {
-  const events: string[] = [];
-  for (const block of out.split('\n\n')) {
-    const kind = /^(KeyPress|KeyRelease) event/m.exec(block);
-    const name = /keysym 0x[0-9a-f]+, ([A-Za-z0-9_]+)\)/.exec(block);
-    if (kind !== null && name !== null) events.push(`${kind[1] === 'KeyPress' ? 'press' : 'release'} ${name[1]}`);
-  }
-  return events;
 }
 
 /** Shows each of `words` alone at the start of a row of the testenv's xterm, from row 0. */
