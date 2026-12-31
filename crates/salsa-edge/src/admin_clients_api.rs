@@ -50,7 +50,13 @@ const NAME_RULE: &str = "must match ^[a-z0-9][a-z0-9-]{0,62}$: a registered clie
 fn client_id_or_404(raw: &str) -> Result<String, ApiError> {
     percent_decode(raw)
         .filter(|id| !id.is_empty() && id.len() <= cimd::MAX_CLIENT_ID)
-        .ok_or_else(|| not_found(raw.get(..app_api::MAX_NAME).unwrap_or("of that id")))
+        .ok_or_else(|| {
+            not_found(
+                Some(raw)
+                    .filter(|id| id.len() <= app_api::MAX_NAME)
+                    .unwrap_or("of that id"),
+            )
+        })
 }
 
 fn not_found(client_id: &str) -> ApiError {
@@ -411,7 +417,9 @@ pub(crate) async fn token_revoke(
                 Code::NotFound,
                 format!(
                     "no connector token {}",
-                    id.get(..app_api::MAX_NAME).unwrap_or("of that id")
+                    Some(id.as_str())
+                        .filter(|id| id.len() <= app_api::MAX_NAME)
+                        .unwrap_or("of that id")
                 ),
             ));
         }

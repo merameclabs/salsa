@@ -283,7 +283,9 @@ pub(crate) async fn revoke(
                 Code::NotFound,
                 format!(
                     "no enrolment key {}",
-                    id.get(..app_api::MAX_NAME).unwrap_or("of that id")
+                    Some(id.as_str())
+                        .filter(|id| id.len() <= app_api::MAX_NAME)
+                        .unwrap_or("of that id")
                 ),
             )
         })?;
