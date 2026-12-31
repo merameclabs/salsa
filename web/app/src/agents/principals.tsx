@@ -1,4 +1,4 @@
-// Agents (Agents' access), the service principals: every agent that signs in with a key of its own, in a table with
+// Agents, the service principals: every agent that signs in with a key of its own, in a table with
 // its roles, its key's thumbprint, when it was added and whether it is killed; and, while any is, the
 // agents killed now, of every kind. An admin adds one (its own page, from the page header's action), changes its
 // roles (a dialog, by its tag), asks what it still needs to work on a target (needs.tsx), kills it with an optional reason (a dialog: the answer comes once

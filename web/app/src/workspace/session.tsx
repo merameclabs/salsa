@@ -23,8 +23,8 @@
 //   a joined session of the person's own run, once the run ended, how it ended (its state, and
 //   what the agent said or why) with See its steps, its target's agent panel on the run, in
 //   Reopen's place: nothing is left to reopen;
-//   the details panel over its corner; and beside a target's the agent panel (Agents in the app:
-//   agent.tsx), as tall as the screen, which its action (Agent) shows and hides, and which a run on
+//   the details panel over its corner; and beside a target's the agent panel
+//   (agent.tsx), as tall as the screen, which its action (Agent) shows and hides, and which a run on
 //   the target shows;
 // - the toasts: notices, who started watching, the clipboard, the join link;
 // - the prompt dialog for the target's sign-in questions, while this tab is the one shown;
@@ -346,7 +346,7 @@ function Session({
   // The skipped-lines dialog, and how many gaps the terminal has (read as the menu opens).
   const [skipped, setSkipped] = useState<SkippedOpen | null>(null);
   const [gapCount, setGapCount] = useState(0);
-  // Agents in the app: the agent panel beside a target's session, shown by its button or by a run on it.
+  // The agent panel beside a target's session, shown by its button or by a run on it.
   const [agentShown, setAgentShown] = useState(false);
   // How many times the Agent button opened the panel: each time, the focus moves into it.
   const [agentOpened, setAgentOpened] = useState(0);

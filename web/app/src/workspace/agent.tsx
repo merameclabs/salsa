@@ -1,4 +1,4 @@
-// The agent panel (Agents in the app), beside a target's session in the workspace: a person gives an
+// The agent panel, beside a target's session in the workspace: a person gives an
 // agent a task on this target, on a model provider they may use, and follows it. The panel is
 // @salsa/elements' `<salsa-agent>`, the one an embedder gets:
 // the task and the provider, the run's state, the steps as a conversation, a held action's card with

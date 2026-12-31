@@ -1833,7 +1833,7 @@ export const en = {
   'form.once.copied': 'Copied',
   'form.once.copy-failed': 'Copy failed: select it and copy',
   'toast.dismiss': 'Dismiss',
-  // Agents' access: agents' access, an admin's: service principals, the policy and the kill switch.
+  // The agents' pages, an admin's: service principals, the policy and the kill switch.
   'mine.title': 'Your agents',
   'mine.dev': 'In dev mode no one signs in, so no app or connector token acts for a person. Start Salsa in login mode to connect them.',
   'mine.text': 'The apps and tokens that act for you. Kill stops one at once, until you lift the kill. Revoke ends it for good.',

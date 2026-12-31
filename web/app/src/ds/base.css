@@ -2810,7 +2810,7 @@ salsa-desktop.session-screen:not(:fullscreen) {
   --salsa-background: var(--salsa-color-sunken);
 }
 
-/* -- The agent panel (Agents in the app) ------------------------------------------------------------ */
+/* -- The agent panel -------------------------------------------------------------------------------- */
 
 .session-main {
   display: flex;
@@ -5788,7 +5788,7 @@ salsa-recordings::part(caption) {
   white-space: pre;
 }
 
-/* Agents' access: the sub-navigation as People's; a new principal's files, and the
+/* The agents' pages: the sub-navigation as People's; a new principal's files, and the
    commands to run, in their own box; the policy's schema and problems as preformatted text. */
 .agents-files,
 .agents-steps {

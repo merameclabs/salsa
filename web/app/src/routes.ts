@@ -131,7 +131,7 @@ export function isPeople(route: Route): boolean {
   return PEOPLE_VIEWS.includes(route.view);
 }
 
-/** The views of the agents' routes (Agents' access): the agents with a key, a new one, the policy,
+/** The views of the agents' routes: the agents with a key, a new one, the policy,
  * the model providers, the apps, every person's connector tokens, and the settings. */
 const AGENTS_VIEWS: readonly string[] = ['admin-agents', 'admin-agent-new', 'admin-policy', 'admin-clients', 'admin-providers', 'admin-tokens', 'admin-settings'] satisfies Route['view'][];
 
@@ -216,7 +216,7 @@ const PLAIN = {
   // A person's skills: the tasks they taught Salsa in writing.
   skills: ['skills', 'skills.title'],
   'admin-roles': ['admin/roles', 'roles.title'],
-  // Agents' access, an admin's.
+  // The agents' pages, an admin's.
   'admin-agents': ['admin/agents', 'agents.title'],
   'admin-agent-new': ['admin/agents/new', 'agents.new.title'],
   'admin-policy': ['admin/policy', 'policy.title'],

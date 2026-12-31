@@ -1,4 +1,4 @@
-// A service principal's files (Agents' access), with no DOM: the agent file the app offers to save beside
+// A service principal's files, with no DOM: the agent file the app offers to save beside
 // the key, the key as PKCS#8 PEM, and their names. The key is made in the browser with WebCrypto
 // (`makeKey`), and only its public half is sent; the private key stays in the page's memory until
 // the person has saved it, and is never written to storage, a URL or the console.
