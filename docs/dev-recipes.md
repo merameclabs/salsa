@@ -107,7 +107,7 @@ page of your own there. [Embedding Salsa](guides/embedding.md) is the guide.
 ## `just dev-login`
 
 Login mode, as a deployment runs: `salsa serve` without `--dev`, a test OIDC provider (Dex) and a
-throwaway sshd. Click **Sign in**:
+throwaway sshd. Click **Continue with single sign-on**:
 
 | User | Roles | What they see |
 |---|---|---|

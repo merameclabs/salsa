@@ -7,6 +7,9 @@ checkout's own, so two checkouts of the repository can each run a desk, a browse
 once. A parallel checkout sets `SALSA_SLOT=N` (it is "slot N" below): the dev recipes' ports are
 100 × N above there, and their state directories end `-slotN`.
 
+The examples below keep their own files under `~/scratch`, a directory on disk that is yours
+(`mkdir -p ~/scratch` once); any directory outside the checkout does as well.
+
 | Tool | What it is | State |
 |---|---|---|
 | `desk` | A virtual X display (Xvfb). Screenshots, mouse, keyboard and clipboard through xdotool, ImageMagick and xclip, there or on a display it didn't start (a testenv's), and a Chromium started there as on a desktop target | `.harness/desk.json`, `chromium-N.json` |

@@ -357,7 +357,10 @@ Salsa says plainly which of its controls hold against a determined person and wh
 one public URL. Salsa doesn't split them across sites.
 
 **Requests:**
-- Cookies are `__Host-` prefixed, `HttpOnly`, `SameSite=Strict`.
+- Cookies are `__Host-` prefixed and `HttpOnly`. The session's is `SameSite=Strict`; the
+  short-lived ones of a sign-in under way are `Lax`, since the identity provider's redirect
+  back is a cross-site navigation. (On `http://localhost`, where browsers don't reliably keep
+  `Secure` or `__Host-` cookies, they have plain names.)
 - A request that changes something with a cookie must carry `Sec-Fetch-Site: same-origin`. A
   missing header is treated as cross-site. A request with an `Authorization` header (a program,
   not a browser) is exempt, and a WebSocket upgrade must name the right `Origin`.
