@@ -6,7 +6,8 @@
 // The budgets are the `metric bundle` lines of two gates, read from them: the app's (gate 53's:
 // app_entry_js_kb, app_js_kb, app_css_kb) and the packages' (gate 52's: client_js_kb,
 // client_wasm_kb, elements_js_kb, page_wasm_kb). The sizes are each gate's own script's answer
-// (its checks/bundle.sh), so they are 53.bundle's and 52.bundle's numbers to the byte. The app's
+// (the bundle.sh in its directory under checks/), so they are 53.bundle's and 52.bundle's numbers
+// to the byte. The app's
 // are read from a build of the app (the recipe's own, into a directory of its own:
 // BUNDLE_SIZE_ROOT, whose web/dist/app it is and whose web/packages is the checkout's, so that the
 // web/dist a running server serves, `just e2e`'s say, is left alone; web/dist itself without it),
@@ -54,7 +55,7 @@ import { gzip, gzipSync } from 'node:zlib';
 const WEB = path.join(import.meta.dirname, '..');
 const ROOT = path.join(WEB, '..');
 /** The gates that hold a bundle's size: its `metric bundle` lines are the limits, its
- * checks/bundle.sh prints the sizes. */
+ * bundle.sh prints the sizes. */
 const GATES = {
   app: { dir: path.join(ROOT, 'checks', '53-the-app-shell-design-system'), name: "gate 53's" },
   packages: { dir: path.join(ROOT, 'checks', '52-embeddable-viewer-the-client-library'), name: "gate 52's" },
@@ -426,7 +427,7 @@ export function everyLimit() {
   return [...gateLimits(), ...packageLimits()];
 }
 
-/** A gate's sizes: its checks/bundle.sh on `root`. Its stderr (its errors, and the line that names
+/** A gate's sizes: its bundle.sh on `root`. Its stderr (its errors, and the line that names
  * this tool in the check's log) is printed only when it fails. */
 function bundleSh(gate, root) {
   let printed;
