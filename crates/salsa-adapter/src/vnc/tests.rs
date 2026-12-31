@@ -4295,6 +4295,27 @@ fn vnc_shutdown_ends_the_session_as_stopped() {
     assert_eq!(s.outcome(), Outcome::Stopped);
 }
 
+/// A server that sends updates and stops reading what the client sends doesn't hold the session
+/// for good: each update is answered with a request, the socket fills, and the pacer's write,
+/// which nothing else can end, gives up after [`SEND_TIMEOUT`]. The session then ends as closed
+/// by the target.
+#[test]
+fn vnc_server_that_stops_reading_ends_the_session() {
+    let mut s = start(64, 48, None);
+    s.opened(64, 48);
+    let thread = s.thread.take().unwrap();
+    let deadline = Instant::now() + SEND_TIMEOUT + 4 * WAIT;
+    let empty = update(&[]).repeat(1024);
+    while !thread.is_finished() {
+        assert!(Instant::now() < deadline, "the session goes on");
+        // Updates of no rects, never reading the requests they are answered with.
+        if s.server.0.write_all(&empty).is_err() {
+            break;
+        }
+    }
+    assert_eq!(thread.join().unwrap(), Outcome::TargetClosed);
+}
+
 /// A `Sync` in a vnc session whose server never reported its LED state (x11vnc's) sends nothing
 /// to the server and ends nothing, and the session goes on taking keys. The IPC reader hands it
 /// to the pacer: it is no longer an RDP session's alone
