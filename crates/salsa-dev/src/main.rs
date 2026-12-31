@@ -1077,6 +1077,10 @@ enum Probe {
         /// keysyms.
         #[arg(long = "type", value_name = "TEXT")]
         type_text: Option<String>,
+        /// Type --type's TEXT N ms after the first frame, not as the session opens: after a
+        /// --drop-at-ms, --away-at-ms or --show-at-ms before it.
+        #[arg(long, value_name = "N", requires = "type_text")]
+        type_at_ms: Option<u64>,
         /// Write {"session_id": S} to FILE once the session opens and its first frame comes.
         #[arg(long, value_name = "FILE")]
         session_file: Option<std::path::PathBuf>,
@@ -2126,6 +2130,7 @@ fn main() -> ExitCode {
                 insecure,
                 hold_ms,
                 type_text,
+                type_at_ms,
                 session_file,
                 expect_error,
                 egress,
@@ -2178,6 +2183,7 @@ fn main() -> ExitCode {
                     target,
                     hold_ms,
                     type_text,
+                    type_at_ms,
                     session_file,
                     expect_error,
                     egress: egress

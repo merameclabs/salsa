@@ -166,6 +166,8 @@ pub struct Options {
     pub target: String,
     pub hold_ms: u64,
     pub type_text: Option<String>,
+    /// `--type-at-ms N`: the keys go N ms after the first frame, not as the session opens.
+    pub type_at_ms: Option<u64>,
     pub session_file: Option<PathBuf>,
     pub expect_error: Option<String>,
     /// `Open.egress`, if any.
@@ -379,6 +381,7 @@ enum Act {
     Drop(Drop),
     Show(Visibility),
     Lost,
+    Type,
 }
 
 impl Options {
@@ -390,6 +393,7 @@ impl Options {
             self.away_at_ms.map(|t| (t, Act::Show(Visibility::Away))),
             self.show_at_ms.map(|t| (t, Act::Show(Visibility::Visible))),
             self.lost_at_ms.map(|t| (t, Act::Lost)),
+            self.type_at_ms.map(|t| (t, Act::Type)),
         ]
         .into_iter()
         .flatten()
@@ -1031,45 +1035,10 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
         wait_resize(o, &mut client, opened_at, &mut seen).await?;
     }
     if seen.closed.is_none()
+        && o.type_at_ms.is_none()
         && let Some(text) = &o.type_text
     {
-        // Keys go to the window under the pointer: the testenv's xterm.
-        let pointer = Pointer {
-            x: 100,
-            y: 100,
-            buttons: 0,
-            wheel: None,
-            seq: None,
-            relative: None,
-        };
-        client.send_input(&InputMessage::Pointer(pointer)).await?;
-        if o.scancodes {
-            for (code, down) in scancodes(text)? {
-                client
-                    .send_input(&InputMessage::Scancode { code, down })
-                    .await?;
-            }
-        } else if let Some(codes_of) = &o.codes_of {
-            for (keysym, down, code) in keysyms_with_codes(text, codes_of)? {
-                client
-                    .send_input(&InputMessage::KeySym {
-                        keysym,
-                        down,
-                        code: Some(code),
-                    })
-                    .await?;
-            }
-        } else {
-            for (keysym, down) in keysyms(text, o.with_shift) {
-                client
-                    .send_input(&InputMessage::KeySym {
-                        keysym,
-                        down,
-                        code: None,
-                    })
-                    .await?;
-            }
-        }
+        type_keys(&mut client, o, text).await?;
     }
     let hold = Instant::now() + Duration::from_millis(o.hold_ms);
     // `--until-clipboard N`: N `Text`s have arrived. Never, without the flag. A resume refused
@@ -1184,6 +1153,48 @@ async fn wait_resize(
     }
 }
 
+/// `--type`'s keys: the pointer over the testenv's xterm, then the text as `o` says to send it.
+async fn type_keys(client: &mut Client, o: &Options, text: &str) -> Result<()> {
+    // Keys go to the window under the pointer: the testenv's xterm.
+    let pointer = Pointer {
+        x: 100,
+        y: 100,
+        buttons: 0,
+        wheel: None,
+        seq: None,
+        relative: None,
+    };
+    client.send_input(&InputMessage::Pointer(pointer)).await?;
+    if o.scancodes {
+        for (code, down) in scancodes(text)? {
+            client
+                .send_input(&InputMessage::Scancode { code, down })
+                .await?;
+        }
+    } else if let Some(codes_of) = &o.codes_of {
+        for (keysym, down, code) in keysyms_with_codes(text, codes_of)? {
+            client
+                .send_input(&InputMessage::KeySym {
+                    keysym,
+                    down,
+                    code: Some(code),
+                })
+                .await?;
+        }
+    } else {
+        for (keysym, down) in keysyms(text, o.with_shift) {
+            client
+                .send_input(&InputMessage::KeySym {
+                    keysym,
+                    down,
+                    code: None,
+                })
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Does a timed act: the connection it leaves, a new one after a drop.
 async fn act_now(
     act: Act,
@@ -1204,6 +1215,12 @@ async fn act_now(
         Act::Lost => {
             client.send_feedback(&FeedbackMessage::Lost).await?;
             seen.restarts = true;
+            Ok(client)
+        }
+        Act::Type => {
+            if let Some(text) = &o.type_text {
+                type_keys(&mut client, o, text).await?;
+            }
             Ok(client)
         }
         Act::Drop(d) => drop_and_resume(d, client, o, viewer_id, opened_at, seen).await,
