@@ -36,9 +36,6 @@ export const API_LEFT_OUT = [
   'waitEvent',
   'requestHuman',
   'recordingImage',
-  'teamsLinkGet',
-  'teamsLinkCode',
-  'teamsLinkDelete',
 ] as const;
 
 export type ApiLeftOut = (typeof API_LEFT_OUT)[number];
