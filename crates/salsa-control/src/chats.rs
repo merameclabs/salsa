@@ -53,7 +53,9 @@ impl Store {
     /// Writes `link`, replacing the principal's link of its chat and any other principal's of
     /// the same account, in one transaction: the principal whose link it took, if another's.
     pub fn put_chat_link(&mut self, link: &ChatLink) -> Result<Option<String>> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(crate::db::TransactionBehavior::Immediate)?;
         let taken: Option<String> = tx
             .query_row(
                 "SELECT principal FROM chat_links WHERE chat = ?1 AND user_id = ?2 \
