@@ -181,6 +181,30 @@ test('a person asks about their own screen: the answer marks where, in words bes
   // Stop closes the Ask: its marks go.
   await agent.getByTestId('salsa-agent-stop').click();
   await expect(p.getByTestId('agent-mark')).toHaveCount(0, { timeout: 30_000 });
+
+  // Asked again before the page has read whether an Ask is going: the question waits for that
+  // read and starts a new Ask. It doesn't go to the one that ended.
+  const going = (u: URL) => /^\/api\/v1\/live-sessions\/[^/]+\/ask$/.test(u.pathname);
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(going, async (route) => {
+    if (route.request().method() === 'GET') await held;
+    await route.continue();
+  });
+  const sent: string[] = [];
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (r.method() === 'POST' && (going(u) || /^\/api\/v1\/runs\/[^/]+\/messages$/.test(u.pathname))) sent.push(u.pathname.replace(/\/(live-sessions|runs)\/[^/]+\//, '/$1/ID/'));
+  });
+  await p.getByTestId('app-session-ask').click();
+  await expect(page.getByTestId('app-ask-picture')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('app-ask-question').fill('And now?');
+  await page.getByTestId('app-ask-send').click();
+  await page.waitForTimeout(500);
+  expect(sent).toEqual([]);
+  release();
+  await expect.poll(() => sent, { timeout: 15_000 }).toEqual(['/api/v1/live-sessions/ID/ask']);
+  await page.unroute(going);
 });
 
 test('with guide.ask forbidden on the target, there is no Ask, and the API refuses one @app', async ({ page }) => {

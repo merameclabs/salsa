@@ -17,6 +17,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { type MessageKey, t } from '../messages/index.ts';
+import { copyText } from './form.tsx';
 import { CA_FILE, PRINCIPALS, SSHD_LINES, principalOf } from './ssh-host.ts';
 
 type Ca = { readonly state: 'loading' } | { readonly state: 'ready'; readonly ca: SshUserCa } | { readonly state: 'failed'; readonly message: string };
@@ -40,12 +41,7 @@ export function SshHostSetup({ name, user, open: wanted }: { readonly name: stri
     );
   }, []);
 
-  const copy = (what: Copyable, text: string) => {
-    navigator.clipboard.writeText(text).then(
-      () => setCopied({ what, ok: true }),
-      () => setCopied({ what, ok: false }),
-    );
-  };
+  const copy = (what: Copyable, text: string) => void copyText(text).then((ok) => setCopied({ what, ok }));
   const principal = principalOf(name, user);
 
   return (

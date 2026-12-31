@@ -74,8 +74,3 @@ export async function makeKey(subtle: SubtleCrypto = crypto.subtle): Promise<Mad
 export function roleInvalid(pointer: string): boolean {
   return /^\/roles\/\d+$/.test(pointer);
 }
-
-/** Roles as a person types them: separated by spaces or commas, each once, in order. */
-export function rolesOf(text: string): string[] {
-  return [...new Set(text.split(/[\s,]+/).filter((role) => role !== ''))];
-}

@@ -8,7 +8,7 @@ import { allPages, api, fieldErrors, isCode, messageOf, notFound } from '../api.
 import { ConfirmDialog, useShown } from '../ds/dialog.tsx';
 import { t } from '../messages/index.ts';
 import { FormDialog, useForm } from './form.tsx';
-import { splitList } from './schema-form.ts';
+import { NAME, splitList } from '../names.ts';
 
 /** How a delete ended: done, refused as stale (the target changed), or the target was gone. */
 export type DeleteResult = 'deleted' | 'stale' | 'gone';
@@ -79,7 +79,7 @@ export type RenameResult = { readonly kind: 'renamed'; readonly target: AdminTar
 /** A target's name's rule, as the API checks it: what is wrong with `name`, or null. */
 export function nameProblem(name: string): string | null {
   if (name === '') return t('admin.name-required');
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) return t('admin.rename.rule');
+  if (!NAME.test(name)) return t('admin.rename.rule');
   if (name.startsWith('sbx-')) return t('admin.rename.sandbox');
   return null;
 }

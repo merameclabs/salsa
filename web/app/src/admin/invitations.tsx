@@ -33,7 +33,7 @@ import { Unread } from '../views/states.tsx';
 import { when } from '../when.ts';
 import { FormDialog, Once, useForm } from './form.tsx';
 import { useRead } from './pages.ts';
-import { splitList } from './schema-form.ts';
+import { splitList } from '../names.ts';
 
 /** Invite a person: the form, then the link shown once. */
 export function InviteDialog({ open, onClose, onMade }: {
