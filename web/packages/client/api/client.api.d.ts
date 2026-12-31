@@ -2668,8 +2668,6 @@ export interface PrepareOptions {
 export declare function prepareSessions(options?: PrepareOptions): void;
 
 // src/trusted-types.d.ts
-/** Salsa's page's assets base, under its origin. */
-export declare const PAGE_ASSETS = "/assets/";
 /** The path an assets base names, ending in `/`; throws if it isn't on `origin`. */
 export declare function assetsPath(base: string | URL, origin: string): string;
 /** The URL `url` resolves to against `origin`, if it is on that origin under the assets base

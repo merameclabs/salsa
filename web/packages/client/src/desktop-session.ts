@@ -354,6 +354,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     // WebCodecs. Which it decodes goes with each Open, Join and Resume (`videoAsk`).
     this.#video = decodableCodecs(window as unknown as DecoderHost);
     this.#egress = chooseEgress(this.#asked, async () => (await this.#video).length > 0);
+    // The one place `#mode.h264` is set: who reads it waits for `#video` first, and so for this.
     void this.#video.then((codecs) => {
       this.#mode.h264 = codecs.includes('h264');
     });
@@ -648,7 +649,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   /** @internal What the desktop player's capabilities are. */
   async capabilities(): Promise<{ webgl2: boolean; wasm: boolean; h264: boolean }> {
     await this.#modeKnown;
-    this.#mode.h264 = (await this.#video).includes('h264');
+    await this.#video;
     return { webgl2: this.#mode.webgl2, wasm: this.#mode.wasm, h264: this.#mode.h264 };
   }
 
@@ -1041,7 +1042,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   /** Whether the session is in desktop mode: the WASM codecs and WebGL2. */
   async #inDesktopMode(): Promise<boolean> {
     await this.#modeKnown;
-    this.#mode.h264 = (await this.#video).includes('h264');
+    await this.#video;
     return desktopMode(this.#mode);
   }
 
