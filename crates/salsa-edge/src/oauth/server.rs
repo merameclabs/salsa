@@ -203,8 +203,7 @@ fn bad_authorization(reason: &str) -> Response {
 
 /// `GET /oauth/authorize`: each parameter at most once; `client_id` a registered
 /// client's name shape or a CIMD client ID (and CIMD on); `redirect_uri` a redirect URI's shape.
-/// Then the request is held, and the answer is 303 to the app's consent page, `/app/consent/ID`
-/// (the old page's `/?consent=ID`, which Salsa once gave out, goes there too).
+/// Then the request is held, and the answer is 303 to the app's consent page, `/app/consent/ID`.
 pub(crate) async fn authorize(State(state): State<AppState>, uri: Uri) -> Response {
     let s = server(&state);
     let mut seen = match super::form(uri.query().unwrap_or("").as_bytes()) {

@@ -93,8 +93,8 @@ pub const INPUT_MESSAGE_LIMIT: usize = 64 * 1024;
 /// The largest feedback message (channel 2): a `Presented` is a few bytes.
 pub const FEEDBACK_MESSAGE_LIMIT: usize = 1024;
 
-/// The largest clipboard-channel message the edge reassembles: a `Text` of
-/// [`MAX_TEXT`] bytes, plus its header; since the rich clipboard, a `Rich` at its largest.
+/// The largest clipboard-channel message the edge reassembles: a `Rich` at its largest, which
+/// is more than a `Text` of [`MAX_TEXT`] bytes with its header.
 pub const CLIPBOARD_MESSAGE_LIMIT: usize = MAX_RICH;
 const _: () = assert!(MAX_TEXT == salsa_ipc::MAX_CLIPBOARD_TEXT as usize);
 
@@ -197,7 +197,7 @@ enum Socket {
 /// what is sent by channel and cuts the bulk channels' messages into chunks.
 ///
 /// `first` is a message already read (the `Hello` read to see where its session
-/// is), which [`WsSocket::next`] gives before any other.
+/// is), which [`ws_frames`] gives before any other.
 struct WsSocket {
     stream: SplitStream<WebSocket>,
     writer: crate::wss::Writer,
@@ -923,8 +923,8 @@ async fn frame_writer(
 
 /// The route a connection came in on: `/swp` takes every ticket but a
 /// `view` one, and `/swp/live` only `view` ones. `/swp` from an origin that `[embed] origins`
-/// lists is `Embed`: it takes only embed tickets, and no other connection
-/// takes one.
+/// lists is `Embed`, as is `/swp/embed` (the iframe page's): it takes only embed tickets, and no
+/// other connection takes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Endpoint {
     Swp,
@@ -966,7 +966,7 @@ pub(crate) async fn lost_to(
 /// goes out at once, as the connection's first message, when the connection is this node's
 /// whatever its `Hello` names: one the relay carried here, or one no other node could take
 /// ([`crate::placement::alone`]), which is then never carried. With other nodes in the store the
-/// `Hello` is read first, as ever, and the `Challenge` follows it: the node the connection is
+/// `Hello` is read first, and the `Challenge` follows it: the node the connection is
 /// carried to makes the nonce.
 pub(crate) async fn run(
     mut socket: WebSocket,
@@ -1144,10 +1144,10 @@ struct Conn {
     video_received: bool,
     /// Its `Hello.exact`, likewise; and its `exact_zstd`.
     exact: bool,
+    exact_zstd: bool,
     /// Its `Hello.screen`: an `Open`'s link has it where the connection is a LAN's
     /// ([`Self::on_lan`]).
     screen: bool,
-    exact_zstd: bool,
     /// Its `Hello.packed_many`: an attachment's [`Packer`] packs a batch's payloads together.
     packed_many: bool,
     /// Its link is a LAN's by what its handshake showed: it came from this machine, or its
@@ -1533,7 +1533,7 @@ impl Conn {
                 }
                 _ = sleep_until(idle_deadline), if self.open() => {
                     // A Ping a whole heartbeat overdue means this task didn't run meanwhile: the
-                    // host paused the process (README §11), or a handler held the loop. No Ping
+                    // host paused the process, or a handler held the loop. No Ping
                     // went out, so the client had nothing to answer, and the pause isn't its
                     // silence. It starts afresh, and the overdue Ping goes out next.
                     let now = Instant::now();

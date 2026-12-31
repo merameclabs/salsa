@@ -253,14 +253,10 @@ fn sha256_of(path: &PathBuf) -> std::io::Result<String> {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         match file.read(&mut buf)? {
-            0 => return Ok(hex(&hash.finalize())),
+            0 => return Ok(salsa_ipc::hex(&hash.finalize())),
             n => hash.update(&buf[..n]),
         }
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The builds of `found` to offer, with `key` the client build key: one whose signature holds
