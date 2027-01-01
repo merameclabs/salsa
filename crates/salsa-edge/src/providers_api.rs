@@ -3,7 +3,7 @@
 //! `provider_list` under `/api/v1/providers`, the ones a person may run tasks on.
 //!
 //! - **A provider** is named as a target is. Its settings are `ProviderSettings`: its kind
-//!   (`anthropic`), model, base URL, the roles whose users may use it, a run's token budget, and
+//!   (`anthropic`, `openai` or `gemini`), model, base URL, the roles whose users may use it, a run's token budget, and
 //!   the CA certificates its connection trusts beside the web PKI's (PEM, optional).
 //! - **Its key** is written with a `PUT` (`key`, required to create one and to change its base
 //!   URL or its CA certificates, else optional), into the keys process (`keys/vault/providers/`), bound to no target. It

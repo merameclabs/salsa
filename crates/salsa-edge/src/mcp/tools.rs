@@ -29,7 +29,7 @@ pub(crate) const NAMES: [&str; 11] = [
     "wait_event",
     "observe",
     "act",
-    // MCP only (REST has none yet).
+    // A person is asked to take over.
     "request_human",
     // An agent's marks on the watch.
     "annotate",

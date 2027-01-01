@@ -5002,27 +5002,7 @@ export interface PushSubscriptionCreate {
   readonly keys: PushSubscriptionKeys;
 }
 
-/** A person's Microsoft Teams link. */
-export interface TeamsLink {
-  /** Whether the server has a Teams bot (`[teams]`): without one, nothing can be linked. */
-  readonly bot: boolean;
-  /** The Teams account linked, or null. */
-  readonly linked: TeamsAccount | null;
-  /** The code waiting to be sent to the bot, or null. */
-  readonly code: TeamsLinkCode | null;
-  /** The link's tag, quotes included, as the `ETag` header: what `teams_link_delete` takes. */
-  readonly etag: string;
-}
-
-/** A linked Teams account: never its ids or its conversation. */
-export interface TeamsAccount {
-  /** The name Teams shows for it. */
-  readonly name: string;
-  /** When it was linked. */
-  readonly linked_at: string;
-}
-
-/** A code that links the Teams account that sends it to the bot, as `link CODE`. */
+/** A code that links the chat account that sends it to the bot. */
 export interface TeamsLinkCode {
   /** Eight letters and digits. */
   readonly code: string;
@@ -5596,9 +5576,6 @@ export const OPERATIONS = {
   push_subscription_list: { method: "GET", path: "/me/push-subscriptions", security: ["session"] },
   push_subscription_create: { method: "POST", path: "/me/push-subscriptions", security: ["session"] },
   push_subscription_delete: { method: "DELETE", path: "/me/push-subscriptions/{id}", security: ["session"] },
-  teams_link_get: { method: "GET", path: "/me/teams", security: ["session"] },
-  teams_link_delete: { method: "DELETE", path: "/me/teams", security: ["session"] },
-  teams_link_code: { method: "POST", path: "/me/teams/code", security: ["session"] },
   chat_link_get: { method: "GET", path: "/me/chats/{chat}", security: ["session"] },
   chat_link_delete: { method: "DELETE", path: "/me/chats/{chat}", security: ["session"] },
   chat_link_code: { method: "POST", path: "/me/chats/{chat}/code", security: ["session"] },
@@ -7952,40 +7929,6 @@ export class Api {
       headers: { "If-Match": headers.ifMatch },
       signal: options?.signal,
     }) as Promise<void>;
-  }
-
-  /** Your Microsoft Teams link */
-  teamsLinkGet(options?: CallOptions): Promise<TeamsLink> {
-    return this.#transport.call({
-      operation: "teams_link_get",
-      method: "GET",
-      path: "/me/teams",
-      signal: options?.signal,
-    }) as Promise<TeamsLink>;
-  }
-
-  /** Unlink your Microsoft Teams account */
-  teamsLinkDelete(
-    headers: { readonly ifMatch?: string } = {},
-    options?: CallOptions,
-  ): Promise<void> {
-    return this.#transport.call({
-      operation: "teams_link_delete",
-      method: "DELETE",
-      path: "/me/teams",
-      headers: { "If-Match": headers.ifMatch },
-      signal: options?.signal,
-    }) as Promise<void>;
-  }
-
-  /** A code to link your Microsoft Teams account */
-  teamsLinkCode(options?: CallOptions): Promise<TeamsLinkCode> {
-    return this.#transport.call({
-      operation: "teams_link_code",
-      method: "POST",
-      path: "/me/teams/code",
-      signal: options?.signal,
-    }) as Promise<TeamsLinkCode>;
   }
 
   /** Your link in a chat */

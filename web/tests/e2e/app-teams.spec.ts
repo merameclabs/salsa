@@ -280,7 +280,7 @@ test("a run's held confirmation is confirmed from its person's Teams chat, and i
   await section.getByTestId('app-teams-unlink').click();
   await expect(section.getByTestId('app-teams-status')).toHaveText('Unlinked from Microsoft Teams');
   await expect(section.getByTestId('app-teams-link')).toBeFocused();
-  expect((await call(alice, 'GET', '/me/teams')).body).toMatchObject({ bot: true, linked: null });
+  expect((await call(alice, 'GET', '/me/chats/teams')).body).toMatchObject({ bot: true, linked: null });
   // A card's button from her old chat decides nothing now.
   const after = (await standIn('POST', '/say', { user: aliceTeams.id, text: 'hi' })).status;
   expect(after).toBe(200);
