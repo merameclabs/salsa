@@ -1501,7 +1501,7 @@ vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam and rex (`USERS` in `crates/
 | Server | Grants |
 |---|---|
 | `just dev-login` (`[admin] roles = ["admin"]`, `step_up = false`) | alice ops (dev-ssh; prod-ssh, tagged prod), bob lab (lab-ssh), carol audit (its `[recording] auditor_role`: every recording, no target), frank admin (the admin's pages, and the providers `agent-run --as` sets up); the rest nothing |
-| the e2e suite's login server (`global-setup.ts`, `[admin] roles = ["admin"]`, `step_up = false`) | alice ops; bob lab; dave ops, lab; erin prod; frank admin; grace staff; quinn auditor; henry, iris, jack, kate, liam, mona ops (`PREFS_USERS`); ruth, seth, tara ops, lab (`RECENT_USERS`); carol, nina, omar, pia, uma, vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam, rex nothing |
+| the e2e suite's login server (`global-setup.ts`, `[admin] roles = ["admin"]`, `step_up = false`) | alice ops; bob lab; dave ops, lab; erin prod; frank admin; grace staff; quinn auditor; henry, iris, jack, kate, liam, mona ops (`PREFS_USERS`); ruth, seth, tara ops, lab (`RECENT_USERS`); abe, bea, cal, dot, eli, fay ops (`PALETTE_USERS`); carol, nina, omar, pia, uma, vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam, rex nothing |
 
 Both turn off the admin's step-up (a risky change, such as the policy, a secret or
 a person's roles, needs a passkey used in the last 10 minutes; and so does seeing someone else's
