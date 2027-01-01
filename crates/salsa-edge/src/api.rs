@@ -264,7 +264,8 @@ pub(crate) enum Format {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limited {
     pub(crate) retry_after: u64,
-    /// `calls_per_minute`, `sessions` or `jobs`; or the frame budget's `desktops`.
+    /// `calls_per_minute`, `sessions`, `jobs` or `speech_per_minute`; the frame budget's
+    /// `desktops`; or `approvals`, an agent's pending confirmations.
     pub(crate) limit: &'static str,
 }
 

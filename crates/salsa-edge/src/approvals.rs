@@ -777,6 +777,19 @@ impl Approvals {
         .is_some_and(|n| n >= MAX_PENDING_APPROVALS)
     }
 
+    /// In how many seconds the first of `principal`'s pending approvals expires, so that one more
+    /// can be made whoever decides: at least 1, and 1 when none is pending now.
+    pub(crate) fn frees_in_s(&self, principal: &str) -> u64 {
+        let (p, now) = (principal.to_owned(), self.now_i());
+        let first = self
+            .store("reading an agent's first expiry", move |s| {
+                s.approvals_first_expiry_of(&p, now)
+            })
+            .flatten();
+        let left_ms = first.map_or(0, |at| u64::try_from(at.saturating_sub(now)).unwrap_or(0));
+        left_ms.div_ceil(1000).max(1)
+    }
+
     /// The approval `id`, whatever its status.
     pub(crate) fn get(&self, id: &str) -> Option<Approval> {
         let id = id.to_owned();

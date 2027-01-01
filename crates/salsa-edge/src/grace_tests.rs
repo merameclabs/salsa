@@ -241,6 +241,44 @@ async fn a_screen_changed_under_the_target_in_the_grace_fails_the_act() {
     );
 }
 
+/// Two lanes that make the same act on one session at once each run it: the second isn't refused
+/// for the first's hold, which its arguments match.
+#[tokio::test]
+async fn the_same_act_of_two_lanes_in_one_grace_runs_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dev_state(dir.path()).await;
+    set_policy(&state, GRACE);
+    let (agent, played) = state.agents.insert_desk("dev", "", "desk", false);
+    let click = |lane: &str| {
+        let mut args = act(
+            &agent.handle,
+            json!([{"type": "click", "x": 100, "y": 100}]),
+        );
+        args["run_id"] = json!(lane);
+        args
+    };
+    let first = tokio::spawn({
+        let (state, args) = (state.clone(), click("a"));
+        async move { call(&state, "act", args).await }
+    });
+    held(&state).await;
+    let second = tokio::spawn({
+        let (state, args) = (state.clone(), click("b"));
+        async move { call(&state, "act", args).await }
+    });
+    ok(&first.await.expect("the first lane's call"));
+    ok(&second.await.expect("the second lane's call"));
+    let d = decisions(&state).await;
+    assert_eq!(
+        d.iter()
+            .filter(|(action, o)| action == "pointer" && o == "grace_elapsed")
+            .count(),
+        2,
+        "{d:?}"
+    );
+    assert!(inputs(&quiet(&played).await) >= 2, "both clicked");
+}
+
 /// A confirmation among the holds makes the call one a person confirms, as before: no grace.
 #[tokio::test]
 async fn a_confirmation_among_the_holds_wins() {

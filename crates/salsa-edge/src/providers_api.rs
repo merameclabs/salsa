@@ -10,8 +10,9 @@
 //!   is never answered, logged or audited: an answer says only whether one is set, and when it
 //!   was written. A kept key is never sent to a base URL it wasn't written with.
 //! - **The order:** the body, the precondition, the provider as the store holds it, then the key,
-//!   then the store's write, which checks the precondition again in its transaction. A delete
-//!   removes the row, then the key.
+//!   then the store's write, which checks the precondition again in its transaction. A write the
+//!   store refuses or fails puts the key back as it was. A delete removes the row, then the key.
+//!   A node makes one write or delete at a time.
 //! - **A test** asks the provider for one short answer, as a run would ask: a wrong key, model or
 //!   address, a private CA or an account with no credit is said to the admin who set it up, not to
 //!   the first person who gives an agent a task.
@@ -42,6 +43,9 @@ pub const MAX_BODY: usize = providers::MAX_CA + 8192;
 const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// What a test asks (checks/app/vendor.py knows it by these words).
 const TEST_ASKS: &str = "Reply with OK.";
+/// Held over a provider's write or delete, from the store's read to its write: of two writers on
+/// this node, the second is refused by what it reads, before it touches the key.
+static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const NAME_RULE: &str = "must match ^[a-z0-9][a-z0-9-]{0,62}$";
 const MEMBERS: [&str; 7] = [
     "kind",
@@ -211,6 +215,8 @@ pub(crate) async fn put(
     let doc = json_body_within(headers, body, MAX_BODY).await?;
     let (settings, key) = check(&doc).map_err(ApiError::fields)?;
     let precondition = precondition(headers, true)?;
+    // One write or delete at a time on this node: the second finds what the first left.
+    let _writing = WRITING.lock().await;
     // The precondition as the store holds it now, before the key is written.
     let who = name.clone();
     let current = state
@@ -233,6 +239,15 @@ pub(crate) async fn put(
         }
         (_, Some(_)) => {}
     }
+    // The key it has, to put back if the store doesn't take the write.
+    let before = match (&key, &current) {
+        (Some(_), Some(_)) => state
+            .keys
+            .provider_key(&name)
+            .await
+            .map_err(|e| ApiError::new(Code::Internal, format!("reading the key: {e}")))?,
+        _ => None,
+    };
     let key_written = key.is_some();
     if let Some(key) = key {
         state
@@ -247,8 +262,17 @@ pub(crate) async fn put(
         .db
         .run(move |s| s.put_provider(&who, &settings, key_written, &precondition, &actor, now))
         .await
-        .map_err(ApiError::store_failed)?
-        .map_err(|refusal| refused(refusal, &name))?;
+        .map_err(ApiError::store_failed)
+        .and_then(|done| done.map_err(|refusal| refused(refusal, &name)));
+    let done = match done {
+        Ok(done) => done,
+        Err(e) => {
+            if key_written {
+                key_back(state, &name, before).await;
+            }
+            return Err(e);
+        }
+    };
     let (status, written) = match done {
         Put::Created(p) => (StatusCode::CREATED, p),
         Put::Replaced(p) => (StatusCode::OK, p),
@@ -261,6 +285,19 @@ pub(crate) async fn put(
         "admin: provider written"
     );
     Ok(tagged(status, admin_provider(&written)))
+}
+
+/// Puts the provider `name`'s key back as it was before a write the store didn't take: the key it
+/// had, or none. Another node's write in between (which made the store refuse this one) loses its
+/// key to this; a failure here is logged, and the refusal answered all the same.
+async fn key_back(state: &AppState, name: &str, before: Option<Secret>) {
+    let back = match before {
+        Some(key) => state.keys.put_provider_key(name, key).await,
+        None => state.keys.remove_provider_key(name).await.map(drop),
+    };
+    if let Err(e) = back {
+        tracing::error!(provider = %name, "putting the provider's key back failed: {e}");
+    }
 }
 
 /// `DELETE /admin/providers/{name}`: 204.
@@ -276,6 +313,7 @@ pub(crate) async fn delete(
         .ok_or_else(|| refused(Refusal::NotFound, raw))?;
     no_query(uri, "admin_provider_delete")?;
     let precondition = precondition(headers, false)?;
+    let _writing = WRITING.lock().await;
     let now = salsa_control::store::now();
     let who = name.clone();
     state
@@ -436,4 +474,89 @@ pub(crate) async fn mine(
         .map(|p| json!({"name": p.name, "kind": p.settings.kind, "model": p.settings.model}))
         .collect();
     Ok(json!({ "items": items, "speech": speech }))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+
+    const NAME: &str = "claude";
+
+    /// A `PUT` of the provider with `key`, under the precondition header `held`.
+    async fn write(
+        state: &AppState,
+        held: (&'static str, &str),
+        key: &str,
+    ) -> Result<Response, ApiError> {
+        let body = json!({"kind": "anthropic", "model": "claude-opus-5-5",
+            "base_url": "https://api.anthropic.com", "roles": ["dev"], "key": key});
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", HeaderValue::from_static("application/json"));
+        headers.insert(held.0, HeaderValue::from_str(held.1).unwrap());
+        let uri = Uri::from_static("/api/v1/admin/providers/claude");
+        put(
+            state,
+            NAME,
+            "alice".into(),
+            &uri,
+            &headers,
+            Body::from(body.to_string()),
+        )
+        .await
+    }
+
+    /// The provider's key in the keys process.
+    async fn key(state: &AppState) -> Option<Vec<u8>> {
+        let kept = state.keys.provider_key(NAME).await.unwrap();
+        kept.map(|k| k.expose().to_vec())
+    }
+
+    /// A write the store didn't take leaves the key as it was: the old one of a provider that
+    /// stays, none of a provider that wasn't made.
+    #[tokio::test]
+    async fn a_write_the_store_refuses_leaves_the_key_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::lease::tests::dev_state(dir.path()).await;
+        let refuse = |on: &'static str| {
+            state.db.run(move |s| {
+                s.execute_batch(&format!(
+                    "CREATE TRIGGER refused BEFORE {on} ON providers \
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END"
+                ))
+            })
+        };
+        let allow = || state.db.run(|s| s.execute_batch("DROP TRIGGER refused"));
+
+        // Not made: no key is kept for it.
+        refuse("INSERT").await.unwrap();
+        let e = write(&state, ("if-none-match", "*"), "sk-first").await;
+        assert_eq!(e.unwrap_err().code, Code::Internal);
+        assert_eq!(key(&state).await, None, "a key with no provider");
+        allow().await.unwrap();
+
+        let made = write(&state, ("if-none-match", "*"), "sk-first")
+            .await
+            .unwrap();
+        assert_eq!(made.status(), StatusCode::CREATED);
+        let tag = made.headers()["etag"].to_str().unwrap().to_owned();
+        assert_eq!(key(&state).await.as_deref(), Some(&b"sk-first"[..]));
+
+        // Not replaced: it keeps the key it had.
+        refuse("UPDATE").await.unwrap();
+        let e = write(&state, ("if-match", &tag), "sk-second").await;
+        assert_eq!(e.unwrap_err().code, Code::Internal);
+        assert_eq!(
+            key(&state).await.as_deref(),
+            Some(&b"sk-first"[..]),
+            "the key of a write that wasn't made"
+        );
+        allow().await.unwrap();
+        let again = write(&state, ("if-match", &tag), "sk-second")
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::OK);
+        assert_eq!(key(&state).await.as_deref(), Some(&b"sk-second"[..]));
+    }
 }
