@@ -254,7 +254,7 @@ test('the vision, end to end, on the release binary', async ({ page }) => {
       await expect(page.getByTestId('app-consent-wants')).toHaveText(`${env.agent.name} wants to use Salsa as ${env.user.email}.`);
       await expect(page.getByTestId('app-consent-client-id')).toHaveText(env.agent.client_id);
       await expect(page.getByTestId('app-consent-loopback')).toBeVisible();
-      await expect(page.getByTestId('app-consent-loopback')).toContainText('This app finishes on this computer (localhost).');
+      await expect(page.getByTestId('app-consent-loopback')).toHaveText('This app runs on this computer, so Salsa can’t confirm which app is asking. Allow it only if you just started this yourself.');
       const boxes = page.getByTestId('app-consent-target');
       await expect(boxes).toHaveCount(TARGETS.length);
       expect(await boxes.evaluateAll((all) => all.map((b) => (b as HTMLInputElement).value))).toEqual([...TARGETS].sort());

@@ -15,6 +15,7 @@ trap cleanup50 EXIT
   mark=$(fake_mark "$S8_EVENTS")
   mkdir -p "$W/parallel.cues"
   node "$TS_HOST" parallel --salsa "$SALSA_BIN" --state "$SALSA_STATE" --tap "$W/parallel.tap.jsonl" \
+    --tap-py "$C50/tap.py" \
     --cues "$W/parallel.cues" >"$W/parallel.out" 2>"$W/parallel.err" </dev/null ||
     fail "the TS SDK's parallel scenario exited $?: $(tail -c 800 "$W/parallel.err")"
   claude_run tokens tokens
