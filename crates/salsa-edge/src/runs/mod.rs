@@ -465,8 +465,8 @@ struct Inner {
     unread: VecDeque<Heard>,
     /// A guide run's newest picture the model has had: its size, which its marks are in.
     picture: Option<(u32, u32)>,
-    /// The bodies of the `run_message` calls made before its session opened: recorded once it
-    /// does.
+    /// The bodies of the `run_message` calls made while it had no session (before its first
+    /// opened, or once that one was gone): recorded once one opens.
     unrecorded: Vec<(Vec<u8>, Vec<u8>)>,
     /// The wait it sleeps in, or the one whose end the runner hasn't saved past yet.
     wait: Option<Wait>,
@@ -2161,16 +2161,15 @@ pub(crate) fn message(
         }
         let (seq, event) = push(&mut inner, "message", text, detail);
         let reply = serde_json::to_vec(&event).unwrap_or_default();
-        // Before its session opens, it is recorded once the session does.
-        let handle = inner.handle.clone();
-        if handle.is_none() {
-            inner.unrecorded.push((body.clone(), reply.clone()));
-        }
-        (seq, event, reply, handle)
+        (seq, event, reply, inner.handle.clone())
     };
     run.notify_changed(Some(seq));
-    if let Some(agent) = handle.and_then(|h| state.agents.by_handle(&h)) {
-        record_message(run, &agent, &body, &reply);
+    match handle.and_then(|h| state.agents.by_handle(&h)) {
+        Some(agent) => record_message(run, &agent, &body, &reply),
+        // With no session (before its first opens, while it sleeps, or once the one it had
+        // expired), it is recorded once the next opens. An Ask's guide opens none.
+        None if run.spec.guide.is_none() => run.inner().unrecorded.push((body, reply)),
+        None => {}
     }
     state.audit.append(
         &run.owner,
@@ -4432,11 +4431,14 @@ fn after_call(
                 "target": target,
                 "recording": agent.as_ref().map(|a| a.session_id()).unwrap_or_default(),
             });
-            // The person's messages are recorded on the run's first session.
+            // The person's messages are recorded on the run's first session, or on this one
+            // once that one is gone.
+            let held = run.inner().handle.clone();
+            let gone = held.is_some_and(|h| state.agents.by_handle(&h).is_none());
             let unrecorded = {
                 let mut inner = run.inner();
                 opened(&mut inner.sessions, &run.spec, &detail);
-                if inner.handle.is_none() || target == run.spec.target {
+                if inner.handle.is_none() || gone || target == run.spec.target {
                     inner.handle = Some(handle.to_owned());
                     std::mem::take(&mut inner.unrecorded)
                 } else {
@@ -6363,6 +6365,38 @@ mod run_tests {
         let mut state = crate::lease::tests::dev_state(dir.path()).await;
         state.runs = Arc::new(Runs::new(egress, Spawner::InProcess));
         (dir, state)
+    }
+
+    /// A person's message to a run whose session is gone (it expired) is recorded on the run's
+    /// next session, whatever its target, as one said before its first session is; an Ask's
+    /// guide, which opens none, keeps none to record.
+    #[tokio::test]
+    async fn a_message_to_a_run_with_no_session_is_recorded_on_its_next() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        run.inner().handle = Some("sh-gone".into());
+        message(&state, &run, "Look in /var too", None, None).unwrap();
+        assert_eq!(run.inner().unrecorded.len(), 1, "kept for its next session");
+        let opened = json!({"isError": false,
+            "structuredContent": {"handle": "sh-next", "target": "other"}});
+        after_call(&state, &run, "session_open", &opened, false, true, None).unwrap();
+        let inner = run.inner();
+        assert_eq!(inner.handle.as_deref(), Some("sh-next"));
+        assert!(inner.unrecorded.is_empty(), "recorded there");
+        drop(inner);
+
+        let guide = state.runs.keep_for_test(
+            "dev",
+            Spec {
+                desktop: true,
+                guide: Some(Guide {
+                    session: "s-1".into(),
+                }),
+                ..spec("desk", 1000)
+            },
+        );
+        message(&state, &guide, "Where is the font?", None, None).unwrap();
+        assert!(guide.inner().unrecorded.is_empty(), "no session will open");
     }
 
     /// Windows gives an account one desktop at a time: a run's first open of an RDP desktop waits
