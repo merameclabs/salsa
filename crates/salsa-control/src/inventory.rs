@@ -724,8 +724,17 @@ pub mod flag {
     pub const GROUP: &str = "--group";
 
     /// A vnc or rdp target's refusal of a flag that is for ssh targets.
-    pub fn ssh_only(flag: &str) -> String {
-        format!("{flag} is for ssh targets")
+    pub fn ssh_only(flag: &str, kind: super::TargetKind) -> String {
+        match kind {
+            super::TargetKind::Rdp => format!(
+                "{flag} is for ssh targets; an rdp target takes {HOST}, {PORT}, {USER}, \
+                 {PASSWORD_REF}, {CERT_SHA256}, {ROLE} and {TAG}"
+            ),
+            _ => format!(
+                "{flag} is for ssh targets; a vnc target takes {HOST}, {PORT}, {USER}, \
+                 {PASSWORD_REF}, {CERT_SHA256}, {ROLE} and {TAG}"
+            ),
+        }
     }
 
     /// An ssh target's refusal of `--cert-sha256` without `--url`.
@@ -1313,7 +1322,7 @@ impl TargetInput {
     /// them, by the same rules.
     fn check_vnc(mut self, l: &Labels) -> Result<Entry, Refusal> {
         if let Some(given) = self.ssh_only_flag() {
-            return Err(flag::ssh_only(given).into());
+            return Err(flag::ssh_only(given, TargetKind::Vnc).into());
         }
         if let Some(field) = self.rdp_login.first_given() {
             return Err(flag::rdp_login_only(l.style.name(field)).into());
@@ -1401,7 +1410,7 @@ impl TargetInput {
     /// certificate pin, required; the clipboard, roles and tags; then the login's own fields.
     fn check_rdp(mut self, l: &Labels) -> Result<Entry, Refusal> {
         if let Some(given) = self.ssh_only_flag() {
-            return Err(flag::ssh_only(given).into());
+            return Err(flag::ssh_only(given, TargetKind::Rdp).into());
         }
         if self.cert_ca.is_some() {
             return Err(flag::vnc_only(l.cert_ca).into());
@@ -3680,7 +3689,13 @@ pub(crate) mod tests {
         for (flag, change) in refused {
             let mut i = vnc_input("v");
             change(&mut i);
-            assert_eq!(i.check().unwrap_err(), format!("{flag} is for ssh targets"));
+            assert_eq!(
+                i.check().unwrap_err(),
+                format!(
+                    "{flag} is for ssh targets; a vnc target takes --host, --port, --user, \
+                     --password-ref, --cert-sha256, --role and --tag"
+                )
+            );
         }
         // The checks it shares with an ssh target.
         let shared: Vec<(&str, Change)> = vec![
@@ -4939,7 +4954,13 @@ pub(crate) mod tests {
         for (flag, change) in refused {
             let mut i = rdp_input("r");
             change(&mut i);
-            assert_eq!(i.check().unwrap_err(), format!("{flag} is for ssh targets"));
+            assert_eq!(
+                i.check().unwrap_err(),
+                format!(
+                    "{flag} is for ssh targets; an rdp target takes --host, --port, --user, \
+                     --password-ref, --cert-sha256, --role and --tag"
+                )
+            );
         }
         // --cert-sha256 on an ssh target; a vnc target's is its server's, for VeNCrypt
         // (inventory_validates_vnc_targets).
