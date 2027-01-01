@@ -719,9 +719,20 @@ async fn message(
         endpoint,
         body,
         authorization: format!("vapid t={token}, k={}", URL_SAFE_NO_PAD.encode(public)),
-        // A run's id is 27 base64url characters: within a Topic's 32.
-        topic: Some(topic.to_owned()).filter(|t| t.len() <= 32),
+        topic: topic_of(topic),
     })
+}
+
+/// A note's tag as a push message's `Topic`, which is at most 32 base64url characters (RFC 8030,
+/// 5.4): a run's id is 27 of them. A tag that isn't one (the server's disk's `disk:NODE`) is sent
+/// with no topic, which a push service takes; one outside the alphabet it may refuse.
+fn topic_of(tag: &str) -> Option<String> {
+    let fits = !tag.is_empty()
+        && tag.len() <= 32
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    fits.then(|| tag.to_owned())
 }
 
 /// The push key's public key, base64url: what a browser subscribes with (its
@@ -859,6 +870,17 @@ pub(crate) mod tests {
 
     /// A person's news goes to their own browsers, for the kinds they chose, through the egress,
     /// encrypted and with a VAPID token; a browser its push service says is gone is forgotten.
+    #[test]
+    fn a_topic_is_a_tag_of_at_most_32_base64url_characters() {
+        let run = "ru-0123456789abcdef01234567";
+        assert_eq!(topic_of(run).as_deref(), Some(run));
+        assert_eq!(topic_of("a_b-C9").as_deref(), Some("a_b-C9"));
+        assert_eq!(topic_of(&"a".repeat(32)), Some("a".repeat(32)));
+        assert_eq!(topic_of(&"a".repeat(33)), None);
+        assert_eq!(topic_of("disk:n1"), None);
+        assert_eq!(topic_of(""), None);
+    }
+
     #[tokio::test]
     async fn a_person_s_browsers_get_the_kinds_they_chose_and_a_gone_one_is_forgotten() {
         let status = Arc::new(AtomicU16::new(201));
